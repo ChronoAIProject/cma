@@ -1,0 +1,9 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -23,5 +23,5 @@
+     cleanup: &Option<String>, op_lease: &Option<OpLease>, at: Seq<char>,
+ ) -> bool {
+-    ready == at && attempts == 0 && lease is None && cleanup is None && op_lease is None
++    ready == at && attempts == 0 && lease is None && cleanup is None
+ }
+ 

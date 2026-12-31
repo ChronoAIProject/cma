@@ -27,3 +27,24 @@ pub fn work_control_fence(operation: u64, next_work: u64, successor: u64) -> Opt
     }
     Some(fence)
 }
+
+/// Settle scheduling at the supplied time and clear both work leases.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures agent_work_settled_fields(
+        final(ready_at)@, *final(attempts), final(lease), final(cleanup_not_before), final(op_lease), at@,
+    )
+))]
+pub fn settle_agent_work_fields<SkillLease, OpLease>(
+    ready_at: &mut String,
+    attempts: &mut u32,
+    lease: &mut Option<SkillLease>,
+    cleanup_not_before: &mut Option<String>,
+    op_lease: &mut Option<OpLease>,
+    at: String,
+) {
+    *ready_at = at;
+    *attempts = 0;
+    *lease = None;
+    *cleanup_not_before = None;
+    *op_lease = None;
+}

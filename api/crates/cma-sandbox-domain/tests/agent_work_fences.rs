@@ -62,3 +62,41 @@ fn retained_skill_preserves_name_and_archive() {
     unknown["unexpected"] = true.into();
     assert!(serde_json::from_value::<ResolvedAgentSkill>(unknown).is_err());
 }
+
+#[test]
+fn settlement_keeps_retained_evidence_and_fences() {
+    use cma_sandbox_domain::agent_work::{AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let mut work = AgentWorkState::settled(AT.into());
+    work.attempts = 3;
+    work.cleanup_not_before = Some(AT.into());
+    work.lease = Some(AgentWorkLease { holder: "skills".into(), fence: 5, expires_at: AT.into() });
+    let op = ActiveOpLease::successor(None, "start".into(), MajorOpKind::StartAgent, "worker".into(), 10)
+        .unwrap();
+    let fence = op.op_fence;
+    work.hydrate_operation_lease(Some(op));
+    work.next_fence = 9;
+    work.pre_restart_command_order = Some(4);
+    work.warm_conversation_id = Some("retained".into());
+    work.cleanup_debt.push(AgentCleanupDebt::open("open".into(), "a".repeat(64)));
+    work.receipts.push(AgentWorkReceipt {
+        effect: AgentEffect::AddWorktree,
+        operation_id: "creation".into(),
+        request_sha256: "b".repeat(64),
+        completed_at: AT.into(),
+    });
+
+    let settled_at = "2026-01-02T03:05:00Z";
+    let mut expected = work.clone();
+    expected.ready_at = settled_at.into();
+    expected.attempts = 0;
+    expected.lease = None;
+    expected.cleanup_not_before = None;
+    expected.hydrate_operation_lease(None);
+
+    work.settle(settled_at.into());
+    assert_eq!(work, expected);
+    assert_eq!(work.operation_fence(), fence);
+    assert!(work.operation_lease().is_none());
+}

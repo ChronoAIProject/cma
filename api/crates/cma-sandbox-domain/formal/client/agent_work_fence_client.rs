@@ -1,5 +1,5 @@
 use cma_sandbox_domain::agent_work::{
-    hydrated_operation_fence, same_resolved_agent_skill, work_control_fence, ResolvedAgentSkill,
+    hydrated_operation_fence, same_resolved_agent_skill, settle_agent_work_fields, work_control_fence, ResolvedAgentSkill,
 };
 use cma_sandbox_domain::profiles::SkillSource;
 use cma_types::SkillId;
@@ -50,6 +50,18 @@ pub fn check_resolved_agent_skill_equality(left: &ResolvedAgentSkill, right: &Re
     let replay = same_resolved_agent_skill(&absent_name, &absent_name);
     let changed = same_resolved_agent_skill(&absent_name, &empty_name);
     assert(replay && !changed);
+}
+
+pub fn check_agent_work_settled_fields() {
+    let mut ready = "old time".to_owned();
+    let mut attempts = 3u32;
+    let mut skill_lease = Some(4u64);
+    let mut delay = Some("cleanup time".to_owned());
+    let mut op_lease = Some(7u32);
+    settle_agent_work_fields(
+        &mut ready, &mut attempts, &mut skill_lease, &mut delay, &mut op_lease, "new time".to_owned(),
+    );
+    assert(ready@ == "new time"@ && attempts == 0 && skill_lease is None && delay is None && op_lease is None); // checks agent_work_settled_fields with agent_work_fence_client::check_agent_work_settled_fields in agent_work_fences::settlement_keeps_retained_evidence_and_fences
 }
 
 }

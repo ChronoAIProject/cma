@@ -18,4 +18,11 @@ pub open spec fn work_control_fence_rule(
     }
 }
 
+pub open spec fn agent_work_settled_fields<SkillLease, OpLease>(
+    ready: Seq<char>, attempts: u32, lease: &Option<SkillLease>,
+    cleanup: &Option<String>, op_lease: &Option<OpLease>, at: Seq<char>,
+) -> bool {
+    ready == at && attempts == 0 && lease is None && cleanup is None && op_lease is None
+}
+
 }

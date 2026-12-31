@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -47,4 +47,3 @@
+     *lease = None;
+     *cleanup_not_before = None;
+-    *op_lease = None;
+ }

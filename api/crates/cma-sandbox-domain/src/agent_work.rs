@@ -6,7 +6,7 @@ use cma_types::SkillId;
 use super::SandboxModelError;
 
 mod fence;
-pub use fence::{hydrated_operation_fence, work_control_fence};
+pub use fence::{hydrated_operation_fence, settle_agent_work_fields, work_control_fence};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -341,12 +341,16 @@ impl AgentWorkState {
         self.assign_lease(holder, expires_at)
     }
 
+    // formal: core — Reset exactly the borrowed scheduling fields and leases. | agent_work::fence::settle_agent_work_fields
     pub fn settle(&mut self, ready_at: String) {
-        self.ready_at = ready_at;
-        self.attempts = 0;
-        self.lease = None;
-        self.cleanup_not_before = None;
-        self.op_lease = None;
+        settle_agent_work_fields(
+            &mut self.ready_at,
+            &mut self.attempts,
+            &mut self.lease,
+            &mut self.cleanup_not_before,
+            &mut self.op_lease,
+            ready_at,
+        );
     }
 
     // formal: open — Prove cleared and retained receipts according to Home custody.
