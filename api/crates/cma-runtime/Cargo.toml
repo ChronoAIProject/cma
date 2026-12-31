@@ -51,6 +51,46 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select filesystem durability effects and preserve their failure order."
+items = [
+    "fs_durability_rules",
+    "fs_durability_rules::STATX_MOUNT_ID_BIT",
+    "fs_durability_rules::durability_mount",
+    "fs_durability_rules::sync_new_entry",
+    "fs_durability_rules::TreeEntry",
+    "fs_durability_rules::TreeEntry::File",
+    "fs_durability_rules::TreeEntry::Directory",
+    "fs_durability_rules::TreeEntry::IgnoreSymlink",
+    "fs_durability_rules::TreeEntry::Refuse",
+    "fs_durability_rules::durability_tree_entry",
+    "fs_durability_rules::SyncTarget",
+    "fs_durability_rules::SyncTarget::File",
+    "fs_durability_rules::SyncTarget::Directory",
+    "fs_durability_rules::durability_sync_target",
+    "fs_durability_rules::durability_chunk_size",
+    "fs_durability_rules::SyncWorker",
+    "fs_durability_rules::SyncWorker::Completed",
+    "fs_durability_rules::SyncWorker::Failed",
+    "fs_durability_rules::SyncWorker::Panicked",
+    "fs_durability_rules::SyncFailure",
+    "fs_durability_rules::SyncFailure::Error",
+    "fs_durability_rules::SyncFailure::Panicked",
+    "fs_durability_rules::durability_worker_failure",
+    "fs_durability_rules::durability_distinct_parents",
+    "fs_durability_rules::durability_parent_result",
+    "fs_durability_rules::durable_rename_succeeded",
+    "fs_durability_rules::StageOpenFailure",
+    "fs_durability_rules::StageOpenFailure::Collision",
+    "fs_durability_rules::StageOpenFailure::Other",
+    "fs_durability_rules::StageRetry",
+    "fs_durability_rules::StageRetry::Try",
+    "fs_durability_rules::StageRetry::Exhausted",
+    "fs_durability_rules::StageRetry::Report",
+    "fs_durability_rules::durability_stage_retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide installation journal publication, replay and recovery from decoded records and filesystem observations."
 items = [
     "install_state_rules",

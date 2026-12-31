@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -119,3 +119,3 @@
+ pub fn durability_distinct_parents(left: &[PathPart<'_>], right: &[PathPart<'_>]) -> bool {
+-    left.len() != right.len() || !path_components_equal(left, 0, right, 0, left.len())
++    !path_components_equal(left, 0, right, 0, left.len())
+ }

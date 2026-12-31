@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -56,3 +56,3 @@
+     pub open spec fn durable_rename_result_rule(status: i64, result: bool) -> bool {
+-        result <==> status == 0
++        status == 0 ==> result
+     }

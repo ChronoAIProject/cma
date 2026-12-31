@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -84,3 +84,3 @@
+     }
+-    Some(1 + (items - 1) / 4)
++    Some(1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -129,3 +129,3 @@
+     match source {
+-        Err(error) => Err(error),
++        Err(_) => destination,
+         Ok(()) => destination,

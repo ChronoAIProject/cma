@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -5,3 +5,3 @@
+     pub open spec fn durability_mount_rule(mask: u32, mount: u64, result: Option<u64>) -> bool {
+-        result == if (mask & 4096u32) != 0 { Some(mount) } else { None }
++        (mask & 4096u32) != 0 ==> result == Some(mount)
+     }

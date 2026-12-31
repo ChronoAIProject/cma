@@ -1906,3 +1906,6 @@ mod held_import_rules;
 
 #[path = "boundary/install_state_rules.rs"]
 mod install_state_rules;
+
+#[path = "boundary/fs_durability_rules.rs"]
+mod fs_durability_rules;

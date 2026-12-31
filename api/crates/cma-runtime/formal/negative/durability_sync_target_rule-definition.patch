@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -20,3 +20,3 @@
+     pub open spec fn durability_sync_target_rule(target: SyncTarget, regular: bool, directory: bool, result: bool) -> bool {
+-        result <==> (target == SyncTarget::File && regular) || (target == SyncTarget::Directory && directory)
++        ((target == SyncTarget::File && regular) || (target == SyncTarget::Directory && directory)) ==> result
+     }

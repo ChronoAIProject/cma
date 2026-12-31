@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -46,3 +46,3 @@
+         if root {
+-            TreeEntry::Refuse
++            TreeEntry::IgnoreSymlink
+         } else {

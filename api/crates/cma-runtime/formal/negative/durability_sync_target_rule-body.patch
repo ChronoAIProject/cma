@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -70,3 +70,3 @@
+     match target {
+-        SyncTarget::File => regular,
++        SyncTarget::File => directory,
+         SyncTarget::Directory => directory,

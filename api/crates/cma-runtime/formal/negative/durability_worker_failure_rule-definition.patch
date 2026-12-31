@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -34,3 +34,3 @@
+     ) -> bool {
+-        &&& (previous.is_some() ==> result == previous)
++        &&& (previous.is_some() ==> result.is_some())
+         &&& (previous.is_none() && observed is Completed ==> result.is_none())

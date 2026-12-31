@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -158,3 +158,3 @@
+         StageOpenFailure::Other(error) => StageRetry::Report(error),
+-        StageOpenFailure::Collision if index < 255 => StageRetry::Try(index + 1),
++        StageOpenFailure::Collision if index < 254 => StageRetry::Try(index + 1),
+         StageOpenFailure::Collision => StageRetry::Exhausted,
