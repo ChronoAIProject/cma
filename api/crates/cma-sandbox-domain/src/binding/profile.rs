@@ -1,3 +1,6 @@
+use crate::credential::service_reaches::{
+    append_service_names, canonical_service_names, own_service_ids,
+};
 use crate::profiles::{AgentProfileContent, SandboxProfileContent, WorkspaceProfileContent};
 use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 use cma_types::{ServiceId, SubjectId};
@@ -57,18 +60,11 @@ pub struct BindingEnvironmentPlan {
 }
 
 impl BindingEnvironmentPlan {
-    // formal: open — The model-route filter is verified; the sorted unique union still needs qualification.
+    // formal: core — Resolve the exact retained and eligible service names in canonical order. | binding::profile::baseline_service_union
     pub fn include_baseline_services(&mut self, baseline: Vec<ServiceId>) {
         let routes = self.sandbox.agent_provider.connection_services();
         let services = &mut self.sandbox.service_scopes;
-        // The profile's selected model route takes precedence over platform defaults.
-        services.extend(
-            baseline
-                .into_iter()
-                .filter(|service| is_baseline_integration_service(service, routes)),
-        );
-        services.sort();
-        services.dedup();
+        *services = baseline_service_union(services, &baseline, routes);
     }
 }
 
@@ -354,4 +350,173 @@ pub fn is_baseline_integration_service(
     routes: ModelConnectionServices,
 ) -> bool {
     !routes.contains(service.as_str())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures baseline_service_union_rule(retained@, baseline@, routes, result@)
+))]
+pub fn baseline_service_union(
+    retained: &[ServiceId],
+    baseline: &[ServiceId],
+    routes: ModelConnectionServices,
+) -> Vec<ServiceId> {
+    let mut names = Vec::new();
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost empty = names@; }
+    append_service_names(&mut names, retained);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof fn append_names_membership(
+            old_names: Seq<&str>, names: Seq<&str>, services: Seq<ServiceId>, query: Seq<u8>,
+        )
+            requires names_appended(old_names, names, services),
+            ensures has_value(names, query) <==> has_value(old_names, query) || service_has_value(services, query),
+        {
+            assert(names.len() == old_names.len() + services.len());
+            if has_value(names, query) {
+                let i = choose|i: int| 0 <= i < names.len() && #[trigger] vstd::utf8::encode_utf8(names[i]@) == query;
+                if i < old_names.len() {
+                    assert(names[i]@ == old_names[i]@);
+                    assert(has_value(old_names, query));
+                } else {
+                    let j = i - old_names.len();
+                    assert(names[i]@ == services[j].0@);
+                    assert(service_has_value(services, query));
+                }
+            }
+            if has_value(old_names, query) {
+                let i = choose|i: int| 0 <= i < old_names.len() && #[trigger] vstd::utf8::encode_utf8(old_names[i]@) == query;
+                assert(names[i] == old_names[i]);
+                assert(has_value(names, query));
+            }
+            if service_has_value(services, query) {
+                let i = choose|i: int| 0 <= i < services.len() && #[trigger] vstd::utf8::encode_utf8(services[i].0@) == query;
+                assert(names[old_names.len() + i]@ == services[i].0@);
+                assert(has_value(names, query));
+            }
+        }
+
+        assert forall|query: Seq<u8>| #[trigger] has_value(names@, query)
+            <==> (service_has_value(retained@, query) || eligible_baseline_name(baseline@, 0, routes, query)) by {
+            append_names_membership(empty, names@, retained@, query);
+        }
+    }
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant next <= baseline.len(),
+            forall|query: Seq<u8>| #[trigger] has_value(names@, query)
+                <==> (service_has_value(retained@, query) || eligible_baseline_name(baseline@, next as int, routes, query)),
+        decreases baseline.len() - next,
+    ))]
+    while next < baseline.len() {
+        let service = &baseline[next];
+        #[cfg(verus_keep_ghost)]
+        proof_decl! { let ghost previous = names@; }
+        let name = service.as_str();
+        let allowed = is_baseline_integration_service(service, routes);
+        if allowed {
+            names.push(name);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof fn baseline_prefix_add_one(
+                baseline: Seq<ServiceId>, count: int, routes: ModelConnectionServices, query: Seq<u8>,
+            )
+                requires 0 <= count < baseline.len(),
+                ensures eligible_baseline_name(baseline, count + 1, routes, query)
+                    <==> eligible_baseline_name(baseline, count, routes, query)
+                        || (vstd::utf8::encode_utf8(baseline[count].0@) == query && baseline_route_allowed(baseline[count], routes)),
+            {
+                if eligible_baseline_name(baseline, count + 1, routes, query) {
+                    let index = choose|i: int| 0 <= i < count + 1
+                        && vstd::utf8::encode_utf8((#[trigger] baseline[i]).0@) == query
+                        && baseline_route_allowed(baseline[i], routes);
+                    if index < count {
+                        assert(eligible_baseline_name(baseline, count, routes, query));
+                    }
+                }
+                if eligible_baseline_name(baseline, count, routes, query) {
+                    let index = choose|i: int| 0 <= i < count
+                        && vstd::utf8::encode_utf8((#[trigger] baseline[i]).0@) == query
+                        && baseline_route_allowed(baseline[i], routes);
+                    assert(index < count + 1);
+                }
+                if vstd::utf8::encode_utf8(baseline[count].0@) == query && baseline_route_allowed(baseline[count], routes) {
+                    assert(eligible_baseline_name(baseline, count + 1, routes, query));
+                }
+            }
+
+            proof fn push_membership(values: Seq<&str>, value: &str, query: Seq<u8>)
+                ensures has_value(values.push(value), query) <==> has_value(values, query) || vstd::utf8::encode_utf8(value@) == query,
+            {
+                let extended = values.push(value);
+                if has_value(extended, query) {
+                    let index = choose|index: int| 0 <= index < extended.len() && #[trigger] vstd::utf8::encode_utf8(extended[index]@) == query;
+                    if index < values.len() {
+                        assert(vstd::utf8::encode_utf8(values[index]@) == query);
+                    }
+                }
+                if has_value(values, query) {
+                    let index = choose|index: int| 0 <= index < values.len() && #[trigger] vstd::utf8::encode_utf8(values[index]@) == query;
+                    assert(vstd::utf8::encode_utf8(extended[index]@) == query);
+                }
+                if vstd::utf8::encode_utf8(value@) == query {
+                    assert(vstd::utf8::encode_utf8(extended[values.len() as int]@) == query);
+                }
+            }
+
+            assert forall|query: Seq<u8>| #[trigger] has_value(names@, query)
+                <==> (service_has_value(retained@, query)
+                    || eligible_baseline_name(baseline@, next as int + 1, routes, query)) by {
+                baseline_prefix_add_one(baseline@, next as int, routes, query);
+                if allowed {
+                    assert(names@ =~= previous.push(name));
+                    push_membership(previous, name, query);
+                }
+            }
+        }
+        next += 1;
+    }
+
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost original = names@; }
+    let canonical = canonical_service_names(names);
+    let result = own_service_ids(&canonical);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof fn owned_match_borrowed(owned: Seq<ServiceId>, borrowed: Seq<&str>)
+            requires owned_names_match(owned, borrowed),
+            ensures
+                forall|query: Seq<u8>| #[trigger] service_has_value(owned, query) <==> has_value(borrowed, query),
+                strictly_sorted(borrowed) ==> forall|i: int, j: int| #![trigger owned[i], owned[j]]
+                    0 <= i < j < owned.len() ==> before(vstd::utf8::encode_utf8(owned[i].0@), vstd::utf8::encode_utf8(owned[j].0@)),
+        {
+            assert(owned.len() == borrowed.len());
+            assert forall|i: int| 0 <= i < owned.len() implies #[trigger] owned[i].0@ == borrowed[i]@ by {}
+            assert forall|query: Seq<u8>| #[trigger] service_has_value(owned, query) <==> has_value(borrowed, query) by {
+                if service_has_value(owned, query) {
+                    let i = choose|i: int| 0 <= i < owned.len() && #[trigger] vstd::utf8::encode_utf8(owned[i].0@) == query;
+                    assert(vstd::utf8::encode_utf8(borrowed[i]@) == query);
+                }
+                if has_value(borrowed, query) {
+                    let i = choose|i: int| 0 <= i < borrowed.len() && #[trigger] vstd::utf8::encode_utf8(borrowed[i]@) == query;
+                    assert(vstd::utf8::encode_utf8(owned[i].0@) == query);
+                }
+            }
+            if strictly_sorted(borrowed) {
+                assert forall|i: int, j: int| 0 <= i < j < owned.len()
+                    implies #[trigger] before(vstd::utf8::encode_utf8(owned[i].0@), vstd::utf8::encode_utf8(owned[j].0@)) by {
+                    assert(before(vstd::utf8::encode_utf8(borrowed[i]@), vstd::utf8::encode_utf8(borrowed[j]@)));
+                }
+            }
+        }
+
+        owned_match_borrowed(result@, canonical@);
+        assert forall|query: Seq<u8>| #[trigger] service_has_value(result@, query)
+            <==> (service_has_value(retained@, query)
+                || eligible_baseline_name(baseline@, baseline.len() as int, routes, query)) by {
+            assert(has_value(canonical@, query) == has_value(original, query));
+        }
+    }
+    result
 }

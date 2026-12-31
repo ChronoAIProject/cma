@@ -161,4 +161,32 @@ pub open spec fn baseline_integration_service_rule(
     integration == (value != routes.managed@ && value != routes.legacy_managed@ && value != routes.subscription@)
 }
 
+use crate::credential::service_reaches::{
+    before, has_value, names_appended, owned_names_match, service_has_value, strictly_sorted,
+};
+
+pub open spec fn baseline_route_allowed(service: ServiceId, routes: ModelConnectionServices) -> bool {
+    service.0@ != routes.managed@ && service.0@ != routes.legacy_managed@ && service.0@ != routes.subscription@
+}
+
+pub open spec fn eligible_baseline_name(
+    baseline: Seq<ServiceId>, count: int, routes: ModelConnectionServices, query: Seq<u8>,
+) -> bool {
+    exists|i: int| 0 <= i < count
+        && vstd::utf8::encode_utf8((#[trigger] baseline[i]).0@) == query
+        && baseline_route_allowed(baseline[i], routes)
+}
+
+pub open spec fn baseline_service_union_rule(
+    retained: Seq<ServiceId>, baseline: Seq<ServiceId>, routes: ModelConnectionServices,
+    output: Seq<ServiceId>,
+) -> bool {
+    &&& forall|i: int, j: int| #![trigger output[i], output[j]]
+        0 <= i < j < output.len()
+            ==> before(vstd::utf8::encode_utf8(output[i].0@), vstd::utf8::encode_utf8(output[j].0@))
+    &&& forall|query: Seq<u8>| #[trigger] service_has_value(output, query)
+        <==> (service_has_value(retained, query)
+            || eligible_baseline_name(baseline, baseline.len() as int, routes, query))
+}
+
 }

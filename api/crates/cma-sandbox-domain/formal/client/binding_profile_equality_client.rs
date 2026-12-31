@@ -1,5 +1,8 @@
 use cma_sandbox_contract::agent_provider::ModelConnectionServices;
-use cma_sandbox_domain::binding::profile::is_baseline_integration_service;
+use cma_sandbox_domain::binding::profile::{baseline_service_union, is_baseline_integration_service};
+use cma_sandbox_domain::credential::service_reaches::{before, service_has_value};
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 use cma_types::ServiceId;
 use cma_sandbox_domain::binding::profile::append_binding_refusal;
 use cma_sandbox_domain::binding::profile::{first_retained_skill_update, same_retained_runtime_configuration};
@@ -127,6 +130,42 @@ pub fn check_baseline_integration_service(service: &ServiceId, routes: ModelConn
     let included = is_baseline_integration_service(service, routes);
     assert(included ==> service.0@ != routes.subscription@); // checks baseline_integration_service_rule with binding_profile_equality_client::check_baseline_integration_service in binding_profile_equality::baseline_services_keep_existing_grants_and_exclude_provider_routes
     assert(included ==> service.0@ != routes.managed@ && service.0@ != routes.legacy_managed@);
+}
+
+pub fn check_baseline_service_union() {
+    let retained = vec![ServiceId("b".to_owned()), ServiceId("b".to_owned())];
+    let candidates = vec![ServiceId("c".to_owned()), ServiceId("a".to_owned())];
+    let routes = ModelConnectionServices { managed: "b", legacy_managed: "x", subscription: "c" };
+    let result = baseline_service_union(&retained, &candidates, routes);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("c");
+        reveal_strlit("x");
+        vstd::string::is_ascii_spec_bytes("a");
+        vstd::string::is_ascii_spec_bytes("b");
+        vstd::string::is_ascii_spec_bytes("c");
+        assert(encode_utf8(retained@[0].0@) == "b".spec_bytes());
+        assert(encode_utf8(candidates@[1].0@) == "a".spec_bytes());
+        assert("a".spec_bytes() =~= seq![97u8]);
+        assert("b".spec_bytes() =~= seq![98u8]);
+        assert("c".spec_bytes() =~= seq![99u8]);
+    }
+    assert(service_has_value(result@, "b".spec_bytes())); // checks baseline_service_union_rule with binding_profile_equality_client::check_baseline_service_union in binding_profile_equality::baseline_services_keep_existing_grants_and_exclude_provider_routes
+    assert(service_has_value(result@, "a".spec_bytes()));
+    let rejected = vec![ServiceId("c".to_owned())];
+    let empty: &[ServiceId] = &[];
+    let excluded = baseline_service_union(empty, &rejected, routes);
+    assert(excluded@.len() == 0) by {
+        if excluded@.len() > 0 {
+            let query = encode_utf8(excluded@[0].0@);
+            assert(service_has_value(excluded@, query));
+            assert(empty@.len() == 0);
+            assert(rejected@.len() == 1 && rejected@[0].0@ == routes.subscription@);
+        }
+    }
+    assert forall|i: int, j: int| #![trigger result@[i], result@[j]] 0 <= i < j < result@.len() implies
+        before(encode_utf8(result@[i].0@), encode_utf8(result@[j].0@)) by { }
 }
 
 }

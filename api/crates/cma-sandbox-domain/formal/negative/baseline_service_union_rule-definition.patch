@@ -1,0 +1,8 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -187,4 +187,3 @@
+     &&& forall|query: Seq<u8>| #[trigger] service_has_value(output, query)
+-        <==> (service_has_value(retained, query)
+-            || eligible_baseline_name(baseline, baseline.len() as int, routes, query))
++        <==> eligible_baseline_name(baseline, baseline.len() as int, routes, query)
+ }

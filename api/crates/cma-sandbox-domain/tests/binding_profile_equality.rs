@@ -209,4 +209,24 @@ fn baseline_services_keep_existing_grants_and_exclude_provider_routes() {
         .map(ServiceId::as_str)
         .collect();
     assert_eq!(retained, ["a-service", routes.managed, "z-service"]);
+    environment.include_baseline_services(vec![
+        ServiceId("é".into()),
+        ServiceId("a".into()),
+        ServiceId("a".into()),
+        ServiceId(routes.subscription.into()),
+    ]);
+    let expected = ["a", "a-service", routes.managed, "z-service", "é"];
+    assert!(environment
+        .sandbox
+        .service_scopes
+        .iter()
+        .map(ServiceId::as_str)
+        .eq(expected));
+    environment.include_baseline_services(Vec::new());
+    assert!(environment
+        .sandbox
+        .service_scopes
+        .iter()
+        .map(ServiceId::as_str)
+        .eq(expected));
 }
