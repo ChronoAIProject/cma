@@ -253,3 +253,44 @@ pub fn bootstrap_proof_status(admitted_mismatch: bool) -> u16 {
         409
     }
 }
+
+/// HTTP status of a rejected creation identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_identity_http_status_rule(error, result)))]
+pub fn creation_identity_http_status(error: IdentityError) -> u16 {
+    match error {
+        IdentityError::Invalid => 400,
+        IdentityError::Mismatch => 409,
+    }
+}
+
+/// Stable code and detail for the original HTTP refusal status.
+/// The status values follow RFC 9110 §15.5.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_problem_metadata_rule(status, result)))]
+pub fn creation_problem_metadata(status: u16) -> (&'static str, &'static str) {
+    match status {
+        400 => (
+            "invalid_creation_identity",
+            "The creation identity is invalid.",
+        ),
+        401 => (
+            "not_authenticated",
+            "A verified owner identity is required.",
+        ),
+        403 => (
+            "permission_denied",
+            "This caller cannot inspect creation evidence.",
+        ),
+        409 => (
+            "creation_identity_conflict",
+            "This creation identity cannot be used.",
+        ),
+        422 => (
+            "idempotency_key_reused",
+            "The idempotency key was already used for a different creation request.",
+        ),
+        _ => (
+            "creation_outcome_unavailable",
+            "Creation evidence is temporarily unavailable.",
+        ),
+    }
+}

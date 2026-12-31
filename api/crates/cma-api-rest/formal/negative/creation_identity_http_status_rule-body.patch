@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -253,3 +253,3 @@
+     match error {
+-        IdentityError::Invalid => 400,
++        IdentityError::Invalid => 409,
+         IdentityError::Mismatch => 409,

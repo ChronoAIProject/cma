@@ -1,0 +1,8 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -142,4 +142,3 @@
+         && detail@ == "This creation identity cannot be used."@)
+-    &&& (status == 422 ==> code@ == "idempotency_key_reused"@
+-        && detail@ == "The idempotency key was already used for a different creation request."@)
++    &&& (status == 422 ==> code@ == "idempotency_key_reused"@)
+     &&& (status != 400 && status != 401 && status != 403 && status != 409 && status != 422

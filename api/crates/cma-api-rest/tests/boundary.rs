@@ -5347,3 +5347,24 @@ fn bootstrap_creation_proof_keeps_admitted_mismatch_distinct() {
     assert_eq!(bootstrap_proof_status(true), 422);
     assert_eq!(bootstrap_proof_status(false), 409);
 }
+
+#[test]
+fn creation_refusal_preserves_wire_status_and_problem() {
+    use cma_api_rest::creation_key::{
+        creation_identity_http_status, creation_problem_metadata, IdentityError,
+    };
+
+    assert_eq!(creation_identity_http_status(IdentityError::Invalid), 400);
+    assert_eq!(creation_identity_http_status(IdentityError::Mismatch), 409);
+    for (status, code, detail) in [
+        (400, "invalid_creation_identity", "The creation identity is invalid."),
+        (401, "not_authenticated", "A verified owner identity is required."),
+        (403, "permission_denied", "This caller cannot inspect creation evidence."),
+        (409, "creation_identity_conflict", "This creation identity cannot be used."),
+        (422, "idempotency_key_reused", "The idempotency key was already used for a different creation request."),
+        (503, "creation_outcome_unavailable", "Creation evidence is temporarily unavailable."),
+        (404, "creation_outcome_unavailable", "Creation evidence is temporarily unavailable."),
+    ] {
+        assert_eq!(creation_problem_metadata(status), (code, detail));
+    }
+}

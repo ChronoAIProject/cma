@@ -1317,6 +1317,26 @@ pub fn check_bootstrap_proof_status(mismatch: bool) {
     assert(unknown == 409);
 }
 
+pub fn check_creation_identity_http_status(error: cma_api_rest::creation_key::IdentityError) {
+    use cma_api_rest::creation_key::{creation_identity_http_status, IdentityError};
+    let status = creation_identity_http_status(error);
+    let invalid = creation_identity_http_status(IdentityError::Invalid);
+    assert((error is Invalid ==> status == 400) && invalid == 400); // checks creation_identity_http_status_rule with check_creation_identity_http_status in creation_refusal_preserves_wire_status_and_problem
+    let mismatch = creation_identity_http_status(IdentityError::Mismatch);
+    assert((error is Mismatch ==> status == 409) && mismatch == 409);
+}
+
+pub fn check_creation_problem_metadata(status: u16) {
+    use cma_api_rest::creation_key::creation_problem_metadata;
+    let metadata = creation_problem_metadata(status);
+    let reused = creation_problem_metadata(422);
+    assert((status == 422 ==> metadata.0@ == "idempotency_key_reused"@ && metadata.1@ == "The idempotency key was already used for a different creation request."@) && reused.0@ == "idempotency_key_reused"@ && reused.1@ == "The idempotency key was already used for a different creation request."@); // checks creation_problem_metadata_rule with check_creation_problem_metadata in creation_refusal_preserves_wire_status_and_problem
+    let unauthorized = creation_problem_metadata(401);
+    assert(unauthorized.0@ == "not_authenticated"@ && unauthorized.1@ == "A verified owner identity is required."@);
+    let missing = creation_problem_metadata(404);
+    assert(missing.0@ == "creation_outcome_unavailable"@ && missing.1@ == "Creation evidence is temporarily unavailable."@);
+}
+
 }
 
 mod trigger_button_client;

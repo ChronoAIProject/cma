@@ -118,4 +118,26 @@ pub open spec fn bootstrap_proof_status_rule(admitted_mismatch: bool, result: u1
     result == if admitted_mismatch { 422u16 } else { 409u16 }
 }
 
+pub open spec fn creation_identity_http_status_rule(error: IdentityError, status: u16) -> bool {
+    &&& (error is Invalid ==> status == 400)
+    &&& (error is Mismatch ==> status == 409)
+}
+
+pub open spec fn creation_problem_metadata_rule(status: u16, metadata: (&str, &str)) -> bool {
+    let (code, detail) = metadata;
+    &&& (status == 400 ==> code@ == "invalid_creation_identity"@
+        && detail@ == "The creation identity is invalid."@)
+    &&& (status == 401 ==> code@ == "not_authenticated"@
+        && detail@ == "A verified owner identity is required."@)
+    &&& (status == 403 ==> code@ == "permission_denied"@
+        && detail@ == "This caller cannot inspect creation evidence."@)
+    &&& (status == 409 ==> code@ == "creation_identity_conflict"@
+        && detail@ == "This creation identity cannot be used."@)
+    &&& (status == 422 ==> code@ == "idempotency_key_reused"@
+        && detail@ == "The idempotency key was already used for a different creation request."@)
+    &&& (status != 400 && status != 401 && status != 403 && status != 409 && status != 422
+        ==> code@ == "creation_outcome_unavailable"@
+        && detail@ == "Creation evidence is temporarily unavailable."@)
+}
+
 }

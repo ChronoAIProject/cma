@@ -134,11 +134,10 @@ pub(in crate::rest) async fn lookup(
     response
 }
 
+// formal: core — Project the proved creation identity refusal through HTTP status construction. | creation_key::creation_identity_http_status
 pub(in crate::rest) fn identity_status(error: IdentityError) -> StatusCode {
-    match error {
-        IdentityError::Invalid => StatusCode::BAD_REQUEST,
-        IdentityError::Mismatch => StatusCode::CONFLICT,
-    }
+    StatusCode::from_u16(crate::creation_key::creation_identity_http_status(error))
+        .expect("known creation identity refusal status")
 }
 
 // formal: core — Inspect the original admitted payload only when the period contract selects that lookup. | creation_key::bootstrap_proof_action
@@ -164,33 +163,9 @@ pub(in crate::rest) async fn verify_agent_proof(
     }
 }
 
+// formal: core — Render the proved creation problem metadata with the original HTTP status. | creation_key::creation_problem_metadata
 pub fn problem(status: StatusCode) -> Response {
-    let (code, text) = match status {
-        StatusCode::BAD_REQUEST => (
-            "invalid_creation_identity",
-            "The creation identity is invalid.",
-        ),
-        StatusCode::UNAUTHORIZED => (
-            "not_authenticated",
-            "A verified owner identity is required.",
-        ),
-        StatusCode::FORBIDDEN => (
-            "permission_denied",
-            "This caller cannot inspect creation evidence.",
-        ),
-        StatusCode::CONFLICT => (
-            "creation_identity_conflict",
-            "This creation identity cannot be used.",
-        ),
-        StatusCode::UNPROCESSABLE_ENTITY => (
-            "idempotency_key_reused",
-            "The idempotency key was already used for a different creation request.",
-        ),
-        _ => (
-            "creation_outcome_unavailable",
-            "Creation evidence is temporarily unavailable.",
-        ),
-    };
+    let (code, text) = crate::creation_key::creation_problem_metadata(status.as_u16());
     crate::rest::problem_response(
         status,
         crate::rest::problem_document(status, code, text, code),

@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -281,3 +281,3 @@
+             "idempotency_key_reused",
+-            "The idempotency key was already used for a different creation request.",
++            "The creation identity cannot be used.",
+         ),

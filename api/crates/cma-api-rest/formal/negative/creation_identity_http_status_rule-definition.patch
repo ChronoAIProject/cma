@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -128,3 +128,2 @@
+ pub open spec fn creation_identity_http_status_rule(error: IdentityError, status: u16) -> bool {
+-    &&& (error is Invalid ==> status == 400)
+     &&& (error is Mismatch ==> status == 409)
