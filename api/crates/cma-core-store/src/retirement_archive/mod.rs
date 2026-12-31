@@ -2,6 +2,8 @@
 pub mod activity;
 pub mod budget;
 mod census;
+#[doc(hidden)]
+pub mod census_rules;
 pub mod evidence;
 pub mod legacy_census;
 mod model;
