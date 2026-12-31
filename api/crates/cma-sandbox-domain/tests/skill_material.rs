@@ -165,3 +165,78 @@ fn catalogue_capacity_counts_distinct_ids_across_all_attempts() {
         Err(SandboxModelError::invalid_value("agent.work.live_skills"))
     );
 }
+
+#[test]
+fn retained_skill_history_checks_attempt_identity_material_and_status() {
+    use cma_sandbox_domain::agent_skill_records::{
+        skill_operation_id, validate_installations, MAX_ATTEMPTS,
+    };
+    use cma_sandbox_domain::SandboxModelError;
+
+    let reference = |version: &str| SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId("catalogue".into()),
+        version: Some(version.into()),
+    };
+    let archive = |version: &str, hex: &str| ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: SkillId("catalogue".into()),
+        name: Some("catalogue label".into()),
+        version: version.into(),
+        archive_sha256: hex.repeat(64),
+    };
+    let older = archive("v1", "a");
+    let newer = archive("v2", "b");
+    let mut original = AgentWorkState::settled("ready".into());
+    original.next_fence = 3;
+    let mut installed = AgentSkillInstallation::new(reference("v1"));
+    installed.status = AgentSkillInstallStatus::Installed;
+    installed.material = Some(older.clone());
+    let mut pending = AgentSkillInstallation::new(reference("v2"));
+    pending.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: skill_operation_id(1),
+        originating_fence: 3,
+    });
+    pending.previous = Some(older.clone());
+    pending.material = Some(newer);
+    original.live_skills = vec![installed, pending];
+    assert_eq!(validate_installations(&original, &[]), Ok(()));
+
+    let refused = Err(SandboxModelError::invalid_value("agent.work.live_skills"));
+    let cases: [fn(&mut AgentSkillInstallation); 9] = [
+        |row| row.origin.as_mut().unwrap().operation_id = "install-skill:1".into(),
+        |row| row.origin.as_mut().unwrap().originating_fence = 0,
+        |row| row.origin.as_mut().unwrap().originating_fence = 4,
+        |row| row.preparation_retries = u32::MAX,
+        |row| row.previous.as_mut().unwrap().archive_sha256 = "c".repeat(64),
+        |row| row.previous = None,
+        |row| row.material.as_mut().unwrap().version = "v3".into(),
+        |row| row.material.as_mut().unwrap().id = SkillId("elsewhere".into()),
+        |row| row.error = Some("pending cannot retain a failure".into()),
+    ];
+    for (index, change) in cases.into_iter().enumerate() {
+        let mut changed = original.clone();
+        change(&mut changed.live_skills[1]);
+        assert_eq!(validate_installations(&changed, &[]), refused, "{index}");
+    }
+
+    let mut changed = original.clone();
+    changed.live_skills[0].status = AgentSkillInstallStatus::Pending;
+    assert_eq!(validate_installations(&changed, &[]), refused);
+    changed.live_skills[0].status = AgentSkillInstallStatus::Installed;
+    changed.live_skills[0].material = None;
+    assert_eq!(validate_installations(&changed, &[]), refused);
+
+    let mut failed = original.live_skills[1].clone();
+    failed.status = AgentSkillInstallStatus::Failed;
+    failed.origin = None;
+    failed.error = Some("é".repeat(128));
+    original.live_skills.resize(MAX_ATTEMPTS, failed.clone());
+    original.live_skills[1] = failed.clone();
+    assert_eq!(validate_installations(&original, &[]), Ok(()));
+    original.live_skills.push(failed);
+    assert_eq!(validate_installations(&original, &[]), refused);
+    original.live_skills.pop();
+    original.live_skills[1].error.as_mut().unwrap().push('a');
+    assert_eq!(validate_installations(&original, &[]), refused);
+}

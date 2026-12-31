@@ -1,0 +1,6 @@
+--- a/src/agent_skill_records/history.rs
++++ b/src/agent_skill_records/history.rs
+@@ -144,3 +144,2 @@
+             valid_retained_skill_material(material)
+-                && material.id.as_str() == reference.id.as_str()
+                 && material.source as u8 == reference.source as u8

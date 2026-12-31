@@ -7,13 +7,16 @@ use cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_A
 use cma_types::SkillId;
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ATTEMPTS: usize = 128;
 
 pub use crate::agent_skill_status::AgentSkillInstallStatus;
 
 pub mod capacity;
+pub mod history;
 pub mod material;
 pub mod reference;
 pub use material::skill_operation_id;
@@ -148,56 +151,18 @@ pub fn admitted_intent(agent: &crate::agent::Agent, reference: SkillRef) -> Agen
 pub fn valid_reference(reference: &SkillRef) -> bool {
     reference::valid_live_skill_reference(reference.id.as_str(), reference.version.as_deref())
 }
-// formal: open — Prove bounded history and per-attempt origin, material and status validation.
+// formal: core — Pass the original history, profile, resolution and next fence, and keep the recorded field error. | agent_skill_records::history::valid_skill_history
 pub fn validate_installations(
     work: &AgentWorkState,
     profile: &[SkillRef],
 ) -> Result<(), SandboxModelError> {
-    let valid = skill_count(work, profile) <= MAX_SKILLS
-        && work.live_skills.len() <= MAX_ATTEMPTS
-        && work.live_skills.iter().enumerate().all(|(index, item)| {
-            let previous = effective_before(work, &item.reference.id, index);
-            valid_reference(&item.reference)
-                && item.origin.as_ref().is_none_or(|origin| {
-                    origin.operation_id == skill_operation_id(index)
-                        && (1..=work.next_fence).contains(&origin.originating_fence)
-                })
-                && item.preparation_retries < MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
-                && (item.previous.is_some() || item.preparation_retries == 0)
-                && match &item.previous {
-                    Some(expected) => {
-                        previous == Some(expected)
-                            && expected.validate().is_ok()
-                            && item.reference.source == expected.source
-                            && item.reference.version.as_deref() != Some(expected.version.as_str())
-                    }
-                    None => {
-                        !profile.iter().any(|r| r.id == item.reference.id)
-                            && !work.live_skills[..index]
-                                .iter()
-                                .any(|r| r.reference.id == item.reference.id)
-                    }
-                }
-                && item.material.as_ref().is_none_or(|m| {
-                    m.validate().is_ok()
-                        && m.id == item.reference.id
-                        && m.source == item.reference.source
-                        && item.reference.version.as_deref() == Some(m.version.as_str())
-                })
-                && match item.status {
-                    AgentSkillInstallStatus::Pending => {
-                        index + 1 == work.live_skills.len() && item.error.is_none()
-                    }
-                    AgentSkillInstallStatus::Installed => {
-                        item.material.is_some() && item.error.is_none()
-                    }
-                    AgentSkillInstallStatus::Failed => item
-                        .error
-                        .as_ref()
-                        .is_some_and(|e| !e.is_empty() && e.len() <= 256),
-                }
-        });
-    if valid {
+    if history::valid_skill_history(
+        profile,
+        &work.live_skills,
+        work.resolved_skills.as_deref(),
+        work.next_fence,
+        MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
+    ) {
         Ok(())
     } else {
         Err(SandboxModelError::invalid_value("agent.work.live_skills"))

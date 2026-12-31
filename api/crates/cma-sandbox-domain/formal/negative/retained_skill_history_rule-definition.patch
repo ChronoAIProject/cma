@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -111,3 +111,3 @@
+         && forall|i: int| 0 <= i < history.len()
+-            ==> #[trigger] retained_skill_history_row(profile, history, prepared, fence, max_retries, i))
++            ==> #[trigger] retained_skill_history_row(profile, history, prepared, fence, max_retries, i)) || valid
+ }
