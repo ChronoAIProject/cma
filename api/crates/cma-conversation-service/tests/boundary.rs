@@ -1639,6 +1639,27 @@ fn public_streams_boundaries() {
     assert_eq!(continue_frames(false, 7), None);
 }
 
+#[tokio::test]
+async fn public_stream_permit_is_released_when_a_frame_fails() {
+    use axum::{body::{Body, Bytes}, http::StatusCode, response::IntoResponse};
+    use cma_conversation_service::public_streams::{retain, StreamBudget};
+    use http_body_util::BodyExt;
+
+    let budget = StreamBudget::new(1, || StatusCode::TOO_MANY_REQUESTS.into_response());
+    let permit = budget.reserve().unwrap().unwrap();
+    let source = Body::from_stream(futures_util::stream::iter([
+        Ok(Bytes::from_static(b"first")),
+        Err(std::io::Error::other("sample stream failure")),
+    ]));
+    let mut output = retain(source, permit);
+    let data = output.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(data, Bytes::from_static(b"first"));
+    assert_eq!(budget.available(), Some(0));
+    assert!(output.frame().await.unwrap().is_err());
+    assert_eq!(budget.available(), Some(1));
+    assert!(output.frame().await.is_none());
+}
+
 #[test]
 fn handoff_checks_owner_before_request_dispatch() {
     use cma_conversation_service::handoff_recovery::{after_access, before_access, RecoveryAction};

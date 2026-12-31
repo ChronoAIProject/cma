@@ -50,7 +50,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, Stream, StreamExt};
 use http_body_util::{BodyStream, StreamBody};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
@@ -127,13 +127,23 @@ impl Drop for ObservedPermit {
     }
 }
 
-// formal: core — Relay transport frames one at a time and release the permit on failure, end or cancellation. | public_streams::continue_frames
+// formal: no decision — Bind the original body and permit to the response stream's first poll.
 pub fn retain(body: Body, permit: ObservedPermit) -> Body {
-    let frames = stream::unfold(Some((BodyStream::new(body), permit)), |state| async move {
-        let (mut body, permit) = state?;
-        let frame = body.next().await?;
-        let state = continue_frames(frame.is_ok(), (body, permit));
-        Some((frame, state))
-    });
+    let frames = stream::unfold(Some((BodyStream::new(body), permit)), next_retained_frame);
     Body::new(StreamBody::new(frames))
+}
+
+type RetainedState<S> = Option<(S, ObservedPermit)>;
+
+// formal: core — Retain the original stream and permit only after a successful frame. | public_streams::continue_frames
+async fn next_retained_frame<S, F, E>(
+    state: RetainedState<S>,
+) -> Option<(Result<F, E>, RetainedState<S>)>
+where
+    S: Stream<Item = Result<F, E>> + Unpin,
+{
+    let (mut body, permit) = state?;
+    let frame = body.next().await?;
+    let state = continue_frames(frame.is_ok(), (body, permit));
+    Some((frame, state))
 }

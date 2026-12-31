@@ -124,7 +124,7 @@ async fn admission<H: DrainHost>(
     drain_response(host.drain(&request)).await
 }
 
-// formal: core — Route the separate drain-only process through the identical admission guard. | relay_control::admit_drain_request
+// formal: no decision — Register the same local drain-only handler and its original dependencies.
 pub fn process_drain(
     proof_header: &'static str,
     verify: impl Fn(&str, &Request) -> Option<(String, OwnershipToken)> + Clone + Send + Sync + 'static,
@@ -132,14 +132,24 @@ pub fn process_drain(
 ) -> axum::Router {
     axum::Router::new().route(
         DRAIN,
-        axum::routing::any(move |request: Request| async move {
-            if verify_drain(&request, proof_header, verify) {
-                drain_response(drain()).await
-            } else {
-                StatusCode::FORBIDDEN.into_response()
-            }
+        axum::routing::any(move |request: Request| {
+            drain_request(request, proof_header, verify, drain)
         }),
     )
+}
+
+// formal: core — Run the original local drain only after the same request and custody checks. | relay_control::admit_drain_request
+async fn drain_request(
+    request: Request,
+    proof_header: &'static str,
+    verify: impl FnOnce(&str, &Request) -> Option<(String, OwnershipToken)> + Send,
+    drain: impl FnOnce() -> BoxFuture<'static, Result<(), String>> + Send,
+) -> Response {
+    if verify_drain(&request, proof_header, verify) {
+        drain_response(drain()).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    }
 }
 
 // formal: core — Project the transport's loopback flag and exact owner proof fields before invoking the original drain. | relay_control::exact_drain_custody
