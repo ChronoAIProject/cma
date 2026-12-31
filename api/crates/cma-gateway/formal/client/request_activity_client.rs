@@ -34,12 +34,15 @@ pub fn check_request_outcome(status: u16) {
     let redirect = request_outcome(399);
     let refused = request_outcome(400);
     let failed = request_outcome(500);
-    assert( // checks request_outcome_rule with request_activity_cases::check_request_outcome in request_activity::request_activity_preserves_the_exact_status_evidence
-        ((actual is Refused) == (400 <= status < 500)) && ((actual is Succeeded) == (status == 101 || 200 <= status < 400)) && switching is Succeeded && redirect is Succeeded && refused == RequestOutcome::Refused(400) && failed == RequestOutcome::Failed(500)
-        && match actual {
-            RequestOutcome::Refused(code) | RequestOutcome::Failed(code) => code == status,
-            RequestOutcome::Succeeded => true,
-        });
+    let ghost exact_ranges = ((actual is Refused) == (400 <= status < 500))
+        && ((actual is Succeeded) == (status == 101 || 200 <= status < 400));
+    let ghost exact_examples = switching is Succeeded && redirect is Succeeded
+        && refused == RequestOutcome::Refused(400) && failed == RequestOutcome::Failed(500);
+    let ghost exact_status = match actual {
+        RequestOutcome::Refused(code) | RequestOutcome::Failed(code) => code == status,
+        RequestOutcome::Succeeded => true,
+    };
+    assert(exact_ranges && exact_examples && exact_status); // checks request_outcome_rule with request_activity_cases::check_request_outcome in request_activity::request_activity_preserves_the_exact_status_evidence
 }
 
 pub fn check_request_route(route: &str) {
