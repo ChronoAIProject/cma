@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -794,3 +794,3 @@
-                 && page_extent(page, query.limit, ids.len() - page.start),
--            (ItemsCursor::Before(id), Ok(page)) => page.start + page.count < ids.len()
-+            (ItemsCursor::Before(id), Ok(page)) => page.start + page.count + 1 < ids.len()
+@@ -796,3 +796,3 @@
                  && item_position_rule(ids, id, Some((page.start + page.count) as usize))
+-                && page_extent(page, query.limit, page.start + page.count),
++                && page_extent(ItemsPage { has_more: !page.has_more, ..page }, query.limit, page.start + page.count),
+             (ItemsCursor::After(id), Err(MissingItemCursor::After)) => item_position_rule(ids, id, None),
