@@ -218,18 +218,6 @@ impl MongoSandboxStore {
     }
 }
 
-pub(in crate::store) fn cold_home_dispatch(
-    ctx: &OperationContext,
-    request: &HomeVolumeRequest,
-) -> Result<Document, SandboxStoreError> {
-    if request.sandbox_id != ctx.sandbox_id.as_str() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut marker = cold_allocation_dispatch(ctx)?;
-    marker.insert("request_digest", request.computed_sha256());
-    Ok(marker)
-}
-
 /// Recover the actual timestamp of the committed result so B1 can compare
 /// the same mutation and companion receipt when the caller retries.
 pub(in crate::store) async fn create_publication_at(

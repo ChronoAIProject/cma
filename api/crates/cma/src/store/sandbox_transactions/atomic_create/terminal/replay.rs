@@ -6,6 +6,7 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
 use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
+use cma_core_store::create_rollback::cold_receiver::home_dispatch_matches;
 pub(super) use cma_core_store::create_rollback::terminal_receipt::{
     bind_rollback_home, predicate, status, validate_cleanup,
 };
@@ -133,11 +134,9 @@ pub(super) fn verify_rollback_home(
         }
         let expected = cold_home_dispatch(ctx, &home.request)?;
         if (pending
-            && !persisted.get_document(HOME_DISPATCH).is_ok_and(|marker| {
-                crate::store::sandbox_admission::atomic_create::home_dispatch_matches(
-                    marker, &expected,
-                )
-            }))
+            && !persisted
+                .get_document(HOME_DISPATCH)
+                .is_ok_and(|marker| home_dispatch_matches(marker, &expected)))
             || (!pending && persisted.contains_key(HOME_DISPATCH))
         {
             return Err(SandboxStoreError::Conflict);

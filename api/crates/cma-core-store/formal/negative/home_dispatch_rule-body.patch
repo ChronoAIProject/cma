@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -149,5 +149,5 @@
+         HomeDispatchRead::Marker {
+             has_home: true,
+-            matches: true,
++            ..
+         } => Ok(true),
+         _ => Err(()),

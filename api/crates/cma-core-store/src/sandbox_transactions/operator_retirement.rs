@@ -5,6 +5,7 @@ use super::operator_retirement_rules::{
     operator_predecessor_clear, CreateGuardFacts, CreateRollback, GuardEvidence, MintMarker,
 };
 use super::ApplyError;
+use crate::create_rollback::cold_receiver::{ALLOCATION_DISPATCH, HOME_DISPATCH};
 use crate::CoreStore;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -12,9 +13,6 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
-
-const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
-const HOME_DISPATCH: &str = "op_create_home_dispatch";
 
 /// The records of other owners that this check observes on the same transaction.
 pub trait OperatorRetirementRecords: Sync {

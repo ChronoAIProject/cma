@@ -15,8 +15,9 @@ pub(super) fn authorize_pending(
         (DebtResource::Sandbox(id), PendingIntent::HomeReleaseGroup(targets))
             if row.get_str("status").ok() == Some("failed") =>
         {
-            use crate::store::sandbox_admission::atomic_create::{
-                single_home_dispatch, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
+            use crate::store::sandbox_admission::atomic_create::HOME_SINGLE_SEND_ORIGIN;
+            use cma_core_store::create_rollback::cold_receiver::{
+                single_home_dispatch, HOME_DISPATCH,
             };
             require_lease(row, &["failed"], &["provision_sandbox"], "fencing_rollback")?;
             let [HomeReleaseTarget::Dispatched(original)] = targets.as_slice() else {

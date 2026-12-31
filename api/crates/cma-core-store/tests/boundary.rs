@@ -847,6 +847,8 @@ mod operation_readback;
 #[path = "boundary/channel_reuse.rs"]
 mod channel_reuse;
 
+#[path = "boundary/cold_receiver.rs"]
+mod cold_receiver;
 #[path = "boundary/create_allocation_dispatch.rs"]
 mod create_allocation_dispatch;
 

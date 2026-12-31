@@ -1,15 +1,6 @@
 //! Only the worker that creates the dispatch marker can issue the original POST.
 use super::*;
 
-pub(in crate::store) fn single_home_dispatch(mut marker: Document) -> Document {
-    marker.insert("single_post", true);
-    marker
-}
-
-pub(in crate::store) fn home_dispatch_matches(marker: &Document, plain: &Document) -> bool {
-    marker == plain || marker == &single_home_dispatch(plain.clone())
-}
-
 pub(crate) enum HomeDispatch {
     First,
     Observe,
