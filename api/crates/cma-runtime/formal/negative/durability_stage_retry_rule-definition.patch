@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -67,3 +67,3 @@
+         &&& match result {
+-            StageRetry::Try(next) => next == index + 1,
++            StageRetry::Try(next) => next > 0,
+             _ => true,

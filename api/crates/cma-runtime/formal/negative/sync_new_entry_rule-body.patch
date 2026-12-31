@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn sync_new_entry(existed: bool) -> bool {
+-    !existed
++    existed
+ }

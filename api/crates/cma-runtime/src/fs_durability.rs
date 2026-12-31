@@ -1,3 +1,9 @@
+use cma_runtime::fs_durability_rules::{
+    durability_chunk_size, durability_distinct_parents, durability_parent_result,
+    durability_stage_retry, durability_sync_target, durability_tree_entry,
+    durability_worker_failure, durable_rename_succeeded, sync_new_entry, StageOpenFailure,
+    StageRetry, SyncFailure, SyncTarget, SyncWorker, TreeEntry,
+};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -28,23 +34,27 @@ fn create_dir_all_with(
     Ok(())
 }
 
+// formal: no decision — Create the supplied directory and sync its parent.
 pub(crate) fn create_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir(path)?;
     sync_parent(path)
 }
 
 /// Rename an entry and persist removal from its old parent and insertion in its new parent.
+// formal: core — Rename the original entry and apply the checked parent synchronization. | durability_distinct_parents
 pub(crate) fn rename(source: &Path, destination: &Path) -> io::Result<()> {
     std::fs::rename(source, destination)?;
     sync_distinct_parents(source, destination)
 }
 
 /// Publish a new name atomically without replacing an existing directory.
+// formal: core — Publish without replacement, then apply the checked parent synchronization. | durability_distinct_parents
 pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     rename_noreplace_entry(source, destination)?;
     sync_renamed_entry(source, destination)
 }
 
+// formal: core — Read the rename syscall result using the exact success code. | durable_rename_succeeded
 pub(crate) fn rename_noreplace_entry(source: &Path, destination: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -66,20 +76,21 @@ pub(crate) fn rename_noreplace_entry(source: &Path, destination: &Path) -> io::R
     };
     #[cfg(target_os = "macos")]
     let result = unsafe {
-        libc::renameatx_np(
+        i64::from(libc::renameatx_np(
             libc::AT_FDCWD,
             old.as_ptr(),
             libc::AT_FDCWD,
             new.as_ptr(),
             libc::RENAME_EXCL,
-        )
+        ))
     };
-    if result != 0 {
+    if !durable_rename_succeeded(result) {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
+// formal: core — Apply the checked parent synchronization after the rename. | durability_distinct_parents
 pub(crate) fn sync_renamed_entry(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(all(test, target_os = "linux"))]
     if let Some(error) = RENAME_SYNC_ERRORS.lock().unwrap().remove(source) {
@@ -106,6 +117,7 @@ pub(crate) fn fail_rename_sync_for_test(source: &Path, error: io::ErrorKind) {
 pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
     #[cfg(target_os = "linux")]
     {
+        use cma_runtime::fs_durability_rules::{durability_mount, STATX_MOUNT_ID_BIT};
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
         let name = CString::new(path.as_os_str().as_bytes())?;
@@ -121,14 +133,13 @@ pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
                 info.as_mut_ptr(),
             )
         };
-        if status != 0 {
+        if !durable_rename_succeeded(status) {
             return Err(io::Error::last_os_error());
         }
         let info = unsafe { info.assume_init() };
-        if info.stx_mask & libc::STATX_MNT_ID == 0 {
-            return Err(io::Error::other("filesystem mount identity is unavailable"));
-        }
-        Ok(info.stx_mnt_id)
+        const _: () = assert!(libc::STATX_MNT_ID == STATX_MOUNT_ID_BIT);
+        durability_mount(info.stx_mask, info.stx_mnt_id)
+            .ok_or_else(|| io::Error::other("filesystem mount identity is unavailable"))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -137,6 +148,7 @@ pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
     }
 }
 
+// formal: no decision — Remove the supplied file and sync its parent.
 pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)?;
     sync_parent(path)
@@ -160,16 +172,19 @@ pub(crate) fn fail_remove_tree_for_test(path: &Path) {
     assert!(REMOVE_TREE_FAILURES.lock().unwrap().insert(path.to_owned()));
 }
 
+// formal: no decision — Remove the supplied empty directory and sync its parent.
 pub(crate) fn remove_dir(path: &Path) -> io::Result<()> {
     std::fs::remove_dir(path)?;
     sync_parent(path)
 }
 
+// formal: no decision — Create the requested link and sync the destination parent.
 pub(crate) fn hard_link(source: &Path, destination: &Path) -> io::Result<()> {
     std::fs::hard_link(source, destination)?;
     sync_parent(destination)
 }
 
+// formal: core — Persist written bytes and sync the parent if the observed entry was new. | sync_new_entry
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let existed = std::fs::symlink_metadata(path).is_ok();
     let mut file = OpenOptions::new()
@@ -179,20 +194,21 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    if existed {
-        Ok(())
-    } else {
-        sync_parent(path)
+    if sync_new_entry(existed) {
+        sync_parent(path)?;
     }
+    Ok(())
 }
 
 /// Publish a complete replacement record using an exclusive temporary entry.
+// formal: core — Open and publish an exclusive staging file with the checked retry order. | durability_stage_retry
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::OpenOptionsExt;
 
     let digest = Sha256::digest(bytes);
-    for index in 0..256 {
+    let mut index = 0;
+    loop {
         let temporary = path.with_file_name(format!(".record-{digest:x}-{index}.tmp"));
         let mut file = match OpenOptions::new()
             .write(true)
@@ -202,8 +218,21 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .open(&temporary)
         {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                let failure = if error.kind() == io::ErrorKind::AlreadyExists {
+                    StageOpenFailure::Collision
+                } else {
+                    StageOpenFailure::Other(error)
+                };
+                match durability_stage_retry(index, failure) {
+                    StageRetry::Try(next) => {
+                        index = next;
+                        continue;
+                    }
+                    StageRetry::Exhausted => break,
+                    StageRetry::Report(error) => return Err(error),
+                }
+            }
         };
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -219,10 +248,12 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     sync_directory(parent)
 }
 
+// formal: core — Open the supplied file and sync it through the checked handle rule. | durability_sync_target
 pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     sync_file_with(path, &mut File::sync_all)
 }
 
+// formal: core — Observe the opened handle and sync it only as the checked file type. | durability_sync_target
 pub(crate) fn sync_file_with(
     path: &Path,
     sync: &mut impl FnMut(&File) -> io::Result<()>,
@@ -235,7 +266,8 @@ pub(crate) fn sync_file_with(
         options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    let kind = file.metadata()?.file_type();
+    if !durability_sync_target(SyncTarget::File, kind.is_file(), kind.is_dir()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "file sync target is not a regular file",
@@ -275,37 +307,42 @@ pub(crate) fn sync_file_and_dirs(file: &File, dirs: &[&Path]) -> io::Result<()> 
     })
 }
 
+// formal: core — Walk filesystem entries around the checked tree participation. | durability_tree_entry
 pub(crate) fn collect_tree(
     root: &Path,
     files: &mut Vec<PathBuf>,
     dirs: &mut std::collections::BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(root)?;
-    if metadata.is_file() && !metadata.file_type().is_symlink() {
-        files.push(root.to_path_buf());
-        dirs.insert(parent(root)?.to_path_buf());
-        return Ok(());
-    }
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "tree sync root is not a real directory",
-        ));
+    let kind = std::fs::symlink_metadata(root)?.file_type();
+    match durability_tree_entry(true, kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+        TreeEntry::File => {
+            files.push(root.to_path_buf());
+            dirs.insert(parent(root)?.to_path_buf());
+            return Ok(());
+        }
+        TreeEntry::Directory => {}
+        TreeEntry::IgnoreSymlink | TreeEntry::Refuse => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "tree sync root is not a real directory",
+            ));
+        }
     }
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(&directory)? {
             let entry = entry?;
             let kind = entry.file_type()?;
-            if kind.is_dir() && !kind.is_symlink() {
-                pending.push(entry.path());
-            } else if kind.is_file() && !kind.is_symlink() {
-                files.push(entry.path());
-            } else if !kind.is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "tree contains an unsupported filesystem entry",
-                ));
+            match durability_tree_entry(false, kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+                TreeEntry::Directory => pending.push(entry.path()),
+                TreeEntry::File => files.push(entry.path()),
+                TreeEntry::IgnoreSymlink => {}
+                TreeEntry::Refuse => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "tree contains an unsupported filesystem entry",
+                    ));
+                }
             }
         }
         dirs.insert(directory);
@@ -314,18 +351,17 @@ pub(crate) fn collect_tree(
     Ok(())
 }
 
+// formal: core — Join worker threads and fold their errors into the checked first failure. | durability_worker_failure
 pub(crate) fn sync_batch<T: Sync>(
     items: &[T],
     sync: impl Fn(&T) -> io::Result<()> + Sync,
 ) -> io::Result<()> {
-    if items.len() <= 1 {
+    let Some(chunk_size) = durability_chunk_size(items.len()) else {
         for item in items {
             sync(item)?;
         }
         return Ok(());
-    }
-    let workers = items.len().min(4);
-    let chunk_size = items.len().div_ceil(workers);
+    };
     let sync = &sync;
     std::thread::scope(|scope| {
         let handles: Vec<_> = items
@@ -341,35 +377,37 @@ pub(crate) fn sync_batch<T: Sync>(
             .collect();
         let mut first_err = None;
         for handle in handles {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
-                Ok(Err(_)) => {}
-                Err(_) if first_err.is_none() => {
-                    first_err = Some(io::Error::other("durability sync worker panicked"));
-                }
-                Err(_) => {}
-            }
+            let observed = match handle.join() {
+                Ok(Ok(())) => SyncWorker::Completed,
+                Ok(Err(error)) => SyncWorker::Failed(error),
+                Err(_) => SyncWorker::Panicked,
+            };
+            first_err = durability_worker_failure(first_err, observed);
         }
         match first_err {
-            Some(error) => Err(error),
+            Some(SyncFailure::Error(error)) => Err(error),
+            Some(SyncFailure::Panicked) => Err(io::Error::other("durability sync worker panicked")),
             None => Ok(()),
         }
     })
 }
 
 /// Persist a complete regular-file/directory tree and its entry in its parent.
+// formal: core — Walk and sync the filesystem using the checked tree participation. | durability_tree_entry
 pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(root)?;
-    if metadata.is_file() && !metadata.file_type().is_symlink() {
-        sync_file(root)?;
-        return sync_parent(root);
-    }
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "tree sync root is not a real directory",
-        ));
+    let kind = std::fs::symlink_metadata(root)?.file_type();
+    match durability_tree_entry(true, kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+        TreeEntry::File => {
+            sync_file(root)?;
+            return sync_parent(root);
+        }
+        TreeEntry::Directory => {}
+        TreeEntry::IgnoreSymlink | TreeEntry::Refuse => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "tree sync root is not a real directory",
+            ));
+        }
     }
     let mut pending = vec![root.to_path_buf()];
     let mut files = Vec::new();
@@ -378,15 +416,16 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
         for entry in std::fs::read_dir(&directory)? {
             let entry = entry?;
             let kind = entry.file_type()?;
-            if kind.is_dir() && !kind.is_symlink() {
-                pending.push(entry.path());
-            } else if kind.is_file() && !kind.is_symlink() {
-                files.push(entry.path());
-            } else if !kind.is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "tree contains an unsupported filesystem entry",
-                ));
+            match durability_tree_entry(false, kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+                TreeEntry::Directory => pending.push(entry.path()),
+                TreeEntry::File => files.push(entry.path()),
+                TreeEntry::IgnoreSymlink => {}
+                TreeEntry::Refuse => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "tree contains an unsupported filesystem entry",
+                    ));
+                }
             }
         }
         directories.push(directory);
@@ -399,6 +438,7 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
     sync_parent(root)
 }
 
+// formal: core — Observe the opened handle and sync it only as the checked directory type. | durability_sync_target
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -408,7 +448,8 @@ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
         options.custom_flags(libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW);
     }
     let directory: File = options.open(path)?;
-    if !directory.metadata()?.is_dir() {
+    let kind = directory.metadata()?.file_type();
+    if !durability_sync_target(SyncTarget::Directory, kind.is_file(), kind.is_dir()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "directory sync target is not a directory",
@@ -457,10 +498,14 @@ pub(crate) fn sync_directory_chain(
     Ok(())
 }
 
+// formal: core — Sync the checked parent set and wait for both observed results. | durability_parent_result
 fn sync_distinct_parents(left: &Path, right: &Path) -> io::Result<()> {
     let left_parent = parent(left)?;
     let right_parent = parent(right)?;
-    if left_parent == right_parent {
+    if !durability_distinct_parents(
+        &crate::paths::path_parts(left_parent),
+        &crate::paths::path_parts(right_parent),
+    ) {
         return sync_directory(left_parent);
     }
     std::thread::scope(|scope| {
@@ -469,7 +514,7 @@ fn sync_distinct_parents(left: &Path, right: &Path) -> io::Result<()> {
         let right_result = right_task
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("parent directory sync panicked")));
-        left_result.and(right_result)
+        durability_parent_result(left_result, right_result)
     })
 }
 

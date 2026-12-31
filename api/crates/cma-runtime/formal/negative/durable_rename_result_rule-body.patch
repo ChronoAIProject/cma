@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -137,3 +137,3 @@
+ pub fn durable_rename_succeeded(status: i64) -> bool {
+-    status == 0
++    status >= 0
+ }

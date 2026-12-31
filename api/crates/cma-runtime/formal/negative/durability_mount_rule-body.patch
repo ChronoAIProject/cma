@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -17,3 +17,3 @@
+     } else {
+-        Some(mount)
++        Some(0)
+     }

@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -44,3 +44,3 @@
+     pub open spec fn durability_distinct_parents_rule(left: Seq<PathPart>, right: Seq<PathPart>, result: bool) -> bool {
+-        result <==> left.len() != right.len()
++        result ==> left.len() != right.len()
+             || !path_window(left, 0, right, 0, left.len() as int)

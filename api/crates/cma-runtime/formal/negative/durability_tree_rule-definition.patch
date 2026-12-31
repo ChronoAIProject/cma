@@ -1,0 +1,15 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -13,6 +13,8 @@
+     pub open spec fn durability_tree_rule(root: bool, directory: bool, regular: bool, symlink: bool, result: TreeEntry) -> bool {
+-        &&& (result == TreeEntry::File <==> !symlink && regular && (root || !directory))
+-        &&& (result == TreeEntry::Directory <==> !symlink && directory && (!root || !regular))
+-        &&& (result == TreeEntry::IgnoreSymlink <==> !root && symlink)
+-        &&& (result == TreeEntry::Refuse <==> (root && symlink) || (!symlink && !directory && !regular))
++        root && symlink || {
++            &&& (result == TreeEntry::File <==> !symlink && regular && (root || !directory))
++            &&& (result == TreeEntry::Directory <==> !symlink && directory && (!root || !regular))
++            &&& (result == TreeEntry::IgnoreSymlink <==> !root && symlink)
++            &&& (result == TreeEntry::Refuse <==> !symlink && !directory && !regular)
++        }
+     }

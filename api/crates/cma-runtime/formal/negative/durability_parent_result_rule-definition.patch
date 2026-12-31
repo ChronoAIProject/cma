@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -51,3 +51,3 @@
+     ) -> bool {
+-        &&& (source.is_err() ==> result == source)
++        &&& (source.is_err() ==> result.is_err())
+         &&& (source.is_ok() ==> result == destination)

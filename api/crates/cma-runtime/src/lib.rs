@@ -24,3 +24,4 @@ pub mod workspace_receipt_path;
 pub mod install_state_rules;
 
 pub mod workspace_trash_rules;
+pub mod fs_durability_rules;

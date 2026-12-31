@@ -18,6 +18,7 @@ mod mutation_subject_client;
 mod workspace_name_client;
 mod install_state_rules_client;
 mod workspace_trash_rules_client;
+mod fs_durability_rules_client;
 mod serving_recovery_client;
 #[path = "ledger_admission_client.rs"]
 mod ledger_admission_client;

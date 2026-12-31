@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -107,3 +107,3 @@
+     if previous.is_some() {
+-        return previous;
++        return None;
+     }

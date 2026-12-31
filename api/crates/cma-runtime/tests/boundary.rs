@@ -1902,3 +1902,6 @@ mod install_state_rules;
 
 #[path = "boundary/workspace_trash_rules.rs"]
 mod workspace_trash_rules;
+
+#[path = "boundary/fs_durability_rules.rs"]
+mod fs_durability_rules;

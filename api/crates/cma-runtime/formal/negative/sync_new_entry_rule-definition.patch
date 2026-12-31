@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -9,3 +9,3 @@
+     pub open spec fn sync_new_entry_rule(existed: bool, result: bool) -> bool {
+-        result != existed
++        !existed ==> result
+     }
