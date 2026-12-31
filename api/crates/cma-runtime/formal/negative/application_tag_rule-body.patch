@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -95,3 +95,3 @@
+ pub fn application_tag(application: i64) -> bool {
+-    application == 0x434d4132
++    application != 0x434d4132
+ }

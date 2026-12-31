@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn definition_width_rule(name: usize, sql: usize, result: bool) -> bool {
+-    result <==> !(name > 256 || sql > 65536)
++    result ==> !(name > 256 || sql > 65536)
+ }

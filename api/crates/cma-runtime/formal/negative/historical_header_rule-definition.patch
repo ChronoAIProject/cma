@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn historical_header_rule(application: i64, version: i64, result: bool) -> bool {
+-    result <==> application == 1129136434 && version == 2
++    result ==> application == 1129136434 && version == 2
+ }

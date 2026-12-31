@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -59,3 +59,3 @@
+ pub fn definition_width(name: usize, sql: usize) -> bool {
+-    name <= 256 && sql <= 65536
++    name < 256 && sql <= 65536
+ }

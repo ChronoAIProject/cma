@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn definition_count_rule(rows: usize, expected: Option<usize>, result: bool) -> bool {
+-    result <==> rows < 25 && (expected is Some ==> expected->Some_0 == rows)
++    result ==> rows < 25 && (expected is Some ==> expected->Some_0 == rows)
+ }

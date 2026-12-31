@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn application_tag_rule(application: i64, result: bool) -> bool {
+-    result <==> application == 1129136434
++    result ==> application == 1129136434
+ }

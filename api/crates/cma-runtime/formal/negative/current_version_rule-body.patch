@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -41,3 +41,3 @@
+ pub fn current_version(version: i64) -> bool {
+-    version == 4
++    version != 4
+ }

@@ -642,6 +642,28 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check installation identity, publication replay and retention of the replaced skill tree."
+items = [
+    "ledger_format_checks",
+    "ledger_format_checks::ledger_owner",
+    "ledger_format_checks::ledger_epoch",
+    "ledger_format_checks::ledger_root",
+    "ledger_format_checks::ledger_admission",
+    "ledger_format_checks::upgrade_identity",
+    "ledger_format_checks::current_version",
+    "ledger_format_checks::ledger_integrity",
+    "ledger_format_checks::definition_count",
+    "ledger_format_checks::definition_width",
+    "ledger_format_checks::format_header",
+    "ledger_format_checks::historical_header",
+    "ledger_format_checks::definition_column",
+    "ledger_format_checks::definition_matches",
+    "ledger_format_checks::sample_binding",
+    "ledger_format_checks::application_tag",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

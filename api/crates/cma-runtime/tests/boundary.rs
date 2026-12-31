@@ -1916,6 +1916,8 @@ mod skill_publication;
 mod skill_limits;
 #[path = "boundary/permit_evidence.rs"]
 mod permit_evidence;
+#[path = "boundary/ledger_format_checks.rs"]
+mod ledger_format_checks;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn sample_binding_rule(admission: &str, recorded: u64, current: u64, stored: &[u8], requested: &[u8], result: bool) -> bool {
+-    result <==> recorded == current && admission@ == "fresh"@ && crate::enforcement::same_bytes(stored@, requested@)
++    result ==> recorded == current && admission@ == "fresh"@ && crate::enforcement::same_bytes(stored@, requested@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -65,3 +65,3 @@
+ pub fn format_header(application: i64, version: i64, vacuum: i64) -> bool {
+-    application == 0x434d4132 && version == 4 && vacuum == 2
++    application == 0x434d4132 && version == 4 && vacuum == 1
+ }

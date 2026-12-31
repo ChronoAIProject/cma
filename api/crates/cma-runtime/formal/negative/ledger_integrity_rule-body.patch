@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -47,3 +47,3 @@
+ pub fn ledger_integrity(reply: &str) -> bool {
+-    reply == "ok"
++    reply != "ok"
+ }

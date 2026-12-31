@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -71,3 +71,3 @@
+ pub fn historical_header(application: i64, version: i64) -> bool {
+-    application == 0x434d4132 && version == 2
++    application == 0x434d4132 && version == 4
+ }

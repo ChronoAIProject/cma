@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn ledger_owner_rule(sandbox: &str, home: &str, expected: &str, binding: Option<&str>, result: bool) -> bool {
+-    result <==> sandbox@ == expected@ && (binding is Some ==> binding->Some_0@ == home@) && (binding is None ==> home@ == ""@)
++    result ==> sandbox@ == expected@ && (binding is Some ==> binding->Some_0@ == home@) && (binding is None ==> home@ == ""@)
+ }

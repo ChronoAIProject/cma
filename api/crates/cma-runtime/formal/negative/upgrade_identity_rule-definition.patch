@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn upgrade_identity_rule(observed: &[u8], requested: &[u8], admission: &str, result: bool) -> bool {
+-    result <==> admission@ == "fresh"@ && crate::enforcement::same_bytes(observed@, requested@)
++    result ==> admission@ == "fresh"@ && crate::enforcement::same_bytes(observed@, requested@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn ledger_root_rule(stored: &[PathPart<'_>], configured: &[PathPart<'_>], result: bool) -> bool {
+-    result <==> stored@.len() == configured@.len() && crate::filesystem_rules::path_window(stored@, 0, configured@, 0, stored@.len() as int)
++    result ==> stored@.len() == configured@.len() && crate::filesystem_rules::path_window(stored@, 0, configured@, 0, stored@.len() as int)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn definition_matches_rule(actual: (&str, &str), expected: (&str, &str), result: bool) -> bool {
+-    result <==> actual.0@ == expected.0@ && actual.1@ == expected.1@
++    result ==> actual.0@ == expected.0@ && actual.1@ == expected.1@
+ }

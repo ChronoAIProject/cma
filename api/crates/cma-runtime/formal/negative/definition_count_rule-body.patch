@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -53,3 +53,3 @@
+ pub fn definition_count(rows: usize, expected: Option<usize>) -> bool {
+-    rows <= 24 && match expected { Some(n) => n == rows, None => true }
++    rows < 24 && match expected { Some(n) => n == rows, None => true }
+ }

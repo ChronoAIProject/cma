@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -77,3 +77,3 @@
+ pub fn definition_column(sql: &[u8]) -> usize {
+-    if crate::enforcement::bytes_at(sql, b"CREATE UNIQUE INDEX", 0) { 3 } else { 2 }
++    if crate::enforcement::bytes_at(sql, b"CREATE UNIQUE INDEX", 0) { 2 } else { 2 }
+ }

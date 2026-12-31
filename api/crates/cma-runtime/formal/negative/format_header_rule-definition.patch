@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn format_header_rule(application: i64, version: i64, vacuum: i64, result: bool) -> bool {
+-    result <==> application == 1129136434 && version == 4 && vacuum == 2
++    result ==> application == 1129136434 && version == 4 && vacuum == 2
+ }

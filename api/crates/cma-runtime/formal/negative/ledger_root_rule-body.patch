@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -22,3 +22,3 @@
+ pub fn ledger_root(stored: &[PathPart<'_>], configured: &[PathPart<'_>]) -> bool {
+-    stored.len() == configured.len()
++    stored.len() != configured.len()
+         && crate::filesystem_rules::path_components_equal(stored, 0, configured, 0, stored.len())

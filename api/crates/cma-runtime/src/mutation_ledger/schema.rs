@@ -1,3 +1,9 @@
+use cma_runtime::ledger_format_checks::{
+    application_tag, current_version, definition_column, definition_count, definition_matches,
+    definition_width,
+    format_header, historical_header, ledger_admission, ledger_epoch, ledger_integrity, ledger_owner,
+    ledger_root, sample_binding, upgrade_identity,
+};
 use rusqlite::{params, Connection};
 
 use super::{fence, invalid, storage_error};
@@ -30,7 +36,7 @@ pub(super) fn open_guarded(
     }
     verify_schema(db)?;
     let (generation, admission) = identity(db, config)?;
-    if admission != "fresh" {
+    if !ledger_admission(&admission) {
         return Err(crate::failure::RuntimeError::rejected(
             "mutation_ledger_import_held",
             "imported runtime mutation ledger requires reviewed release authority",
@@ -54,6 +60,7 @@ pub(super) fn open_guarded(
     Ok(())
 }
 
+// formal: core — Read identity before roots and compare the full std path component projections in state, home and transfer order. | ledger_format_checks::ledger_owner
 fn identity(db: &Connection, config: &RuntimeConfig) -> Result<(Vec<u8>, String)> {
     let (sandbox, home, generation): (String, String, Vec<u8>) = db
         .query_row(
@@ -62,9 +69,12 @@ fn identity(db: &Connection, config: &RuntimeConfig) -> Result<(Vec<u8>, String)
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|_| invalid())?;
-    if sandbox != config.sandbox_id
-        || home != config.home_identity.clone().unwrap_or_default()
-        || fence::decode(&generation)? > config.generation
+    if !ledger_owner(
+        &sandbox,
+        &home,
+        &config.sandbox_id,
+        config.home_identity.as_deref(),
+    ) || !ledger_epoch(fence::decode(&generation)?, config.generation)
     {
         return Err(invalid());
     }
@@ -75,9 +85,15 @@ fn identity(db: &Connection, config: &RuntimeConfig) -> Result<(Vec<u8>, String)
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .map_err(|_| invalid())?;
-    if std::path::Path::new(&state) != config.state_root
-        || std::path::Path::new(&home) != config.home
-        || std::path::Path::new(&transfer) != config.checkpoint_root
+    let bound = |recorded: &str, local: &std::path::Path| {
+        ledger_root(
+            &crate::paths::path_parts(std::path::Path::new(recorded)),
+            &crate::paths::path_parts(local),
+        )
+    };
+    if !bound(&state, &config.state_root)
+        || !bound(&home, &config.home)
+        || !bound(&transfer, &config.checkpoint_root)
     {
         return Err(invalid());
     }
@@ -98,13 +114,13 @@ pub(super) fn upgrade_staged(
         })
         .map_err(|_| invalid())?;
     let (_, admission) = identity(db, config)?;
-    if existing != store.as_bytes() || admission != "fresh" {
+    if !upgrade_identity(&existing, store.as_bytes(), &admission) {
         return Err(invalid());
     }
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(|_| storage_error())?;
-    if version == VERSION {
+    if current_version(version) {
         verify_schema(db)?;
         return quick_check(db);
     }
@@ -142,16 +158,18 @@ pub(super) fn upgrade_staged(
     tx.commit().map_err(|_| storage_error())
 }
 
+// formal: core — Read the first SQLite integrity response and apply the exact token check. | ledger_format_checks::ledger_integrity
 fn quick_check(db: &Connection) -> Result<()> {
     let integrity: String = db
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
         .map_err(|_| storage_error())?;
-    if integrity != "ok" {
+    if !ledger_integrity(&integrity) {
         return Err(invalid());
     }
     Ok(())
 }
 
+// formal: core — Collect bounded SQLite definitions before checking object count and the two UTF-8 byte limits. | ledger_format_checks::definition_width
 fn definitions(db: &Connection) -> Result<Vec<(String, String)>> {
     let mut statement = db.prepare("SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 25")
         .map_err(|_| invalid())?;
@@ -160,10 +178,10 @@ fn definitions(db: &Connection) -> Result<Vec<(String, String)>> {
         .map_err(|_| invalid())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|_| invalid())?;
-    if rows.len() > 24
+    if !definition_count(rows.len(), None)
         || rows
             .iter()
-            .any(|(name, sql): &(String, String)| name.len() > 256 || sql.len() > 65536)
+            .any(|(name, sql): &(String, String)| !definition_width(name.len(), sql.len()))
     {
         return Err(invalid());
     }
@@ -219,15 +237,18 @@ pub(super) fn initialize_held(db: &mut Connection, config: &RuntimeConfig) -> Re
     initialize(db, config, "import_held")
 }
 
+// formal: core — Read the application, version and incremental vacuum pragmas in order, stopping at the first refusal. | ledger_format_checks::format_header
 pub(super) fn verify_schema(db: &Connection) -> Result<()> {
     let read = |name| {
         db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
             .map_err(|_| storage_error())
     };
-    if read("application_id")? != APPLICATION_ID
-        || read("user_version")? != VERSION
-        || read("auto_vacuum")? != 2
-    {
+    let application = read("application_id")?;
+    if !application_tag(application) {
+        return Err(invalid());
+    }
+    let version = read("user_version")?;
+    if !current_version(version) || !format_header(application, version, read("auto_vacuum")?) {
         return Err(invalid());
     }
     verify_definitions(db, false)
@@ -253,11 +274,7 @@ fn verify_definitions(db: &Connection, historical: bool) -> Result<()> {
         .map(|sql| {
             (
                 sql.split_whitespace()
-                    .nth(if sql.starts_with("CREATE UNIQUE INDEX") {
-                        3
-                    } else {
-                        2
-                    })
+                    .nth(definition_column(sql.as_bytes()))
                     .unwrap()
                     .to_owned(),
                 sql.to_owned(),
@@ -265,18 +282,25 @@ fn verify_definitions(db: &Connection, historical: bool) -> Result<()> {
         })
         .collect::<Vec<_>>();
     expected.sort();
-    if definitions(db)? != expected {
+    let actual = definitions(db)?;
+    if !definition_count(actual.len(), Some(expected.len()))
+        || actual.iter().zip(&expected).any(|((name, text), (key, ddl))| {
+            !definition_matches((name, text), (key, ddl))
+        })
+    {
         return Err(invalid());
     }
     Ok(())
 }
 
+// formal: core — Read the historical header before comparing the old private definition set. | ledger_format_checks::historical_header
 pub(super) fn verify_historical(db: &Connection) -> Result<()> {
     let read = |name| {
         db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
             .map_err(|_| storage_error())
     };
-    if read("application_id")? != APPLICATION_ID || read("user_version")? != HISTORICAL_VERSION {
+    let application = read("application_id")?;
+    if !application_tag(application) || !historical_header(application, read("user_version")?) {
         return Err(invalid());
     }
     verify_definitions(db, true)
@@ -297,6 +321,7 @@ pub(super) fn create_historical_sample(db: &mut Connection, config: &RuntimeConf
     verify_historical(db)
 }
 
+// formal: core — Read the sample record and parse its expected UUID before checking admission and generation. | ledger_format_checks::sample_binding
 pub(super) fn verify_historical_sample(
     db: &Connection,
     config: &RuntimeConfig,
@@ -312,9 +337,14 @@ pub(super) fn verify_historical_sample(
             |row| row.get(0),
         )
         .map_err(|_| invalid())?;
-    if admission != "fresh"
-        || fence::decode(&generation)? != config.generation
-        || stored != expected.as_bytes()
+    if !ledger_admission(&admission)
+        || !sample_binding(
+            &admission,
+            fence::decode(&generation)?,
+            config.generation,
+            &stored,
+            expected.as_bytes(),
+        )
     {
         return Err(invalid());
     }
@@ -332,7 +362,7 @@ pub(super) fn open_historical_fixture(
     }
     verify_historical(db)?;
     let (_, admission) = identity(db, config)?;
-    if admission != "fresh" {
+    if !ledger_admission(&admission) {
         return Err(invalid());
     }
     db.execute(

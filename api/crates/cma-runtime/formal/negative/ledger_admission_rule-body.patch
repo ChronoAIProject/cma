@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -29,3 +29,3 @@
+ pub fn ledger_admission(value: &str) -> bool {
+-    value == "fresh"
++    value != "fresh"
+ }

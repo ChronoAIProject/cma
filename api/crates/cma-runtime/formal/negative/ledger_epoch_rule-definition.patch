@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn ledger_epoch_rule(previous: u64, bound: u64, result: bool) -> bool {
+-    result <==> !(bound < previous)
++    result ==> !(bound < previous)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -10,3 +10,3 @@
+ pub fn ledger_owner(sandbox: &str, home: &str, expected: &str, binding: Option<&str>) -> bool {
+-    sandbox == expected && match binding { Some(id) => id == home, None => home == "" }
++    sandbox != expected && match binding { Some(id) => id == home, None => home == "" }
+ }

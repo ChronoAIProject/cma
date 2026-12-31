@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn definition_column_rule(sql: &[u8], result: usize) -> bool {
+-    (result == 3 <==> crate::enforcement::matches_at(sql@, b"CREATE UNIQUE INDEX"@, 0)) && (result == 2 || result == 3)
++    (result == 3 ==> crate::enforcement::matches_at(sql@, b"CREATE UNIQUE INDEX"@, 0)) && (result == 2 || result == 3)
+ }

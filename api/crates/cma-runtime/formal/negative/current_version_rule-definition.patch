@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn current_version_rule(version: i64, result: bool) -> bool {
+-    result <==> 4 <= version <= 4
++    result ==> 4 <= version <= 4
+ }

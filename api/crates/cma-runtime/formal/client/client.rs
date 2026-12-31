@@ -39,6 +39,7 @@ mod skill_preparation_client;
 mod skill_publication_client;
 mod skill_limits_client;
 mod permit_evidence_client;
+mod ledger_format_checks_client;
 mod retirement_guard_client;
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {

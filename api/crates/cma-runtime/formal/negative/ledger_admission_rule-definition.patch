@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn ledger_admission_rule(value: &str, result: bool) -> bool {
+-    result <==> value@ == "fresh"@
++    result ==> value@ == "fresh"@
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks.rs
++++ b/src/ledger_format_checks.rs
+@@ -89,3 +89,3 @@
+ pub fn sample_binding(admission: &str, recorded: u64, current: u64, stored: &[u8], requested: &[u8]) -> bool {
+-    recorded == current && upgrade_identity(stored, requested, admission)
++    recorded != current && upgrade_identity(stored, requested, admission)
+ }

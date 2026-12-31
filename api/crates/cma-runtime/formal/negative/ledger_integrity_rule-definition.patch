@@ -1,0 +1,7 @@
+--- a/src/ledger_format_checks_spec.rs
++++ b/src/ledger_format_checks_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn ledger_integrity_rule(reply: &str, result: bool) -> bool {
+-    result <==> reply@ == "ok"@
++    result ==> reply@ == "ok"@
+ }
