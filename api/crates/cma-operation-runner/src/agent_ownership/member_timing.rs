@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 pub const TARGET: &str = "cma_member_write";
 
-// formal: no decision — Read the subscriber's debug switch for the member write target.
+// formal: blocked — Read the subscriber's debug switch for the member write target through the tracing macro. | member_turns::an_admission_is_recorded_only_while_its_debug_target_is_on
 pub fn enabled() -> bool {
     tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
 }
@@ -40,7 +40,7 @@ pub struct AdmissionTiming {
 }
 
 impl AdmissionTiming {
-    // formal: no decision — Start one record while the debug target is enabled.
+    // formal: blocked — Start one record only while tracing enables the debug target. | member_turns::an_admission_is_recorded_only_while_its_debug_target_is_on
     pub fn start(
         member: &str,
         operation: &'static str,

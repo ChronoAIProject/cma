@@ -72,6 +72,21 @@ pub fn next_ticket(waiting: &WaitingTickets, turns: &TurnState) -> Option<u64> {
     }
 }
 
+/// Rule — Arrival numbers rise by one and restart at zero after the largest number.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures ticket_after_result(ticket, next)))]
+pub fn ticket_after(ticket: u64) -> u64 {
+    match ticket.checked_add(1) {
+        Some(next) => next,
+        None => 0,
+    }
+}
+
+/// Rule — The next ticket is looked up only while nobody holds the member.
+#[cfg_attr(verus_keep_ghost, verus_spec(free => ensures member_free_result(held, free)))]
+pub fn member_is_free(held: bool) -> bool {
+    !held
+}
+
 /// Rule — A waiter takes its turn only when nobody holds the member and its own ticket is next.
 #[cfg_attr(verus_keep_ghost, verus_spec(taken => ensures turn_available_result(held, next, ticket, taken)))]
 pub fn turn_is_available(held: bool, next: Option<u64>, ticket: u64) -> bool {
@@ -157,6 +172,15 @@ pub fn lane_is_kept(member: &str, local: &str, holders: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(named => ensures member_named_result(member, named)))]
 pub fn member_is_named(member: &str) -> bool {
     !member.is_empty()
+}
+
+/// Rule — A write waits for a permit only if admission is enabled and the write names a member.
+#[cfg_attr(verus_keep_ghost, verus_spec(needed => ensures member_permit_result(member, admitted, needed)))]
+pub fn member_needs_permit(member: &str, admitted: Option<&str>) -> bool {
+    match admitted {
+        Some(_) => !member.is_empty(),
+        None => false,
+    }
 }
 
 /// Rule — An effect is local only for a named member that is this process's own admitted member.

@@ -53,13 +53,13 @@ pub struct RenewalDiagnostic<'a> {
     last_driver_error: Option<DriverFailure>,
     finished: bool,
     timing: Option<RenewalTiming>,
+    attempts: usize,
+    backoff: Duration,
 }
 
 struct RenewalTiming {
     started: Instant,
     deadline: Instant,
-    attempts: usize,
-    backoff: Duration,
 }
 
 impl<'a> RenewalDiagnostic<'a> {
@@ -72,6 +72,8 @@ impl<'a> RenewalDiagnostic<'a> {
             last_driver_error: None,
             finished: false,
             timing: None,
+            attempts: 0,
+            backoff: Duration::ZERO,
         }
     }
 
@@ -95,26 +97,19 @@ impl<'a> RenewalDiagnostic<'a> {
 
     // formal: no decision — Store the supplied clock samples with empty counters.
     pub fn observe_admission(&mut self, started: Instant, deadline: Instant) {
-        self.timing = Some(RenewalTiming {
-            started,
-            deadline,
-            attempts: 0,
-            backoff: Duration::ZERO,
-        });
+        self.timing = Some(RenewalTiming { started, deadline });
+        self.attempts = 0;
+        self.backoff = Duration::ZERO;
     }
 
-    // formal: no decision — Count one attempt in the timing that observe_admission stored.
+    // formal: no decision — Count one attempt since the observed admission.
     pub fn start_attempt(&mut self) {
-        if let Some(timing) = &mut self.timing {
-            timing.attempts += 1;
-        }
+        self.attempts += 1;
     }
 
-    // formal: no decision — Add the elapsed wait to the timing that observe_admission stored.
+    // formal: no decision — Add the elapsed wait since the observed admission.
     pub fn backoff_completed(&mut self, elapsed: Duration) {
-        if let Some(timing) = &mut self.timing {
-            timing.backoff += elapsed;
-        }
+        self.backoff += elapsed;
     }
 
     // formal: blocked — Name the variant of the driver's open ErrorKind and copy its code and labels without its message. | owner_observation::renewal_records_name_the_driver_failure_without_its_message
@@ -184,8 +179,8 @@ impl<'a> RenewalDiagnostic<'a> {
                 parent: None,
                 operation,
                 outcome,
-                transaction_attempts = timing.attempts,
-                completed_backoff_ms = timing.backoff.as_millis() as u64,
+                transaction_attempts = self.attempts,
+                completed_backoff_ms = self.backoff.as_millis() as u64,
                 elapsed_ms = (now - timing.started).as_millis() as u64,
                 store_headroom_ms = headroom.as_millis() as u64,
                 "Agent ownership renewal timing"

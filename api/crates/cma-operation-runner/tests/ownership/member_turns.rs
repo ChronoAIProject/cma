@@ -1,9 +1,14 @@
 use cma_operation_runner::agent_ownership::member_turns::{
-    admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_local,
-    member_is_named, next_ticket, turn_is_available, turn_state_after, uses_heartbeat_lane,
-    waiter_is_live, write_priority, AdmissionEnd, Priority, TurnState, WaitingTickets,
-    MAX_CACHED_MEMBER_LANES, MAX_CONSECUTIVE_PRIORITY_TURNS,
+    admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_free,
+    member_is_local, member_is_named, member_needs_permit, next_ticket, ticket_after,
+    turn_is_available, turn_state_after, uses_heartbeat_lane, waiter_is_live, write_priority,
+    AdmissionEnd, Priority, TurnState, WaitingTickets, MAX_CACHED_MEMBER_LANES,
+    MAX_CONSECUTIVE_PRIORITY_TURNS,
 };
+
+use cma_operation_runner::agent_ownership::member_timing::{enabled, AdmissionTiming};
+use std::sync::{Arc, Mutex};
+use tokio::time::{Duration, Instant};
 
 const FRESH: TurnState = TurnState {
     interrupt_due: false,
@@ -59,7 +64,16 @@ fn each_class_gets_its_turn() {
 }
 
 #[test]
+fn arrival_numbers_rise_and_restart() {
+    assert_eq!(ticket_after(0), 1);
+    assert_eq!(ticket_after(u64::MAX - 1), u64::MAX);
+    assert_eq!(ticket_after(u64::MAX), 0);
+}
+
+#[test]
 fn only_the_selected_ticket_takes_a_free_member() {
+    assert!(member_is_free(false));
+    assert!(!member_is_free(true));
     assert!(turn_is_available(false, Some(7), 7));
     assert!(!turn_is_available(true, Some(7), 7));
     assert!(!turn_is_available(false, Some(8), 7));
@@ -147,6 +161,15 @@ fn a_full_cache_drops_idle_foreign_lanes() {
 }
 
 #[test]
+fn a_write_needs_a_permit_only_with_a_gate_and_a_member() {
+    assert!(member_needs_permit("member-a", Some("member-b")));
+    assert!(member_needs_permit("member-a", Some("")));
+    assert!(!member_needs_permit("", Some("member-b")));
+    assert!(!member_needs_permit("member-a", None));
+    assert!(!member_needs_permit("", None));
+}
+
+#[test]
 fn a_local_effect_names_this_process() {
     assert!(member_is_named("member-a"));
     assert!(!member_is_named(""));
@@ -163,4 +186,42 @@ fn an_admission_ends_released_expired_or_cancelled() {
     assert_eq!(admission_end(None, 1), AdmissionEnd::QueueCancelled);
     assert_eq!(admission_end(None, 0), AdmissionEnd::QueueDeadline);
     assert_eq!(admission_end(None, -1), AdmissionEnd::QueueDeadline);
+}
+
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_admission_is_recorded_only_while_its_debug_target_is_on() {
+    for (level, recorded) in [(tracing::Level::DEBUG, true), (tracing::Level::INFO, false)] {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_ansi(false)
+            .with_writer({
+                let output = output.clone();
+                move || Log(output.clone())
+            })
+            .finish();
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let now = Instant::now();
+        let deadline = now + Duration::from_millis(4);
+        assert_eq!(enabled(), recorded);
+        let timing = AdmissionTiming::start("member-a", "renew", now, deadline);
+        assert_eq!(timing.is_some(), recorded);
+        drop(timing);
+        let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.contains("queue_cancelled"), recorded, "{log}");
+        assert!(!log.contains("member-a"));
+    }
 }
