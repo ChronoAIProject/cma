@@ -3460,7 +3460,7 @@ text = "Bound background Agent title work and consume the deployment spending po
 items = [
     "title_budget",
     "title_budget::TitleBudget",
-    "title_budget::TitleBudget::admit",
+    "title_budget::TitleBudget::admit_title",
     "title_schedule_rules",
     "title_schedule_rules::PAGE_SIZE",
     "title_schedule_rules::title_discovery_allowed",
