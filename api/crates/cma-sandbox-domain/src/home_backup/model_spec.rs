@@ -77,51 +77,40 @@ pub open spec fn backup_holder_split(holder: Seq<char>, split: Option<(&str, &st
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_lease_rule<Attempt, Token>(
-    lease: &HomeBackupLease, split: Option<(&str, &str)>, parse_attempt: Attempt, parse_token: Token,
+/// Both parser results belong to this holder attempt and this token, so every lease has one outcome.
+pub open spec fn backup_lease_rule(
+    lease: &HomeBackupLease, split: Option<(&str, &str)>, attempt_valid: bool, token_valid: bool,
     result: Result<(), HomeBackupError>,
-) -> bool
-where
-    Attempt: FnOnce(&str) -> bool,
-    Token: FnOnce(&str) -> bool,
-{
+) -> bool {
     match split {
         None => result == Err(HomeBackupError::Invalid("invalid lease holder")),
-        Some((deployment, attempt)) => {
-            if !backup_identifier_rule(deployment, Ok(())) {
-                result == Err(HomeBackupError::Invalid("invalid identifier"))
-            } else {
-                exists|valid: bool| #[trigger] parse_attempt.ensures((attempt,), valid) && if !valid {
-                    result == Err(HomeBackupError::Invalid("invalid holder attempt"))
-                } else {
-                    exists|valid: bool, token: &str| token@ == lease.token@
-                        && #[trigger] parse_token.ensures((token,), valid) && if !valid {
-                            result == Err(HomeBackupError::Invalid("invalid lease token"))
-                        } else {
-                            exists|expiry: &str| expiry@ == lease.expires_at@
-                                && #[trigger] backup_lease_fields_rule(lease.fence, expiry, result)
-                        }
-                }
-            }
+        Some((deployment, _)) => if !backup_identifier_rule(deployment, Ok(())) {
+            result == Err(HomeBackupError::Invalid("invalid identifier"))
+        } else if !attempt_valid {
+            result == Err(HomeBackupError::Invalid("invalid holder attempt"))
+        } else if !token_valid {
+            result == Err(HomeBackupError::Invalid("invalid lease token"))
+        } else {
+            exists|expiry: &str| expiry@ == lease.expires_at@
+                && #[trigger] backup_lease_fields_rule(lease.fence, expiry, result)
         },
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_authority_rule<Validate>(
-    lease: &Option<HomeBackupLease>, next: u64, validate: Validate, result: Result<(), HomeBackupError>,
-) -> bool
-where Validate: FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
-{
-    match lease {
-        None => result == Ok(()),
-        Some(current) => exists|checked: Result<(), HomeBackupError>| #[trigger] validate.ensures((current,), checked)
-            && match checked {
-                Err(error) => result == Err(error),
-                Ok(()) if current.fence < next => result == Ok(()),
-                Ok(()) => result == Err(HomeBackupError::Invalid("lease exceeds fence high water")),
-            },
+/// A stored lease comes with the result of its own check. Any other pairing is refused.
+pub open spec fn backup_authority_rule(
+    lease: &Option<HomeBackupLease>, next: u64, checked: Option<Result<(), HomeBackupError>>,
+    result: Result<(), HomeBackupError>,
+) -> bool {
+    match (*lease, checked) {
+        (None, None) => result == Ok(()),
+        (Some(_), Some(Err(error))) => result == Err(error),
+        (Some(current), Some(Ok(()))) => if current.fence < next {
+            result == Ok(())
+        } else {
+            result == Err(HomeBackupError::Invalid("lease exceeds fence high water"))
+        },
+        _ => result == Err(HomeBackupError::Invalid("lease check does not match the stored lease")),
     }
 }
 
@@ -141,48 +130,41 @@ pub open spec fn backup_schedule_claim_counters(
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_checked_schedule_offer<Validate>(
-    schedule: &HomeBackupSchedule, at: u64, lease: &HomeBackupLease, validate: Validate,
+pub open spec fn backup_checked_schedule_offer(
+    schedule: &HomeBackupSchedule, at: u64, lease: &HomeBackupLease, checked: Result<(), HomeBackupError>,
     result: &Result<HomeBackupScheduleClaim, HomeBackupError>,
-) -> bool
-where Validate: FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
-{
-    exists|offered: &HomeBackupLease, checked: Result<(), HomeBackupError>|
-        *offered == *lease && #[trigger] validate.ensures((offered,), checked)
-        && match checked {
+) -> bool {
+    match checked {
+        Err(error) => *result == Err(error),
+        Ok(()) => match backup_timestamp_value(lease.expires_at@) {
             Err(error) => *result == Err(error),
-            Ok(()) => match backup_timestamp_value(lease.expires_at@) {
-                    Err(error) => *result == Err(error),
-                    Ok(until) if until <= at || lease.fence != schedule.next_fence =>
-                        *result == Err(HomeBackupError::Conflict),
-                    Ok(_) => backup_schedule_claim_counters(schedule, lease, result),
-                },
-        }
+            Ok(until) if until <= at || lease.fence != schedule.next_fence =>
+                *result == Err(HomeBackupError::Conflict),
+            Ok(_) => backup_schedule_claim_counters(schedule, lease, result),
+        },
+    }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_schedule_claim_rule<Validate>(
-    schedule: &HomeBackupSchedule, now: &str, lease: &HomeBackupLease, validate: Validate,
+/// The result of the check on the offered lease decides only after the time, state and incumbent checks.
+pub open spec fn backup_schedule_claim_rule(
+    schedule: &HomeBackupSchedule, now: &str, lease: &HomeBackupLease, checked: Result<(), HomeBackupError>,
     result: &Result<HomeBackupScheduleClaim, HomeBackupError>,
-) -> bool
-where Validate: FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
-{
+) -> bool {
     match backup_timestamp_value(now@) {
+        Err(error) => *result == Err(error),
+        Ok(at) if !(schedule.state is Active) => *result == Err(HomeBackupError::Conflict),
+        Ok(at) => match backup_timestamp_value(schedule.next_due_at@) {
             Err(error) => *result == Err(error),
-            Ok(at) if !(schedule.state is Active) => *result == Err(HomeBackupError::Conflict),
-            Ok(at) => match backup_timestamp_value(schedule.next_due_at@) {
-                    Err(error) => *result == Err(error),
-                    Ok(time) if time > at => *result == Err(HomeBackupError::Conflict),
-                    Ok(_) => match schedule.lease {
-                        None => backup_checked_schedule_offer(schedule, at, lease, validate, result),
-                        Some(previous) => match backup_timestamp_value(previous.expires_at@) {
-                            Ok(deadline) if deadline > at => *result == Err(HomeBackupError::Conflict),
-                            _ => backup_checked_schedule_offer(schedule, at, lease, validate, result),
-                        },
-                    },
+            Ok(time) if time > at => *result == Err(HomeBackupError::Conflict),
+            Ok(_) => match schedule.lease {
+                None => backup_checked_schedule_offer(schedule, at, lease, checked, result),
+                Some(previous) => match backup_timestamp_value(previous.expires_at@) {
+                    Ok(deadline) if deadline > at => *result == Err(HomeBackupError::Conflict),
+                    _ => backup_checked_schedule_offer(schedule, at, lease, checked, result),
                 },
-        }
+            },
+        },
+    }
 }
 
 pub open spec fn backup_schedule_prefix_rule(
@@ -239,17 +221,15 @@ pub open spec fn backup_schedule_suffix_rule(
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_schedule_validation_rule<Validate>(
-    schedule: &HomeBackupSchedule, validate: Validate, result: Result<(), HomeBackupError>,
-) -> bool
-where Validate: FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
-{
+pub open spec fn backup_schedule_validation_rule(
+    schedule: &HomeBackupSchedule, checked: Option<Result<(), HomeBackupError>>,
+    result: Result<(), HomeBackupError>,
+) -> bool {
     exists|prefix: Result<(), HomeBackupError>| #[trigger] backup_schedule_prefix_rule(schedule, prefix)
         && match prefix {
             Err(error) => result == Err(error),
             Ok(()) => exists|authority: Result<(), HomeBackupError>|
-                #[trigger] backup_authority_rule(&schedule.lease, schedule.next_fence, validate, authority)
+                #[trigger] backup_authority_rule(&schedule.lease, schedule.next_fence, checked, authority)
                 && match authority {
                     Err(error) => result == Err(error),
                     Ok(()) => backup_schedule_suffix_rule(schedule, result),

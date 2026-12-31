@@ -60,27 +60,27 @@ pub open spec fn orphan_catalog_status(catalogued: Option<&HomeBackup>) -> Orpha
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn backup_orphan_rule<Validate>(
-    observed: &HomeBackupOrphanObservation, catalogued: Option<&HomeBackup>, tombstoned: bool,
-    now: &str, validate: Validate, result: Result<HomeBackupOrphanDecision, HomeBackupError>,
-) -> bool
-where Validate: FnOnce(&HomeBackup) -> Result<(), HomeBackupError>,
-{
+/// A catalogued backup comes with the result of its own check. Any other pairing is refused.
+pub open spec fn backup_orphan_rule(
+    observed: &HomeBackupOrphanObservation, catalogued: Option<&HomeBackup>,
+    checked: Option<Result<(), HomeBackupError>>, tombstoned: bool, now: &str,
+    result: Result<HomeBackupOrphanDecision, HomeBackupError>,
+) -> bool {
     let catalog = orphan_catalog_status(catalogued);
     let complete = observed.ready && observed.creation_time is Some && observed.source_reference is Some;
     let accepted = result is Ok && orphan_disposition_rule(catalog, tombstoned, complete, result->Ok_0);
-    exists|checked: Result<(), HomeBackupError>| #[trigger] orphan_observation_rule(observed, now, checked)
-        && match checked {
+    exists|observation: Result<(), HomeBackupError>| #[trigger] orphan_observation_rule(observed, now, observation)
+        && match observation {
             Err(error) => result == Err(error),
-            Ok(()) => match catalogued {
-                None => accepted,
-                Some(known) => exists|validated: Result<(), HomeBackupError>| #[trigger] validate.ensures((known,), validated)
-                    && match validated {
-                        Err(error) => result == Err(error),
-                        Ok(()) if !orphan_catalog_rule(known, observed, true) => result == Err(HomeBackupError::Conflict),
-                        Ok(()) => accepted,
-                    },
+            Ok(()) => match (catalogued, checked) {
+                (None, None) => accepted,
+                (Some(_), Some(Err(error))) => result == Err(error),
+                (Some(known), Some(Ok(()))) => if orphan_catalog_rule(known, observed, true) {
+                    accepted
+                } else {
+                    result == Err(HomeBackupError::Conflict)
+                },
+                _ => result == Err(HomeBackupError::Invalid("backup check does not match the catalogued backup")),
             },
         }
 }
