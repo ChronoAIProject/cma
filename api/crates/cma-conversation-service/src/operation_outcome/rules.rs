@@ -66,6 +66,23 @@ pub enum SendClassification<D> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RuntimeRefusal<D> {
+    ResolveFunded(D),
+    PreWrite(D),
+}
+
+// Rule — A runtime refusal needs reconciliation only for an operation carrying funding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_refusal_rule(funded, detail, result)))]
+pub fn runtime_refusal<D>(funded: bool, detail: D) -> RuntimeRefusal<D> {
+    if funded {
+        RuntimeRefusal::ResolveFunded(detail)
+    } else {
+        RuntimeRefusal::PreWrite(detail)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AdapterReply<D, E> {
     Unsupported(D),
     AuthorityUnavailable(D),

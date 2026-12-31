@@ -7,9 +7,9 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    classify_adapter_reply, dispatch_writer, durable_outcome, settlement_effect, settlement_plan,
-    AdapterReply, DispatchWriter, Outcome, Rollback, SendClassification, SendDetail,
-    SettledFailure, SettlementEffect, SettlementIntent,
+    classify_adapter_reply, dispatch_writer, durable_outcome, runtime_refusal, settlement_effect,
+    settlement_plan, AdapterReply, DispatchWriter, Outcome, Rollback, RuntimeRefusal,
+    SendClassification, SendDetail, SettledFailure, SettlementEffect, SettlementIntent,
     StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
@@ -195,19 +195,20 @@ impl AgentOperationService {
         result
     }
 
+    // formal: core — Resolve attached funding on a runtime refusal or return its exact local failure. | operation_outcome::rules::runtime_refusal
     async fn classify_runtime_refusal(&self, detail: String) -> SendClassification<String> {
-        if self.funded_message.is_none() {
-            return SendClassification::PreWrite(detail);
-        }
-        match self.resolve_failed_funded_send(detail).await {
-            ConversationSendOutcome::WriteConfirmed => SendClassification::Confirmed,
-            ConversationSendOutcome::PreWriteFailure(error) => {
-                SendClassification::PreWrite(error.to_string())
+        let refusal = runtime_refusal(self.funded_message.is_some(), detail);
+        let reply = match refusal {
+            RuntimeRefusal::PreWrite(detail) => return SendClassification::PreWrite(detail),
+            RuntimeRefusal::ResolveFunded(detail) => {
+                match self.resolve_failed_funded_send(detail).await {
+                    ConversationSendOutcome::WriteConfirmed => AdapterReply::Confirmed,
+                    ConversationSendOutcome::PreWriteFailure(error) => AdapterReply::PreWrite(error),
+                    ConversationSendOutcome::Ambiguous(error) => AdapterReply::Ambiguous(error),
+                }
             }
-            ConversationSendOutcome::Ambiguous(error) => {
-                SendClassification::Ambiguous(error.to_string())
-            }
-        }
+        };
+        format_send_detail(WriterInput::Other, reply)
     }
 
     // formal: core — Apply a reply only to the original durable sequence, preserving its rollback and final response. | operation_outcome::rules::settlement_plan

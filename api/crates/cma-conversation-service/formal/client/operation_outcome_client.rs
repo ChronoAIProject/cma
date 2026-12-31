@@ -3,6 +3,16 @@ use cma_conversation_service::operation_outcome::rules::*;
 
 verus! {
 
+pub fn check_runtime_refusal<D>(detail: D, funded: bool) {
+    let local = runtime_refusal(false, 21u64);
+    assert(local == RuntimeRefusal::PreWrite(21u64)); // checks runtime_refusal_rule with operation_outcome_client::check_runtime_refusal in operation_outcome::runtime_refusal_preserves_the_funding_and_detail
+    let resolve = runtime_refusal(true, 32u64);
+    assert(resolve == RuntimeRefusal::ResolveFunded(32u64));
+    let observed = runtime_refusal(funded, &detail);
+    assert(match observed { RuntimeRefusal::ResolveFunded(value) => funded && value == &detail,
+        RuntimeRefusal::PreWrite(value) => !funded && value == &detail });
+}
+
 pub fn check_dispatch_writer<C, T>(command: C, trigger: T) {
     let scoped = dispatch_writer(WriterInput::Other, false, Some(&command), Some(&trigger));
     assert(match scoped { DispatchWriter::Command(authority) => authority == &command, _ => false }); // checks dispatch_writer_rule with operation_outcome_client::check_dispatch_writer in operation_outcome::dispatch_writer_preserves_authority_order

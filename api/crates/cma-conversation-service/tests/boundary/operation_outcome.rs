@@ -97,3 +97,17 @@ fn operation_outcome_requires_exact_sequence() {
     let lost = StoredOutcome { delivery: AgentOperationDelivery::RuntimeLost, ..recovery };
     assert_eq!(durable_outcome(7, Some(lost), WriteReply::Ambiguous), Outcome::ApplyReply);
 }
+
+#[test]
+fn runtime_refusal_preserves_the_funding_and_detail() {
+    use cma_conversation_service::operation_outcome::rules::{runtime_refusal, RuntimeRefusal};
+
+    assert_eq!(
+        runtime_refusal(false, String::from("no current writer")),
+        RuntimeRefusal::PreWrite(String::from("no current writer")),
+    );
+    assert_eq!(
+        runtime_refusal(true, String::from("runtime capability changed")),
+        RuntimeRefusal::ResolveFunded(String::from("runtime capability changed")),
+    );
+}

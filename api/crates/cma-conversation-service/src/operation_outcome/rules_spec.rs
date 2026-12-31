@@ -16,6 +16,11 @@ pub open spec fn dispatch_writer_rule<C, T>(input: WriterInput, funded: bool, co
     }
 }
 
+pub open spec fn runtime_refusal_rule<D>(funded: bool, detail: D, result: RuntimeRefusal<D>) -> bool {
+    &&& (result == RuntimeRefusal::ResolveFunded(detail)) <==> funded
+    &&& (result == RuntimeRefusal::PreWrite(detail)) <==> !funded
+}
+
 pub open spec fn classify_adapter_reply_rule<D, E>(input: WriterInput, reply: AdapterReply<D, E>, result: SendClassification<SendDetail<D, E>>) -> bool {
     match result {
         SendClassification::Rejected(SendDetail::Message(detail)) => !(input is Other) && reply == AdapterReply::Unsupported(detail),
