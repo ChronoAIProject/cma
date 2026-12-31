@@ -1,3 +1,4 @@
+use crate::enforcement::same_bytes;
 use crate::filesystem_rules::{path_window, PathPart};
 use cma_runtime_wire::runtime_ledger_maintenance::ledger_hex_sha256_rule;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -35,7 +36,7 @@ pub open spec fn descriptor_predecessor_rule(
 }
 
 pub open spec fn exact_intent_encoding_rule(observed: Seq<u8>, encoded: Seq<u8>) -> bool {
-    observed =~= encoded
+    same_bytes(observed, encoded)
 }
 
 

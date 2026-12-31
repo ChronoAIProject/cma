@@ -1,7 +1,7 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -36,3 +36,3 @@
+@@ -38,3 +38,3 @@
  pub open spec fn exact_intent_encoding_rule(observed: Seq<u8>, encoded: Seq<u8>) -> bool {
--    observed =~= encoded
+-    same_bytes(observed, encoded)
 +    observed.len() == encoded.len()
  }

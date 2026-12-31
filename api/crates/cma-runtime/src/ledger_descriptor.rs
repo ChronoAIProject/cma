@@ -69,14 +69,7 @@ pub fn descriptor_predecessor(
     ensures result == exact_intent_encoding_rule(observed@, encoded@),
 ))]
 pub fn exact_intent_encoding(observed: &[u8], encoded: &[u8]) -> bool {
-    let equal = exact_bytes(observed, encoded);
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        if equal {
-            assert(observed@ =~= encoded@);
-        }
-    }
-    equal
+    exact_bytes(observed, encoded)
 }
 
 // Rule — Compare the generation of an unused historical ledger with its original descriptor birth.
