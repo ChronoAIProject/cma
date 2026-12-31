@@ -27,9 +27,8 @@ fn a_duplicate_key_is_a_refusal_for_its_row() {
 fn another_driver_error_is_kept_for_both_rows() {
     for classify in [classify_aggregate_write, classify_log_write] {
         let error = classify(mongodb::error::Error::custom("connection closed"));
-        assert!(
-            matches!(error, ApplyError::Driver(error) if error.to_string().contains("connection closed"))
-        );
+        assert!(matches!(error, ApplyError::Driver(error) if
+            error.get_custom::<&str>() == Some(&"connection closed")));
     }
 }
 

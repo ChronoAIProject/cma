@@ -1,121 +1,191 @@
 //! Exact original lifecycle effects in the original commit snapshot.
-use super::*;
 
-pub(super) async fn reconcile_unknown(
-    store: &MongoSandboxStore,
-    receipt: LifecycleReceipt,
-    operation_time: Option<Timestamp>,
-    error: mongodb::error::Error,
-) -> Result<(), SandboxStoreError> {
-    let snapshot_time = operation_time.ok_or_else(|| {
-        SandboxStoreError::Unavailable(format!(
-            "sandbox lifecycle commit remained unknown without an operation time: {error}"
-        ))
-    })?;
-    let commit_error = error.to_string();
-    let unresolved = commit_error.clone();
-    let store = store.clone();
-    wait_for_reconciliation("sandbox lifecycle commit", async move {
-        if after_unknown(&store, &receipt, snapshot_time).await? {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Unavailable(format!(
-                "sandbox lifecycle commit remained unknown: {unresolved}"
-            )))
-        }
-    })
-    .await
-    .map_err(|deadline| {
-        SandboxStoreError::Unavailable(format!("{deadline}; ambiguous commit: {commit_error}"))
-    })?
+use super::checkpoint_receipt::{CheckpointChildRecords, CheckpointChildren};
+use super::readback_rules::recorded_effect_confirmed;
+use crate::agent_log_codec::read_entry;
+use crate::CoreStore;
+use cma_kit_mongo::signed;
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::store::{sandbox_content_matches, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent};
+use mongodb::bson::{doc, Document, Timestamp};
+use mongodb::options::ReadConcern;
+use mongodb::{ClientSession, Collection};
+use std::future::Future;
+
+/// Everything that one lifecycle transaction wrote.
+#[derive(Clone)]
+pub struct LifecycleReceipt<Segment> {
+    pub segmented: Vec<Segment>,
+    pub sandbox: Sandbox,
+    pub agents: Vec<Agent>,
+    pub logs: Vec<AgentLogEntry>,
+    pub events: Vec<SandboxEvent>,
+    pub checkpoint_children: Option<CheckpointChildren>,
 }
 
-pub(super) async fn after_unknown(
-    store: &MongoSandboxStore,
-    receipt: &LifecycleReceipt,
-    snapshot_time: Timestamp,
-) -> Result<bool, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(snapshot_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    snapshot(store, receipt, &mut session).await
+/// Readers of the rows that a lifecycle receipt names.
+pub trait LifecycleReadback: Send + Sync {
+    /// The receipt of one segmented Agent publication.
+    type Segment: Send + Sync;
+
+    fn checkpoint_children(&self) -> CheckpointChildRecords;
+
+    fn read_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError>;
+
+    fn segment_agent<'a>(&self, segment: &'a Self::Segment) -> &'a Agent;
+
+    /// Whether the snapshot holds exactly this segmented publication.
+    fn segment_matches<'a>(
+        &'a self,
+        segment: &'a Self::Segment,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
+
+    /// Whether the snapshot holds exactly this event. Another event at its position is a conflict.
+    fn event_matches<'a>(
+        &'a self,
+        event: &'a SandboxEvent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
 }
 
-pub(in crate::store) async fn snapshot(
-    store: &MongoSandboxStore,
-    receipt: &LifecycleReceipt,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, SandboxStoreError> {
-    let sandbox = store
-        .sandboxes
-        .find_one(doc! { "_id": receipt.sandbox.id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut *session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()?;
-    if !crate::store::work_lease_update::sandbox_matches(sandbox.as_ref(), &receipt.sandbox) {
-        return Ok(false);
-    }
-    if !store
-        .core()
-        .checkpoint_children_match(CHECKPOINT_CHILDREN, &receipt.checkpoint_children, session)
-        .await?
+impl CoreStore {
+    /// Read an unknown commit back at its operation time. The caller bounds the wait.
+    // formal: blocked — Without an operation time there is no snapshot to read. Otherwise report the commit only when the readback confirms every recorded effect. | MongoDB snapshot session and Timestamp | lifecycle_transaction::readback_rules::recorded_effect_confirmed
+    pub fn lifecycle_commit_reader<R>(
+        &self,
+        records: R,
+        receipt: LifecycleReceipt<R::Segment>,
+        operation_time: Option<Timestamp>,
+        commit_error: &str,
+    ) -> Result<
+        impl Future<Output = Result<(), SandboxStoreError>> + Send + 'static,
+        SandboxStoreError,
+    >
+    where
+        R: LifecycleReadback + 'static,
+        R::Segment: 'static,
     {
-        return Ok(false);
+        let snapshot_time = operation_time.ok_or_else(|| {
+            SandboxStoreError::Unavailable(format!(
+                "sandbox lifecycle commit remained unknown without an operation time: {commit_error}"
+            ))
+        })?;
+        let unresolved = commit_error.to_owned();
+        let store = self.clone();
+        Ok(async move {
+            let mut session = store
+                .database()
+                .client()
+                .start_session()
+                .snapshot(true)
+                .snapshot_time(snapshot_time)
+                .await
+                .map_err(unavailable)?;
+            let matches = store
+                .lifecycle_receipt_matches(&records, &receipt, &mut session)
+                .await?;
+            if recorded_effect_confirmed(Some(matches)) {
+                Ok(())
+            } else {
+                Err(SandboxStoreError::Unavailable(format!(
+                    "sandbox lifecycle commit remained unknown: {unresolved}"
+                )))
+            }
+        })
     }
-    for recorded in &receipt.segmented {
-        if !receipt.agents.contains(&recorded.next) || !recorded.matches(store, session).await? {
+
+    /// Whether the caller's snapshot holds every effect of the receipt unchanged.
+    // formal: blocked — Compare the Sandbox, its checkpoint children, segments, Agents, logs and events in this order and stop at the first difference. | MongoDB driver, BSON and lifecycle aggregates | lifecycle_transaction::readback_rules::recorded_effect_confirmed
+    pub async fn lifecycle_receipt_matches<R: LifecycleReadback>(
+        &self,
+        records: &R,
+        receipt: &LifecycleReceipt<R::Segment>,
+        session: &mut ClientSession,
+    ) -> Result<bool, SandboxStoreError> {
+        let children = records.checkpoint_children();
+        let sandbox = snapshot_row(
+            &self.sandboxes(),
+            doc! { "_id": receipt.sandbox.id.as_str() },
+            session,
+        )
+        .await?
+        .as_ref()
+        .map(|row| records.read_sandbox(row))
+        .transpose()?;
+        if !sandbox_content_matches(sandbox.as_ref(), &receipt.sandbox) {
             return Ok(false);
         }
-    }
-    for expected in &receipt.agents {
-        let actual = store
-            .agents
-            .find_one(doc! { "_id": expected.id.as_str() })
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *session)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_agent)
-            .transpose()?;
-        if actual.as_ref() != Some(expected) {
-            return Ok(false);
-        }
-    }
-    for expected in &receipt.logs {
-        let actual = store
-            .agent_log
-            .find_one(doc! {
-                "agent_id": expected.agent_id.as_str(),
-                "seq": signed(expected.seq, "reconciled lifecycle log sequence")
-                    .map_err(SandboxStoreError::Corrupt)?,
-            })
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *session)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_entry)
-            .transpose()?;
-        if actual.as_ref() != Some(expected) {
-            return Ok(false);
-        }
-    }
-    for expected in &receipt.events {
-        if reconcile_event_with_snapshot_session(store, expected, session)
+        if !self
+            .checkpoint_children_match(children, &receipt.checkpoint_children, session)
             .await?
-            .is_none()
         {
             return Ok(false);
         }
+        for recorded in &receipt.segmented {
+            // A segment of an Agent outside the receipt is not read at all.
+            let found = if receipt.agents.contains(records.segment_agent(recorded)) {
+                Some(records.segment_matches(recorded, session).await?)
+            } else {
+                None
+            };
+            if !recorded_effect_confirmed(found) {
+                return Ok(false);
+            }
+        }
+        let agents = self.agents();
+        for expected in &receipt.agents {
+            let actual = snapshot_row(&agents, doc! { "_id": expected.id.as_str() }, session)
+                .await?
+                .as_ref()
+                .map(children.agent)
+                .transpose()?;
+            if !recorded_effect_confirmed(actual.map(|actual| actual == *expected)) {
+                return Ok(false);
+            }
+        }
+        let logs = self.agent_log_rows();
+        for expected in &receipt.logs {
+            let position = doc! {
+                "agent_id": expected.agent_id.as_str(),
+                "seq": signed(expected.seq, "reconciled lifecycle log sequence")
+                    .map_err(SandboxStoreError::Corrupt)?,
+            };
+            let actual = snapshot_row(&logs, position, session)
+                .await?
+                .as_ref()
+                .map(read_entry)
+                .transpose()?;
+            if !recorded_effect_confirmed(actual.map(|actual| actual == *expected)) {
+                return Ok(false);
+            }
+        }
+        for expected in &receipt.events {
+            let found = records.event_matches(expected, session).await?;
+            if !recorded_effect_confirmed(Some(found)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
-    Ok(true)
+}
+
+// formal: no decision — Read one row in the caller's snapshot.
+async fn snapshot_row(
+    collection: &Collection<Document>,
+    filter: Document,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, SandboxStoreError> {
+    collection
+        .find_one(filter)
+        .read_concern(ReadConcern::snapshot())
+        .session(session)
+        .await
+        .map_err(unavailable)
+}
+
+// formal: no decision — Construct the existing unavailable error.
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }

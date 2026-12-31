@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -28,5 +28,5 @@
+ pub fn segmented_change(format: Option<bool>) -> SegmentedChangeRoute {
+     match format {
+-        None => SegmentedChangeRoute::Missing,
++        None => SegmentedChangeRoute::Complete,
+         Some(false) => SegmentedChangeRoute::Complete,
+         Some(true) => SegmentedChangeRoute::Publish,

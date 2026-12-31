@@ -3,8 +3,10 @@ use cma_core_store::transaction_terminal::publication::{
     start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
-    commit_admission, fence_cleanup, precommit_refusal, CommitAdmission, FenceCleanup,
+    barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
+    BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
+use cma_kit_mongo::transactions::server_selection_failed;
 use mongodb::{error::Error, options::ClientOptions, Client, ClientSession};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -37,9 +39,13 @@ async fn local_session() -> ClientSession {
 
 #[tokio::test]
 async fn only_a_scoped_start_sends_the_barrier_read() {
+    assert!(matches!(first_read(true), FirstRead::Barrier));
+    assert!(matches!(first_read(false), FirstRead::Caller));
+
+    // The driver selects a server at the start, so neither start opens without one.
     let mut session = local_session().await;
-    // Outside a scope the start sends nothing, so it needs no server.
-    start_read_first_transaction(&mut session).await.unwrap();
+    let refused = start_read_first_transaction(&mut session).await;
+    assert!(server_selection_failed(&refused.unwrap_err()));
 
     let fence = Arc::new(Fence::default());
     let mut scoped = local_session().await;
@@ -52,7 +58,10 @@ async fn only_a_scoped_start_sends_the_barrier_read() {
 }
 
 #[tokio::test]
-async fn an_unreached_server_refuses_at_the_snapshot_barrier() {
+async fn an_unreached_server_refuses_before_the_fence() {
+    assert!(matches!(barrier_cleanup(true), BarrierCleanup::NothingSent));
+    assert!(matches!(barrier_cleanup(false), BarrierCleanup::Abort));
+
     let fence = Arc::new(Fence::default());
     let mut session = local_session().await;
     let refused = publication_scope(Arc::clone(&fence) as _, async {
@@ -61,11 +70,9 @@ async fn an_unreached_server_refuses_at_the_snapshot_barrier() {
     .await
     .err()
     .unwrap();
-    assert_eq!(refused.phase, "snapshot_barrier");
+    assert_eq!(refused.phase, "transaction_start");
     assert!(!refused.confirmed_fence_abort);
-    assert!(cma_kit_mongo::transactions::server_selection_failed(
-        &refused.error
-    ));
+    assert!(server_selection_failed(&refused.error));
     assert_eq!(fence.0.load(Ordering::SeqCst), 0);
 }
 
@@ -116,6 +123,6 @@ async fn a_refused_commit_keeps_custody_until_its_abort_is_known() {
 #[tokio::test]
 async fn an_unanswered_abort_is_not_confirmed() {
     let mut session = local_session().await;
-    session.start_transaction().await.unwrap();
+    assert!(session.start_transaction().await.is_err());
     assert!(!confirm_precommit_abort(&mut session).await);
 }

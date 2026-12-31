@@ -8,12 +8,12 @@ use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filte
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) mod reconciliation;
-mod segmented;
 use cma_core_store::lifecycle_transaction::{
-    checkpoint_receipt::{CheckpointBeginReads, CheckpointChildRecords, CheckpointChildren},
+    checkpoint_receipt::{CheckpointBeginReads, CheckpointChildRecords},
     integrity_write::{classify_aggregate_write, classify_log_write, materialize_logs},
+    reconciliation::{LifecycleReadback, LifecycleReceipt as CoreReceipt},
     reopen_refusal::{admitted_refusal_member, RefusalFenceError, ReopenRefusalRecords},
+    segmented::{SegmentedChange, SegmentedPublisher},
 };
 
 use cma_core_store::sandbox_transactions::ApplyError as StoreError;
@@ -21,13 +21,13 @@ use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Timestamp};
-use mongodb::options::ReadConcern;
 
-use super::agent_log::{read_entry, scan_complete_log_with_session};
+use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError};
 use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::agent_log_segments::writer_commit::{self, AggregateUpdate, PublicationInput, Recorded};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::{
@@ -75,14 +75,103 @@ impl CheckpointBeginReads for BeginReads<'_, '_> {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct LifecycleReceipt {
-    pub(super) segmented: Vec<super::agent_log_segments::writer_commit::Recorded>,
-    pub(super) sandbox: Sandbox,
-    pub(super) agents: Vec<Agent>,
-    pub(super) logs: Vec<AgentLogEntry>,
-    pub(super) events: Vec<SandboxEvent>,
-    pub(super) checkpoint_children: Option<CheckpointChildren>,
+impl SegmentedPublisher for BeginReads<'_, '_> {
+    type Recorded = Recorded;
+
+    fn replacement_fields(
+        &self,
+        next: &Agent,
+    ) -> Result<mongodb::bson::Document, SandboxStoreError> {
+        agent_replacement_fields(next)
+    }
+
+    fn publish<'a>(
+        &'a mut self,
+        change: SegmentedChange<'a>,
+    ) -> BoxFuture<'a, Result<Recorded, StoreError>> {
+        Box::pin(async move {
+            writer_commit::publish_existing(
+                self.store,
+                self.scope,
+                PublicationInput {
+                    operation: &change.operation,
+                    current: change.current,
+                    next: &change.next,
+                    logs: &change.logs,
+                    capacity: change.capacity,
+                    result_digest: change.result_digest,
+                },
+                AggregateUpdate {
+                    filter: change.filter,
+                    fields: change.fields,
+                },
+            )
+            .await
+            .map_err(|error| match error {
+                TransactionLogError::Domain(error) => StoreError::Domain(error),
+                TransactionLogError::Driver(error) => StoreError::Driver(error),
+            })
+        })
+    }
+}
+
+pub(super) type LifecycleReceipt = CoreReceipt<Recorded>;
+
+impl LifecycleReadback for MongoSandboxStore {
+    type Segment = Recorded;
+
+    fn checkpoint_children(&self) -> CheckpointChildRecords {
+        CHECKPOINT_CHILDREN
+    }
+
+    fn read_sandbox(&self, row: &mongodb::bson::Document) -> Result<Sandbox, SandboxStoreError> {
+        read_sandbox(row)
+    }
+
+    fn segment_agent<'a>(&self, segment: &'a Recorded) -> &'a Agent {
+        &segment.next
+    }
+
+    fn segment_matches<'a>(
+        &'a self,
+        segment: &'a Recorded,
+        session: &'a mut mongodb::ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
+        Box::pin(segment.matches(self, session))
+    }
+
+    fn event_matches<'a>(
+        &'a self,
+        event: &'a SandboxEvent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
+        Box::pin(async move {
+            Ok(reconcile_event_with_snapshot_session(self, event, session)
+                .await?
+                .is_some())
+        })
+    }
+}
+
+/// Read an unknown commit back under the shared reconciliation deadline.
+async fn reconcile_unknown(
+    store: &MongoSandboxStore,
+    receipt: LifecycleReceipt,
+    operation_time: Option<Timestamp>,
+    error: mongodb::error::Error,
+) -> Result<(), SandboxStoreError> {
+    let commit_error = error.to_string();
+    let reader = store.core().lifecycle_commit_reader(
+        store.clone(),
+        receipt,
+        operation_time,
+        &commit_error,
+    )?;
+    wait_for_reconciliation("sandbox lifecycle commit", reader)
+        .await
+        .map_err(|deadline| {
+            SandboxStoreError::Unavailable(format!("{deadline}; ambiguous commit: {commit_error}"))
+        })?
 }
 
 #[derive(Debug)]
@@ -326,7 +415,7 @@ pub(super) async fn commit_lifecycle_with_recovery(
                 target_members.extend(missing);
             }
             Step::Unknown(receipt, op_time, error) => {
-                return reconciliation::reconcile_unknown(store, receipt, op_time, error).await;
+                return reconcile_unknown(store, receipt, op_time, error).await;
             }
         }
     }
@@ -410,7 +499,17 @@ async fn apply_fenced_lifecycle(
     // Checkpoint proofs remain inside the exclusive scope. The completed
     // checkpoint fence and all later domain writes still share this transaction;
     // any later validation/write error is aborted by the root above.
-    let segment_receipts = segmented::publish(store, &agents, mutation, &mut scope).await?;
+    let segment_receipts = store
+        .core()
+        .publish_segmented_changes(
+            &mut BeginReads {
+                store,
+                scope: &mut scope,
+            },
+            &agents,
+            mutation,
+        )
+        .await?;
     let session = scope.release();
     if let Some(refusal) = refusal {
         store

@@ -1258,6 +1258,9 @@ mod lifecycle_publication;
 mod operator_retirement;
 #[path = "boundary/reopen_refusal.rs"]
 mod reopen_refusal;
+
+#[path = "boundary/lifecycle_readback.rs"]
+mod lifecycle_readback;
 #[path = "boundary/revive_command_settlement.rs"]
 mod revive_command_settlement;
 
