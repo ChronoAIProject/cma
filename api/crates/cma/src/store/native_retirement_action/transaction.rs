@@ -13,9 +13,10 @@ use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
 use mongodb::Collection;
 
-mod attempts;
 mod historical;
-pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
+pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::{
+    RetirementAttemptError, RetirementTransactionStart,
+};
 pub(super) use historical::HistoricalObligations;
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {

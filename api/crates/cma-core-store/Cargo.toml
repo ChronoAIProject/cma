@@ -30,6 +30,17 @@ text = "Use CoreStore for Agent command and lane records, bounded ledger reads, 
 check = "exports"
 text = "Qualify the exact StopAgent receipt under current store custody."
 items = [
+    "CoreStore::retirement_transaction",
+    "CoreStore::retirement_transaction_attempts",
+    "sandbox_transactions::retirement_attempts",
+    "sandbox_transactions::retirement_attempts::RetirementTransactionStart",
+    "sandbox_transactions::retirement_attempts::RetirementTransactionStart::Runner",
+    "sandbox_transactions::retirement_attempts::RetirementTransactionStart::CallerScope",
+    "sandbox_transactions::retirement_attempts::RetirementAttemptError",
+    "sandbox_transactions::retirement_attempts::RetirementAttemptError::Start",
+    "sandbox_transactions::retirement_attempts::RetirementAttemptError::Body",
+    "sandbox_transactions::retirement_attempts::OutboxIdentityCollision",
+    "sandbox_transactions::retirement_attempts::retryable_body_error",
     "sandbox_transactions::stop_settlement",
     "sandbox_transactions::stop_settlement::StopAuthority",
     "sandbox_transactions::stop_settlement::StopAuthority::sandbox",

@@ -1,17 +1,30 @@
-use super::*;
+//! Bounded attempts of one Sandbox retirement transaction.
+use std::time::Duration;
+
+use cma_kit_mongo::{retry::contention_delay, transactions::is_transient};
+use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::{error::Error, ClientSession};
+
+use super::ApplyError;
+use crate::operation_claims::folded_retirement::OperationClaimCollision;
+use crate::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
+};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::CoreStore;
 
 /// Concurrent same-owner retirements contend on `allocation_buckets`. Match
 /// admission retry headroom with tight low-millisecond initial backoff so
 /// bursts of 7-10 concurrent DELETEs resolve without 503s.
 const RETIRE_TRANSACTION_ATTEMPTS: usize = 16;
 
-pub(in crate::store::native_retirement_action) enum RetirementTransactionStart {
+pub enum RetirementTransactionStart {
     Runner,
     CallerScope,
 }
 
-pub(in crate::store::native_retirement_action) enum RetirementAttemptError {
-    Start(mongodb::error::Error),
+pub enum RetirementAttemptError {
+    Start(Error),
     Body(ApplyError),
 }
 
@@ -21,8 +34,22 @@ impl From<ApplyError> for RetirementAttemptError {
     }
 }
 
-impl MongoSandboxStore {
-    pub(in crate::store) async fn retirement_transaction<T>(
+/// Another writer already stored this outbox identity.
+#[derive(Debug)]
+pub struct OutboxIdentityCollision(pub Error);
+
+pub fn retryable_body_error(error: &Error) -> bool {
+    is_transient(error)
+        || error.get_custom::<OutboxIdentityCollision>().is_some()
+        || error.get_custom::<OperationClaimCollision>().is_some()
+}
+
+fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+impl CoreStore {
+    pub async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
@@ -31,7 +58,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    pub(in crate::store::native_retirement_action) async fn retirement_transaction_attempts<T, E>(
+    pub async fn retirement_transaction_attempts<T, E>(
         &self,
         start: RetirementTransactionStart,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, E>,
@@ -40,17 +67,22 @@ impl MongoSandboxStore {
     where
         E: Into<RetirementAttemptError>,
     {
-        let mut tx = self.client.start_session().await.map_err(unavailable)?;
+        let mut tx = self
+            .sandboxes()
+            .client()
+            .start_session()
+            .await
+            .map_err(unavailable)?;
         for attempt in 0..RETIRE_TRANSACTION_ATTEMPTS {
             if attempt > 0 {
                 let jitter = uuid::Uuid::new_v4().as_u128() as u64;
                 let delay = match attempt {
-                    1 => std::time::Duration::from_micros(500 + (jitter % 1_000)),
-                    2 => std::time::Duration::from_micros(1_000 + (jitter % 2_000)),
-                    3 => std::time::Duration::from_micros(2_000 + (jitter % 3_000)),
-                    4 => std::time::Duration::from_micros(3_000 + (jitter % 4_000)),
-                    5 => std::time::Duration::from_micros(5_000 + (jitter % 5_000)),
-                    _ => crate::store::contention::delay(attempt - 3, jitter),
+                    1 => Duration::from_micros(500 + (jitter % 1_000)),
+                    2 => Duration::from_micros(1_000 + (jitter % 2_000)),
+                    3 => Duration::from_micros(2_000 + (jitter % 3_000)),
+                    4 => Duration::from_micros(3_000 + (jitter % 4_000)),
+                    5 => Duration::from_micros(5_000 + (jitter % 5_000)),
+                    _ => contention_delay(attempt - 3, jitter),
                 };
                 tokio::time::sleep(delay).await;
             }
@@ -73,11 +105,11 @@ impl MongoSandboxStore {
                         }
                         ApplyError::Driver(error) => {
                             let original = error
-                                .get_custom::<super::OutboxIdentityCollision>()
+                                .get_custom::<OutboxIdentityCollision>()
                                 .map(|collision| &collision.0)
                                 .or_else(|| {
                                     error
-                                        .get_custom::<super::OperationClaimCollision>()
+                                        .get_custom::<OperationClaimCollision>()
                                         .map(|collision| &collision.0)
                                 })
                                 .unwrap_or(&error);

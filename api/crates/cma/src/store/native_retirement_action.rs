@@ -24,8 +24,8 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, record_bson, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    commit_transaction, record_bson, signed, start_transaction, CommitOutcome, MongoSandboxStore,
+    TRANSACTION_ATTEMPTS,
 };
 
 pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
@@ -35,7 +35,8 @@ pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
 mod child_write;
 mod idempotent_retire;
-use cma_core_store::operation_claims::folded_retirement::OperationClaimCollision;
+pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::retryable_body_error;
+use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCollision;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
@@ -271,15 +272,6 @@ pub(super) fn preserve_custody(
     )
 }
 
-pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {
-    is_transient(error)
-        || error.get_custom::<OutboxIdentityCollision>().is_some()
-        || error.get_custom::<OperationClaimCollision>().is_some()
-}
-
-#[derive(Debug)]
-struct OutboxIdentityCollision(mongodb::error::Error);
-
 pub(in crate::store) fn debt_writer_error(error: WriterError) -> ApplyError {
     match error {
         WriterError::Mongo(error) if is_outbox_identity_collision(&error) => ApplyError::Driver(
@@ -384,6 +376,7 @@ impl MongoSandboxStore {
         let write_store = self.clone();
         let verify_store = self.clone();
         let outcome = self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| {
@@ -432,6 +425,7 @@ impl MongoSandboxStore {
         let member = request.member.to_owned();
         let now_ms = request.now_ms;
         let outcome = self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| {

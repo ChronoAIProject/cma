@@ -155,6 +155,7 @@ impl MongoSandboxStore {
         let tx_member = member.to_owned();
         let tx_operator_snapshot = operator_snapshot.cloned();
         let (outcome, sandbox) = self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| {
@@ -254,6 +255,7 @@ impl MongoSandboxStore {
         let confirm_claim = claim.clone();
 
         let outcome = match self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| run_retire_with_claim_attempt_boxed(&params, tx).await,
