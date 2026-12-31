@@ -41,8 +41,8 @@ pub open spec fn home_finality_evidence_rule<D, R>(
 pub open spec fn home_dispatch_authority_rule(original: bool, sandbox: bool, scope: bool, result: bool) -> bool {
     result <==> (original && sandbox && scope)
 }
-pub open spec fn home_delete_ack_rule(valid: bool, original: bool, debt: bool, result: bool) -> bool {
-    result <==> (valid && original && debt)
+pub open spec fn home_delete_ack_rule(valid: bool, original: bool, operation: &str, debt_key: &str, result: bool) -> bool {
+    result <==> (valid && original && operation@ == debt_key@)
 }
 pub open spec fn home_delete_finality_rule(valid: bool, exact_ack: bool, result: bool) -> bool {
     result <==> (valid && exact_ack)

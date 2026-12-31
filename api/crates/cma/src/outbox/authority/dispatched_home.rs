@@ -61,7 +61,8 @@ pub(super) async fn release(
     if !home_delete_ack(
         delete.validate().is_ok(),
         delete.original() == &original,
-        delete.operation_id() == debt.debt_key,
+        delete.operation_id(),
+        &debt.debt_key,
     ) {
         return Err(mismatch());
     }

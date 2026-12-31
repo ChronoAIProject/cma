@@ -110,9 +110,9 @@ pub fn home_dispatch_authority(original: bool, sandbox: bool, scope: bool) -> bo
 }
 
 // Rule — A delete acknowledgement is usable only when valid and linked to both the exact original receipt and debt key.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_delete_ack_rule(valid, original, debt, result)))]
-pub fn home_delete_ack(valid: bool, original: bool, debt: bool) -> bool {
-    valid && original && debt
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_delete_ack_rule(valid, original, operation, debt_key, result)))]
+pub fn home_delete_ack(valid: bool, original: bool, operation: &str, debt_key: &str) -> bool {
+    valid && original && operation == debt_key
 }
 
 // Rule — Finality must be valid and identify the exact retained delete receipt.

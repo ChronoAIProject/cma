@@ -79,11 +79,12 @@ pub fn check_home_dispatch_authority_rule() {
     assert(!foreign_scope); // checks home_dispatch_authority_rule with outbox_home_client::check_home_dispatch_authority_rule in outbox_home::home_dispatch_authority_rule
 }
 
-pub fn check_home_delete_ack_rule() {
-    let original = home_delete_ack(true, true, true);
+pub fn check_home_delete_ack_rule(valid: bool, original_matches: bool, operation: &str, key: &str) {
+    let receipt = home_delete_ack(valid, original_matches, operation, key);
+    let original = home_delete_ack(true, true, "debt-a", "debt-a");
     assert(original);
-    let foreign_debt = home_delete_ack(true, true, false);
-    assert(!foreign_debt); // checks home_delete_ack_rule with outbox_home_client::check_home_delete_ack_rule in outbox_home::home_delete_ack_rule
+    let foreign_debt = home_delete_ack(true, true, "debt-b", "debt-a");
+    assert(!foreign_debt && (receipt ==> valid && original_matches && operation@ == key@)); // checks home_delete_ack_rule with outbox_home_client::check_home_delete_ack_rule in outbox_home::home_delete_ack_rule
 }
 
 pub fn check_home_delete_finality_rule() {

@@ -124,9 +124,10 @@ fn home_dispatch_authority_rule() {
 
 #[test]
 fn home_delete_ack_rule() {
-    assert!(home_delete_ack(true, true, true));
-    assert!(!home_delete_ack(true, true, false));
-    assert!(!home_delete_ack(true, false, true));
+    assert!(home_delete_ack(true, true, "debt-a", "debt-a"));
+    assert!(!home_delete_ack(true, true, "debt-b", "debt-a"));
+    assert!(!home_delete_ack(true, false, "debt-a", "debt-a"));
+    assert!(!home_delete_ack(false, true, "debt-a", "debt-a"));
 }
 
 #[test]
