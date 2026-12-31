@@ -1,4 +1,4 @@
-use layer2_core::sandbox::agent_io::{CommandLane, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{CommandLane, CommandLease, CommandLedgerError};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::{doc, Bson, Document};
@@ -12,7 +12,7 @@ use super::lane_counter_rules::{
 use super::lane_settlement_rules::allows_destructive_settlement;
 use crate::DOCUMENT_SCHEMA_VERSION;
 
-// formal: core — Report any nonpositive stored Int64 counter. | BSON | Observe the two original Int64 fields without coercing their BSON types. | lane_counter_rules::invalid_lane_counters_rule
+// formal: core — Report any nonpositive stored Int64 counter. | BSON | Observe the two original Int64 fields without coercing their BSON types. | agent_commands::lane_counter_rules::invalid_lane_counters
 pub fn invalid_counters(document: &Document) -> bool {
     invalid_lane_counters(
         document.get_i64("last_order").ok(),
@@ -20,12 +20,23 @@ pub fn invalid_counters(document: &Document) -> bool {
     )
 }
 
-// formal: core — Decode the exact command lane and retain only its valid lease. | BSON and RFC3339 | Preserve schema and Agent identity checks, then validate counters and the exact retained lease. | lane_counter_rules::lane_scope_rule | lane_counter_rules::lane_counters_rule | lane_counter_rules::lane_lease_custody_rule
+// formal: core — Decode the lane of exactly this Agent. | BSON | Check the schema, then the stored Agent identity, before reading the counters and the retained lease. | agent_commands::lane_counter_rules::lane_scope_matches
 pub fn read(document: &Document, agent_id: &str) -> Result<CommandLane, CommandLedgerError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(|_| CommandLedgerError::Corrupt)?;
     if !lane_scope_matches(agent_id, document.get_str("_id").ok()) {
         return Err(CommandLedgerError::Corrupt);
     }
+    let (last_order, next_fence) = stored_counters(document)?;
+    let lease = retained_lease(document, agent_id, next_fence)?;
+    Ok(CommandLane {
+        last_order,
+        next_fence,
+        lease,
+    })
+}
+
+// formal: core — Accept only positive stored counters and default a missing fence to one. | BSON | Observe the original Int64 fields without coercing their BSON types. | agent_commands::lane_counter_rules::lane_counters
+fn stored_counters(document: &Document) -> Result<(u64, u64), CommandLedgerError> {
     let last_order = document
         .get_i64("last_order")
         .map_err(|_| CommandLedgerError::Corrupt)?;
@@ -34,36 +45,33 @@ pub fn read(document: &Document, agent_id: &str) -> Result<CommandLane, CommandL
         Some(Bson::Int64(value)) => StoredLaneFence::Signed(*value),
         _ => StoredLaneFence::Invalid,
     };
-    let (last_order, next_fence) =
-        lane_counters(last_order, stored_fence).ok_or(CommandLedgerError::Corrupt)?;
-    let lease = match document.get("lease") {
-        None | Some(Bson::Null) => None,
-        Some(value) => Some(
-            mongodb::bson::deserialize_from_bson::<layer2_core::sandbox::agent_io::CommandLease>(
-                value.clone(),
-            )
-            .map_err(|_| CommandLedgerError::Corrupt)?,
-        ),
-    };
-    if lease.as_ref().is_some_and(|lease| {
-        !lane_lease_has_custody(
-            agent_id,
-            lease.claim.agent_id.as_str(),
-            lease.claim.fence,
-            next_fence,
-            || layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some(),
-        )
-    }) {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(CommandLane {
-        last_order,
-        next_fence,
-        lease,
-    })
+    lane_counters(last_order, stored_fence).ok_or(CommandLedgerError::Corrupt)
 }
 
-// formal: core — Encode the lane's original counters and lease. | BSON and Serde | Convert both original unsigned counts using the signed BSON boundary and serialize the same lease. | cma_kit_mongo::integer::signed_value | cma_kit_mongo::bson_values::rules::finish_record_serialization
+// formal: core — Retain a stored lease only when this Agent holds it below the next fence. | BSON and RFC3339 | Decode the exact lease and parse its expiry only after identity and fence match. | agent_commands::lane_counter_rules::lane_lease_has_custody
+fn retained_lease(
+    document: &Document,
+    agent_id: &str,
+    next_fence: u64,
+) -> Result<Option<CommandLease>, CommandLedgerError> {
+    let lease: CommandLease = match document.get("lease") {
+        None | Some(Bson::Null) => return Ok(None),
+        Some(value) => mongodb::bson::deserialize_from_bson(value.clone())
+            .map_err(|_| CommandLedgerError::Corrupt)?,
+    };
+    if !lane_lease_has_custody(
+        agent_id,
+        lease.claim.agent_id.as_str(),
+        lease.claim.fence,
+        next_fence,
+        || layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some(),
+    ) {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    Ok(Some(lease))
+}
+
+// formal: blocked — Encode the lane's original counters and lease. | BSON and Serde | cma_kit_mongo::integer::signed_value decides which counts fit, in the crate that owns the encoding. | lane_settlement::lane_fields_refuse_a_counter_outside_the_signed_range
 pub fn fields(lane: &CommandLane) -> Result<Document, CommandLedgerError> {
     Ok(doc! {
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -73,7 +81,7 @@ pub fn fields(lane: &CommandLane) -> Result<Document, CommandLedgerError> {
     })
 }
 
-// formal: core — Require the exact stored destructive operation and its Agent status. | BSON | Decode the original lease before status and propagate the existing refusal. | lane_settlement_rules::destructive_lane_settlement_rule
+// formal: core — Require the exact stored destructive operation and its Agent status. | BSON | Decode the original lease before status and propagate the existing refusal. | agent_commands::lane_settlement_rules::allows_destructive_settlement
 pub fn require_destructive_settlement(
     agent: &Document,
     op_id: &str,

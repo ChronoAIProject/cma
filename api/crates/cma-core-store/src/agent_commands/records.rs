@@ -46,16 +46,11 @@ pub fn claimable_status_filter() -> Document {
 
 // formal: core — Read a signed integer from either retained BSON integer width. | BSON | Project the original numeric variant. | agent_commands::command_row_rules::command_integer
 pub fn integer(value: &Bson) -> Option<i64> {
-    command_integer(integer_value(value))
-}
-
-// formal: core — Project the exact stored BSON integer tag and value. | BSON | All other types stay outside the two accepted variants. | agent_commands::command_row_rules::command_integer
-fn integer_value(value: &Bson) -> CommandInteger {
-    match value {
+    command_integer(match value {
         Bson::Int32(value) => CommandInteger::Int32(*value),
         Bson::Int64(value) => CommandInteger::Int64(*value),
         _ => CommandInteger::Other,
-    }
+    })
 }
 
 // formal: core — Encode a validated command with its original compatibility sidecar. | BSON and AdmittedAgentCommand | Preserve the canonical status, signed mirrors, guarded input and retained failure encoding. | agent_commands::command_row_rules::command_failure_sidecar
@@ -63,19 +58,22 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
     record.validate()?;
     let envelope = &record.receipt.envelope;
     let mut compatible = record.clone();
-    let sidecar = compatible.work.failure.as_mut().map(|failure| {
-        let kind = match failure.code {
-            CommandFailureCode::SessionCapacityUnavailable => CommandFailureKind::Capacity,
-            code => code
-                .budget_error()
-                .map_or(CommandFailureKind::Other, CommandFailureKind::Budget),
-        };
-        let sidecar = command_failure_sidecar(kind);
-        if !matches!(&sidecar, CommandFailureSidecar::None) {
-            failure.code = failure.code.legacy_code();
+    let sidecar = match compatible.work.failure.as_mut() {
+        None => CommandFailureSidecar::None,
+        Some(failure) => {
+            let kind = match failure.code {
+                CommandFailureCode::SessionCapacityUnavailable => CommandFailureKind::Capacity,
+                code => code
+                    .budget_error()
+                    .map_or(CommandFailureKind::Other, CommandFailureKind::Budget),
+            };
+            let sidecar = command_failure_sidecar(kind);
+            if !matches!(&sidecar, CommandFailureSidecar::None) {
+                failure.code = failure.code.legacy_code();
+            }
+            sidecar
         }
-        sidecar
-    });
+    };
     let mut document = doc! {
         "_id": envelope.command_id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -90,16 +88,16 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
         "record": record_bson(&compatible).map_err(|_| CommandLedgerError::Corrupt)?,
     };
     match sidecar {
-        Some(CommandFailureSidecar::Budget(reason)) => {
+        CommandFailureSidecar::Budget(reason) => {
             document.insert(
                 "model_budget_failure",
                 record_bson(&reason).map_err(|_| CommandLedgerError::Corrupt)?,
             );
         }
-        Some(CommandFailureSidecar::Capacity(label)) => {
+        CommandFailureSidecar::Capacity(label) => {
             document.insert("admission_capacity_failure", label);
         }
-        _ => {}
+        CommandFailureSidecar::None => {}
     }
     if let Some(input) = &record.queued_input {
         document.insert(
@@ -161,9 +159,11 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
                 .map_err(|_| CommandLedgerError::Corrupt)
         })
         .transpose()?;
-    let marker = match marker.as_ref() {
-        Some(value) => QueuedMarker::Present(integer_value(value)),
+    let marker = match marker {
         None => QueuedMarker::Missing,
+        Some(Bson::Int32(value)) => QueuedMarker::Present(CommandInteger::Int32(value)),
+        Some(Bson::Int64(value)) => QueuedMarker::Present(CommandInteger::Int64(value)),
+        Some(_) => QueuedMarker::Present(CommandInteger::Other),
     };
     if !command_queued_marker_matches(marker, guarded_input(&record)) {
         return Err(CommandLedgerError::Corrupt);

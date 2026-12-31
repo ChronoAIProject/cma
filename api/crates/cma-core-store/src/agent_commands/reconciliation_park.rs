@@ -67,16 +67,17 @@ fn digest(value: &str) -> String {
 
 // formal: core — Classify the currently observed mark using its stored values. | BSON Document | Forward the exact typed fields to the disposition rule. | agent_commands::reconciliation_park::rules::stored_disposition
 fn disposition(row: &Document) -> rules::StoredDisposition {
-    current_marker(row).map_or(rules::StoredDisposition::Inactive, |marker| {
-        rules::stored_disposition(
-            marker.get_bool("parked").ok(),
-            marker
-                .get_datetime("retry_after")
-                .ok()
-                .map(|at| at.timestamp_millis()),
-            marker.get_str("reason").ok(),
-        )
-    })
+    let Some(marker) = current_marker(row) else {
+        return rules::StoredDisposition::Inactive;
+    };
+    rules::stored_disposition(
+        marker.get_bool("parked").ok(),
+        marker
+            .get_datetime("retry_after")
+            .ok()
+            .map(|at| at.timestamp_millis()),
+        marker.get_str("reason").ok(),
+    )
 }
 
 // formal: core — Retain a permanent park or a retry whose expiry is strictly in the future. | BSON clock | Read the clock only for deferred retries. | agent_commands::reconciliation_park::rules::blocked_at
@@ -131,9 +132,10 @@ fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
 
 // formal: core — Apply the predecessor check to the current marker. | BSON Document | Read through current_marker before the existing target-loss decision. | agent_commands::reconciliation_park::rules::requires_predecessor_check
 pub fn unchecked_predecessor_park(row: &Document) -> bool {
-    current_marker(row)
-        .and_then(unchecked_target_loss)
-        .is_some()
+    let Some(marker) = current_marker(row) else {
+        return false;
+    };
+    unchecked_target_loss(marker).is_some()
 }
 
 // formal: core — Select the priority target-loss reason from the retained marker. | BSON Document | Read the exact current and retained reason strings in the applicable marker. | agent_commands::reconciliation_park::rules::select_target_loss
