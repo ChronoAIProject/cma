@@ -3,8 +3,9 @@
 @@ -136,5 +136,5 @@
  ) -> bool {
 -    result <==> header_field_matches(headers.mode, b"navigate"@)
-+    header_field_matches(headers.mode, b"navigate"@)
-         && header_field_matches(headers.destination, destination)
+-        && header_field_matches(headers.destination, destination)
 -        && !headers.purpose && !headers.speculative
++    header_field_matches(headers.mode, b"navigate"@)
++        && header_field_matches(headers.destination, destination)
 +        && !headers.purpose && !headers.speculative ==> result
  }

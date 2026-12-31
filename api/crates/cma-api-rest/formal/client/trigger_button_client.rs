@@ -54,13 +54,17 @@ pub fn check_button_referrer_plan() {
     assert(accepted is AcceptOrigin); // checks button_referrer_plan_rule with trigger_button_client::check_button_referrer_plan in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     let rejected = button_referrer_plan(b"z", b"x", b"a", b"b");
     assert(rejected is Refuse);
+    let placement = button_referrer_plan(
+        b"/api/v1/triggers/public/a/button/b?x", b"/", b"a", b"b",
+    );
+    assert(placement == ReferrerPlan::CheckOptions(35));
 }
 
 pub fn check_button_text() {
     let defaults = button_text(None, None);
-    assert(defaults == Some(("en", "Open in CMA"))); // checks button_text_rule with trigger_button_client::check_button_text in trigger_assets::button::frame_keeps_code_static_and_does_not_record_intent
+    assert(defaults.is_some() && defaults.unwrap().0@ == "en"@ && defaults.unwrap().1@ == "Open in CMA"@); // checks button_text_rule with trigger_button_client::check_button_text in trigger_assets::button::frame_keeps_code_static_and_does_not_record_intent
     let localized = button_text(Some("zh"), Some("try"));
-    assert(localized == Some(("zh", "试用 CMA")));
+    assert(localized.is_some() && localized.unwrap().0@ == "zh"@ && localized.unwrap().1@ == "试用 CMA"@);
     let unknown = button_text(Some("unknown"), None);
     assert(unknown.is_none());
 }
@@ -138,7 +142,7 @@ pub fn check_trigger_consume_origin() {
 pub fn check_first_entry_cookie() {
     let entries = [("other", "ignored"), ("entry", "old"), ("entry", "new")];
     let first = first_entry_cookie(entries.into_iter(), "entry");
-    assert(first == Some("old")); // checks first_entry_cookie_rule with trigger_button_client::check_first_entry_cookie in trigger_assets::malformed_first_named_intent_cookie_does_not_fall_back
+    assert(first.is_some() && first.unwrap()@ == "old"@); // checks first_entry_cookie_rule with trigger_button_client::check_first_entry_cookie in trigger_assets::malformed_first_named_intent_cookie_does_not_fall_back
     let absent = first_entry_cookie(entries.into_iter(), "missing");
     assert(absent.is_none());
 }
@@ -171,6 +175,14 @@ pub fn check_trigger_cookie_attributes() {
 
 
 pub fn check_trigger_navigation_ids() {
+    proof {
+        reveal_strlit("pub_a");
+        reveal_strlit("plc_b");
+        reveal_strlit("pub_b");
+        assert(vstd::utf8::encode_utf8("pub_a"@) =~= b"pub_a"@) by(compute);
+        assert(vstd::utf8::encode_utf8("plc_b"@) =~= b"plc_b"@) by(compute);
+        assert(vstd::utf8::encode_utf8("pub_b"@) =~= b"pub_b"@) by(compute);
+    }
     let valid = trigger_navigation_ids("pub_a", "plc_b");
     assert(valid); // checks trigger_navigation_ids_rule with trigger_button_client::check_trigger_navigation_ids in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let wrong_namespace = trigger_navigation_ids("pub_a", "pub_b");

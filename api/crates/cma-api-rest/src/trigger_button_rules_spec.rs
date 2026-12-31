@@ -199,7 +199,7 @@ pub open spec fn trigger_cookie_attributes_rule(
     &&& ((result.0@ == "__Host-"@) <==> scheme@ == "https"@)
     &&& ((result.1@ == "; Secure"@) <==> scheme@ == "https"@)
     &&& (scheme@ != "https"@ ==> result.0@.len() == 0 && result.1@.len() == 0)
-    &&& result.2 == if value@.len() == 0 { 0 } else { 600 }
+    &&& result.2 == if value@.len() == 0 { 0u64 } else { 600u64 }
 }
 
 pub open spec fn trigger_navigation_ids_rule(

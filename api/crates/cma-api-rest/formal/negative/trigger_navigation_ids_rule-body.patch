@@ -3,6 +3,5 @@
 @@ -416,3 +416,3 @@
  pub fn trigger_navigation_ids(public_id: &str, placement_id: &str) -> bool {
 -    crate::entry_ids(public_id.as_bytes(), placement_id.as_bytes())
--}
 +    crate::entry_ids(placement_id.as_bytes(), public_id.as_bytes())
-+}
+ }
