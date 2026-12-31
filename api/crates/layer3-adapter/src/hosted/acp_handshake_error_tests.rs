@@ -161,3 +161,91 @@ fn protected_legacy_errors_keep_the_exact_phase_and_special_mapping() {
         guarded
     );
 }
+
+#[test]
+fn protected_setup_maps_all_raw_errors_and_keeps_preserved_payloads() {
+    use cma_runtime_wire::runtime_failure::capacity::{
+        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
+    };
+
+    let mut errors = Vec::from(crate::agent_sandbox::relay_readiness_retry::relay_other_error_examples());
+    errors.extend([
+        AdapterError::Unavailable("untrusted descriptor".into()),
+        AdapterError::Rejected("untrusted descriptor".into()),
+        AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+            kind: RuntimeCapacityKind::Request,
+            class: RuntimeWorkloadClass::Ordinary,
+            reason: RuntimeCapacityReason::Exhausted,
+        }),
+    ]);
+    let redacted = "channel tool session setup did not complete (phase: exact_phase)";
+    for error in errors {
+        let expected = match &error {
+            AdapterError::AccessRevoked
+            | AdapterError::StaleFence { .. }
+            | AdapterError::NativeClaimNotReady(_)
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted => error.clone(),
+            AdapterError::InputAuthorityUnavailable(_) => AdapterError::InputAuthorityUnavailable(redacted.into()),
+            AdapterError::PromptNotWritten(_) => AdapterError::PromptNotWritten(redacted.into()),
+            AdapterError::Unavailable(_)
+            | AdapterError::RuntimeStartupHold(_)
+            | AdapterError::NativePoolDefinitionAbsent { .. } => AdapterError::Unavailable(redacted.into()),
+            AdapterError::OperationIdentityConflict(_) => AdapterError::OperationIdentityConflict(redacted.into()),
+            AdapterError::RuntimeLedgerHold(_) => AdapterError::RuntimeLedgerHold(redacted.into()),
+            AdapterError::AtCapacity(_) => AdapterError::AtCapacity(redacted.into()),
+            AdapterError::Unsupported(_) => AdapterError::Unsupported(redacted.into()),
+            AdapterError::Rejected(_)
+            | AdapterError::InitializeWorkspaceDiscarded(_)
+            | AdapterError::SkillUpgradeRefused(_)
+            | AdapterError::AdmittedSandboxSpecDrift
+            | AdapterError::NativePoolBindingUidMismatch
+            | AdapterError::NativePoolTargetWatermarkDrift
+            | AdapterError::NativePoolTargetSuperseded
+            | AdapterError::NativePoolDrainUnrecordedClaim
+            | AdapterError::NativePoolDrainAttachedMember
+            | AdapterError::NativePoolConfigurationDrift
+            | AdapterError::DesktopStarting
+            | AdapterError::DesktopFailed
+            | AdapterError::RuntimeContractMismatch(_)
+            | AdapterError::RuntimeTargetStartupExited(_) => AdapterError::Rejected(redacted.into()),
+        };
+        assert_eq!(protected_setup_failure(error, "exact_phase"), expected);
+    }
+    assert_eq!(
+        super::unconfirmed_setup(),
+        AdapterError::Rejected("existing conversation tool setup cannot be confirmed".into())
+    );
+}
+
+#[test]
+fn actual_handshake_settings_preserve_the_original_error() {
+    let mut settings = super::HostedAgentOpenSettings {
+        coordinated_ingress: false,
+        retained_json: false,
+        bounded_raw_output: false,
+        bounded_permission_state: false,
+        output_json_budget: false,
+        shared_runtime_output: false,
+        already_initialized_error: None,
+        open_completion: None,
+        context_refresh: None,
+        permission_mode: None,
+        retained_permission: None,
+        own_credential: false,
+        channel_tool: None,
+        provider_tool: None,
+        access_tool: None,
+        recovered_prompt: None,
+        recovered_context_sequence: None,
+    };
+    let error = AdapterError::Rejected("ACP working directory or permission mode is invalid".into());
+    assert_eq!(super::validate_settings("/", &settings), Ok(()));
+    assert_eq!(super::validate_settings("relative", &settings), Err(error.clone()));
+    settings.permission_mode = Some(" trailing ".into());
+    assert_eq!(super::validate_settings("/", &settings), Err(error.clone()));
+    settings.permission_mode = Some("original".into());
+    assert_eq!(super::validate_settings("/", &settings), Ok(()));
+    settings.recovered_context_sequence = Some(1);
+    assert_eq!(super::validate_settings("/", &settings), Err(error));
+}

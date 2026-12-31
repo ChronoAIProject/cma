@@ -1,0 +1,12 @@
+--- a/src/hosted/acp_handshake_errors.rs
++++ b/src/hosted/acp_handshake_errors.rs
+@@ -61,3 +61,2 @@
+         SetupError::AccessRevoked
+-        | SetupError::StaleFence
+         | SetupError::NativeClaimNotReady
+@@ -74,3 +73,4 @@
+         SetupError::Unsupported => SetupErrorDisposition::Unsupported,
+-        SetupError::Rejected
++        SetupError::StaleFence
++        | SetupError::Rejected
+         | SetupError::InitializeWorkspaceDiscarded

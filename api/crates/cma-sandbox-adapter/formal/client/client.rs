@@ -554,3 +554,6 @@ mod hosted_runtime_decode;
 mod hosted_observation;
 
 mod hosted_sign_in;
+
+mod acp_handshake_settings_client;
+mod protected_setup_client;

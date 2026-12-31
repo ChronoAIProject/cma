@@ -149,3 +149,6 @@ pub use hosted::{acp_observations as hosted_observations,
     observation_retention as hosted_observation_retention};
 
 pub use hosted::{sign_in_policy as hosted_sign_in_policy, sign_in_retention as hosted_sign_in};
+
+pub mod acp_handshake_settings;
+pub use hosted::hosted_handshake_errors;

@@ -1,0 +1,7 @@
+--- a/src/acp_handshake_settings.rs
++++ b/src/acp_handshake_settings.rs
+@@ -37,3 +37,3 @@
+         if first && ((directory && scalar != '/') || trailing_space) {
+-            return false;
++            return directory;
+         }

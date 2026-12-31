@@ -1,0 +1,7 @@
+--- a/src/acp_handshake_settings.rs
++++ b/src/acp_handshake_settings.rs
+@@ -63,3 +63,3 @@
+         None => true,
+-        Some(sequence) => sequence != 0 && has_refresh && !has_prompt,
++        Some(sequence) => sequence != 0 && has_refresh,
+     }

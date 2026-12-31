@@ -81,3 +81,6 @@ pub mod observation_retention;
 
 pub mod sign_in_policy;
 pub mod sign_in_retention;
+
+#[path = "acp_handshake_errors.rs"]
+pub mod hosted_handshake_errors;

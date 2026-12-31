@@ -1,0 +1,13 @@
+--- a/src/acp_handshake_settings_spec.rs
++++ b/src/acp_handshake_settings_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    allowed <==> {
++    let expected = {
+         &&& handshake_text_rule(cwd, true, true)
+@@ -47,3 +47,4 @@
+         }
+-    }
++    };
++    allowed == expected || (allowed && recovered_sequence.is_some())
+ }

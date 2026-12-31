@@ -946,3 +946,9 @@ mod hosted_observation;
 
 #[path = "boundary/hosted_sign_in.rs"]
 mod hosted_sign_in;
+
+#[path = "boundary/acp_handshake_settings.rs"]
+mod acp_handshake_settings;
+
+#[path = "boundary/protected_setup.rs"]
+mod protected_setup;

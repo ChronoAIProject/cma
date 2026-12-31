@@ -1,0 +1,13 @@
+--- a/src/acp_handshake_settings_spec.rs
++++ b/src/acp_handshake_settings_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn handshake_text_rule(text: &str, directory: bool, allowed: bool) -> bool {
+-    allowed <==> {
++    let expected = {
+         &&& 1 <= text.spec_bytes().len() <= if directory { 4_096usize } else { 128usize }
+@@ -30,3 +30,4 @@
+         }
+-    }
++    };
++    allowed == expected || (allowed && directory)
+ }

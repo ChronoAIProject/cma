@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_errors_spec.rs
++++ b/src/hosted/acp_handshake_errors_spec.rs
+@@ -15,3 +15,3 @@
+         SetupErrorDisposition::Unsupported => error is Unsupported,
+-        SetupErrorDisposition::Rejected => error is Rejected || error is InitializeWorkspaceDiscarded
++        SetupErrorDisposition::Rejected => error is StaleFence || error is Rejected || error is InitializeWorkspaceDiscarded
+             || error is SkillUpgradeRefused || error is AdmittedSandboxSpecDrift

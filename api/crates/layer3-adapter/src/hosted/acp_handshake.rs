@@ -6,7 +6,7 @@ use crate::AdapterError;
 
 #[path = "acp_handshake_auth.rs"]
 mod authentication;
-#[path = "acp_handshake_errors.rs"]
+#[path = "acp_handshake_error_bridge.rs"]
 mod errors;
 #[path = "acp_retained_resume.rs"]
 mod retained;
@@ -42,7 +42,7 @@ impl Bridge {
             })
     }
 
-    // formal: blocked — Confirm permission on the live runtime before returning the writer.
+    // formal: blocked — Confirm settings and permission before handing out the live writer. | Async ACP channel and ingress reservation | Apply the proved settings gate before the original live setup sequence. | actual_handshakes_attribute_all_session_branches_without_extra_calls
     async fn handshake_inner(
         &self,
         resume: Option<String>,
