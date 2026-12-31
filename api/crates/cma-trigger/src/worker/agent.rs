@@ -16,11 +16,11 @@ use crate::rules::{
     worker_first_message, worker_legacy_pre_dispatch_failure, worker_ready_agent_origin,
     worker_ready_message, worker_required_message_binding, AgentCreationKind, AgentResolution,
     AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
-    LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
+    LaunchResourceIdentity, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::effects::EffectOutcome;
+use super::effects::{worker_effect_kind, EffectOutcome};
 use super::support::{domain_error, missing_resource, validate_agent_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
@@ -31,25 +31,16 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let effect = match launch.work.effect.as_ref() {
-            Some(effect) if effect.kind == LaunchEffectKind::CreateAgent => {
-                RecordedAgentEffect::CreateAgent
-            }
-            Some(_) => RecordedAgentEffect::Other,
-            None => RecordedAgentEffect::Absent,
-        };
+        let effect = launch.work.effect.as_ref().map(|effect| worker_effect_kind(effect.kind));
         let resolution = match &launch.resolution.agent {
             ResolvedResource::Pending => AgentResolution::Pending,
-            ResolvedResource::Reused(_) => AgentResolution::Reused,
+            ResolvedResource::Reused(id) => AgentResolution::Reused(id),
             ResolvedResource::Created(_) => AgentResolution::Created,
         };
         match resolve_agent_action(effect, resolution) {
             ResolveAgentAction::Create => self.create_agent(launch, context, now).await,
             ResolveAgentAction::Refuse => self.fail_invalid_agent(launch, now).await,
-            ResolveAgentAction::ReadReused => {
-                let ResolvedResource::Reused(id) = &launch.resolution.agent else {
-                    unreachable!("a reused Agent action requires a reused resolution");
-                };
+            ResolveAgentAction::ReadReused(id) => {
                 let Some(agent) = self.read_agent(&launch, id, true, context, now).await? else {
                     return Ok(());
                 };

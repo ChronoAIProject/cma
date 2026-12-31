@@ -265,15 +265,20 @@ impl LaunchWorker {
     }
 }
 
-fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
-    let effect = match kind {
+// formal: no decision — Project each durable effect tag to the matching checked worker tag.
+pub(super) fn worker_effect_kind(kind: LaunchEffectKind) -> WorkerEffectKind {
+    match kind {
         LaunchEffectKind::CreateSandbox => WorkerEffectKind::CreateSandbox,
         LaunchEffectKind::ReviveSandbox => WorkerEffectKind::ReviveSandbox,
         LaunchEffectKind::RepairSandboxServiceGrant => WorkerEffectKind::RepairSandboxServiceGrant,
         LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
         LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
-    };
-    worker_effect_result_id(effect, value)
+    }
+}
+
+// formal: core — Project the effect tag and check the original result ID with rules::worker_effect_result_id.
+fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
+    worker_effect_result_id(worker_effect_kind(kind), value)
 }
 
 // formal: no decision — Construct the fixed invalid durable effect refusal.

@@ -320,40 +320,32 @@ pub fn matching_requirement_ids(expected: &[&str], actual: &[&str]) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentResolution {
+pub enum AgentResolution<T> {
     Pending,
-    Reused,
+    Reused(T),
     Created,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecordedAgentEffect {
-    Absent,
-    CreateAgent,
-    Other,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResolveAgentAction {
+pub enum ResolveAgentAction<T> {
     Create,
-    ReadReused,
+    ReadReused(T),
     Refuse,
 }
 
 // Rule — Recover an existing CreateAgent effect before considering the resolution; refuse a foreign effect.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resolve_agent_result(effect, resolution, result)))]
-pub fn resolve_agent_action(
-    effect: RecordedAgentEffect,
-    resolution: AgentResolution,
-) -> ResolveAgentAction {
+pub fn resolve_agent_action<T>(
+    effect: Option<WorkerEffectKind>,
+    resolution: AgentResolution<T>,
+) -> ResolveAgentAction<T> {
     match effect {
-        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Create,
-        RecordedAgentEffect::Other => ResolveAgentAction::Refuse,
-        RecordedAgentEffect::Absent => match resolution {
+        Some(WorkerEffectKind::CreateAgent) => ResolveAgentAction::Create,
+        Some(_) => ResolveAgentAction::Refuse,
+        None => match resolution {
             AgentResolution::Pending => ResolveAgentAction::Create,
-            AgentResolution::Reused => ResolveAgentAction::ReadReused,
+            AgentResolution::Reused(id) => ResolveAgentAction::ReadReused(id),
             AgentResolution::Created => ResolveAgentAction::Refuse,
         },
     }

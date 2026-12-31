@@ -541,32 +541,31 @@ fn frozen_requirement_order() {
 #[test]
 fn recorded_agent_effect_precedence() {
     use ResolveAgentAction::*;
+
     for resolution in [
         AgentResolution::Pending,
-        AgentResolution::Reused,
+        AgentResolution::Reused("agt_here"),
         AgentResolution::Created,
     ] {
         assert_eq!(
-            resolve_agent_action(RecordedAgentEffect::CreateAgent, resolution),
+            resolve_agent_action(Some(WorkerEffectKind::CreateAgent), resolution),
             Create
         );
-        assert_eq!(
-            resolve_agent_action(RecordedAgentEffect::Other, resolution),
-            Refuse
-        );
+        for kind in [
+            WorkerEffectKind::CreateSandbox,
+            WorkerEffectKind::ReviveSandbox,
+            WorkerEffectKind::RepairSandboxServiceGrant,
+            WorkerEffectKind::CreateWorkspace,
+        ] {
+            assert_eq!(resolve_agent_action(Some(kind), resolution), Refuse);
+        }
     }
+    assert_eq!(resolve_agent_action(None, AgentResolution::<&str>::Pending), Create);
     assert_eq!(
-        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Pending),
-        Create
+        resolve_agent_action(None, AgentResolution::Reused("agt_here")),
+        ReadReused("agt_here"),
     );
-    assert_eq!(
-        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Reused),
-        ReadReused
-    );
-    assert_eq!(
-        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Created),
-        Refuse
-    );
+    assert_eq!(resolve_agent_action(None, AgentResolution::<&str>::Created), Refuse);
 }
 
 #[test]

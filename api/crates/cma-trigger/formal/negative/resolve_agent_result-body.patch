@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -204,3 +204,3 @@
+@@ -343,3 +343,3 @@
      match effect {
--        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Create,
-+        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Refuse,
-         RecordedAgentEffect::Other => ResolveAgentAction::Refuse,
+-        Some(WorkerEffectKind::CreateAgent) => ResolveAgentAction::Create,
++        Some(WorkerEffectKind::CreateAgent) => ResolveAgentAction::Refuse,
+         Some(_) => ResolveAgentAction::Refuse,

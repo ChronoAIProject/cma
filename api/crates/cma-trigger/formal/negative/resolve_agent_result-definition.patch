@@ -1,13 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -70,5 +70,7 @@
- pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {
--    &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
--    &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
--    &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
-+    if effect is CreateAgent && resolution is Created { true } else {
-+        &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
-+        &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
-+        &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
-+    }
+@@ -62,6 +62,6 @@
+     let agent_effect = effect is Some && effect->0 is CreateAgent;
+-    &&& (result is Create) == (agent_effect || (effect is None && resolution is Pending))
+-    &&& (result is ReadReused) == (effect is None && resolution is Reused)
++    &&& !(agent_effect && resolution is Created) ==> (result is Create) == (agent_effect || (effect is None && resolution is Pending))
++    &&& !(agent_effect && resolution is Created) ==> (result is ReadReused) == (effect is None && resolution is Reused)
+     &&& (result is ReadReused) ==> result->0 == resolution->0
+-    &&& (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
++    &&& !(agent_effect && resolution is Created) ==> (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
  }

@@ -102,12 +102,12 @@ pub fn check_requirement_identity() {
 }
 
 pub fn check_resolve_agent() {
-    let recovery = resolve_agent_action(RecordedAgentEffect::CreateAgent, AgentResolution::Created);
+    let recovery = resolve_agent_action(Some(WorkerEffectKind::CreateAgent), AgentResolution::<u32>::Created);
     assert(recovery is Create); // checks resolve_agent_result with check_resolve_agent in recorded_agent_effect_precedence
-    let foreign = resolve_agent_action(RecordedAgentEffect::Other, AgentResolution::Pending);
+    let foreign = resolve_agent_action(Some(WorkerEffectKind::CreateWorkspace), AgentResolution::Reused(8u32));
     assert(foreign is Refuse);
-    let reuse = resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Reused);
-    assert(reuse is ReadReused);
+    let reuse = resolve_agent_action(None, AgentResolution::Reused(518u32));
+    assert(reuse == ResolveAgentAction::ReadReused(518));
 }
 
 pub fn check_policy_projection() {

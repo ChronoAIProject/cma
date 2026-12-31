@@ -56,10 +56,14 @@ pub open spec fn requirement_identity_result(expected: &[&str], actual: &[&str],
         && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == actual@[i]@)
 }
 
-pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {
-    &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
-    &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
-    &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
+pub open spec fn resolve_agent_result<T>(
+    effect: Option<WorkerEffectKind>, resolution: AgentResolution<T>, result: ResolveAgentAction<T>,
+) -> bool {
+    let agent_effect = effect is Some && effect->0 is CreateAgent;
+    &&& (result is Create) == (agent_effect || (effect is None && resolution is Pending))
+    &&& (result is ReadReused) == (effect is None && resolution is Reused)
+    &&& (result is ReadReused) ==> result->0 == resolution->0
+    &&& (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
 }
 
 pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_limit: u32, result: LaunchPolicy) -> bool {
