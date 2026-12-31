@@ -918,3 +918,5 @@ mod image_update_permits_client;
 mod image_update_recovery_client;
 mod lifecycle_agent_list_client;
 mod recovery_pause_client;
+mod create_progress_client;
+mod cold_allocation_client;

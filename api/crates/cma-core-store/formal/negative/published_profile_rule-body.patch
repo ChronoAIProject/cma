@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -184,5 +184,5 @@
+     match content_digest() {
+         Ok(digest) => {
+-            if recorded_digest == digest.as_str() {
++            if recorded_digest != digest.as_str() {
+                 Ok(PublishedProfile::Changed)
+             } else {

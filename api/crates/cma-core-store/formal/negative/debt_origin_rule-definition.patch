@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -83,5 +83,5 @@
+ 
+ pub open spec fn debt_origin_rule(owner: &str, operation_id: &str, origin_fence: u64, valid: bool) -> bool {
+-    valid <==> owner@.len() > 0 && operation_id@.len() > 0 && origin_fence != 0
++    valid <==> owner@.len() > 0 && operation_id@.len() > 0
+ }
+ 
