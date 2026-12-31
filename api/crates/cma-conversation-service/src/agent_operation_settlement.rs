@@ -295,10 +295,8 @@ impl AgentOperationService {
                 let deferred = if matches!(plan.rollback, Rollback::Deferred) {
                     self.execution_authority
                         .as_ref()
-                        .and_then(|authority| authority.continuation_envelope())
-                        .map(|envelope| {
-                            layer2_core::sandbox::agent_io::deferred_detail(
-                                envelope,
+                        .and_then(|authority| {
+                            authority.deferred_rollback_detail(
                                 prepared.operation_sequence,
                                 prepared.turn_sequence,
                             )
