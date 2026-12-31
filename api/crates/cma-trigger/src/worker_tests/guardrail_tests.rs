@@ -15,6 +15,8 @@ use super::fixtures_tests::{
     test_worker, time, workspace_resource, FakeDriver, Harness, TestLaunchStore, WorkerCall,
 };
 
+use crate::worker::LaunchResourceError;
+
 #[tokio::test]
 async fn due_sweep_continues_after_one_launch_returns_a_store_error() {
     let inputs = frozen_inputs(
@@ -222,26 +224,35 @@ async fn workspace_snapshot_and_agent_origin_crossings_fail_closed() {
 }
 
 #[tokio::test]
-async fn first_message_worker_stops_after_reading_a_foreign_agent() {
-    let mut harness = Harness::pending();
-    let calls = harness.record_worker_calls();
-    assert_eq!(harness.worker.run_due(time(1)).await.unwrap(), 1);
-    let pending = harness.launch();
-    assert_eq!(pending.state, LaunchState::MessagePending);
-    let agent_id = pending.resolution.agent.id().unwrap().clone();
-    calls.lock().unwrap().clear();
+async fn first_message_worker_settles_each_agent_read_refusal() {
+    for expected in ["launch_agent_invalid", "launch_resource_missing", "test_agent_unavailable"] {
+        let mut harness = Harness::pending();
+        let calls = harness.record_worker_calls();
+        assert_eq!(harness.worker.run_due(time(1)).await.unwrap(), 1);
+        let pending = harness.launch();
+        assert_eq!(pending.state, LaunchState::MessagePending);
+        let agent_id = pending.resolution.agent.id().unwrap().clone();
+        calls.lock().unwrap().clear();
 
-    harness.driver.mutate_agent(&agent_id, |agent| {
-        agent.owner = SubjectId("foreign-launch-owner".into());
-    });
-    assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);
-    assert_eq!(
-        std::mem::take(&mut *calls.lock().unwrap()),
-        [WorkerCall::ReadAgent(agent_id)]
-    );
-    assert_terminal_code(&harness, "launch_agent_invalid");
-    assert!(harness.launch().first_message_evidence.is_none());
-    assert_eq!(harness.driver.calls().len(), 3);
+        match expected {
+            "launch_agent_invalid" => harness.driver.mutate_agent(&agent_id, |agent| {
+                agent.owner = SubjectId("foreign-launch-owner".into());
+            }),
+            "launch_resource_missing" => harness.driver.remove_agent(&agent_id),
+            _ => harness.driver.fail_next_agent_read(LaunchResourceError::terminal(
+                "test_agent_unavailable",
+                "This Agent is unavailable",
+            )),
+        }
+        assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);
+        assert_eq!(
+            std::mem::take(&mut *calls.lock().unwrap()),
+            [WorkerCall::ReadAgent(agent_id)]
+        );
+        assert_terminal_code(&harness, expected);
+        assert!(harness.launch().first_message_evidence.is_none());
+        assert_eq!(harness.driver.calls().len(), 3);
+    }
 }
 
 #[tokio::test]

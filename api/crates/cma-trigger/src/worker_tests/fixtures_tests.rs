@@ -360,6 +360,10 @@ impl FakeDriver {
         change(self.sandboxes.lock().unwrap().get_mut(id).unwrap());
     }
 
+    pub(super) fn remove_agent(&self, id: &AgentId) {
+        assert!(self.agents.lock().unwrap().remove(id).is_some());
+    }
+
     pub(super) fn mutate_agent(&self, id: &AgentId, change: impl FnOnce(&mut Agent)) {
         change(self.agents.lock().unwrap().get_mut(id).unwrap());
     }
