@@ -360,6 +360,71 @@ async fn login_is_owner_bound_resumable_and_cancellation_fences_completion() {
 }
 
 #[tokio::test]
+async fn initial_subscription_read_preserves_record_insert_and_reread() {
+    use std::collections::VecDeque;
+
+    struct Store {
+        reads: Mutex<VecDeque<Result<Option<SubscriptionRecord>, SubscriptionError>>>,
+        insert: Mutex<Option<Result<bool, SubscriptionError>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl SubscriptionStore for Store {
+        async fn get(
+            &self,
+            owner: &SubjectId,
+        ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+            assert_eq!(owner.as_str(), "owner");
+            self.reads.lock().unwrap().pop_front().expect("expected read")
+        }
+
+        async fn insert(&self, record: SubscriptionRecord) -> Result<bool, SubscriptionError> {
+            assert_eq!(record.owner.as_str(), "owner");
+            assert_eq!(record.revision, 1);
+            assert!(record.cache.is_none() && record.pending.is_none() && record.refresh_lease.is_none());
+            self.insert.lock().unwrap().take().expect("expected insert")
+        }
+
+        async fn replace(
+            &self,
+            _: &SubscriptionRecord,
+            _: SubscriptionRecord,
+        ) -> Result<bool, SubscriptionError> {
+            panic!("initial lookup does not replace subscription records")
+        }
+    }
+
+    let (_, _, native, _) = fixture(cache("account", 3600)).await;
+    let owner = SubjectId::new("owner");
+    let mut saved = SubscriptionRecord::empty(owner.clone());
+    saved.revision = 7;
+    let cases = [
+        (vec![Ok(Some(saved.clone()))], None, Ok(7)),
+        (vec![Ok(None)], Some(Ok(true)), Ok(1)),
+        (vec![Ok(None), Ok(Some(saved))], Some(Ok(false)), Ok(7)),
+        (vec![Err(SubscriptionError::Cancelled)], None, Err(SubscriptionError::Cancelled)),
+        (vec![Ok(None)], Some(Err(SubscriptionError::Changed)), Err(SubscriptionError::Changed)),
+    ];
+
+    for (reads, insert, expected) in cases {
+        let store = Arc::new(Store {
+            reads: Mutex::new(reads.into()),
+            insert: Mutex::new(insert),
+        });
+        let manager = CodexSubscriptions {
+            store: store.clone(),
+            native: native.clone(),
+            worker: "worker".into(),
+            login_capacity: Arc::new(Semaphore::new(1)),
+        };
+        let actual = manager.get_or_create(&owner).await.map(|record| record.revision);
+        assert_eq!(actual, expected);
+        assert!(store.reads.lock().unwrap().is_empty());
+        assert!(store.insert.lock().unwrap().is_none());
+    }
+}
+
+#[tokio::test]
 async fn concurrent_login_replays_the_committed_device_without_starting_its_own_worker() {
     struct RacingStore(Arc<MemoryStore>);
 

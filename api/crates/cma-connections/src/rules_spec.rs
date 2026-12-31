@@ -1289,4 +1289,23 @@ pub open spec fn native_utf8_result_rule<T, E>(
     }
 }
 
+pub open spec fn refresh_cache_error_rule<E>(
+    observed: SubscriptionCacheDecodeFailure<E>, result: RefreshSourceFailure<SubscriptionError, E>,
+) -> bool {
+    match result {
+        RefreshSourceFailure::Domain(error) => observed == SubscriptionCacheDecodeFailure::Account(error),
+        RefreshSourceFailure::Source(error) => observed == SubscriptionCacheDecodeFailure::Refused(error),
+    }
+}
+
+pub open spec fn initial_subscription_read_rule<T, E>(
+    observed: Result<Option<T>, E>, result: Result<InitialSubscriptionRead<T>, E>,
+) -> bool {
+    match result {
+        Ok(InitialSubscriptionRead::Existing(record)) => observed == Ok(Some(record)),
+        Ok(InitialSubscriptionRead::Insert) => observed == Ok(None),
+        Err(error) => observed == Err(error),
+    }
+}
+
 }

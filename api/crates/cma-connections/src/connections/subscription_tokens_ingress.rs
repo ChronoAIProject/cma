@@ -5,6 +5,7 @@ use layer3_adapter::ingress_budget::{
 };
 
 impl From<AdmissionRefusal> for CacheDecodeError {
+    // formal: no decision — Carry the original admission refusal.
     fn from(error: AdmissionRefusal) -> Self {
         Self::Refused(error)
     }

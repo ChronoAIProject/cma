@@ -91,6 +91,7 @@ impl SubscriptionRecord {
 pub trait SubscriptionStore: Send + Sync {
     /// Implementations admit query, decode and retained storage before allocation.
     /// Both the operation and returned record must belong to the input policy.
+    // formal: no decision — The trait default always refuses unsupported admitted reads.
     fn get_admitted<'a>(
         &'a self,
         _owner: &'a SharedOwned<SubjectId>,
@@ -102,6 +103,7 @@ pub trait SubscriptionStore: Send + Sync {
 
     /// Expected and next records keep their original custody throughout the CAS.
     /// Admission grants no write authority and does not classify uncertain writes.
+    // formal: no decision — The trait default always refuses unsupported admitted writes.
     fn replace_admitted<'a>(
         &'a self,
         _expected: &'a SharedOwned<SubscriptionRecord>,

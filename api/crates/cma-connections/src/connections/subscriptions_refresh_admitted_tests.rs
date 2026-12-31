@@ -207,6 +207,19 @@ async fn native_domain_errors_clear_only_sign_in_required_cache() {
     }
 }
 
+#[test]
+fn cache_decode_conversion_preserves_source_and_account_errors() {
+    let capacity = AdmissionRefusal::AtCapacity { phase: "synthetic decoder" };
+    let domain = Error::from(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
+    let source = Error::from(CacheDecodeError::Refused(capacity));
+
+    assert!(matches!(domain, RefreshSourceFailure::Domain(SubscriptionError::InvalidAccount)));
+    let RefreshSourceFailure::Source(AdmittedError::Refused(refusal)) = source else {
+        panic!("expected the original adapter capacity refusal");
+    };
+    assert_eq!(refusal, capacity);
+}
+
 #[tokio::test]
 async fn source_refusal_never_becomes_sign_in_required() {
     let f = Fixture::new(1);

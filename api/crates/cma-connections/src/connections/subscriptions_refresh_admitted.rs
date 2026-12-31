@@ -21,25 +21,29 @@ use custody::{check, invalid, source, Retained};
 type Error = RefreshSourceFailure<SubscriptionError, AdmittedError>;
 
 impl From<SubscriptionError> for Error {
+    // formal: no decision — Carry the original subscription failure in its domain variant.
     fn from(error: SubscriptionError) -> Self {
         Self::Domain(error)
     }
 }
 impl From<AdmittedError> for Error {
+    // formal: no decision — Carry the original admitted failure in its source variant.
     fn from(error: AdmittedError) -> Self {
         Self::Source(error)
     }
 }
 impl From<AdmissionRefusal> for Error {
+    // formal: no decision — Wrap the original adapter refusal in the source error.
     fn from(error: AdmissionRefusal) -> Self {
         Self::Source(error.into())
     }
 }
 impl From<CacheDecodeError> for Error {
+    // formal: core — Preserve the original domain error or the original adapter refusal. | rules::refresh_cache_error
     fn from(error: CacheDecodeError) -> Self {
-        match error {
-            CacheDecodeError::Account(error) => Self::Domain(error),
-            CacheDecodeError::Refused(error) => error.into(),
+        match crate::rules::refresh_cache_error(error) {
+            RefreshSourceFailure::Domain(error) => Self::Domain(error),
+            RefreshSourceFailure::Source(error) => Self::Source(error.into()),
         }
     }
 }

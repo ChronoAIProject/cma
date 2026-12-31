@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2312,3 +2312,3 @@
+         SubscriptionCacheDecodeFailure::Account(error) => RefreshSourceFailure::Domain(error),
+-        SubscriptionCacheDecodeFailure::Refused(error) => RefreshSourceFailure::Source(error),
++        SubscriptionCacheDecodeFailure::Refused(_) => RefreshSourceFailure::Domain(SubscriptionError::InvalidAccount),
+     }

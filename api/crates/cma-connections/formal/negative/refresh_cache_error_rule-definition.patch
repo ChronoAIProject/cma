@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1296,3 +1296,3 @@
+         RefreshSourceFailure::Domain(error) => observed == SubscriptionCacheDecodeFailure::Account(error),
+-        RefreshSourceFailure::Source(error) => observed == SubscriptionCacheDecodeFailure::Refused(error),
++        RefreshSourceFailure::Source(_) => observed is Refused,
+     }

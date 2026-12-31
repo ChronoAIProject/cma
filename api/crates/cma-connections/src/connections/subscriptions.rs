@@ -41,6 +41,7 @@ pub(super) struct NativeLogin {
 pub(super) trait NativeSubscriptionAuth: Send + Sync {
     /// The producer admits process, pipe, cache and cleanup storage before use.
     /// The returned cache must retain this policy through its final physical free.
+    // formal: no decision — The trait default always refuses unsupported admitted refresh.
     fn refresh_admitted<'a>(
         &'a self,
         _cache: &'a SharedOwned<SecretValue>,
@@ -104,6 +105,7 @@ impl CodexSubscriptions {
         not(test),
         expect(dead_code, reason = "admitted source qualification pending")
     )]
+    // formal: core — Forward the original inputs to the admitted refresh and its checked result. | rules::preserve_refresh_result
     pub(crate) fn tokens_admitted<'a>(
         &'a self,
         owner: &'a SharedOwned<SubjectId>,
@@ -339,12 +341,15 @@ impl CodexSubscriptions {
         refresh::tokens_within(&refresh::Legacy(self), owner, force, previous_account).await
     }
 
+    // formal: core — Select read or insert from the owner-indexed store response and honor the insert acknowledgement before returning the original record. | rules::initial_subscription_read
     async fn get_or_create(
         &self,
         owner: &SubjectId,
     ) -> Result<SubscriptionRecord, SubscriptionError> {
-        if let Some(record) = self.store.get(owner).await? {
-            return Ok(record);
+        use crate::rules::InitialSubscriptionRead;
+        match crate::rules::initial_subscription_read(self.store.get(owner).await)? {
+            InitialSubscriptionRead::Existing(record) => return Ok(record),
+            InitialSubscriptionRead::Insert => {}
         }
         let empty = SubscriptionRecord::empty(owner.clone());
         match crate::rules::subscription_write(self.store.insert(empty.clone()).await)? {

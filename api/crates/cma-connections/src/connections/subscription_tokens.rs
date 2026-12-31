@@ -14,11 +14,8 @@ mod ingress;
 #[cfg(test)]
 const MAX_CACHE_BYTES: usize = crate::rules::NATIVE_CACHE_BYTES as usize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CacheDecodeError {
-    Refused(layer3_adapter::ingress_budget::AdmissionRefusal),
-    Account(SubscriptionError),
-}
+pub(crate) type CacheDecodeError =
+    crate::rules::SubscriptionCacheDecodeFailure<layer3_adapter::ingress_budget::AdmissionRefusal>;
 
 /// Native Codex owns the OAuth protocol. Only its private, encrypted cache enters
 /// this boundary; neither browser-submitted JWTs nor sandbox auth files do.
@@ -44,6 +41,7 @@ struct NativeTokens {
 }
 
 impl Drop for NativeTokens {
+    // formal: no decision — Zeroize the three original credential strings on drop.
     fn drop(&mut self) {
         use zeroize::Zeroize as _;
         self.access_token.zeroize();

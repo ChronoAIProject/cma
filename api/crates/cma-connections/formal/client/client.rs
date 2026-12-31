@@ -2066,4 +2066,20 @@ pub fn check_native_utf8_result() {
     assert(invalid == Err((3, SubscriptionError::Unavailable))); // checks native_utf8_result_rule with check_native_utf8_result in connections::native_codex::ingress_cache::tests::invalid_utf8_keeps_legacy_unavailable_classification
 }
 
+pub fn check_refresh_cache_error() {
+    let domain = refresh_cache_error::<u64>(SubscriptionCacheDecodeFailure::Account(SubscriptionError::InvalidAccount));
+    let adapter = refresh_cache_error(SubscriptionCacheDecodeFailure::Refused(17u64));
+    assert(match domain { RefreshSourceFailure::Domain(error) => error is InvalidAccount, _ => false });
+    assert(match adapter { RefreshSourceFailure::Source(error) => error == 17, _ => false }); // checks refresh_cache_error_rule with check_refresh_cache_error in connections::subscriptions::refresh::admitted::tests::cache_decode_conversion_preserves_source_and_account_errors
+}
+
+pub fn check_initial_subscription_read() {
+    let existing = initial_subscription_read::<u64, u32>(Ok(Some(19)));
+    let empty = initial_subscription_read::<u64, u32>(Ok(None));
+    let failed = initial_subscription_read::<u64, u32>(Err(3));
+    assert(match existing { Ok(InitialSubscriptionRead::Existing(record)) => record == 19, _ => false }); // checks initial_subscription_read_rule with check_initial_subscription_read in connections::subscriptions::tests::initial_subscription_read_preserves_record_insert_and_reread
+    assert(empty == Ok(InitialSubscriptionRead::Insert));
+    assert(failed == Err(3));
+}
+
 }

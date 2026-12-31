@@ -2296,3 +2296,37 @@ pub fn native_utf8_result<T, E>(observed: Result<T, E>) -> Result<T, (E, Subscri
         Err(bytes) => Err((bytes, SubscriptionError::Unavailable)),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionCacheDecodeFailure<E> {
+    Refused(E),
+    Account(SubscriptionError),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_error_rule(observed, result)))]
+pub fn refresh_cache_error<E>(
+    observed: SubscriptionCacheDecodeFailure<E>,
+) -> RefreshSourceFailure<SubscriptionError, E> {
+    match observed {
+        SubscriptionCacheDecodeFailure::Account(error) => RefreshSourceFailure::Domain(error),
+        SubscriptionCacheDecodeFailure::Refused(error) => RefreshSourceFailure::Source(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InitialSubscriptionRead<T> {
+    Existing(T),
+    Insert,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_subscription_read_rule(observed, result)))]
+pub fn initial_subscription_read<T, E>(
+    observed: Result<Option<T>, E>,
+) -> Result<InitialSubscriptionRead<T>, E> {
+    match observed {
+        Ok(Some(record)) => Ok(InitialSubscriptionRead::Existing(record)),
+        Ok(None) => Ok(InitialSubscriptionRead::Insert),
+        Err(error) => Err(error),
+    }
+}

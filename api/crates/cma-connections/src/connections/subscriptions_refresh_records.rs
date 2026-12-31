@@ -80,6 +80,7 @@ impl SubscriptionRecord {
 }
 
 impl RecordChange<'_> {
+    // formal: core — Admit the checked candidate peak before building the original record transition. | rules::build_refresh_record
     fn initialize(
         self,
         source: &SubscriptionRecord,

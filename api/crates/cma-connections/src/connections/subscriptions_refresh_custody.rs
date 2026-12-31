@@ -9,16 +9,19 @@ use std::borrow::Borrow;
 pub(super) struct Retained<T>(pub(super) SharedOwned<T>);
 
 impl<T> Borrow<T> for Retained<T> {
+    // formal: no decision — Borrow the original retained payload.
     fn borrow(&self) -> &T {
         &self.0
     }
 }
 impl<T> Clone for Retained<T> {
+    // formal: no decision — Clone the existing shared handle and retain its custody.
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
+// formal: no decision — Construct the fixed custody failure.
 pub(super) fn invalid() -> AdmittedError {
     AdmissionRefusal::InvalidPlan {
         phase: "subscription refresh custody",

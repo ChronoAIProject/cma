@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2327,3 +2327,3 @@
+     match observed {
+-        Ok(Some(record)) => Ok(InitialSubscriptionRead::Existing(record)),
++        Ok(Some(_)) => Ok(InitialSubscriptionRead::Insert),
+         Ok(None) => Ok(InitialSubscriptionRead::Insert),
