@@ -1,4 +1,4 @@
-use cma_usage::owner_label_verification::*;
+use cma_usage::{completeness_contract::unicode_whitespace, owner_label_verification::*};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -18,7 +18,7 @@ fn check_prefix_extension() {
         };
     }
     let matches = extend_prefix(&pattern, &borders, 2, b'a');
-    assert(matches == 3); // checks prefix_extension_rule as export_label_extend_prefix with check_prefix_extension in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(matches == 3); // checks prefix_extension_rule as export_label_extend_prefix with owner_labels::check_prefix_extension in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let refuses = extend_prefix(&pattern, &borders, 2, b'X');
     assert(refuses == 0);
 }
@@ -26,7 +26,7 @@ fn check_prefix_extension() {
 fn check_border_table() {
     let pattern = [b'a', b'b', b'a', b'b'];
     let borders = build_borders(&pattern);
-    assert(borders@.len() == 4); // checks border_build_rule as export_label_build_borders with check_border_table in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(borders@.len() == 4); // checks border_build_rule as export_label_build_borders with owner_labels::check_border_table in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     assert(pattern@ =~= seq![97u8, 98, 97, 98]);
     proof {
         assert(border(pattern@, 4, 2));
@@ -56,21 +56,31 @@ fn check_literal_suffix() {
         }
     };
     let refused = has_substring(&text, &different);
-    assert(!refused); // checks literal_result as export_owner_label_literal with check_literal_suffix in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(!refused); // checks literal_result as export_owner_label_literal with owner_labels::check_literal_suffix in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
 }
 
 fn check_hex_bytes() {
     let accepted = ascii_hex(b'f');
     assert(accepted);
     let rejected = ascii_hex(b'g');
-    assert(!rejected); // checks label_hex_rule as export_label_hex with check_hex_bytes in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(!rejected); // checks label_hex_rule as export_label_hex with owner_labels::check_hex_bytes in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
 }
 
 fn check_uuid_delimiter() {
     let accepted = uuid_delimiter(23);
     assert(accepted);
     let rejected = uuid_delimiter(22);
-    assert(!rejected); // checks label_uuid_delimiter_rule as export_label_uuid_delimiter with check_uuid_delimiter in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(!rejected); // checks label_uuid_delimiter_rule as export_label_uuid_delimiter with owner_labels::check_uuid_delimiter in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+}
+
+proof fn reject_uuid_byte(text: Seq<u8>, offset: int, position: int)
+    requires 0 <= position < 36, !uuid_byte(text[offset + position], position),
+    ensures !uuid_window(text, offset),
+{
+    reveal(uuid_window);
+    if uuid_window(text, offset) {
+        assert(uuid_byte(text[offset + position], position));
+    }
 }
 
 fn check_uuid_window() {
@@ -80,17 +90,20 @@ fn check_uuid_window() {
         b'c', b'd', b'e', b'f', b'0', b'1', b'2', b'3', b'4', b'5',
     ];
     let accepted = uuid_in_window(&text, 0);
-    assert(accepted); // checks label_uuid_window_rule as export_label_uuid_window with check_uuid_window in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(accepted); // checks label_uuid_window_rule as export_label_uuid_window with owner_labels::check_uuid_window in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let malformed = [b'a'; 36];
     let rejected = uuid_in_window(&malformed, 0);
-    assert(malformed@[8] == b'a');
-    assert(!uuid_byte(malformed@[8], 8));
+    proof {
+        assert(malformed@[8] == b'a');
+        assert(!uuid_byte(malformed@[8], 8));
+        reject_uuid_byte(malformed@, 0, 8);
+    }
     assert(!rejected);
 }
 
 fn check_uuid_scan(text: &[u8]) {
     let accepted = has_canonical_uuid(text);
-    assert(text@.len() < 36 ==> !accepted); // checks label_uuid_scan_rule as export_label_uuid_scan with check_uuid_scan in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(text@.len() < 36 ==> !accepted); // checks label_uuid_scan_rule as export_label_uuid_scan with owner_labels::check_uuid_scan in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let empty = has_canonical_uuid(&[]);
     assert(!empty);
 }
@@ -118,7 +131,7 @@ fn check_maximal_token_boundaries() {
         assert(part =~= second.push(102u8));
         assert(part.filter(pred).len() == 1);
     }
-    assert((end, count) == (3usize, 1usize)); // checks token_end_rule as export_label_token_end with check_maximal_token_boundaries in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert((end, count) == (3usize, 1usize)); // checks token_end_rule as export_label_token_end with owner_labels::check_maximal_token_boundaries in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let count = token_end(&text, 4);
     assert(count == (4usize, 0usize));
 }
@@ -143,7 +156,7 @@ proof fn all_hex_token_without_hyphens(bytes: Seq<u8>)
 
 fn check_token_scan(text: &[u8]) {
     let accepted = has_identifier_run(text);
-    assert(text@.len() < 32 ==> !accepted); // checks label_token_scan_rule as export_label_token_scan with check_token_scan in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(text@.len() < 32 ==> !accepted); // checks label_token_scan_rule as export_label_token_scan with owner_labels::check_token_scan in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let whole = [b'f'; 32];
     proof {
         assert forall |i: int| 0 <= i < whole@.len() implies #[trigger] whole@[i] == 102 by {};
@@ -163,7 +176,7 @@ fn check_identifier_marker() {
         assert(ends_with_prefix(text@, 4, seq![115u8, 98, 120, 95], 4));
     }
     let detected = contains_identifier(&text);
-    assert(detected); // checks identifier_result_rule as export_label_identifier with check_identifier_marker in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(detected); // checks identifier_result_rule as export_label_identifier with owner_labels::check_identifier_marker in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let blank = contains_identifier(&[]);
     assert(!blank);
 }
@@ -175,45 +188,123 @@ fn check_label_bytes() {
     assert(accepted);
     proof { assert(ends_with_prefix(label@, 1, label@, 1)); }
     let rejected = public_label_bytes(&label, &label);
-    assert(!rejected); // checks public_label_result as export_label_bytes with check_label_bytes in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(!rejected); // checks public_label_result as export_label_bytes with owner_labels::check_label_bytes in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
 }
 
 fn check_trimmed_utf8_bounds() {
     proof {
+        use vstd::utf8::{encode_scalar, encode_utf8, encode_utf8_concat};
         reveal_strlit("\u{2003}李 Ada\u{00A0}"); reveal_strlit("\u{2003}\t");
         let text = "\u{2003}李 Ada\u{00A0}"@;
         assert(text =~= seq!['\u{2003}', '李', ' ', 'A', 'd', 'a', '\u{00A0}']);
         assert(trim_edges(text, 1, 5));
-        assert(text.take(1) =~= seq!['\u{2003}']);
-        assert(text.take(6) =~= seq!['\u{2003}', '李', ' ', 'A', 'd', 'a']);
-        assert(encoded_end(seq!['\u{2003}'], 1) == 3) by (compute);
-        assert(encoded_end(seq!['\u{2003}', '李', ' ', 'A', 'd', 'a'], 6) == 10) by (compute);
+        let space = seq!['\u{2003}'];
+        let han = seq!['李'];
+        let ascii_space = seq![' '];
+        let capital = seq!['A'];
+        let middle = seq!['d'];
+        let last = seq!['a'];
+        reveal_with_fuel(encode_utf8, 2);
+        reveal(encode_scalar);
+        assert(encode_utf8(space).len() == 3);
+        assert(encode_utf8(han).len() == 3);
+        assert(encode_utf8(ascii_space).len() == 1);
+        assert(encode_utf8(capital).len() == 1);
+        assert(encode_utf8(middle).len() == 1);
+        assert(encode_utf8(last).len() == 1);
+        encode_utf8_concat(space, han);
+        encode_utf8_concat(space + han, ascii_space);
+        encode_utf8_concat(space + han + ascii_space, capital);
+        encode_utf8_concat(space + han + ascii_space + capital, middle);
+        encode_utf8_concat(space + han + ascii_space + capital + middle, last);
+        assert(text.take(1) =~= space);
+        assert(text.take(6) =~= space + han + ascii_space + capital + middle + last);
         assert(encoded_end(text, 1) == 3);
         assert(encoded_end(text, 6) == 10);
-        assert(vstd::utf8::encode_utf8(text).len() >= 10) by {
-            vstd::utf8::lemma_encode_utf8_len_strictly_monotonic(text, 6, 7);
+        assert(text.take(6) + text.skip(6) =~= text);
+        encode_utf8_concat(text.take(6), text.skip(6));
+        assert(encode_utf8(text.take(6)).len() == 10);
+        assert(encode_utf8(text).len() >= 10);
+        assert(exists |edges: (int, int)| #[trigger] trim_edges(text, edges.0, edges.1)
+            && 3 == encoded_end(text, edges.0) && 10 == encoded_end(text, edges.1 + 1)) by {
+            let edges = (1int, 5int);
+            assert(trim_edges(text, edges.0, edges.1));
         };
         assert(exact_trim_bytes(text, Some((3usize, 10usize))));
     }
     let result = trim_bounds("\u{2003}李 Ada\u{00A0}");
-    assert(result == Some((3usize, 10usize))); // checks exact_trim_bytes as export_label_trim with check_trimmed_utf8_bounds in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(result == Some((3usize, 10usize))); // checks exact_trim_bytes as export_label_trim with owner_labels::check_trimmed_utf8_bounds in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let blank = trim_bounds("\u{2003}\t");
     assert(blank.is_none());
 }
 
+proof fn trim_result_is_unique(
+    text: Seq<char>, a: Option<(usize, usize)>, b: Option<(usize, usize)>,
+)
+    requires exact_trim_bytes(text, a), exact_trim_bytes(text, b),
+    ensures a == b,
+{
+    match (a, b) {
+        (Some((a_start, a_end)), Some((b_start, b_end))) => {
+            let x = choose |edges: (int, int)| #[trigger] trim_edges(text, edges.0, edges.1)
+                && a_start as int == encoded_end(text, edges.0)
+                && a_end as int == encoded_end(text, edges.1 + 1);
+            let y = choose |edges: (int, int)| #[trigger] trim_edges(text, edges.0, edges.1)
+                && b_start as int == encoded_end(text, edges.0)
+                && b_end as int == encoded_end(text, edges.1 + 1);
+            if x.0 != y.0 {
+                let first = if x.0 < y.0 { x.0 } else { y.0 };
+                assert(unicode_whitespace(text[first]));
+                assert(!unicode_whitespace(text[first]));
+            }
+            if x.1 != y.1 {
+                let last = if x.1 > y.1 { x.1 } else { y.1 };
+                assert(unicode_whitespace(text[last]));
+                assert(!unicode_whitespace(text[last]));
+            }
+        },
+        (Some((start, end)), None) | (None, Some((start, end))) => {
+            let record = choose |edges: (int, int)| #[trigger] trim_edges(text, edges.0, edges.1)
+                && start as int == encoded_end(text, edges.0)
+                && end as int == encoded_end(text, edges.1 + 1);
+            assert(unicode_whitespace(text[record.0]));
+            assert(!unicode_whitespace(text[record.0]));
+        },
+        (None, None) => (),
+    }
+}
+
 fn check_selected_label() {
     let missing = select_public_label("y", None);
-    assert(missing == None); // checks owner_label_selection as export_label_select with check_selected_label in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+    assert(missing == None); // checks owner_label_selection as export_label_select with owner_labels::check_selected_label in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
     let match_subject = select_public_label("x", Some("x"));
     proof {
         reveal_strlit("x");
         assert("x"@ =~= seq!['x']);
         assert(!cma_usage::completeness_contract::unicode_whitespace('x'));
-        assert(exact_trim_bytes("x"@, Some((0usize, 1usize)))) by (compute);
+        assert(trim_edges("x"@, 0, 0));
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        reveal(vstd::utf8::encode_scalar);
+        assert(vstd::utf8::encode_utf8(seq!['x']).len() == 1);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0);
+        assert("x"@.take(0) =~= Seq::<char>::empty());
+        assert("x"@.take(1) =~= seq!['x']);
+        assert(encoded_end("x"@, 0) == 0 && encoded_end("x"@, 1) == 1);
+        assert(exists |edges: (int, int)| #[trigger] trim_edges("x"@, edges.0, edges.1)
+            && 0 == encoded_end("x"@, edges.0) && 1 == encoded_end("x"@, edges.1 + 1)) by {
+            let edges = (0int, 0int);
+            assert(trim_edges("x"@, edges.0, edges.1));
+        };
+        assert(exact_trim_bytes("x"@, Some((0usize, 1usize))));
         if let Some(bounds) = match_subject {
+            assert(publishable_label("x"@, "x", bounds.0, bounds.1));
             trim_result_is_unique("x"@, Some(bounds), Some((0usize, 1usize)));
-            assert(ends_with_prefix(vstd::utf8::encode_utf8("x"@), 1,
-                vstd::utf8::encode_utf8("x"@), 1));
+            let original = vstd::utf8::encode_utf8("x"@);
+            assert("x".spec_bytes() == original);
+            assert("x".spec_bytes().subrange(0, 1) =~= original);
+            assert(ends_with_prefix(original, 1, original, 1));
+            assert(has_literal(original, original));
+            assert(!public_label_rule(original, original));
         }
     }
     assert(match_subject == None);
@@ -230,7 +321,7 @@ fn check_borrowed_label(subject: &str, source: &str) {
                     && label.spec_bytes() == source.spec_bytes().subrange(bounds.0 as int, bounds.1 as int);
                 trim_result_is_unique(source@, Some((first, end)), Some(bounds));
             }
-            assert(label.spec_bytes() == source.spec_bytes().subrange(first as int, end as int)); // checks public_name_rule as export_label_borrow with check_borrowed_label in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
+            assert(label.spec_bytes() == source.spec_bytes().subrange(first as int, end as int)); // checks public_name_rule as export_label_borrow with owner_labels::check_borrowed_label in report_owner_names::public_names_trim_exact_utf8_and_redact_identifiers
         }
         (None, None) => (),
         (Some((first, end)), None) => {
@@ -253,7 +344,7 @@ fn check_borrowed_label(subject: &str, source: &str) {
 
 fn check_lookup_needed() {
     let empty = owner_name_lookup_needed(0);
-    assert(!empty); // checks owner_name_lookup_rule as export_label_lookup with check_lookup_needed in report_owner_names::owner_name_lookup_keeps_the_original_deadline_and_failure_order
+    assert(!empty); // checks owner_name_lookup_rule as export_label_lookup with owner_labels::check_lookup_needed in report_owner_names::owner_name_lookup_keeps_the_original_deadline_and_failure_order
     let one = owner_name_lookup_needed(1);
     assert(one);
 }

@@ -44,7 +44,40 @@ pub fn extend_prefix(needle: &[u8], borders: &[usize], original: usize, byte: u8
         }
         let shorter = borders[matched - 1];
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { reduce_extension(needle@, original as int, matched as int, shorter as int, byte); }
+        ::vstd::prelude::proof! {
+            proof fn nested_suffix(
+                text: Seq<u8>, end: int, needle: Seq<u8>, length: int, shorter: int,
+            )
+                requires ends_with_prefix(text, end, needle, length), 0 <= shorter <= length,
+                ensures ends_with_prefix(text, end, needle, shorter)
+                    <==> ends_with_prefix(needle, length, needle, shorter),
+            {
+                assert forall |i: int| 0 <= i < shorter implies
+                    #[trigger] text[end - shorter + i] == needle[length - shorter + i] by {
+                    assert(0 <= length - shorter + i < length);
+                };
+            }
+
+            proof fn reduce_extension(needle: Seq<u8>, original: int, current: int, next: int, byte: u8)
+                requires
+                    ends_with_prefix(needle, original, needle, current),
+                    maximal_border(needle, current, next),
+                    needle[current] != byte,
+                ensures
+                    ends_with_prefix(needle, original, needle, next),
+                    forall |k: int| next < k <= current ==> !#[trigger] extension(needle, original, byte, k + 1),
+            {
+                nested_suffix(needle, original, needle, current, next);
+                assert forall |k: int| next < k <= current implies !#[trigger] extension(needle, original, byte, k + 1) by {
+                    nested_suffix(needle, original, needle, current, k);
+                    if k < current {
+                        assert(!border(needle, current, k));
+                    }
+                };
+            }
+
+            reduce_extension(needle@, original as int, matched as int, shorter as int, byte);
+        }
         matched = shorter;
     }
 }
@@ -77,7 +110,60 @@ pub fn build_borders(needle: &[u8]) -> Vec<usize> {
         let byte = needle[used];
         let next = extend_prefix(needle, borders.as_slice(), matched, byte);
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { extend_border(needle@, used as int, matched as int, next as int); }
+        ::vstd::prelude::proof! {
+            proof fn nested_suffix(
+                text: Seq<u8>, end: int, needle: Seq<u8>, length: int, shorter: int,
+            )
+                requires ends_with_prefix(text, end, needle, length), 0 <= shorter <= length,
+                ensures ends_with_prefix(text, end, needle, shorter)
+                    <==> ends_with_prefix(needle, length, needle, shorter),
+            {
+                assert forall |i: int| 0 <= i < shorter implies
+                    #[trigger] text[end - shorter + i] == needle[length - shorter + i] by {
+                    assert(0 <= length - shorter + i < length);
+                };
+            }
+
+            proof fn suffix_extension(text: Seq<u8>, end: int, needle: Seq<u8>, k: int)
+                requires 0 <= end < text.len(), 0 < k <= needle.len(),
+                ensures ends_with_prefix(text, end + 1, needle, k) <==>
+                    (ends_with_prefix(text, end, needle, k - 1) && needle[k - 1] == text[end]),
+            {
+                if ends_with_prefix(text, end + 1, needle, k) {
+                    assert(needle[k - 1] == text[end]);
+                } else if ends_with_prefix(text, end, needle, k - 1) && needle[k - 1] == text[end] {
+                    assert forall |i: int| 0 <= i < k implies #[trigger] needle[i] == text[end + 1 - k + i] by {
+                        if i == k - 1 { assert(end + 1 - k + i == end); }
+                    };
+                }
+            }
+
+            proof fn extend_border(needle: Seq<u8>, end: int, previous: int, next: int)
+                requires
+                    0 < end < needle.len(),
+                    maximal_border(needle, end, previous),
+                    best_extension(needle, previous, needle[end], next),
+                ensures maximal_border(needle, end + 1, next),
+            {
+                assert(next <= end);
+                if next > 0 {
+                    nested_suffix(needle, end, needle, previous, next - 1);
+                    suffix_extension(needle, end, needle, next);
+                }
+                assert(border(needle, end + 1, next));
+                assert forall |k: int| next < k < end + 1 implies !#[trigger] border(needle, end + 1, k) by {
+                    suffix_extension(needle, end, needle, k);
+                    if k - 1 <= previous {
+                        nested_suffix(needle, end, needle, previous, k - 1);
+                        assert(!extension(needle, previous, needle[end], k));
+                    } else {
+                        assert(!border(needle, end, k - 1));
+                    }
+                };
+            }
+
+            extend_border(needle@, used as int, matched as int, next as int);
+        }
         borders.push(next);
         matched = next;
     }
@@ -112,7 +198,59 @@ pub fn has_substring(text: &[u8], needle: &[u8]) -> bool {
         let byte = text[used];
         let next = extend_prefix(needle, borders.as_slice(), matched, byte);
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { extend_match(text@, used as int, needle@, matched as int, next as int); }
+        ::vstd::prelude::proof! {
+            proof fn nested_suffix(
+                text: Seq<u8>, end: int, needle: Seq<u8>, length: int, shorter: int,
+            )
+                requires ends_with_prefix(text, end, needle, length), 0 <= shorter <= length,
+                ensures ends_with_prefix(text, end, needle, shorter)
+                    <==> ends_with_prefix(needle, length, needle, shorter),
+            {
+                assert forall |i: int| 0 <= i < shorter implies
+                    #[trigger] text[end - shorter + i] == needle[length - shorter + i] by {
+                    assert(0 <= length - shorter + i < length);
+                };
+            }
+
+            proof fn suffix_extension(text: Seq<u8>, end: int, needle: Seq<u8>, k: int)
+                requires 0 <= end < text.len(), 0 < k <= needle.len(),
+                ensures ends_with_prefix(text, end + 1, needle, k) <==>
+                    (ends_with_prefix(text, end, needle, k - 1) && needle[k - 1] == text[end]),
+            {
+                if ends_with_prefix(text, end + 1, needle, k) {
+                    assert(needle[k - 1] == text[end]);
+                } else if ends_with_prefix(text, end, needle, k - 1) && needle[k - 1] == text[end] {
+                    assert forall |i: int| 0 <= i < k implies #[trigger] needle[i] == text[end + 1 - k + i] by {
+                        if i == k - 1 { assert(end + 1 - k + i == end); }
+                    };
+                }
+            }
+
+            proof fn extend_match(text: Seq<u8>, end: int, needle: Seq<u8>, previous: int, next: int)
+                requires
+                    0 <= end < text.len(), previous < needle.len(),
+                    max_matching_prefix(text, end, needle, previous),
+                    best_extension(needle, previous, text[end], next),
+                ensures max_matching_prefix(text, end + 1, needle, next),
+            {
+                if next > 0 {
+                    nested_suffix(text, end, needle, previous, next - 1);
+                    suffix_extension(text, end, needle, next);
+                }
+                assert(ends_with_prefix(text, end + 1, needle, next));
+                assert forall |k: int| next < k <= needle.len() implies !#[trigger] ends_with_prefix(text, end + 1, needle, k) by {
+                    suffix_extension(text, end, needle, k);
+                    if k - 1 <= previous {
+                        nested_suffix(text, end, needle, previous, k - 1);
+                        assert(!extension(needle, previous, text[end], k));
+                    } else {
+                        assert(!ends_with_prefix(text, end, needle, k - 1));
+                    }
+                };
+            }
+
+            extend_match(text@, used as int, needle@, matched as int, next as int);
+        }
         if next == needle.len() {
             return true;
         }

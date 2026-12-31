@@ -22,13 +22,6 @@ pub open spec fn label_token_byte(byte: u8) -> bool {
     ascii_hex_digit(byte) || byte == b'-'
 }
 
-proof fn filter_push_len(prefix: Seq<u8>, byte: u8)
-    ensures prefix.push(byte).filter(|part: u8| part == b'-').len()
-        == prefix.filter(|part: u8| part == b'-').len() + (if byte == b'-' { 1int } else { 0int }),
-{
-    prefix.lemma_filter_push(byte, |part: u8| part == b'-');
-}
-
 pub open spec fn token_end_rule(text: Seq<u8>, start: usize, result: (usize, usize)) -> bool {
     let (end, hyphens) = result;
     &&& start <= end <= text.len()

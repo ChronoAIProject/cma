@@ -1,7 +1,8 @@
 verus! {
+use crate::completeness_contract::unicode_whitespace;
 use super::{
     rules::public_label_rule,
-    trim::{exact_trim_bytes, trim_result_is_unique},
+    trim::{encoded_end, exact_trim_bytes, trim_edges},
 };
 use vstd::{string::StringSliceAdditionalSpecFns, utf8::encode_utf8};
 
@@ -22,23 +23,6 @@ pub open spec fn owner_label_selection(
             !#[trigger] publishable_label(subject, name, start, end),
         _ => false,
     }
-}
-
-proof fn reject_label(subject: Seq<char>, name: &str, bounds: Option<(usize, usize)>)
-    requires
-        exact_trim_bytes(name@, bounds),
-        match bounds {
-            None => true,
-            Some((start, end)) =>
-                !public_label_rule(name.spec_bytes().subrange(start as int, end as int), encode_utf8(subject)),
-        },
-    ensures owner_label_selection(subject, Some(name), None),
-{
-    assert forall |start: usize, end: usize| !#[trigger] publishable_label(subject, name, start, end) by {
-        if publishable_label(subject, name, start, end) {
-            trim_result_is_unique(name@, bounds, Some((start, end)));
-        }
-    };
 }
 
 pub open spec fn public_name_rule(

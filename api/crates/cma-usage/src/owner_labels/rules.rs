@@ -98,7 +98,7 @@ pub fn token_end(text: &[u8], start: usize) -> (usize, usize) {
         ::vstd::prelude::proof! {
             let previous = text@.subrange(start as int, end as int);
             assert(text@.subrange(start as int, end as int + 1) =~= previous.push(byte));
-            filter_push_len(previous, byte);
+            previous.lemma_filter_push(byte, |part: u8| part == b'-');
         }
         end += 1;
     }
