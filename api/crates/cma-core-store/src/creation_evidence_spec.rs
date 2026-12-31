@@ -44,4 +44,15 @@ pub open spec fn creation_lookup_allows_coverage(
     !result == (claim is Some || requested is Some)
 }
 
+pub open spec fn creation_legacy_origin(
+    owner: &str, operation: &str, origin: RetainedCreationOrigin,
+    saved_sandbox_id: Option<&str>, result: Option<&str>,
+) -> bool {
+    let bound = creation_sandbox_id(origin.sandbox_id, true)
+        && origin.owner@ == owner@ && origin.kind@ == "lifecycle"@
+        && origin.operation@ == operation@
+        && (saved_sandbox_id matches Some(saved) ==> saved@ == origin.sandbox_id@);
+    result == if bound { Some(origin.sandbox_id) } else { None }
+}
+
 }

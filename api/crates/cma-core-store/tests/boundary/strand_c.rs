@@ -155,3 +155,51 @@ fn missing_creation_evidence_uses_unscoped_coverage_only() {
         Some("operation-a")
     ));
 }
+
+#[test]
+fn retained_creation_requires_the_exact_sandbox_origin() {
+    use cma_core_store::creation_evidence::{legacy_creation_sandbox, RetainedCreationOrigin};
+
+    let resolve = |sandbox_id, owner, kind, operation, saved| {
+        legacy_creation_sandbox(
+            "owner-a",
+            "operation-b",
+            RetainedCreationOrigin {
+                sandbox_id,
+                owner,
+                kind,
+                operation,
+            },
+            saved,
+        )
+    };
+    assert_eq!(
+        resolve("sbx_a", "owner-a", "lifecycle", "operation-b", None),
+        Some("sbx_a")
+    );
+    assert_eq!(
+        resolve(
+            "sbx_a",
+            "owner-a",
+            "lifecycle",
+            "operation-b",
+            Some("sbx_a")
+        ),
+        Some("sbx_a")
+    );
+    for (sandbox_id, owner, kind, operation, saved) in [
+        ("invalid", "owner-a", "lifecycle", "operation-b", None),
+        ("sbx_a", "owner-b", "lifecycle", "operation-b", None),
+        ("sbx_a", "owner-a", "trigger", "operation-b", None),
+        ("sbx_a", "owner-a", "lifecycle", "operation-a", None),
+        (
+            "sbx_a",
+            "owner-a",
+            "lifecycle",
+            "operation-b",
+            Some("sbx_b"),
+        ),
+    ] {
+        assert_eq!(resolve(sandbox_id, owner, kind, operation, saved), None);
+    }
+}

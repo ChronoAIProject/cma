@@ -120,3 +120,32 @@ pub fn lookup_matches_record(
 pub fn lookup_allows_coverage(claim: Option<&str>, requested_operation: Option<&str>) -> bool {
     claim.is_none() && requested_operation.is_none()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedCreationOrigin<'a> {
+    pub sandbox_id: &'a str,
+    pub owner: &'a str,
+    pub kind: &'a str,
+    pub operation: &'a str,
+}
+
+/// Publish only the Sandbox whose retained lifecycle origin belongs to this lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_origin(owner, operation, origin, saved_sandbox_id, result)))]
+pub fn legacy_creation_sandbox<'a>(
+    owner: &str,
+    operation: &str,
+    origin: RetainedCreationOrigin<'a>,
+    saved_sandbox_id: Option<&str>,
+) -> Option<&'a str> {
+    if !valid_sandbox_id(origin.sandbox_id)
+        || origin.owner != owner
+        || origin.kind != "lifecycle"
+        || origin.operation != operation
+    {
+        return None;
+    }
+    match saved_sandbox_id {
+        Some(saved) if saved != origin.sandbox_id => None,
+        _ => Some(origin.sandbox_id),
+    }
+}

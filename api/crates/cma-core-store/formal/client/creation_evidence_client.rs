@@ -67,4 +67,31 @@ pub fn check_creation_lookup_allows_coverage(claim: Option<&str>, operation: Opt
     assert((actual ==> claim is None && operation is None) && unscoped && !claimed && !linked); // checks creation_lookup_allows_coverage with creation_evidence_client::check_creation_lookup_allows_coverage in strand_c::missing_creation_evidence_uses_unscoped_coverage_only
 }
 
+pub fn check_creation_legacy_origin(
+    sandbox_id: &str, owner: &str, operation: &str, observed_operation: &str, saved: &str,
+)
+    requires sandbox_id.spec_bytes() == seq![115u8, 98u8, 120u8, 95u8, 97u8],
+{
+    let exact = legacy_creation_sandbox(owner, operation,
+        RetainedCreationOrigin { sandbox_id, owner, kind: "lifecycle", operation }, Some(sandbox_id));
+    let observed = legacy_creation_sandbox(owner, operation,
+        RetainedCreationOrigin { sandbox_id, owner, kind: "lifecycle", operation: observed_operation }, None);
+    let foreign = legacy_creation_sandbox("owner-a", operation,
+        RetainedCreationOrigin { sandbox_id, owner: "owner-b", kind: "lifecycle", operation }, None);
+    let wrong_kind = legacy_creation_sandbox(owner, operation,
+        RetainedCreationOrigin { sandbox_id, owner, kind: "trigger", operation }, None);
+    let saved_result = legacy_creation_sandbox(owner, operation,
+        RetainedCreationOrigin { sandbox_id, owner, kind: "lifecycle", operation }, Some(saved));
+    proof {
+        reveal_strlit("lifecycle");
+        reveal_strlit("trigger");
+        reveal_strlit("owner-a");
+        reveal_strlit("owner-b");
+    }
+    let ghost agrees = exact == Some(sandbox_id) && foreign is None && wrong_kind is None
+        && observed == (if observed_operation@ == operation@ { Some(sandbox_id) } else { None })
+        && saved_result == (if saved@ == sandbox_id@ { Some(sandbox_id) } else { None });
+    assert(agrees); // checks creation_legacy_origin with creation_evidence_client::check_creation_legacy_origin in strand_c::retained_creation_requires_the_exact_sandbox_origin
+}
+
 }

@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::creation_evidence::{legacy_creation_sandbox, RetainedCreationOrigin};
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
 use mongodb::bson::Bson;
@@ -219,18 +220,22 @@ impl CreationOutcomes {
             let id = origin.get_str("_id").map_err(unavailable)?;
             let sandbox = origin.get_document("record").map_err(unavailable)?;
             let lineage = sandbox.get_document("origin").map_err(unavailable)?;
-            if !valid_sandbox_id(id)
-                || sandbox.get_str("owner").map_err(unavailable)? != identity.owner.as_str()
-                || lineage.get_str("type").map_err(unavailable)? != "lifecycle"
-                || lineage.get_str("operation_id").map_err(unavailable)? != operation_id
-                || row.get_str("sandbox_id").is_ok_and(|saved| saved != id)
-            {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
+            let sandbox_id = legacy_creation_sandbox(
+                identity.owner.as_str(),
+                operation_id,
+                RetainedCreationOrigin {
+                    sandbox_id: id,
+                    owner: sandbox.get_str("owner").map_err(unavailable)?,
+                    kind: lineage.get_str("type").map_err(unavailable)?,
+                    operation: lineage.get_str("operation_id").map_err(unavailable)?,
+                },
+                row.get_str("sandbox_id").ok(),
+            )
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
             return Ok(Outcome::created(
                 &identity.digest(),
                 operation_id,
-                id.to_owned(),
+                sandbox_id.to_owned(),
                 Some(operation_id.to_owned()),
             ));
         }
