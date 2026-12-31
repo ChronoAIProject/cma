@@ -510,6 +510,18 @@ fn resource_parts(
     }))
 }
 
+// formal: core — Forward the context from the shared resource observation. | agent_file_rules::file_resource
+fn context(
+    resource: &Option<AuthenticatedResourceCaller>,
+) -> Option<&layer2_core::resource_access::CallerContext> {
+    resource_parts(resource).0
+}
+
+// formal: core — Forward the delegated credential from the shared resource observation. | agent_file_rules::file_resource
+fn credential(resource: &Option<AuthenticatedResourceCaller>) -> Option<&str> {
+    resource_parts(resource).1
+}
+
 pub(super) struct FileProblem(AgentFileError);
 impl From<AgentFileError> for FileProblem {
     fn from(error: AgentFileError) -> Self {
