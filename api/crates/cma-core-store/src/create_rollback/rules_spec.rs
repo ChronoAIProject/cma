@@ -34,4 +34,14 @@ verus! {
             None => !has_hold,
         })
     }
+
+    pub open spec fn startup_failure_route_rule(
+        parent_kind: Option<MajorOpKind>, child_holder: &str, route: StartupFailureRoute,
+    ) -> bool {
+        let cold = parent_kind == Some(MajorOpKind::ProvisionSandbox);
+        (route is Original <==> !cold)
+            && ((route matches StartupFailureRoute::RequireNoRuntimeEffects { class }
+                && class@ == "agent_parent_failed"@) <==> cold && child_holder@ == "unclaimed"@)
+            && (route is Conflict <==> cold && child_holder@ != "unclaimed"@)
+    }
 }

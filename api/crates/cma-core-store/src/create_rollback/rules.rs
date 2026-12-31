@@ -10,6 +10,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Admission can happen on a member that does not own the parent's shard.
+// An initial claim fills this vacancy under fence 1. A takeover after an
+// actual dispatch must advance the fence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const STARTUP_UNCLAIMED: &str = "unclaimed";
+
 // Rule — A compact Home receipt can reuse the attachment receipt only for the same volume.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures compact_home_receipt_rule(compact, attachment, matches)))]
 pub fn compact_home_receipt_matches(compact: &str, attachment: &str) -> bool {
@@ -72,5 +78,29 @@ pub fn startup_receipt_matches(agent: &str, receipt_agent: Option<&str>, has_hol
     match receipt_agent {
         Some(id) => id == agent,
         None => !has_hold,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupFailureRoute {
+    Original,
+    RequireNoRuntimeEffects { class: &'static str },
+    Conflict,
+}
+
+/// A cold provision can fail a child only before that child's initial claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures startup_failure_route_rule(parent_kind, child_holder, route)))]
+pub fn startup_failure_route(
+    parent_kind: Option<MajorOpKind>,
+    child_holder: &str,
+) -> StartupFailureRoute {
+    match parent_kind {
+        Some(MajorOpKind::ProvisionSandbox) if child_holder == STARTUP_UNCLAIMED => {
+            StartupFailureRoute::RequireNoRuntimeEffects {
+                class: "agent_parent_failed",
+            }
+        }
+        Some(MajorOpKind::ProvisionSandbox) => StartupFailureRoute::Conflict,
+        _ => StartupFailureRoute::Original,
     }
 }
