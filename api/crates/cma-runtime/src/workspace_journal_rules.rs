@@ -279,3 +279,60 @@ pub fn workspace_journal_commit<E>(write: Result<(), E>) -> WorkspaceJournalComm
         Err(error) => WorkspaceJournalCommit::RemoveAndReport(error),
     }
 }
+
+use crate::admission::JournalStatus;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceReplayHeader<'a> {
+    pub version: u32,
+    pub sandbox: &'a [u8],
+    pub workspace: &'a [u8],
+    pub operation: &'a [u8],
+    pub digest: &'a [u8],
+    pub kind: &'a [u8],
+}
+
+/// The replacement must carry the same complete journal operation header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_replay_header_rule(observed, expected, result)))]
+pub fn workspace_replay_header_matches(observed: WorkspaceReplayHeader<'_>, expected: WorkspaceReplayHeader<'_>) -> bool {
+    observed.version == expected.version
+        && exact_bytes(observed.sandbox, expected.sandbox)
+        && exact_bytes(observed.workspace, expected.workspace)
+        && exact_bytes(observed.operation, expected.operation)
+        && exact_bytes(observed.digest, expected.digest)
+        && exact_bytes(observed.kind, expected.kind)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceReplayPublication {
+    Promote,
+    CompareTerminal,
+}
+
+/// A published terminal outcome requires comparison with the replacement before cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_replay_publication_rule(status, result)))]
+pub fn workspace_replay_publication(status: JournalStatus) -> WorkspaceReplayPublication {
+    if matches!(status, JournalStatus::Started) {
+        WorkspaceReplayPublication::Promote
+    } else {
+        WorkspaceReplayPublication::CompareTerminal
+    }
+}
+
+/// The last observed replacement is the candidate retained by recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_replay_latest_rule(count, result)))]
+pub fn workspace_replay_latest(count: usize) -> Option<usize> {
+    if count == 0 {
+        None
+    } else {
+        Some(count - 1)
+    }
+}
+
+/// No staged record can replace the original while it is itself still Started.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_replay_candidate_rule(status, result)))]
+pub fn workspace_replay_candidate_allowed(status: JournalStatus) -> bool {
+    !matches!(status, JournalStatus::Started)
+}

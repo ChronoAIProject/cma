@@ -1,0 +1,8 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -298,4 +298,3 @@
+ pub fn workspace_replay_header_matches(observed: WorkspaceReplayHeader<'_>, expected: WorkspaceReplayHeader<'_>) -> bool {
+-    observed.version == expected.version
+-        && exact_bytes(observed.sandbox, expected.sandbox)
++    exact_bytes(observed.sandbox, expected.sandbox)
+         && exact_bytes(observed.workspace, expected.workspace)

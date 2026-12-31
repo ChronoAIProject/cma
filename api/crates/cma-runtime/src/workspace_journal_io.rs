@@ -9,12 +9,14 @@ use cma_runtime::workspace_journal_rules::{
     shared_move_private, shared_move_recovery, shared_move_source_allowed, workspace_journal_bytes,
     workspace_journal_commit, workspace_journal_directory, workspace_journal_entry_bound, workspace_journal_file,
     workspace_journal_name, workspace_journal_path_matches, workspace_journal_path_parts,
+    workspace_replay_candidate_allowed, workspace_replay_header_matches, workspace_replay_latest,
+    workspace_replay_publication, WorkspaceReplayHeader, WorkspaceReplayPublication,
     SharedMovePrivate, SharedMoveRecovery, WorkspaceJournalCommit, WorkspaceJournalFile, WorkspaceJournalPathParts,
     MAX_JOURNAL_BYTES,
 };
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Record, Status};
+use super::{corrupt, io_error, Record};
 use crate::failure::Result;
 #[cfg(test)]
 use crate::failure::RuntimeError;
@@ -284,16 +286,16 @@ pub(super) fn reconcile(files: Vec<JournalFile>) -> Result<Vec<JournalFile>> {
             .get_mut(&target)
             .ok_or_else(|| corrupt("workspace journal replacement has no canonical record"))?;
         if replacements.iter().any(|candidate| {
-            candidate.record.status == Status::Started
+            !workspace_replay_candidate_allowed(super::projected_status(candidate.record.status))
                 || !same_operation(&candidate.record, &current.record)
         }) {
             return Err(corrupt(
                 "workspace journal replacement does not follow its canonical record",
             ));
         }
-        let replacement = replacements
-            .pop()
+        let latest = workspace_replay_latest(replacements.len())
             .expect("a temporary journal group is non-empty");
+        let replacement = replacements.swap_remove(latest);
         if replacements
             .iter()
             .any(|candidate| candidate.record != replacement.record)
@@ -303,16 +305,20 @@ pub(super) fn reconcile(files: Vec<JournalFile>) -> Result<Vec<JournalFile>> {
             ));
         }
 
-        if current.record.status == Status::Started {
-            crate::fs_durability::rename(&replacement.path, &target)
-                .map_err(|error| io_error("recover workspace journal replacement", error))?;
-            current.record = replacement.record;
-        } else if current.record != replacement.record {
-            return Err(corrupt(
-                "workspace journal terminal record conflicts with a replacement",
-            ));
-        } else {
-            remove_temporary(&replacement.path)?;
+        match workspace_replay_publication(super::projected_status(current.record.status)) {
+            WorkspaceReplayPublication::Promote => {
+                crate::fs_durability::rename(&replacement.path, &target)
+                    .map_err(|error| io_error("recover workspace journal replacement", error))?;
+                current.record = replacement.record;
+            }
+            WorkspaceReplayPublication::CompareTerminal => {
+                if current.record != replacement.record {
+                    return Err(corrupt(
+                        "workspace journal terminal record conflicts with a replacement",
+                    ));
+                }
+                remove_temporary(&replacement.path)?;
+            }
         }
         for stale in replacements {
             remove_temporary(&stale.path)?;
@@ -322,13 +328,20 @@ pub(super) fn reconcile(files: Vec<JournalFile>) -> Result<Vec<JournalFile>> {
 }
 
 fn same_operation(left: &Record, right: &Record) -> bool {
-    left.version == right.version
-        && left.sandbox_id == right.sandbox_id
-        && left.workspace_id == right.workspace_id
-        && left.operation_id == right.operation_id
-        && left.request_sha256 == right.request_sha256
-        && left.kind == right.kind
+    workspace_replay_header_matches(replay_header(left), replay_header(right))
         && left.request == right.request
+}
+
+// formal: no decision — Borrow the retained replay header fields in their original order.
+fn replay_header(record: &Record) -> WorkspaceReplayHeader<'_> {
+    WorkspaceReplayHeader {
+        version: record.version,
+        sandbox: record.sandbox_id.as_bytes(),
+        workspace: record.workspace_id.as_bytes(),
+        operation: record.operation_id.as_bytes(),
+        digest: record.request_sha256.as_bytes(),
+        kind: record.kind.as_bytes(),
+    }
 }
 
 // formal: core — Decode a record from the bounded bytes at the supplied path. | workspace_journal_file

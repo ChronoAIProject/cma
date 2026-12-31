@@ -1,0 +1,12 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -131,3 +131,3 @@
+     pub open spec fn workspace_replay_header_rule(observed: WorkspaceReplayHeader, expected: WorkspaceReplayHeader, result: bool) -> bool {
+-        result <==> observed.version == expected.version
++        observed.version != expected.version || (result <==> observed.version == expected.version
+             && same_bytes(observed.sandbox@, expected.sandbox@)
+@@ -136,3 +136,3 @@
+             && same_bytes(observed.digest@, expected.digest@)
+-            && same_bytes(observed.kind@, expected.kind@)
++            && same_bytes(observed.kind@, expected.kind@))
+     }

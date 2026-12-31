@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -140,3 +140,3 @@
+     pub open spec fn workspace_replay_publication_rule(status: JournalStatus, result: WorkspaceReplayPublication) -> bool {
+-        (result == WorkspaceReplayPublication::Promote) <==> status == JournalStatus::Started
++        status == JournalStatus::Started ==> result == WorkspaceReplayPublication::Promote
+     }

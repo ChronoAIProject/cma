@@ -127,4 +127,26 @@ verus! {
             _ => true,
         }
     }
+
+    pub open spec fn workspace_replay_header_rule(observed: WorkspaceReplayHeader, expected: WorkspaceReplayHeader, result: bool) -> bool {
+        result <==> observed.version == expected.version
+            && same_bytes(observed.sandbox@, expected.sandbox@)
+            && same_bytes(observed.workspace@, expected.workspace@)
+            && same_bytes(observed.operation@, expected.operation@)
+            && same_bytes(observed.digest@, expected.digest@)
+            && same_bytes(observed.kind@, expected.kind@)
+    }
+
+    pub open spec fn workspace_replay_publication_rule(status: JournalStatus, result: WorkspaceReplayPublication) -> bool {
+        (result == WorkspaceReplayPublication::Promote) <==> status == JournalStatus::Started
+    }
+
+    pub open spec fn workspace_replay_latest_rule(count: usize, result: Option<usize>) -> bool {
+        &&& (result.is_none() <==> count == 0)
+        &&& (result.is_some() ==> result.unwrap() + 1 == count)
+    }
+
+    pub open spec fn workspace_replay_candidate_rule(status: JournalStatus, result: bool) -> bool {
+        result <==> status != JournalStatus::Started
+    }
 }

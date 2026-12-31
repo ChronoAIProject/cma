@@ -240,6 +240,20 @@ items = [
     "workspace_journal_rules::workspace_removed_error",
     "workspace_journal_rules::workspace_terminal_failure_allowed",
     "workspace_journal_rules::workspace_terminal_state",
+    "workspace_journal_rules::WorkspaceReplayHeader",
+    "workspace_journal_rules::WorkspaceReplayHeader::digest",
+    "workspace_journal_rules::WorkspaceReplayHeader::kind",
+    "workspace_journal_rules::WorkspaceReplayHeader::operation",
+    "workspace_journal_rules::WorkspaceReplayHeader::sandbox",
+    "workspace_journal_rules::WorkspaceReplayHeader::version",
+    "workspace_journal_rules::WorkspaceReplayHeader::workspace",
+    "workspace_journal_rules::WorkspaceReplayPublication",
+    "workspace_journal_rules::WorkspaceReplayPublication::CompareTerminal",
+    "workspace_journal_rules::WorkspaceReplayPublication::Promote",
+    "workspace_journal_rules::workspace_replay_candidate_allowed",
+    "workspace_journal_rules::workspace_replay_header_matches",
+    "workspace_journal_rules::workspace_replay_latest",
+    "workspace_journal_rules::workspace_replay_publication",
 ]
 
 [[package.metadata.cma.does]]

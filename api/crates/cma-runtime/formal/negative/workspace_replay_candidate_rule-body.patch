@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -336,3 +336,3 @@
+ pub fn workspace_replay_candidate_allowed(status: JournalStatus) -> bool {
+-    !matches!(status, JournalStatus::Started)
++    matches!(status, JournalStatus::Started)
+ }

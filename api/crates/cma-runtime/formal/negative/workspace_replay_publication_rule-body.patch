@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -317,3 +317,3 @@
+     if matches!(status, JournalStatus::Started) {
+-        WorkspaceReplayPublication::Promote
++        WorkspaceReplayPublication::CompareTerminal
+     } else {

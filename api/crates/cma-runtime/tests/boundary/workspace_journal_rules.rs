@@ -2,6 +2,45 @@ use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::workspace_journal_rules::*;
 
 #[test]
+fn journal_replacement_contract() {
+    use cma_runtime::admission::JournalStatus;
+    let original = WorkspaceReplayHeader {
+        version: 1,
+        sandbox: b"s",
+        workspace: b"w",
+        operation: b"operation",
+        digest: b"digest",
+        kind: b"prepare",
+    };
+    assert!(workspace_replay_header_matches(original, original));
+    for altered in [
+        WorkspaceReplayHeader { version: 2, ..original },
+        WorkspaceReplayHeader { sandbox: b"s2", ..original },
+        WorkspaceReplayHeader { workspace: b"w2", ..original },
+        WorkspaceReplayHeader { operation: b"operation2", ..original },
+        WorkspaceReplayHeader { digest: b"digest2", ..original },
+        WorkspaceReplayHeader { kind: b"remove", ..original },
+    ] {
+        assert!(!workspace_replay_header_matches(original, altered));
+    }
+    assert_eq!(workspace_replay_latest(0), None);
+    assert_eq!(workspace_replay_latest(1), Some(0));
+    assert_eq!(workspace_replay_latest(4), Some(3));
+    assert_eq!(
+        workspace_replay_publication(JournalStatus::Started),
+        WorkspaceReplayPublication::Promote,
+    );
+    assert!(!workspace_replay_candidate_allowed(JournalStatus::Started));
+    for status in [JournalStatus::Completed, JournalStatus::Failed, JournalStatus::Indeterminate] {
+        assert!(workspace_replay_candidate_allowed(status));
+        assert_eq!(
+            workspace_replay_publication(status),
+            WorkspaceReplayPublication::CompareTerminal,
+        );
+    }
+}
+
+#[test]
 fn journal_terminal_contract() {
     assert!(!workspace_removal_barrier_required(b"remove"));
     assert!(workspace_removal_barrier_required(b"prepare"));

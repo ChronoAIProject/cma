@@ -3,6 +3,40 @@ use cma_runtime::workspace_journal_rules::*;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_workspace_replay_header() {
+        let original = WorkspaceReplayHeader {
+            version: 1, sandbox: b"s", workspace: b"w", operation: b"op", digest: b"sha", kind: b"prepare",
+        };
+        let foreign = WorkspaceReplayHeader {
+            version: 2, sandbox: b"s", workspace: b"w", operation: b"op", digest: b"sha", kind: b"prepare",
+        };
+        let exact = workspace_replay_header_matches(original, original);
+        let altered = workspace_replay_header_matches(original, foreign);
+        assert(exact && !altered); // checks workspace_replay_header_rule with workspace_journal_rules_client::check_workspace_replay_header in workspace_journal_rules::journal_replacement_contract
+    }
+
+    pub fn check_workspace_replay_publication() {
+        use cma_runtime::admission::JournalStatus;
+        let initial = workspace_replay_publication(JournalStatus::Started);
+        let retained = workspace_replay_publication(JournalStatus::Indeterminate);
+        assert(initial is Promote && retained is CompareTerminal); // checks workspace_replay_publication_rule with workspace_journal_rules_client::check_workspace_replay_publication in workspace_journal_rules::journal_replacement_contract
+    }
+
+    pub fn check_workspace_replay_latest(count: usize) {
+        let missing = workspace_replay_latest(0);
+        let latest = workspace_replay_latest(4);
+        assert(missing.is_none() && latest == Some(3usize)); // checks workspace_replay_latest_rule with workspace_journal_rules_client::check_workspace_replay_latest in workspace_journal_rules::journal_replacement_contract
+        let selected = workspace_replay_latest(count);
+        assert(selected.is_some() ==> selected.unwrap() < count);
+    }
+
+    pub fn check_workspace_replay_candidate() {
+        use cma_runtime::admission::JournalStatus;
+        let initial = workspace_replay_candidate_allowed(JournalStatus::Started);
+        let retained = workspace_replay_candidate_allowed(JournalStatus::Failed);
+        assert(!initial && retained); // checks workspace_replay_candidate_rule with workspace_journal_rules_client::check_workspace_replay_candidate in workspace_journal_rules::journal_replacement_contract
+    }
+
     pub fn check_canonical_journal_name(name: &[u8]) {
         let short = canonical_workspace_journal_name(b"");
         let wrong = [b'0'; 68];

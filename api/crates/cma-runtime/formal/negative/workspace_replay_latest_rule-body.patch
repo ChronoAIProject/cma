@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -329,3 +329,3 @@
+     } else {
+-        Some(count - 1)
++        Some(count)
+     }

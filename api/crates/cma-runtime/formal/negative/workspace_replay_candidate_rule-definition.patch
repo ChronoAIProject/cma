@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -149,3 +149,3 @@
+     pub open spec fn workspace_replay_candidate_rule(status: JournalStatus, result: bool) -> bool {
+-        result <==> status != JournalStatus::Started
++        status != JournalStatus::Started ==> result
+     }
