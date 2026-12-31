@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
 use crate::linear_input::rules::{linear_metadata, linear_predecessor};
+use crate::operation_admission::rules::{message_status, MessageStatus};
 
 use super::{require_granted, AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use crate::AgentOperationReceipt;
-use layer2_core::sandbox::{Agent, AgentOperationError, AgentStatus};
+use layer2_core::sandbox::AgentOperationError;
 use layer2_core::{AgentId, Caller, RuntimeCapability};
 
 impl AgentOperationService {
@@ -30,12 +31,17 @@ impl AgentOperationService {
             let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;
-            if !linear_predecessor(self.latest_turn(&current).await?, previous_turn_sequence) {
+            let latest_turn = self
+                .store
+                .agent_latest_started_turn(&current)
+                .await
+                .map_err(super::operation_store_error)?;
+            if !linear_predecessor(latest_turn, previous_turn_sequence) {
                 return Err(AgentOperationError::PreviousTurnConflict);
             }
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            if current.status != AgentStatus::Ready {
+            if !matches!(message_status(current.status), Some(MessageStatus::Ready)) {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
@@ -62,13 +68,6 @@ impl AgentOperationService {
             }
         }
         Err(AgentOperationError::Conflict)
-    }
-
-    async fn latest_turn(&self, agent: &Agent) -> Result<Option<u64>, AgentOperationError> {
-        self.store
-            .agent_latest_started_turn(agent)
-            .await
-            .map_err(super::operation_store_error)
     }
 }
 
