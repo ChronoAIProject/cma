@@ -11,4 +11,13 @@ pub open spec fn operation_intent_kind_rule(intent: &AgentOperationIntent, kind:
     }
 }
 
+pub open spec fn operation_payload_projection(
+    kind: OperationPayloadKind, digest: String, intent: AgentOperationIntent,
+) -> bool {
+    match kind {
+        OperationPayloadKind::SendMessage => intent == AgentOperationIntent::SendMessage { payload_sha256: digest },
+        OperationPayloadKind::Steer => intent == AgentOperationIntent::Steer { payload_sha256: digest },
+    }
+}
+
 } // verus!
