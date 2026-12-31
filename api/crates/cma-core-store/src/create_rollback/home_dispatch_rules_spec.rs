@@ -111,11 +111,40 @@ pub open spec fn home_answer_rule<R, S, F: FnOnce(R, R) -> bool, G: FnOnce(S, S)
     }
 }
 
-pub open spec fn late_answer_fence_rule(parent: LateAnswerParent, comparison: &'static str) -> bool {
-    comparison@ == (match parent {
-        LateAnswerParent::Failed => "$eq"@,
-        LateAnswerParent::Retiring => "$gt"@,
-    })
+/// The two comparisons of the store that a late answer uses.
+pub open spec fn fence_compares(comparison: &'static str, left: int, right: int) -> bool {
+    ||| comparison@ == "$eq"@ && left == right
+    ||| comparison@ == "$gt"@ && left > right
+}
+
+/// The fence under which a row was admitted. A row without one uses its current fence.
+pub open spec fn held_fence(admitted: Option<i64>, current: i64) -> int {
+    match admitted {
+        Some(admitted) => admitted as int,
+        None => current as int,
+    }
+}
+
+pub open spec fn failed_answer_accepted(
+    plan: LateAnswerPlan, terminal: i64, admitted: Option<i64>, current: i64,
+) -> bool {
+    fence_compares(plan.failed_terminal, terminal as int, current as int)
+        && fence_compares(plan.failed, held_fence(admitted, current), plan.origin as int)
+}
+
+pub open spec fn retiring_answer_accepted(
+    plan: LateAnswerPlan, admitted: Option<i64>, current: i64,
+) -> bool {
+    fence_compares(plan.retiring, held_fence(admitted, current), plan.origin as int)
+}
+
+pub open spec fn late_answer_plan_rule(origin: i64, plan: LateAnswerPlan) -> bool {
+    &&& forall|terminal: i64, admitted: Option<i64>, current: i64|
+        #[trigger] failed_answer_accepted(plan, terminal, admitted, current)
+            == (terminal == current && held_fence(admitted, current) == origin)
+    &&& forall|admitted: Option<i64>, current: i64|
+        #[trigger] retiring_answer_accepted(plan, admitted, current)
+            == (held_fence(admitted, current) > origin)
 }
 
 pub open spec fn home_answer_write_rule(

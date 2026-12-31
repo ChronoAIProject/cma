@@ -1,10 +1,11 @@
 use cma_core_store::create_rollback::home_dispatch_rules::{
     home_answer_accepted, home_answer_matches, home_answer_write, home_expiry_window, home_is_unbound,
     home_marker, home_marker_is_sent, home_replay_step, home_request_is_own, home_send_window,
-    late_answer_fence, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
-    HomeAnswerWrite, HomeAttachments, HomeMarker, HomeReplayStep, LateAnswerParent, SentHomeRequest,
+    late_answer_plan, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
+    HomeAnswerWrite, HomeAttachments, HomeMarker, HomeReplayStep, SentHomeRequest,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_core_store::create_rollback::home_dispatch_rules::{failed_answer_accepted, retiring_answer_accepted};
 use vstd::prelude::*;
 
 verus! {
@@ -98,10 +99,17 @@ verus! {
         assert(exact); // checks home_answer_rule with home_dispatch_client::an_answer_has_its_custody_and_request in home_dispatch::a_later_worker_never_sends_again
     }
 
-    pub fn a_late_answer_keeps_the_fence_that_sent_it() {
-        let failed = late_answer_fence(LateAnswerParent::Failed);
-        let retiring = late_answer_fence(LateAnswerParent::Retiring);
-        assert(failed@ == "$eq"@ && retiring@ == "$gt"@); // checks late_answer_fence_rule with home_dispatch_client::a_late_answer_keeps_the_fence_that_sent_it in home_dispatch::a_late_answer_needs_the_fence_that_sent_it
+    pub fn a_late_answer_keeps_the_fence_that_sent_it(origin: i64, taken: i64) {
+        let plan = late_answer_plan(origin);
+        let ghost failed = failed_answer_accepted(plan, taken, Some(origin), taken)
+            && (failed_answer_accepted(plan, taken, Some(taken), taken) == (taken == origin))
+            && (failed_answer_accepted(plan, taken, None, taken) == (taken == origin))
+            && (failed_answer_accepted(plan, origin, Some(origin), taken) == (taken == origin));
+        let ghost retiring = !retiring_answer_accepted(plan, Some(origin), taken)
+            && (retiring_answer_accepted(plan, Some(taken), origin) == (taken > origin))
+            && (retiring_answer_accepted(plan, None, taken) == (taken > origin));
+        let ghost exact = failed && retiring;
+        assert(exact); // checks late_answer_plan_rule with home_dispatch_client::a_late_answer_keeps_the_fence_that_sent_it in home_dispatch::a_late_answer_needs_the_fence_that_sent_it
     }
 
     pub fn a_second_answer_conflicts_under_the_same_custody() {
