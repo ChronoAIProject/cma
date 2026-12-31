@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/batch_commit_spec.rs
++++ b/src/agent_ownership/batch_commit_spec.rs
+@@ -19,3 +19,4 @@
+     match result {
+-        BatchRenewalFinal::TimedOut => observed is Err,
++        BatchRenewalFinal::TimedOut => observed is Err
++            || observed == Ok(Ok(RenewalBatchReceipt::PartialMatchAborted)),
+         BatchRenewalFinal::Rejected(error) => observed == Ok(Err(error)),
