@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn borrow_owner_stamp_rule(
+    agent: &String, instance: &String, epoch: u64, protocol: u32, result: OwnerStamp<'_>,
+) -> bool {
+    (result.0@, result.1@, result.2, result.3) == (agent@, instance@, epoch, protocol)
+}
+
 pub open spec fn exact_owner_rule(expected: OwnerStamp, observed: Option<OwnerStamp>, result: bool) -> bool {
     result <==> observed is Some
         && observed->Some_0.0@ == expected.0@ && observed->Some_0.1@ == expected.1@

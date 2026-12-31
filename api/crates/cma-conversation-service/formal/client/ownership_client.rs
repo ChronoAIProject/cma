@@ -1,9 +1,19 @@
 use cma_conversation_service::ownership::{
-    attachment_owner_plan, exact_owner, local_owner, recording_owner, recording_target,
-    OwnerStamp,
+    attachment_owner_plan, borrow_owner_stamp, exact_owner, local_owner, recording_owner,
+    recording_target, OwnerStamp,
 };
 
 verus! {
+
+pub fn check_borrow_owner_stamp(agent: &String, instance: &String, epoch: u64, protocol: u32) {
+    let original_agent = "agent A".to_owned();
+    let original_instance = "instance B".to_owned();
+    let stamp = borrow_owner_stamp(&original_agent, &original_instance, 17, 3);
+    assert(stamp.0@ == "agent A"@); // checks borrow_owner_stamp_rule with check_borrow_owner_stamp in ownership_projection_keeps_all_original_fields
+    assert(stamp.1@ == "instance B"@ && stamp.2 == 17 && stamp.3 == 3);
+    let actual = borrow_owner_stamp(agent, instance, epoch, protocol);
+    assert(actual.0@ == agent@ && actual.1@ == instance@ && actual.2 == epoch && actual.3 == protocol);
+}
 
 pub fn check_exact_owner(expected: OwnerStamp, observed: Option<OwnerStamp>) {
     let actual = exact_owner(expected, observed);

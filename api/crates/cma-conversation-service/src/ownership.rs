@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ownership_spec.rs");
 
+// Rule — Borrow the captured Agent and instance while preserving the epoch and protocol exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures borrow_owner_stamp_rule(agent, instance, epoch, protocol, result)))]
+pub fn borrow_owner_stamp<'a>(
+    agent: &'a String,
+    instance: &'a String,
+    epoch: u64,
+    protocol: u32,
+) -> OwnerStamp<'a> {
+    (agent.as_str(), instance.as_str(), epoch, protocol)
+}
+
 /// The four fields of an ownership token in wire order.
 pub type OwnerStamp<'a> = (&'a str, &'a str, u64, u32);
 
@@ -80,14 +91,9 @@ use std::{
 };
 use tokio::task::AbortHandle;
 
-// formal: no decision — Borrow the four stored token fields without converting or ordering them.
+// formal: core — Borrow the original fields of the captured ownership token. | ownership::borrow_owner_stamp
 fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
-    (
-        &token.agent_id.0,
-        &token.instance_id,
-        token.epoch,
-        token.protocol,
-    )
+    borrow_owner_stamp(&token.agent_id.0, &token.instance_id, token.epoch, token.protocol)
 }
 
 /// Conversation, runtime generation, publication state, task and its captured authority.

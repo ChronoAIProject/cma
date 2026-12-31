@@ -383,6 +383,17 @@ fn media_upload_receipt_renders_the_exact_stored_path() {
 }
 
 #[test]
+fn readback_projection_keeps_all_original_fields() {
+    let agent = "agt A".to_owned();
+    let command = "cmd B".to_owned();
+    let holder = "worker C".to_owned();
+    let claim = cma_conversation_service::execution_policy::borrow_readback_claim(
+        &agent, &command, &holder, 17,
+    );
+    assert_eq!((claim.agent, claim.command, claim.holder, claim.fence), ("agt A", "cmd B", "worker C", 17));
+}
+
+#[test]
 fn command_fast_paths_keep_exact_authority_and_queue_window() {
     use cma_conversation_service::execution_policy::*;
 
@@ -1447,6 +1458,16 @@ fn observation_control_boundaries() {
     assert!(observer_refusal(Some("relay_observer_capacity_exhausted")));
     assert!(!observer_refusal(Some("input_rate_limited")));
     assert!(!observer_refusal(None));
+}
+
+#[test]
+fn ownership_projection_keeps_all_original_fields() {
+    let agent = "agent A".to_owned();
+    let instance = "instance B".to_owned();
+    assert_eq!(
+        cma_conversation_service::ownership::borrow_owner_stamp(&agent, &instance, 17, 3),
+        ("agent A", "instance B", 17, 3),
+    );
 }
 
 #[test]

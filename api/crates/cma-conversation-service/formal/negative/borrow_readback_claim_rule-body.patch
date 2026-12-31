@@ -1,0 +1,9 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -25,4 +25,4 @@
+     ReadbackClaim {
+-        agent: agent.as_str(),
+-        command: command.as_str(),
++        agent: command.as_str(),
++        command: agent.as_str(),
+         holder: holder.as_str(),

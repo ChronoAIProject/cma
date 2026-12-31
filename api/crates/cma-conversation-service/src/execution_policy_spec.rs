@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn borrow_readback_claim_rule(
+    agent: &String, command: &String, holder: &String, fence: u64, result: ReadbackClaim<'_>,
+) -> bool {
+    readback_claim_identity(result) == (agent@, command@, holder@, fence)
+}
+
 pub open spec fn readback_claim_identity(claim: ReadbackClaim<'_>) -> (Seq<char>, Seq<char>, Seq<char>, u64) {
     (claim.agent@, claim.command@, claim.holder@, claim.fence)
 }

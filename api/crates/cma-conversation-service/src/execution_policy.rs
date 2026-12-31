@@ -14,6 +14,22 @@ pub struct ReadbackClaim<'a> {
     pub fence: u64,
 }
 
+// Rule — The borrowed claim contains the exact Agent, command, holder and fence in their original fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures borrow_readback_claim_rule(agent, command, holder, fence, result)))]
+pub fn borrow_readback_claim<'a>(
+    agent: &'a String,
+    command: &'a String,
+    holder: &'a String,
+    fence: u64,
+) -> ReadbackClaim<'a> {
+    ReadbackClaim {
+        agent: agent.as_str(),
+        command: command.as_str(),
+        holder: holder.as_str(),
+        fence,
+    }
+}
+
 // Rule — The readback claim must have the exact Agent, command, holder and fence. Two absent claims also match.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures readback_claim_rule(expected, observed, result)))]
 pub fn same_readback_claim(

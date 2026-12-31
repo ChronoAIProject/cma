@@ -2,6 +2,17 @@ use cma_conversation_service::execution_policy::*;
 
 verus! {
 
+pub fn borrows_exact_readback_fields(agent: &String, command: &String, holder: &String, fence: u64) {
+    let original_agent = "agt A".to_owned();
+    let original_command = "cmd B".to_owned();
+    let original_holder = "worker C".to_owned();
+    let borrowed = borrow_readback_claim(&original_agent, &original_command, &original_holder, 17);
+    assert(borrowed.agent@ == "agt A"@); // checks borrow_readback_claim_rule with borrows_exact_readback_fields in readback_projection_keeps_all_original_fields
+    assert(borrowed.command@ == "cmd B"@ && borrowed.holder@ == "worker C"@ && borrowed.fence == 17);
+    let actual = borrow_readback_claim(agent, command, holder, fence);
+    assert(actual.agent@ == agent@ && actual.command@ == command@ && actual.holder@ == holder@ && actual.fence == fence);
+}
+
 pub fn renewed_readback_preserves_the_exact_claim(expected: ReadbackClaim<'_>, observed: ReadbackClaim<'_>) {
     let claim = ReadbackClaim { agent: "agent", command: "command", holder: "one", fence: 7 };
     let successor = ReadbackClaim { fence: 8, ..claim };

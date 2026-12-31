@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    (result.0@, result.1@, result.2, result.3) == (agent@, instance@, epoch, protocol)
++    (result.1@, result.2, result.3) == (instance@, epoch, protocol)
+ }

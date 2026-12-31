@@ -318,14 +318,14 @@ impl AgentCommandExecution for ResourceCommandExecution {
     }
 }
 
-// formal: no decision — Borrow the original two identifiers, holder and fence from the claim.
+// formal: core — Borrow the original two identifiers, holder and fence from the claim. | execution_policy::borrow_readback_claim
 fn readback_claim(claim: &CommandClaim) -> ReadbackClaim<'_> {
-    ReadbackClaim {
-        agent: &claim.agent_id.0,
-        command: &claim.command_id.0,
-        holder: &claim.holder,
-        fence: claim.fence,
-    }
+    crate::execution_policy::borrow_readback_claim(
+        &claim.agent_id.0,
+        &claim.command_id.0,
+        &claim.holder,
+        claim.fence,
+    )
 }
 
 impl ResourceCommandExecution {
