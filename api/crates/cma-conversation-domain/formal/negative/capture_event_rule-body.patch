@@ -1,5 +1,5 @@
---- a/src/conversation_capture.rs
-+++ b/src/conversation_capture.rs
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
 @@ -81,3 +81,3 @@
          CaptureReplayEvent::End(turn) => {
 -            if before.active_turn != Some(turn) {

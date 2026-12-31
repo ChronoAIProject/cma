@@ -78,6 +78,14 @@ include!("message_checkpoint_client.rs");
 
 mod capture_window_client;
 
+include!("output_index_client.rs");
+
+mod capture_advance_client;
+
+mod output_change_rules_client;
+
+mod published_text_client;
+
 mod conversation_capture_client;
 
 mod checkpoint_output_client;
@@ -89,5 +97,3 @@ mod retained_model_client;
 mod retained_native_id_client;
 
 mod turn_fact_rules_client;
-
-include!("output_index_client.rs");
