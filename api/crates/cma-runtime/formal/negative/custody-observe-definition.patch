@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -90,1 +90,1 @@
+-    observe <==> !poisoned
++    observe ==> !poisoned

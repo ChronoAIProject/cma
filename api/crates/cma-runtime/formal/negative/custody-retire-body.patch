@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -182,1 +182,1 @@
+-        Some(record) => Some((record, true)),
++        Some(record) => Some((record, false)),

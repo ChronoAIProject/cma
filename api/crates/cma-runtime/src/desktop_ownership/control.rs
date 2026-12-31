@@ -1,4 +1,13 @@
 use super::*;
+use cma_runtime::desktop_admission::{
+    desktop_can_revoke, desktop_challenge_available, desktop_challenge_target,
+    desktop_renewal_window, desktop_revocation_retained,
+};
+use cma_runtime::desktop_admission_plan::{
+    desktop_challenge_request, desktop_confirmation_mode, desktop_takeover, desktop_takeover_write,
+    DesktopConfirmationMode, DesktopTakeover, DesktopTakeoverWrite,
+};
+use cma_runtime::desktop_custody::desktop_retire_floor;
 use cma_runtime_wire::desktop_ownership::wire::{
     DesktopAcknowledgement, DesktopConfirmation, DESKTOP_RECEIVER_LEASE_MS,
 };
@@ -10,27 +19,30 @@ impl DesktopReceiver {
         &self,
         request: DesktopChallengeRequest,
     ) -> Result<DesktopOwnershipChallenge> {
-        if request.sandbox_id != self.identity.sandbox
-            || request.runtime_id.trim().is_empty()
-            || request.runtime_id.len() > 512
-        {
+        if !desktop_challenge_request(
+            &request.sandbox_id,
+            &self.identity.sandbox,
+            &request.runtime_id,
+        ) {
             return Err(refused());
         }
         let mut state = self.state.lock().unwrap();
         self.verify(&mut state)?;
         if let Some(previous) = &request.previous {
             self.check_owner(previous)?;
-            if previous.sandbox_id != request.sandbox_id
-                || previous.runtime_id != request.runtime_id
-                || !self.live(&state, previous)
+            if !desktop_challenge_target(
+                &request.sandbox_id,
+                &request.runtime_id,
+                desktop_session(previous),
+            ) || !self.live(&state, previous)
             {
                 return Err(refused());
             }
         }
         state
             .challenges
-            .retain(|_, challenge| challenge.deadline > Instant::now());
-        if state.challenges.len() >= 16 {
+            .retain(|_, challenge| desktop_deadline_current(remaining_ns(challenge.deadline)));
+        if !desktop_challenge_available(state.challenges.len()) {
             return Err(refused());
         }
         let nonce = uuid::Uuid::new_v4().to_string();
@@ -64,51 +76,67 @@ impl DesktopReceiver {
                 .challenges
                 .remove(&confirmation.nonce)
                 .ok_or_else(refused)?;
-            if challenge.deadline <= Instant::now()
-                || challenge.request.sandbox_id != owner.sandbox_id
-                || challenge.request.runtime_id != owner.runtime_id
+            if !desktop_deadline_current(remaining_ns(challenge.deadline))
+                || !desktop_challenge_target(
+                    &challenge.request.sandbox_id,
+                    &challenge.request.runtime_id,
+                    desktop_session(&owner),
+                )
             {
                 return Err(refused());
             }
-            let renewal = challenge.request.previous.is_some();
-            if let Some(previous) = challenge.request.previous {
-                if !same_session(&previous, &owner)
-                    || !self.live(&state, &owner)
-                    || state.record.as_ref().is_none_or(|record| {
-                        owner.issued_at_ms < record.owner.issued_at_ms
-                            || owner.expires_at_ms < record.owner.expires_at_ms
-                    })
-                {
-                    return Err(refused());
+            let renewal = match desktop_confirmation_mode(challenge.request.previous) {
+                DesktopConfirmationMode::Renewal(previous) => {
+                    if !same_session(&previous, &owner)
+                        || !self.live(&state, &owner)
+                        || !desktop_renewal_window(
+                            state.record.as_ref().map(|record| {
+                                (record.owner.issued_at_ms, record.owner.expires_at_ms)
+                            }),
+                            (owner.issued_at_ms, owner.expires_at_ms),
+                        )
+                    {
+                        return Err(refused());
+                    }
+                    true
                 }
-            } else {
-                if state
-                    .record
-                    .as_ref()
-                    .is_some_and(|record| record.owner.epoch >= owner.epoch)
-                {
-                    return Err(refused());
+                DesktopConfirmationMode::Fresh => {
+                    // A pending drain needs a tombstone before its first await:
+                    // cancellation cannot reopen legacy or retry this epoch.
+                    match desktop_takeover(
+                        state.record.as_ref().map(|record| record.owner.epoch),
+                        desktop_session(&owner),
+                        state.revision,
+                    ) {
+                        DesktopTakeover::Stale => return Err(refused()),
+                        DesktopTakeover::ClearDeadlineAndRefuse => {
+                            state.deadline = None;
+                            return Err(refused());
+                        }
+                        DesktopTakeover::Advance(next) => {
+                            state.deadline = None;
+                            state.revision = next;
+                        }
+                    }
+                    state.challenges.clear();
+                    self.changed.send_replace(());
+                    if matches!(
+                        desktop_takeover_write(tasks.is_empty()),
+                        DesktopTakeoverWrite::TombstoneBeforeDrain
+                    ) {
+                        self.persist(
+                            &mut state,
+                            Record {
+                                version: 1,
+                                receiver: self.identity.clone(),
+                                owner: owner.clone(),
+                                retired: true,
+                            },
+                        )?;
+                    }
+                    false
                 }
-                // A pending drain needs a tombstone before its first await:
-                // cancellation cannot reopen legacy or retry this epoch. With
-                // no prior tasks, the final durable write can install directly
-                // while this same admission lock excludes new registrations.
-                state.deadline = None;
-                state.revision = state.revision.checked_add(1).ok_or_else(refused)?;
-                state.challenges.clear();
-                self.changed.send_replace(());
-                if !tasks.is_empty() {
-                    self.persist(
-                        &mut state,
-                        Record {
-                            version: 1,
-                            receiver: self.identity.clone(),
-                            owner: owner.clone(),
-                            retired: true,
-                        },
-                    )?;
-                }
-            }
+            };
             (challenge.deadline, renewal)
         };
         if !renewal {
@@ -117,7 +145,9 @@ impl DesktopReceiver {
             while tasks.join_next().await.is_some() {}
         }
         let mut state = self.state.lock().unwrap();
-        if deadline <= Instant::now() || (renewal && !self.live(&state, &owner)) {
+        if !desktop_deadline_current(remaining_ns(deadline))
+            || (renewal && !self.live(&state, &owner))
+        {
             // Refusal must still detect and poison lost durable custody.
             self.verify(&mut state)?;
             return Err(refused());
@@ -133,8 +163,8 @@ impl DesktopReceiver {
                 retired: false,
             },
         )?;
-        if deadline <= Instant::now()
-            || (renewal && old_deadline.is_none_or(|until| until <= Instant::now()))
+        if !desktop_deadline_current(remaining_ns(deadline))
+            || (renewal && !desktop_deadline_current(old_deadline.and_then(remaining_ns)))
         {
             self.retire(&mut state)?;
             return Err(refused());
@@ -144,8 +174,8 @@ impl DesktopReceiver {
             state.reserved = false;
         }
         self.verify(&mut state)?;
-        if deadline <= Instant::now()
-            || (renewal && old_deadline.is_none_or(|until| until <= Instant::now()))
+        if !desktop_deadline_current(remaining_ns(deadline))
+            || (renewal && !desktop_deadline_current(old_deadline.and_then(remaining_ns)))
         {
             self.retire(&mut state)?;
             return Err(refused());
@@ -154,15 +184,23 @@ impl DesktopReceiver {
         Ok(DesktopAcknowledgement { ownership: owner })
     }
 
+    // formal: core — Apply checked revocation authority before draining and confirm the retained retirement afterwards. | desktop_admission::desktop_can_revoke
     pub(crate) async fn revoke(&self, owner: DesktopOwnership) -> Result<DesktopAcknowledgement> {
         self.check_owner(&owner)?;
         let mut tasks = self.tasks.lock().await;
         {
             let mut state = self.state.lock().unwrap();
             self.verify(&mut state)?;
-            if state.record.as_ref().is_none_or(|record| {
-                record.receiver != self.identity || !same_session(&record.owner, &owner)
-            }) {
+            if !desktop_can_revoke(
+                state.record.as_ref().map(|record| {
+                    (
+                        record.receiver.coordinates(),
+                        desktop_session(&record.owner),
+                    )
+                }),
+                self.identity.coordinates(),
+                desktop_session(&owner),
+            ) {
                 return Err(refused());
             }
             self.retire(&mut state)?;
@@ -170,11 +208,13 @@ impl DesktopReceiver {
         while tasks.join_next().await.is_some() {}
         let mut state = self.state.lock().unwrap();
         self.verify(&mut state)?;
-        if state
-            .record
-            .as_ref()
-            .is_none_or(|record| !record.retired || !same_session(&record.owner, &owner))
-        {
+        if !desktop_revocation_retained(
+            state
+                .record
+                .as_ref()
+                .map(|record| (desktop_session(&record.owner), record.retired)),
+            desktop_session(&owner),
+        ) {
             self.poison(&mut state);
             return Err(unavailable());
         }
@@ -185,8 +225,8 @@ impl DesktopReceiver {
         state.deadline = None;
         state.challenges.clear();
         self.changed.send_replace(());
-        if let Some(mut record) = state.record.clone() {
-            record.retired = true;
+        if let Some((mut record, retired)) = desktop_retire_floor(state.record.clone()) {
+            record.retired = retired;
             self.persist(state, record)?;
         }
         Ok(())

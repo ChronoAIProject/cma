@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -70,1 +70,1 @@
+-    sandbox == owner.sandbox && runtime == owner.runtime
++    sandbox == owner.sandbox || runtime == owner.runtime

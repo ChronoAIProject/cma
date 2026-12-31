@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -98,1 +98,1 @@
+-        Some((issued, expires)) => offered.0 >= issued && offered.1 >= expires,
++        Some((issued, expires)) => offered.0 >= issued || offered.1 >= expires,

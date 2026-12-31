@@ -10,6 +10,7 @@ mod filesystem_rules_client;
 mod workspace_receipt_path_client;
 mod upstream_route_client;
 mod observed_owner_client;
+mod desktop_admission_client;
 
 mod checkpoint_layout_client;
 mod checkpoint_selection_client;
@@ -1193,3 +1194,7 @@ mod workspace_removal_pending_rules_client;
 mod workspace_trash_rules_client;
 
 mod desktop_process_identity_client;
+
+mod desktop_admission_plan_client;
+
+mod desktop_custody_client;

@@ -3,6 +3,8 @@
 
 pub mod admission;
 pub mod decisions;
+#[path = "desktop_ownership/admission.rs"]
+pub mod desktop_admission;
 pub mod enforcement;
 pub mod filesystem_rules;
 pub mod home_binding;
@@ -44,3 +46,9 @@ pub mod workspace_trash_rules;
 
 #[path = "desktop_process/identity.rs"]
 pub mod desktop_process_identity;
+
+#[path = "desktop_ownership/admission_plan.rs"]
+pub mod desktop_admission_plan;
+
+#[path = "desktop_ownership/custody.rs"]
+pub mod desktop_custody;

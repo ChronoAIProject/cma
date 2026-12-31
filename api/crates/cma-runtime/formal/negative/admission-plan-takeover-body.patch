@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_plan.rs
++++ b/src/desktop_ownership/admission_plan.rs
+@@ -73,1 +73,1 @@
+-        None => DesktopTakeover::ClearDeadlineAndRefuse,
++        None => DesktopTakeover::Stale,

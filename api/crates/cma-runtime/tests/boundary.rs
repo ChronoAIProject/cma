@@ -1,3 +1,5 @@
+#[path = "boundary/desktop_admission.rs"]
+mod desktop_admission;
 #[path = "boundary/upstream_policy.rs"]
 mod upstream_policy;
 #[path = "boundary/filesystem_rules.rs"]
@@ -1932,3 +1934,9 @@ mod workspace_trash_rules;
 
 #[path = "boundary/desktop_process_identity.rs"]
 mod desktop_process_identity;
+
+#[path = "boundary/desktop_admission_plan.rs"]
+mod desktop_admission_plan;
+
+#[path = "boundary/desktop_custody.rs"]
+mod desktop_custody;
