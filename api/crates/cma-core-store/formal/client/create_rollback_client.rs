@@ -1,7 +1,7 @@
 use cma_core_store::create_rollback::rules::{
     compact_home_receipt_matches, prepared_agent_lease_matches, startup_failure_route,
-    startup_identity, startup_lineage_matches, startup_receipt_matches, StartupFailureRoute,
-    StartupIdentity,
+    startup_identity, startup_lineage_matches, startup_receipt_matches, startup_write_authority,
+    StartupFailureRoute, StartupIdentity,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
@@ -109,5 +109,22 @@ verus! {
             && class@ == "agent_parent_failed"@)
             && refused is Conflict && restart is Original && missing is Original;
         assert(exact); // checks startup_failure_route_rule with create_rollback_client::linked_startup_failure_route in create_rollback::startup_parent_failure_requires_unclaimed_custody
+    }
+
+    pub fn linked_startup_write_authority(operation: &str, fence: u64, settled: u64, current: u64) {
+        let actual = startup_write_authority(operation, fence, settled, current);
+        let accepted = startup_write_authority("op-a", 4, 9, 8);
+        let refused = startup_write_authority("op-a", 4, 9, 9_223_372_036_854_775_808);
+        let ghost exact = (match &actual {
+            Some(fields) => fields.operation_id@ == operation@
+                && fields.fence as int == fence as int
+                && fields.settled_revision as int == settled as int
+                && fields.current_revision as int == current as int,
+            None => fence >= 0x8000_0000_0000_0000u64 || settled >= 0x8000_0000_0000_0000u64
+                || current >= 0x8000_0000_0000_0000u64,
+        }) && (&accepted matches Some(fields) && fields.operation_id@ == "op-a"@
+            && fields.fence == 4 && fields.settled_revision == 9 && fields.current_revision == 8)
+            && refused is None;
+        assert(exact); // checks startup_write_authority_rule with create_rollback_client::linked_startup_write_authority in create_rollback::startup_write_keeps_original_operation_and_separate_revisions
     }
 }

@@ -44,4 +44,18 @@ verus! {
                 && class@ == "agent_parent_failed"@) <==> cold && child_holder@ == "unclaimed"@)
             && (route is Conflict <==> cold && child_holder@ != "unclaimed"@)
     }
+
+    pub open spec fn startup_write_authority_rule(
+        operation_id: &str, fence: u64, settled_revision: u64, current_revision: u64,
+        authority: Option<StartupWriteAuthority<'_>>,
+    ) -> bool {
+        match authority {
+            Some(authority) => authority.operation_id@ == operation_id@
+                && authority.fence as int == fence as int
+                && authority.settled_revision as int == settled_revision as int
+                && authority.current_revision as int == current_revision as int,
+            None => fence > i64::MAX as u64
+                || settled_revision > i64::MAX as u64 || current_revision > i64::MAX as u64,
+        }
+    }
 }

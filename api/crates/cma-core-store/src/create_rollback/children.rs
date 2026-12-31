@@ -10,7 +10,7 @@ use mongodb::{
     ClientSession,
 };
 
-use super::CreateStartup;
+use super::{rules::startup_write_authority, CreateStartup};
 use crate::sandbox_transactions::ApplyError;
 
 /// Application-owned codecs and write adapters used by the original transaction.
@@ -64,7 +64,6 @@ pub async fn fail_agent(
     command_failure: &CommandFailure,
     settled_operation_field: &str,
 ) -> Result<(), ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let current = &startup.agent;
     let at = &command_failure.at;
     let agent = startup
@@ -84,18 +83,24 @@ pub async fn fail_agent(
     let mut fields = writes
         .replacement_fields(&agent)
         .map_err(ApplyError::Domain)?;
-    let number = |v| i64::try_from(v).map_err(|_| conflict());
+    let authority = startup_write_authority(
+        &startup.lease.op_id,
+        startup.lease.op_fence,
+        agent.revision,
+        current.revision,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     fields.insert(
         settled_operation_field,
         doc! {
-            "operation_id": &startup.lease.op_id, "op_fence": number(startup.lease.op_fence)?,
-            "observation_generation": number(agent.revision)?,
+            "operation_id": authority.operation_id, "op_fence": authority.fence,
+            "observation_generation": authority.settled_revision,
         },
     );
     let filter = writes.startup_filter(
         agent.id.as_str(),
         startup.lease.op_fence,
-        number(current.revision)?,
+        authority.current_revision,
         lease,
     )?;
     writes
