@@ -31,16 +31,14 @@ pub fn check_hosted_runtime_mismatch(
         Some(HostedRuntimeMismatch::Lifecycle) => 6u8,
         None => 7u8,
     };
-    let ghost exact = match index {
-        0u8 => !fields[0],
-        1u8 => fields[0] && !fields[1],
-        2u8 => fields[0] && fields[1] && !fields[2],
-        3u8 => fields[0] && fields[1] && fields[2] && !fields[3],
-        4u8 => fields[0] && fields[1] && fields[2] && fields[3] && !fields[4],
-        5u8 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && !fields[5],
-        6u8 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && !fields[6],
-        _ => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && fields[6],
-    };
+    let ghost exact = (index == 0 ==> !fields[0])
+        && (index == 1 ==> fields[0] && !fields[1])
+        && (index == 2 ==> fields[0] && fields[1] && !fields[2])
+        && (index == 3 ==> fields[0] && fields[1] && fields[2] && !fields[3])
+        && (index == 4 ==> fields[0] && fields[1] && fields[2] && fields[3] && !fields[4])
+        && (index == 5 ==> fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && !fields[5])
+        && (index == 6 ==> fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && !fields[6])
+        && (index > 6 ==> fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && fields[6]);
     assert(exact); // checks hosted_runtime_identity_rule with hosted_identity_policy_client::check_hosted_runtime_mismatch in hosted_identity::hosted_runtime_identity_preserves_every_category
 
     proof {
