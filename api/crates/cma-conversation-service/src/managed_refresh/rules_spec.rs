@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn refresh_guidance_rule(pinned: Option<&str>, requested: &str, result: &str) -> bool {
+    (pinned is Some ==> pinned == Some(result)) && (pinned is None ==> result == requested)
+}
+
 pub open spec fn refresh_source_rule(origin: Option<&str>, result: RefreshSource<'_>) -> bool {
     match result {
         RefreshSource::Context => origin is None,

@@ -20,8 +20,8 @@ use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
-    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_pending, refresh_source,
-    RefreshSource,
+    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_guidance, refresh_pending,
+    refresh_source, RefreshSource,
 };
 
 impl AgentOperationService {
@@ -75,26 +75,28 @@ impl AgentOperationService {
             {
                 return Ok(false);
             }
-            let guidance = self
-                .instruction_policy
-                .pinned_managed_guidance(&current)
-                .unwrap_or(guidance);
+            let guidance = refresh_guidance(
+                self.instruction_policy.pinned_managed_guidance(&current),
+                guidance,
+            );
             if !valid_guidance(None, guidance.as_bytes(), &[]) {
                 return Err(AgentOperationError::InvalidRequest(
                     "invalid pinned managed context guidance".into(),
                 ));
             }
-            if current.conversation.operation.as_ref().is_some_and(|operation| {
+            if let Some(operation) = current.conversation.operation.as_ref() {
                 let previous = match operation.intent {
                     AgentOperationIntent::RefreshContext { revision, .. } => Some(revision),
                     _ => None,
                 };
-                refresh_failure(revision, previous, operation.state)
-                    && refresh_cooldown(
-                        operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339)
-                            .zip(crate::seconds_from_rfc3339(&now_rfc3339())),
-                    )
-            }) { return Ok(false); }
+                if refresh_failure(revision, previous, operation.state) {
+                    let failed_at = operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339);
+                    let observed_at = crate::seconds_from_rfc3339(&now_rfc3339());
+                    if refresh_cooldown(failed_at.zip(observed_at)) {
+                        return Ok(false);
+                    }
+                }
+            }
             // Retained profiles without an exact selected model wait for an
             // owner configuration; maintenance must never guess or change it.
             let settings = current.settings();

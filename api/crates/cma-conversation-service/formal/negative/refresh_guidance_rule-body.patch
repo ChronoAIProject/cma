@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -13,3 +13,3 @@
+     match pinned {
+-        Some(pinned) => pinned,
++        Some(_) => requested,
+         None => requested,

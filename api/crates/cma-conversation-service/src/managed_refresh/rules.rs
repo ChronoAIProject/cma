@@ -7,6 +7,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — When present, the original pinned guidance takes precedence over the requested value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_guidance_rule(pinned, requested, result)))]
+pub fn refresh_guidance<'a>(pinned: Option<&'a str>, requested: &'a str) -> &'a str {
+    match pinned {
+        Some(pinned) => pinned,
+        None => requested,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefreshSource<'a> {

@@ -1,4 +1,15 @@
 #[test]
+fn managed_refresh_keeps_pinned_guidance_before_validation() {
+    use cma_conversation_service::managed_refresh::rules::{guidance, refresh_guidance};
+
+    assert_eq!(refresh_guidance(None, "requested"), "requested");
+    assert_eq!(refresh_guidance(Some(" pinned "), "requested"), " pinned ");
+    let invalid = refresh_guidance(Some(""), "requested");
+    assert_eq!(invalid, "");
+    assert!(!guidance(None, invalid.as_bytes(), &[]));
+}
+
+#[test]
 fn refresh_preserves_the_origin_of_its_readiness_receipt() {
     use cma_conversation_service::managed_refresh::rules::{refresh_source, RefreshSource};
 

@@ -1,10 +1,22 @@
 use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
-    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_pending, refresh_source, RefreshSource,
+    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_guidance, refresh_pending,
+    refresh_source, RefreshSource,
 };
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 verus! {
+
+pub fn check_refresh_guidance(pinned: Option<&str>, requested: &str) {
+    proof { reveal_strlit(""); reveal_strlit("requested"); }
+    let empty_pin = refresh_guidance(Some(""), "requested");
+    assert(empty_pin@.len() == 0); // checks refresh_guidance_rule with managed_refresh_client::check_refresh_guidance in managed_refresh::managed_refresh_keeps_pinned_guidance_before_validation
+    let fallback = refresh_guidance(None, "requested");
+    assert(fallback@ == "requested"@);
+    let result = refresh_guidance(pinned, requested);
+    assert(pinned is Some ==> pinned == Some(result));
+    assert(pinned is None ==> result == requested);
+}
 
 pub fn check_refresh_source(origin: Option<&str>) {
     let absent = refresh_source(None);
