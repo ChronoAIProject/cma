@@ -139,27 +139,35 @@ pub fn interrupt_queue_expired(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuthorizedCommandRoute {
-    ReturnRevival,
-    Execute,
-    AttachSourceGuard,
+pub enum AuthorizedCommand<R, E> {
+    Revive(R),
+    Execute(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorizedCommandRoute<R, E, G> {
+    ReturnRevival(R),
+    Execute(E),
+    AttachSourceGuard(E, G),
     RefuseMissingGuard,
 }
 
-// Rule — Preserve a revival proof, and require a source guard for an executable continuation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorized_command_route_rule(revival, continuation, guard_available, result)))]
-pub fn authorized_command_route(
-    revival: bool,
+// Rule — Return the exact revival proof or require the original guard for executable continuations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorized_command_route_rule(authorization, continuation, guard, result)))]
+pub fn authorized_command_route<R, E, G>(
+    authorization: AuthorizedCommand<R, E>,
     continuation: bool,
-    guard_available: bool,
-) -> AuthorizedCommandRoute {
-    if revival {
-        AuthorizedCommandRoute::ReturnRevival
-    } else if !continuation {
-        AuthorizedCommandRoute::Execute
-    } else if guard_available {
-        AuthorizedCommandRoute::AttachSourceGuard
-    } else {
-        AuthorizedCommandRoute::RefuseMissingGuard
+    guard: Option<G>,
+) -> AuthorizedCommandRoute<R, E, G> {
+    match authorization {
+        AuthorizedCommand::Revive(proof) => AuthorizedCommandRoute::ReturnRevival(proof),
+        AuthorizedCommand::Execute(authority) if !continuation => {
+            AuthorizedCommandRoute::Execute(authority)
+        }
+        AuthorizedCommand::Execute(authority) => match guard {
+            Some(source) => AuthorizedCommandRoute::AttachSourceGuard(authority, source),
+            None => AuthorizedCommandRoute::RefuseMissingGuard,
+        },
     }
 }

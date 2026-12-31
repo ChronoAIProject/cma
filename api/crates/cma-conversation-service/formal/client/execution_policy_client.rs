@@ -52,12 +52,23 @@ pub fn interrupts_expire_at_the_exact_deadline(deadline: Option<u64>, observed: 
     assert((expired ==> deadline is Some && observed is Some && observed->Some_0 >= deadline->Some_0) && !before && at && !ordinary); // checks interrupt_expiry_rule with interrupts_expire_at_the_exact_deadline in command_fast_paths_keep_exact_authority_and_queue_window
 }
 
-pub fn executable_continuation_must_have_guard(revival: bool, continuation: bool, guard: bool) {
-    let selected = authorized_command_route(revival, continuation, guard);
-    let absent = authorized_command_route(false, true, false);
-    let attach = authorized_command_route(false, true, true);
-    let retained = authorized_command_route(true, true, false);
-    assert((selected is AttachSourceGuard ==> !revival && continuation && guard) && absent is RefuseMissingGuard && attach is AttachSourceGuard && retained is ReturnRevival); // checks authorized_command_route_rule with executable_continuation_must_have_guard in command_fast_paths_keep_exact_authority_and_queue_window
+pub fn executable_continuation_must_have_guard(
+    authorization: AuthorizedCommand<u64, u64>,
+    continuation: bool,
+    guard: Option<u32>,
+) {
+    let missing = authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), true, None::<u32>);
+    assert(missing is RefuseMissingGuard); // checks authorized_command_route_rule with executable_continuation_must_have_guard in command_fast_paths_keep_exact_authority_and_queue_window
+    let retained = authorized_command_route(AuthorizedCommand::<u64, u64>::Revive(31), true, None::<u32>);
+    assert(retained == AuthorizedCommandRoute::ReturnRevival(31));
+    let attach = authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), true, Some(19u32));
+    assert(attach == AuthorizedCommandRoute::AttachSourceGuard(13, 19));
+    let ordinary = authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), false, Some(19u32));
+    assert(ordinary == AuthorizedCommandRoute::Execute(13));
+    let result = authorized_command_route(authorization, continuation, guard);
+    if let AuthorizedCommandRoute::AttachSourceGuard(authority, source) = result {
+        assert(authorization == AuthorizedCommand::Execute(authority) && continuation && guard == Some(source));
+    }
 }
 
 } // verus!

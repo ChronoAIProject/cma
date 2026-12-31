@@ -53,13 +53,26 @@ pub open spec fn interrupt_expiry_rule(interrupt: bool, deadline: Option<u64>, o
     &&& interrupt && closed ==> result
 }
 
-pub open spec fn authorized_command_route_rule(
-    revival: bool, continuation: bool, guard_available: bool, result: AuthorizedCommandRoute,
+pub open spec fn authorized_command_route_rule<R, E, G>(
+    authorization: AuthorizedCommand<R, E>,
+    continuation: bool,
+    guard: Option<G>,
+    result: AuthorizedCommandRoute<R, E, G>,
 ) -> bool {
-    &&& result is ReturnRevival ==> revival
-    &&& result is Execute ==> !revival && !continuation
-    &&& result is AttachSourceGuard ==> !revival && continuation && guard_available
-    &&& result is RefuseMissingGuard ==> !revival && continuation && !guard_available
+    match result {
+        AuthorizedCommandRoute::ReturnRevival(original) => {
+            authorization == AuthorizedCommand::Revive(original)
+        },
+        AuthorizedCommandRoute::Execute(original) => {
+            authorization == AuthorizedCommand::Execute(original) && !continuation
+        },
+        AuthorizedCommandRoute::AttachSourceGuard(original, source) => {
+            authorization == AuthorizedCommand::Execute(original) && continuation && guard == Some(source)
+        },
+        AuthorizedCommandRoute::RefuseMissingGuard => {
+            authorization is Execute && continuation && guard is None
+        },
+    }
 }
 
 } // verus!

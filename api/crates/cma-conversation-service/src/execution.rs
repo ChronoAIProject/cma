@@ -14,7 +14,7 @@ use crate::AgentOperationService;
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
     authorized_command_route, cached_lineage_route, command_readback_route,
-    interrupt_queue_expired, same_readback_claim, AuthorizedCommandRoute, CachedLineage,
+    interrupt_queue_expired, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute, CachedLineage,
     CachedLineageRoute, CommandReadbackRoute, QueueLeaseWindow, ReadbackClaim,
 };
 use crate::failure_policy::{
@@ -36,6 +36,7 @@ pub struct ResourceCommandExecution {
 }
 
 impl ResourceCommandExecution {
+    // formal: core — Carry the original authorization and require its observed source guard before checking lineage. | execution_policy::authorized_command_route
     pub(super) async fn checked(
         &self,
         command: &AdmittedAgentCommand,
@@ -51,26 +52,28 @@ impl ResourceCommandExecution {
         .await
         .map_err(authority_readiness)?;
         let envelope = &command.receipt.envelope;
-        let route = authorized_command_route(
-            matches!(proof, QueuedCommandAuthorization::Revive(_)),
+        let authorization = match proof {
+            QueuedCommandAuthorization::Revive(proof) => AuthorizedCommand::Revive(proof),
+            QueuedCommandAuthorization::Execute(authority) => AuthorizedCommand::Execute(authority),
+        };
+        let authority = match authorized_command_route(
+            authorization,
             envelope.continuation.is_some(),
-            self.source_guard.is_some(),
-        );
-        let mut authority = match (proof, route) {
-            (proof @ QueuedCommandAuthorization::Revive(_), _) => return Ok(proof),
-            (_, AuthorizedCommandRoute::RefuseMissingGuard) => {
+            self.source_guard.as_ref(),
+        ) {
+            AuthorizedCommandRoute::ReturnRevival(proof) => {
+                return Ok(QueuedCommandAuthorization::Revive(proof));
+            }
+            AuthorizedCommandRoute::RefuseMissingGuard => {
                 return Err(CommandReadiness::Reject(
                     CommandFailureCode::AuthorityRevoked,
                 ));
             }
-            (QueuedCommandAuthorization::Execute(authority), _) => authority,
+            AuthorizedCommandRoute::Execute(authority) => authority,
+            AuthorizedCommandRoute::AttachSourceGuard(authority, source) => {
+                authority.with_source_guard(source.clone())
+            }
         };
-        if route == AuthorizedCommandRoute::AttachSourceGuard {
-            let source = self.source_guard.clone().ok_or(CommandReadiness::Reject(
-                CommandFailureCode::AuthorityRevoked,
-            ))?;
-            authority = authority.with_source_guard(source);
-        }
         if let Some((agent, parent)) = authority.readiness_target(envelope) {
             let observed = match inspect_lineage_target(agent, parent, command) {
                 Ok(()) => CachedLineage::Eligible,

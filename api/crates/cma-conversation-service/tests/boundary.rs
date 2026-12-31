@@ -472,20 +472,20 @@ fn command_fast_paths_keep_exact_authority_and_queue_window() {
     assert!(interrupt_queue_expired(true, Some(10), Some(10)));
     assert!(!interrupt_queue_expired(true, None, Some(10)));
     assert_eq!(
-        authorized_command_route(true, true, false),
-        AuthorizedCommandRoute::ReturnRevival
+        authorized_command_route(AuthorizedCommand::<u64, u64>::Revive(31), true, None::<u32>),
+        AuthorizedCommandRoute::ReturnRevival(31)
     );
     assert_eq!(
-        authorized_command_route(false, true, false),
+        authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), true, None::<u32>),
         AuthorizedCommandRoute::RefuseMissingGuard
     );
     assert_eq!(
-        authorized_command_route(false, true, true),
-        AuthorizedCommandRoute::AttachSourceGuard
+        authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), true, Some(19u32)),
+        AuthorizedCommandRoute::AttachSourceGuard(13, 19)
     );
     assert_eq!(
-        authorized_command_route(false, false, false),
-        AuthorizedCommandRoute::Execute
+        authorized_command_route(AuthorizedCommand::<u64, u64>::Execute(13), false, None::<u32>),
+        AuthorizedCommandRoute::Execute(13)
     );
 }
 
