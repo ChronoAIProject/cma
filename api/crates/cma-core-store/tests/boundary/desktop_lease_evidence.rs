@@ -89,3 +89,12 @@ fn requires_exact_parent_and_bounded_nonblank_session() {
     ));
     assert!(!desktop_lease_identity("sandbox", None, Some("desktop")));
 }
+
+#[test]
+fn desktop_evidence_clears_only_without_a_refusal() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_lease_clear;
+
+    assert!(desktop_lease_clear::<&str>(None));
+    assert!(!desktop_lease_clear(Some("open session")));
+    assert!(!desktop_lease_clear(Some("unclear evidence")));
+}

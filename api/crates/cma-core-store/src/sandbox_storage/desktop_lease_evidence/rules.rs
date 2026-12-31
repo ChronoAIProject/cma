@@ -101,3 +101,9 @@ pub fn desktop_lease_milliseconds(seconds: u64) -> Option<i64> {
     }
     Some((seconds * 1000) as i64)
 }
+
+/// Only the absence of a refusal clears the Desktop lease evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures desktop_lease_clear_rule(refusal, clear)))]
+pub fn desktop_lease_clear<T>(refusal: Option<T>) -> bool {
+    refusal.is_none()
+}

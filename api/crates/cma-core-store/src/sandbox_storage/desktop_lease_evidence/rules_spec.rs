@@ -46,4 +46,8 @@ verus! {
         &&& ((result is None) <==> millis > i64::MAX)
         &&& (result matches Some(value) ==> value as int == millis)
     }
+
+    pub open spec fn desktop_lease_clear_rule<T>(refusal: Option<T>, clear: bool) -> bool {
+        clear == (refusal is None)
+    }
 }

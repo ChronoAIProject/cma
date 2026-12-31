@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
-    desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
+    desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
 };
 use vstd::prelude::*;
 
@@ -71,5 +71,12 @@ verus! {
             && last == Some(9_223_372_036_854_775_000)
             && (first_overflow is None);
         assert(literal); // checks desktop_lease_milliseconds_rule with desktop_lease_evidence_client::linked_desktop_lease_milliseconds in desktop_lease_evidence::keeps_the_signed_millisecond_limit
+    }
+
+    pub fn linked_desktop_lease_clear(observed: Option<u64>) {
+        let allowed = desktop_lease_clear(observed);
+        let none = desktop_lease_clear::<u64>(None);
+        let live = desktop_lease_clear(Some(13u64));
+        assert(allowed == (observed is None) && none && !live); // checks desktop_lease_clear_rule with desktop_lease_evidence_client::linked_desktop_lease_clear in desktop_lease_evidence::desktop_evidence_clears_only_without_a_refusal
     }
 }

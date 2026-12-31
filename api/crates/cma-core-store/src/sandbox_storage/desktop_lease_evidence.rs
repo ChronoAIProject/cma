@@ -13,8 +13,8 @@ use mongodb::{
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
-    desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape,
-    desktop_scan_row, LeaseShape, ObservedVersion,
+    desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds,
+    desktop_lease_shape, desktop_scan_row, LeaseShape, ObservedVersion,
 };
 
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
@@ -23,16 +23,17 @@ pub const LEGACY_V1_FIELD_COUNT: usize = rules::LEGACY_V1_FIELD_COUNT as usize;
 pub use rules::{MAX_LEASE_ROWS, MAX_SESSION_ID_BYTES};
 
 impl CoreStore {
+    // formal: core — Clear the caller's evidence only when the lease read returned no refusal. | MongoDB cursor | Forward the existing refusal observation. | rules::desktop_lease_clear
     pub async fn desktop_leases_clear(
         &self,
         sandbox: &SandboxId,
         observed_at: &str,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        Ok(self
+        let refusal = self
             .desktop_lease_refusal(sandbox, observed_at, session)
-            .await?
-            .is_none())
+            .await?;
+        Ok(desktop_lease_clear(refusal))
     }
 
     // formal: blocked — Observe the clock, local session and MongoDB cursor in the original order. Call desktop_scan_row before decoding every row.
@@ -80,6 +81,7 @@ impl CoreStore {
     }
 }
 
+// formal: no decision — Encode the fixed expiry fields, stored field count and observed database clock.
 pub fn projection() -> Document {
     doc! {
         "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
@@ -153,6 +155,7 @@ fn stamp_ms(stamp: &str) -> Option<i64> {
     desktop_lease_milliseconds(seconds_from_rfc3339(stamp)?)
 }
 
+// formal: no decision — Record the already selected refusal and return that same value.
 fn blocked(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
     tracing::debug!(parent: None, reason, "desktop session evidence prevents inactivity pause");
     Some(refusal)
