@@ -34,6 +34,9 @@ pub struct AppliedAdmissionReceipt<'a> {
     pub sandbox: &'a str,
     pub command: &'static str,
     pub at: &'a str,
+    pub queued: bool,
+    pub status: &'static str,
+    pub disposition: &'static str,
     pub limit: i64,
 }
 
@@ -56,6 +59,34 @@ pub fn applied_admission_receipt<'a>(
         sandbox,
         command,
         at,
+        queued: false,
+        status: "applied",
+        disposition: "scheduled",
         limit: 2,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExecutingReceiptLookup<'a> {
+    pub ids: Vec<&'a str>,
+    pub field: &'static str,
+    pub set_operator: &'static str,
+    pub batch_size: u32,
+}
+
+/// Fetch exactly the available command IDs, keeping room for the exhausted cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(query => ensures executing_receipt_lookup_rule(ids@, max_page, query)))]
+pub fn executing_receipt_lookup(
+    ids: Vec<&str>,
+    max_page: u16,
+) -> Option<ExecutingReceiptLookup<'_>> {
+    if ids.is_empty() {
+        return None;
+    }
+    Some(ExecutingReceiptLookup {
+        ids,
+        field: "_id",
+        set_operator: "$in",
+        batch_size: max_page as u32 + 1,
     })
 }

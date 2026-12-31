@@ -16,10 +16,25 @@ verus! {
         &&& query matches Some(lookup) ==> {
             &&& lookup.sandbox@ == sandbox@
             &&& lookup.at@ == at@
+            &&& !lookup.queued
+            &&& lookup.status@ == "applied"@
+            &&& lookup.disposition@ == "scheduled"@
             &&& lookup.limit == 2
             &&& (lookup.command@ == "pause"@) == (status is Pausing)
             &&& (lookup.command@ == "revive"@) == (status is Reviving)
             &&& (lookup.command@ == "retire"@) == (status is Retiring)
+        }
+    }
+
+    pub open spec fn executing_receipt_lookup_rule(
+        ids: Seq<&str>, max_page: u16, query: Option<ExecutingReceiptLookup<'_>>,
+    ) -> bool {
+        &&& (query is None) == (ids.len() == 0)
+        &&& query matches Some(lookup) ==> {
+            &&& lookup.ids@ == ids
+            &&& lookup.field@ == "_id"@
+            &&& lookup.set_operator@ == "$in"@
+            &&& lookup.batch_size as int == max_page as int + 1
         }
     }
 }

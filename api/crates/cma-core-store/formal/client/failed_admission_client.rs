@@ -19,10 +19,29 @@ verus! {
         let rotate = applied_admission_receipt("sbx_fixture", SandboxStatus::Rotating, "now");
         let ghost exact =
             (&pause matches Some(row) && row.sandbox@ == sandbox@ && row.at@ == at@
-                && row.command@ == "pause"@ && row.limit == 2)
+                && row.command@ == "pause"@ && row.limit == 2
+                && !row.queued && row.status@ == "applied"@ && row.disposition@ == "scheduled"@)
             && (&revive matches Some(row) && row.command@ == "revive"@)
             && (&retire matches Some(row) && row.command@ == "retire"@)
             && (rotate is None);
         assert(exact); // checks applied_admission_receipt_rule with failed_admission_client::linked_applied_admission_receipt in failed_admission::applied_receipt_is_bound_to_its_sandbox_command_and_time
+    }
+
+    pub fn linked_executing_receipt_lookup(ids: Vec<&str>, max_page: u16) {
+        let ghost original = ids@;
+        let query = executing_receipt_lookup(ids, max_page);
+        let missing = executing_receipt_lookup(Vec::new(), 200);
+        let mut requests = Vec::new();
+        requests.push("scmd_b");
+        requests.push("scmd_a");
+        requests.push("scmd_b");
+        let selected = executing_receipt_lookup(requests, u16::MAX);
+        let ghost expected = (query is None) == (original.len() == 0)
+            && (&query matches Some(plan) ==> plan.ids@ == original
+                && plan.field@ == "_id"@ && plan.set_operator@ == "$in"@ && plan.batch_size as int == max_page as int + 1);
+        let ghost concrete = &selected matches Some(plan)
+            && plan.ids@.len() == 3 && plan.ids@[0]@ == "scmd_b"@ && plan.ids@[1]@ == "scmd_a"@
+            && plan.ids@[2]@ == "scmd_b"@ && plan.batch_size == 65_536;
+        assert(expected && concrete && missing is None); // checks executing_receipt_lookup_rule with failed_admission_client::linked_executing_receipt_lookup in failed_admission::executing_receipt_lookup_preserves_order_and_page_allowance
     }
 }

@@ -31,6 +31,20 @@ fn applied_receipt_is_bound_to_its_sandbox_command_and_time() {
             (query.sandbox, query.command, query.at, query.limit),
             ("sbx_fixture", command, "2026-12-31T00:00:00Z", 2)
         );
+        assert!(!query.queued);
+        assert_eq!(query.status, "applied");
+        assert_eq!(query.disposition, "scheduled");
     }
     assert!(applied_admission_receipt("sbx_fixture", SandboxStatus::Rotating, "now").is_none());
+}
+
+#[test]
+fn executing_receipt_lookup_preserves_order_and_page_allowance() {
+    assert!(executing_receipt_lookup(vec![], 200).is_none());
+    let lookup = executing_receipt_lookup(vec!["scmd_b", "scmd_a", "scmd_b"], 200).unwrap();
+    assert_eq!(lookup.ids, ["scmd_b", "scmd_a", "scmd_b"]);
+    assert_eq!((lookup.field, lookup.set_operator), ("_id", "$in"));
+    assert_eq!(lookup.batch_size, 201);
+    let widest = executing_receipt_lookup(vec!["scmd_test"], u16::MAX).unwrap();
+    assert_eq!(widest.batch_size, 65_536);
 }

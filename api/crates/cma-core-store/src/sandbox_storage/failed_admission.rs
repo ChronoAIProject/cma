@@ -12,7 +12,7 @@ use mongodb::options::ReadConcern;
 use crate::{sandbox_control_storage::records, CoreStore};
 
 pub mod rules;
-use rules::{applied_admission_receipt, failed_admission_history};
+use rules::{applied_admission_receipt, executing_receipt_lookup, failed_admission_history};
 
 type SandboxDecoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 type EventDecoder = fn(&Document) -> Result<SandboxEvent, SandboxStoreError>;
@@ -38,14 +38,13 @@ impl CoreStore {
                 admissions.insert(sandbox.id.clone(), admission);
             }
         }
-        if ids.is_empty() {
+        let Some(lookup) = executing_receipt_lookup(ids, MAX_PAGE_SIZE) else {
             return Ok(admissions);
-        }
+        };
         let mut receipts = self
             .sandbox_controls()
-            .find(doc! { "_id": { "$in": ids } })
-            // Leave room to exhaust the cursor on a full page of unique IDs.
-            .batch_size(u32::from(MAX_PAGE_SIZE) + 1)
+            .find(doc! { (lookup.field): { (lookup.set_operator): lookup.ids } })
+            .batch_size(lookup.batch_size)
             .max_time(Duration::from_secs(2))
             .await
             .map_err(unavailable)?;
@@ -120,9 +119,9 @@ impl CoreStore {
             let mut cursor = self
                 .sandbox_controls()
                 .find(doc! {
-                    "sandbox_id": receipt.sandbox, "queued": false,
-                    "record.envelope.command": receipt.command, "record.status.status": "applied",
-                    "record.status.disposition": "scheduled", "record.status.at": receipt.at,
+                    "sandbox_id": receipt.sandbox, "queued": receipt.queued,
+                    "record.envelope.command": receipt.command, "record.status.status": receipt.status,
+                    "record.status.disposition": receipt.disposition, "record.status.at": receipt.at,
                 })
                 .limit(receipt.limit)
                 .read_concern(ReadConcern::snapshot())
