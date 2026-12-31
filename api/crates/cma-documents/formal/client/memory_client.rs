@@ -51,7 +51,7 @@ pub fn check_literal_contains() {
     proof {
         let nil = empty_query@;
         assert(is_prefix(text@.skip(0), nil));
-        assert(recipient_match_before(text@, nil, text@.len() + 1));
+        assert(recipient_match_before(text@, nil, text@.len() as int + 1));
         assert(!recipient_match_before(query@, text@, query@.len() - text@.len() + 1));
     }
     assert(empty && !too_long);
@@ -123,7 +123,7 @@ pub fn check_listing_position() {
     proof {
         let nil = empty_query@;
         assert(is_prefix(title@.skip(0), nil));
-        assert(recipient_match_before(title@, nil, title@.len() + 1));
+        assert(recipient_match_before(title@, nil, title@.len() as int + 1));
         assert(!recipient_match_before(unrelated@, title@, unrelated@.len() - title@.len() + 1));
     }
     assert(title_longer_than_search && !search_longer_than_title);
