@@ -1,7 +1,8 @@
 use cma_core_store::{
     agent_log_reader_rules::{AdmissionRead, PublicationBinding},
     agent_log_storage::publication_admission::rules::{
-        binding, identity_frame, permits, receipt_inputs_fit, receipt_valid, request_valid,
+        admission_kind_name, binding, gate_name, identity_frame, permits, receipt_inputs_fit,
+        receipt_valid, request_valid, stored_admission_kind, stored_gate,
         AdmissionKind, DigestKind, Fingerprint, GateName, GateProof,
         Request, Stored,
     },
@@ -156,6 +157,47 @@ pub fn permit_requires_same_kind_and_observed_position() {
     let stale = permits(AdmissionRead::Current, kind, kind, (8, 9), (8, 8));
     let conflict = permits(AdmissionRead::Conflict, kind, kind, (8, 9), (8, 9));
     assert(exact && !wrong && !stale && !conflict); // checks exact_publication_permit with publication_admission_rules_client::permit_requires_same_kind_and_observed_position in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+}
+
+pub fn each_gate_keeps_its_stored_name() {
+    let segments = gate_name(GateName::Segments);
+    let recovery = gate_name(GateName::CapacityRecovery);
+    assert(segments@ == "agent_log_segments_v1"@ && recovery@ == "agent_log_capacity_recovery_v1"@); // checks stored_gate_name with publication_admission_rules_client::each_gate_keeps_its_stored_name in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn a_gate_is_read_only_from_its_name(name: &str) {
+    proof {
+        reveal_strlit("agent_log_segments_v1");
+        reveal_strlit("agent_log_capacity_recovery_v1");
+        assert("agent_log_segments_v1"@.len() != "agent_log_capacity_recovery_v1"@.len());
+    }
+    let segments = stored_gate("agent_log_segments_v1");
+    let recovery = stored_gate("agent_log_capacity_recovery_v1");
+    let any = stored_gate(name);
+    assert(segments == Some(GateName::Segments) && recovery == Some(GateName::CapacityRecovery) && (any == Some(GateName::Segments) ==> name@ == "agent_log_segments_v1"@)); // checks gate_from_stored_name with publication_admission_rules_client::a_gate_is_read_only_from_its_name in stored_enum::stored_names_keep_both_forms_of_the_derived_reader
+}
+
+pub fn each_admission_kind_keeps_its_stored_name() {
+    let activation = admission_kind_name(AdmissionKind::Activation);
+    let rollover = admission_kind_name(AdmissionKind::Rollover);
+    let recovery = admission_kind_name(AdmissionKind::CapacityRecovery);
+    assert(activation@ == "activation"@ && rollover@ == "rollover"@ && recovery@ == "capacity_recovery"@); // checks stored_kind_name with publication_admission_rules_client::each_admission_kind_keeps_its_stored_name in stored_enum::stored_names_are_written_as_before
+}
+
+pub fn an_admission_kind_is_read_only_from_its_name(name: &str) {
+    proof {
+        reveal_strlit("activation");
+        reveal_strlit("rollover");
+        reveal_strlit("capacity_recovery");
+        assert("activation"@.len() != "rollover"@.len());
+        assert("activation"@.len() != "capacity_recovery"@.len());
+        assert("rollover"@.len() != "capacity_recovery"@.len());
+    }
+    let activation = stored_admission_kind("activation");
+    let rollover = stored_admission_kind("rollover");
+    let recovery = stored_admission_kind("capacity_recovery");
+    let any = stored_admission_kind(name);
+    assert(activation == Some(AdmissionKind::Activation) && rollover == Some(AdmissionKind::Rollover) && recovery == Some(AdmissionKind::CapacityRecovery) && (any == Some(AdmissionKind::Rollover) ==> name@ == "rollover"@)); // checks kind_from_stored_name with publication_admission_rules_client::an_admission_kind_is_read_only_from_its_name in stored_enum::stored_names_keep_both_forms_of_the_derived_reader
 }
 
 }

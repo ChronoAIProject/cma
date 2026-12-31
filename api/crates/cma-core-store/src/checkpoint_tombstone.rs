@@ -175,3 +175,55 @@ pub fn checkpoint_tombstone_object_name_offset(key: &[u8]) -> Option<usize> {
     }
     Some(owner_end + 1)
 }
+
+/// Row field, comparison, order and size of the cleanup page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DueTombstones<T> {
+    pub field: &'static str,
+    pub comparison: &'static str,
+    pub through: T,
+    pub order: [(&'static str, i32); 2],
+    pub limit: i64,
+}
+
+/// Rule — A cleanup page holds the first 64 rows whose retry time has come, the earliest first.
+#[cfg_attr(verus_keep_ghost, verus_spec(page => ensures due_tombstones_rule(now, page)))]
+pub fn due_tombstones<T>(now: T) -> DueTombstones<T> {
+    DueTombstones {
+        field: "next_attempt_at",
+        comparison: "$lte",
+        through: now,
+        order: [("next_attempt_at", 1), ("_id", 1)],
+        limit: 64,
+    }
+}
+
+/// Observed fields of the row that a confirmed deletion retires, and the change to it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TombstoneSettlement<'a, T> {
+    pub id: (&'static str, &'a str),
+    pub object_key: (&'static str, &'a str),
+    pub attempts: (&'static str, i64),
+    pub retry: (&'static str, Option<T>),
+    pub fence: (&'static str, T),
+    pub cleared: &'static str,
+}
+
+/// Rule — A confirmed deletion retires only the observed row in its observed attempt, and fences it at the given time.
+#[cfg_attr(verus_keep_ghost, verus_spec(settlement => ensures tombstone_settlement_rule(id, object_key, attempts, retry, now, settlement)))]
+pub fn tombstone_settlement<'a, T>(
+    id: &'a str,
+    object_key: &'a str,
+    attempts: i64,
+    retry: Option<T>,
+    now: T,
+) -> TombstoneSettlement<'a, T> {
+    TombstoneSettlement {
+        id: ("_id", id),
+        object_key: ("object_key", object_key),
+        attempts: ("attempts", attempts),
+        retry: ("next_attempt_at", retry),
+        fence: ("deletion_fenced_at", now),
+        cleared: "next_attempt_at",
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -373,3 +373,3 @@
+         take: "$lte",
+-        keep: "$gt",
++        keep: "$gte",
+         milliseconds: 29_000,

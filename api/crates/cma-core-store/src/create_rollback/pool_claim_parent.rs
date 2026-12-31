@@ -7,7 +7,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::{V2ClaimGuardRecord, V2_CLAIM_GUARD};
+use super::V2ClaimGuardRecord;
 use crate::{
     work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext},
     CoreStore,
@@ -16,8 +16,8 @@ use crate::{
 pub mod rules;
 
 use rules::{
-    prepare_rollback_documents, rollback_parent_preparation, rollback_parent_write,
-    unsent_claim_write, RollbackParentWrite, UnsentClaimWrite,
+    finality_parent_read, prepare_rollback_documents, rollback_parent_preparation,
+    rollback_parent_write, unsent_claim_write, RollbackParentWrite, UnsentClaimWrite,
 };
 
 /// Exact rollback selector and guard encoding prepared before opening the session.
@@ -51,7 +51,7 @@ pub trait PoolRollbackFenceWrite: Sync {
     ) -> Result<bool, Self::Error>;
 }
 
-// formal: blocked — Encode the original rollback phase predicate before the supplied guard. | BSON and Serde | rollback_parent_preparation binds the original inputs and prepare_rollback_documents preserves their order and first refusal.
+// formal: blocked — Encode the original rollback phase predicate before the supplied guard. | BSON and Serde | create_rollback::pool_claim_parent::rules::rollback_parent_preparation binds the original inputs and create_rollback::pool_claim_parent::rules::prepare_rollback_documents preserves their order and first refusal. | pool_claim_parent::rollback_preparation_preserves_selector_and_guard
 pub fn prepare_pool_rollback_parent(
     context: &OperationContext,
     guard: &V2ClaimGuardRecord,
@@ -114,21 +114,21 @@ impl CoreStore {
             .await
     }
 
-    // formal: no decision — Read the same Sandbox's stored status, lease, dispatch and Claim observations.
+    // formal: core — Read the same Sandbox's stored status, lease, dispatch and Claim observations. | MongoDB driver and BSON | The caller's session executes the planned key and projection. | create_rollback::pool_claim_parent::rules::finality_parent_read
     pub async fn read_pool_finality_parent(
         &self,
         session: &mut ClientSession,
         sandbox_id: &str,
     ) -> mongodb::error::Result<Option<Document>> {
+        let plan = finality_parent_read(sandbox_id);
+        let projection: Document = plan
+            .fields
+            .into_iter()
+            .map(|field| (field.to_owned(), plan.include.into()))
+            .collect();
         self.sandboxes()
-            .find_one(doc! { "_id": sandbox_id })
-            .projection(doc! {
-                "status": 1,
-                "op_lease": 1,
-                "op_create_allocation_dispatch": 1,
-                "op_create_provider_posts.claim": 1,
-                V2_CLAIM_GUARD: 1,
-            })
+            .find_one(doc! { plan.id_field: plan.sandbox_id })
+            .projection(projection)
             .session(session)
             .await
     }
@@ -153,7 +153,7 @@ impl CoreStore {
 }
 
 impl RollbackParentWrite<'_, Document> {
-    // formal: core — Encode each required guard clause into the original BSON predicate. | BSON Document | Preserve phase, detached authority absence, and either a missing or exact guard. | create_rollback::pool_claim_parent::rules::rollback_parent_write
+    // formal: blocked — Encode each required guard clause into the original BSON predicate. | BSON Document | No choice here. Decided by create_rollback::pool_claim_parent::rules::rollback_parent_write. | pool_claim_parent::rollback_parent_requires_matching_guard_or_missing
     pub fn predicate(&self) -> Document {
         let applicable = &self.applicable;
         let guard = &applicable.missing_or_exact;
@@ -171,14 +171,14 @@ impl RollbackParentWrite<'_, Document> {
         ] }
     }
 
-    // formal: core — Encode the proved rollback timestamp on its exact field. | BSON Document | Write the supplied timestamp unchanged. | create_rollback::pool_claim_parent::rules::rollback_parent_write
+    // formal: blocked — Encode the proved rollback timestamp on its exact field. | BSON Document | No choice here. Decided by create_rollback::pool_claim_parent::rules::rollback_parent_write. | pool_claim_parent::rollback_parent_requires_matching_guard_or_missing
     pub fn update(&self) -> Document {
         doc! { "$set": { self.timestamp_field: self.timestamp } }
     }
 }
 
 impl UnsentClaimWrite<'_> {
-    // formal: core — Encode the original absent Claim POST and inactive operation conditions. | BSON Document | Require an absent post and either nonprovisioning status or a nonexecuting phase. | create_rollback::pool_claim_parent::rules::unsent_claim_write
+    // formal: blocked — Encode the original absent Claim POST and inactive operation conditions. | BSON Document | No choice here. Decided by create_rollback::pool_claim_parent::rules::unsent_claim_write. | pool_claim_parent::unsent_parent_requires_absent_post_and_nonexecuting_phase
     pub fn predicate(&self) -> Document {
         let state = &self.absent_post_and_inactive;
         doc! {
@@ -191,7 +191,7 @@ impl UnsentClaimWrite<'_> {
         }
     }
 
-    // formal: core — Encode the proved unsent settlement timestamp on its original field. | BSON Document | Write the supplied timestamp unchanged. | create_rollback::pool_claim_parent::rules::unsent_claim_write
+    // formal: blocked — Encode the proved unsent settlement timestamp on its original field. | BSON Document | No choice here. Decided by create_rollback::pool_claim_parent::rules::unsent_claim_write. | pool_claim_parent::unsent_parent_requires_absent_post_and_nonexecuting_phase
     pub fn update(&self) -> Document {
         doc! { "$set": { self.timestamp_field: self.timestamp } }
     }

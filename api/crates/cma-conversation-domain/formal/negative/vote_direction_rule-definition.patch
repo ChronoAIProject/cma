@@ -1,0 +1,5 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -80,1 +80,1 @@
+-        MessageVote::Down => !up,
++        MessageVote::Down => true,

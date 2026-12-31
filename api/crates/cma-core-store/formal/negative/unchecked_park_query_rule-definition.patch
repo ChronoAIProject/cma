@@ -1,0 +1,5 @@
+--- a/src/agent_commands/reconciliation_filter/rules_spec.rs
++++ b/src/agent_commands/reconciliation_filter/rules_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& park.recheck@ == "stop_response_recheck_reason"@
++    &&& park.recheck@ == "stop_response_recheck_reason"@ || park.recheck@ == "reason"@

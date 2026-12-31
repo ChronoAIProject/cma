@@ -51,6 +51,16 @@ verus! {
         refresh <==> kind is ReviveSandbox || kind is UpdateSandboxImage
     }
 
+    pub open spec fn refresh_lease_rule(held: LeaseObservation<'_>, lineage: ReceiverRefreshLease<'_>) -> bool {
+        &&& lineage.operation_id == held.id
+        &&& lineage.kind == held.kind
+        &&& lineage.phase == held.phase
+        &&& lineage.fence == held.fence
+        &&& lineage.originating_fence == held.origin
+        &&& lineage.member == held.owner
+        &&& lineage.deadline_at_ms == held.deadline_ms
+    }
+
     pub open spec fn receiver_refresh_lease_rule(
         previous: &ReceiverRefreshLease<'_>, current: &ReceiverRefreshLease<'_>,
         action: ReceiverRefreshLeaseMatch,

@@ -1,0 +1,5 @@
+--- a/src/agent_commands/reconciliation_filter/rules.rs
++++ b/src/agent_commands/reconciliation_filter/rules.rs
+@@ -45,1 +45,1 @@
+-        retry: ("retry_after", "$$NOW"),
++        retry: ("last_at", "$$NOW"),

@@ -1,0 +1,5 @@
+--- a/src/agent_commands/pickup/rules.rs
++++ b/src/agent_commands/pickup/rules.rs
+@@ -70,1 +70,1 @@
+-        status: ("status", "queued"),
++        status: ("status", "running"),

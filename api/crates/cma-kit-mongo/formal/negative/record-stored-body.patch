@@ -1,0 +1,9 @@
+--- a/src/bson_values/rules.rs
++++ b/src/bson_values/rules.rs
+@@ -53,4 +53,4 @@
+     match (version, record) {
+-        (Err(error), _) => Err(RecordRefusal::Version(error)),
+-        (Ok(()), None) => Err(RecordRefusal::MissingRecord),
++        (Err(error), Some(_)) => Err(RecordRefusal::Version(error)),
++        (_, None) => Err(RecordRefusal::MissingRecord),
+         (Ok(()), Some(record)) => Ok(record),

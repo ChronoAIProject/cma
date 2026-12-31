@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan.rs
++++ b/src/agent_log_storage/retention_plan.rs
+@@ -86,3 +86,3 @@
+             Some(agent) => ScanStep::Probe(agent),
+-            None => ScanStep::Retain,
++            None => ScanStep::Release,
+         },

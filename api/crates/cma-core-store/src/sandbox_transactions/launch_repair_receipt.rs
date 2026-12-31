@@ -83,7 +83,7 @@ impl<G> LaunchRepairReceipt<G> {
         launch_repair_parent_matches(issued, cleared)
     }
 
-    // formal: core — Qualify the read on the caller's same snapshot. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_route, sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_pending
+    // formal: core — Qualify the read on the caller's same snapshot. | BSON Document and the supplied guard read | A missing or different parent refuses before the guard is read. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_parent_matches
     pub async fn matches<'a, F>(
         &'a self,
         session: &'a mut ClientSession,
@@ -94,20 +94,39 @@ impl<G> LaunchRepairReceipt<G> {
     where
         F: Future<Output = GuardRead> + Send,
     {
-        if !row.is_some_and(|row| self.matches_parent(row)) {
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        if !self.matches_parent(row) {
             return Ok(false);
         }
+        self.guard_matches(session, credential, read_guard).await
+    }
+
+    // formal: core — Accept a provided credential, refuse a missing guard and read a retained one. | MongoDB ClientSession and the supplied guard read | The read uses the caller's session once. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_route
+    async fn guard_matches<'a, F>(
+        &'a self,
+        session: &'a mut ClientSession,
+        credential: &SandboxCredentialSource,
+        read_guard: impl FnOnce(&'a mut ClientSession, &'a G) -> F,
+    ) -> Result<bool, SandboxStoreError>
+    where
+        F: Future<Output = GuardRead> + Send,
+    {
         match launch_repair_guard_route(credential.is_managed(), self.guard.as_ref()) {
             GuardRoute::Provided => Ok(true),
             GuardRoute::Refused => Ok(false),
-            GuardRoute::Read(guard) => match read_guard(session, guard).await {
-                GuardRead::Stored(row) => {
-                    Ok(launch_repair_guard_pending(row.get_str("status").ok()))
-                }
-                GuardRead::Driver(error) => Err(SandboxStoreError::Unavailable(error.to_string())),
-                GuardRead::Refused => Ok(false),
-            },
+            GuardRoute::Read(guard) => stored_guard_is_pending(read_guard(session, guard).await),
         }
+    }
+}
+
+// formal: core — Accept only a stored guard that is still pending. | BSON Document and driver error | A refused read is no match, and a driver error stays unavailable. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_pending
+fn stored_guard_is_pending(read: GuardRead) -> Result<bool, SandboxStoreError> {
+    match read {
+        GuardRead::Stored(row) => Ok(launch_repair_guard_pending(row.get_str("status").ok())),
+        GuardRead::Driver(error) => Err(SandboxStoreError::Unavailable(error.to_string())),
+        GuardRead::Refused => Ok(false),
     }
 }
 

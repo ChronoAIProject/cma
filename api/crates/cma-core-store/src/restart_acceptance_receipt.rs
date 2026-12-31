@@ -34,7 +34,7 @@ pub fn decode(
             key: claim.key(),
         },
         schema_version,
-        claim.fingerprint(),
+        claim.fingerprint().as_slice(),
     ) {
         Header::Corrupt => return Err(corrupt()),
         Header::Conflict => return Err(AgentControlStoreError::Conflict),

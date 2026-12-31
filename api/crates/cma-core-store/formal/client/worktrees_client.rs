@@ -1,6 +1,6 @@
 use cma_core_store::worktrees::rules::{
     cas_matched_one, classify_unmatched_write, finish_page, metadata_mirrors_match, page_read_limit,
-    permits_create, permits_save, record_mirrors_match, textual_mirrors_match, WorktreeMirrors, WorktreeMiss,
+    permits_create, permits_save, record_mirrors_match, textual_mirrors_match, worktree_lookup, WorktreeMirrors, WorktreeMiss,
     WorktreeState,
 };
 use vstd::prelude::*;
@@ -111,5 +111,10 @@ verus! {
         let status = record_mirrors_match(stored, value, WorktreeState { status: Some("deleted"), ..stored_state }, state);
         let revision = record_mirrors_match(stored, value, WorktreeState { revision: None, ..stored_state }, state);
         assert(!foreign && !status && !revision);
+    }
+
+    pub fn check_worktree_lookup(id: &str) {
+        let lookup = worktree_lookup(id);
+        assert(lookup.field@ == "_id"@ && lookup.id@ == id@); // checks worktree_lookup_rule with worktrees_client::check_worktree_lookup in worktrees::worktree_lookup_names_only_the_requested_identity
     }
 }

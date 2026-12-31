@@ -23,7 +23,7 @@ pub struct AuditArtifactSummary {
     pub exceptions: usize,
 }
 
-// formal: blocked — The private file port, JSON codec, application connection and Tokio timeout execute the original audit limits. | task_audit::cli_rules::audit_cli_limits | task_audit::cli_rules::audit_cli_codec | task_audit::rules::audit_sample_outcome
+// formal: blocked — Execute the original audit limits around the read, the observation and the publication. | Private file port, JSON codec, application connection and Tokio timeout | Decided by audit_cli_limits and audit_cli_codec in task_audit::cli_rules, and by task_audit::rules::audit_sample_outcome. | task_audit::private_audit_decodes_then_observes_then_publishes
 pub async fn write_audit_artifact(
     port: &impl AuditArtifactPort,
     request: &Path,

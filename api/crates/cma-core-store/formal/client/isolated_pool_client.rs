@@ -1,5 +1,5 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state,
+    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state, isolated_source,
     prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan, ClientSource,
 };
 use vstd::prelude::*;
@@ -52,6 +52,12 @@ pub fn a_reaper_may_receive_only_an_owned_retired_client() {
     let live = handoff_retired_client(Some(false), true);
     let no_reaper = handoff_retired_client(Some(true), false);
     assert(ready && !borrowed && !live && !no_reaper); // checks retired_client_handoff_rule with a_reaper_may_receive_only_an_owned_retired_client in retired_client_handoff_requires_all_three_conditions
+}
+
+pub fn only_an_own_factory_builds_isolated_clients(factory: u64, client: u64) {
+    let own = isolated_source(&ClientSource::<u64, u64>::Isolated(factory));
+    let borrowed = isolated_source(&ClientSource::<u64, u64>::Fallback(client));
+    assert(own && !borrowed); // checks isolated_source_rule with only_an_own_factory_builds_isolated_clients in isolated_sessions::only_a_pool_with_its_own_factory_uses_isolated_clients
 }
 
 pub fn reaper_caps_the_queue_at_128_and_claims_only_the_idle_worker() {

@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules_spec.rs
 +++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -49,7 +49,7 @@
+@@ -120,7 +120,7 @@
                      };
                  &&& (result == Settlement::Proceed <==> publish)
                  &&& (result == Settlement::Automatic(true) <==> completed)

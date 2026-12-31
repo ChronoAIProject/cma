@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -131,1 +131,1 @@
+-    WorktreeLookup { field: "_id", id }
++    WorktreeLookup { field: "workspace_id", id }

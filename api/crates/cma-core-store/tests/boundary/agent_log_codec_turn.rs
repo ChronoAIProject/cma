@@ -1,4 +1,4 @@
-use cma_core_store::agent_log_codec::{read_entry, turn_log_document};
+use cma_core_store::agent_log_codec::{log_event, read_entry, turn_log_document};
 use layer2_core::{
     ids::AgentId,
     sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind},
@@ -118,5 +118,70 @@ fn reading_turn_coordinates_keeps_the_unindexed_legacy_path() {
     assert_eq!(
         read_entry(&first_without_start),
         Err(SandboxStoreError::SequenceConflict)
+    );
+}
+
+#[test]
+fn each_stored_event_keeps_its_turn_meaning() {
+    use layer2_core::sandbox::TypedFailure;
+
+    // A turn ending closes the cursor and is readable only in its own turn. Stop and Delete end any turn.
+    for (kind, own_turn_only, next) in [
+        (AgentLogKind::TurnCompleted { turn_sequence: 5 }, true, None),
+        (
+            AgentLogKind::TurnFailed {
+                turn_sequence: 5,
+                failure: TypedFailure {
+                    class: "fixture".into(),
+                    detail: "fixture".into(),
+                },
+            },
+            true,
+            None,
+        ),
+        (
+            AgentLogKind::TurnInterrupted { turn_sequence: 5 },
+            true,
+            None,
+        ),
+        (
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+            false,
+            None,
+        ),
+        (AgentLogKind::Deleted, false, None),
+    ] {
+        let entry = log_entry(8, kind);
+        for (turn, ordinal, readable) in [(5, 4, true), (4, 5, !own_turn_only)] {
+            let mut active = Some(turn);
+            let row = turn_log_document(&entry, &mut active).unwrap();
+            assert_eq!(active, next);
+            assert_eq!(row.get_str("turn_id").unwrap(), turn.to_string());
+            assert_eq!(row.get_i64("seq_no").unwrap(), ordinal);
+            let expected = if readable {
+                Ok(entry.clone())
+            } else {
+                Err(SandboxStoreError::SequenceConflict)
+            };
+            assert_eq!(read_entry(&row), expected);
+        }
+    }
+}
+
+#[test]
+fn every_stored_event_kind_keeps_its_own_name_and_turn() {
+    super::agent_log_events::assert_names(
+        |event| format!("{:?}", log_event(event)),
+        &[
+            ("TurnStarted", "TurnStarted(11)"),
+            ("TurnCompleted", "TurnCompleted(13)"),
+            ("TurnFailed", "TurnFailed(14)"),
+            ("TurnInterrupted", "TurnInterrupted(15)"),
+            ("Stopped", "Stopped"),
+            ("Deleted", "Deleted"),
+        ],
+        "Other",
     );
 }

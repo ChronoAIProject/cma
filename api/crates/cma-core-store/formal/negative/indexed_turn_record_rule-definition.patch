@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules_spec.rs
++++ b/src/segment_indexed_turn/rules_spec.rs
+@@ -80,3 +80,3 @@
+             Some(stored) => result == Ok::<T, E>(stored),
+-            None => result matches Err(error) && refusal.ensures((), error),
++            None => result is Err,
+         }

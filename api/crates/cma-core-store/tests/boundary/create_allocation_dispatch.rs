@@ -716,3 +716,152 @@ async fn a_cleanup_is_validated_before_its_post_is_read() {
         Err(AdapterError::Rejected(message)) if message == "native cleanup authority is invalid"
     ));
 }
+
+#[tokio::test]
+async fn the_journal_port_forwards_each_post_unchanged() {
+    use super::mongo_peer::{batch, Peer};
+    use layer3_adapter::create_allocation::{
+        AllocationObject, AllocationPost, AllocationResource, AllocationSend,
+        CreateAllocationRollback, RecordedAllocationPost,
+    };
+    use mongodb::bson::serialize_to_document;
+
+    let applied = || doc! {"ok": 1, "n": 1, "nModified": 1};
+    let peer = Peer::start([applied(), applied(), applied()]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let mut executing = context();
+    executing.lease.phase = OpExecPhase::Executing;
+    let (allocation, journal) = store.create_allocation_journal(&executing).unwrap();
+    let post = |resource: &str| -> AllocationPost {
+        deserialize_from_document(doc! {
+            "allocation": serialize_to_document(&allocation).unwrap(),
+            "scope": "a".repeat(64), "namespace": "fixture", "resource": resource,
+            "name": format!("{resource}-a"), "request_digest": "digest-original",
+        })
+        .unwrap()
+    };
+    let object = AllocationObject {
+        uid: "claim-uid".into(),
+        resource_version: "3".into(),
+    };
+    let (claim, sandbox) = (post("claim"), post("sandbox"));
+    assert_eq!(
+        journal.begin_post(&claim).await.unwrap(),
+        AllocationSend::Send
+    );
+    journal.observe_post(&claim, &object).await.unwrap();
+    journal.refuse_post(&sandbox).await.unwrap();
+    let updates = peer.commands();
+    assert_eq!(updates.len(), 3);
+    let update = |at: usize| {
+        updates[at].get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap()
+            .clone()
+    };
+    let change = |at: usize| update(at).get("u").unwrap().clone();
+    // The send needs the empty slot of its own resource and stores the whole POST there.
+    let sent = update(0);
+    assert_eq!(
+        sent.get_document("q")
+            .unwrap()
+            .get_document("op_create_provider_posts.claim")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    let stage = sent.get_array("u").unwrap()[0].as_document().unwrap();
+    let journal_field = stage
+        .get_document("$set")
+        .unwrap()
+        .get_document("op_create_provider_posts")
+        .unwrap();
+    let merged = journal_field.get_array("$cond").unwrap()[1]
+        .as_document()
+        .unwrap();
+    assert_eq!(
+        merged.get_array("$mergeObjects").unwrap()[1]
+            .as_document()
+            .unwrap(),
+        &doc! {"$literal": {"claim": {"post": serialize_to_document(&claim).unwrap()}}}
+    );
+    assert_eq!(
+        change(1),
+        doc! {"$set": {"op_create_provider_posts.claim.object": serialize_to_document(&object).unwrap()}}.into()
+    );
+    assert_eq!(
+        change(2),
+        doc! {"$set": {"op_create_provider_posts.sandbox.refused": true}}.into()
+    );
+
+    // A send that was recorded before is only observed, and only for the same request.
+    let recorded = |stored: &AllocationPost| {
+        let row = doc! {"_id": "sbx-journal", "op_create_provider_posts": {"claim": {
+            "post": serialize_to_document(stored).unwrap(),
+            "object": serialize_to_document(&object).unwrap(),
+        }}};
+        batch("sandboxes", [row])
+    };
+    let unchanged = || doc! {"ok": 1, "n": 0, "nModified": 0};
+    peer.plan([unchanged(), recorded(&claim)]);
+    assert_eq!(
+        journal.begin_post(&claim).await.unwrap(),
+        AllocationSend::Observe(Some(object.clone()))
+    );
+    for change in [
+        |post: &mut AllocationPost| post.request_digest = "digest-other".into(),
+        |post: &mut AllocationPost| post.name = "claim-b".into(),
+        |post: &mut AllocationPost| post.namespace = "other".into(),
+        |post: &mut AllocationPost| post.resource = AllocationResource::Sandbox,
+    ] {
+        let mut other = claim.clone();
+        change(&mut other);
+        peer.plan([unchanged(), recorded(&other)]);
+        assert!(journal.begin_post(&claim).await.is_err());
+    }
+    assert_eq!(peer.commands().len(), 10);
+
+    // A closed phase sends nothing. The rollback reads the original POST of its own custody.
+    let context = context();
+    let (allocation, journal) = store.create_allocation_journal(&context).unwrap();
+    assert_eq!(
+        journal.begin_post(&claim).await.unwrap(),
+        AllocationSend::Closed
+    );
+    let mut rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "member-a".into(),
+        owner_epoch: 9,
+        write_fence: 8,
+        action_key: context.quiescence_key().as_str().into(),
+        original_runtime: None,
+        native_claim: None,
+    };
+    assert!(peer.commands().is_empty());
+    peer.plan([recorded(&claim)]);
+    assert_eq!(
+        journal
+            .fenced_post(&rollback, AllocationResource::Claim)
+            .await
+            .unwrap(),
+        Some(RecordedAllocationPost {
+            post: claim.clone(),
+            object: Some(object.clone()),
+            claim_cleanup: None,
+            refused: false,
+        })
+    );
+    let commands = peer.commands();
+    assert_eq!(
+        commands[0].get_document("projection").unwrap(),
+        &doc! {"op_create_provider_posts.claim": 1}
+    );
+    rollback.write_fence = 7;
+    assert_eq!(
+        journal
+            .fenced_post(&rollback, AllocationResource::Claim)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(peer.commands().is_empty());
+}

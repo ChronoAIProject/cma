@@ -6,7 +6,7 @@ pub mod rules;
 
 use rules::Lineage;
 
-// formal: core — Read only lineage identity fields consumed by the binding check. | segment_response_window::rules::binding_matches
+// formal: no decision — Borrow the lineage identity fields consumed by the binding check.
 pub fn lineage(agent: &Agent) -> Lineage<'_> {
     Lineage {
         agent: agent.id.as_str(),

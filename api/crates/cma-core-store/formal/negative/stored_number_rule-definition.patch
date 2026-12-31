@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules_spec.rs
++++ b/src/sandbox_storage/record_rules_spec.rs
+@@ -6,5 +6,5 @@
+ 
+ pub open spec fn stored_number_rule(stored: Option<i64>, expected: i64, matches: bool) -> bool {
+-    matches == (stored == Some(expected))
++    stored == Some(expected) ==> matches
+ }
+ 

@@ -255,6 +255,58 @@ fn lease_validation_preserves_holder_token_and_fence_priority() {
 }
 
 #[test]
+fn a_checked_result_must_belong_to_its_record() {
+    use cma_sandbox_domain::home_backup::{
+        check_backup_authority, check_backup_orphan, HomeBackupOrphanObservation,
+    };
+
+    let refused = Err(HomeBackupError::Invalid("lease check does not match the stored lease"));
+    let malformed = || Some(Err(HomeBackupError::Invalid("invalid lease token")));
+    let lease = Some(next_lease());
+    assert_eq!(check_backup_authority(&lease, 6, Some(Ok(()))), Ok(()));
+    assert_eq!(check_backup_authority(&None, 6, None), Ok(()));
+    assert_eq!(check_backup_authority(&lease, 6, None), refused);
+    assert_eq!(check_backup_authority(&None, 6, Some(Ok(()))), refused);
+    // The result of the lease check comes before the comparison with the high water.
+    assert_eq!(
+        check_backup_authority(&lease, 5, malformed()),
+        Err(HomeBackupError::Invalid("invalid lease token"))
+    );
+
+    let mut schedule = active_schedule();
+    schedule.lease = lease;
+    schedule.next_fence = 6;
+    assert_eq!(schedule.validate_checked_schedule(Some(Ok(()))), Ok(()));
+    assert_eq!(schedule.validate_checked_schedule(None), refused);
+    schedule.revision = 0;
+    assert_eq!(
+        schedule.validate_checked_schedule(malformed()),
+        Err(HomeBackupError::Invalid("invalid counter"))
+    );
+
+    let known = failed_backup();
+    let observed = HomeBackupOrphanObservation {
+        backup_id: known.id.clone(),
+        sandbox_id: known.sandbox_id.clone(),
+        home_source_id: known.source.home_source_id.clone(),
+        home_identity: known.source.home_identity.clone(),
+        snapshot_name: known.storage.snapshot_name.clone(),
+        snapshot_class: known.storage.snapshot_class.clone(),
+        snapshot_generation: "generation".into(),
+        source_reference: None,
+        creation_time: None,
+        ready: false,
+    };
+    let unpaired = Err(HomeBackupError::Invalid("backup check does not match the catalogued backup"));
+    assert_eq!(check_backup_orphan(&observed, Some(&known), None, false, NOW), unpaired);
+    assert_eq!(check_backup_orphan(&observed, None, Some(Ok(())), false, NOW), unpaired);
+    assert_eq!(
+        check_backup_orphan(&observed, Some(&known), malformed(), false, "malformed"),
+        Err(HomeBackupError::Invalid("noncanonical timestamp"))
+    );
+}
+
+#[test]
 fn home_backup_claim_keeps_both_successors_and_the_actual_lease() {
     let mut current = active_schedule();
     current.lease = None;

@@ -16,7 +16,7 @@ use rules::{matches_settlement, readback_plan, SettlementEvidence};
 
 impl CoreStore {
     /// Observe the original command on the same client as the command collection.
-    // formal: core — Return only the matching terminal command. | MongoDB and BSON | Encode the causal read plan and apply the exact evidence rule after decoding. | rules::readback_plan, rules::matches_settlement
+    // formal: core — Read the original command causally within the readback budget. | MongoDB and BSON | Encode the causal read plan; the decoded command is confirmed by its own rule. | agent_commands::settlement_readback::rules::readback_plan
     pub async fn terminal_command_readback(
         &self,
         expected: &AdmittedAgentCommand,
@@ -45,22 +45,25 @@ impl CoreStore {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let command = row.as_ref().map(records::read).transpose()?;
-        Ok(command.filter(|command| {
-            matches_settlement(
-                command.status,
-                &SettlementEvidence {
-                    revision: command.revision,
-                    receipt: &command.receipt,
-                    dispatch: &command.work.dispatch,
-                },
-                &SettlementEvidence {
-                    revision: expected.revision,
-                    receipt: &expected.receipt,
-                    dispatch: &expected.work.dispatch,
-                },
-                PartialEq::eq,
-                PartialEq::eq,
-            )
-        }))
+        Ok(command.filter(|command| confirms_settlement(expected, command)))
     }
+}
+
+// formal: core — Confirm only the same terminal command. | Typed record | Compare the original receipt, dispatch and revision with their own equality. | agent_commands::settlement_readback::rules::matches_settlement
+fn confirms_settlement(expected: &AdmittedAgentCommand, command: &AdmittedAgentCommand) -> bool {
+    matches_settlement(
+        command.status,
+        &SettlementEvidence {
+            revision: command.revision,
+            receipt: &command.receipt,
+            dispatch: &command.work.dispatch,
+        },
+        &SettlementEvidence {
+            revision: expected.revision,
+            receipt: &expected.receipt,
+            dispatch: &expected.work.dispatch,
+        },
+        PartialEq::eq,
+        PartialEq::eq,
+    )
 }

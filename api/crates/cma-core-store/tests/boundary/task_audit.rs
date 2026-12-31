@@ -1,3 +1,4 @@
+use cma_core_store::agent_log_codec::turn::LogEvent;
 use cma_core_store::task_audit::{
     cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*, Selection,
 };
@@ -358,13 +359,17 @@ fn terminal_multiplicity_requires_the_exact_turn() {
 
 #[test]
 fn all_three_log_terminal_kinds_supply_their_turn() {
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Completed(23)), Some(23));
-    assert_eq!(
-        audit_terminal_turn(AuditLogEvent::Interrupted(29)),
-        Some(29)
-    );
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Failed(42)), Some(42));
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Other), None);
+    assert_eq!(audit_terminal_turn(LogEvent::TurnCompleted(23)), Some(23));
+    assert_eq!(audit_terminal_turn(LogEvent::TurnInterrupted(29)), Some(29));
+    assert_eq!(audit_terminal_turn(LogEvent::TurnFailed(42)), Some(42));
+    for event in [
+        LogEvent::TurnStarted(7),
+        LogEvent::Stopped,
+        LogEvent::Deleted,
+        LogEvent::Other,
+    ] {
+        assert_eq!(audit_terminal_turn(event), None);
+    }
 }
 
 #[test]
@@ -679,4 +684,467 @@ fn a_refused_observation_clears_the_evidence_for_good() {
     let cleared = audit_observed_evidence(Some(7), Err(1u8));
     assert_eq!(cleared, None);
     assert_eq!(audit_observed_evidence(cleared, Ok::<_, u8>(())), None);
+}
+
+#[test]
+fn a_command_entry_keeps_its_status_and_age() {
+    use super::command_row_authority::command;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
+
+    let mut command = command();
+    let admitted = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
+    for (status, name) in [
+        (AgentResponseStatus::Queued, "queued"),
+        (AgentResponseStatus::InProgress, "in_progress"),
+        (AgentResponseStatus::WaitingAction, "waiting_action"),
+        (AgentResponseStatus::Completed, "completed"),
+        (AgentResponseStatus::Failed, "failed"),
+        (AgentResponseStatus::Cancelled, "cancelled"),
+    ] {
+        command.status = status;
+        // A clock before admission reads as age zero.
+        for (observed, age) in [(admitted + 65, 65), (admitted - 1, 0)] {
+            let entry = Entry::from_command(&command, observed);
+            assert_eq!(entry.command_id, "command-1");
+            assert_eq!(entry.agent_id.as_deref(), Some("agt_fixture"));
+            assert_eq!(
+                entry.admitted_at.as_deref(),
+                Some(command.receipt.admitted_at.as_str())
+            );
+            assert_eq!(entry.status, Some(name));
+            assert_eq!(entry.age_seconds, Some(age));
+            assert_eq!((entry.overdue, entry.result), (false, "unfinished"));
+        }
+    }
+}
+
+#[test]
+fn a_selection_reads_only_canonical_bounds() {
+    let from = layer2_core::seconds_from_rfc3339("2026-01-01T00:00:00Z").unwrap();
+    let selection = |start: &str, end: Option<&str>| Selection {
+        from: start.into(),
+        to: end.map(Into::into),
+        overdue_seconds: 60,
+    };
+    let start = "2026-01-01T00:00:00Z";
+    let open = selection(start, None);
+    assert_eq!(open.bounds(from - 1), Err("not_started"));
+    assert_eq!(open.bounds(from), Ok((from, from)));
+    let closed = selection(start, Some("2026-01-01T00:01:00Z"));
+    assert_eq!(closed.bounds(from + 7), Ok((from, from + 7)));
+    assert_eq!(closed.bounds(from + 700), Ok((from, from + 60)));
+    for (start, end) in [
+        ("2026-01-01T00:00:00+00:00", None),
+        ("2026-01-01T00:00:00.000Z", None),
+        ("not a time", None),
+        (start, Some("2026-01-01T00:01:00.5Z")),
+        (start, Some(start)),
+    ] {
+        assert_eq!(
+            selection(start, end).bounds(from + 700),
+            Err("invalid_selection"),
+            "{start} {end:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sample_ends_at_its_exact_deadline() {
+    use cma_core_store::task_audit::sample;
+    use tokio::time::{sleep, Instant};
+
+    let started = Instant::now();
+    let finished = sample(async |_| {
+        sleep(Duration::from_millis(9_999)).await;
+        Ok(19)
+    })
+    .await;
+    assert_eq!(finished, Ok(19));
+    assert_eq!(started.elapsed(), Duration::from_millis(9_999));
+
+    assert_eq!(
+        sample(async |_| Err::<u64, _>("driver")).await,
+        Err("driver")
+    );
+
+    let started = Instant::now();
+    let mut completed = false;
+    let late = sample(async |_| {
+        sleep(Duration::from_millis(10_001)).await;
+        completed = true;
+        Ok(19)
+    })
+    .await;
+    assert_eq!(late, Err("timeout"));
+    assert_eq!(started.elapsed(), Duration::from_secs(10));
+    assert!(!completed);
+}
+
+// Audit one dispatched command against a legacy log with these rows and this end.
+async fn audit_legacy_log(
+    rows: Vec<(u64, layer2_core::sandbox::AgentLogKind)>,
+    end: Result<(), AuditReadError>,
+) -> Result<&'static str, &'static str> {
+    use super::{command_row_authority::command, mongo_peer, retained_decisions::agent};
+    use cma_core_store::{task_audit::AuditEvidencePort, CoreStore};
+    use layer2_core::sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, AgentResponseStatus, CommandClaim, CommandDispatch,
+            CommandEvidence, CommandLease,
+        },
+        store::SandboxStoreError,
+        Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
+    };
+    use mongodb::{
+        bson::{doc, Document},
+        ClientSession,
+    };
+
+    struct LegacyLog(Vec<(u64, AgentLogKind)>, Result<(), AuditReadError>);
+    impl AuditEvidencePort for LegacyLog {
+        type Source = ();
+
+        fn decode_agent(&self, _: &Document) -> Result<Agent, SandboxStoreError> {
+            Ok(agent())
+        }
+        async fn read_source(
+            &self,
+            _: &Agent,
+            _: &Document,
+            _: &mut ClientSession,
+        ) -> Result<Option<()>, AuditReadError> {
+            Ok(None)
+        }
+        async fn read_segmented(
+            &self,
+            _: &(),
+            _: &[(usize, AdmittedAgentCommand)],
+            _: &mut ClientSession,
+        ) -> Result<Vec<Result<CommandEvidence, AuditReadError>>, AuditReadError> {
+            unreachable!()
+        }
+        async fn scan_legacy(
+            &self,
+            agent: &Agent,
+            _: &mut ClientSession,
+            mut visit: impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send,
+        ) -> Result<(), AuditReadError> {
+            for (seq, kind) in &self.0 {
+                let row = AgentLogEntry {
+                    agent_id: agent.id.clone(),
+                    seq: *seq,
+                    appended_at: "2026-01-01T00:00:01Z".into(),
+                    kind: kind.clone(),
+                };
+                assert_eq!(visit(row), Ok(()));
+            }
+            self.1
+        }
+    }
+
+    // The command was dispatched at sequence 5 for turn 6.
+    let mut dispatched = command();
+    let claim = CommandClaim {
+        agent_id: agent().id,
+        command_id: dispatched.receipt.envelope.command_id.clone(),
+        holder: "fixture-holder".into(),
+        fence: 1,
+    };
+    dispatched.status = AgentResponseStatus::InProgress;
+    dispatched.work.lease = Some(CommandLease {
+        claim: claim.clone(),
+        expires_at: "2026-01-01T00:01:00Z".into(),
+    });
+    dispatched.work.dispatch = Some(CommandDispatch {
+        claim,
+        operation_sequence: 5,
+        turn_sequence: 6,
+        runtime_generation: 4,
+        fenced_at: "2026-01-01T00:00:01Z".into(),
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    let agent_row = mongo_peer::batch("agents", [doc! {"_id": "row"}]);
+    let peer = mongo_peer::Peer::start([agent_row]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let mut session = peer.client.start_session().await.unwrap();
+    let mut entries = [Entry::from_command(&dispatched, 1_767_225_700)];
+    let outcome = store
+        .classify_audit_agent(
+            &LegacyLog(rows, end),
+            &agent().id,
+            &[(0, dispatched)],
+            &mut entries,
+            &mut session,
+        )
+        .await;
+    assert_eq!(peer.commands().len(), 1);
+    outcome.map(|()| entries[0].result)
+}
+
+#[tokio::test]
+async fn a_refused_log_row_drops_the_evidence_of_its_command() {
+    use layer2_core::sandbox::AgentLogKind;
+
+    let rows = |sequences: &[u64]| {
+        let row = |seq: &u64| (*seq, AgentLogKind::Deleted);
+        sequences.iter().map(row).collect::<Vec<_>>()
+    };
+    let unavailable = Err(AuditReadError::Unavailable);
+    for (sequences, end, expected) in [
+        // Accepted rows keep the evidence, so the interrupted scan decides.
+        (&[1, 2][..], unavailable, Ok("evidence_unavailable")),
+        // A gap refuses row 3. The good rows after it do not bring the evidence back.
+        (&[1, 3, 2, 3], unavailable, Ok("evidence_invalid")),
+        (
+            &[1, 2],
+            Err(AuditReadError::Invalid),
+            Ok("evidence_invalid"),
+        ),
+        (&[1, 2], Err(AuditReadError::Driver), Err("database")),
+    ] {
+        assert_eq!(audit_legacy_log(rows(sequences), end).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
+    use super::{
+        command_row_authority::command,
+        mongo_peer::{batch, Peer},
+    };
+    use cma_core_store::{
+        agent_commands::records,
+        task_audit::{AuditEvidencePort, AuditSnapshotPort, SampleTiming},
+        CoreStore,
+    };
+    use layer2_core::sandbox::{
+        agent_io::{AdmittedAgentCommand, CommandEvidence},
+        store::SandboxStoreError,
+        Agent, AgentLogEntry,
+    };
+    use mongodb::{
+        bson::{doc, spec::BinarySubtype, Binary, Document},
+        ClientSession, Database,
+    };
+
+    // No command of this cohort was dispatched, so no evidence is read.
+    struct Port(Mutex<Vec<Binary>>);
+    impl AuditEvidencePort for Port {
+        type Source = ();
+
+        fn decode_agent(&self, _: &Document) -> Result<Agent, SandboxStoreError> {
+            unreachable!()
+        }
+        async fn read_source(
+            &self,
+            _: &Agent,
+            _: &Document,
+            _: &mut ClientSession,
+        ) -> Result<Option<()>, AuditReadError> {
+            unreachable!()
+        }
+        async fn read_segmented(
+            &self,
+            _: &(),
+            _: &[(usize, AdmittedAgentCommand)],
+            _: &mut ClientSession,
+        ) -> Result<Vec<Result<CommandEvidence, AuditReadError>>, AuditReadError> {
+            unreachable!()
+        }
+        async fn scan_legacy(
+            &self,
+            _: &Agent,
+            _: &mut ClientSession,
+            _: impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send,
+        ) -> Result<(), AuditReadError> {
+            unreachable!()
+        }
+    }
+    impl AuditSnapshotPort for Port {
+        async fn command_cohort_identity(
+            &self,
+            database: &Database,
+        ) -> Result<Binary, &'static str> {
+            assert_eq!(database.name(), "peer");
+            self.0.lock().unwrap().pop().ok_or("no identity is planned")
+        }
+        async fn abort_snapshot(&self, session: &mut ClientSession) -> mongodb::error::Result<()> {
+            session.abort_transaction().await
+        }
+    }
+
+    let identity = |byte: u8| Binary {
+        subtype: BinarySubtype::Uuid,
+        bytes: vec![byte; 16],
+    };
+    let selection = Selection {
+        from: "2026-01-01T00:00:00Z".into(),
+        to: Some("2026-01-01T01:00:00Z".into()),
+        overdue_seconds: 60,
+    };
+    let observed = layer2_core::seconds_from_rfc3339("2026-01-01T00:10:00Z").unwrap();
+    let row = records::document(&command()).unwrap();
+    let count = batch("agent_commands", [doc! {"_id": 1_i32, "n": 1_i32}]);
+    let rows = batch("agent_commands", [row]);
+    let refusal = doc! {"ok": 0, "code": 8241_i32, "errmsg": "fixture refusal"};
+    let ended = doc! {"ok": 1};
+    for (current, replies, result, names) in [
+        (
+            Some(identity(7)),
+            vec![count.clone(), rows.clone(), ended.clone()],
+            Ok(()),
+            &["aggregate", "find", "abortTransaction"][..],
+        ),
+        (
+            Some(identity(8)),
+            vec![count.clone(), rows.clone(), ended.clone()],
+            Err("invalid_snapshot"),
+            &["aggregate", "find", "abortTransaction"],
+        ),
+        (
+            None,
+            vec![count.clone(), rows.clone(), ended.clone()],
+            Err("database"),
+            &["aggregate", "find", "abortTransaction"],
+        ),
+        (
+            Some(identity(7)),
+            vec![refusal, ended.clone()],
+            Err("database"),
+            &["aggregate", "abortTransaction"],
+        ),
+    ] {
+        let peer = Peer::start(replies).await;
+        let store = CoreStore::new(peer.client.database("peer"));
+        let port = Port(Mutex::new(current.into_iter().collect()));
+        let report = store
+            .observe_audit_snapshot(
+                &port,
+                &selection,
+                observed,
+                &identity(7),
+                &mut SampleTiming::new(),
+            )
+            .await;
+        if let Ok(report) = &report {
+            assert_eq!((report.accepted, report.overdue), (1, 1));
+            assert_eq!(report.classes.get("unfinished"), Some(&1));
+        }
+        assert_eq!(report.map(|_| ()), result);
+        let commands = peer.commands();
+        let actual = commands
+            .iter()
+            .map(|command| command.keys().next().unwrap().as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(actual, names);
+        // Every command belongs to the one transaction that the first read opened.
+        assert_eq!(
+            commands[0].get_document("readConcern").unwrap(),
+            &doc! {"level": "snapshot"}
+        );
+        assert!(commands[0].get_bool("startTransaction").unwrap());
+        for command in &commands {
+            for field in ["lsid", "txnNumber"] {
+                assert_eq!(command.get(field).unwrap(), commands[0].get(field).unwrap());
+            }
+        }
+    }
+
+    // The outer sample reads the opening identity itself, before the same snapshot.
+    let peer = Peer::start([count, rows, ended]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let port = Port(Mutex::new(vec![identity(7), identity(7)]));
+    let report = store.observe_task_audit(&port, &selection).await.unwrap();
+    assert_eq!(report.accepted, 1);
+    assert!(port.0.lock().unwrap().is_empty());
+    assert_eq!(peer.commands().len(), 3);
+    let absent = store
+        .observe_task_audit(&Port(Mutex::new(vec![])), &selection)
+        .await;
+    assert_eq!(absent.err(), Some("database"));
+    assert!(peer.commands().is_empty());
+}
+
+#[test]
+fn each_response_status_keeps_its_audit_status() {
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
+
+    for (stored, expected) in [
+        (AgentResponseStatus::Queued, AuditStatus::Queued),
+        (AgentResponseStatus::InProgress, AuditStatus::InProgress),
+        (
+            AgentResponseStatus::WaitingAction,
+            AuditStatus::WaitingAction,
+        ),
+        (AgentResponseStatus::Completed, AuditStatus::Completed),
+        (AgentResponseStatus::Failed, AuditStatus::Failed),
+        (AgentResponseStatus::Cancelled, AuditStatus::Cancelled),
+    ] {
+        assert_eq!(audit_response_status(stored), expected);
+    }
+}
+
+#[tokio::test]
+async fn every_turn_ending_counts_for_the_dispatched_turn_only() {
+    use layer2_core::sandbox::{AgentLogKind, TypedFailure};
+
+    let completed = |turn_sequence| AgentLogKind::TurnCompleted { turn_sequence };
+    let interrupted = |turn_sequence| AgentLogKind::TurnInterrupted { turn_sequence };
+    let failed = |turn_sequence| AgentLogKind::TurnFailed {
+        turn_sequence,
+        failure: TypedFailure {
+            class: "fixture".into(),
+            detail: "fixture".into(),
+        },
+    };
+    // The command was dispatched for turn 6. A second ending of that turn is a duplicate.
+    for second in [completed(6), interrupted(6), failed(6)] {
+        let rows = vec![(1, completed(6)), (2, second)];
+        assert_eq!(
+            audit_legacy_log(rows, Ok(())).await,
+            Ok("duplicate_terminal")
+        );
+    }
+    for second in [
+        completed(7),
+        interrupted(7),
+        failed(7),
+        AgentLogKind::Deleted,
+    ] {
+        let rows = vec![(1, completed(6)), (2, second)];
+        assert_ne!(
+            audit_legacy_log(rows, Ok(())).await,
+            Ok("duplicate_terminal")
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sample_measures_one_read_after_the_other() {
+    use cma_core_store::task_audit::{measure_evidence_read, rules::EvidenceRead, sample};
+    use tokio::time::sleep;
+
+    let read = |value: u64| {
+        measure_evidence_read(EvidenceRead::LegacyScan, async move {
+            sleep(Duration::from_millis(3)).await;
+            value
+        })
+    };
+    // Outside a sample a read is not measured, so it may contain another one.
+    assert_eq!(
+        measure_evidence_read(EvidenceRead::LegacyScan, read(7)).await,
+        7
+    );
+    let serial = sample(async |_| Ok((read(7).await, read(8).await))).await;
+    assert_eq!(serial, Ok((7, 8)));
+
+    // Inside a sample a second read cannot start before the first one ends.
+    #[cfg(debug_assertions)]
+    {
+        let nested = tokio::spawn(async move {
+            sample(async |_| Ok(measure_evidence_read(EvidenceRead::LegacyScan, read(7)).await))
+                .await
+        });
+        assert!(nested.await.unwrap_err().is_panic());
+    }
 }

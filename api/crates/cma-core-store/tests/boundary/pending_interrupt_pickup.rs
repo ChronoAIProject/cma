@@ -1,6 +1,8 @@
-use cma_core_store::agent_commands::pickup::rules::{
-    checked_pair, permits_discovery, plan, writes_cursor,
+use cma_core_store::agent_commands::pickup::{
+    pending_interrupt_index,
+    rules::{checked_pair, permits_discovery, plan, writes_cursor},
 };
+use mongodb::bson::doc;
 
 #[test]
 fn scoped_pickup_and_full_page_cursor_keep_literal_boundaries() {
@@ -60,5 +62,23 @@ fn only_the_original_successful_command_and_lane_are_paired() {
     assert_eq!(
         checked_pair(Err::<&str, _>("invalid command"), None::<Result<u16, &str>>),
         None
+    );
+}
+
+#[test]
+fn pending_index_covers_only_queued_interrupts() {
+    let index = pending_interrupt_index();
+    assert_eq!(
+        index.keys,
+        doc! {"queue_deadline": 1, "_id": 1, "agent_id": 1}
+    );
+    let options = index.options.unwrap();
+    assert_eq!(
+        options.name.as_deref(),
+        Some("agent_command_pending_interrupt")
+    );
+    assert_eq!(
+        options.partial_filter_expression,
+        Some(doc! {"status": "queued", "record.receipt.envelope.command.type": "interrupt"})
     );
 }

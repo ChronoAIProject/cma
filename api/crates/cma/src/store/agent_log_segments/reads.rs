@@ -33,8 +33,8 @@ pub(in crate::store) async fn verify_terminal_seal(
 pub(super) mod metadata;
 pub(in crate::store) use metadata::read_head;
 pub(super) use metadata::{
-    containing, preview_containing, preview_head, preview_seal_at, read_export_head,
-    read_head_with_prefetched, seal_at, PrefetchedHead,
+    preview_head, preview_seal_at, read_export_head, read_head_with_prefetched, seal_at,
+    PrefetchedHead,
 };
 
 /// Validate all requested rows even when the caller has filled its projected

@@ -98,17 +98,17 @@ impl ImageUpdateEffect {
         }
     }
 
-    // formal: no decision — Forward the selected provider action.
+    // formal: core — Forward the selected provider action. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
     pub fn action(self) -> RuntimeTransitionAction {
         self.route().action
     }
 
-    // formal: no decision — Forward the selected operation key.
+    // formal: core — Forward the selected operation key. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
     pub fn key(self) -> &'static str {
         self.route().key
     }
 
-    // formal: no decision — Forward the selected BSON field.
+    // formal: core — Forward the selected BSON field. | sandbox_transactions::image_update_permit::ImageUpdateEffect::route
     pub fn field(self) -> &'static str {
         self.route().field
     }

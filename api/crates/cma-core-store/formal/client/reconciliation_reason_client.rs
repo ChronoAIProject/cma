@@ -25,4 +25,18 @@ verus! {
             || reason == Reason::InvalidEvidence || reason == Reason::StopResponseRuntimeReplaced
             || reason == Reason::StopResponseTurnChanged || reason == Reason::StopResponseSourceSettled));
     }
+
+    fn stored_codes_name_their_own_reason(reason: Reason) {
+        let lane = Reason::LaneRead.code();
+        let agent = Reason::AgentRead.code();
+        assert(lane@ == "lane_read"@ && agent@ == "agent_read"@); // checks reconciliation_code_result with reconciliation_reason_client::stored_codes_name_their_own_reason in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
+
+        let runtime = Reason::StopResponseRuntimeReplaced.code();
+        let turn = Reason::StopResponseTurnChanged.code();
+        let source = Reason::StopResponseSourceSettled.code();
+        assert(runtime@ == "stop_response_runtime_replaced"@ && turn@ == "stop_response_turn_changed"@
+            && source@ == "stop_response_source_settled"@);
+        let code = reason.code();
+        assert(reason == Reason::InvalidEvidence ==> code@ == "invalid_evidence"@);
+    }
 }

@@ -140,3 +140,15 @@ pub fn validate_turn_evidence<'a, I, F, E>(
     validate_index(index)?;
     validate_facts(index, facts)
 }
+
+// Rule — Keep a stored turn record unchanged. A missing one has only the caller's refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires refusal.requires(()),
+    ensures indexed_turn_record_rule(record, refusal, result)
+))]
+pub fn required_turn_record<T, E>(record: Option<T>, refusal: impl FnOnce() -> E) -> Result<T, E> {
+    match record {
+        Some(record) => Ok(record),
+        None => Err(refusal()),
+    }
+}

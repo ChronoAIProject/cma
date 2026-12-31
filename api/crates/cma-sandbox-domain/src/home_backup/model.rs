@@ -250,13 +250,14 @@ impl HomeBackupSchedule {
 
     // formal: core — Validate the actual schedule and stored lease in order. | home_backup::model::HomeBackupSchedule::validate_checked_schedule
     pub fn validate(&self) -> Result<(), HomeBackupError> {
-        self.validate_checked_schedule(validate_lease)
+        self.validate_checked_schedule(self.lease.as_ref().map(validate_lease))
     }
 
     // formal: core — Validate the incumbent and publish both counters and the checked offered lease together. | home_backup::model::HomeBackupSchedule::plan_claim
     pub fn claim(&mut self, now: &str, lease: HomeBackupLease) -> Result<(), HomeBackupError> {
         self.validate()?;
-        let claim = self.plan_claim(now, lease, validate_lease)?;
+        let checked = validate_lease(&lease);
+        let claim = self.plan_claim(now, lease, checked)?;
         self.next_fence = claim.next_fence;
         self.revision = claim.revision;
         self.lease = Some(claim.lease);
@@ -284,16 +285,15 @@ pub struct HomeBackupScheduleClaim {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl HomeBackupSchedule {
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires forall|lease: &HomeBackupLease| #[trigger] validate.requires((lease,)),
-        ensures backup_schedule_validation_rule(self, validate, result)
+        ensures backup_schedule_validation_rule(self, checked, result)
     ))]
     #[doc(hidden)]
     pub fn validate_checked_schedule(
         &self,
-        validate: impl FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
+        checked: Option<Result<(), HomeBackupError>>,
     ) -> Result<(), HomeBackupError> {
         self.validate_schedule_prefix()?;
-        check_backup_authority(&self.lease, self.next_fence, validate)?;
+        check_backup_authority(&self.lease, self.next_fence, checked)?;
         self.validate_schedule_suffix()
     }
 
@@ -343,15 +343,14 @@ impl HomeBackupSchedule {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires forall|offered: &HomeBackupLease| #[trigger] validate.requires((offered,)),
-        ensures backup_schedule_claim_rule(self, now, &lease, validate, &result)
+        ensures backup_schedule_claim_rule(self, now, &lease, checked, &result)
     ))]
     #[doc(hidden)]
     pub fn plan_claim(
         &self,
         now: &str,
         lease: HomeBackupLease,
-        validate: impl FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
+        checked: Result<(), HomeBackupError>,
     ) -> Result<HomeBackupScheduleClaim, HomeBackupError> {
         let checked_now = stored_timestamp(now);
         let at = checked_now?;
@@ -378,15 +377,7 @@ impl HomeBackupSchedule {
                 }
             }
         }
-        proof_decl! { let ghost probe = validate; }
-        let checked_offer = validate(&lease);
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(probe.ensures((&lease,), checked_offer));
-            assert(exists|offered: &HomeBackupLease|
-                *offered == lease && #[trigger] probe.ensures((offered,), checked_offer));
-        }
-        checked_offer?;
+        checked?;
         if stored_timestamp(lease.expires_at.as_str())? <= at || lease.fence != self.next_fence {
             return Err(HomeBackupError::Conflict);
         }
@@ -565,58 +556,58 @@ pub fn increment(value: u64) -> Result<u64, HomeBackupError> {
 }
 // formal: core — Validate the actual stored lease before comparing it with the high water. | home_backup::model::check_backup_authority
 fn validate_authority(lease: &Option<HomeBackupLease>, next: u64) -> Result<(), HomeBackupError> {
-    check_backup_authority(lease, next, validate_lease)
+    check_backup_authority(lease, next, lease.as_ref().map(validate_lease))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall|current: &HomeBackupLease| #[trigger] validate.requires((current,)),
-    ensures backup_authority_rule(lease, next, validate, result)
+    ensures backup_authority_rule(lease, next, checked, result)
 ))]
 #[doc(hidden)]
 pub fn check_backup_authority(
     lease: &Option<HomeBackupLease>,
     next: u64,
-    validate: impl FnOnce(&HomeBackupLease) -> Result<(), HomeBackupError>,
+    checked: Option<Result<(), HomeBackupError>>,
 ) -> Result<(), HomeBackupError> {
-    if let Some(lease) = lease {
-        validate(lease)?;
-        if lease.fence >= next {
-            return Err(HomeBackupError::Invalid("lease exceeds fence high water"));
+    match (lease, checked) {
+        (None, None) => Ok(()),
+        (Some(lease), Some(checked)) => {
+            checked?;
+            if lease.fence >= next {
+                return Err(HomeBackupError::Invalid("lease exceeds fence high water"));
+            }
+            Ok(())
         }
+        _ => Err(HomeBackupError::Invalid("lease check does not match the stored lease")),
     }
-    Ok(())
 }
 
-// formal: core — Read the last-colon split and call the UUID parser at each checked stage. | home_backup::model::check_backup_lease
+// formal: core — Read the last-colon split and pass the UUID parser result of the holder attempt and of the token. | home_backup::model::check_backup_lease
 fn validate_lease(lease: &HomeBackupLease) -> Result<(), HomeBackupError> {
-    check_backup_lease(lease, lease.holder.rsplit_once(':'), |value| {
-        uuid::Uuid::parse_str(value).is_ok()
-    }, |value| {
-        uuid::Uuid::parse_str(value).is_ok()
-    })
+    let split = lease.holder.rsplit_once(':');
+    let attempt = split.is_some_and(|(_, attempt)| uuid::Uuid::parse_str(attempt).is_ok());
+    let token = uuid::Uuid::parse_str(&lease.token).is_ok();
+    check_backup_lease(lease, split, attempt, token)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires backup_holder_split(lease.holder@, split),
-        forall|value: &str| #[trigger] parse_attempt.requires((value,)),
-        forall|value: &str| #[trigger] parse_token.requires((value,)),
-    ensures backup_lease_rule(lease, split, parse_attempt, parse_token, result)
+    ensures backup_lease_rule(lease, split, attempt_valid, token_valid, result)
 ))]
 #[doc(hidden)]
 pub fn check_backup_lease(
     lease: &HomeBackupLease,
     split: Option<(&str, &str)>,
-    parse_attempt: impl FnOnce(&str) -> bool,
-    parse_token: impl FnOnce(&str) -> bool,
+    attempt_valid: bool,
+    token_valid: bool,
 ) -> Result<(), HomeBackupError> {
-    let Some((deployment, attempt)) = split else {
+    let Some((deployment, _)) = split else {
         return Err(HomeBackupError::Invalid("invalid lease holder"));
     };
     nonempty(deployment)?;
-    if !parse_attempt(attempt) {
+    if !attempt_valid {
         return Err(HomeBackupError::Invalid("invalid holder attempt"));
     }
-    if !parse_token(lease.token.as_str()) {
+    if !token_valid {
         return Err(HomeBackupError::Invalid("invalid lease token"));
     }
     validate_lease_fields(lease.fence, lease.expires_at.as_str())

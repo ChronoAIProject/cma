@@ -22,7 +22,7 @@ use cma_core_store::{
     startup_open_rules::startup_runtime_provenance,
 };
 use layer2_core::profiles::content_digest;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{

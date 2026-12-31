@@ -1,0 +1,8 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -266,4 +266,3 @@
+     ) -> bool {
+-        matches <==> completed.is_some()
+-            && title_claim_identity_rule(completed.unwrap(), requested, true)
++        completed.is_some() ==> (matches <==> title_claim_identity_rule(completed.unwrap(), requested, true))
+     }

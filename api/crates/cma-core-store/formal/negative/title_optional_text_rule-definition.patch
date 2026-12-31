@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -343,3 +343,3 @@
+             TitleOptionalText::Null => value.is_none(),
+-            TitleOptionalText::Text(text) => value.is_some() && text@ == value.unwrap()@,
++            TitleOptionalText::Text(text) => value.is_some() ==> text@ == value.unwrap()@,
+         }

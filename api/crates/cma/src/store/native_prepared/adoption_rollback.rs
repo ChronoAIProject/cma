@@ -13,7 +13,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 
 /// The validated compute cleanup checkpoint of a prepared Create rollback.
-pub(crate) use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
+use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
 
 fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
     if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox

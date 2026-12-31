@@ -37,12 +37,14 @@ pub enum ApplyError {
 }
 
 impl From<CommandLedgerError> for ApplyError {
+    // formal: no decision — Wrap the command ledger's own error without changing it.
     fn from(value: CommandLedgerError) -> Self {
         Self::Domain(value)
     }
 }
 
 impl From<mongodb::error::Error> for ApplyError {
+    // formal: no decision — Wrap the driver's own error without changing it.
     fn from(value: mongodb::error::Error) -> Self {
         Self::Driver(value)
     }

@@ -762,3 +762,132 @@ fn refresh_checks_lease_and_target_before_replacement_binding() {
     assert!(matches!(action, ReceiverRefreshAction::Refuse));
     assert_eq!(seen.replace(Vec::new()), ["resource and target"]);
 }
+
+#[test]
+fn the_lineage_keeps_every_field_of_the_held_lease() {
+    use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::refresh_lease;
+    use mongodb::bson::{self, doc};
+
+    let held: cma_sandbox_domain::lease::ActiveOpLease = bson::deserialize_from_document(doc! {
+        "op_id": "revive-a", "op_kind": "revive_sandbox", "op_fence": 13_i64,
+        "admitted_fence": 11_i64, "owner_member": "member-a", "lease_until_ms": 100_i64,
+        "deadline_at_ms": 200_i64, "phase": "executing",
+    })
+    .unwrap();
+    let lease = refresh_lease(held.observe());
+    assert_eq!((lease.operation_id, lease.member), ("revive-a", "member-a"));
+    assert_eq!(lease.kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!((lease.fence, lease.originating_fence), (13, 11));
+    assert_eq!(lease.deadline_at_ms, 200);
+}
+
+#[test]
+fn an_owner_is_compared_with_every_stored_field() {
+    use cma_core_store::sandbox_storage::receiver_incarnation_readback::receiver_owner_identity;
+    use layer3_adapter::{
+        owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
+        wire::v4::RuntimeIdentity,
+    };
+
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        instance_id: "member-a".into(),
+        epoch: 9,
+        runtime: RuntimeIdentity {
+            sandbox_id: "sbx-a".into(),
+            generation: 7,
+            home_identity: "home-a".into(),
+            boot_id: "boot-a".into(),
+        },
+    };
+    let identity = receiver_owner_identity(&owner);
+    assert_eq!(
+        (identity.protocol, identity.instance_id, identity.epoch),
+        (OWNER_PROTOCOL_VERSION, "member-a", 9)
+    );
+    let runtime = identity.runtime;
+    assert_eq!((runtime.sandbox_id, runtime.generation), ("sbx-a", 7));
+    assert_eq!(
+        (runtime.home_identity, runtime.boot_id),
+        ("home-a", "boot-a")
+    );
+}
+
+#[test]
+fn a_negative_recorded_fence_keeps_the_standard_error() {
+    use cma_core_store::{
+        sandbox_storage::receiver_incarnation_readback::{
+            ReceiverReadbackDecoders, ReceiverReadbackRecord,
+        },
+        CoreStore,
+    };
+    use cma_operation_runner::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use layer2_core::{sandbox::SandboxStoreError, SandboxId};
+    use layer3_adapter::{
+        owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
+        wire::v4::RuntimeIdentity,
+        RuntimeHandle,
+    };
+    use mongodb::bson::{self, doc};
+
+    let ctx = OperationContext {
+        sandbox_id: SandboxId("sbx-a".into()),
+        resource: OperationResource::Sandbox,
+        lease: bson::deserialize_from_document(doc! {
+            "op_id": "revive-a", "op_kind": "revive_sandbox", "op_fence": 13_i64,
+            "owner_member": "member-a", "lease_until_ms": 100_i64,
+            "deadline_at_ms": 200_i64, "phase": "executing",
+        })
+        .unwrap(),
+        owner_epoch: 9,
+        runtime_generation: 7,
+        attempt: 3,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: "runtime-a".into(),
+            boot_id: "boot-a".into(),
+            home_identity: "home-a".into(),
+        },
+    };
+    let decoders = ReceiverReadbackDecoders {
+        incarnation: |_, _| {
+            Ok(Some(SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                instance_id: "member-a".into(),
+                epoch: 9,
+                runtime: RuntimeIdentity {
+                    sandbox_id: "sbx-a".into(),
+                    generation: 7,
+                    home_identity: "home-a".into(),
+                    boot_id: "boot-a".into(),
+                },
+            }))
+        },
+        validate_row: |_, _| Ok(()),
+        record: |owner| ReceiverReadbackRecord {
+            operation_id: "revive-a",
+            operation_fence: -1,
+            phase: OpExecPhase::Executing,
+            member: "member-a",
+            runtime_id: "runtime-a",
+            owner: Some(owner),
+        },
+        highest_epoch: |_| panic!("a readback reserves no epoch"),
+        owner_epoch: |_| panic!("an invalid fence is refused before the epoch is read"),
+        persisted_status: |_| panic!("the row was already selected"),
+    };
+    let receiver = RuntimeIdentity {
+        sandbox_id: "sbx-a".into(),
+        generation: 7,
+        home_identity: "home-a".into(),
+        boot_id: "boot-a".into(),
+    };
+    let handle = RuntimeHandle::new("runtime-a");
+    let expected = u64::try_from(-1_i64).unwrap_err().to_string();
+    assert!(matches!(
+        CoreStore::bound_receiver_matches_row(&doc! {}, &ctx, &handle, &receiver, &decoders),
+        Err(SandboxStoreError::Corrupt(error)) if error == expected
+    ));
+}

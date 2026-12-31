@@ -3,7 +3,6 @@ use crate::ids::{
     AgentProfileId, SandboxProfileId, ServiceId, SkillId, SubjectId, WorkspaceProfileId,
 };
 use crate::profiles::PublicValueTestScanner;
-use crate::profiles::SandboxProfilePublicValues;
 
 #[path = "summary_tests.rs"]
 mod summary_tests;

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -18,3 +18,3 @@
+     match gate {
+-        Some(gate) => name@ == gate_text(gate),
++        Some(gate) => true,
+         None => name@ != gate_text(GateName::Segments) && name@ != gate_text(GateName::CapacityRecovery),

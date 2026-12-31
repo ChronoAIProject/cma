@@ -1,3 +1,5 @@
+use crate::agent_log_codec::turn::LogEvent;
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -69,6 +71,19 @@ pub enum AuditStatus {
     Cancelled,
 }
 
+// Rule — Each stored response status keeps its own audit status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_response_status_rule(status, result)))]
+pub fn audit_response_status(status: AgentResponseStatus) -> AuditStatus {
+    match status {
+        AgentResponseStatus::Queued => AuditStatus::Queued,
+        AgentResponseStatus::InProgress => AuditStatus::InProgress,
+        AgentResponseStatus::WaitingAction => AuditStatus::WaitingAction,
+        AgentResponseStatus::Completed => AuditStatus::Completed,
+        AgentResponseStatus::Failed => AuditStatus::Failed,
+        AgentResponseStatus::Cancelled => AuditStatus::Cancelled,
+    }
+}
+
 // Rule — Only an explicit predispatch failure receipt or cancellation is terminal.
 #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures audit_undispatched_rule(status, failure, label)))]
 pub fn audit_undispatched(status: AuditStatus, failure: bool) -> &'static str {
@@ -134,23 +149,14 @@ pub fn audit_terminal_count(expected: u64, terminal: Option<u64>) -> bool {
     terminal == Some(expected)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuditLogEvent {
-    Completed(u64),
-    Interrupted(u64),
-    Failed(u64),
-    Other,
-}
-
 // Rule — Extract the turn from any of the three log terminal kinds.
 #[cfg_attr(verus_keep_ghost, verus_spec(terminal => ensures audit_terminal_turn_rule(event, terminal)))]
-pub fn audit_terminal_turn(event: AuditLogEvent) -> Option<u64> {
+pub fn audit_terminal_turn(event: LogEvent) -> Option<u64> {
     match event {
-        AuditLogEvent::Completed(turn)
-        | AuditLogEvent::Interrupted(turn)
-        | AuditLogEvent::Failed(turn) => Some(turn),
-        AuditLogEvent::Other => None,
+        LogEvent::TurnCompleted(turn) => Some(turn),
+        LogEvent::TurnInterrupted(turn) => Some(turn),
+        LogEvent::TurnFailed(turn) => Some(turn),
+        LogEvent::TurnStarted(_) | LogEvent::Stopped | LogEvent::Deleted | LogEvent::Other => None,
     }
 }
 
