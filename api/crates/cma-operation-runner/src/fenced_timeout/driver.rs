@@ -2,6 +2,8 @@
 
 use std::{error::Error, future::Future, time::Duration};
 
+use crate::workspace::valid_hex;
+
 use super::context::projected_provider_object;
 use super::{
     effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
@@ -10,7 +12,7 @@ use super::{
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
 use super::{OperationContext, QuiescenceTarget};
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -250,6 +252,23 @@ impl RollbackCause {
         };
         rollback_cause_applies(cause, ctx.rollback_resource(), ctx.lease.observe().kind)
     }
+}
+
+/// Rule — A retained Worktree refusal can settle only StartAgent while its operation fences rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_worktree_rollback_scope_result(kind, phase, result)))]
+pub fn startup_worktree_rollback_scope(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+    matches!(kind, MajorOpKind::StartAgent) && rollback_phase(phase)
+}
+
+/// Rule — Accept a retained Worktree refusal only for the exact Open key with a valid request pin and recorded detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_worktree_rollback_evidence_result(open_key, effect_key, request_pin, detail, result)))]
+pub fn startup_worktree_rollback_evidence(
+    open_key: &str,
+    effect_key: &str,
+    request_pin: &str,
+    detail: &str,
+) -> bool {
+    effect_key == open_key && valid_hex(request_pin, false) && !detail.is_empty()
 }
 
 /// Rule — Only a durable rollback fence authorizes finality checks. Keep the cause returned by that fence, including on replay.

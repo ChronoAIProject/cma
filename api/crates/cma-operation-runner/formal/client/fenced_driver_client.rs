@@ -1,11 +1,32 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_pin, rollback_fence_cause, rollback_finality_read,
-    startup_notice_action, startup_purge_action,
+    startup_notice_action, startup_purge_action, startup_worktree_rollback_evidence,
+    startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     RollbackCause, StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
 };
 
+use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
+
 verus! {
+
+pub fn check_startup_worktree_rollback_scope(kind: MajorOpKind, phase: StartupRollbackPhase) {
+    let admitted = startup_worktree_rollback_scope(kind, phase);
+    let fenced_start = startup_worktree_rollback_scope(MajorOpKind::StartAgent, StartupRollbackPhase::FencingRollback);
+    let executing_start = startup_worktree_rollback_scope(MajorOpKind::StartAgent, StartupRollbackPhase::Executing);
+    let fenced_stop = startup_worktree_rollback_scope(MajorOpKind::StopAgent, StartupRollbackPhase::FencingRollback);
+    assert((admitted <==> (kind is StartAgent && phase is FencingRollback)) && fenced_start && !executing_start && !fenced_stop); // checks startup_worktree_rollback_scope_result with check_startup_worktree_rollback_scope in fenced_timeout::driver::startup_worktree_rollback_requires_exact_scope_and_evidence
+}
+
+pub fn check_startup_worktree_rollback_evidence(
+    open_key: &str, effect_key: &str, pin: &str, detail: &str,
+) {
+    let accepted = startup_worktree_rollback_evidence(open_key, effect_key, pin, detail);
+    let ghost bytes = pin.spec_bytes();
+    let ghost pin_matches = bytes.len() == 64 && (forall|i: int| 0 <= i < bytes.len()
+        ==> (48 <= #[trigger] bytes[i] <= 57 || 65 <= bytes[i] <= 70 || 97 <= bytes[i] <= 102));
+    assert(accepted <==> (open_key@ == effect_key@ && pin_matches && detail@.len() > 0)); // checks startup_worktree_rollback_evidence_result with check_startup_worktree_rollback_evidence in fenced_timeout::driver::startup_worktree_rollback_requires_exact_scope_and_evidence
+}
 
 pub fn check_rollback_fence_cause(observed: Confirmed<RollbackCause>) {
     let result = rollback_fence_cause(observed);

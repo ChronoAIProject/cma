@@ -1,15 +1,54 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_pin, retry_wake_ms,
     startup_notice_action, startup_purge_action, startup_receipt_to_attach,
-    startup_receipt_to_record, Confirmed, ExecError, FencedTimeoutGuard, OperationContext,
-    OperationResource, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-    QuiescenceTarget, RollbackCause, StartupNoticeAction, StartupOpenPinRefusal,
-    StartupPurgeAction, TimeoutError, TimeoutPersistence,
+    startup_receipt_to_record, startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
+    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
+    QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause,
+    StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction, TimeoutError,
+    TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_worktree_rollback_requires_exact_scope_and_evidence() {
+    assert!(startup_worktree_rollback_scope(
+        MajorOpKind::StartAgent,
+        OpExecPhase::FencingRollback
+    ));
+    assert!(!startup_worktree_rollback_scope(
+        MajorOpKind::StartAgent,
+        OpExecPhase::Executing
+    ));
+    assert!(!startup_worktree_rollback_scope(
+        MajorOpKind::StopAgent,
+        OpExecPhase::FencingRollback
+    ));
+
+    let pin = "0123456789aBcDeF".repeat(4);
+    let short = "a".repeat(40);
+    let overlong = "a".repeat(65);
+    let non_hex = format!("{}z", "a".repeat(63));
+    let non_ascii = format!("{}é", "a".repeat(62));
+    let key = "supervisor:open";
+    let detail = "Retained checkout";
+    for (observed_key, observed_pin, observed_detail, allowed) in [
+        (key, pin.as_str(), detail, true),
+        ("unrelated:open", pin.as_str(), detail, false),
+        (key, short.as_str(), detail, false),
+        (key, overlong.as_str(), detail, false),
+        (key, non_hex.as_str(), detail, false),
+        (key, non_ascii.as_str(), detail, false),
+        (key, pin.as_str(), "", false),
+    ] {
+        assert_eq!(
+            startup_worktree_rollback_evidence(key, observed_key, observed_pin, observed_detail),
+            allowed
+        );
+    }
+}
 
 #[test]
 fn startup_open_requires_a_confirmed_pin_and_keeps_refusals() {

@@ -68,6 +68,19 @@ pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool
     emit <==> !(observed is StaleFence || observed is Superseded)
 }
 
+pub open spec fn startup_worktree_rollback_scope_result(
+    kind: MajorOpKind, phase: OpExecPhase, result: bool,
+) -> bool {
+    result <==> (kind is StartAgent && phase is FencingRollback)
+}
+
+pub open spec fn startup_worktree_rollback_evidence_result(
+    open_key: &str, effect_key: &str, request_pin: &str, detail: &str, result: bool,
+) -> bool {
+    result <==> (open_key@ == effect_key@ && detail@.len() > 0
+        && crate::workspace::hex_result(request_pin, false, true))
+}
+
 pub open spec fn rollback_fence_cause_result(
     observed: Confirmed<RollbackCause>, result: Result<RollbackCause, Outcome>,
 ) -> bool {

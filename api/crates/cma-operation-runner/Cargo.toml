@@ -1304,6 +1304,8 @@ items = [
     "fenced_timeout::StartupOpenPinRefusal::Store::0",
     "fenced_timeout::startup_receipt_to_attach",
     "fenced_timeout::startup_receipt_to_record",
+    "fenced_timeout::startup_worktree_rollback_evidence",
+    "fenced_timeout::startup_worktree_rollback_scope",
     "fenced_timeout::StartupNoticeAction",
     "fenced_timeout::StartupNoticeAction::WaitForOpen",
     "fenced_timeout::StartupNoticeAction::StaleFence",

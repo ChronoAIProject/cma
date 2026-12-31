@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -73,3 +73,3 @@
+ ) -> bool {
+-    result <==> (kind is StartAgent && phase is FencingRollback)
++    result ==> kind is StartAgent
+ }

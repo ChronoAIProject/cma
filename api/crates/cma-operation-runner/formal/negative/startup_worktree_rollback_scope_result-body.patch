@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -259,3 +259,3 @@
+ pub fn startup_worktree_rollback_scope(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::StartAgent) && rollback_phase(phase)
++    matches!(kind, MajorOpKind::StartAgent)
+ }
