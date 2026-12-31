@@ -164,11 +164,6 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) credential_renewal: Option<u64>,
 }
 
-enum RetainedPermit {
-    Forward,
-    ReviveRollback,
-}
-
 #[derive(Clone, Copy)]
 pub(in crate::store) enum RetainedAgentPublication<'a> {
     PauseAdmission,

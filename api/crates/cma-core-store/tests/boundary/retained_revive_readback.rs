@@ -303,3 +303,118 @@ fn retained_forward_permit_binds_provider_authority() {
         },
     ));
 }
+
+#[test]
+fn each_retained_operation_has_its_own_permit() {
+    use cma_core_store::retained_provider_readback::rules::PermitAction;
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        retained_permit_route, PermitGeneration, PermitPurpose, PermitRuntime,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let pause = retained_permit_route(
+        PermitPurpose::Forward,
+        MajorOpKind::PauseSandbox,
+        OpExecPhase::Executing,
+        8,
+        9,
+    )
+    .unwrap();
+    assert_eq!(pause.status, SandboxStatus::Pausing);
+    assert_eq!(pause.source, PermitRuntime::Current);
+    assert!(matches!(pause.action, PermitAction::Suspend));
+    assert_eq!(pause.effect, "pause.suspend");
+    assert_eq!(pause.field, "op_runtime_transition_permit");
+    assert_eq!(pause.generation, PermitGeneration::Source);
+
+    let route = |phase, generation| {
+        retained_permit_route(
+            PermitPurpose::ReviveRollback,
+            MajorOpKind::ReviveSandbox,
+            phase,
+            generation,
+            9,
+        )
+    };
+    assert!(route(OpExecPhase::FencingRollback, 8).is_none());
+    assert!(route(OpExecPhase::FencingRollback, 10).is_none());
+    assert!(route(OpExecPhase::Executing, 9).is_none());
+    let rollback = route(OpExecPhase::FencingRollback, 9).unwrap();
+    assert_eq!(rollback.field, "op_revive_rollback_suspend_permit");
+    assert_eq!(rollback.source, PermitRuntime::Suspended);
+    assert_eq!(rollback.generation, PermitGeneration::Operation);
+}
+
+#[test]
+fn a_fenced_operation_cannot_propose_its_forward_permit() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        retained_permit_request, PermitPurpose,
+    };
+    use cma_operation_runner::fenced_timeout::OperationResource;
+
+    let forward = |resource, requested, proposed, phase| {
+        retained_permit_request(
+            resource,
+            "sandbox-a",
+            requested,
+            PermitPurpose::Forward,
+            proposed,
+            phase,
+        )
+    };
+    let sandbox = OperationResource::Sandbox;
+    let fenced = OpExecPhase::FencingRollback;
+    assert!(forward(&sandbox, "sandbox-a", None, fenced));
+    assert!(!forward(&sandbox, "sandbox-a", Some(&9u64), fenced));
+    assert!(forward(
+        &sandbox,
+        "sandbox-a",
+        Some(&9),
+        OpExecPhase::Executing
+    ));
+    assert!(!forward(&sandbox, "sandbox-b", None, fenced));
+    assert!(!forward(
+        &OperationResource::Agent("agent-a".into()),
+        "sandbox-a",
+        None,
+        fenced
+    ));
+}
+
+#[test]
+fn only_an_executing_operation_can_still_dispatch() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::dispatch_open;
+
+    assert!(dispatch_open(OpExecPhase::Executing));
+    assert!(!dispatch_open(OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn a_stored_forward_permit_never_changes() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        stored_permit_use, PermitPurpose, StoredPermitUse,
+    };
+
+    let no_compare = |_: &str, _: &str| panic!("forward replay does not compare a replacement");
+    let same = |stored: &str, proposed: &str| stored == proposed;
+    assert_eq!(
+        stored_permit_use(PermitPurpose::Forward, Some("v7"), Some("v8"), no_compare),
+        StoredPermitUse::Replay
+    );
+    assert_eq!(
+        stored_permit_use(PermitPurpose::Forward, None, Some("v8"), no_compare),
+        StoredPermitUse::Reserve
+    );
+    assert_eq!(
+        stored_permit_use(PermitPurpose::ReviveRollback, Some("v7"), None, no_compare),
+        StoredPermitUse::Replay
+    );
+    assert_eq!(
+        stored_permit_use(PermitPurpose::ReviveRollback, Some("v7"), Some("v7"), same),
+        StoredPermitUse::Replay
+    );
+    assert_eq!(
+        stored_permit_use(PermitPurpose::ReviveRollback, Some("v7"), Some("v8"), same),
+        StoredPermitUse::Replace
+    );
+}
