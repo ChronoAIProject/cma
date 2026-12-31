@@ -1106,3 +1106,5 @@ mod export_package_client;
 mod revocation_read_client;
 
 mod transfer_wait_client;
+
+mod admin_money_failure_client;

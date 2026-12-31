@@ -30,6 +30,7 @@ pub(crate) struct SandboxQuotaChange {
     limit: Option<u16>,
 }
 
+// formal: no decision — Delegate the optional value decode unchanged to Serde.
 fn required_nullable<'de, D: Deserializer<'de>>(value: D) -> Result<Option<u16>, D::Error> {
     Option::<u16>::deserialize(value)
 }

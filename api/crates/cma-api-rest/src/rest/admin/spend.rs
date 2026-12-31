@@ -21,6 +21,9 @@ use utoipa::{OpenApi, ToSchema};
 use super::{AdminState, NotAnOperator};
 use crate::rest::{problem_document, problem_response};
 use crate::{
+    admin_money_failure_rules::{
+        spend_core_failure, spend_read_service, spend_response, SpendFailure as SpendRuleFailure,
+    },
     money_rules::{
         cloud_observation, evaluated_time, spend_admission, ObservationError, SpendAdmissionError,
     },
@@ -47,11 +50,12 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
         (status = 503, description = "platform_spend_unavailable: service absent or accounting could not be read", body = crate::rest::ProblemDocument, content_type = "application/problem+json")
     )
 )]
+// formal: core — Require the configured spend service before its domain authority check. | admin_money_failure_rules::spend_read_service
 async fn read(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<SpendView>, SpendFailure> {
-    let service = state.spend.as_ref().ok_or(SpendFailure::Unavailable)?;
+    let service = spend_read_service(state.spend.as_ref()).map_err(SpendFailure::from_rule)?;
     Ok(Json(service.read(&caller).await?.into()))
 }
 
@@ -285,42 +289,41 @@ enum SpendFailure {
     Unavailable,
 }
 
-impl From<CoreError> for SpendFailure {
-    fn from(error: CoreError) -> Self {
-        match error {
-            CoreError::Forbidden => Self::NotAnOperator,
-            CoreError::ModelBudgetWritesUnavailable => Self::WritesUnavailable,
-            CoreError::InvalidRequest(detail) => Self::Invalid(Some(detail)),
-            _ => Self::Unavailable,
+impl SpendFailure {
+    // formal: no decision — Copy the checked spend refusal and its exact optional detail.
+    fn from_rule(failure: SpendRuleFailure<String>) -> Self {
+        match failure {
+            SpendRuleFailure::NotAnOperator => Self::NotAnOperator,
+            SpendRuleFailure::Invalid(detail) => Self::Invalid(detail),
+            SpendRuleFailure::WritesUnavailable => Self::WritesUnavailable,
+            SpendRuleFailure::Unavailable => Self::Unavailable,
         }
     }
 }
 
+impl From<CoreError> for SpendFailure {
+    // formal: core — Apply the checked spend refusal to the original error tag and invalid-request detail. | admin_money_failure_rules::spend_core_failure
+    fn from(error: CoreError) -> Self {
+        Self::from_rule(spend_core_failure(super::admin_core_failure(error)))
+    }
+}
+
 impl IntoResponse for SpendFailure {
+    // formal: core — Render the proved status and code and preserve the original invalid-request detail when supplied. | admin_money_failure_rules::spend_response
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self {
-            Self::NotAnOperator => return NotAnOperator.into_response(),
-            Self::Invalid(detail) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid-request",
-                detail.unwrap_or_else(|| {
-                    "The observation does not match the platform spend contract.".into()
-                }),
-                "invalid_request",
-            ),
-            Self::WritesUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "model-budget-writes-unavailable",
-                "Saving spend controls is not available yet.".into(),
-                "model_budget_writes_unavailable",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "platform-spend-unavailable",
-                "Platform spend accounting could not be read or changed.".into(),
-                "platform_spend_unavailable",
-            ),
+        let failure = match self {
+            Self::NotAnOperator => SpendRuleFailure::NotAnOperator,
+            Self::Invalid(detail) => SpendRuleFailure::Invalid(detail),
+            Self::WritesUnavailable => SpendRuleFailure::WritesUnavailable,
+            Self::Unavailable => SpendRuleFailure::Unavailable,
         };
-        problem_response(status, problem_document(status, slug, &detail, code))
+        let Some(((status, slug, fallback, code), detail)) = spend_response(failure) else {
+            return NotAnOperator.into_response();
+        };
+        let status = StatusCode::from_u16(status).expect("reviewed spend failure status");
+        problem_response(
+            status,
+            problem_document(status, slug, detail.as_deref().unwrap_or(fallback), code),
+        )
     }
 }

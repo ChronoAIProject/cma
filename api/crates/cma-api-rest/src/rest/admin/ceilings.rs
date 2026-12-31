@@ -1,12 +1,12 @@
 //! Independent capacity configuration and bounded operator observations.
 use super::AdminState;
 use crate::{
+    admin_money_failure_rules::AdmissionSurface,
     money_rules::{spend_admission, SpendAdmissionError},
     AuthenticatedCaller,
 };
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
     routing::put,
     Json, Router,
@@ -234,22 +234,9 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked ceilings failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return super::NotAnOperator.into_response(),
-            CoreError::AdmissionCeilingsWritesUnavailable => (StatusCode::SERVICE_UNAVAILABLE,
-                "admission-ceilings-writes-unavailable", "Saving admission ceilings is not available yet.", "admission_ceilings_writes_unavailable"),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-admission-ceilings",
-                "Supply valid ceilings, a bounded reason and the expected ceilings revision.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "admission-ceilings-conflict",
-                "Admission ceilings changed. Read the current state before issuing a new command.", "admission_ceilings_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "admission-ceilings-unavailable",
-                "Admission ceilings could not be read or changed. Read the current state before retrying an uncertain command.", "admission_ceilings_unavailable"),
-        };
-        crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        )
+        super::admission_problem(AdmissionSurface::Ceilings, self.0)
     }
 }
 

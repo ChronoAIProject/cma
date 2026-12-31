@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -16,8 +15,9 @@ use layer2_core::{Capability, CoreError};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
-use super::{AdminState, NotAnOperator};
+use super::AdminState;
 use crate::{
+    admin_money_failure_rules::AdmissionSurface,
     money_rules::{spend_admission, SpendAdmissionError},
     operator_rules::{
         operator_admission_command, operator_service, OperatorAdmissionCommand,
@@ -225,18 +225,9 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked admission failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return NotAnOperator.into_response(),
-            CoreError::AdmissionControlWritesUnavailable => return crate::rest::admission_problem::writes_unavailable(),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-admission-control", "Supply a bounded reason and the expected admission revision.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "admission-control-conflict", "Admission control changed. Read the current state before issuing a new command.", "admission_control_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "admission-control-unavailable", "Admission control could not be read or changed. Read the current state before retrying an uncertain command.", "admission_control_unavailable"),
-        };
-        crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        )
+        super::admission_problem(AdmissionSurface::Control, self.0)
     }
 }
 

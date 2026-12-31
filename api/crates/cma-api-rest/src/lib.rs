@@ -5,6 +5,8 @@
 mod activity_request;
 #[doc(hidden)]
 pub mod admin_access_rules;
+#[doc(hidden)]
+pub mod admin_money_failure_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

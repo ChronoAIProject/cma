@@ -20,6 +20,10 @@ pub(crate) use concurrency::ConcurrencyBody;
 
 use crate::{
     admin_access_rules::audit_names,
+    admin_money_failure_rules::{
+        settings_body_failure, settings_core_failure, settings_response, SettingsBodyKind,
+        SettingsFailure,
+    },
     money_rules::{ConcurrencyReplacement, ReplacementPlan},
     AuthenticatedCaller,
 };
@@ -40,7 +44,7 @@ pub(crate) use body::{
 pub(crate) use projection::{CapacitySplit, RuntimeCapacityView, SettingChangeView, SettingsView};
 
 pub(crate) enum Failure {
-    Body(StatusCode, &'static str, &'static str, &'static str),
+    Body(u16, &'static str, &'static str, &'static str),
     NotAnOperator,
     Invalid(Option<(String, String)>),
     Conflict,
@@ -49,84 +53,57 @@ pub(crate) enum Failure {
 }
 
 impl Failure {
+    // formal: core — Project the exact Axum decoding variant and status, then use the checked settings refusal. | admin_money_failure_rules::settings_body_failure
     fn body(error: axum::extract::rejection::JsonRejection) -> Self {
         use axum::extract::rejection::JsonRejection;
-        let status = error.status();
-        match error {
-            JsonRejection::JsonSyntaxError(_) => Self::Body(
-                status,
-                "malformed-json",
-                "The request body is not valid JSON.",
-                "malformed_json",
-            ),
-            JsonRejection::MissingJsonContentType(_) => Self::Body(
-                status,
-                "unsupported-media-type",
-                "The request must use the application/json media type.",
-                "unsupported_media_type",
-            ),
-            _ if status == StatusCode::PAYLOAD_TOO_LARGE => Self::Body(
-                status,
-                "request-too-large",
-                "The request body exceeds what this service accepts.",
-                "request_too_large",
-            ),
-            _ => Self::Invalid(None),
+        let status = error.status().as_u16();
+        let kind = match error {
+            JsonRejection::JsonSyntaxError(_) => SettingsBodyKind::Syntax,
+            JsonRejection::MissingJsonContentType(_) => SettingsBodyKind::MissingMediaType,
+            _ => SettingsBodyKind::Other,
+        };
+        Self::from_rule(settings_body_failure(kind, status))
+    }
+
+    // formal: no decision — Convert the checked refusal field for field.
+    fn from_rule(failure: SettingsFailure<(String, String)>) -> Self {
+        match failure {
+            SettingsFailure::Body(status, slug, detail, code) => {
+                Self::Body(status, slug, detail, code)
+            }
+            SettingsFailure::NotAnOperator => Self::NotAnOperator,
+            SettingsFailure::Invalid(field) => Self::Invalid(field),
+            SettingsFailure::Conflict => Self::Conflict,
+            SettingsFailure::BudgetWritesUnavailable => Self::BudgetWritesUnavailable,
+            SettingsFailure::Unavailable => Self::Unavailable,
         }
     }
 }
 
 impl From<CoreError> for Failure {
+    // formal: core — Select the proved settings failure from the exact domain tag. | admin_money_failure_rules::settings_core_failure
     fn from(error: CoreError) -> Self {
-        match error {
-            CoreError::ModelBudgetWritesUnavailable => Self::BudgetWritesUnavailable,
-            CoreError::Forbidden => Self::NotAnOperator,
-            CoreError::InvalidRequest(_) | CoreError::InvalidPressurePolicy(_) => {
-                Self::Invalid(None)
-            }
-            CoreError::InvalidState(_) => Self::Conflict,
-            _ => Self::Unavailable,
-        }
+        Self::from_rule(settings_core_failure(super::admin_core_failure(error)))
     }
 }
 
 impl IntoResponse for Failure {
+    // formal: core — Attach the original confidential field and exact settings problem metadata. | admin_money_failure_rules::settings_response
     fn into_response(self) -> Response {
-        if matches!(self, Self::NotAnOperator) {
-            return NotAnOperator.into_response();
-        }
-        let (status, slug, detail, code, field) = match self {
-            Self::Body(status, slug, detail, code) => (status, slug, detail, code, None),
-            Self::Invalid(field) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid-request",
-                "The JSON body does not match the platform settings contract.",
-                "invalid_request",
-                field,
-            ),
-            Self::Conflict => (
-                StatusCode::CONFLICT,
-                "settings-conflict",
-                "Platform settings changed before this operation completed.",
-                "settings_conflict",
-                None,
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "settings-unavailable",
-                "Platform settings could not be read or changed.",
-                "settings_unavailable",
-                None,
-            ),
-            Self::BudgetWritesUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "model-budget-writes-unavailable",
-                "Saving spend controls is not available yet.",
-                "model_budget_writes_unavailable",
-                None,
-            ),
-            Self::NotAnOperator => unreachable!("handled above"),
+        let failure = match self {
+            Self::Body(status, slug, detail, code) => {
+                SettingsFailure::Body(status, slug, detail, code)
+            }
+            Self::NotAnOperator => SettingsFailure::NotAnOperator,
+            Self::Invalid(field) => SettingsFailure::Invalid(field),
+            Self::Conflict => SettingsFailure::Conflict,
+            Self::BudgetWritesUnavailable => SettingsFailure::BudgetWritesUnavailable,
+            Self::Unavailable => SettingsFailure::Unavailable,
         };
+        let Some(((status, slug, detail, code), field)) = settings_response(failure) else {
+            return NotAnOperator.into_response();
+        };
+        let status = StatusCode::from_u16(status).expect("reviewed settings failure status");
         let mut body = problem_document(status, slug, detail, code);
         if let (Some((field, path)), Some(object)) = (field, body.as_object_mut()) {
             object.insert("field".into(), field.into());
@@ -187,6 +164,7 @@ pub(super) async fn view(
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/settings", tag = "administration", responses((status = 200, body = SettingsView), (status = 403, body = crate::rest::ProblemDocument)))]
+// formal: core — Read settings through the domain authority check and expose the checked audit attribution. | admin_access_rules::audit_names
 pub(crate) async fn read(
     State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -254,6 +232,7 @@ pub(crate) async fn patch(
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/settings/reset", tag = "administration", request_body = ResetRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Forward the original revision and fixed defaults to the domain reset, then apply the checked audit visibility. | admin_access_rules::audit_names
 pub(crate) async fn reset(
     State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

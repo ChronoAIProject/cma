@@ -3411,3 +3411,218 @@ fn transfer_wait_preserves_immediate_and_queued_custody() {
     assert_eq!(transfer_wait_result(Err::<Result<u8, &str>, _>("deadline")), None);
     assert_eq!(transfer_operation_units(), 25);
 }
+
+#[test]
+fn admin_money_refusals_preserve_public_metadata() {
+    use cma_api_rest::admin_money_failure_rules::*;
+    assert_eq!(
+        settings_body_failure::<u8>(SettingsBodyKind::Syntax, 400),
+        SettingsFailure::Body(
+            400,
+            "malformed-json",
+            "The request body is not valid JSON.",
+            "malformed_json"
+        )
+    );
+    assert_eq!(
+        settings_body_failure::<u8>(SettingsBodyKind::MissingMediaType, 415),
+        SettingsFailure::Body(
+            415,
+            "unsupported-media-type",
+            "The request must use the application/json media type.",
+            "unsupported_media_type"
+        )
+    );
+    assert_eq!(
+        settings_body_failure::<u8>(SettingsBodyKind::Other, 413),
+        SettingsFailure::Body(
+            413,
+            "request-too-large",
+            "The request body exceeds what this service accepts.",
+            "request_too_large"
+        )
+    );
+    assert_eq!(
+        settings_body_failure::<u8>(SettingsBodyKind::Other, 422),
+        SettingsFailure::Invalid(None)
+    );
+    assert_eq!(
+        settings_core_failure::<u8, u8>(AdminCoreFailure::Forbidden),
+        SettingsFailure::NotAnOperator
+    );
+    assert_eq!(
+        settings_core_failure::<u8, u8>(AdminCoreFailure::InvalidPressurePolicy),
+        SettingsFailure::Invalid(None)
+    );
+    assert_eq!(
+        settings_core_failure::<u8, u8>(AdminCoreFailure::InvalidState),
+        SettingsFailure::Conflict
+    );
+    assert_eq!(
+        settings_core_failure::<u8, u8>(AdminCoreFailure::ModelBudgetWritesUnavailable),
+        SettingsFailure::BudgetWritesUnavailable
+    );
+    assert_eq!(
+        settings_response(SettingsFailure::Invalid(Some(("field", "settings.field")))),
+        Some((
+            (
+                422,
+                "invalid-request",
+                "The JSON body does not match the platform settings contract.",
+                "invalid_request"
+            ),
+            Some(("field", "settings.field"))
+        ))
+    );
+    assert_eq!(
+        settings_response::<u8>(SettingsFailure::NotAnOperator),
+        None
+    );
+    assert_eq!(
+        settings_field_index("concurrency", &["settings", "concurrency", "concurrency"]),
+        Some(1)
+    );
+    assert_eq!(settings_field_index("Concurrency", &["concurrency"]), None);
+    assert_eq!(
+        settings_unknown_guard(Some(("field", "settings.field"))),
+        Err(("field", "settings.field"))
+    );
+    assert_eq!(settings_unknown_guard::<u8>(None), Ok(()));
+    assert_eq!(spend_read_service::<u16, u8>(Some(17)), Ok(17));
+    assert_eq!(
+        spend_read_service::<u16, u8>(None),
+        Err(SpendFailure::Unavailable)
+    );
+    assert_eq!(
+        spend_core_failure(AdminCoreFailure::InvalidRequest("exact detail")),
+        SpendFailure::Invalid(Some("exact detail"))
+    );
+    assert_eq!(
+        spend_core_failure::<u8>(AdminCoreFailure::InvalidPressurePolicy),
+        SpendFailure::Unavailable
+    );
+    assert_eq!(
+        spend_core_failure::<u8>(AdminCoreFailure::ModelBudgetWritesUnavailable),
+        SpendFailure::WritesUnavailable
+    );
+    assert_eq!(
+        spend_response(SpendFailure::Invalid(Some("exact detail"))),
+        Some((
+            (
+                422,
+                "invalid-request",
+                "The observation does not match the platform spend contract.",
+                "invalid_request"
+            ),
+            Some("exact detail")
+        ))
+    );
+    assert_eq!(spend_response::<u8>(SpendFailure::NotAnOperator), None);
+    assert_eq!(
+        admission_failure(
+            AdmissionSurface::Control,
+            AdminCoreFailure::<u8>::AdmissionControlWritesUnavailable
+        ),
+        AdmissionReply::ControlWritesUnavailable
+    );
+    assert_eq!(admission_failure(AdmissionSurface::PendingHomes,AdminCoreFailure::<u8>::Other),
+        AdmissionReply::Problem((503,"pending-homes-unavailable","Pending homes could not be reconciled. Read the current state before retrying an uncertain command.","pending_homes_unavailable"),Some(60)));
+    assert_eq!(admission_failure(AdmissionSurface::Ceilings,AdminCoreFailure::<u8>::Other),
+        AdmissionReply::Problem((503,"admission-ceilings-unavailable","Admission ceilings could not be read or changed. Read the current state before retrying an uncertain command.","admission_ceilings_unavailable"),None));
+}
+
+#[tokio::test]
+async fn money_and_admission_routes_keep_body_precedence_and_retry_headers() {
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::AuthenticatedSubject;
+    use layer2_core::{Authorization, Capability, SubjectId};
+    use tower::ServiceExt;
+    let (router, _) = admin_money::fixture(false);
+    let path = "/api/v1/admin/settings";
+    let (status, body) = admin_money::request(
+        &router,
+        Method::PATCH,
+        path,
+        true,
+        Some(json!({
+            "expected_revision":0,"concurrency":{"z_unknown":7}
+        })),
+    )
+    .await;
+    assert_eq!(status, 422);
+    assert_eq!(body["field"], "z_unknown");
+    assert_eq!(body["path"], "concurrency.z_unknown");
+    for (media, body, status, code) in [
+        (None, "{}", 415, "unsupported_media_type"),
+        (Some("application/json"), "{", 400, "malformed_json"),
+    ] {
+        let mut request = Request::patch(path)
+            .extension(AuthenticatedSubject(SubjectId::new("money-fixture")))
+            .extension(Authorization::new([Capability::ConfigurePlatform]));
+        if let Some(media) = media {
+            request = request.header(header::CONTENT_TYPE, media);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(value["code"], code);
+    }
+    for allowed in [false, true] {
+        let (status, body) =
+            admin_money::request(&router, Method::GET, "/api/v1/admin/spend", allowed, None).await;
+        assert_eq!(status, 503);
+        assert_eq!(body["code"], "platform_spend_unavailable");
+    }
+    let (available, _) = admin_money::fixture(true);
+    assert_eq!(
+        admin_money::request(&available, Method::GET, "/api/v1/admin/spend", false, None)
+            .await
+            .0,
+        403
+    );
+    for (method, path, code, retry) in [
+        (
+            Method::POST,
+            "/api/v1/admin/admission/pending-homes/reconcile",
+            "pending_homes_unavailable",
+            Some("60"),
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/admission/ceilings",
+            "admission_ceilings_unavailable",
+            None,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .extension(AuthenticatedSubject(SubjectId::new("money-fixture")))
+                    .extension(Authorization::new([Capability::ConfigurePlatform]))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .map(|v| v.to_str().unwrap()),
+            retry
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(value["code"], code);
+    }
+}

@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
+    admin_money_failure_rules::{
+        admission_failure, AdminCoreFailure, AdmissionReply, AdmissionSurface,
+    },
     operator_rules::{operator_service, OperatorServiceError},
     AuthenticatedCaller,
 };
@@ -186,6 +189,50 @@ pub fn router(state: AdminState) -> Router {
 /// Platform settings with their usual caller, revision and write checks.
 pub fn platform_settings_router(settings: Arc<layer2_core::PlatformSettingsService>) -> Router {
     settings::routes(settings, None)
+}
+
+// formal: no decision — Retain the exact core error tag and the only user-visible payload.
+fn admin_core_failure(error: CoreError) -> AdminCoreFailure<String> {
+    match error {
+        CoreError::AdmissionPaused => AdminCoreFailure::AdmissionPaused,
+        CoreError::AdmissionControlWritesUnavailable => {
+            AdminCoreFailure::AdmissionControlWritesUnavailable
+        }
+        CoreError::AdmissionCeilingsWritesUnavailable => {
+            AdminCoreFailure::AdmissionCeilingsWritesUnavailable
+        }
+        CoreError::ModelBudgetWritesUnavailable => AdminCoreFailure::ModelBudgetWritesUnavailable,
+        CoreError::Forbidden => AdminCoreFailure::Forbidden,
+        CoreError::InvalidRequest(detail) => AdminCoreFailure::InvalidRequest(detail),
+        CoreError::InvalidPressurePolicy(_) => AdminCoreFailure::InvalidPressurePolicy,
+        CoreError::InvalidState(_) => AdminCoreFailure::InvalidState,
+        CoreError::ServiceNotGranted(_) => AdminCoreFailure::ServiceNotGranted,
+        CoreError::AdmissionCapacity(_)
+        | CoreError::RuntimeUnavailable(_)
+        | CoreError::RuntimeRefused(_)
+        | CoreError::ServiceCatalogUnavailable(_)
+        | CoreError::SkillCatalogUnavailable(_) => AdminCoreFailure::Other,
+    }
+}
+
+// formal: core — Render the checked operator admission failure and its exact optional retry delay. | admin_money_failure_rules::admission_failure
+fn admission_problem(surface: AdmissionSurface, error: CoreError) -> Response {
+    match admission_failure(surface, admin_core_failure(error)) {
+        AdmissionReply::NotAnOperator => NotAnOperator.into_response(),
+        AdmissionReply::ControlWritesUnavailable => super::admission_problem::writes_unavailable(),
+        AdmissionReply::Problem((status, slug, detail, code), retry) => {
+            let status = StatusCode::from_u16(status).expect("reviewed admission failure status");
+            let mut response =
+                problem_response(status, problem_document(status, slug, detail, code));
+            if let Some(seconds) = retry {
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from(seconds),
+                );
+            }
+            response
+        }
+    }
 }
 
 pub(super) struct NotAnOperator;

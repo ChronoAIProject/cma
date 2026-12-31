@@ -10,6 +10,7 @@ use layer2_core::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::admin_money_failure_rules::{settings_field_index, settings_unknown_guard};
 use crate::money_rules::{
     agent_open_patch, patch_presence, patch_value, settings_patch, PatchField, PatchRefusal,
     SettingsPatchPresence,
@@ -415,21 +416,24 @@ const fn branch(name: &'static str, children: &'static [FieldSpec]) -> FieldSpec
     FieldSpec { name, children }
 }
 
+// formal: core — Match the original field spelling to the schema and preserve the first unknown field path. | admin_money_failure_rules::settings_field_index
 fn unknown(
     value: &serde_json::Value,
     prefix: &str,
     specs: &[FieldSpec],
 ) -> Option<(String, String)> {
     let object = value.as_object()?;
+    let names: Vec<_> = specs.iter().map(|spec| spec.name).collect();
     for (name, child) in object {
         let path = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}.{name}")
         };
-        let Some(spec) = specs.iter().find(|spec| spec.name == name) else {
+        let Some(index) = settings_field_index(name, &names) else {
             return Some((name.clone(), path));
         };
+        let spec = &specs[index];
         if !spec.children.is_empty() {
             if let Some(found) = unknown(child, &path, spec.children) {
                 return Some(found);
@@ -462,13 +466,13 @@ where
 {
     type Rejection = Failure;
 
+    // formal: core — Preserve JSON decoder refusal, then the first unknown field, then typed form admission. | admin_money_failure_rules::settings_unknown_guard
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         let Json(value) = Json::<serde_json::Value>::from_request(request, state)
             .await
             .map_err(Failure::body)?;
-        if let Some(field) = unknown(&value, "", T::FIELDS) {
-            return Err(Failure::Invalid(Some(field)));
-        }
+        settings_unknown_guard(unknown(&value, "", T::FIELDS))
+            .map_err(|field| Failure::Invalid(Some(field)))?;
         serde_json::from_value(value)
             .map(Self)
             .map_err(|_| Failure::Invalid(None))

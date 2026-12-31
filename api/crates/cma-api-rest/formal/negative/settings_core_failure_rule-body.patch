@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules.rs
++++ b/src/admin_money_failure_rules.rs
+@@ -77,1 +77,1 @@
+-        AdminCoreFailure::Forbidden => SettingsFailure::NotAnOperator,
++        AdminCoreFailure::Forbidden => SettingsFailure::Unavailable,

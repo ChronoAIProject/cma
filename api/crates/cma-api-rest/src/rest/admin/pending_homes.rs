@@ -1,12 +1,12 @@
 //! Explicit, audited counter correction after receipt investigation.
 use super::AdminState;
 use crate::{
+    admin_money_failure_rules::AdmissionSurface,
     money_rules::{spend_admission, SpendAdmissionError},
     AuthenticatedCaller,
 };
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
     Json, Router,
@@ -133,30 +133,12 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked pending homes failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return super::NotAnOperator.into_response(),
-            CoreError::AdmissionCeilingsWritesUnavailable => (StatusCode::SERVICE_UNAVAILABLE,
-                "admission-ceilings-writes-unavailable", "Saving admission ceilings is not available yet.", "admission_ceilings_writes_unavailable"),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-pending-homes-reconciliation",
-                "Supply a bounded reason and a nonnegative observed pending count.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "pending-homes-conflict",
-                "The pending home counter changed. Read the current state before issuing a new command.", "pending_homes_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "pending-homes-unavailable",
-                "Pending homes could not be reconciled. Read the current state before retrying an uncertain command.", "pending_homes_unavailable"),
-        };
-        let mut response = crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        );
-        if status == StatusCode::SERVICE_UNAVAILABLE {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
-        }
-        response
+        super::admission_problem(AdmissionSurface::PendingHomes, self.0)
     }
 }
+
 #[derive(OpenApi)]
 #[openapi(
     paths(reconcile),

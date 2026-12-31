@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules.rs
++++ b/src/admin_money_failure_rules.rs
+@@ -194,1 +194,1 @@
+-        SpendFailure::NotAnOperator => None,
++        SpendFailure::NotAnOperator => Some(((403,"forbidden","Forbidden.","forbidden"),None)),
