@@ -10,7 +10,10 @@ use mongodb::{
     ClientSession,
 };
 
-use super::{rules::startup_write_authority, CreateStartup};
+use super::{
+    rules::{startup_publication, startup_write_authority, StartupPublication},
+    CreateStartup,
+};
 use crate::sandbox_transactions::ApplyError;
 
 /// Application-owned codecs and write adapters used by the original transaction.
@@ -103,31 +106,46 @@ pub async fn fail_agent(
         authority.current_revision,
         lease,
     )?;
-    writes
-        .write_failed_startup(session, current, &agent, &log, fields, filter)
-        .await?;
-    writes
-        .append_event(
-            session,
-            &parent.id,
-            at.clone(),
-            SandboxEventKind::AgentStatusChanged {
-                agent_id: agent.id,
-                from: AgentStatus::Starting,
-                to: AgentStatus::Failed,
-            },
+    let command = startup.receipt.as_ref().map(|receipt| {
+        (
+            startup.lease.op_fence,
+            receipt,
+            startup.hold.as_deref(),
+            command_failure,
         )
-        .await?;
-    if let Some(receipt) = startup.receipt.as_ref() {
-        writes
-            .settle_failed_command(
-                session,
-                startup.lease.op_fence,
-                receipt,
-                startup.hold.as_deref(),
-                command_failure,
-            )
-            .await?;
+    });
+    let publication = startup_publication(
+        (current, &agent, &log, fields, filter),
+        (&parent.id, &agent.id, at),
+        command,
+    );
+    for step in publication.into_iter().flatten() {
+        match step {
+            StartupPublication::WriteAgent((current, next, log, fields, filter)) => {
+                writes
+                    .write_failed_startup(session, current, next, log, fields, filter)
+                    .await?;
+            }
+            StartupPublication::AppendParentEvent((sandbox, agent, at)) => {
+                writes
+                    .append_event(
+                        session,
+                        sandbox,
+                        at.clone(),
+                        SandboxEventKind::AgentStatusChanged {
+                            agent_id: agent.clone(),
+                            from: AgentStatus::Starting,
+                            to: AgentStatus::Failed,
+                        },
+                    )
+                    .await?;
+            }
+            StartupPublication::SettleCommand((fence, receipt, hold, failure)) => {
+                writes
+                    .settle_failed_command(session, fence, receipt, hold, failure)
+                    .await?;
+            }
+        }
     }
     Ok(())
 }

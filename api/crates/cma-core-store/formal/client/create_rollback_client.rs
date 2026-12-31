@@ -1,7 +1,7 @@
 use cma_core_store::create_rollback::rules::{
     compact_home_receipt_matches, prepared_agent_lease_matches, startup_failure_route,
-    startup_identity, startup_lineage_matches, startup_receipt_matches, startup_write_authority,
-    StartupFailureRoute, StartupIdentity,
+    startup_identity, startup_lineage_matches, startup_publication, startup_receipt_matches,
+    startup_write_authority, StartupFailureRoute, StartupIdentity, StartupPublication,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
@@ -126,5 +126,25 @@ verus! {
             && fields.fence == 4 && fields.settled_revision == 9 && fields.current_revision == 8)
             && refused is None;
         assert(exact); // checks startup_write_authority_rule with create_rollback_client::linked_startup_write_authority in create_rollback::startup_write_keeps_original_operation_and_separate_revisions
+    }
+
+    pub fn linked_startup_publication(write: u64, event: &str, command: Option<u64>) {
+        let plan = startup_publication(write, event, command);
+        let with_receipt = startup_publication(9u64, "parent-sandbox", Some(3u64));
+        let without_receipt = startup_publication(9u64, "parent-sandbox", None::<u64>);
+        let ghost exact = (plan@[0] matches Some(StartupPublication::WriteAgent(value))
+                && value == write)
+            && (plan@[1] matches Some(StartupPublication::AppendParentEvent(value))
+                && value@ == event@)
+            && (match command {
+                Some(value) => plan@[2] == Some(StartupPublication::SettleCommand(value)),
+                None => plan@[2] is None,
+            })
+            && with_receipt@[0] == Some(StartupPublication::WriteAgent(9u64))
+            && (with_receipt@[1] matches Some(StartupPublication::AppendParentEvent(sandbox))
+                && sandbox@ == "parent-sandbox"@)
+            && with_receipt@[2] == Some(StartupPublication::SettleCommand(3u64))
+            && without_receipt@[2] is None;
+        assert(exact); // checks startup_publication_rule with create_rollback_client::linked_startup_publication in create_rollback::startup_publication_writes_agent_before_parent_and_command
     }
 }

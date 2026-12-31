@@ -181,6 +181,39 @@ fn startup_write_keeps_original_operation_and_separate_revisions() {
 }
 
 #[test]
+fn startup_publication_writes_agent_before_parent_and_command() {
+    use cma_core_store::create_rollback::rules::{startup_publication, StartupPublication};
+
+    let write = ("agt-a", 8, 9);
+    let event = ("sbx-a", "agt-a");
+    let command = ("cmd-a", Some("hold-a"));
+    assert!(matches!(
+        startup_publication(write, event, Some(command)),
+        [
+            Some(StartupPublication::WriteAgent(("agt-a", 8, 9))),
+            Some(StartupPublication::AppendParentEvent(("sbx-a", "agt-a"))),
+            Some(StartupPublication::SettleCommand(("cmd-a", Some("hold-a")))),
+        ]
+    ));
+    assert!(matches!(
+        startup_publication(write, event, Some(("cmd-a", None::<&str>))),
+        [
+            Some(StartupPublication::WriteAgent(_)),
+            Some(StartupPublication::AppendParentEvent(_)),
+            Some(StartupPublication::SettleCommand(("cmd-a", None))),
+        ]
+    ));
+    assert!(matches!(
+        startup_publication(write, event, None::<(&str, Option<&str>)>),
+        [
+            Some(StartupPublication::WriteAgent(_)),
+            Some(StartupPublication::AppendParentEvent(_)),
+            None,
+        ]
+    ));
+}
+
+#[test]
 fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round_trips() {
     use layer3_adapter::{
         HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,

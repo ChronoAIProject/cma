@@ -132,3 +132,30 @@ pub fn startup_write_authority(
         current_revision: signed_value(current_revision)?,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupPublication<W, E, C> {
+    WriteAgent(W),
+    AppendParentEvent(E),
+    SettleCommand(C),
+}
+
+/// Publish the guarded Agent update, then the parent event, then any command receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(steps =>
+    ensures startup_publication_rule(write, event, command, steps),
+))]
+pub fn startup_publication<W, E, C>(
+    write: W,
+    event: E,
+    command: Option<C>,
+) -> [Option<StartupPublication<W, E, C>>; 3] {
+    let settlement = match command {
+        Some(command) => Some(StartupPublication::SettleCommand(command)),
+        None => None,
+    };
+    [
+        Some(StartupPublication::WriteAgent(write)),
+        Some(StartupPublication::AppendParentEvent(event)),
+        settlement,
+    ]
+}
