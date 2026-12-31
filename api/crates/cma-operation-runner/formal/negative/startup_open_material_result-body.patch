@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -338,3 +338,3 @@
+         Ok(None) => Err(StartupOpenMaterialRefusal::StaleFence),
+-        Err(error) => Err(StartupOpenMaterialRefusal::Store(error)),
++        Err(_) => Err(StartupOpenMaterialRefusal::StaleFence),
+     }

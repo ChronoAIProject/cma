@@ -129,6 +129,16 @@ pub open spec fn startup_attachment_result<T>(
     &&& (result is Some ==> scope_current && outcome is Published && result == Some(receipt))
 }
 
+pub open spec fn startup_open_material_result<M, E>(
+    observed: Result<Option<M>, E>, result: Result<M, StartupOpenMaterialRefusal<E>>,
+) -> bool {
+    match result {
+        Ok(material) => observed == Ok(Some(material)),
+        Err(StartupOpenMaterialRefusal::StaleFence) => observed == Ok(None),
+        Err(StartupOpenMaterialRefusal::Store(error)) => observed == Err(error),
+    }
+}
+
 pub open spec fn startup_open_pin_result<E>(
     written: Result<Confirmed<()>, E>, result: Result<(), StartupOpenPinRefusal<E>>,
 ) -> bool {

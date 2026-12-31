@@ -1,17 +1,35 @@
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, quiescence_evidence_matches, require_startup_open_pin, retry_wake_ms,
+    agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
+    require_startup_open_pin, retry_wake_ms,
     startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
     startup_purge_target, startup_receipt_to_attach, startup_receipt_to_record,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
-    StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
+    StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
     TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_open_material_keeps_unavailable_distinct_from_stale_custody() {
+    let material = String::from("original numbered Open");
+    assert_eq!(
+        require_startup_open_material::<_, String>(Ok(Some(material))),
+        Ok(String::from("original numbered Open"))
+    );
+    assert_eq!(
+        require_startup_open_material::<String, String>(Ok(None)),
+        Err(StartupOpenMaterialRefusal::StaleFence)
+    );
+    assert_eq!(
+        require_startup_open_material::<String, _>(Err(String::from("read unavailable"))),
+        Err(StartupOpenMaterialRefusal::Store(String::from("read unavailable")))
+    );
+}
 
 #[test]
 fn startup_purge_preserves_target_and_refusal_order() {

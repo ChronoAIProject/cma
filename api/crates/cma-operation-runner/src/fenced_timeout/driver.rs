@@ -320,6 +320,26 @@ pub enum StartupOpenPinRefusal<E> {
     Store(E),
 }
 
+/// Refusal before the startup worker constructs the numbered Open request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenMaterialRefusal<E> {
+    StaleFence,
+    Store(E),
+}
+
+/// Rule — Only a successful read with pinned Open material may proceed to the live scope check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_material_result(observed, result)))]
+pub fn require_startup_open_material<M, E>(
+    observed: Result<Option<M>, E>,
+) -> Result<M, StartupOpenMaterialRefusal<E>> {
+    match observed {
+        Ok(Some(material)) => Ok(material),
+        Ok(None) => Err(StartupOpenMaterialRefusal::StaleFence),
+        Err(error) => Err(StartupOpenMaterialRefusal::Store(error)),
+    }
+}
+
 /// Rule — Only durable apply or replay of the Open pin permits dispatch. Retain the exact custody refusal or store error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_result(written, result)))]
 pub fn require_startup_open_pin<E>(

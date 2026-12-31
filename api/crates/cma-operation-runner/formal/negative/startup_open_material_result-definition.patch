@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -136,3 +136,3 @@
+         Ok(material) => observed == Ok(Some(material)),
+-        Err(StartupOpenMaterialRefusal::StaleFence) => observed == Ok(None),
++        Err(StartupOpenMaterialRefusal::StaleFence) => observed == Ok(None) || observed is Err,
+         Err(StartupOpenMaterialRefusal::Store(error)) => observed == Err(error),

@@ -1,10 +1,12 @@
 use cma_operation_runner::fenced_timeout::{
-    refreshed_timeout_custody, require_startup_open_pin, rollback_fence_cause, rollback_finality_read,
+    refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
+    rollback_fence_cause, rollback_finality_read,
     startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
     startup_purge_target, startup_worktree_rollback_evidence, QuiescenceTarget as StartupPurgeTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
-    RollbackCause, StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
+    RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal, StartupOpenPinRefusal,
+    StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation,
 };
 
@@ -87,6 +89,17 @@ pub fn check_rollback_finality_read<P>(observed: Option<P>) {
     assert(missing == Err(TimeoutOutcome::AwaitingQuiescence));
     let present = rollback_finality_read(Some(19u64));
     assert(present == Ok(19u64));
+}
+
+pub fn check_startup_open_material<M>(material: M) {
+    let read = require_startup_open_material::<M, u64>(Ok(Some(material)));
+    assert(read == Ok(material));
+    let present = require_startup_open_material::<u64, u64>(Ok(Some(87)));
+    assert(present == Ok(87));
+    let absent = require_startup_open_material::<u64, u64>(Ok(None));
+    assert(absent == Err(StartupOpenMaterialRefusal::StaleFence));
+    let unavailable = require_startup_open_material::<u64, u64>(Err(19));
+    assert(unavailable == Err(StartupOpenMaterialRefusal::Store(19))); // checks startup_open_material_result with check_startup_open_material in fenced_timeout::driver::startup_open_material_keeps_unavailable_distinct_from_stale_custody
 }
 
 pub fn check_startup_open_pin<E>(written: Result<Confirmed<()>, E>) {

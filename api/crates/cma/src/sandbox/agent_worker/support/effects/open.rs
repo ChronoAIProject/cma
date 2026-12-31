@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
-    require_startup_open_pin, startup_notice_action, startup_notice_reply_matches,
+    require_startup_open_material, require_startup_open_pin, startup_notice_action,
+    startup_notice_reply_matches,
     startup_open_ready_from_response, startup_open_route, StartupNoticeAction,
-    StartupOpenPinRefusal, StartupOpenRoute,
+    StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupOpenRoute,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
@@ -90,9 +91,11 @@ impl AgentOperationClaim {
         else {
             return Err(PhaseBError::Fatal.into());
         };
-        let Some(material) = persistence.open_material().await? else {
-            return Err(AgentOpenError::StaleFence);
-        };
+        let material = require_startup_open_material(persistence.open_material().await)
+            .map_err(|refusal| match refusal {
+                StartupOpenMaterialRefusal::StaleFence => AgentOpenError::StaleFence,
+                StartupOpenMaterialRefusal::Store(error) => error.into(),
+            })?;
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
