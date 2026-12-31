@@ -1,0 +1,10 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -28,5 +28,5 @@
+ ) -> bool {
+-    (result is Live <==> now_ms < expiry_ms)
++    now_ms == expiry_ms || ((result is Live <==> now_ms < expiry_ms)
+         && (result is Reacquire <==> now_ms >= expiry_ms && receiver@ == incumbent@)
+-        && (result is TakeOver <==> now_ms >= expiry_ms && receiver@ != incumbent@)
++        && (result is TakeOver <==> now_ms >= expiry_ms && receiver@ != incumbent@))
+ }

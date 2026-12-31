@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_child.rs
++++ b/src/sandbox/store/memory/transactions/pause_child.rs
+@@ -78,3 +78,3 @@
+     ))]
+-    while index < records.len() {
++    while index + 1 < records.len() {
+         let record = &records[index];

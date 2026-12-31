@@ -1,0 +1,93 @@
+//! Stored counters and provider target coordinates.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoredCounter {
+    Missing,
+    InvalidType,
+    Signed(i64),
+}
+
+/// Older rows without an attempt represent attempt zero. Generation is required.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures retained_provider_counter_binding(attempt, generation, expected_attempt, expected_generation, accepted)))]
+pub fn retained_provider_counters_match(
+    attempt: StoredCounter,
+    generation: StoredCounter,
+    expected_attempt: u32,
+    expected_generation: u64,
+) -> bool {
+    let attempt = match attempt {
+        StoredCounter::Missing => 0,
+        StoredCounter::Signed(value) if value >= 0 => value as u64,
+        _ => return false,
+    };
+    match generation {
+        StoredCounter::Signed(value) if value >= 0 => {
+            attempt == expected_attempt as u64 && value as u64 == expected_generation
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProviderClaimVersion<'a> {
+    pub uid: &'a str,
+    pub resource_version: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReviveAllocation<'a> {
+    pub allocation_id: &'a str,
+    pub generation: u64,
+    pub claim: Option<ProviderClaimVersion<'a>>,
+    pub controller_uid: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitAction {
+    Suspend,
+    Resume,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderPermit<'a> {
+    pub operation_id: &'a str,
+    pub action: PermitAction,
+    pub runtime_id: &'a str,
+    pub generation: u64,
+    pub controller_uid: &'a str,
+    pub resource_version: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpectedProviderPermit<'a> {
+    pub operation_id: &'a str,
+    pub action: PermitAction,
+    pub runtime_id: &'a str,
+    pub generation: Option<u64>,
+    pub controller_uid: &'a str,
+}
+
+/// Reuse the original permit only for the exact effect and provider identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures provider_permit_binding(permit, expected, accepted)))]
+pub fn provider_permit_matches(
+    permit: &ProviderPermit<'_>,
+    expected: &ExpectedProviderPermit<'_>,
+) -> bool {
+    let action_matches = matches!(
+        (&permit.action, &expected.action),
+        (PermitAction::Suspend, PermitAction::Suspend)
+            | (PermitAction::Resume, PermitAction::Resume)
+    );
+    permit.operation_id == expected.operation_id
+        && action_matches
+        && permit.runtime_id == expected.runtime_id
+        && Some(permit.generation) == expected.generation
+        && permit.controller_uid == expected.controller_uid
+        && !permit.resource_version.is_empty()
+}

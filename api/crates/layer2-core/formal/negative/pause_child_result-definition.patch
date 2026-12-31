@@ -1,0 +1,12 @@
+--- a/src/sandbox/store/memory/transactions/pause_child_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_child_spec.rs
+@@ -20,3 +20,3 @@
+     let settled = turn is None && !timeout_present;
+-    (result is Park <==> parkable(status) && same_owner)
++    (status is Starting && same_owner && settled) || ((result is Park <==> parkable(status) && same_owner)
+         && (result is ForeignOwner <==> (parkable(status) || held_in_place(status)) && !same_owner)
+@@ -24,3 +24,3 @@
+         && (result is Preserve <==> (!(parkable(status) || held_in_place(status))
+-            || held_in_place(status) && same_owner && settled))
++            || held_in_place(status) && same_owner && settled)))
+ }

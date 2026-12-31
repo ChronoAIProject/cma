@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -108,3 +108,3 @@
+     let lease = stored?;
+-    if matches!(status, SandboxStatus::Pausing)
++    if matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused)
+         && matches!(lease.observe().kind, MajorOpKind::PauseSandbox)

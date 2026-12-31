@@ -259,6 +259,25 @@ impl ActiveOpLease {
         )
     }
 
+    /// Confirm the original operation's transition from execution to rollback.
+    // Rule — Rollback confirmation retains all stored operation fields except the phase and a nondecreasing lease expiry.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_rollback_confirmation_rule(earlier, self, result)))]
+    pub fn confirms_rollback_of(&self, earlier: &Self) -> bool {
+        if !matches!(earlier.phase, OpExecPhase::Executing)
+            || !matches!(self.phase, OpExecPhase::FencingRollback)
+        {
+            return false;
+        }
+        let mut expected = earlier.identity();
+        expected.6 = OpExecPhase::FencingRollback;
+        rules::same_renewal(
+            earlier.lease_until_ms,
+            self.lease_until_ms,
+            expected,
+            self.identity(),
+        )
+    }
+
     /// Rule — Project the exact custody fields read by the claim planner.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(self, result)))]
     pub fn observe(&self) -> LeaseObservation<'_> {

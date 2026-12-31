@@ -1,0 +1,7 @@
+--- a/src/profile_roster_spec.rs
++++ b/src/profile_roster_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    pending <==> status is Ready && some_pin_empty(workspace, pins@, agents@)
++    pending ==> status is Ready && some_pin_empty(workspace, pins@, agents@)
+ }

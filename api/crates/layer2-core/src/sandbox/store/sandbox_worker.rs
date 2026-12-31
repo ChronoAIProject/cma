@@ -2,6 +2,14 @@ use async_trait::async_trait;
 
 use super::{Sandbox, SandboxId, SandboxStoreError};
 
+/// Result of acquiring an expired numbered Pause lease in the Sandbox store.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NumberedPauseClaim {
+    Applied(crate::sandbox::lifecycle::ActiveOpLease),
+    StaleFence,
+    Superseded,
+}
+
 /// Durable lifecycle work discovery, lease fencing and terminal purge.
 #[async_trait]
 pub trait SandboxWorkerStore: Send + Sync {

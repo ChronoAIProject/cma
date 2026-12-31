@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster_spec.rs
++++ b/src/sandbox_transactions/pause_roster_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn revive_agent_slot_rule(captured: usize, capacity: u32, available: bool) -> bool {
+-        available == (captured as int + 1 <= capacity as int)
++        available ==> (captured as int + 1 <= capacity as int)
+     }

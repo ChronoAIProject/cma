@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules_spec.rs
++++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
+@@ -74,5 +74,5 @@
+         RetainedCustody::Held(lease) => current == Some(lease) && lease_renews_rule(admitted, lease, true),
+         RetainedCustody::Missing => current is None,
+-        RetainedCustody::Superseded => current is Some && lease_renews_rule(admitted, current->0, false),
++        RetainedCustody::Superseded => true,
+     }
+ }

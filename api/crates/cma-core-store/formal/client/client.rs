@@ -587,3 +587,12 @@ mod agent_access_owner_authority_client;
 mod agent_access_phase_encoding_client;
 mod agent_access_record_checks_client;
 mod agent_access_worker_client;
+
+mod pause_publication_client;
+mod pause_suspend_source_client;
+mod pause_store_intake_client;
+
+mod retained_provider_readback_client;
+mod retained_revive_readback_client;
+mod retained_settlement_client;
+mod retained_transition_permit_client;

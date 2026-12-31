@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -58,3 +58,3 @@
+     Some(match stored {
+-        Some(cause) => cause,
++        Some(_) => RollbackCause::EffectRefused,
+         None => RollbackCause::EffectRefused,

@@ -85,6 +85,22 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     assert_eq!(resumed.operation_lease(), Some(&rollback.lease));
     assert!(resumed.lifecycle.suspended_runtime.is_none());
 
+    let mut changed_home = restarted.clone();
+    changed_home
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .home_identity = "other-home".into();
+    assert_eq!(
+        cancelled_pause_snapshot(&changed_home, &rollback, at),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        cancelled_pause_snapshot(&restarted, &rollback, "missing-time"),
+        Err(SandboxStoreError::Conflict)
+    );
+
     restarted.runtime.as_mut().unwrap().boot_id = Some(replacement_boot);
     assert!(matches!(
         cancelled_pause_snapshot(&restarted, &rollback, at),

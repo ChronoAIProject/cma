@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -5,3 +5,3 @@
+     match result {
+-        Some(expiry) => server_now_ms < expiry && expiry <= lease_until_ms
++        Some(expiry) => server_now_ms <= expiry && expiry <= lease_until_ms
+             && (phase is Executing ==> expiry <= deadline_at_ms)

@@ -1,0 +1,7 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -64,3 +64,3 @@
+         let bytes = boot.as_str().as_bytes();
+-        self.provision_generation.is_some() && bytes.len() == 32 && bytes.iter().all(
++        bytes.len() == 32 && bytes.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == binding_digest_byte(*byte)))]

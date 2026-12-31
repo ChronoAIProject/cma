@@ -5,10 +5,18 @@ use cma_sandbox_domain::placement::WorkScope;
 use cma_operation_runner::memory_effect::*;
 use cma_operation_runner::memory_write::*;
 use cma_operation_runner::writer::*;
-use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
+use cma_sandbox_domain::lease::{budget_seconds_for_kind, lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
+
+include!("receiver_client.rs");
+
+#[path = "pause_client.rs"]
+mod pause_client;
+
+#[path = "revive_client.rs"]
+mod revive_client;
 
 verus! {
 
@@ -376,8 +384,9 @@ include!("workspace_client.rs");
 include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
-#[path = "fenced_timeout_client.rs"]
-mod fenced_timeout_client;
+include!("fenced_timeout_client.rs");
+include!("operation_context_client.rs");
+include!("fenced_driver_client.rs");
 
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;

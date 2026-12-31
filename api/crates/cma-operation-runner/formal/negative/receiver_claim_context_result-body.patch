@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1049,3 +1049,2 @@
+                 left == right
+-                    && provider_object_frame_matches(left_claim, right_claim)
+                     && provider_object_frame_matches(left_controller, right_controller)

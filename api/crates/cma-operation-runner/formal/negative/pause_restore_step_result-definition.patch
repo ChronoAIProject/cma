@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -14,3 +14,3 @@
+             match step {
+-                PauseRestoreStep::Skip => !parked,
++                PauseRestoreStep::Skip => !parked || observed.generation != Some(generation),
+                 PauseRestoreStep::Refuse => parked && !exact,

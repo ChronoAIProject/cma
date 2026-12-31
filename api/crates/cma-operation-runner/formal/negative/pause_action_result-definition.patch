@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -13,5 +13,6 @@
+         && kind is PauseSandbox && status is Pausing;
+-    &&& (result is Refuse <==> !admitted)
+-    &&& (result is Suspend <==> admitted && phase is Executing)
+-    &&& (result is ConfirmCancellation <==> admitted && phase is FencingRollback)
++    (result is Refuse <==> !admitted) && (result is Suspend <==> admitted && phase is Executing)
++        && (result is ConfirmCancellation <==> admitted && phase is FencingRollback)
++        || result is Suspend && resource is Sandbox && kind is PauseSandbox
++            && status is Pausing && phase is Executing
+ }

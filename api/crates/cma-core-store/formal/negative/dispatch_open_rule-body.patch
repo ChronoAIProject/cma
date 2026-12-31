@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/transition_permit_rules.rs
++++ b/src/retained_provider_readback/transition_permit_rules.rs
+@@ -108,3 +108,3 @@
+ pub fn dispatch_open(phase: OpExecPhase) -> bool {
+-    matches!(phase, OpExecPhase::Executing)
++    matches!(phase, OpExecPhase::FencingRollback)
+ }

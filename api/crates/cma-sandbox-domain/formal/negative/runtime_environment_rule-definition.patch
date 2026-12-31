@@ -1,0 +1,7 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    matches <==> (
++    matches ==> (
+         retained.runtime_id@,

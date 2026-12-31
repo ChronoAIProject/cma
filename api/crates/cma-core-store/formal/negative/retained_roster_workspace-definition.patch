@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster_spec.rs
++++ b/src/sandbox_transactions/pause_roster_spec.rs
+@@ -11,3 +11,3 @@
+     ) -> bool {
+-        accepted == ((stored.0@, stored.1@) == (sandbox_id@, owner@))
++        accepted ==> ((stored.0@, stored.1@) == (sandbox_id@, owner@))
+     }

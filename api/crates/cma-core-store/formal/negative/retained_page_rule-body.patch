@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster.rs
++++ b/src/sandbox_transactions/pause_roster.rs
+@@ -24,3 +24,3 @@
+         None => Ok(true),
+-        Some(Ok(_)) => Ok(false),
++        Some(Ok(_)) => Ok(true),
+         Some(Err(error)) => Err(error),

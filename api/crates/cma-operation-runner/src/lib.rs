@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod fenced_timeout;
 pub mod memory_effect;
 pub mod memory_write;
+pub mod receiver;
 pub mod receiver_renewal;
 pub mod transaction;
 pub mod writer;

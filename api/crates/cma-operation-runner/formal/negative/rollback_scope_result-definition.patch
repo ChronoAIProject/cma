@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -52,1 +52,1 @@
+-    result == (!(cause is CreateCredentialExpiry)
++    (result && resource is Agent && operation is ProvisionSandbox) || result == (!(cause is CreateCredentialExpiry)

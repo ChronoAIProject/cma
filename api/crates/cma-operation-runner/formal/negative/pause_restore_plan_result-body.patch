@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -214,2 +214,3 @@
+     }
++    steps.pop();
+     steps

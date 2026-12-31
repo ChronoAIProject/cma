@@ -1,0 +1,12 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -47,8 +47,3 @@
+             },
+-        PauseLeaseAdvance::Install(next) => now_ms >= facts.5
+-            && if member == facts.4 {
+-                lease_reacquire_rule(incumbent, now_ms, Some(next))
+-            } else {
+-                lease_takeover_rule(incumbent, member, now_ms, Some(next))
+-            },
++        PauseLeaseAdvance::Install(_) => now_ms >= facts.5,
+     }

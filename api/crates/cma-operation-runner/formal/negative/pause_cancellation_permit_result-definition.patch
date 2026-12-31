@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -143,5 +143,6 @@
+         PauseCancellationPermit::Refuse => observed is StaleFence || observed is Superseded,
+         PauseCancellationPermit::NoDispatch =>
+-            observed == Confirmed::Applied(None) || observed == Confirmed::Replayed(None),
++            observed == Confirmed::Applied(None) || observed == Confirmed::Replayed(None)
++                || observed is StaleFence,
+         PauseCancellationPermit::Fence(permit) =>
+             observed == Confirmed::Applied(Some(permit)) || observed == Confirmed::Replayed(Some(permit)),
