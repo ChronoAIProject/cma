@@ -3,7 +3,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("worktree_recovery_records_spec.rs");
 
-use crate::agent_work::AgentCleanupDebt;
+use crate::agent_work::{AgentCleanupDebt, AgentEffect};
 use crate::typed_failure::TypedFailure;
 use crate::worktree::{Worktree, SANDBOX_HOME};
 use cma_types::{SubjectId, WorktreeId};
@@ -46,16 +46,23 @@ enum WorktreeAddAction {
     Add,
 }
 
+/// Keep the original fields only for a retained AddWorktree cleanup debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_add_evidence_rule(debt, result)))]
+pub fn retained_worktree_add_evidence(debt: &AgentCleanupDebt) -> Option<WorktreeAddFailureEvidence> {
+    if !matches!(debt.effect, AgentEffect::AddWorktree) {
+        return None;
+    }
+    Some(WorktreeAddFailureEvidence {
+        action: WorktreeAddAction::Add,
+        operation_id: debt.operation_id.clone(),
+        request_sha256: debt.request_sha256.clone(),
+    })
+}
+
 impl WorktreeAddFailureEvidence {
-    // formal: open — Prove the exact retained debt tag and payload projection.
+    // formal: core — Use the original cleanup debt and retain the exact evidence. | worktree_recovery_records::retained_worktree_add_evidence
     pub fn from_debt(debt: &AgentCleanupDebt) -> Option<Self> {
-        let worktree =
-            AgentCleanupDebt::worktree(debt.operation_id.clone(), debt.request_sha256.clone());
-        (debt == &worktree).then_some(Self {
-            action: WorktreeAddAction::Add,
-            operation_id: debt.operation_id.clone(),
-            request_sha256: debt.request_sha256.clone(),
-        })
+        retained_worktree_add_evidence(debt)
     }
 
     // formal: open — Prove the retained operation identity and request digest comparison.

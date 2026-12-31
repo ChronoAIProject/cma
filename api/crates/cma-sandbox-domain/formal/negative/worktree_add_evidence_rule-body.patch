@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_records.rs
++++ b/src/worktree_recovery_records.rs
+@@ -51,3 +51,3 @@
+ pub fn retained_worktree_add_evidence(debt: &AgentCleanupDebt) -> Option<WorktreeAddFailureEvidence> {
+-    if !matches!(debt.effect, AgentEffect::AddWorktree) {
++    if !matches!(debt.effect, AgentEffect::OpenConversation) {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_records_spec.rs
++++ b/src/worktree_recovery_records_spec.rs
+@@ -13,3 +13,3 @@
+     } else {
+-        result is None
++        result is None || result is Some
+     }

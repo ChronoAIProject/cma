@@ -3028,6 +3028,7 @@ items = [
     "worktree_recovery_records::AgentWorktreeRecovery::successor_worktree_id",
     "worktree_recovery_records::WorktreeAddFailureEvidence",
     "worktree_recovery_records::WorktreeAddFailureEvidence::from_debt",
+    "worktree_recovery_records::retained_worktree_add_evidence",
     "worktree_recovery_records::WorktreeAddFailureEvidence::matches",
     "worktree_recovery_records::WorktreeAddFailureEvidence::matches_recorded_worktree",
     "worktree_recovery_records::WorktreeAddFailureEvidence::operation_id",

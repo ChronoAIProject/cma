@@ -62,6 +62,40 @@ fn worktree_removal_checks_status_then_advances_one_revision() {
 }
 
 #[test]
+fn worktree_add_evidence_requires_the_original_effect() {
+    use cma_sandbox_domain::agent_work::{AgentCleanupDebt, AgentEffect};
+    use cma_sandbox_domain::worktree_recovery_records::WorktreeAddFailureEvidence;
+
+    for effect in [
+        AgentEffect::AddWorktree,
+        AgentEffect::MaterializeHome,
+        AgentEffect::OpenConversation,
+        AgentEffect::CloseProcess,
+        AgentEffect::RemoveHome,
+        AgentEffect::RemoveWorktree,
+    ] {
+        let debt = AgentCleanupDebt {
+            effect,
+            operation_id: "add-original".into(),
+            request_sha256: "recorded-digest".into(),
+        };
+        let accepted = WorktreeAddFailureEvidence::from_debt(&debt);
+        if effect == AgentEffect::AddWorktree {
+            assert_eq!(
+                serde_json::to_value(accepted.unwrap()).unwrap(),
+                serde_json::json!({
+                    "step": "add_worktree",
+                    "operation_id": "add-original",
+                    "request_sha256": "recorded-digest",
+                }),
+            );
+        } else {
+            assert_eq!(accepted, None, "{effect:?}");
+        }
+    }
+}
+
+#[test]
 fn creation_worktree_keeps_the_first_retained_original() {
     use cma_sandbox_domain::agent_work::AgentCleanupDebt;
     use cma_sandbox_domain::typed_failure::TypedFailure;
