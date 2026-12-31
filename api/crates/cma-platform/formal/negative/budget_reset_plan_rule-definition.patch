@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1406,6 +1406,6 @@
-         BudgetResetAction::ReadTransition => gap,
--        BudgetResetAction::At(seconds) => !gap && seconds == earlier,
--    }
--}
--
--}
-+        BudgetResetAction::At(seconds) => seconds == earlier,
-+    }
-+}
-+
-+}
+@@ -1405,3 +1405,3 @@
+     match action {
+-        BudgetResetAction::ReadTransition(timestamp) => gap && timestamp == earlier,
++        BudgetResetAction::ReadTransition(_) => gap,
+         BudgetResetAction::At(timestamp) => !gap && timestamp == earlier,

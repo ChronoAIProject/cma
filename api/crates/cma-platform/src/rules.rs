@@ -2608,16 +2608,16 @@ pub fn budget_day_offset(day: i32, epoch: i32) -> Option<u64> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum BudgetResetAction {
-    At(i64),
-    ReadTransition,
+pub enum BudgetResetAction<T> {
+    At(T),
+    ReadTransition(T),
 }
 
 /// A missing midnight uses the next transition. Otherwise use the earlier timestamp.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_reset_plan_rule(gap, earlier, result)))]
-pub fn budget_reset_plan(gap: bool, earlier: i64) -> BudgetResetAction {
+pub fn budget_reset_plan<T>(gap: bool, earlier: T) -> BudgetResetAction<T> {
     if gap {
-        BudgetResetAction::ReadTransition
+        BudgetResetAction::ReadTransition(earlier)
     } else {
         BudgetResetAction::At(earlier)
     }

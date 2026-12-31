@@ -5,7 +5,7 @@ use jiff::tz::{self, TimeZone, TimeZoneDatabase};
 
 use crate::rules::budget_timezone_name_allowed;
 
-// formal: blocked — Jiff's IANA timezone database supplies the accepted aliases and exact timezone value. | rules::budget_timezone_name_allowed
+// formal: core — Check the original name bytes before reading the timezone from Jiff. | rules::budget_timezone_name_allowed
 fn resolve_in(database: &TimeZoneDatabase, name: &str) -> Option<TimeZone> {
     if !budget_timezone_name_allowed(name.as_bytes()) {
         return None;

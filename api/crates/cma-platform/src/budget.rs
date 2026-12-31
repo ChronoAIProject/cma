@@ -39,7 +39,7 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
-    // formal: blocked — Jiff's IANA timezone database must resolve the validated name. | budget::BudgetPolicy::validate_limits, rules::budget_timezone_name_allowed
+    // formal: core — Check the proved limits before resolving the configured timezone. | budget::BudgetPolicy::validate_limits, rules::budget_timezone_name_allowed
     pub fn validate(&self) -> Result<(), BudgetError> {
         self.validate_limits()?;
         timezone::resolve(&self.day_timezone).ok_or(BudgetError::InvalidPolicy)?;
@@ -55,7 +55,7 @@ impl BudgetPolicy {
         }
     }
 
-    // formal: blocked — Jiff and time supply the local date and its Julian day. | rules::budget_day_offset
+    // formal: core — Convert the local date and epoch to Julian days for the accounting day rule. | rules::budget_day_offset
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -64,12 +64,11 @@ impl BudgetPolicy {
             .map_err(|_| BudgetError::Unavailable)?;
         let epoch = time::Date::from_calendar_date(1970, time::Month::January, 1)
             .map_err(|_| BudgetError::Unavailable)?;
-        budget_day_offset(date.to_julian_day(), epoch.to_julian_day())
-            .ok_or(BudgetError::Unavailable)
+        budget_day_offset(date.to_julian_day(), epoch.to_julian_day()).ok_or(BudgetError::Unavailable)
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
-    // formal: blocked — Jiff supplies tomorrow's local midnight and timezone transitions. | rules::budget_reset_plan, cma_kit_mongo::integer::unsigned_value
+    // formal: core — Apply the reset plan to Jiff's exact midnight timestamp and offset kind. | rules::budget_reset_plan, cma_kit_mongo::integer::unsigned_value
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -80,20 +79,19 @@ impl BudgetPolicy {
         let midnight = zone.to_ambiguous_timestamp(tomorrow.at(0, 0, 0, 0));
         let gap = matches!(midnight.offset(), jiff::tz::AmbiguousOffset::Gap { .. });
         let earlier = midnight.earlier().map_err(|_| BudgetError::Unavailable)?;
-        let second = match budget_reset_plan(gap, earlier.as_second()) {
-            BudgetResetAction::At(seconds) => seconds,
+        let reset = match budget_reset_plan(gap, earlier) {
+            BudgetResetAction::At(timestamp) => timestamp,
             // The clock can jump across midnight. The day starts at the transition.
-            BudgetResetAction::ReadTransition => zone
-                .following(earlier)
+            BudgetResetAction::ReadTransition(timestamp) => zone
+                .following(timestamp)
                 .next()
                 .ok_or(BudgetError::Unavailable)?
-                .timestamp()
-                .as_second(),
+                .timestamp(),
         };
-        unsigned_value(second).ok_or(BudgetError::Unavailable)
+        unsigned_value(reset.as_second()).ok_or(BudgetError::Unavailable)
     }
 
-    // formal: blocked — Jiff supplies the timezone and timestamp range and converts seconds to the zoned instant. | rules::budget_timezone_name_allowed, cma_kit_mongo::integer::signed_value
+    // formal: core — Resolve the configured timezone, then pass checked signed seconds to Jiff. | rules::budget_timezone_name_allowed, cma_kit_mongo::integer::signed_value
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
@@ -263,7 +261,7 @@ impl BudgetSettings {
         )
     }
 
-    // formal: blocked — Jiff and time provide timezone and period resolution in the supplied budget policies. | rules::budget_policy_entry_allowed, rules::budget_has_required_policies, rules::budget_model_count_allowed, rules::budget_owner_count_allowed
+    // formal: core — Apply the collection gates and policy validations to the original settings in order. | rules::budget_policy_entry_allowed, rules::budget_has_required_policies, rules::budget_model_count_allowed, rules::budget_owner_count_allowed
     pub fn validate(&self) -> Result<(), BudgetError> {
         use crate::rules::{
             budget_has_required_policies, budget_model_count_allowed, budget_owner_count_allowed,

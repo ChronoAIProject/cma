@@ -114,7 +114,7 @@ struct CloudSpendPolicyWire {
 }
 
 impl Serialize for CloudSpendPolicy {
-    // formal: blocked — Serde writes the existing cloud policy record from the exact fields. | budget::platform::cloud_wire_fields
+    // formal: core — Pass the proved cloud fields to the original Serde writer. | budget::platform::cloud_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (run_rate_units_per_day, max_observation_age_seconds) = cloud_wire_fields(self);
         CloudSpendPolicyWire {
@@ -126,7 +126,7 @@ impl Serialize for CloudSpendPolicy {
 }
 
 impl<'de> Deserialize<'de> for CloudSpendPolicy {
-    // formal: blocked — Serde supplies the existing cloud fields or returns its original codec error. | budget::platform::cloud_from_wire_fields
+    // formal: core — Reconstruct the cloud policy from the original Serde reader's fields. | budget::platform::cloud_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = CloudSpendPolicyWire::deserialize(deserializer)?;
         Ok(cloud_from_wire_fields(
@@ -145,7 +145,7 @@ struct SpendLevelsWire {
 }
 
 impl Serialize for SpendLevels {
-    // formal: blocked — Serde writes the existing spend-level record from the exact fields. | budget::platform::levels_wire_fields
+    // formal: core — Pass the proved spend levels to the original Serde writer. | budget::platform::levels_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (warning, stop, disposable) = levels_wire_fields(self);
         SpendLevelsWire {
@@ -158,7 +158,7 @@ impl Serialize for SpendLevels {
 }
 
 impl<'de> Deserialize<'de> for SpendLevels {
-    // formal: blocked — Serde supplies the existing level fields or returns its original codec error. | budget::platform::levels_from_wire_fields
+    // formal: core — Reconstruct spend levels from the original Serde reader's fields. | budget::platform::levels_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = SpendLevelsWire::deserialize(deserializer)?;
         Ok(levels_from_wire_fields(

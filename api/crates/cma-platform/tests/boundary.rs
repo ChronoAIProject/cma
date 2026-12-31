@@ -1328,6 +1328,22 @@ fn budget_quote_binds_model_fingerprint_and_token_units() {
         model.quote(&policy, &request),
         Err(BudgetError::Unavailable)
     );
+    let invalid_owner = BudgetPolicy {
+        day_timezone: "Not/A_Timezone".into(),
+        ..policy.clone()
+    };
+    assert_eq!(
+        model.quote(&invalid_owner, &request),
+        Err(BudgetError::InvalidPolicy)
+    );
+    let invalid_model = RequestModelPolicy {
+        input_overhead_tokens: 0,
+        ..model
+    };
+    assert_eq!(
+        invalid_model.quote(&policy, &request),
+        Err(BudgetError::InvalidPolicy)
+    );
 }
 
 #[test]

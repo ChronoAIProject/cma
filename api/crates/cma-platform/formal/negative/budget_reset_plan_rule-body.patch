@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2618,3 +2618,3 @@
- pub fn budget_reset_plan(gap: bool, earlier: i64) -> BudgetResetAction {
--    if gap {
-+    if !gap {
-         BudgetResetAction::ReadTransition
+@@ -2619,3 +2619,3 @@
+     if gap {
+-        BudgetResetAction::ReadTransition(earlier)
++        BudgetResetAction::At(earlier)
+     } else {

@@ -1399,12 +1399,12 @@ pub open spec fn budget_day_offset_rule(
     }
 }
 
-pub open spec fn budget_reset_plan_rule(
-    gap: bool, earlier: i64, action: BudgetResetAction,
+pub open spec fn budget_reset_plan_rule<T>(
+    gap: bool, earlier: T, action: BudgetResetAction<T>,
 ) -> bool {
     match action {
-        BudgetResetAction::ReadTransition => gap,
-        BudgetResetAction::At(seconds) => !gap && seconds == earlier,
+        BudgetResetAction::ReadTransition(timestamp) => gap && timestamp == earlier,
+        BudgetResetAction::At(timestamp) => !gap && timestamp == earlier,
     }
 }
 
