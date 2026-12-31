@@ -23,9 +23,13 @@ use crate::{work_schema::numbered_phase, CoreStore};
 
 pub mod rules;
 
+#[cfg(test)]
+mod authority_tests;
+
 use rules::{
-    allocation_marker_forms, cold_dispatch_identity, journaled_marker, AllocationMarker,
-    ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+    allocation_marker_forms, cold_dispatch_identity, journaled_marker, provider_live_authority,
+    provider_receipt_authority, AllocationMarker, ColdAllocationTarget, ColdDispatch,
+    ColdDispatchContext, ColdDispatchRefusal, ReceiptEquality,
 };
 
 struct MongoAllocationDispatch {
@@ -61,13 +65,15 @@ impl CoreStore {
 }
 
 impl MongoAllocationDispatch {
-    // formal: open — Require the numbered live phase and the exact original journal marker before granting send authority.
+    // formal: core — Render the live numbered filter and bind it to the original journaled dispatch. | BSON | rules::provider_live_authority selects the current phase and live requirement, and numbered_phase::sandbox_phase_filter renders the exact lease guards.
     fn authority(&self) -> Result<Document> {
-        let marker = journaled_cold_allocation_dispatch(&self.context).map_err(|_| invalid())?;
         let context = &self.context;
+        let dispatch = cold_dispatch_parts(context).map_err(|_| invalid())?;
+        let authority = provider_live_authority(context.lease.phase, dispatch);
+        let marker = render_marker(authority.marker);
         Ok(doc! {"$and": [
             numbered_phase::sandbox_phase_filter(
-                "provisioning",
+                authority.status,
                 &numbered_phase::SandboxPhaseContext {
                     is_sandbox: matches!(&context.resource, OperationResource::Sandbox),
                     sandbox_id: &context.sandbox_id,
@@ -77,25 +83,22 @@ impl MongoAllocationDispatch {
                     attempt: context.attempt,
                     quiescence_target: &context.quiescence_target,
                 },
-                context.lease.phase,
-                true,
+                authority.phase,
+                authority.require_live_lease,
             ).map_err(|_| invalid())?,
-            {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
+            {"$expr": {"$eq": [authority.marker_path, {"$literal": marker}]}},
         ]})
     }
 
     /// A POST authorized before R1 may return after takeover. Persist its
     /// outcome against the original dispatch without granting new send authority.
-    // formal: open — Bind a returning POST to the original dispatch marker, Sandbox and operation ID.
+    // formal: core — Render the returning POST selector with its original dispatch and operation. | BSON | rules::provider_receipt_authority supplies the exact ordered equalities without live-lease fields.
     fn receipt_authority(&self) -> Result<Document> {
-        let marker = journaled_cold_allocation_dispatch(&self.context).map_err(|_| invalid())?;
+        let dispatch = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
+        let authority = provider_receipt_authority(dispatch);
         Ok(doc! {
-            "_id": self.context.sandbox_id.as_str(),
-            "$and": [
-                {"$expr": {"$eq": ["$status", "provisioning"]}},
-                {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
-                {"$expr": {"$eq": ["$op_lease.op_id", {"$literal": &self.context.lease.op_id}]}},
-            ],
+            authority.sandbox_path: authority.sandbox_id,
+            "$and": Vec::from(authority.terms.map(render_receipt_equality)),
         })
     }
 
@@ -374,6 +377,21 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
             .map_err(unavailable)?;
         Ok(result.matched_count == 1)
     }
+}
+
+// formal: blocked — Encode each supplied receipt comparison in its specified BSON shape. | BSON Document | rules::provider_receipt_authority fixes the fields, values and ordered comparisons.
+fn render_receipt_equality(term: ReceiptEquality<'_>) -> Document {
+    let (path, operand) = match term {
+        ReceiptEquality::Status { path, value } => (path, bson::Bson::from(value)),
+        ReceiptEquality::Marker { path, marker } => (
+            path,
+            bson::Bson::Document(doc! { "$literal": render_marker(marker) }),
+        ),
+        ReceiptEquality::Operation { path, id } => {
+            (path, bson::Bson::Document(doc! { "$literal": id }))
+        }
+    };
+    doc! { "$expr": { "$eq": [path, operand] } }
 }
 
 // formal: core — Convert the qualified identity into the original owned provider fields. | legacy allocation record | rules::cold_dispatch_identity qualifies the original allocation.

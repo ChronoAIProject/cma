@@ -1,12 +1,19 @@
 use cma_core_store::{
     create_rollback::create_allocation_dispatch::{
         cold_allocation_dispatch, cold_allocation_dispatch_forms,
-        journaled_cold_allocation_dispatch, rules::cold_allocation_name_matches,
+        journaled_cold_allocation_dispatch,
+        rules::{
+            cold_allocation_name_matches, provider_live_authority, provider_receipt_authority,
+            ColdDispatch, ReceiptEquality,
+        },
     },
     CoreStore,
 };
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
-use layer2_core::{sandbox::store::SandboxStoreError, SandboxId};
+use layer2_core::{
+    sandbox::{lifecycle::OpExecPhase, store::SandboxStoreError},
+    SandboxId,
+};
 use mongodb::{
     bson::{deserialize_from_document, doc},
     Client,
@@ -160,4 +167,64 @@ async fn journal_binds_the_admitted_cold_allocation() {
         layer3_adapter::AdapterError::Rejected(ref message)
             if message == "Create provider dispatch has no matching durable authority"
     ));
+}
+
+#[test]
+fn live_authority_retains_current_phase_and_original_dispatch() {
+    let dispatch = dispatch();
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        let live = provider_live_authority(phase, dispatch);
+        assert_eq!(live.phase, phase);
+        assert_eq!(live.status, "provisioning");
+        assert!(live.require_live_lease);
+        assert_eq!(live.marker_path, "$op_create_allocation_dispatch");
+        assert_eq!(live.marker.dispatch.originating_fence, 6);
+        assert_eq!(live.marker.dispatch.operation_id, "create-a");
+        let version = live.marker.version.unwrap();
+        assert_eq!((version.field, version.value), ("provider_post_version", 1));
+    }
+}
+
+#[test]
+fn receipt_authority_keeps_the_original_sandbox_and_operation() {
+    let dispatch = dispatch();
+    let authority = provider_receipt_authority(dispatch);
+    assert_eq!(
+        (authority.sandbox_path, authority.sandbox_id),
+        ("_id", "sbx-original")
+    );
+    let [status, marker, operation] = authority.terms;
+    assert!(matches!(
+        status,
+        ReceiptEquality::Status {
+            path: "$status",
+            value: "provisioning"
+        }
+    ));
+    let ReceiptEquality::Marker { path, marker } = marker else {
+        panic!("the marker equality must follow the status");
+    };
+    assert_eq!(path, "$op_create_allocation_dispatch");
+    assert_eq!(marker.dispatch.operation_id, "create-a");
+    assert_eq!(marker.dispatch.originating_fence, 6);
+    assert_eq!(marker.version.unwrap().value, 1);
+    assert!(matches!(
+        operation,
+        ReceiptEquality::Operation {
+            path: "$op_lease.op_id",
+            id: "create-a"
+        }
+    ));
+}
+
+fn dispatch() -> ColdDispatch<'static> {
+    ColdDispatch {
+        sandbox_id: "sbx-original",
+        allocation_id: "sbx-sbx-original",
+        operation_id: "create-a",
+        originating_fence: 6,
+        runtime_generation: 7,
+        bson_origin_fence: 6,
+        bson_runtime_generation: 7,
+    }
 }

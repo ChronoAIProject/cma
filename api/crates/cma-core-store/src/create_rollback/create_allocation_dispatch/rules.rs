@@ -1,7 +1,7 @@
 //! Identity and BSON marker decisions for the original cold Create allocation.
 
 use cma_kit_mongo::integer::signed_value;
-use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -149,4 +149,74 @@ pub fn allocation_marker_forms(dispatch: ColdDispatch<'_>) -> [AllocationMarker<
         },
         journaled_marker(dispatch),
     ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderLiveAuthority<'a> {
+    pub phase: OpExecPhase,
+    pub status: &'static str,
+    pub require_live_lease: bool,
+    pub marker_path: &'static str,
+    pub marker: AllocationMarker<'a>,
+}
+
+/// Require the current numbered phase and the live lease for the original dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(authority => ensures provider_live_authority_rule(phase, dispatch, &authority)))]
+pub fn provider_live_authority(
+    phase: OpExecPhase,
+    dispatch: ColdDispatch<'_>,
+) -> ProviderLiveAuthority<'_> {
+    ProviderLiveAuthority {
+        phase,
+        status: "provisioning",
+        require_live_lease: true,
+        marker_path: "$op_create_allocation_dispatch",
+        marker: journaled_marker(dispatch),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderReceiptAuthority<'a> {
+    pub sandbox_path: &'static str,
+    pub sandbox_id: &'a str,
+    pub terms: [ReceiptEquality<'a>; 3],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiptEquality<'a> {
+    Status {
+        path: &'static str,
+        value: &'static str,
+    },
+    Marker {
+        path: &'static str,
+        marker: AllocationMarker<'a>,
+    },
+    Operation {
+        path: &'static str,
+        id: &'a str,
+    },
+}
+
+/// Attach a returning POST to its original Sandbox and dispatch, even after takeover.
+#[cfg_attr(verus_keep_ghost, verus_spec(authority => ensures provider_receipt_authority_rule(dispatch, &authority)))]
+pub fn provider_receipt_authority(dispatch: ColdDispatch<'_>) -> ProviderReceiptAuthority<'_> {
+    ProviderReceiptAuthority {
+        sandbox_path: "_id",
+        sandbox_id: dispatch.sandbox_id,
+        terms: [
+            ReceiptEquality::Status {
+                path: "$status",
+                value: "provisioning",
+            },
+            ReceiptEquality::Marker {
+                path: "$op_create_allocation_dispatch",
+                marker: journaled_marker(dispatch),
+            },
+            ReceiptEquality::Operation {
+                path: "$op_lease.op_id",
+                id: dispatch.operation_id,
+            },
+        ],
+    }
 }

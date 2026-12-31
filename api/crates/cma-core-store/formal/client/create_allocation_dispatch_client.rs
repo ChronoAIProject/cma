@@ -1,8 +1,9 @@
 use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
-    journaled_marker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+    journaled_marker, provider_live_authority, provider_receipt_authority, ColdAllocationTarget,
+    ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, ReceiptEquality,
 };
-use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -86,5 +87,38 @@ verus! {
             && (result@[1].version matches Some(version) && version.field@ == "provider_post_version"@ && version.value == 1)
             && example@[0].dispatch.bson_origin_fence == 2 && example@[1].dispatch.bson_runtime_generation == 4;
         assert(exact); // checks allocation_marker_forms_rule with create_allocation_dispatch_client::linked_allocation_marker_forms in create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
+    }
+
+    pub fn linked_provider_live_authority(dispatch: ColdDispatch<'_>, phase: OpExecPhase) {
+        let live = provider_live_authority(phase, dispatch);
+        let example = provider_live_authority(OpExecPhase::FencingRollback, ColdDispatch {
+            sandbox_id: "sbx-original", allocation_id: "sbx-sbx-original", operation_id: "create-a",
+            originating_fence: 6, runtime_generation: 7, bson_origin_fence: 6, bson_runtime_generation: 7,
+        });
+        let ghost exact = live.phase == phase && live.require_live_lease && live.marker.dispatch == dispatch
+            && live.status@ == "provisioning"@ && live.marker_path@ == "$op_create_allocation_dispatch"@
+            && (&live.marker.version matches Some(version) && version.field@ == "provider_post_version"@ && version.value == 1)
+            && example.phase is FencingRollback && example.marker.dispatch.bson_origin_fence == 6
+            && example.marker.dispatch.bson_runtime_generation == 7;
+        assert(exact); // checks provider_live_authority_rule with create_allocation_dispatch_client::linked_provider_live_authority in create_allocation_dispatch::live_authority_retains_current_phase_and_original_dispatch
+    }
+
+    pub fn linked_provider_receipt_authority(dispatch: ColdDispatch<'_>) {
+        let receipt = provider_receipt_authority(dispatch);
+        let example = provider_receipt_authority(ColdDispatch {
+            sandbox_id: "sbx-original", allocation_id: "sbx-sbx-original", operation_id: "create-a",
+            originating_fence: 6, runtime_generation: 7, bson_origin_fence: 6, bson_runtime_generation: 7,
+        });
+        let ghost exact = receipt.sandbox_path@ == "_id"@ && receipt.sandbox_id@ == dispatch.sandbox_id@
+            && (receipt.terms@[0] matches ReceiptEquality::Status { path, value }
+                && path@ == "$status"@ && value@ == "provisioning"@)
+            && (receipt.terms@[1] matches ReceiptEquality::Marker { path, marker }
+                && path@ == "$op_create_allocation_dispatch"@ && marker.dispatch == dispatch
+                && (marker.version matches Some(version) && version.field@ == "provider_post_version"@ && version.value == 1))
+            && (receipt.terms@[2] matches ReceiptEquality::Operation { path, id }
+                && path@ == "$op_lease.op_id"@ && id@ == dispatch.operation_id@)
+            && example.sandbox_id@ == "sbx-original"@
+            && (example.terms@[2] matches ReceiptEquality::Operation { id, .. } && id@ == "create-a"@);
+        assert(exact); // checks provider_receipt_authority_rule with create_allocation_dispatch_client::linked_provider_receipt_authority in create_allocation_dispatch::receipt_authority_keeps_the_original_sandbox_and_operation
     }
 }

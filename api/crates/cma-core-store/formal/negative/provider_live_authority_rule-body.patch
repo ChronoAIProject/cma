@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -171,3 +171,3 @@
+         status: "provisioning",
+-        require_live_lease: true,
++        require_live_lease: false,
+         marker_path: "$op_create_allocation_dispatch",

@@ -58,4 +58,26 @@ verus! {
         &&& forms@[0].dispatch == dispatch && forms@[0].version is None
         &&& journaled_marker_rule(dispatch, &forms@[1])
     }
+
+    pub open spec fn provider_live_authority_rule(
+        phase: OpExecPhase, dispatch: ColdDispatch<'_>, authority: &ProviderLiveAuthority<'_>,
+    ) -> bool {
+        &&& authority.phase == phase
+        &&& authority.status@ == "provisioning"@ && authority.require_live_lease
+        &&& authority.marker_path@ == "$op_create_allocation_dispatch"@
+        &&& journaled_marker_rule(dispatch, &authority.marker)
+    }
+
+    pub open spec fn provider_receipt_authority_rule(
+        dispatch: ColdDispatch<'_>, authority: &ProviderReceiptAuthority<'_>,
+    ) -> bool {
+        let terms = authority.terms@;
+        &&& authority.sandbox_path@ == "_id"@ && authority.sandbox_id@ == dispatch.sandbox_id@
+        &&& (terms[0] matches ReceiptEquality::Status { path, value }
+            && path@ == "$status"@ && value@ == "provisioning"@)
+        &&& (terms[1] matches ReceiptEquality::Marker { path, marker }
+            && path@ == "$op_create_allocation_dispatch"@ && journaled_marker_rule(dispatch, &marker))
+        &&& (terms[2] matches ReceiptEquality::Operation { path, id }
+            && path@ == "$op_lease.op_id"@ && id@ == dispatch.operation_id@)
+    }
 }

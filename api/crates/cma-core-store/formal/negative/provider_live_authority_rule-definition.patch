@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -65,3 +65,3 @@
+         &&& authority.phase == phase
+-        &&& authority.status@ == "provisioning"@ && authority.require_live_lease
++        &&& authority.status@ == "provisioning"@
+         &&& authority.marker_path@ == "$op_create_allocation_dispatch"@
