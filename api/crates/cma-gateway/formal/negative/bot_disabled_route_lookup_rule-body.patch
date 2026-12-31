@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -72,3 +72,3 @@
+ ) -> Option<&'static str> {
+-    if matches!(state, BotDeliveryState::Disabled) && connection.is_none() {
++    if matches!(state, BotDeliveryState::Disabled) && connection.is_some() {
+         Some("read_retained_route_key")

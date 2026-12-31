@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn bot_run_start_rule(pending: bool, result: BotRunStart) -> bool {
+-    (result is RunPending) <==> pending
++    (result is RunPending) ==> pending
+ }

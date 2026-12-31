@@ -1,5 +1,10 @@
 use axum::{
-    body::Body, extract::State, http::StatusCode, response::Response, routing::get, Router,
+    body::Body,
+    extract::State,
+    http::StatusCode,
+    response::Response,
+    routing::{get, post},
+    Router,
 };
 use cma_gateway::bot_setup::{
     is_connection_notification, request_json, request_reply_target, require_admitted_binding,
@@ -259,8 +264,7 @@ async fn setup_event_verification_preserves_scope_precedence_and_retained_snapsh
     let app = Router::new()
         .route(
             "/v1/events/cmaeg1.ev.fixture/context",
-            get(move |State(context): State<Context>| response(context.0))
-                .post(move |State(context): State<Context>| response(context.0)),
+            post(move |State(context): State<Context>| response(context.0)),
         )
         .route(
             "/v1/events/cmaeg1.ev.forbidden/context",

@@ -1,0 +1,7 @@
+--- a/src/rules/setup_attestation_spec.rs
++++ b/src/rules/setup_attestation_spec.rs
+@@ -73,3 +73,3 @@
+             (source@, time@) == (returned_source@, returned_time@),
+-        (_, _, None) => platform is None || occurred_at is None,
++        (_, _, None) => true,
+         _ => false,

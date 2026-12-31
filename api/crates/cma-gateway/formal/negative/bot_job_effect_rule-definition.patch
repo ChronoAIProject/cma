@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -7,3 +7,3 @@
+         Some(JobEffect::Cleanup) => job matches Some(BotJob::Cleanup | BotJob::Delete),
+-        Some(JobEffect::Configure { enabled }) => if *enabled { job matches Some(BotJob::Enable) } else { job matches Some(BotJob::Disable) },
++        Some(JobEffect::Configure { enabled }) => if *enabled { job matches Some(BotJob::Enable | BotJob::Disable) } else { job matches Some(BotJob::Disable) },
+         Some(JobEffect::Rotate) => job matches Some(BotJob::Rotate),

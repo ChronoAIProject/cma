@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -96,3 +96,3 @@
+ pub fn bot_cleanup_confirmed(channel_present: bool, key_count: Option<usize>) -> bool {
+-    !channel_present && matches!(key_count, Some(0))
++    !channel_present && matches!(key_count, Some(1))
+ }

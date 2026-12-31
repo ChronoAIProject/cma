@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -27,3 +27,3 @@
+         Some(step) => state is Disabled && connection.is_none() && step@ == "read_retained_route_key"@,
+-        None => !(state is Disabled) || connection.is_some(),
++        None => true,
+     }

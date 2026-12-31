@@ -1,0 +1,7 @@
+--- a/src/rules/setup_attestation.rs
++++ b/src/rules/setup_attestation.rs
+@@ -140,3 +140,3 @@
+     match (platform, occurred_at) {
+-        (Some(platform), Some(occurred_at)) => Some((platform, occurred_at)),
++        (Some(platform), Some(occurred_at)) => Some((occurred_at, platform)),
+         _ => None,

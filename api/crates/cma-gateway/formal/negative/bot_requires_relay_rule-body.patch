@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -116,3 +116,3 @@
+ pub fn bot_requires_relay(connection: Option<&str>) -> bool {
+-    connection.is_none()
++    connection.is_some()
+ }

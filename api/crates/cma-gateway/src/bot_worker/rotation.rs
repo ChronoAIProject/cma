@@ -2,15 +2,15 @@ use super::*;
 use crate::rules::bot_worker_rules::{
     reconcile_bot_route, replacement_generation, revoke_old_bot_key,
 };
+use crate::rules::bot_workflow::{
+    bot_disabled_route_lookup, bot_requires_relay, bot_rotation_fresh, BotDeliveryState,
+};
 use crate::rules::provider_readback::{rotation_readback, RotationReadback};
 
 impl BotWorker {
-    // Proof open — The replacement generation and relay route gate are verified. The legacy stored credentials and async recovery sequence still need correspondence.
+    // formal: core — Apply fresh rotation and exact credential readback before restoring or replacing retained keys. | rules::bot_workflow::bot_rotation_fresh
     pub(super) async fn rotate(&self, bot: &mut Bot) -> Result<(), BotError> {
-        let fresh = bot
-            .work
-            .as_ref()
-            .is_some_and(|work| work.step == "admitted");
+        let fresh = bot_rotation_fresh(bot.work.as_ref().map(|work| work.step.as_str()));
         self.step(bot, "read_rotation_channel").await?;
         let current = self
             .provider
@@ -99,7 +99,7 @@ impl BotWorker {
             .channel(bot)
             .await?
             .ok_or(BotError::Unavailable)?;
-        if bot.request.connection_ref.is_none() {
+        if bot_requires_relay(bot.request.connection_ref.as_deref()) {
             self.effect(bot, "set_replacement_callback").await?;
             self.provider
                 .set_callback(
@@ -131,7 +131,7 @@ impl BotWorker {
         self.settled(bot).await?;
         self.finish_rotation(bot, changed, replacement).await
     }
-    // Proof open — The relay route gate is verified. BotChannelObservation and the awaited provider readback and settlement still need correspondence.
+    // formal: core — Reconcile the replacement channel and route before retiring other keys and committing the same replacement. | rules::bot_worker_rules::reconcile_bot_route
     async fn finish_rotation(
         &self,
         bot: &mut Bot,
@@ -183,19 +183,24 @@ impl BotWorker {
             .complete(bot, &self.holder, bot.state.clone())
             .await
     }
-    // Proof open — Key exclusion is verified. The BotExternal inventory and route readback still need exact custody and revocation sequence correspondence.
+    // formal: core — Read the active route only for the disabled unconnected Bot and preserve every retained key. | rules::bot_workflow::bot_disabled_route_lookup
     pub(super) async fn retire_unused_keys(
         &self,
         bot: &mut Bot,
         retained: &BotCredentialSet,
     ) -> Result<(), BotError> {
-        let active_route_key =
-            if bot.state == BotState::Disabled && bot.request.connection_ref.is_none() {
-                self.step(bot, "read_retained_route_key").await?;
-                self.provider.active_route_key(bot).await?
-            } else {
-                None
-            };
+        let state = match bot.state {
+            BotState::Disabled => BotDeliveryState::Disabled,
+            _ => BotDeliveryState::Other,
+        };
+        let active_route_key = if let Some(step) =
+            bot_disabled_route_lookup(state, bot.request.connection_ref.as_deref())
+        {
+            self.step(bot, step).await?;
+            self.provider.active_route_key(bot).await?
+        } else {
+            None
+        };
         self.step(bot, "discover_obsolete_keys").await?;
         let keys = self.provider.keys(bot).await?;
         for key in keys {

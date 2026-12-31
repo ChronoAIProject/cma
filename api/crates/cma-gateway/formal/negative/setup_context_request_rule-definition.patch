@@ -1,0 +1,7 @@
+--- a/src/rules/setup_attestation_spec.rs
++++ b/src/rules/setup_attestation_spec.rs
+@@ -5,3 +5,3 @@
+         SetupContextRequest::Submit(retained) => activity == Some(*retained),
+-        SetupContextRequest::Fetch => activity.is_none(),
++        SetupContextRequest::Fetch => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules/setup_attestation_spec.rs
++++ b/src/rules/setup_attestation_spec.rs
+@@ -64,3 +64,3 @@
+         == (gateway@, "/v1/events/"@, reference@, "/reply-target"@)
+-        && result.credential@ == credential@ && result.body@ == "{}"@
++        && result.credential@ == credential@
+ }

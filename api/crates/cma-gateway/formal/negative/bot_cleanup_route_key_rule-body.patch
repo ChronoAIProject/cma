@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -87,3 +87,3 @@
+ pub fn bot_cleanup_route_key(role: BotKeyPurpose, key: &str) -> Option<&str> {
+-    if matches!(role, BotKeyPurpose::Route) {
++    if matches!(role, BotKeyPurpose::Agent) {
+         Some(key)

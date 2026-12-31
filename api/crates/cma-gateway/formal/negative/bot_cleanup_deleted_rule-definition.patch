@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn bot_cleanup_deleted_rule(job: Option<BotJob>, result: bool) -> bool {
+-    result <==> (job matches Some(BotJob::Delete))
++    result ==> (job matches Some(BotJob::Delete))
+ }

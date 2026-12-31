@@ -1,0 +1,7 @@
+--- a/src/rules/setup_attestation.rs
++++ b/src/rules/setup_attestation.rs
+@@ -15,3 +15,3 @@
+     match activity {
+-        Some(activity) => SetupContextRequest::Submit(activity),
++        Some(_) => SetupContextRequest::Fetch,
+         None => SetupContextRequest::Fetch,
