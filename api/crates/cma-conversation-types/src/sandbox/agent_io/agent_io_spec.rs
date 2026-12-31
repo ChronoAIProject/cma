@@ -8,7 +8,8 @@ pub mod checked {
         scope_input, ScopeInput,
     };
     pub use super::command_authority::{
-        authority_prefix, guild_authority_suffix, startup_authority_present, startup_operation_suffix,
+        authority_prefix, guild_authority_suffix, startup_authority_present,
+        startup_operation_suffix,
     };
     pub use super::event_result;
     pub use super::external_event::{
@@ -16,6 +17,10 @@ pub mod checked {
         external_event_key_inputs, external_event_length, external_event_text_allowed,
         render_runtime_reference, runtime_reference_text, validate_event_fields, EventText,
         ExternalEventField,
+    };
+    pub use super::input::AgentContent as AgentContentValue;
+    pub use super::interaction_input::{
+        first_input_event, input_from_text, AgentInput as AgentInputValue,
     };
 }
 

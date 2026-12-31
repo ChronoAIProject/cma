@@ -1,123 +1,75 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("interaction_input_spec.rs");
+
 use serde::{Deserialize, Serialize};
 
-use super::super::{AgentOperationError, MAX_AGENT_MESSAGE_BYTES};
+use super::input::AgentContent;
+use super::ExternalEventContext;
 use crate::sandbox::task_acceptance::TaskAcceptanceIntent;
 
-const MAX_CONTENT_ITEMS: usize = 32;
-
-pub use cma_conversation_types::sandbox::agent_io::{AgentAttachmentReference, AgentContent};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentInput {
-    pub content: Vec<AgentContent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(rename = "AgentInput", deny_unknown_fields)
+)]
+pub struct AgentInput<Context = ExternalEventContext> {
+    pub content: Vec<AgentContent<Context>>,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub task_acceptance: Option<TaskAcceptanceIntent>,
 }
 
-impl AgentInput {
+impl AgentInput<ExternalEventContext> {
+    // formal: core — Construct exactly one text item from the converted string without task intent. | Into<String> | Pass the converted text unchanged to the verified constructor. | sandbox::agent_io::interaction_input::input_from_text
     pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            content: vec![AgentContent::Text { text: text.into() }],
-            task_acceptance: None,
-        }
+        input_from_text(text.into())
     }
 
-    /// Merge adjacent text items without changing any whitespace or bytes.
-    pub fn canonical(&self) -> Result<Self, AgentOperationError> {
-        if self.content.is_empty() || self.content.len() > MAX_CONTENT_ITEMS {
-            return Err(invalid("input content count is invalid"));
-        }
-        let mut content = Vec::new();
-        let mut bytes = 0usize;
-        let mut meaningful = false;
-        let mut external = false;
-        for item in &self.content {
-            match item {
-                AgentContent::Text { text } => {
-                    bytes = bytes
-                        .checked_add(text.len())
-                        .ok_or_else(|| invalid("input is too large"))?;
-                    if bytes > MAX_AGENT_MESSAGE_BYTES {
-                        return Err(invalid("input is too large"));
-                    }
-                    meaningful |= !text.trim().is_empty();
-                    if let Some(AgentContent::Text { text: previous }) = content.last_mut() {
-                        previous.push_str(text);
-                    } else {
-                        content.push(item.clone());
-                    }
-                }
-                AgentContent::ExternalEvent { context } => {
-                    if external {
-                        return Err(invalid("only one external event is allowed"));
-                    }
-                    external = true;
-                    context.validate()?;
-                    bytes += context.runtime_reference().len();
-                    content.push(item.clone());
-                }
-                AgentContent::Attachment { reference } => {
-                    if !valid_label(&reference.id, 256)
-                        || !valid_label(&reference.media_type, 128)
-                        || !reference.media_type.contains('/')
-                        || reference.sha256.len() != 64
-                        || !reference
-                            .sha256
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                        || reference.size_bytes == 0
-                    {
-                        return Err(invalid("attachment reference is invalid"));
-                    }
-                    meaningful = true;
-                    content.push(item.clone());
-                }
-            }
-        }
-        if bytes > MAX_AGENT_MESSAGE_BYTES {
-            return Err(invalid("input is too large"));
-        }
-        if !meaningful {
-            return Err(invalid("input must contain content"));
-        }
-        if external && self.task_acceptance.is_some() {
-            return Err(invalid("task acceptance requires ordinary Agent input"));
-        }
-        Ok(Self {
-            content,
-            task_acceptance: self
-                .task_acceptance
-                .as_ref()
-                .map(TaskAcceptanceIntent::canonical)
-                .transpose()?,
-        })
-    }
-
-    /// Current runtime dispatch accepts text. Refuse attachments explicitly;
-    /// silently dropping them would change both the prompt and its fingerprint.
-    pub(super) fn into_text(self) -> Result<String, AgentOperationError> {
-        let canonical = self.canonical()?;
-        let mut text = String::new();
-        for item in canonical.content {
-            match item {
-                AgentContent::Text { text: part } => text.push_str(&part),
-                AgentContent::ExternalEvent { context } => {
-                    text.push_str(&context.runtime_reference())
-                }
-                AgentContent::Attachment { .. } => {
-                    return Err(AgentOperationError::ContentUnsupported)
-                }
-            }
-        }
-        Ok(text)
+    // formal: core — Borrow the first retained event context. | serde_json::Value | Forward the entire input to the checked selection on its concrete context type. | sandbox::agent_io::interaction_input::first_input_event
+    pub fn external_event(&self) -> Option<&ExternalEventContext> {
+        first_input_event(self)
     }
 }
 
-fn valid_label(value: &str, limit: usize) -> bool {
-    !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+// Rule — Construct a single text item containing the original string and no task acceptance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures input_text_rule(&text, &result)))]
+pub fn input_from_text<Context>(text: String) -> AgentInput<Context> {
+    let mut content = Vec::new();
+    content.push(AgentContent::Text { text });
+    AgentInput {
+        content,
+        task_acceptance: None,
+    }
 }
 
-pub(super) fn invalid(detail: &str) -> AgentOperationError {
-    AgentOperationError::InvalidRequest(detail.into())
+// Rule — Borrow the external-event context of the earliest event item, or return absence if no event exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures earliest_input_event(input, result)))]
+pub fn first_input_event<Context>(input: &AgentInput<Context>) -> Option<&Context> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= input.content.len(),
+            forall|i: int| 0 <= i < index ==> !is_event(input.content@[i]),
+        decreases input.content.len() - index,
+    ))]
+    while index < input.content.len() {
+        if let AgentContent::ExternalEvent { context } = &input.content[index] {
+            let selected = Some(context);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(selected matches Some(value) && *value == *context);
+                assert(event_at(input, index as int, *context));
+                assert(any_earliest_event(input, *context));
+            }
+            return selected;
+        }
+        index += 1;
+    }
+    None
 }

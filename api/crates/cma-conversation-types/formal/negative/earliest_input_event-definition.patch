@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input_spec.rs
++++ b/src/sandbox/agent_io/interaction_input_spec.rs
+@@ -23,3 +23,3 @@
+         Some(context) => any_earliest_event(input, *context),
+-        None => forall|i: int| 0 <= i < input.content@.len() ==> !is_event(input.content@[i]),
++        None => true,
+     }

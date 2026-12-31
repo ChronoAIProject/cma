@@ -1,17 +1,9 @@
-use super::{AgentCommand, AgentCommandEnvelope, AgentContent, AgentInput};
+use super::{AgentCommand, AgentCommandEnvelope, AgentContent};
 
 pub use cma_conversation_types::sandbox::agent_io::{
     external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES,
 };
 
-impl AgentInput {
-    pub fn external_event(&self) -> Option<&ExternalEventContext> {
-        self.content.iter().find_map(|item| match item {
-            AgentContent::ExternalEvent { context } => Some(context),
-            _ => None,
-        })
-    }
-}
 impl AgentCommand {
     pub fn external_event_mut(&mut self) -> Option<&mut ExternalEventContext> {
         let input = match self {

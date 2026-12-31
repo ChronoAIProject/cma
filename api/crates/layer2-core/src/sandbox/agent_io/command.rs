@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::super::{
     AgentApprovalDecision, AgentOperationError, AgentOperationIntent, AgentOperationKind,
 };
-use super::input::invalid;
+use super::input::{invalid, AgentInputPolicy};
 use super::AgentInput;
 
 pub use cma_conversation_types::sandbox::agent_io::AgentInputOrder;

@@ -31,6 +31,7 @@ pub(in crate::sandbox) mod execution_dispatch;
 mod external_event;
 mod external_event_read;
 pub use external_event_read::ExternalContextObservation;
+#[path = "input_policy.rs"]
 mod input;
 mod interruption;
 mod retained_input;
@@ -96,7 +97,7 @@ pub use event::{
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
 pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
-pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
+pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 mod preparation_diagnostics;
 pub(super) use preparation_diagnostics::InterruptTiming;
 pub use preparation_diagnostics::{

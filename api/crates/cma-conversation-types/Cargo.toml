@@ -23,6 +23,36 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define the retained Agent input and task request values."
+items = [
+    "sandbox::agent_io::AgentInput",
+    "sandbox::agent_io::AgentInput::content",
+    "sandbox::agent_io::AgentInput::external_event",
+    "sandbox::agent_io::AgentInput::task_acceptance",
+    "sandbox::agent_io::AgentInput::text",
+    "sandbox::task_acceptance",
+    "sandbox::task_acceptance::TaskAcceptanceAction",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Declare",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Declare::requirements",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry::after_turn_sequence",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry::task_id",
+    "sandbox::task_acceptance::TaskAcceptanceIntent",
+    "sandbox::task_acceptance::TaskAcceptanceIntent::action",
+    "sandbox::task_acceptance::TaskAcceptanceIntent::version",
+    "sandbox::task_acceptance::TaskRequirement",
+    "sandbox::task_acceptance::TaskRequirement::evidence",
+    "sandbox::task_acceptance::TaskRequirement::id",
+    "sandbox::task_acceptance::TaskRequirement::required",
+    "sandbox::task_acceptance::TaskRequirementEvidence",
+    "sandbox::task_acceptance::TaskRequirementEvidence::Deliverable",
+    "sandbox::task_acceptance::TaskRequirementEvidence::Deliverable::resource",
+    "sandbox::task_acceptance::TaskRequirementEvidence::PlanStep",
+    "sandbox::task_acceptance::TaskRequirementEvidence::PlanStep::title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define conversation values and validate their inputs. Render external event references for runtime prompts."
 items = [
     "ConversationValueError", "ConversationValueError::InvalidRequest",
