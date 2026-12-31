@@ -1,3 +1,4 @@
+use cma_pools::armed_wake::{wake_registration, WakeWait};
 use cma_pools::qualification_read::qualified_target_id;
 use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
 use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, serves_lane as serves_admin_lane, AdminWatch};
@@ -146,6 +147,15 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_wake_registration<T>(source: Option<T>) {
+    let defined = wake_registration(Some(71u64));
+    assert(defined matches WakeWait::Registered(value) && value == 71); // checks wake_registration_rule with check_wake_registration in armed_pool_wake_retains_a_change_before_first_poll
+    let absent = wake_registration::<u64>(None);
+    assert(absent is Never);
+    let observed = wake_registration(source);
+    assert(match observed { WakeWait::Registered(value) => source == Some(value), WakeWait::Never => source.is_none() });
 }
 
 pub fn check_qualified_target_id(pool_id: &str) {

@@ -26,6 +26,31 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn armed_pool_wake_retains_a_change_before_first_poll() {
+    use cma_pools::armed_wake::ArmedWake;
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    use tokio::sync::Notify;
+
+    let notify = Notify::new();
+    let armed = ArmedWake::arm(Some(&notify));
+    notify.notify_waiters();
+    let waiter = std::pin::pin!(armed.wait());
+    let cx = &mut Context::from_waker(Waker::noop());
+    assert_eq!(waiter.poll(cx), Poll::Ready(()));
+
+    let mut waiting = std::pin::pin!(ArmedWake::arm(Some(&notify)).wait());
+    assert_eq!(waiting.as_mut().poll(cx), Poll::Pending);
+    notify.notify_waiters();
+    assert_eq!(waiting.poll(cx), Poll::Ready(()));
+
+    let mut missing = std::pin::pin!(ArmedWake::arm(None).wait());
+    assert_eq!(missing.as_mut().poll(cx), Poll::Pending);
+    notify.notify_waiters();
+    assert_eq!(missing.poll(cx), Poll::Pending);
+}
+
+#[test]
 fn release_pointer_port_preserves_the_observed_lane_and_wire_outcome() {
     use async_trait::async_trait;
     use cma_pools::runtime_pointer_source::{

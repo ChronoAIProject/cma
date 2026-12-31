@@ -11,6 +11,7 @@ cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -85,6 +86,15 @@ items = [
     "legacy_drain::legacy_pool_can_drain",
     "legacy_drain::legacy_selected_pool",
     "legacy_drain::reconcile_legacy",
+    "armed_wake",
+    "armed_wake::WakeWait",
+    "armed_wake::WakeWait::Never",
+    "armed_wake::WakeWait::Registered",
+    "armed_wake::WakeWait::Registered::0",
+    "armed_wake::ArmedWake",
+    "armed_wake::ArmedWake::arm",
+    "armed_wake::ArmedWake::wait",
+    "armed_wake::wake_registration",
     "admin_view",
     "admin_view::project",
     "admin_view::serves_lane",

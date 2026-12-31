@@ -1,60 +1,57 @@
-//! Warm Pool v2 controllers: single-track lane releases, shard-filtered pool
-//! target reconciliation, on-demand cold pools, operator administration and
-//! startup that never holds readiness on pool capacity.
-//!
-//! Controllers reach durable state, the provider's watch cache, post-commit
-//! wakeups and shard placement only through the seams in [`ports`].
-pub(crate) mod admin_service;
-pub(crate) mod bridge;
-pub(crate) mod cold;
-pub(crate) mod commit_events;
-pub(crate) mod failpoints;
-pub(crate) mod metrics;
-pub(crate) mod ports;
-#[cfg(feature = "qualification-hooks")]
-pub(crate) mod qual_ctl;
-pub(crate) mod reconciler;
-pub(crate) mod release_controller;
-pub(crate) mod release_source;
-pub(crate) mod scheduler;
-pub(crate) mod startup;
-pub(crate) mod store_bridge;
+//! Register warm pool wake listeners before starting a controller pass.
 
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-pub(crate) use tests::test_pool_configuration;
-
+use std::future::{pending, Future};
 use std::pin::Pin;
-
-type ProviderAuthority = cma_pools::provider_authority::Authority<
-    ports::PoolTargetRecord,
-    ports::WarmPoolV2Error,
-    crate::telemetry::evidence::Stamp,
->;
-
 use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
 
-/// A change waiter registered before a controller pass. `notify_waiters` keeps no permit,
-/// so a waiter created after the pass would miss a change that landed while it ran.
-pub(crate) struct ArmedWake<'a>(Option<Pin<Box<Notified<'a>>>>);
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("armed_wake_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WakeWait<T> {
+    Registered(T),
+    Never,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wake_registration_rule(source, result)))]
+pub fn wake_registration<T>(source: Option<T>) -> WakeWait<T> {
+    match source {
+        Some(source) => WakeWait::Registered(source),
+        None => WakeWait::Never,
+    }
+}
+
+/// A change waiter registered before a controller pass. `notify_waiters`
+/// keeps no permit, so a waiter created after the pass can miss that change.
+pub struct ArmedWake<'a>(Option<Pin<Box<Notified<'a>>>>);
 
 impl<'a> ArmedWake<'a> {
-    /// Register for the next change now; without a notifier the wait never resolves.
-    pub(crate) fn arm(notify: Option<&'a Notify>) -> Self {
-        Self(notify.map(|notify| {
-            let mut notified = Box::pin(notify.notified());
-            notified.as_mut().enable();
-            notified
-        }))
+    /// Register now. Without a notifier the wait never resolves.
+    // formal: core — Register only against the supplied notifier, before returning the wait. | armed_wake::wake_registration
+    pub fn arm(notify: Option<&'a Notify>) -> Self {
+        let wait = match wake_registration(notify) {
+            WakeWait::Registered(notify) => {
+                let mut notified = Box::pin(notify.notified());
+                notified.as_mut().enable();
+                Some(notified)
+            }
+            WakeWait::Never => None,
+        };
+        Self(wait)
     }
 
-    /// Resolve on the first change since [`Self::arm`], including one already signalled.
-    pub(crate) async fn wait(self) {
-        match self.0 {
-            Some(notified) => notified.await,
-            None => std::future::pending().await,
+    /// Resolve on the first change since registration, including one already signalled.
+    // formal: core — Await the registered waiter or suspend without a notifier. | armed_wake::wake_registration
+    pub fn wait(self) -> impl Future<Output = ()> + use<'a> {
+        let waiter = wake_registration(self.0);
+        async move {
+            match waiter {
+                WakeWait::Registered(notified) => notified.await,
+                WakeWait::Never => pending().await,
+            }
         }
     }
 }
