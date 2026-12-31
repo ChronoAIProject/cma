@@ -48,26 +48,25 @@ pub open spec fn writer_floor_ids_rule(ids: [&'static str; 4]) -> bool {
     )
 }
 
-/// Issuance and Workspaces belong to the ordinary floor, Sandboxes to every floor.
-pub open spec fn protected_found(floor: WriterFloor, rows: ProtectedRows, found: ProtectedRowsFound) -> Option<bool> {
-    match rows {
-        ProtectedRows::Sandboxes => found.sandboxes,
-        ProtectedRows::CredentialIssuance => if floor is Ordinary { found.credential_issuance } else { Some(false) },
-        ProtectedRows::Workspaces => if floor is Ordinary { found.workspaces } else { Some(false) },
+/// An unread row is read next. A present one refuses without another read.
+pub open spec fn protected_answer(rows: ProtectedRows, present: Option<bool>) -> MissingFloor {
+    match present {
+        None => MissingFloor::Read(rows),
+        Some(_) => MissingFloor::Refused,
     }
 }
 
+/// The ordinary floor reads issuance, Sandboxes and Workspaces in this order, every other floor only Sandboxes.
+/// The first row that is not known to be absent gives the answer, whatever is known of the later ones.
 pub open spec fn writer_floor_missing_rule(floor: WriterFloor, found: ProtectedRowsFound, next: MissingFloor) -> bool {
-    match next {
-        MissingFloor::Read(rows) => protected_found(floor, rows, found) is None,
-        MissingFloor::Refused => protected_found(floor, ProtectedRows::CredentialIssuance, found) == Some(true)
-            || protected_found(floor, ProtectedRows::Sandboxes, found) == Some(true)
-            || protected_found(floor, ProtectedRows::Workspaces, found) == Some(true),
-        MissingFloor::NeverActivated => {
-            &&& protected_found(floor, ProtectedRows::CredentialIssuance, found) == Some(false)
-            &&& protected_found(floor, ProtectedRows::Sandboxes, found) == Some(false)
-            &&& protected_found(floor, ProtectedRows::Workspaces, found) == Some(false)
-        }
+    if floor is Ordinary && found.credential_issuance != Some(false) {
+        next == protected_answer(ProtectedRows::CredentialIssuance, found.credential_issuance)
+    } else if found.sandboxes != Some(false) {
+        next == protected_answer(ProtectedRows::Sandboxes, found.sandboxes)
+    } else if floor is Ordinary && found.workspaces != Some(false) {
+        next == protected_answer(ProtectedRows::Workspaces, found.workspaces)
+    } else {
+        next is NeverActivated
     }
 }
 

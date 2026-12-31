@@ -1,7 +1,7 @@
 --- a/src/work_schema/writer_floor/rules_spec.rs
 +++ b/src/work_schema/writer_floor/rules_spec.rs
-@@ -68,3 +68,3 @@
-             &&& protected_found(floor, ProtectedRows::Sandboxes, found) == Some(false)
--            &&& protected_found(floor, ProtectedRows::Workspaces, found) == Some(false)
-+            &&& protected_found(floor, ProtectedRows::Workspaces, found) is Some
-         }
+@@ -62,3 +62,3 @@
+     if floor is Ordinary && found.credential_issuance != Some(false) {
+-        next == protected_answer(ProtectedRows::CredentialIssuance, found.credential_issuance)
++        !(next is NeverActivated)
+     } else if found.sandboxes != Some(false) {

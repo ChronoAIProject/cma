@@ -36,11 +36,19 @@ verus! {
         assert(floor_id_listed(ids, "ordinary-work-writer-floor-v1"@) && floor_id_listed(ids, "managed-machine-origin-writer-floor-v1"@) && !floor_id_listed(ids, "other"@)); // checks writer_floor_ids_rule as writer-floor-ids with writer_floor_client::an_unknown_floor_id_is_not_listed in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
     }
 
-    pub fn an_absent_floor_never_hides_protected_rows(found: ProtectedRowsFound) {
-        let ordinary = missing_floor(WriterFloor::Ordinary, found);
-        let image = missing_floor(WriterFloor::RuntimeImageOrigin, found);
-        assert(protected_found(WriterFloor::Ordinary, ProtectedRows::CredentialIssuance, found) == found.credential_issuance && protected_found(WriterFloor::Ordinary, ProtectedRows::Workspaces, found) == found.workspaces && protected_found(WriterFloor::Ordinary, ProtectedRows::Sandboxes, found) == found.sandboxes && protected_found(WriterFloor::RuntimeImageOrigin, ProtectedRows::Sandboxes, found) == found.sandboxes);
-        assert((found.credential_issuance == Some(true) || found.workspaces == Some(true) ==> !(ordinary is NeverActivated)) && (found.sandboxes == Some(true) ==> !(ordinary is NeverActivated) && !(image is NeverActivated)) && (found.sandboxes == Some(false) && found.credential_issuance == Some(false) && found.workspaces == Some(false) ==> ordinary is NeverActivated)); // checks writer_floor_missing_rule as writer-floor-missing with writer_floor_client::an_absent_floor_never_hides_protected_rows in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
+    pub fn the_first_protected_row_decides_an_absent_floor() {
+        let unread = ProtectedRowsFound { credential_issuance: None, sandboxes: None, workspaces: None };
+        let issued = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(true), ..unread });
+        let sandbox = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(false), sandboxes: Some(true), workspaces: None });
+        let workspace = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(false), sandboxes: Some(false), workspaces: Some(true) });
+        let first = missing_floor(WriterFloor::Ordinary, unread);
+        let second = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(false), ..unread });
+        let third = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(false), sandboxes: Some(false), workspaces: None });
+        let empty = missing_floor(WriterFloor::Ordinary, ProtectedRowsFound { credential_issuance: Some(false), sandboxes: Some(false), workspaces: Some(false) });
+        let image = missing_floor(WriterFloor::RuntimeImageOrigin, unread);
+        let image_empty = missing_floor(WriterFloor::RuntimeImageOrigin, ProtectedRowsFound { sandboxes: Some(false), ..unread });
+        let machine = missing_floor(WriterFloor::ManagedMachineOrigin, ProtectedRowsFound { sandboxes: Some(true), ..unread });
+        assert(issued is Refused && sandbox is Refused && workspace is Refused && first == MissingFloor::Read(ProtectedRows::CredentialIssuance) && second == MissingFloor::Read(ProtectedRows::Sandboxes) && third == MissingFloor::Read(ProtectedRows::Workspaces) && empty is NeverActivated && image == MissingFloor::Read(ProtectedRows::Sandboxes) && image_empty is NeverActivated && machine is Refused); // checks writer_floor_missing_rule as writer-floor-missing with writer_floor_client::the_first_protected_row_decides_an_absent_floor in writer_floor::an_absent_floor_reads_its_protected_rows_in_order
     }
 
     pub fn only_migration_can_skip_the_original_read() {
