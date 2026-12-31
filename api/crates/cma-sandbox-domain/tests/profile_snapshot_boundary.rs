@@ -382,3 +382,36 @@ fn sandbox_profile_uses_original_reference_and_environment_rules() {
         "invalid_environment_value"
     );
 }
+
+#[test]
+fn profile_repository_preserves_url_refusal_precedence() {
+    use cma_sandbox_domain::profiles::{ProfileError, WorkspaceLocation};
+
+    let check = |url: &str, reference: Option<&str>| {
+        WorkspaceLocation::GitRepository {
+            url: url.into(),
+            reference: reference.map(str::to_owned),
+        }
+        .validate()
+    };
+    assert_eq!(check("https://github.com/owner/repo", None), Ok(()));
+    let bad_url = Err(ProfileError::new("invalid_repository", "location.url"));
+    for url in [
+        "not a URL",
+        "http://github.com/owner/repo",
+        "https://github.com/owner",
+        "https://github.com/owner/repo?",
+        "https://github.com/owner/repo#",
+        "https://user@github.com/owner/repo",
+        "https://github.com:444/owner/repo",
+    ] {
+        assert_eq!(check(url, Some("-invalid")), bad_url, "{url:?}");
+    }
+    assert_eq!(
+        check("https://github.com/owner/repo", Some("-invalid")),
+        Err(ProfileError::new(
+            "invalid_repository_reference",
+            "location.reference"
+        ))
+    );
+}
