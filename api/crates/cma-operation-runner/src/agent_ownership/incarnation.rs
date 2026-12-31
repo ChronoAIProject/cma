@@ -55,7 +55,10 @@ struct LockRecord {
 }
 
 // formal: blocked — The process and filesystem ports supply the lock and observations for incarnation_claim_allowed and prior_incarnation_matches. | agent_ownership::incarnation::tests::live_incumbent_lock_prevents_false_termination_proof
-pub fn claim_process_incarnation(instance_id: &str) -> IncarnationClaim {
+pub fn claim_process_incarnation(
+    instance_id: &str,
+    configure_open: impl FnOnce(&mut OpenOptions),
+) -> IncarnationClaim {
     if HELD_INCARNATION_LOCK.get().is_some() {
         return IncarnationClaim::Unavailable;
     }
@@ -75,6 +78,7 @@ pub fn claim_process_incarnation(instance_id: &str) -> IncarnationClaim {
         &mountinfo,
         Path::new("/tmp"),
         instance_id,
+        configure_open,
     ) {
         Some((acquired, file)) => {
             if HELD_INCARNATION_LOCK.set(file).is_err() {
@@ -93,6 +97,7 @@ fn claim_in_dir(
     mountinfo: &str,
     lock_dir: &Path,
     instance_id: &str,
+    configure_open: impl FnOnce(&mut OpenOptions),
 ) -> Option<(AcquiredIncarnation, File)> {
     if !incarnation_claim_allowed(pid, pod_uid, instance_id) {
         return None;
@@ -101,11 +106,7 @@ fn claim_in_dir(
     let path = lock_file_path(lock_dir, pod_uid);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
+    configure_open(&mut options);
     let mut file = options.open(&path).ok()?;
     if file.try_lock().is_err() {
         return None;
@@ -412,25 +413,27 @@ mod tests {
         let m1 = fixture_mountinfo(pod, "aaaa1111");
         let m2 = fixture_mountinfo(pod, "bbbb2222");
 
-        let (first, held) = claim_in_dir(1, pod, &m1, &dir, "am-1").unwrap();
+        let (first, held) = claim_in_dir(1, pod, &m1, &dir, "am-1", |_| {}).unwrap();
         assert_eq!(first.prior, None);
         assert_eq!(first.container_incarnation, "api/aaaa1111");
 
         // While am-1 is alive and holds its kernel lock, am-2 cannot prove termination.
-        assert!(claim_in_dir(1, pod, &m2, &dir, "am-2").is_none());
+        assert!(claim_in_dir(1, pod, &m2, &dir, "am-2", |_| {}).is_none());
         // Non-PID-1 or non-pod /tmp also yields no proof.
-        assert!(claim_in_dir(42, pod, &m2, &dir, "am-2").is_none());
+        assert!(claim_in_dir(42, pod, &m2, &dir, "am-2", |_| {
+            panic!("an invalid process must refuse before configuring a file open");
+        }).is_none());
 
         // Dropping the lock simulates kernel FD cleanup on process exit / SIGKILL.
         drop(held);
 
         // Same container incarnation does not prove a container restart.
-        let (same, held_same) = claim_in_dir(1, pod, &m1, &dir, "am-same").unwrap();
+        let (same, held_same) = claim_in_dir(1, pod, &m1, &dir, "am-same", |_| {}).unwrap();
         assert_eq!(same.prior, None);
         drop(held_same);
 
         // New container incarnation under the exact same pod UID proves prior termination.
-        let (second, _held2) = claim_in_dir(1, pod, &m2, &dir, "am-2").unwrap();
+        let (second, _held2) = claim_in_dir(1, pod, &m2, &dir, "am-2", |_| {}).unwrap();
         assert_eq!(
             second.prior,
             Some(PriorIncarnation {

@@ -916,7 +916,6 @@ dependencies = [
  "cma-sandbox-domain",
  "cma-types",
  "futures-util",
- "libc",
  "metrics",
  "metrics-exporter-prometheus",
  "mongodb",

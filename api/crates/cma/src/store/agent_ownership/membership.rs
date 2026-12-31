@@ -13,10 +13,41 @@ use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
+use std::fs::OpenOptions;
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
 const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
+
+// formal: no decision — Apply the kernel's no-follow flag on Unix to the exact lock options.
+fn configure_incarnation_lock_open(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    let _ = options;
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn incarnation_lock_open_refuses_a_symlink() {
+    let directory = std::env::temp_dir().join(format!("cma-incarnation-open-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let target = directory.join("existing");
+    let lock = directory.join("lock");
+    std::fs::write(&target, b"existing lock bytes").unwrap();
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    configure_incarnation_lock_open(&mut options);
+    let error = options.open(&lock).unwrap_err();
+    let existing = std::fs::read(&target).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(existing, b"existing lock bytes");
+}
 
 enum HeartbeatWrite {
     Miss,
@@ -184,7 +215,10 @@ impl MongoAgentOwnership {
         let expires_at = now_ms
             .checked_add(MEMBER_LEASE_MS as i64)
             .ok_or_else(|| invalid("membership time overflow"))?;
-        let incarnation = super::incarnation::claim_process_incarnation(&member.instance_id);
+        let incarnation = super::incarnation::claim_process_incarnation(
+            &member.instance_id,
+            configure_incarnation_lock_open,
+        );
         let mut row = doc! {
             "_id": &member.instance_id, "document_schema_version": 1_i64,
             "protocol": i64::from(member.protocol),
