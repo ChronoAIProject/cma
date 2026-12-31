@@ -30,17 +30,34 @@ export default defineConfig(({ command, mode }) => {
           order: 'post',
           handler(_html, { bundle }) {
             // Advertise the compiled URL without making the route a dependency of the entry.
-            const route = Object.values(bundle ?? {}).find(
+            const output = Object.values(bundle ?? {});
+            const route = output.find(
               (item) =>
                 item.type === 'chunk' && item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts'),
             );
-            if (!route) return;
+            if (route?.type !== 'chunk') return;
+            const modules = new Set<string>();
+            const styles = new Set<string>();
+            const visit = (file: string) => {
+              if (modules.has(file)) return;
+              const chunk = bundle?.[file];
+              if (chunk?.type !== 'chunk' || chunk.isEntry) return;
+              modules.add(file);
+              for (const style of chunk.viteMetadata?.importedCss ?? []) styles.add(style);
+              for (const dependency of chunk.imports) visit(dependency);
+            };
+            visit(route.fileName);
             return [
-              {
+              ...Array.from(modules, (content) => ({
                 tag: 'meta',
-                attrs: { name: 'cma-agent-route-module', content: route.fileName },
-                injectTo: 'head',
-              },
+                attrs: { name: 'cma-agent-route-module', content },
+                injectTo: 'head' as const,
+              })),
+              ...Array.from(styles, (content) => ({
+                tag: 'meta',
+                attrs: { name: 'cma-agent-route-style', content },
+                injectTo: 'head' as const,
+              })),
             ];
           },
         },

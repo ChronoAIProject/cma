@@ -116,7 +116,9 @@ export function ConsoleContent({
     viewerId: user.id,
     authEpoch,
     selectedRetired,
-    suspended: accessUncertain || retirementPending,
+    // The Agent detail can classify retirement before the independently verified
+    // parent witness arrives. Keep runtime reads closed during that interval.
+    suspended: accessUncertain || retirementPending || (access.retired && !selectedRetired),
     authorizedLineage: agentAccess.personalLineage,
     summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,

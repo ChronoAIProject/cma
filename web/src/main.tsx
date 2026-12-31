@@ -33,7 +33,11 @@ if (prepareHistoryDocument()) {
   const initialRoute = parseRoute(window.location.pathname);
   const initialPath = window.location.pathname;
   const startReads = (user: User, signal: AbortSignal) => {
-    if (initialRoute.kind === 'agent' && !user.visitor && window.location.pathname === initialPath) {
+    if (
+      initialRoute.kind === 'agent' &&
+      !user.visitor &&
+      window.location.pathname === initialPath
+    ) {
       startAgentReads(initialRoute.agentId, user.id, signal);
     }
   };
@@ -65,18 +69,24 @@ if (prepareHistoryDocument()) {
   const startup = document.getElementById('cma-startup');
   flushSync(() => render(null));
   if (initialRoute.kind === 'agent') {
-    const route = document.querySelector<HTMLMetaElement>('meta[name="cma-agent-route-module"]');
-    if (route) {
+    for (const route of document.querySelectorAll<HTMLMetaElement>(
+      'meta[name="cma-agent-route-module"], meta[name="cma-agent-route-style"]',
+    )) {
       const preload = document.createElement('link');
-      preload.rel = 'modulepreload';
-      preload.crossOrigin = 'anonymous';
+      if (route.name === 'cma-agent-route-style') {
+        preload.rel = 'preload';
+        preload.as = 'style';
+      } else {
+        preload.rel = 'modulepreload';
+        preload.crossOrigin = 'anonymous';
+      }
       preload.href = import.meta.env.BASE_URL + route.content;
       document.head.append(preload);
     }
   }
   void import('./application')
     .then(({ createApplication }) => {
-      const application = createApplication(identityProvider);
+      const application = createApplication(identityProvider, initialRoute.kind === 'agent');
       if (startup && document.documentElement.hasAttribute('data-cma-startup')) {
         flushSync(() => render(application));
         startup.remove();
