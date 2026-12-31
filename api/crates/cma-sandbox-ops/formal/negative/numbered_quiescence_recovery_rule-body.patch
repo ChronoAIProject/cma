@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
+@@ -57,5 +57,5 @@
+ ) -> Option<(&'a T, bool)> {
+     match retained {
+-        Some((id, value, settled)) if id == operation => Some((value, settled)),
++        Some((id, value, settled)) if id != operation => Some((value, settled)),
+         _ => None,
+     }

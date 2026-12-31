@@ -1,0 +1,9 @@
+--- a/src/reconciliation_maintenance_rules_spec.rs
++++ b/src/reconciliation_maintenance_rules_spec.rs
+@@ -69,5 +69,5 @@
+     match result {
+         Ok(original) => observed == MaintenanceRead::Present(original),
+-        Err(consumed) => (consumed && observed is Quarantined) || (!consumed && observed is Missing),
++        Err(consumed) => (observed is Quarantined) || (!consumed && observed is Missing),
+     }
+ }

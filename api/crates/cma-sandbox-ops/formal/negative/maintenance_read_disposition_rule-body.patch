@@ -1,0 +1,9 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -157,5 +157,5 @@
+     match observed {
+         MaintenanceRead::Missing => Err(false),
+-        MaintenanceRead::Quarantined => Err(true),
++        MaintenanceRead::Quarantined => Err(false),
+         MaintenanceRead::Present(sandbox) => Ok(sandbox),
+     }

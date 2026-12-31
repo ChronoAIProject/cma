@@ -12,10 +12,10 @@ use layer2_core::binding_diagnostics::HoldReason;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{
-        InMemorySandboxStore, Page, PageRequest, SandboxImageRotationRequest,
-        SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
-        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
-        SandboxStore, SandboxStoreError,
+        InMemorySandboxStore, Page, PageRequest, ReconciliationSandbox,
+        SandboxImageRotationRequest, SandboxInactivityPauseRequest, SandboxMaintenanceOutcome,
+        SandboxMaintenanceStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
+        SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
     },
     Sandbox, SandboxPolicy, SandboxRuntimeUpdateService, SandboxStatus,
 };
@@ -165,6 +165,8 @@ impl SandboxAdapter for InspectAdapter {
 struct RaceStore {
     inner: InMemorySandboxStore,
     loss_error: Mutex<Option<SandboxStoreError>>,
+    maintenance_reads: Mutex<Vec<SandboxId>>,
+    quarantined: Mutex<Option<SandboxId>>,
     queued_wakes: Mutex<Vec<SandboxId>>,
     rotation_attempts: Mutex<Vec<SandboxId>>,
     rotation_scheduled: Mutex<Vec<SandboxId>>,
@@ -207,6 +209,20 @@ impl SandboxStore for RaceStore {
 
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for RaceStore {
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        self.maintenance_reads.lock().unwrap().push(id.clone());
+        if self.quarantined.lock().unwrap().as_ref() == Some(id) {
+            return Ok(ReconciliationSandbox::Quarantined);
+        }
+        Ok(match self.inner.get_sandbox(id).await? {
+            Some(row) => ReconciliationSandbox::Present(Box::new(row)),
+            None => ReconciliationSandbox::Missing,
+        })
+    }
+
     async fn sandbox_runtime_authority(
         &self,
         page: &PageRequest,
@@ -1199,3 +1215,54 @@ async fn repeated_revision_churn_and_lost_wake_still_admit_same_sandbox_once_on_
 
 #[path = "reconciliation_replaced_process_tests.rs"]
 mod replaced_process;
+
+#[tokio::test(start_paused = true)]
+async fn maintenance_runtime_update_consumes_quarantine_and_only_retries_three_conflicts() {
+    let store = Arc::new(RaceStore::default());
+    let reconciler = SandboxReconciler::new(
+        store.clone(),
+        Arc::new(InspectAdapter::new()),
+        Arc::new(SandboxPolicy::default()),
+        "test".into(),
+    );
+    let now = SystemTime::now();
+    let missing = SandboxId("sbx_missing".into());
+    let quarantined = SandboxId("sbx_quarantined".into());
+    *store.quarantined.lock().unwrap() = Some(quarantined.clone());
+    assert!(!reconciler
+        .reconcile_runtime_update(&missing, now)
+        .await
+        .unwrap());
+    assert!(reconciler
+        .reconcile_runtime_update(&quarantined, now)
+        .await
+        .unwrap());
+    assert!(store.rotation_attempts.lock().unwrap().is_empty());
+
+    let sandbox = retained_active(0);
+    let target = pinned_target();
+    let caller = Caller::new(
+        sandbox.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    SandboxRuntimeUpdateService::new(store.clone(), target.clone())
+        .request(&caller, &sandbox.id, &target)
+        .await
+        .unwrap();
+    *store.conflict_rotation_on.lock().unwrap() = Some(sandbox.id.clone());
+    store.maintenance_reads.lock().unwrap().clear();
+
+    assert!(reconciler
+        .reconcile_runtime_update(&sandbox.id, now)
+        .await
+        .unwrap());
+    assert_eq!(
+        *store.rotation_attempts.lock().unwrap(),
+        [sandbox.id.clone(), sandbox.id.clone(), sandbox.id.clone()]
+    );
+    assert_eq!(
+        *store.maintenance_reads.lock().unwrap(),
+        [sandbox.id.clone(), sandbox.id.clone(), sandbox.id]
+    );
+}

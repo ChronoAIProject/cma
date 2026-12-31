@@ -225,6 +225,8 @@ pub mod worker {
         pub mod revive;
         mod revive_rules;
         pub mod tombstones;
+        pub mod unpublished_recovery_numbered;
+        pub mod unpublished_recovery_numbered_rules;
         pub mod update_quiescence;
         mod update_quiescence_rules;
     }

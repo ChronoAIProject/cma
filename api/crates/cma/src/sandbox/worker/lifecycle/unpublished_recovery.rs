@@ -22,7 +22,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
-    async fn quiescence_receipt(
+    pub(super) async fn quiescence_receipt(
         &self,
         sandbox: &Sandbox,
         now: SystemTime,
@@ -490,7 +490,7 @@ mod tests {
                 WorkRetryFailure::Transient,
             ),
         ] {
-            assert_eq!(quiescence_failure_kind(&error), kind);
+            assert_eq!(quiescence_failure_kind(&error), Some(kind));
             let delay = Duration::from_secs(1);
             assert!(matches!(
                 quiescence_failure(error.clone(), budget - 1, delay),

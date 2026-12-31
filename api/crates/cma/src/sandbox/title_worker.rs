@@ -43,7 +43,13 @@ impl TitleScheduleWork for AgentTitleWorker {
     }
 }
 
-pub(crate) use cma_sandbox_ops::suggestion_worker::{TitleProxy, TitleRuntimeEndpoint};
+pub(crate) use cma_sandbox_ops::suggestion_worker::TitleProxy;
+
+#[async_trait::async_trait]
+pub(crate) trait TitleRuntimeEndpoint: Send + Sync {
+    // formal: blocked — Read the existing endpoint for the actual Sandbox at dispatch. | CMA title endpoint callback | cma_sandbox_ops::suggestion_worker::SuggestionWorker::new | only_running_work_dispatches_after_the_second_store_read
+    async fn endpoint(&self, sandbox: &Sandbox) -> Option<TitleProxy>;
+}
 
 /// Resolve the scoped model service independently of the Sandbox hosting provider.
 /// Native homes have no legacy provider port endpoint; title generation only

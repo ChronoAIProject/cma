@@ -111,11 +111,10 @@ async fn scheduler_caps_in_flight_claims_and_drains_on_shutdown() {
     };
     use std::time::Duration;
 
-    use cma_sandbox_ops::suggestion_worker::{SuggestionWorker, TitleProxy, TitleRuntimeEndpoint};
+    use cma_sandbox_ops::suggestion_worker::SuggestionWorker;
     use layer2_core::{
         sandbox::{
             agent_io::AnswerContext, store::InMemorySandboxStore, suggestions::*, AgentReadError,
-            Sandbox,
         },
         AgentId, SubjectId,
     };
@@ -155,15 +154,6 @@ async fn scheduler_caps_in_flight_claims_and_drains_on_shutdown() {
         }
     }
 
-    struct UnusedEndpoint;
-
-    #[async_trait::async_trait]
-    impl TitleRuntimeEndpoint for UnusedEndpoint {
-        async fn endpoint(&self, _: &Sandbox) -> Option<TitleProxy> {
-            panic!("no work was claimed")
-        }
-    }
-
     let claims = Arc::new(HeldClaims {
         started: AtomicUsize::new(0),
         release: Semaphore::new(0),
@@ -172,7 +162,7 @@ async fn scheduler_caps_in_flight_claims_and_drains_on_shutdown() {
         Arc::new(InMemorySandboxStore::default()),
         claims.clone(),
         |_, _| Box::pin(async { panic!("no work was claimed") }),
-        Arc::new(UnusedEndpoint),
+        |_| Box::pin(async { panic!("no work was claimed") }),
         "fixture-model".into(),
         Arc::new(
             serde_json::from_value(serde_json::json!({

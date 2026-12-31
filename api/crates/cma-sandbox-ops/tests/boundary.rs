@@ -2747,3 +2747,6 @@ mod reconciliation_maintenance;
 
 #[path = "boundary/receiver_incarnation.rs"]
 mod receiver_incarnation;
+
+#[path = "boundary/unpublished_recovery_numbered.rs"]
+mod unpublished_recovery_numbered;

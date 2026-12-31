@@ -31,7 +31,7 @@ pub(super) fn new(
     )
 }
 
-// formal: blocked — Bind the existing scoped credential read to the worker and forward its result. | SandboxCredentialController async trait | cma_sandbox_ops::suggestion_worker::SuggestionWorker::new | missing_or_replaced_custody_during_reservation_refuses_dispatch
+// formal: blocked — Bind the existing lazy endpoint and scoped credential reads. | CMA title endpoint and SandboxCredentialController async traits | cma_sandbox_ops::suggestion_worker::SuggestionWorker::new | missing_or_replaced_custody_during_reservation_refuses_dispatch
 pub(super) fn with_dependencies(
     store: Arc<dyn AgentLifecycleStore>,
     suggestions: Arc<dyn SuggestionStore>,
@@ -48,7 +48,10 @@ pub(super) fn with_dependencies(
             let credentials = Arc::clone(&credentials);
             Box::pin(async move { credentials.material(&id, generation).await })
         },
-        runtime,
+        move |sandbox| {
+            let runtime = Arc::clone(&runtime);
+            Box::pin(async move { runtime.endpoint(sandbox).await })
+        },
         model,
         writer_policy,
         request_budget,

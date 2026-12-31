@@ -62,4 +62,18 @@ pub open spec fn maintenance_page_rule(
         Err(MaintenancePageRefusal::InvalidContinuation) => !unordered && !continuation,
     }
 }
+
+pub open spec fn maintenance_read_disposition_rule<T>(
+    observed: MaintenanceRead<T>, result: Result<T, bool>,
+) -> bool {
+    match result {
+        Ok(original) => observed == MaintenanceRead::Present(original),
+        Err(consumed) => (consumed && observed is Quarantined) || (!consumed && observed is Missing),
+    }
+}
+
+pub open spec fn maintenance_update_phase_rule(spend_stop: bool, phase: Phase) -> bool {
+    (phase is IdlePause && spend_stop) || (phase is ManualUpdate && !spend_stop)
+}
+
 }

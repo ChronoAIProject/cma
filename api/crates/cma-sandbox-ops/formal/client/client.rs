@@ -1630,3 +1630,6 @@ mod reconciliation_maintenance;
 
 #[path = "receiver_incarnation.rs"]
 mod receiver_incarnation;
+
+#[path = "unpublished_recovery_numbered.rs"]
+mod unpublished_recovery_numbered;

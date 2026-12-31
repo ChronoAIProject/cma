@@ -87,4 +87,26 @@ pub fn check_maintenance_page_rule() {
     }
     assert(repeated == Err(MaintenancePageRefusal::Unordered)); // checks maintenance_page_rule with reconciliation_maintenance::check_maintenance_page_rule in reconciliation_maintenance::maintenance_page_rule
 }
+
+pub fn check_maintenance_read_disposition_rule(input: MaintenanceRead<u64>) {
+    let ghost before = input;
+    let observed = maintenance_read_disposition(input);
+    let missing = maintenance_read_disposition::<u64>(MaintenanceRead::Missing);
+    let quarantined = maintenance_read_disposition::<u64>(MaintenanceRead::Quarantined);
+    let present = maintenance_read_disposition(MaintenanceRead::Present(17u64));
+    let ghost expected = match before {
+        MaintenanceRead::Missing => Err(false),
+        MaintenanceRead::Quarantined => Err(true),
+        MaintenanceRead::Present(sandbox) => Ok(sandbox),
+    };
+    assert(observed == expected && missing == Err(false) && quarantined == Err(true) && present == Ok(17u64)); // checks maintenance_read_disposition_rule with reconciliation_maintenance::check_maintenance_read_disposition_rule in reconciliation_maintenance::maintenance_read_disposition_rule
+}
+
+pub fn check_maintenance_update_phase_rule(spend_stop: bool) {
+    let current = maintenance_update_phase(spend_stop);
+    let stopped = maintenance_update_phase(true);
+    let enabled = maintenance_update_phase(false);
+    assert((current is IdlePause) == spend_stop && (current is ManualUpdate) == !spend_stop && stopped is IdlePause && enabled is ManualUpdate); // checks maintenance_update_phase_rule with reconciliation_maintenance::check_maintenance_update_phase_rule in reconciliation_maintenance::maintenance_update_phase_rule
+}
+
 }

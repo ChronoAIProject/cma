@@ -142,3 +142,31 @@ pub fn maintenance_page(
     }
     Ok(())
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MaintenanceRead<T> {
+    Missing,
+    Quarantined,
+    Present(T),
+}
+
+// Rule — A missing row leaves idle admission eligible. Quarantine consumes the candidate. Preserve a present row for authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_read_disposition_rule(observed, result)))]
+pub fn maintenance_read_disposition<T>(observed: MaintenanceRead<T>) -> Result<T, bool> {
+    match observed {
+        MaintenanceRead::Missing => Err(false),
+        MaintenanceRead::Quarantined => Err(true),
+        MaintenanceRead::Present(sandbox) => Ok(sandbox),
+    }
+}
+
+// Rule — Platform spend stop lets the candidate reach only the idle-pause phase. Otherwise continue the manual update.
+#[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures maintenance_update_phase_rule(spend_stop, phase)))]
+pub fn maintenance_update_phase(spend_stop: bool) -> Phase {
+    if spend_stop {
+        Phase::IdlePause
+    } else {
+        Phase::ManualUpdate
+    }
+}

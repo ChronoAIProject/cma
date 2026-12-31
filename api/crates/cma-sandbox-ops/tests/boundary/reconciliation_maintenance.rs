@@ -78,3 +78,25 @@ fn maintenance_page_rule() {
     );
     assert_eq!(maintenance_page(Some("a"), &[], 0, None), Ok(()));
 }
+
+#[test]
+fn maintenance_read_disposition_rule() {
+    assert_eq!(
+        maintenance_read_disposition::<u64>(MaintenanceRead::Missing),
+        Err(false)
+    );
+    assert_eq!(
+        maintenance_read_disposition::<u64>(MaintenanceRead::Quarantined),
+        Err(true)
+    );
+    assert_eq!(
+        maintenance_read_disposition(MaintenanceRead::Present(17)),
+        Ok(17)
+    );
+}
+
+#[test]
+fn maintenance_update_phase_rule() {
+    assert_eq!(maintenance_update_phase(true), Phase::IdlePause);
+    assert_eq!(maintenance_update_phase(false), Phase::ManualUpdate);
+}

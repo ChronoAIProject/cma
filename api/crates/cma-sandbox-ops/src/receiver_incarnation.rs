@@ -105,6 +105,30 @@ fn watermark_failure(error: &AdapterError) -> WatermarkFailure {
         AdapterError::Unavailable(_) => WatermarkFailure::Unavailable,
         AdapterError::Unsupported(_) => WatermarkFailure::Unsupported,
         AdapterError::AccessRevoked => WatermarkFailure::Revoked,
-        _ => WatermarkFailure::Other,
+        AdapterError::PromptNotWritten(_)
+        | AdapterError::InputAuthorityUnavailable(_)
+        | AdapterError::DesktopStarting
+        | AdapterError::DesktopFailed
+        | AdapterError::NativeClaimNotReady(_)
+        | AdapterError::Rejected(_)
+        | AdapterError::InitializeWorkspaceDiscarded(_)
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolDefinitionAbsent { .. }
+        | AdapterError::StaleFence { .. }
+        | AdapterError::SkillUpgradeRefused(_)
+        | AdapterError::OperationIdentityConflict(_)
+        | AdapterError::RuntimeLedgerHold(_)
+        | AdapterError::RuntimeStartupHold(_)
+        | AdapterError::AtCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted
+        | AdapterError::RuntimeCapacity(_)
+        | AdapterError::RuntimeContractMismatch(_)
+        | AdapterError::RuntimeTargetStartupExited(_) => WatermarkFailure::Other,
     }
 }

@@ -1,0 +1,10 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
+@@ -44,5 +44,6 @@
+ ) -> Result<(), E> {
+     match observed {
+-        Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => Ok(()),
++        Ok(Confirmed::Applied(())) => Ok(()),
++        Ok(Confirmed::Replayed(())) => Err(conflict),
+         Ok(Confirmed::StaleFence | Confirmed::Superseded) => Err(conflict),
+         Err(error) => Err(error),

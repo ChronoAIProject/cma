@@ -60,10 +60,22 @@ pub fn check_renewed_revive_lease_rule(original: &ActiveOpLease, observed: Optio
     let copied = original.copy_exact();
     let expired = renewed_revive_lease(original, Some(copied), boundary);
     let missing = renewed_revive_lease(original, None, now);
+    let unchanged = original.copy_exact();
+    let observed_live = renewed_revive_lease(original, Some(unchanged), now);
     let ghost retained = match &lease {
         Some(lease) => before == Some(*lease) && now < lease_facts(lease).5,
         None => true,
     };
-    assert(retained && expired is None && missing is None); // checks renewed_revive_lease_rule with receiver_incarnation::check_renewed_revive_lease_rule in receiver_incarnation::renewed_revive_lease_rule
+    let ghost exact_renewal = match before {
+        Some(lease) => {
+            let new = lease_facts(&lease);
+            let old = lease_facts(original);
+            (new.0, new.1, new.2, new.3, new.4, new.6, new.7)
+                == (old.0, old.1, old.2, old.3, old.4, old.6, old.7)
+                && new.5 >= old.5 && now < new.5
+        },
+        None => false,
+    };
+    assert(retained && expired is None && missing is None && (lease is Some) == exact_renewal && (observed_live is Some) == (now < lease_facts(original).5)); // checks renewed_revive_lease_rule with receiver_incarnation::check_renewed_revive_lease_rule in receiver_incarnation::renewed_revive_lease_rule
 }
 }

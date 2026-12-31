@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
+@@ -12,5 +12,5 @@
+ ) -> bool {
+     let claimed = lease_facts(claim);
+-    admitted <==> resource is Sandbox
++    admitted ==> resource is Sandbox
+         && observed_sandbox@ == claimed_sandbox@
+         && status is Rotating

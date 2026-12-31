@@ -1,0 +1,9 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -165,5 +165,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures maintenance_update_phase_rule(spend_stop, phase)))]
+ pub fn maintenance_update_phase(spend_stop: bool) -> Phase {
+-    if spend_stop {
++    if !spend_stop {
+         Phase::IdlePause
+     } else {

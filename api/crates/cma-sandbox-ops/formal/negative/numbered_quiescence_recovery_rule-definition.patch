@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
+@@ -35,5 +35,5 @@
+     match selected {
+         Some((value, settled)) => retained matches Some((id, original, completed))
+-            && id@ == operation@ && value == original && settled == completed,
++            && id@ == operation@ && value == original,
+         None => !(retained matches Some((id, _, _)) && id@ == operation@),
+     }

@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
+@@ -51,5 +51,5 @@
+     parked: bool, delay: Delay, result: PhaseBError<Delay, Wake>,
+ ) -> bool {
+-    (result is Fatal && parked) || (result == PhaseBError::RetryAfter(delay) && !parked)
++    parked || (result == PhaseBError::RetryAfter(delay) && !parked)
+ }
+ }

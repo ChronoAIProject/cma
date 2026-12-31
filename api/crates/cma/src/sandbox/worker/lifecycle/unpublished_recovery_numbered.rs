@@ -1,63 +1,35 @@
-use std::time::{Instant, SystemTime};
+//! Bind numbered recovery quiescence to the CMA worker and Store.
 
-use cma_sandbox_ops::worker::lifecycle::update_quiescence::{
-    admits_update_quiescence, prepare_quiescence_mutation,
-};
-use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryClass, WorkRetryFailure};
+use std::time::SystemTime;
+
+use cma_sandbox_ops::worker::lifecycle::unpublished_recovery_numbered as quiescence;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 
-use super::{model_error, SandboxWorker};
-use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, PhaseBError,
-};
+use super::SandboxWorker;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use crate::store::MongoSandboxStore;
 
+// formal: core — Bind the existing Rotating claim read to the shared confirmation. | cma_sandbox_ops::worker::lifecycle::unpublished_recovery_numbered::confirm_quiescence_claim
 pub(super) async fn confirm_quiescence_claim(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
 ) -> Result<(), SandboxStoreError> {
-    match store
+    quiescence::confirm_quiescence_claim(read_quiescence_claim(store, ctx)).await
+}
+
+// formal: core — Read the original numbered claim in the Rotating phase. | crate::store::MongoSandboxStore::sandbox_phases
+async fn read_quiescence_claim(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+) -> Result<Confirmed<()>, SandboxStoreError> {
+    store
         .sandbox_phases(SandboxStatus::Rotating.as_str())
         .confirm_claim(ctx)
-        .await?
-    {
-        Confirmed::Applied(()) | Confirmed::Replayed(()) => Ok(()),
-        Confirmed::StaleFence | Confirmed::Superseded => Err(SandboxStoreError::Conflict),
-    }
-}
-
-pub(super) fn quiescence_failure_kind(error: &SandboxStoreError) -> WorkRetryFailure {
-    if matches!(error, SandboxStoreError::Corrupt(_)) {
-        WorkRetryFailure::ExternalAction
-    } else {
-        WorkRetryFailure::Transient
-    }
-}
-
-pub(super) fn quiescence_failure(
-    error: SandboxStoreError,
-    attempts: u32,
-    retry_delay: std::time::Duration,
-) -> PhaseBError {
-    if error == SandboxStoreError::Conflict {
-        return PhaseBError::CustodyLost;
-    }
-    let retry = work_retry_policy(
-        WorkRetryClass::Maintenance,
-        quiescence_failure_kind(&error),
-        attempts,
-        retry_delay,
-    );
-    if retry.parked {
-        PhaseBError::Fatal
-    } else {
-        PhaseBError::RetryAfter(retry.delay)
-    }
+        .await
 }
 
 impl SandboxWorker {
+    // formal: core — Supply the current Store and provider interfaces to the numbered recovery driver. | cma_sandbox_ops::worker::lifecycle::unpublished_recovery_numbered::quiesce_unpublished_runtime
     pub(crate) async fn quiesce_unpublished_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -65,50 +37,18 @@ impl SandboxWorker {
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), PhaseBError> {
-        let started = Instant::now();
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(PhaseBError::CustodyLost)?;
-        if !admits_update_quiescence(
-            ctx.resource == OperationResource::Sandbox,
-            sandbox.id.as_str(),
-            ctx.sandbox_id.as_str(),
-            ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage,
-            ctx.lease.phase == OpExecPhase::Executing,
-            lease == &ctx.lease,
-        ) {
-            return Err(PhaseBError::CustodyLost);
-        }
-        let failure = |error| quiescence_failure(error, ctx.attempt, self.config.retry_delay);
-        confirm_quiescence_claim(store, ctx)
-            .await
-            .map_err(failure)?;
-        let recovery = sandbox
-            .lifecycle
-            .unpublished_recovery
-            .as_ref()
-            .filter(|recovery| recovery.operation_id == ctx.lease.op_id)
-            .ok_or(PhaseBError::CustodyLost)?;
-        recovery
-            .validate_for(&sandbox)
-            .map_err(|error| failure(model_error(error)))?;
-        if recovery.quiescence.is_some() {
-            return Ok(());
-        }
-        let receipt = self
-            .quiescence_receipt(&sandbox, now, Some((store, ctx)))
-            .await;
-        // Provider failures also belong to the claim that dispatched the read.
-        confirm_quiescence_claim(store, ctx)
-            .await
-            .map_err(failure)?;
-        let receipt = receipt.map_err(failure)?;
-        let mutation =
-            prepare_quiescence_mutation(&sandbox, receipt, rfc3339_at(now + started.elapsed()))
-                .map_err(failure)?;
-        store
-            .commit_runtime_recovery_quiescence(ctx, mutation)
-            .await
-            .map_err(failure)
+        quiescence::quiesce_unpublished_runtime(
+            ctx,
+            &sandbox,
+            now,
+            self.config.retry_delay,
+            || read_quiescence_claim(store, ctx),
+            self.quiescence_receipt(&sandbox, now, Some((store, ctx))),
+            |mutation| store.commit_runtime_recovery_quiescence(ctx, mutation),
+        )
+        .await
     }
 }
+
+#[cfg(test)]
+pub(super) use quiescence::{quiescence_failure, quiescence_failure_kind};

@@ -1,7 +1,9 @@
 --- a/src/receiver_incarnation_rules_spec.rs
 +++ b/src/receiver_incarnation_rules_spec.rs
-@@ -34,3 +34,3 @@
-         && lease_facts(lease).5 >= lease_facts(original).5
--        && now < lease_facts(lease).5
-+        && now <= lease_facts(lease).5
+@@ -41,5 +41,5 @@
+     match lease {
+         Some(lease) => observed == Some(lease) && live_renewal(&lease, original, now),
+-        None => !(observed matches Some(lease) && live_renewal(&lease, original, now)),
++        None => true,
+     }
  }

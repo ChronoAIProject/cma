@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules_spec.rs
+@@ -24,5 +24,5 @@
+ ) -> bool {
+     match observed {
+-        Ok(value) if value is Applied || value is Replayed => result == Ok(()),
++        Ok(value) if value is Applied || value is Replayed => true,
+         Ok(_) => result == Err(conflict),
+         Err(error) => result == Err(error),

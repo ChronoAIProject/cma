@@ -26,11 +26,6 @@ use crate::{
     suggestions::HttpSuggestionGenerator,
 };
 
-#[async_trait::async_trait]
-pub trait TitleRuntimeEndpoint: Send + Sync {
-    async fn endpoint(&self, sandbox: &Sandbox) -> Option<TitleProxy>;
-}
-
 pub struct TitleProxy {
     pub endpoint: ProviderEndpoint,
     pub authorization: Option<SecretValue>,
@@ -40,12 +35,15 @@ type MaterialReader = dyn Fn(SandboxId, u64) -> BoxFuture<'static, Result<Option
     + Send
     + Sync;
 
+type EndpointReader =
+    dyn for<'a> Fn(&'a Sandbox) -> BoxFuture<'a, Option<TitleProxy>> + Send + Sync;
+
 pub struct SuggestionWorker {
     service: Arc<SuggestionGenerationService>,
     store: Arc<dyn AgentLifecycleStore>,
     suggestions: Arc<dyn SuggestionStore>,
     material: Box<MaterialReader>,
-    runtime: Arc<dyn TitleRuntimeEndpoint>,
+    endpoint: Box<EndpointReader>,
     model: String,
     writer_policy: Arc<TaskExperiencePolicy>,
     request_budget: Option<Arc<dyn RequestBudget>>,
@@ -64,7 +62,10 @@ impl SuggestionWorker {
             + Send
             + Sync
             + 'static,
-        runtime: Arc<dyn TitleRuntimeEndpoint>,
+        endpoint: impl for<'a> Fn(&'a Sandbox) -> BoxFuture<'a, Option<TitleProxy>>
+            + Send
+            + Sync
+            + 'static,
         model: String,
         writer_policy: Arc<TaskExperiencePolicy>,
         request_budget: Option<Arc<dyn RequestBudget>>,
@@ -75,7 +76,7 @@ impl SuggestionWorker {
             writer_policy,
             store,
             material: Box::new(material),
-            runtime,
+            endpoint: Box::new(endpoint),
             model,
             request_budget,
         })
@@ -152,14 +153,22 @@ impl SuggestionWorker {
         Some((sandbox, material))
     }
 
-    // formal: blocked — Observe the original suggestion read and qualify its actual status tag. | SuggestionStore | suggestion_running | work_that_expires_during_reservation_is_not_dispatched
+    // formal: blocked — Observe the original suggestion read and qualify its actual status tag. | SuggestionStore | suggestion_running | only_running_work_dispatches_after_the_second_store_read
     async fn running(&self, work: &SuggestionWork) -> bool {
         let observed = self
             .suggestions
             .read_suggestions(&work.owner, &work.agent_id, work.scope)
             .await
             .ok()
-            .map(|current| current.status as u8);
+            .map(|current| match current.status {
+                status @ (SuggestionStatus::Pending
+                | SuggestionStatus::Running
+                | SuggestionStatus::Ready
+                | SuggestionStatus::Empty
+                | SuggestionStatus::Failed
+                | SuggestionStatus::Expired
+                | SuggestionStatus::Unavailable) => status as u8,
+            });
         suggestion_running(observed, SuggestionStatus::Running as u8)
     }
 
@@ -205,7 +214,7 @@ impl SuggestionGenerator for SuggestionWorker {
     ) -> Result<SuggestionGeneration, SuggestionFailure> {
         let refused = || SuggestionFailure::Unavailable;
         let (sandbox, material) = self.material(work).await.ok_or_else(refused)?;
-        let endpoint = self.runtime.endpoint(&sandbox).await.ok_or_else(refused)?;
+        let endpoint = (self.endpoint)(&sandbox).await.ok_or_else(refused)?;
         self.authority(work).await.ok_or_else(refused)?;
         if !self.running(work).await {
             return Err(refused());

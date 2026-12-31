@@ -41,7 +41,7 @@ where
     S: SandboxReconciliationStore + SandboxMaintenanceStore + ?Sized,
     Placement: Send + Sync,
 {
-    // formal: blocked — Recheck placement and original Store custody around each exact image admission, and preserve the three-conflict bound. | SandboxReconciliationStore and SandboxMaintenanceStore | qualified_direct_sandbox, direct_update_paused, maintenance_hold_allows and maintenance_conflict_retry | explicit_updates_defer_to_existing_worker_ownership
+    // formal: blocked — Recheck placement and original Store custody around each exact image admission, and preserve the three-conflict bound. | SandboxReconciliationStore and SandboxMaintenanceStore | maintenance_read_disposition, qualified_direct_sandbox, direct_update_paused, maintenance_hold_allows and maintenance_conflict_retry | maintenance_runtime_update_consumes_quarantine_and_only_retries_three_conflicts
     pub async fn reconcile_runtime_update(
         &self,
         id: &SandboxId,
@@ -49,10 +49,14 @@ where
     ) -> Result<bool, SandboxStoreError> {
         for attempt in 1..=MANUAL_UPDATE_CONFLICT_ATTEMPTS {
             (self.check_current)(id)?;
-            let sandbox = match self.store.reconciliation_sandbox(id).await? {
-                ReconciliationSandbox::Present(sandbox) => sandbox,
-                ReconciliationSandbox::Missing => return Ok(false),
-                ReconciliationSandbox::Quarantined => return Ok(true),
+            let observed = match self.store.reconciliation_sandbox(id).await? {
+                ReconciliationSandbox::Present(sandbox) => MaintenanceRead::Present(sandbox),
+                ReconciliationSandbox::Missing => MaintenanceRead::Missing,
+                ReconciliationSandbox::Quarantined => MaintenanceRead::Quarantined,
+            };
+            let sandbox = match maintenance_read_disposition(observed) {
+                Ok(sandbox) => sandbox,
+                Err(consumed) => return Ok(consumed),
             };
             sandbox
                 .validate()
@@ -104,14 +108,18 @@ where
                 }
                 Err(SandboxStoreError::Conflict) => {
                     (self.check_current)(id)?;
+                    let retry = maintenance_conflict_retry(attempt);
                     tracing::debug!(parent: None,
                         sandbox_id = %id,
                         attempt,
                         attempt_limit = MANUAL_UPDATE_CONFLICT_ATTEMPTS,
-                        retry = maintenance_conflict_retry(attempt),
+                        retry,
                         followup,
                         "runtime update conflicted with a concurrent writer"
                     );
+                    if !retry {
+                        return Ok(true);
+                    }
                 }
                 Err(error) => return Err(error),
             }
@@ -130,7 +138,7 @@ impl MaintenanceProgress {
         }
     }
 
-    // formal: blocked — Await the policy, cursor page, profile and admission effects appropriate to the current sweep phase. | SandboxPolicySource, SandboxMaintenanceStore and PlatformSpendSchedule | maintenance_page, maintenance_profile_route, maintenance_try_inactivity and maintenance_pause | resumed_idle_phase_reads_new_threshold_and_retries_unavailable_policy
+    // formal: blocked — Await the policy, cursor page, profile and admission effects appropriate to the current sweep phase. | SandboxPolicySource, SandboxMaintenanceStore and PlatformSpendSchedule | maintenance_page, maintenance_candidate_phase, maintenance_profile_route, maintenance_update_phase, maintenance_try_inactivity and maintenance_pause | resumed_idle_phase_reads_new_threshold_and_retries_unavailable_policy
     pub async fn step<S, Placement>(
         &mut self,
         phase: &mut Phase,
@@ -200,9 +208,7 @@ impl MaintenanceProgress {
                     self.candidates_finished = page.next.is_none();
                     self.candidate_page.cursor = page.next;
                     self.candidates = page.items.into();
-                    if !self.candidates.is_empty() {
-                        *phase = Phase::Profiles;
-                    }
+                    *phase = maintenance_candidate_phase(self.candidates.len());
                     return Ok(visited);
                 }
             }
@@ -245,12 +251,12 @@ impl MaintenanceProgress {
                 // rotation starts a runtime even on a paused Sandbox, and an
                 // outstanding one would keep the candidate from the pause.
                 // They run again after the lift (decision 26).
-                if ports
+                let spend_stop = ports
                     .platform_schedule
                     .stop(ports.platform_spend, now)
-                    .await
-                {
-                    *phase = Phase::IdlePause;
+                    .await;
+                *phase = maintenance_update_phase(spend_stop);
+                if matches!(*phase, Phase::IdlePause) {
                     return Ok(0);
                 }
                 let id = self
@@ -329,13 +335,13 @@ impl MaintenanceProgress {
 
     // A binding refresh can introduce a hold while this candidate is retained
     // midway through maintenance. Recheck at every admission boundary.
-    // formal: blocked — Observe the current binding hold before consuming the candidate. | BindingHolds | maintenance_candidate_phase | a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_restarted
+    // formal: blocked — Observe the current binding hold before consuming the candidate. | BindingHolds | maintenance_hold_allows | a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_restarted
     fn skip_held_candidate(&mut self, phase: &mut Phase, holds: &BindingHolds) -> bool {
-        if self
+        let held = self
             .candidates
             .front()
-            .is_some_and(|id| holds.contains(id.as_str()))
-        {
+            .is_some_and(|id| holds.contains(id.as_str()));
+        if !maintenance_hold_allows(held, false, false) {
             self.next_candidate(phase);
             return true;
         }
@@ -369,7 +375,7 @@ impl MaintenanceProgress {
     }
 }
 
-// formal: blocked — Read the policy and its existing timed enablement before returning the same threshold. | SandboxPolicySource | explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause_is_off_or_in_grace
+// formal: blocked — Read the policy and its existing timed enablement before returning the same threshold. | SandboxPolicySource | maintenance_inactivity_threshold | explicit_updates_scan_past_unrelated_and_automatic_rows_when_auto_pause_is_off_or_in_grace
 async fn automatic_pause_threshold(
     source: &dyn SandboxPolicySource,
     now: SystemTime,

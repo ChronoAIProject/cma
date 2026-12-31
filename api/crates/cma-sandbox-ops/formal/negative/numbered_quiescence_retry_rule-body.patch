@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
+@@ -94,5 +94,5 @@
+     delay: Delay,
+ ) -> PhaseBError<Delay, Wake> {
+-    if parked {
++    if !parked {
+         PhaseBError::Fatal
+     } else {

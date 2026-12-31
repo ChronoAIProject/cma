@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
+@@ -31,5 +31,5 @@
+         && match retained {
+             Some(lease) => {
+-                lease.renews(claim) && lease.observe().until_ms == claim.observe().until_ms
++                lease.renews(claim) && lease.observe().until_ms >= claim.observe().until_ms
+             }
+             None => false,

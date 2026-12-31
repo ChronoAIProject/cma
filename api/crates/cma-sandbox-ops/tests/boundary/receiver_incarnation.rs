@@ -266,7 +266,74 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
         record: SandboxOwnerRecord::Absent,
     };
 
-    for (already_bound, embedded, reply, expected) in [
+    use cma_runtime_wire::runtime_failure::capacity::{
+        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
+    };
+    use layer3_adapter::{
+        agent_sandbox::NativeClaimGuardReason, wire::v4::InitializeWorkspaceFailureEvidence,
+        AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
+        RuntimeStartupFailureClass, RuntimeTargetStartupExit,
+    };
+
+    let errors: [AdapterError; 28] = [
+        AdapterError::Unavailable("fixture".into()),
+        AdapterError::Rejected("fixture".into()),
+        AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+            kind: RuntimeCapacityKind::Request,
+            class: RuntimeWorkloadClass::Ordinary,
+            reason: RuntimeCapacityReason::Exhausted,
+        }),
+        AdapterError::PromptNotWritten("prompt".into()),
+        AdapterError::InputAuthorityUnavailable("authority".into()),
+        AdapterError::DesktopStarting,
+        AdapterError::DesktopFailed,
+        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+        AdapterError::InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "workspace-1".into(),
+            name: "workspace".into(),
+            authority_fence: 7,
+            reason: "discarded".into(),
+        }),
+        AdapterError::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift,
+        AdapterError::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim,
+        AdapterError::NativePoolDrainAttachedMember,
+        AdapterError::NativePoolDefinitionAbsent {
+            pool: false,
+            template: true,
+        },
+        AdapterError::AccessRevoked,
+        AdapterError::StaleFence { current_fence: 7 },
+        AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+        AdapterError::OperationIdentityConflict("operation".into()),
+        AdapterError::RuntimeLedgerHold("ledger".into()),
+        AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+            RuntimeStartupFailureClass::OutOfMemory,
+            3,
+        )),
+        AdapterError::AtCapacity("unrelated capacity".into()),
+        AdapterError::TransactionCleanupCapacityExhausted,
+        AdapterError::Unsupported("unsupported".into()),
+        AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+            image: "fixture".into(),
+            expected: "3".into(),
+            found: Some("2".into()),
+        }),
+        AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+            sandbox_uid: "sandbox".into(),
+            pod_uid: "pod".into(),
+            generation: 1,
+            target_image: "fixture".into(),
+            container_id: "container".into(),
+            exit_code: 2,
+            reason: None,
+        }),
+    ];
+    let successes = [
         (true, true, Ok(watermark.clone()), &["bind", "readback"][..]),
         (
             false,
@@ -280,31 +347,19 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
             Ok(watermark.clone()),
             &["watermark", "bind", "readback"][..],
         ),
-        (
-            false,
-            false,
-            Err(AdapterError::Unavailable("fixture".into())),
-            &["watermark", "bind", "readback"][..],
-        ),
-        (
-            false,
-            false,
-            Err(AdapterError::Unsupported("fixture".into())),
-            &["watermark", "bind", "readback"][..],
-        ),
-        (
-            false,
-            false,
-            Err(AdapterError::AccessRevoked),
-            &["watermark"][..],
-        ),
-        (
-            false,
-            false,
-            Err(AdapterError::Rejected("fixture".into())),
-            &["watermark"][..],
-        ),
-    ] {
+    ];
+    let failures = errors.into_iter().map(|error| {
+        let expected = if matches!(
+            error,
+            AdapterError::Unavailable(_) | AdapterError::Unsupported(_)
+        ) {
+            &["watermark", "bind", "readback"][..]
+        } else {
+            &["watermark"][..]
+        };
+        (false, false, Err(error), expected)
+    });
+    for (already_bound, embedded, reply, expected) in successes.into_iter().chain(failures) {
         let did_read = !already_bound && !embedded;
         let provider_error = reply.as_ref().err().cloned();
         let expected_watermark =
@@ -338,11 +393,12 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
             Some(AdapterError::AccessRevoked) => {
                 assert!(matches!(written, Err(SandboxStoreError::Conflict)));
             }
-            Some(AdapterError::Rejected(_)) => {
-                assert!(matches!(written, Err(SandboxStoreError::Corrupt(detail))
-                    if detail == "runtime rejected request: fixture"));
+            None | Some(AdapterError::Unavailable(_) | AdapterError::Unsupported(_)) => {
+                assert_eq!(written.unwrap(), current);
             }
-            _ => assert_eq!(written.unwrap(), current),
+            Some(error) => {
+                assert_eq!(written, Err(SandboxStoreError::Corrupt(error.to_string())));
+            }
         }
         assert_eq!(calls.lock().unwrap().as_slice(), expected);
     }

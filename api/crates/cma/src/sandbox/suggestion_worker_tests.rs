@@ -97,7 +97,7 @@ impl SandboxCredentialController for Credentials {
     }
 }
 
-struct Reading(Mutex<SuggestionStatus>);
+struct Reading(Mutex<Option<SuggestionStatus>>);
 #[async_trait::async_trait]
 impl SuggestionStore for Reading {
     async fn read_suggestions(
@@ -107,7 +107,7 @@ impl SuggestionStore for Reading {
         _: agent_io::AnswerContext,
     ) -> Result<SuggestionReading, AgentReadError> {
         Ok(SuggestionReading {
-            status: *self.0.lock().unwrap(),
+            status: self.0.lock().unwrap().ok_or(AgentReadError::NotFound)?,
             set: None,
             observation: None,
         })
@@ -156,7 +156,7 @@ impl Fixture {
             value: SecretValue::new(KEY.into()),
             github_route: None,
         }))));
-        let reading = Arc::new(Reading(Mutex::new(SuggestionStatus::Running)));
+        let reading = Arc::new(Reading(Mutex::new(Some(SuggestionStatus::Running))));
         let budget = Arc::new(Budget {
             outcome,
             entered: Semaphore::new(0),
@@ -435,7 +435,7 @@ async fn missing_or_replaced_custody_during_reservation_refuses_dispatch() {
 async fn work_that_expires_during_reservation_is_not_dispatched() {
     let f = Fixture::new().await;
     let task = f.start().await;
-    *f.reading.0.lock().unwrap() = SuggestionStatus::Expired;
+    *f.reading.0.lock().unwrap() = Some(SuggestionStatus::Expired);
     let result = f.complete(task).await;
     assert_eq!(f.requests.lock().unwrap().len(), 0);
     assert!(matches!(result, Err(SuggestionFailure::Unavailable)));
@@ -491,4 +491,44 @@ async fn authority_change_after_dispatch_keeps_the_original_usage_settlement() {
     assert_eq!(f.budget.held.lock().unwrap().len(), 1);
     assert_eq!(f.budget.settled.load(Ordering::SeqCst), 1);
     f.stop().await;
+}
+
+#[tokio::test]
+async fn only_running_work_dispatches_after_the_second_store_read() {
+    for status in [
+        Some(SuggestionStatus::Pending),
+        Some(SuggestionStatus::Running),
+        Some(SuggestionStatus::Ready),
+        Some(SuggestionStatus::Empty),
+        Some(SuggestionStatus::Failed),
+        Some(SuggestionStatus::Expired),
+        Some(SuggestionStatus::Unavailable),
+        None,
+    ] {
+        let fixture = Fixture::new().await;
+        let task = fixture.start().await;
+        *fixture.reading.0.lock().unwrap() = status;
+        let result = fixture.complete(task).await;
+        let expected_dispatches = usize::from(status == Some(SuggestionStatus::Running));
+        if expected_dispatches == 1 {
+            assert_eq!(result.unwrap().output, "{\"suggestions\":[]}");
+        } else {
+            assert!(
+                matches!(result, Err(SuggestionFailure::Unavailable)),
+                "{status:?}"
+            );
+        }
+        assert_eq!(
+            fixture.requests.lock().unwrap().len(),
+            expected_dispatches,
+            "{status:?}"
+        );
+        assert_eq!(fixture.budget.held.lock().unwrap().len(), 1, "{status:?}");
+        assert_eq!(
+            fixture.budget.settled.load(Ordering::SeqCst),
+            expected_dispatches,
+            "{status:?}"
+        );
+        fixture.stop().await;
+    }
 }

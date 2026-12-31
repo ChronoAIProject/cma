@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_numbered_rules.rs
+@@ -82,5 +82,5 @@
+ pub fn numbered_quiescence_failure(failure: QuiescenceStoreFailure) -> QuiescenceFailureRoute {
+     match failure {
+-        QuiescenceStoreFailure::Conflict => QuiescenceFailureRoute::CustodyLost,
++        QuiescenceStoreFailure::Conflict => QuiescenceFailureRoute::Transient,
+         QuiescenceStoreFailure::Corrupt => QuiescenceFailureRoute::ExternalAction,
+         QuiescenceStoreFailure::Other => QuiescenceFailureRoute::Transient,
