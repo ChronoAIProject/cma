@@ -384,8 +384,14 @@ pub fn worker_agent_wait_action(status: AgentStatus, ready_at: Option<&str>) -> 
     match status {
         Starting | Paused | Stopping | Restarting | Deleting => AgentWaitAction::Defer,
         Ready | Working | WaitingApproval => AgentWaitAction::RecordReady,
-        Stopped | Deleted if ready_at.is_some() => AgentWaitAction::RecordReady,
-        Stopped | Deleted | Failed => AgentWaitAction::FailTerminal,
+        Stopped | Deleted => {
+            if ready_at.is_some() {
+                AgentWaitAction::RecordReady
+            } else {
+                AgentWaitAction::FailTerminal
+            }
+        }
+        Failed => AgentWaitAction::FailTerminal,
     }
 }
 
