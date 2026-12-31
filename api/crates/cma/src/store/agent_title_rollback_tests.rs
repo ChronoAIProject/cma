@@ -8,6 +8,7 @@ use layer2_core::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceI
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest,
     AgentTitleSource, AgentTitleStoreError, StoredAgentTitle,
