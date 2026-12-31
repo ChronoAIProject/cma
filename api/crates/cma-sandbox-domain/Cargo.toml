@@ -702,6 +702,28 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a starting Agent has runtime effects and how it fails."
+items = [
+    "agent_transition",
+    "agent_transition::AgentRuntimeEffects",
+    "agent_transition::AgentRuntimeEffects::active_turn",
+    "agent_transition::AgentRuntimeEffects::cleanup_debt",
+    "agent_transition::AgentRuntimeEffects::conversation_id",
+    "agent_transition::AgentRuntimeEffects::live_skills",
+    "agent_transition::AgentRuntimeEffects::operation",
+    "agent_transition::AgentRuntimeEffects::queued_messages",
+    "agent_transition::AgentRuntimeEffects::ready_at",
+    "agent_transition::AgentRuntimeEffects::resolved_skills",
+    "agent_transition::AgentRuntimeEffects::runtime_generation",
+    "agent_transition::AgentRuntimeEffects::warm_conversation_id",
+    "agent_transition::AgentRuntimeEffects::work_receipts",
+    "agent_transition::admit_agent_failure",
+    "agent_transition::next_agent_revision",
+    "agent_transition::no_agent_runtime_effects",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a retained Home, its claim and its unpublished runtime allow another runtime."
 items = [
     "home_recovery",
@@ -810,6 +832,12 @@ items = [
     "first_message_shape::FirstMessageFormat::Record::1",
     "first_message_shape::FirstMessageFormat::Failure",
     "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::FirstMessageStartupStep",
+    "first_message_shape::FirstMessageStartupStep::Fail",
+    "first_message_shape::FirstMessageStartupStep::Refuse",
+    "first_message_shape::FirstMessageStartupStep::Retain",
+    "first_message_shape::first_message_startup_step",
+    "first_message_shape::first_message_unattempted",
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
 ]

@@ -334,7 +334,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
-    // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
+    // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by cma_sandbox_contract::native_authority::cleanup_decision, create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
     async fn checkpoint_claim_cleanup(
         &self,
         rollback: &CreateAllocationRollback,

@@ -7,6 +7,7 @@ mod access_services;
 pub mod account_deletion;
 pub mod admission;
 pub mod agent_access;
+pub mod agent_transition;
 pub mod answer_context;
 pub mod backup_retention;
 pub mod capacity_recovery;

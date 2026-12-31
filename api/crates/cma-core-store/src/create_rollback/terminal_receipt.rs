@@ -65,7 +65,7 @@ pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     bson::deserialize_from_bson(Bson::String(tag.to_owned())).map_err(|_| invalid())
 }
 
-// formal: blocked — Bind, release or keep the Home and record the cleanup of the same request. | Layer 2 SandboxHome and Layer 3 cleanup types without a verified export | Decided by create_rollback::rules::detached_home_route, create_rollback::rules::detached_stored_home, create_rollback::rules::detached_home_step, create_rollback::rules::detached_cleanup_admitted, create_rollback::rules::ordinary_home_route and create_rollback::rules::home_cleanup_target. | create_rollback::rollback_home_keeps_only_matching_detached_authority
+// formal: blocked — Bind, release or keep the Home and record the cleanup of the same request. | Layer 2 SandboxHome and Layer 3 cleanup types without a verified export | Decided by create_rollback::rules::detached_home_route, create_rollback::rules::detached_stored_home, create_rollback::rules::detached_home_step, create_rollback::rules::detached_cleanup_admitted, create_rollback::rules::ordinary_home_route, cma_sandbox_contract::home_receipt::home_receipt_decision and create_rollback::rules::home_cleanup_target. | create_rollback::a_pending_home_refuses_a_receipt_of_another_volume
 pub fn bind_rollback_home(
     failed: &mut Sandbox,
     kind: MajorOpKind,

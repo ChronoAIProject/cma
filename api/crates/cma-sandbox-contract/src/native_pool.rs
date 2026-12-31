@@ -129,39 +129,23 @@ pub fn unique_member_names(members: &[NativePoolMember]) -> bool {
         decreases members.len() - index
     ))]
     while index < members.len() {
-        if !fresh_member_name(members, index) {
-            return false;
+        let mut previous = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                previous <= index < members.len(),
+                cleanup_distinct_prefix(members@, index as int),
+                cleanup_name_new(members@, index as int, previous as int),
+                previous < index && cleanup_name_new(members@, index as int, index as int)
+                    ==> !cleanup_name_matches(members@, index as int, previous as int),
+            decreases index - previous
+        ))]
+        while previous < index {
+            if members[index].name.as_str() == members[previous].name.as_str() {
+                return false;
+            }
+            previous += 1;
         }
         index += 1;
     }
     true
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires index < members.len()
-    ensures result == cleanup_name_new(members@, index as int, index as int)
-))]
-fn fresh_member_name(members: &[NativePoolMember], index: usize) -> bool {
-    let mut previous = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            previous <= index < members.len(),
-            cleanup_name_new(members@, index as int, previous as int),
-        decreases index - previous
-    ))]
-    while previous < index {
-        if same_cleanup_name(members, index, previous) {
-            return false;
-        }
-        previous += 1;
-    }
-    true
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires index < members.len(), previous < index
-    ensures result == cleanup_name_matches(members@, index as int, previous as int)
-))]
-fn same_cleanup_name(members: &[NativePoolMember], index: usize, previous: usize) -> bool {
-    members[index].name.as_str() == members[previous].name.as_str()
 }
