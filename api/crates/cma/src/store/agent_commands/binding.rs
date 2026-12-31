@@ -1,4 +1,7 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::credit_standing::owner_pause::{
+    credit_dispatch_route, credit_dispatch_write_accepted, CreditDispatchRoute,
+};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
@@ -375,6 +378,7 @@ async fn revive_agent_status(
         .map_err(|_| CommandLedgerError::Corrupt.into())
 }
 
+// formal: blocked — Bind the command, lane and dispatch on the original writer session. | MongoDB driver | Route credit authorization through credit_dispatch_route and retain the existing ordinary custody and audit writes. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 pub(in crate::store) async fn bind(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -417,20 +421,29 @@ pub(in crate::store) async fn bind(
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
         super::targeted_control::validate_retained_cancel(&row, &command)?;
     }
-    let credit_reservation = row
-        .get_document("turn_cancel")
-        .ok()
-        .is_some_and(|cancel| cancel.contains_key("credit_stop"));
-    if credit_fence.is_some() || credit_reservation {
-        let retained = store
-            .read_credit_interrupt_authority_in_session(&command, session)
-            .await?
-            .map(|authority| authority.into_reservation())
-            .transpose()?;
-        if retained.is_none() || retained.as_ref() != credit_fence {
+    let credit_reservation = row.get_document("turn_cancel").ok().is_some_and(|cancel| {
+        cancel.contains_key("credit_stop") || cancel.contains_key("credit_stop_dispatch")
+    });
+    let has_credit_fence = credit_fence.is_some();
+    let route = match credit_dispatch_route(credit_reservation, has_credit_fence, None) {
+        CreditDispatchRoute::ReadReservation => {
+            let retained = store
+                .read_credit_interrupt_authority_in_session(&command, session)
+                .await?
+                .map(|authority| authority.into_reservation())
+                .transpose()?;
+            let exact = retained.is_some() && retained.as_ref() == credit_fence;
+            credit_dispatch_route(credit_reservation, has_credit_fence, Some(exact))
+        }
+        route => route,
+    };
+    let credit_dispatch = match route {
+        CreditDispatchRoute::Ordinary => false,
+        CreditDispatchRoute::Credit => true,
+        CreditDispatchRoute::ReadReservation | CreditDispatchRoute::Refuse => {
             return Err(CommandLedgerError::StaleClaim.into());
         }
-    }
+    };
     if store.credit_standing().is_some()
         && command.receipt.envelope.command != AgentCommand::Interrupt
     {
@@ -474,7 +487,7 @@ pub(in crate::store) async fn bind(
         mutation,
         &layer2_core::now_rfc3339(),
     )?;
-    if credit_reservation {
+    if credit_dispatch {
         if pending.is_some() {
             worker_apply::write(store, &command, revision, &lane, session).await?;
         } else {
@@ -523,7 +536,7 @@ pub(in crate::store) async fn bind(
     Ok(Some(dispatch))
 }
 
-// formal: blocked — Persist the dispatch of the verified internal Interrupt with the original command and claim. | MongoDB driver | Use the same guarded command transaction and its existing typed dispatch. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+// formal: blocked — Persist the dispatch of the verified internal Interrupt with the original command and claim. | MongoDB driver | Pass the matched count of the guarded dispatch write to credit_dispatch_write_accepted. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 async fn record_credit_dispatch(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
@@ -547,7 +560,7 @@ async fn record_credit_dispatch(
         )
         .session(session)
         .await?;
-    if write.matched_count != 1 {
+    if !credit_dispatch_write_accepted(write.matched_count) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     Ok(())

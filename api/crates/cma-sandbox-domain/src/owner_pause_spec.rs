@@ -77,6 +77,55 @@ pub open spec fn credit_interrupt_retry_rule(
         && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
 }
 
+pub open spec fn credit_dispatch_route_rule(
+    marked: bool,
+    has_fence: bool,
+    exact_reservation: Option<bool>,
+    route: CreditDispatchRoute,
+) -> bool {
+    &&& ((route is Ordinary) <==> (!marked && !has_fence && exact_reservation.is_none()))
+    &&& ((route is ReadReservation) <==> ((marked || has_fence) && exact_reservation.is_none()))
+    &&& ((route is Credit) <==> (marked && has_fence && exact_reservation == Some(true)))
+    &&& ((route is Refuse) <==> (exact_reservation.is_some() && !(marked && has_fence && exact_reservation == Some(true))))
+}
+
+pub open spec fn credit_dispatch_write_rule(matched: u64, accepted: bool) -> bool {
+    accepted <==> matched == 1
+}
+
+pub open spec fn credit_cohort_lineage(
+    payer: &str, sandbox: &str, member: CreditPauseCohortMember<'_>,
+) -> bool {
+    member.payer@ == payer@ && member.sandbox@ == sandbox@
+}
+
+pub open spec fn credit_cohort_same_birth(
+    birth: CreditPauseAgentBirth<'_>, receipt: CreditPauseAgentBirth<'_>,
+) -> bool {
+    birth.agent@ == receipt.agent@ && birth.created_at@ == receipt.created_at@
+}
+
+pub open spec fn credit_cohort_has_birth(
+    members: Seq<CreditPauseCohortMember<'_>>, receipt: CreditPauseAgentBirth<'_>, end: int,
+) -> bool {
+    exists|k: int| 0 <= k < end && credit_cohort_same_birth((#[trigger] members[k]).birth, receipt)
+}
+
+pub open spec fn credit_pause_cohort_rule(
+    payer: &str,
+    sandbox: &str,
+    members: Seq<CreditPauseCohortMember<'_>>,
+    receipts: Seq<CreditPauseAgentBirth<'_>>,
+    result: CreditPauseCohort,
+) -> bool {
+    let lineage = forall|k: int| 0 <= k < members.len() ==> credit_cohort_lineage(payer, sandbox, #[trigger] members[k]);
+    let ready = forall|k: int| 0 <= k < members.len() ==> (#[trigger] members[k]).ready;
+    let complete = forall|k: int| 0 <= k < receipts.len() ==> credit_cohort_has_birth(members, #[trigger] receipts[k], members.len() as int);
+    &&& ((result is WrongLineage) <==> !lineage)
+    &&& ((result is Pending) <==> (lineage && !(ready && complete)))
+    &&& ((result is Ready) <==> (lineage && ready && complete))
+}
+
 pub open spec fn credit_active_turns_prefix(turns: Seq<Option<u64>>, end: int) -> Seq<(usize, u64)>
     decreases end
 {

@@ -167,6 +167,137 @@ pub fn credit_interrupt_retryable(
     ) && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditDispatchRoute {
+    Ordinary,
+    ReadReservation,
+    Credit,
+    Refuse,
+}
+
+// Rule — Once either side requires credit authorization, dispatch requires the exact durable reservation and its issued fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures credit_dispatch_route_rule(marked, has_fence, exact_reservation, route)))]
+pub fn credit_dispatch_route(
+    marked: bool,
+    has_fence: bool,
+    exact_reservation: Option<bool>,
+) -> CreditDispatchRoute {
+    match (marked, has_fence, exact_reservation) {
+        (false, false, None) => CreditDispatchRoute::Ordinary,
+        (_, _, None) => CreditDispatchRoute::ReadReservation,
+        (true, true, Some(true)) => CreditDispatchRoute::Credit,
+        (_, _, Some(_)) => CreditDispatchRoute::Refuse,
+    }
+}
+
+// Rule — A credit dispatch marker has been recorded only when exactly one command matched.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_dispatch_write_rule(matched, accepted)))]
+pub fn credit_dispatch_write_accepted(matched: u64) -> bool {
+    matched == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CreditPauseAgentBirth<'a> {
+    pub agent: &'a str,
+    pub created_at: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CreditPauseCohortMember<'a> {
+    pub payer: &'a str,
+    pub sandbox: &'a str,
+    pub birth: CreditPauseAgentBirth<'a>,
+    pub ready: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditPauseCohort {
+    WrongLineage,
+    Pending,
+    Ready,
+}
+
+// Rule — A complete Pause cohort has only the selected Sandbox's ready Agents and includes every receipt's exact Agent birth.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credit_pause_cohort_rule(payer, sandbox, members@, receipts@, result)))]
+pub fn credit_pause_cohort(
+    payer: &str,
+    sandbox: &str,
+    members: &[CreditPauseCohortMember<'_>],
+    receipts: &[CreditPauseAgentBirth<'_>],
+) -> CreditPauseCohort {
+    let mut all_ready = true;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= members.len(),
+            forall|k: int| 0 <= k < i ==> credit_cohort_lineage(payer, sandbox, #[trigger] members@[k]),
+            all_ready <==> (forall|k: int| 0 <= k < i ==> (#[trigger] members@[k]).ready),
+        decreases members.len() - i
+    ))]
+    while i < members.len() {
+        let member = members[i];
+        if member.payer != payer || member.sandbox != sandbox {
+            return CreditPauseCohort::WrongLineage;
+        }
+        all_ready = all_ready && member.ready;
+        i += 1;
+    }
+    if !all_ready {
+        return CreditPauseCohort::Pending;
+    }
+
+    let mut inspected = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            inspected <= receipts.len(),
+            forall|k: int| 0 <= k < members.len() ==> credit_cohort_lineage(payer, sandbox, #[trigger] members@[k]),
+            forall|k: int| 0 <= k < members.len() ==> (#[trigger] members@[k]).ready,
+            forall|k: int| 0 <= k < inspected ==> credit_cohort_has_birth(members@, #[trigger] receipts@[k], members.len() as int),
+        decreases receipts.len() - inspected
+    ))]
+    while inspected < receipts.len() {
+        let receipt = receipts[inspected];
+        let mut found = false;
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= members.len(),
+                inspected < receipts.len(),
+                receipt == receipts@[inspected as int],
+                forall|k: int| 0 <= k < members.len() ==> credit_cohort_lineage(payer, sandbox, #[trigger] members@[k]),
+                found <==> credit_cohort_has_birth(members@, receipt, j as int),
+            decreases members.len() - j
+        ))]
+        while j < members.len() && !found {
+            let birth = members[j].birth;
+            found = birth.agent == receipt.agent && birth.created_at == receipt.created_at;
+            j += 1;
+        }
+        if !found {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(j == members.len());
+                assert(!credit_cohort_has_birth(members@, receipts@[inspected as int], members.len() as int));
+                assert(!(forall|k: int| 0 <= k < receipts.len() ==> credit_cohort_has_birth(members@, #[trigger] receipts@[k], members.len() as int)));
+            }
+            return CreditPauseCohort::Pending;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(credit_cohort_has_birth(members@, receipt, members.len() as int)) by {
+                let k = choose |k: int| 0 <= k < j && credit_cohort_same_birth((#[trigger] members@[k]).birth, receipt);
+                assert(0 <= k < members.len());
+            }
+        }
+        inspected += 1;
+    }
+    CreditPauseCohort::Ready
+}
+
 // Rule — Select all observed active turns exactly once in Agent roster order.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(turns@, turns@.len() as int, selected@)))]
 pub fn credit_active_turns(turns: &[Option<u64>]) -> Vec<(usize, u64)> {

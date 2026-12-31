@@ -5,6 +5,10 @@ use cma_sandbox_domain::owner_pause::{
     CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
+use cma_sandbox_domain::owner_pause::{
+    credit_cohort_has_birth, credit_dispatch_route, credit_dispatch_write_accepted, credit_pause_cohort,
+    CreditDispatchRoute, CreditPauseAgentBirth, CreditPauseCohort, CreditPauseCohortMember,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -131,6 +135,69 @@ fn check_credit_interrupt_retry(
     let ghost refused = rejection matches Some(CreditInterruptRejection::AuthorityRevoked)
         || rejection matches Some(CreditInterruptRejection::QueueTimeout);
     assert(retry == (refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
+}
+
+fn check_credit_dispatch_route(marked: bool, has_fence: bool, exact: Option<bool>) {
+    let route = credit_dispatch_route(marked, has_fence, exact);
+    let ghost expected = match exact {
+        None if marked || has_fence => CreditDispatchRoute::ReadReservation,
+        None => CreditDispatchRoute::Ordinary,
+        Some(true) if marked && has_fence => CreditDispatchRoute::Credit,
+        Some(_) => CreditDispatchRoute::Refuse,
+    };
+    assert(route == expected); // checks credit_dispatch_route_rule with owner_pause_client::check_credit_dispatch_route in owner_pause::credit_dispatch_requires_the_exact_fence
+}
+
+fn check_credit_dispatch_write(matched: u64) {
+    let recorded = credit_dispatch_write_accepted(matched);
+    assert(recorded == (matched == 1)); // checks credit_dispatch_write_rule with owner_pause_client::check_credit_dispatch_write in owner_pause::credit_dispatch_marker_requires_exactly_one_write
+}
+
+fn check_credit_pause_cohort(
+    payer: &str,
+    sandbox: &str,
+    members: &[CreditPauseCohortMember<'_>],
+    receipts: &[CreditPauseAgentBirth<'_>],
+) {
+    let decision = credit_pause_cohort(payer, sandbox, members, receipts);
+    let ghost all_local = forall|k: int| 0 <= k < members@.len() ==>
+        ((#[trigger] members@[k]).payer@, members@[k].sandbox@) == (payer@, sandbox@);
+    let ghost all_ready = forall|k: int| 0 <= k < members@.len() ==> (#[trigger] members@[k]).ready;
+    let ghost all_present = forall|r: int| 0 <= r < receipts@.len() ==> {
+        let receipt = #[trigger] receipts@[r];
+        exists|k: int| 0 <= k < members@.len()
+            && ((#[trigger] members@[k]).birth.agent@, members@[k].birth.created_at@)
+                == (receipt.agent@, receipt.created_at@)
+    };
+    proof! {
+        assert forall|r: int| 0 <= r < receipts@.len() implies {
+            let receipt = #[trigger] receipts@[r];
+            credit_cohort_has_birth(members@, receipt, members@.len() as int)
+                == (exists|k: int| 0 <= k < members@.len()
+                    && ((#[trigger] members@[k]).birth.agent@, members@[k].birth.created_at@)
+                        == (receipt.agent@, receipt.created_at@))
+        } by {
+            let receipt = receipts@[r];
+            if credit_cohort_has_birth(members@, receipt, members@.len() as int) {
+                let k = choose|k: int| 0 <= k < members@.len()
+                    && (#[trigger] members@[k]).birth.agent@ == receipt.agent@
+                    && members@[k].birth.created_at@ == receipt.created_at@;
+                assert(((members@[k]).birth.agent@, members@[k].birth.created_at@)
+                    == (receipt.agent@, receipt.created_at@));
+            }
+        }
+        let complete = forall|r: int| 0 <= r < receipts@.len() ==>
+            credit_cohort_has_birth(members@, #[trigger] receipts@[r], members@.len() as int);
+        assert(all_present == complete);
+    }
+    let ghost expected = if !all_local {
+        CreditPauseCohort::WrongLineage
+    } else if !all_ready || !all_present {
+        CreditPauseCohort::Pending
+    } else {
+        CreditPauseCohort::Ready
+    };
+    assert(decision == expected); // checks credit_pause_cohort_rule with owner_pause_client::check_credit_pause_cohort in owner_pause::credit_pause_cohort_requires_every_agent_and_receipt
 }
 
 fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhase>, runtime: bool, pending: bool) {

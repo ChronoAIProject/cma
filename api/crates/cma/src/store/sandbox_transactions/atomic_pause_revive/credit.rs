@@ -1,4 +1,7 @@
-use cma_core_store::credit_standing::owner_pause::{credit_pause_agent_ready, OwnerPauseCause};
+use cma_core_store::credit_standing::owner_pause::{
+    credit_pause_agent_ready, credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort,
+    CreditPauseCohortMember, OwnerPauseCause,
+};
 use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -226,45 +229,61 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Require all Agents to be drained before parking a credit cohort. | typed Sandbox and Agent rows | Match the stored lineage, project work and turn state, and require every supplied receipt to name an Agent in this cohort. | credit_pause_agent_ready
+// formal: core — Pass the full stored Agent roster and every receipt's Agent birth to the credit Pause cohort rule. | credit_pause_cohort
 pub(super) fn drain_ready(
     expected: &Sandbox,
     agents: &[Agent],
     settled: &[CreditInterruptReceipt],
 ) -> Result<bool, ApplyError> {
-    if agents
+    let members: Vec<_> = agents
         .iter()
-        .any(|agent| agent.owner != expected.owner || agent.sandbox_id != expected.id)
-    {
-        return Err(corrupt(
+        .map(|agent| CreditPauseCohortMember {
+            payer: agent.owner.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            birth: CreditPauseAgentBirth {
+                agent: agent.id.as_str(),
+                created_at: &agent.created_at,
+            },
+            ready: credit_pause_agent_ready(
+                agent.status,
+                agent.conversation.active_turn,
+                agent.conversation.turn_timeout.is_some(),
+                agent.work.is_settled(),
+                agent.requested_stop_reason.is_some(),
+                agent
+                    .conversation
+                    .operation
+                    .as_ref()
+                    .is_some_and(AgentOperationRecord::blocks_dispatch),
+                agent
+                    .conversation
+                    .first_message
+                    .as_ref()
+                    .is_some_and(|first| {
+                        !first.is_terminal() && first.state != FirstMessageDelivery::Queued
+                    }),
+            ),
+        })
+        .collect();
+    let receipts: Vec<_> = settled
+        .iter()
+        .map(|receipt| CreditPauseAgentBirth {
+            agent: receipt.agent.as_str(),
+            created_at: &receipt.agent_created_at,
+        })
+        .collect();
+    match credit_pause_cohort(
+        expected.owner.as_str(),
+        expected.id.as_str(),
+        &members,
+        &receipts,
+    ) {
+        CreditPauseCohort::WrongLineage => Err(corrupt(
             "Credit Pause Agent lineage differs from the parent".into(),
-        ));
+        )),
+        CreditPauseCohort::Pending => Ok(false),
+        CreditPauseCohort::Ready => Ok(true),
     }
-    Ok(agents.iter().all(|agent| {
-        credit_pause_agent_ready(
-            agent.status,
-            agent.conversation.active_turn,
-            agent.conversation.turn_timeout.is_some(),
-            agent.work.is_settled(),
-            agent.requested_stop_reason.is_some(),
-            agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(AgentOperationRecord::blocks_dispatch),
-            agent
-                .conversation
-                .first_message
-                .as_ref()
-                .is_some_and(|first| {
-                    !first.is_terminal() && first.state != FirstMessageDelivery::Queued
-                }),
-        )
-    }) && settled.iter().all(|receipt| {
-        agents
-            .iter()
-            .any(|agent| agent.id == receipt.agent && agent.created_at == receipt.agent_created_at)
-    }))
 }
 
 // formal: blocked — Observe the current epoch milliseconds for the standing fence. | clock | Convert the BSON clock reading before asking Usage to check freshness. | credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits

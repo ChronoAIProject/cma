@@ -718,7 +718,7 @@ instead = ["layer2-core"]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Carry an owner Pause cause with the authoritative restriction episode."
+text = "Bind owner Credit Pause to its restriction episode and decide Interrupt authorization and cohort readiness."
 items = [
     "owner_pause",
     "owner_pause::CreditPauseEpisode",
@@ -761,6 +761,26 @@ items = [
     "owner_pause::CreditInterruptRejection::QueueTimeout",
     "owner_pause::CreditInterruptRejection::Other",
     "owner_pause::credit_interrupt_retryable",
+    "owner_pause::CreditDispatchRoute",
+    "owner_pause::CreditDispatchRoute::Ordinary",
+    "owner_pause::CreditDispatchRoute::ReadReservation",
+    "owner_pause::CreditDispatchRoute::Credit",
+    "owner_pause::CreditDispatchRoute::Refuse",
+    "owner_pause::credit_dispatch_route",
+    "owner_pause::credit_dispatch_write_accepted",
+    "owner_pause::CreditPauseAgentBirth",
+    "owner_pause::CreditPauseAgentBirth::agent",
+    "owner_pause::CreditPauseAgentBirth::created_at",
+    "owner_pause::CreditPauseCohortMember",
+    "owner_pause::CreditPauseCohortMember::payer",
+    "owner_pause::CreditPauseCohortMember::sandbox",
+    "owner_pause::CreditPauseCohortMember::birth",
+    "owner_pause::CreditPauseCohortMember::ready",
+    "owner_pause::CreditPauseCohort",
+    "owner_pause::CreditPauseCohort::WrongLineage",
+    "owner_pause::CreditPauseCohort::Pending",
+    "owner_pause::CreditPauseCohort::Ready",
+    "owner_pause::credit_pause_cohort",
     "owner_pause::credit_pause_agent_ready",
     "owner_pause::revive_may_write",
 ]

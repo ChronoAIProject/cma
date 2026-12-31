@@ -1,6 +1,57 @@
 use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
+fn credit_pause_cohort_requires_every_agent_and_receipt() {
+    use cma_sandbox_domain::owner_pause::{
+        credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort, CreditPauseCohortMember,
+    };
+
+    let first = CreditPauseAgentBirth { agent: "first", created_at: "first-birth" };
+    let second = CreditPauseAgentBirth { agent: "second", created_at: "second-birth" };
+    let a = CreditPauseCohortMember { payer: "payer", sandbox: "parent", birth: first, ready: true };
+    let b = CreditPauseCohortMember { birth: second, ..a };
+    let busy = CreditPauseCohortMember { ready: false, ..b };
+    let foreign_owner = CreditPauseCohortMember { payer: "other", ..b };
+    let foreign_sandbox = CreditPauseCohortMember { sandbox: "other", ..b };
+    let stale = CreditPauseAgentBirth { created_at: "old-birth", ..second };
+    let missing = CreditPauseAgentBirth { agent: "absent", ..second };
+
+    assert_eq!(credit_pause_cohort("payer", "parent", &[], &[]), CreditPauseCohort::Ready);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[a, b], &[second, first]), CreditPauseCohort::Ready);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[a, busy], &[first]), CreditPauseCohort::Pending);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[a, b], &[first, stale]), CreditPauseCohort::Pending);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[a, b], &[first, missing]), CreditPauseCohort::Pending);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[busy, foreign_owner], &[]), CreditPauseCohort::WrongLineage);
+    assert_eq!(credit_pause_cohort("payer", "parent", &[a, foreign_sandbox], &[]), CreditPauseCohort::WrongLineage);
+}
+
+#[test]
+fn credit_dispatch_requires_the_exact_fence() {
+    use cma_sandbox_domain::owner_pause::{credit_dispatch_route, CreditDispatchRoute::*};
+
+    assert_eq!(credit_dispatch_route(false, false, None), Ordinary);
+    for (marked, fence) in [(false, true), (true, false), (true, true)] {
+        assert_eq!(credit_dispatch_route(marked, fence, None), ReadReservation);
+        assert_eq!(credit_dispatch_route(marked, fence, Some(false)), Refuse);
+    }
+    assert_eq!(credit_dispatch_route(true, true, Some(true)), Credit);
+    for (marked, fence) in [(false, false), (true, false), (false, true)] {
+        assert_eq!(credit_dispatch_route(marked, fence, Some(true)), Refuse);
+    }
+    assert_eq!(credit_dispatch_route(false, false, Some(false)), Refuse);
+}
+
+#[test]
+fn credit_dispatch_marker_requires_exactly_one_write() {
+    use cma_sandbox_domain::owner_pause::credit_dispatch_write_accepted;
+
+    assert!(!credit_dispatch_write_accepted(0));
+    assert!(credit_dispatch_write_accepted(1));
+    assert!(!credit_dispatch_write_accepted(2));
+    assert!(!credit_dispatch_write_accepted(u64::MAX));
+}
+
+#[test]
 fn credit_interrupt_retries_only_an_undispatched_refusal() {
     use cma_sandbox_domain::owner_pause::{
         credit_interrupt_retryable,
