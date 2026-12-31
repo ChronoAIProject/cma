@@ -24,6 +24,38 @@ fn admission_errors_preserve_original_category_and_payload() {
 }
 
 #[test]
+fn each_log_error_keeps_its_category() {
+    for (error, category, payload) in [
+        (
+            TransactionLogError::Domain(SandboxStoreError::Corrupt("domain payload".into())),
+            "domain",
+            "domain payload",
+        ),
+        (
+            TransactionLogError::Driver(mongodb::error::Error::custom("driver payload")),
+            "driver",
+            "driver payload",
+        ),
+    ] {
+        // A new category does not compile here until this table names it.
+        let named = match &error {
+            TransactionLogError::Domain(_) => "domain",
+            TransactionLogError::Driver(_) => "driver",
+        };
+        assert_eq!(named, category);
+        let answer = match ApplyError::from(error) {
+            ApplyError::Domain(SandboxStoreError::Corrupt(detail)) => ("domain", detail),
+            ApplyError::Driver(error) => (
+                "driver",
+                error.get_custom::<&str>().copied().unwrap_or("").into(),
+            ),
+            _ => ("other", String::new()),
+        };
+        assert_eq!(answer, (category, payload.to_string()));
+    }
+}
+
+#[test]
 fn admission_helper_errors_keep_original_category_and_converter() {
     use cma_core_store::agent_admission_errors::{helper_error::HelperError, rules::step_error};
 

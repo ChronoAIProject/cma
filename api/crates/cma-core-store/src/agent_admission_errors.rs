@@ -11,12 +11,17 @@ pub type ApplyError = AdmissionError<SandboxStoreError, Error>;
 
 // The impls name the type itself, because the proof inventory cannot assign an impl on an alias.
 impl From<TransactionLogError> for AdmissionError<SandboxStoreError, Error> {
-    // formal: core — Preserve the exact original domain or driver category and payload. | Agent log error type | Take the category and payload of the log error. | agent_admission_errors::rules::admission_error
+    // formal: core — Preserve the exact original domain or driver category and payload. | Agent log error type | Take the named category and payload of the log error. | agent_admission_errors::rules::admission_error
     fn from(error: TransactionLogError) -> Self {
-        rules::admission_error(match error {
-            TransactionLogError::Domain(error) => StepError::Domain(error),
-            TransactionLogError::Driver(error) => StepError::Driver(error),
-        })
+        rules::admission_error(log_step(error))
+    }
+}
+
+// formal: blocked — Name the category of the log error and hand over its payload. | Agent log error with a MongoDB driver payload | Each of the two categories keeps its name and its payload. | agent_admission_errors::each_log_error_keeps_its_category
+fn log_step(error: TransactionLogError) -> StepError<SandboxStoreError, Error> {
+    match error {
+        TransactionLogError::Domain(error) => StepError::Domain(error),
+        TransactionLogError::Driver(error) => StepError::Driver(error),
     }
 }
 
