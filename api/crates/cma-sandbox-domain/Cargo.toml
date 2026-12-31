@@ -793,6 +793,7 @@ items = [
     "command_parent::RetainedCommandParent::grant_revision",
     "command_parent::RetainedCommandParent::response_id",
     "command_parent::binding_command_matches",
+    "command_parent::unbound_command_authority_allowed",
     "command_parent::continuation_parent_matches",
     "command_ledger",
     "command_ledger::ClaimIdentity",

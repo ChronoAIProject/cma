@@ -6,7 +6,8 @@ use crate::sandbox::agent_io::{
 use crate::sandbox::store::SandboxStoreError;
 use cma_sandbox_domain::binding::authority_rules::retained_binding_authority_matches;
 use cma_sandbox_domain::command_parent::{
-    binding_command_matches, BindingAdmission, BindingCommandIdentity,
+    binding_command_matches, unbound_command_authority_allowed, BindingAdmission,
+    BindingCommandIdentity,
 };
 
 impl BindingPrincipal {
@@ -42,6 +43,7 @@ impl BindingConversationAuthority {
         Ok(())
     }
 
+    // formal: core — Apply current retained authority and check the command's exact owner, actor and binding scope. | command_parent::binding_command_matches
     pub fn require_command(
         &self,
         envelope: &AgentCommandEnvelope,
@@ -80,7 +82,8 @@ impl BindingConversationAuthority {
         if !binding_command_matches(
             expected,
             observed,
-            envelope.owner == self.binding.resource_owner(),
+            &self.binding.resource_owner(),
+            &envelope.owner,
         ) {
             return Err(CommandLedgerError::Invalid);
         }
@@ -89,21 +92,18 @@ impl BindingConversationAuthority {
 }
 
 impl CommandReservation {
+    // formal: core — Apply binding proof when present and check the reserved namespace when absent. | command_parent::unbound_command_authority_allowed
     pub(crate) fn validate_binding(&self) -> Result<(), CommandLedgerError> {
-        match &self.binding {
-            Some(proof) => proof.require_command(&self.envelope),
-            None if self
-                .envelope
-                .authorization
-                .authority_id
-                .starts_with("binding:") =>
-            {
-                Err(CommandLedgerError::Invalid)
-            }
-            None if self.envelope.command.external_event().is_some() => {
-                Err(CommandLedgerError::Invalid)
-            }
-            None => Ok(()),
+        if let Some(proof) = &self.binding {
+            return proof.require_command(&self.envelope);
+        }
+        if unbound_command_authority_allowed(
+            self.envelope.authorization.authority_id.as_bytes(),
+            self.envelope.command.external_event().is_some(),
+        ) {
+            Ok(())
+        } else {
+            Err(CommandLedgerError::Invalid)
         }
     }
 }

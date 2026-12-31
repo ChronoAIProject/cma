@@ -300,8 +300,24 @@ mod command_ledger_cases;
 mod command_readiness_cases;
 
 #[test]
+fn unbound_commands_respect_the_binding_namespace() {
+    use cma_sandbox_domain::command_parent::unbound_command_authority_allowed;
+
+    assert!(unbound_command_authority_allowed(b"binding", false));
+    assert!(unbound_command_authority_allowed(b"Binding:example", false));
+    assert!(unbound_command_authority_allowed(b"", false));
+    assert!(!unbound_command_authority_allowed(b"binding:", false));
+    assert!(!unbound_command_authority_allowed(
+        b"binding:example",
+        false
+    ));
+    assert!(!unbound_command_authority_allowed(b"user:example", true));
+}
+
+#[test]
 fn continuation_requires_the_bound_parent_and_current_actor() {
     use cma_sandbox_domain::command_parent::*;
+    use cma_types::{SubjectId, resource_access::ResourceOwner};
 
     let binding = BindingAdmission {
         provider_conversation: "conversation-a",
@@ -320,15 +336,37 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
         api_actor_without_delegation: Some("sub_a"),
         api_source: true,
     };
-    assert!(binding_command_matches(binding, command, true));
-    assert!(!binding_command_matches(binding, command, false));
+    let person = ResourceOwner::Person {
+        subject: SubjectId("sub_a".into()),
+    };
+    let organization = ResourceOwner::Organization {
+        subject: SubjectId("sub_a".into()),
+    };
+    let other = ResourceOwner::Person {
+        subject: SubjectId("sub_b".into()),
+    };
+    assert!(binding_command_matches(binding, command, &person, &person));
+    assert!(!binding_command_matches(
+        binding,
+        command,
+        &person,
+        &organization
+    ));
+    assert!(!binding_command_matches(binding, command, &person, &other));
+    assert!(binding_command_matches(
+        binding,
+        command,
+        &organization,
+        &organization
+    ));
     assert!(!binding_command_matches(
         binding,
         BindingCommandIdentity {
             grant_revision: Some(8),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
     assert!(!binding_command_matches(
         binding,
@@ -336,7 +374,8 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
             provider_conversation: Some("conversation-b"),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
 
     let expected = ExpectedCommandParent {

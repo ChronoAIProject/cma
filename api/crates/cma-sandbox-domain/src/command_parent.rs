@@ -1,5 +1,7 @@
 //! Shared checks for admitting commands derived from a retained binding event.
 
+use cma_types::resource_access::ResourceOwner;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -29,12 +31,24 @@ pub struct BindingAdmission<'a> {
 }
 
 // Rule — The command must belong to the active binding conversation with its exact authority and undelegated API actor.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_command_rule(&expected, &command, owner_matches, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_command_rule(&expected, &command, expected_owner, command_owner, result)))]
 pub fn binding_command_matches(
     expected: BindingAdmission<'_>,
     command: BindingCommandIdentity<'_>,
-    owner_matches: bool,
+    expected_owner: &ResourceOwner,
+    command_owner: &ResourceOwner,
 ) -> bool {
+    let owner_matches = match (expected_owner, command_owner) {
+        (
+            ResourceOwner::Person { subject: expected },
+            ResourceOwner::Person { subject: actual },
+        )
+        | (
+            ResourceOwner::Organization { subject: expected },
+            ResourceOwner::Organization { subject: actual },
+        ) => actual.as_str() == expected.as_str(),
+        _ => false,
+    };
     (command.provider_conversation.is_none()
         || command.provider_conversation == Some(expected.provider_conversation))
         && expected.binding_authority == command.authority_id
@@ -45,6 +59,13 @@ pub fn binding_command_matches(
         && owner_matches
         && command.api_actor_without_delegation == Some(expected.subject)
         && command.api_source
+}
+
+/// A command without binding proof cannot claim the binding namespace or carry an external event.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures unbound_command_authority_rule(authority_id@, has_external_event, allowed)))]
+pub fn unbound_command_authority_allowed(authority_id: &[u8], has_external_event: bool) -> bool {
+    let prefix = [b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    !authority_id.starts_with(&prefix) && !has_external_event
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
