@@ -19,7 +19,7 @@ pub fn check_foreground_acquire(current: usize) {
         Some(count) => count as int - 1 == current as int,
         None => current == usize::MAX,
     };
-    assert(correct); // checks acquire_foreground_rule as acquire_foreground_rule with background_accounting_client::check_foreground_acquire in foreground_guard_counts_each_acquisition_and_release
+    assert(correct); // checks acquire_foreground_rule as acquire_foreground_rule with background_accounting_client::check_foreground_acquire in background_boundary::foreground_guard_counts_each_acquisition_and_release
     let first = acquire_foreground(0);
     let overflow = acquire_foreground(usize::MAX);
     assert(first == Some(1) && overflow is None);
@@ -31,7 +31,7 @@ pub fn check_foreground_release(current: usize) {
         Some(count) => count as int + 1 == current as int,
         None => current == 0,
     };
-    assert(correct); // checks release_foreground_rule as release_foreground_rule with background_accounting_client::check_foreground_release in foreground_guard_counts_each_acquisition_and_release
+    assert(correct); // checks release_foreground_rule as release_foreground_rule with background_accounting_client::check_foreground_release in background_boundary::foreground_guard_counts_each_acquisition_and_release
     let released = release_foreground(1);
     let extra_release = release_foreground(0);
     assert(released == Some(0) && extra_release is None);
