@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::approval_checks::{approval_clock_valid, valid_approval_binding};
 use super::{identifier, TurnTimeoutError};
 mod events;
 
@@ -421,9 +422,9 @@ fn operation(&self, binding: &ApprovalOperationBinding) -> Result<usize, TurnTim
             .ok_or(TurnTimeoutError::Conflict)
     }
 
-    // formal: open — Prove the exact allowed range of observation times.
-fn require_clock(&self, now_ms: i64) -> Result<(), TurnTimeoutError> {
-        if now_ms > self.clock.valid_until_ms {
+    // formal: core — Reject observations after the original clock expiry. | turn_timeout::approval_checks::approval_clock_valid
+    fn require_clock(&self, now_ms: i64) -> Result<(), TurnTimeoutError> {
+        if !approval_clock_valid(now_ms, self.clock.valid_until_ms) {
             return Err(TurnTimeoutError::Conflict);
         }
         Ok(())
@@ -437,13 +438,14 @@ fn with_observed_time(&self, now_ms: i64) -> Self {
     }
 }
 
-// formal: open — Prove the exact retained approval identity fields and digest language.
+// formal: core — Check all four original binding fields. | turn_timeout::approval_checks::valid_approval_binding
 fn validate_binding(binding: &ApprovalOperationBinding) -> Result<(), TurnTimeoutError> {
-    if !identifier(&binding.operation_id, 256)
-        || !identifier(&binding.model_attempt_id, 256)
-        || !identifier(&binding.provider, 64)
-        || !super::hex(&binding.authority_digest, 64)
-    {
+    if !valid_approval_binding(
+        &binding.operation_id,
+        &binding.model_attempt_id,
+        &binding.provider,
+        &binding.authority_digest,
+    ) {
         return Err(TurnTimeoutError::Invalid);
     }
     Ok(())

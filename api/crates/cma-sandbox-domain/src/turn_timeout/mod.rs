@@ -6,6 +6,9 @@ use crate::typed_failure::TypedFailure;
 use cma_runtime_wire::prompt_identity::PromptIdentity;
 use cma_types::{ids::AgentCommandId, AgentId};
 pub mod approval;
+pub mod approval_checks;
+
+use approval_checks::{hex, identifier};
 
 #[cfg(test)]
 mod clock_tests;
@@ -434,14 +437,4 @@ impl TurnTimeout {
         next.validate()?;
         Ok(next)
     }
-}
-
-// formal: open — Prove the bounded nonempty control-free identifier.
-fn identifier(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-// formal: open — Prove the exact hexadecimal length and accepted byte alphabet.
-fn hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
