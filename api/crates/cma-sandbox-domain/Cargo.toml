@@ -386,6 +386,7 @@ items = [
     "lease::ActiveOpLease::reacquire_expired",
     "lease::ActiveOpLease::renew",
     "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::successor",
     "lease::ActiveOpLease::take_over",
     "lease::MajorOpKind",
