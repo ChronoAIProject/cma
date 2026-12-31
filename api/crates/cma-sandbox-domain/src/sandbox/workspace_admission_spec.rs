@@ -12,7 +12,10 @@ pub open spec fn workspace_admission_route_rule(
     match route {
         WorkspaceAdmissionRoute::Ordinary => !(kind is SandboxProfile),
         WorkspaceAdmissionRoute::Lifecycle(operation) => kind is SandboxProfile
-            && !capture_held && origin is Lifecycle && operation@ == origin->Lifecycle_operation_id@,
+            && !capture_held && match origin {
+                SandboxOrigin::Lifecycle { operation_id } => operation@ == operation_id@,
+                _ => false,
+            },
         WorkspaceAdmissionRoute::Profile(allowed) => kind is SandboxProfile
             && if capture_held { !allowed } else {
                 &&& !(origin is Lifecycle)
