@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn cache_target_rule(regular: bool, symlink: bool, result: bool) -> bool {
+-    result <==> (!(symlink || !regular))
++    result ==> (!(symlink || !regular))
+ }

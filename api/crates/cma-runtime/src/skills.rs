@@ -2,10 +2,19 @@ use std::io::Cursor;
 use std::net::IpAddr;
 use std::path::Path;
 
-use cma_runtime_wire::agent::AgentSkill;
 use futures_util::StreamExt as _;
 use sha2::{Digest, Sha256};
 
+use cma_runtime::skill_archive::{
+    archive_advertised, archive_append, archive_entry, archive_route, archive_status, cache_parent,
+    cache_readable, cache_target, cache_unchanged, central_entries, checksum_text, entry_name,
+    expanded_length, proxy_origin, ProxyAddress,
+};
+use cma_runtime::skill_destination::stage_absent;
+use cma_runtime::skill_limits::archive_mode;
+use cma_runtime_wire::agent::AgentSkill;
+
+use crate::agent_skill_install::file_fault;
 use crate::command::hex;
 use crate::failure::{Result, RuntimeError};
 use crate::paths::{safe_component, safe_relative};
@@ -14,6 +23,7 @@ const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4_096;
 
+// formal: core — Check the wire archive, directory and file observations before comparing all cached bytes. | skill_archive::cache_unchanged
 pub(crate) fn cache_archive(
     config: &crate::config::RuntimeConfig,
     archive: &cma_runtime_wire::agent::SkillArchive,
@@ -26,7 +36,10 @@ pub(crate) fn cache_archive(
     })?;
     let root = config.state_root.join("warm-skills");
     crate::fs_durability::create_dir_all(&root).map_err(extract_io("create warm skill cache"))?;
-    if !std::fs::symlink_metadata(&root).is_ok_and(|entry| entry.is_dir() && !entry.is_symlink()) {
+    let metadata = std::fs::symlink_metadata(&root)
+        .ok()
+        .map(|entry| (entry.is_dir(), entry.is_symlink()));
+    if !cache_parent(metadata) {
         return Err(RuntimeError::rejected(
             "skill_cache_invalid",
             "skill cache must be a real directory",
@@ -34,13 +47,13 @@ pub(crate) fn cache_archive(
     }
     let destination = root.join(&archive.sha256);
     if let Ok(entry) = std::fs::symlink_metadata(&destination) {
-        if !entry.is_file() || entry.is_symlink() {
+        if !cache_target(entry.is_file(), entry.is_symlink()) {
             return Err(RuntimeError::rejected(
                 "skill_cache_invalid",
                 "skill cache entry must be a regular file",
             ));
         }
-        if std::fs::read(&destination).is_ok_and(|bytes| bytes == archive.bytes) {
+        if cache_unchanged(std::fs::read(&destination).ok().as_deref(), &archive.bytes) {
             return Ok(());
         }
     }
@@ -50,6 +63,7 @@ pub(crate) fn cache_archive(
         .map_err(extract_io("cache public skill archive"))
 }
 
+// formal: core — Preserve the exact cache checksum spelling and permit download only for a missing cache file. | skill_archive::cache_readable
 pub(crate) async fn install_prepared(
     config: &crate::config::RuntimeConfig,
     client: &reqwest::Client,
@@ -62,16 +76,16 @@ pub(crate) async fn install_prepared(
         .join("warm-skills")
         .join(&skill.archive_sha256);
     match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if stage_absent(file_fault(&error)) => {
             install(client, config.nyxid_url.as_deref(), skill, destination).await
         }
-        Ok(entry)
-            if entry.is_file()
-                && !entry.is_symlink()
-                && entry.len() <= MAX_ARCHIVE_BYTES as u64 =>
-        {
+        Ok(entry) if cache_readable(entry.is_file(), entry.is_symlink(), entry.len()) => {
             let bytes = std::fs::read(path).map_err(extract_io("read cached skill archive"))?;
-            if hex(&Sha256::digest(&bytes)) != skill.archive_sha256 {
+            let actual = hex(&Sha256::digest(&bytes));
+            if !cma_runtime::enforcement::exact_bytes(
+                actual.as_bytes(),
+                skill.archive_sha256.as_bytes(),
+            ) {
                 return Err(RuntimeError::rejected(
                     "skill_checksum_mismatch",
                     "cached public skill changed",
@@ -94,6 +108,7 @@ pub(crate) async fn install_prepared(
     }
 }
 
+// formal: core — Compare the lowercase observed checksum with every ASCII-folded request byte before extraction. | enforcement::exact_bytes
 pub(crate) async fn install(
     client: &reqwest::Client,
     nyxid_url: Option<&str>,
@@ -114,7 +129,11 @@ pub(crate) async fn install(
     let target = proxied_url(base, &skill.source_url)?;
     let archive = download(client, target, &skill.id).await?;
     let actual = hex(&Sha256::digest(&archive));
-    if !actual.eq_ignore_ascii_case(&skill.archive_sha256) {
+    // The formatter produces lowercase. Downloaded checksums historically allow both cases.
+    if !cma_runtime::enforcement::exact_bytes(
+        actual.as_bytes(),
+        skill.archive_sha256.to_ascii_lowercase().as_bytes(),
+    ) {
         return Err(RuntimeError::rejected(
             "skill_checksum_mismatch",
             format!("skill {} archive did not match its SHA-256", skill.id),
@@ -132,6 +151,7 @@ pub(crate) async fn install(
     Ok(())
 }
 
+// formal: core — Admit the status and length before consuming a bounded stream one chunk at a time. | skill_archive::archive_append
 async fn download(client: &reqwest::Client, url: url::Url, id: &str) -> Result<Vec<u8>> {
     let response = client.get(url).send().await.map_err(|error| {
         RuntimeError::unavailable(
@@ -139,7 +159,7 @@ async fn download(client: &reqwest::Client, url: url::Url, id: &str) -> Result<V
             format!("fetch skill {id} through the loopback proxy: {error}"),
         )
     })?;
-    if !response.status().is_success() {
+    if !archive_status(response.status().as_u16()) {
         return Err(RuntimeError::unavailable(
             "skill_unavailable",
             format!(
@@ -148,10 +168,7 @@ async fn download(client: &reqwest::Client, url: url::Url, id: &str) -> Result<V
             ),
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_ARCHIVE_BYTES as u64)
-    {
+    if !archive_advertised(response.content_length()) {
         return Err(RuntimeError::rejected(
             "skill_archive_too_large",
             format!("skill {id} archive exceeds {MAX_ARCHIVE_BYTES} bytes"),
@@ -166,7 +183,7 @@ async fn download(client: &reqwest::Client, url: url::Url, id: &str) -> Result<V
                 format!("read skill {id} archive: {error}"),
             )
         })?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_ARCHIVE_BYTES {
+        if !archive_append(bytes.len(), chunk.len()) {
             return Err(RuntimeError::rejected(
                 "skill_archive_too_large",
                 format!("skill {id} archive exceeds {MAX_ARCHIVE_BYTES} bytes"),
@@ -177,19 +194,25 @@ async fn download(client: &reqwest::Client, url: url::Url, id: &str) -> Result<V
     Ok(bytes)
 }
 
+// formal: core — Validate the parsed base and source before forwarding only the checked path and source query. | skill_archive::proxy_origin
 fn proxied_url(base: &str, source: &str) -> Result<url::Url> {
     let mut proxy = url::Url::parse(base).map_err(|_| invalid_source())?;
-    let loopback = proxy
+    let address = match proxy
         .host_str()
         .and_then(|host| host.parse::<IpAddr>().ok())
-        .is_some_and(|address| address.is_loopback());
-    if proxy.scheme() != "http"
-        || !loopback
-        || !proxy.username().is_empty()
-        || proxy.password().is_some()
-        || proxy.query().is_some()
-        || proxy.fragment().is_some()
     {
+        Some(IpAddr::V4(ip)) => ProxyAddress::V4(u32::from(ip)),
+        Some(IpAddr::V6(ip)) => ProxyAddress::V6(u128::from(ip)),
+        None => ProxyAddress::Unparsed,
+    };
+    if !proxy_origin(
+        proxy.scheme(),
+        address,
+        proxy.username(),
+        proxy.password(),
+        proxy.query(),
+        proxy.fragment(),
+    ) {
         return Err(RuntimeError::rejected(
             "skill_proxy_invalid",
             "NYXID_URL must be an uncredentialed HTTP loopback URL",
@@ -202,10 +225,11 @@ fn proxied_url(base: &str, source: &str) -> Result<url::Url> {
     if cma_runtime::proxy_path::unsafe_path(path) || source.fragment().is_some() {
         return Err(invalid_source());
     }
-    let path = if path.starts_with("/api/v1/proxy/s/ornn-api/") {
+    const PREFIX: &str = "/api/v1/proxy/s/ornn-api/";
+    let path = if archive_route(path.as_bytes(), PREFIX.as_bytes()) {
         path.to_string()
     } else {
-        format!("/api/v1/proxy/s/ornn-api/{}", path.trim_start_matches('/'))
+        format!("{PREFIX}{}", path.trim_start_matches('/'))
     };
     proxy.set_path(&path);
     proxy.set_query(source.query());
@@ -217,7 +241,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| {
         RuntimeError::rejected("skill_archive_invalid", format!("open skill ZIP: {error}"))
     })?;
-    if archive.len() > MAX_ENTRIES {
+    if !central_entries(archive.len()) {
         return Err(RuntimeError::rejected(
             "skill_archive_invalid",
             format!("skill ZIP contains more than {MAX_ENTRIES} entries"),
@@ -229,7 +253,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         let mut entry = archive.by_index(index).map_err(|error| {
             RuntimeError::rejected("skill_archive_invalid", format!("read skill ZIP: {error}"))
         })?;
-        if entry.is_symlink() {
+        if !archive_entry(entry.is_symlink()) {
             return Err(RuntimeError::rejected(
                 "skill_archive_invalid",
                 "skill ZIP contains a symbolic link",
@@ -238,7 +262,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         let enclosed = entry.enclosed_name().ok_or_else(|| {
             RuntimeError::rejected("skill_archive_invalid", "skill ZIP path escapes its root")
         })?;
-        if enclosed.as_os_str().is_empty() {
+        if !entry_name(enclosed.as_os_str().len()) {
             continue;
         }
         let relative = safe_relative(
@@ -259,12 +283,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
                 .map_err(extract_io("create skill subdirectory"))?;
             continue;
         }
-        expanded = expanded
-            .checked_add(entry.size())
-            .ok_or_else(expanded_error)?;
-        if expanded > MAX_EXPANDED_BYTES {
-            return Err(expanded_error());
-        }
+        expanded = expanded_length(expanded, entry.size()).ok_or_else(expanded_error)?;
         let parent = path.parent().expect("a skill file has a parent");
         crate::fs_durability::create_dir_all(parent)
             .map_err(extract_io("create skill file parent"))?;
@@ -274,7 +293,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
             .open(&path)
             .map_err(extract_io("create skill file"))?;
         std::io::copy(&mut entry, &mut output).map_err(extract_io("extract skill file"))?;
-        set_mode(&output, entry.unix_mode().unwrap_or(0o644) & 0o777)?;
+        set_mode(&output, archive_mode(entry.unix_mode().unwrap_or(0o644)))?;
         output.sync_all().map_err(extract_io("sync skill file"))?;
         drop(output);
         crate::fs_durability::sync_parent(&path).map_err(extract_io("sync skill file parent"))?;
@@ -282,8 +301,9 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Pass the complete UTF-8 representation through the hexadecimal grammar. | skill_archive::checksum_text
 fn require_sha256(value: &str) -> Result<()> {
-    if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if checksum_text(value.as_bytes()) {
         Ok(())
     } else {
         Err(RuntimeError::rejected(

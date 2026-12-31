@@ -32,6 +32,7 @@ pub mod authority_admission;
 pub mod skill_recovery;
 pub mod skill_destination;
 pub mod skill_exchange;
+pub mod skill_archive;
 pub mod journal_recovery;
 pub mod skill_custody;
 pub mod skill_install_policy;

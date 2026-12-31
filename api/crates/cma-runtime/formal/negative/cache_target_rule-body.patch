@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -15,3 +15,3 @@
+ pub fn cache_target(regular: bool, symlink: bool) -> bool {
+-    regular && !symlink
++    regular || !symlink
+ }

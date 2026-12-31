@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn proxy_origin_rule(scheme: &str, address: ProxyAddress, user: &str, password: Option<&str>, query: Option<&str>, fragment: Option<&str>, result: bool) -> bool {
+-    result <==> (scheme@ == "http"@ && (match address { ProxyAddress::V4(ip) => 2130706432 <= ip < 2147483648, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false }) && user@.len() == 0 && password is None && query is None && fragment is None)
++    result ==> (scheme@ == "http"@ && (match address { ProxyAddress::V4(ip) => 2130706432 <= ip < 2147483648, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false }) && user@.len() == 0 && password is None && query is None && fragment is None)
+ }

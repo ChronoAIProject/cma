@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -73,3 +73,3 @@
+ pub fn archive_route(path: &[u8], prefix: &[u8]) -> bool {
+-    crate::enforcement::bytes_at(path, prefix, 0)
++    crate::enforcement::bytes_at(path, prefix, 1)
+ }

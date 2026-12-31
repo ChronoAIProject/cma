@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn cache_unchanged_rule(observed: Option<&[u8]>, expected: &[u8], result: bool) -> bool {
+-    result <==> (observed is Some && crate::enforcement::same_bytes(observed->Some_0@, expected@))
++    result ==> (observed is Some && crate::enforcement::same_bytes(observed->Some_0@, expected@))
+ }

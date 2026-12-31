@@ -778,6 +778,34 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check Skill cache reuse, proxy route observations and bounded archive expansion."
+items = [
+    "skill_archive",
+    "skill_archive::ProxyAddress",
+    "skill_archive::ProxyAddress::V4",
+    "skill_archive::ProxyAddress::V4::0",
+    "skill_archive::ProxyAddress::V6",
+    "skill_archive::ProxyAddress::V6::0",
+    "skill_archive::ProxyAddress::Unparsed",
+    "skill_archive::cache_parent",
+    "skill_archive::cache_target",
+    "skill_archive::cache_unchanged",
+    "skill_archive::cache_readable",
+    "skill_archive::archive_status",
+    "skill_archive::archive_advertised",
+    "skill_archive::archive_append",
+    "skill_archive::proxy_host",
+    "skill_archive::proxy_origin",
+    "skill_archive::archive_route",
+    "skill_archive::central_entries",
+    "skill_archive::archive_entry",
+    "skill_archive::entry_name",
+    "skill_archive::expanded_length",
+    "skill_archive::checksum_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

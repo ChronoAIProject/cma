@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -91,3 +91,3 @@
+ pub fn entry_name(length: usize) -> bool {
+-    length != 0
++    length == 0
+ }

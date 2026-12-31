@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -60,3 +60,3 @@
+ pub fn proxy_host(address: ProxyAddress) -> bool {
+-    match address { ProxyAddress::V4(ip) => ip >= 0x7f000000 && ip <= 0x7fffffff, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false }
++    match address { ProxyAddress::V4(ip) => ip > 0x7f000000 && ip <= 0x7fffffff, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false }
+ }

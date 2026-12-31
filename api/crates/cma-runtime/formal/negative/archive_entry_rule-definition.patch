@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn archive_entry_rule(symlink: bool, result: bool) -> bool {
+-    result <==> (!symlink)
++    result ==> (!symlink)
+ }

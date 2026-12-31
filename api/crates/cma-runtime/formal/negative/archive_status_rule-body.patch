@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -33,3 +33,3 @@
+ pub fn archive_status(status: u16) -> bool {
+-    status >= 200 && status < 300
++    status >= 200 && status <= 300
+ }

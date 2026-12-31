@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn archive_route_rule(path: &[u8], prefix: &[u8], result: bool) -> bool {
+-    result <==> (crate::enforcement::matches_at(path@, prefix@, 0))
++    result ==> (crate::enforcement::matches_at(path@, prefix@, 0))
+ }

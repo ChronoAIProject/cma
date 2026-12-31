@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -45,3 +45,3 @@
+ pub fn archive_append(stored: usize, chunk: usize) -> bool {
+-    stored <= 67108864 && chunk <= 67108864 - stored
++    stored <= 67108864 && chunk < 67108864 - stored
+ }

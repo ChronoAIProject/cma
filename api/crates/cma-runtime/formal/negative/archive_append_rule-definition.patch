@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn archive_append_rule(stored: usize, chunk: usize, result: bool) -> bool {
+-    result <==> (stored as int + chunk <= 64 * 1024 * 1024)
++    result ==> (stored as int + chunk <= 64 * 1024 * 1024)
+ }

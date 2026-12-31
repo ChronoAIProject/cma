@@ -44,6 +44,7 @@ mod authority_admission_client;
 mod skill_recovery_client;
 mod skill_destination_client;
 mod skill_exchange_client;
+mod skill_archive_client;
 mod journal_recovery_client;
 mod retirement_guard_client;
 verus! {

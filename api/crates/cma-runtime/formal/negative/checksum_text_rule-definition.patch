@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn checksum_text_rule(text: &[u8], result: bool) -> bool {
+-    result <==> (text@.len() == 64 && forall|i: int| 0 <= i < 64 ==> crate::proxy_path::hexadecimal_digit(#[trigger] text@[i]) is Some)
++    result ==> (text@.len() == 64 && forall|i: int| 0 <= i < 64 ==> crate::proxy_path::hexadecimal_digit(#[trigger] text@[i]) is Some)
+ }

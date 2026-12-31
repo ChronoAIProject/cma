@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn archive_advertised_rule(length: Option<u64>, result: bool) -> bool {
+-    result <==> (length is Some ==> length->Some_0 <= 64 * 1024 * 1024)
++    result ==> (length is Some ==> length->Some_0 <= 64 * 1024 * 1024)
+ }

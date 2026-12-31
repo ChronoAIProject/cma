@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -27,3 +27,3 @@
+ pub fn cache_readable(regular: bool, symlink: bool, length: u64) -> bool {
+-    cache_target(regular, symlink) && length <= 67108864
++    cache_target(regular, symlink) && length < 67108864
+ }

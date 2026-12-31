@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn central_entries_rule(entries: usize, result: bool) -> bool {
+-    result <==> (entries < 4097)
++    result ==> (entries < 4097)
+ }

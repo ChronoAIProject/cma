@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn cache_readable_rule(regular: bool, symlink: bool, length: u64, result: bool) -> bool {
+-    result <==> (regular && !symlink && length <= 64 * 1024 * 1024)
++    result ==> (regular && !symlink && length <= 64 * 1024 * 1024)
+ }

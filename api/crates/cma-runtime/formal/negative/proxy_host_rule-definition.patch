@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn proxy_host_rule(address: ProxyAddress, result: bool) -> bool {
+-    result <==> (match address { ProxyAddress::V4(ip) => 2130706432 <= ip < 2147483648, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false })
++    result ==> (match address { ProxyAddress::V4(ip) => 2130706432 <= ip < 2147483648, ProxyAddress::V6(ip) => ip == 1, ProxyAddress::Unparsed => false })
+ }

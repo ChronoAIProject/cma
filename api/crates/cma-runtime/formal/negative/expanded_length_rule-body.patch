@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -97,3 +97,3 @@
+ pub fn expanded_length(prior: u64, size: u64) -> Option<u64> {
+-    if prior <= 268435456 && size <= 268435456 - prior { Some(prior + size) } else { None }
++    if prior <= 268435456 && size < 268435456 - prior { Some(prior + size) } else { None }
+ }

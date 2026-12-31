@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -85,3 +85,3 @@
+ pub fn archive_entry(symlink: bool) -> bool {
+-    !symlink
++    symlink
+ }

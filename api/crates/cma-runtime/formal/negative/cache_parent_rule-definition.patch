@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn cache_parent_rule(metadata: Option<(bool, bool)>, result: bool) -> bool {
+-    result <==> (metadata is Some && metadata->Some_0.0 && !metadata->Some_0.1)
++    result ==> (metadata is Some && metadata->Some_0.0 && !metadata->Some_0.1)
+ }

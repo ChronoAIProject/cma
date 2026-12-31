@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -66,3 +66,3 @@
+ pub fn proxy_origin(scheme: &str, address: ProxyAddress, user: &str, password: Option<&str>, query: Option<&str>, fragment: Option<&str>) -> bool {
+-    scheme == "http" && proxy_host(address) && user.is_empty() && password.is_none()
++    scheme == "http" && proxy_host(address) && user.is_empty() && password.is_some()
+         && query.is_none() && fragment.is_none()

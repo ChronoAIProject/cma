@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -39,3 +39,3 @@
+ pub fn archive_advertised(length: Option<u64>) -> bool {
+-    match length { Some(bytes) => bytes <= 67108864, None => true }
++    match length { Some(bytes) => bytes <= 67108864, None => false }
+ }

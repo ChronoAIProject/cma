@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -103,3 +103,3 @@
+ pub fn checksum_text(text: &[u8]) -> bool {
+-    if text.len() != 64 {
++    if text.len() == 64 {
+         return false;

@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -21,3 +21,3 @@
+ pub fn cache_unchanged(observed: Option<&[u8]>, expected: &[u8]) -> bool {
+-    match observed { Some(bytes) => crate::enforcement::exact_bytes(bytes, expected), None => false }
++    match observed { Some(bytes) => !crate::enforcement::exact_bytes(bytes, expected), None => false }
+ }

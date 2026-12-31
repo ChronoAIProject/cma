@@ -1,0 +1,7 @@
+--- a/src/skill_archive.rs
++++ b/src/skill_archive.rs
+@@ -9,3 +9,3 @@
+ pub fn cache_parent(metadata: Option<(bool, bool)>) -> bool {
+-    matches!(metadata, Some((true, false)))
++    matches!(metadata, Some((true, true)))
+ }

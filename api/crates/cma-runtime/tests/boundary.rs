@@ -1926,6 +1926,8 @@ mod skill_recovery;
 mod skill_destination;
 #[path = "boundary/skill_exchange.rs"]
 mod skill_exchange;
+#[path = "boundary/skill_archive.rs"]
+mod skill_archive;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

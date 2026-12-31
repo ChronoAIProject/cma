@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn expanded_length_rule(prior: u64, size: u64, result: Option<u64>) -> bool {
+-    (result is Some <==> prior as int + size <= 268435456) && (result is Some ==> result->Some_0 == prior as int + size)
++    (result is Some <==> prior as int + size <= 268435456) && (result is Some ==> result->Some_0 <= prior as int + size)
+ }

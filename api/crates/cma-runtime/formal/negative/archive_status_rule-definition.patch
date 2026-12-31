@@ -1,0 +1,7 @@
+--- a/src/skill_archive_spec.rs
++++ b/src/skill_archive_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn archive_status_rule(status: u16, result: bool) -> bool {
+-    result <==> (200 <= status <= 299)
++    result ==> (200 <= status <= 299)
+ }
