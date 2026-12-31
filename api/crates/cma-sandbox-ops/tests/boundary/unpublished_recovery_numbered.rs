@@ -99,7 +99,10 @@ fn numbered_quiescence_retry_rule() {
 
 #[test]
 fn quiescence_retry_budget_preserves_conflict_external_and_transient_outcomes() {
-    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery_numbered::quiescence_failure;
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery_numbered::{
+        quiescence_failure, quiescence_failure_kind,
+    };
+    use layer2_core::sandbox::work_retry::WorkRetryFailure;
     use layer2_core::sandbox::SandboxStoreError;
     use std::time::Duration;
 
@@ -114,15 +117,25 @@ fn quiescence_retry_budget_preserves_conflict_external_and_transient_outcomes() 
         PhaseBError::RetryAfter(Duration::from_secs(4))
     );
     assert_eq!(quiescence_failure(corrupt, 3, base), PhaseBError::Fatal);
-    for other in [
-        SandboxStoreError::Unavailable("store".into()),
-        SandboxStoreError::AuthorityEnded,
-    ] {
-        assert_eq!(
-            quiescence_failure(other.clone(), 11, base),
-            PhaseBError::RetryAfter(Duration::from_secs(16))
-        );
-        assert_eq!(quiescence_failure(other, 12, base), PhaseBError::Fatal);
+    assert_eq!(quiescence_failure_kind(&SandboxStoreError::Conflict), None);
+    for error in super::retained_control::sandbox_store_errors_except_conflict() {
+        if matches!(error, SandboxStoreError::Corrupt(_)) {
+            assert_eq!(
+                quiescence_failure_kind(&error),
+                Some(WorkRetryFailure::ExternalAction)
+            );
+        } else {
+            assert_eq!(
+                quiescence_failure_kind(&error),
+                Some(WorkRetryFailure::Transient),
+                "{error:?}"
+            );
+            assert_eq!(
+                quiescence_failure(error.clone(), 11, base),
+                PhaseBError::RetryAfter(Duration::from_secs(16))
+            );
+            assert_eq!(quiescence_failure(error, 12, base), PhaseBError::Fatal);
+        }
     }
 }
 

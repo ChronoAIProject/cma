@@ -27,10 +27,43 @@ pub async fn confirm_quiescence_claim(
 
 // formal: blocked — Project the original Store variant into its exact custody or retry class. | SandboxStoreError and WorkRetryFailure | numbered_quiescence_failure | unpublished_recovery_numbered::quiescence_retry_budget_preserves_conflict_external_and_transient_outcomes
 pub fn quiescence_failure_kind(error: &SandboxStoreError) -> Option<WorkRetryFailure> {
+    use SandboxStoreError::*;
     let observed = match error {
         SandboxStoreError::Conflict => QuiescenceStoreFailure::Conflict,
         SandboxStoreError::Corrupt(_) => QuiescenceStoreFailure::Corrupt,
-        _ => QuiescenceStoreFailure::Other,
+        AccountDeletionInProgress
+        | Budget(_)
+        | AdmissionPaused
+        | SessionCapacityUnavailable
+        | TransactionCleanupCapacityExhausted
+        | NotFound
+        | Duplicate
+        | AuthorityEnded
+        | CheckpointInProgress
+        | LifecycleBusy { .. }
+        | SequenceConflict
+        | CaptureAdvanced
+        | CommandOutputMismatch
+        | AgentLogCapacityExceeded
+        | LimitReached { .. }
+        | GlobalCapacityReached
+        | SandboxNotReady
+        | RetainedRuntimeUnverified
+        | WorkspaceRemovalSandboxPaused
+        | WorkspaceNameConflict
+        | WorkspaceLimitReached { .. }
+        | WorkspaceHasLiveAgents
+        | WorkspaceOriginConflict
+        | WorkspaceRecoveryConflict
+        | SandboxOriginConflict
+        | WorkspaceNotReady
+        | AgentLimitReached { .. }
+        | FirstMessageAttributionInvalid
+        | AgentCreationConflict
+        | InvalidPage
+        | InvalidTransaction(_)
+        | Unavailable(_)
+        | AgentMessageUpdateUnpublished(_) => QuiescenceStoreFailure::Other,
     };
     match numbered_quiescence_failure(observed) {
         QuiescenceFailureRoute::CustodyLost => None,
