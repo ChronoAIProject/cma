@@ -5,6 +5,7 @@ import { Alert } from '../../ui/Alert';
 import { Button, buttonClassName } from '../../ui/Button';
 import type { MetricsFailure } from './failure';
 import { UsageReportOwnerContext } from './reportOwner';
+import { beginSignIn } from '../../state/signIn';
 import { retainUsageSelectionForSignIn } from '../../state/usageSelection';
 
 export function MetricsNotice({
@@ -40,7 +41,10 @@ export function MetricsNotice({
           ref={signInLinkRef}
           className={buttonClassName('outline', 'sm')}
           href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
-          onClick={() => retainUsageSelectionForSignIn(principal)}
+          onClick={() => {
+            beginSignIn();
+            retainUsageSelectionForSignIn(principal);
+          }}
         >
           Sign in again
         </a>

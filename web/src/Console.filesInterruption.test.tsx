@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { AgentFileError, fileBase64, type AgentFilesClient } from './api/agentFiles';
-import { AuthContextProvider, useAuthenticatedSubject } from './auth/context';
+import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
+import { useAuthenticatedSubject } from './auth/identity';
 import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { FileSaveProvider } from './data/agentFiles/save';
@@ -90,7 +92,7 @@ it.each([
     }
     render(
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={0}>
             <FileSaveProvider client={f.client.files}>
               <AccountConsole />
@@ -264,7 +266,7 @@ it('keeps one dismissible Console notice for a Reader download interrupted by re
   bindAuthRuntime(provider, runtime);
   render(
     <ReadRuntimeProvider runtime={runtime}>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <QueryIdentityProvider epoch={0}>
           {f.show('reader', id)}
           <ToastRegion />

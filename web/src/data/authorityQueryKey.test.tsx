@@ -20,7 +20,7 @@ const session = vi.hoisted(() => ({
   user: undefined as string | undefined,
   signal: undefined as AbortSignal | undefined,
 }));
-vi.mock('../auth/context', () => ({
+vi.mock('../auth/identity', () => ({
   useAuthenticatedSubject: () => session.user,
   useSessionReadSignal: () => session.signal,
   useIdentityUncertain: () => false,
