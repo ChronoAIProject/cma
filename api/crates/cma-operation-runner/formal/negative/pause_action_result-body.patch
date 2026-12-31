@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -35,3 +35,2 @@
+     if !matches!(resource, OperationResource::Sandbox)
+-        || claimed_id != observed_id
+         || !matches!(kind, MajorOpKind::PauseSandbox)

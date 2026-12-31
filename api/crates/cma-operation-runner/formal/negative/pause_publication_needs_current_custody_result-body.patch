@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -131,3 +131,3 @@
+         (before, after),
+-        (SandboxStatus::Pausing, SandboxStatus::Paused)
++        (SandboxStatus::Pausing, SandboxStatus::Active)
+     )
