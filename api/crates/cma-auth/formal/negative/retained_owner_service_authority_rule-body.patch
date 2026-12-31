@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -273,3 +273,3 @@
+     } else if authority.starts_with(&owner_api) {
+-        RetainedOwnerService::Api(authority.split_at(6).1)
++        RetainedOwnerService::Api(authority.split_at(7).1)
+     } else {

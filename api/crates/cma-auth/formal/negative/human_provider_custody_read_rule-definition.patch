@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -107,3 +107,5 @@
+ ) -> bool {
+-    if observed is Ok || observed matches Err(BrowserCustodyError::PublicationChanged) {
++    if observed matches Err(BrowserCustodyError::ConsumptionChanged) {
++        true
++    } else if observed is Ok || observed matches Err(BrowserCustodyError::PublicationChanged) {
+         result == Some(observed)

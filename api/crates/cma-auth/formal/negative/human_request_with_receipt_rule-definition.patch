@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -130,3 +130,3 @@
+             request == Some(selected_request) && receipt == Some(selected_receipt),
+-        None => request is None || receipt is None,
++        None => true,
+     }

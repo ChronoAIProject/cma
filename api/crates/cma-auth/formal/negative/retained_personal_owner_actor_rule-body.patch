@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -343,3 +343,3 @@
+         && matches!(source, CredentialSource::Retained)
+-        && grants.contains(&Capability::UseOwnSandboxes)
++        && grants.contains(&Capability::ManageOwnProfiles)
+     {

@@ -1,7 +1,8 @@
 //! Credential routes for Auth command admission and retained receipts.
 
+use cma_types::authz::Capability;
 use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
-use cma_types::SubjectId;
+use cma_types::{StoreError, SubjectId};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -71,10 +72,26 @@ pub enum RetainedSubjectRead<Subject> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserCustodyError {
+    Changed,
+    PublicationChanged,
+    ConsumptionChanged,
+    Store(StoreError),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnerServiceCustody {
     RetainedPersonal,
     Independent,
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedOwnerService<'a> {
+    Personal,
+    Api(&'a [u8]),
     Refuse,
 }
 
@@ -194,6 +211,17 @@ pub fn retained_human_subject<Subject, Error>(
     }
 }
 
+// Rule — Read durable custody after a provider result or a publication change only.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures human_provider_custody_read_rule(observed, result)))]
+pub fn human_provider_custody_read<Output>(
+    observed: Result<Option<Output>, BrowserCustodyError>,
+) -> Option<Result<Option<Output>, BrowserCustodyError>> {
+    match observed {
+        Ok(_) | Err(BrowserCustodyError::PublicationChanged) => Some(observed),
+        _ => None,
+    }
+}
+
 // Rule — Require the exact retained subject and a present, identical verified credential.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == human_request_custody_rule(observed_subject, retained_subject, observed_token, retained_token)))]
 pub fn human_request_custody_matches(
@@ -203,6 +231,18 @@ pub fn human_request_custody_matches(
     retained_token: &str,
 ) -> bool {
     observed_subject == retained_subject && observed_token == Some(retained_token)
+}
+
+// Rule — Return only the exact verified request together with its original receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures human_request_with_receipt_rule(request, receipt, result)))]
+pub fn human_request_with_receipt<Request, Receipt>(
+    request: Option<Request>,
+    receipt: Option<Receipt>,
+) -> Option<(Request, Receipt)> {
+    match (request, receipt) {
+        (Some(request), Some(receipt)) => Some((request, receipt)),
+        _ => None,
+    }
 }
 
 // Rule — Owner service authority requires the same human or undelegated API subject.
@@ -253,4 +293,58 @@ pub fn owner_service_authority_id(original: &str) -> String {
     authority.push_str("owner-");
     authority.push_str(original);
     authority
+}
+
+// Rule — Recover retained personal authority or the exact original API suffix from an owner service authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_owner_service_authority_rule(authority@, result)))]
+pub fn retained_owner_service_authority_route(authority: &[u8]) -> RetainedOwnerService<'_> {
+    let personal = [b'p', b'e', b'r', b's', b'o', b'n', b'a', b'l', b':'];
+    let owner_api = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':'];
+    if authority.starts_with(&personal) {
+        RetainedOwnerService::Personal
+    } else if authority.starts_with(&owner_api) {
+        RetainedOwnerService::Api(authority.split_at(6).1)
+    } else {
+        RetainedOwnerService::Refuse
+    }
+}
+
+// Rule — Retained service API custody requires the original owner, undelegated actor and exact credential identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == retained_owner_service_context_rule(actor, caller, owner, observed_credential, retained_credential)))]
+pub fn retained_owner_service_context_matches(
+    actor: &ResourceActor,
+    caller: &SubjectId,
+    owner: &SubjectId,
+    observed_credential: &str,
+    retained_credential: &str,
+) -> bool {
+    caller == owner
+        && observed_credential == retained_credential
+        && match actor {
+            ResourceActor::Api {
+                subject,
+                delegation_id: None,
+            } => subject == owner,
+            _ => false,
+        }
+}
+
+// Rule — Recovered owner authority is the same retained, unbound human with permission to use their Sandboxes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_personal_owner_actor_rule(owner, subject, binding, source, grants, result)))]
+pub fn retained_personal_owner_actor<Binding, Time>(
+    owner: SubjectId,
+    subject: &SubjectId,
+    binding: Option<&Binding>,
+    source: &CredentialSource<Time>,
+    grants: &[Capability],
+) -> Option<ResourceActor> {
+    if &owner == subject
+        && binding.is_none()
+        && matches!(source, CredentialSource::Retained)
+        && grants.contains(&Capability::UseOwnSandboxes)
+    {
+        Some(ResourceActor::Human { subject: owner })
+    } else {
+        None
+    }
 }

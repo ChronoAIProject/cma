@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -194,3 +194,5 @@
+         result == Some(ResourceActor::Human { subject: owner })
+     } else {
+-        result is None
++        result is None || (same_custody
++            && (exists |i: int| 0 <= i < grants@.len() && #[trigger] grants@[i] == Capability::ManageOwnProfiles)
++            && result == Some(ResourceActor::Human { subject: owner }))

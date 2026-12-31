@@ -10,7 +10,8 @@ use layer2_core::{ServiceId, SubjectId};
 
 use crate::command_credential_rules::{
     owner_service_actor_matches, owner_service_authority_id, owner_service_credential_matches,
-    owner_service_custody, OwnerServiceCustody,
+    owner_service_custody, retained_owner_service_authority_route,
+    retained_owner_service_context_matches, OwnerServiceCustody, RetainedOwnerService,
 };
 
 impl AuthState {
@@ -60,36 +61,53 @@ impl AuthState {
         Ok(authority)
     }
 
+    // The final context also uses the exact retained owner and credential rule.
+    // formal: core — Select the original retained authority before revalidating its custody. | command_credential_rules::retained_owner_service_authority_route
     pub async fn retained_owner_service_authority(
         &self,
         owner: &SubjectId,
         authorization: &AgentAuthorizationRevision,
     ) -> Result<(CallerContext, SecretValue), CommandAuthorizationError> {
-        if authorization.authority_id.starts_with("personal:") {
+        let route = retained_owner_service_authority_route(authorization.authority_id.as_bytes());
+        if let RetainedOwnerService::Personal = route {
             return self
                 .retained_personal_owner_authority(owner, authorization)
                 .await;
         }
         tokio::time::timeout(VERIFICATION_TIMEOUT, async {
+            let RetainedOwnerService::Api(suffix) = route else {
+                return Err(CommandAuthorizationError::Revoked);
+            };
             let mut api = authorization.clone();
-            api.authority_id = api.authority_id.strip_prefix("owner-")
-                .filter(|value| value.starts_with("api:"))
-                .ok_or(CommandAuthorizationError::Revoked)?.into();
+            // The proved route strips only the ASCII owner prefix from the original String.
+            api.authority_id = std::str::from_utf8(suffix)
+                .map_err(|_| CommandAuthorizationError::Revoked)?
+                .to_owned();
             let custody = self.retained_api_custody(owner, &api).await?;
             if super::super::agent_keys::is_agent_key(custody.access_token.expose())
                 || !super::super::bearer::permits_personal_authority(custody.access_token.expose())
                 || custody.expires_at.is_none()
-            { return Err(CommandAuthorizationError::Revoked); }
+            {
+                return Err(CommandAuthorizationError::Revoked);
+            }
             let request = self.verify_api_custody(&custody).await?;
             let context = self.resource_request_context(&request);
             if !context.validate_principal()
-                || context.caller.subject != *owner
-                || context.credential.credential_id != custody.credential_id
-                || !matches!(&context.actor, AgentActor::Api { subject, delegation_id: None } if subject == owner)
-            { return Err(CommandAuthorizationError::Revoked); }
+                || !retained_owner_service_context_matches(
+                    &context.actor,
+                    &context.caller.subject,
+                    owner,
+                    &context.credential.credential_id,
+                    &custody.credential_id,
+                )
+            {
+                return Err(CommandAuthorizationError::Revoked);
+            }
             self.require_api_custody(&custody).await?;
             Ok((context, custody.access_token.clone()))
-        }).await.map_err(|_| CommandAuthorizationError::Unavailable)?
+        })
+        .await
+        .map_err(|_| CommandAuthorizationError::Unavailable)?
     }
 
     pub(super) async fn verify_owner_service_scope(

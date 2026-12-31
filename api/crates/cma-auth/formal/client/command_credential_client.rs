@@ -1,6 +1,7 @@
 use cma_auth::command_credential_rules::*;
 use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
-use cma_types::SubjectId;
+use cma_types::authz::Capability;
+use cma_types::{StoreError, SubjectId};
 use vstd::prelude::*;
 
 verus! {
@@ -104,6 +105,27 @@ pub fn check_human_request_custody() {
     assert(original && !other_actor && !other_token && !absent); // checks human_request_custody_rule with check_human_request_custody in command_credential::human_request_custody_uses_both_original_values
 }
 
+pub fn check_human_provider_custody_read() {
+    let request = human_provider_custody_read(Ok(Some(37u64)));
+    let no_request = human_provider_custody_read::<u64>(Ok(None));
+    let publication = human_provider_custody_read::<u64>(Err(BrowserCustodyError::PublicationChanged));
+    let changed = human_provider_custody_read::<u64>(Err(BrowserCustodyError::Changed));
+    let consumption = human_provider_custody_read::<u64>(Err(BrowserCustodyError::ConsumptionChanged));
+    let store = human_provider_custody_read::<u64>(Err(BrowserCustodyError::Store(StoreError::RevisionConflict {
+        expected: 3,
+        actual: 4,
+    })));
+    assert(request == Some(Ok(Some(37))) && no_request == Some(Ok(None)) && publication == Some(Err(BrowserCustodyError::PublicationChanged)) && changed is None && consumption is None && store is None); // checks human_provider_custody_read_rule with check_human_provider_custody_read in command_credential::provider_custody_distinguishes_publication_from_other_failures
+}
+
+pub fn check_human_request_with_receipt() {
+    let both = human_request_with_receipt(Some(7u8), Some(11u16));
+    let lone_request = human_request_with_receipt(Some(7u8), None::<u16>);
+    let lone_receipt = human_request_with_receipt(None::<u8>, Some(11u16));
+    let neither = human_request_with_receipt(None::<u8>, None::<u16>);
+    assert(both == Some((7, 11)) && lone_request is None && lone_receipt is None && neither is None); // checks human_request_with_receipt_rule with check_human_request_with_receipt in command_credential::verified_request_requires_its_receipt
+}
+
 pub fn check_owner_service_actor() {
     let caller = SubjectId("owner".to_owned());
     let human = ResourceActor::Human { subject: SubjectId("owner".to_owned()) };
@@ -149,6 +171,44 @@ pub fn check_owner_service_namespace() {
     let identity = owner_service_authority_id("api:fixture");
     proof { reveal_strlit("owner-"); reveal_strlit("api:fixture"); reveal_strlit("owner-api:fixture"); }
     assert(identity@ =~= "owner-api:fixture"@); // checks owner_service_authority_rule with check_owner_service_namespace in command_credential::owner_service_namespace_preserves_the_original_authority
+}
+
+pub fn check_retained_owner_service_namespace() {
+    let owner = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':', b'7'];
+    let personal = [b'p', b'e', b'r', b's', b'o', b'n', b'a', b'l', b':', b'7'];
+    let bare = [b'a', b'p', b'i', b':', b'7'];
+    let resolved = retained_owner_service_authority_route(&owner);
+    let browser = retained_owner_service_authority_route(&personal);
+    let unqualified = retained_owner_service_authority_route(&bare);
+    assert(resolved matches RetainedOwnerService::Api(suffix) && suffix@ =~= bare@ && browser is Personal && unqualified is Refuse); // checks retained_owner_service_authority_rule with check_retained_owner_service_namespace in command_credential::retained_owner_service_namespace_preserves_the_api_suffix
+}
+
+pub fn check_retained_owner_service_context() {
+    let owner = SubjectId("owner".to_owned());
+    let other = SubjectId("other".to_owned());
+    let actor = ResourceActor::Api { subject: SubjectId("owner".to_owned()), delegation_id: None };
+    let delegate = ResourceActor::Api { subject: SubjectId("owner".to_owned()), delegation_id: Some("grant".to_owned()) };
+    let same = retained_owner_service_context_matches(&actor, &owner, &owner, "original", "original");
+    let different_caller = retained_owner_service_context_matches(&actor, &other, &owner, "original", "original");
+    let different_credential = retained_owner_service_context_matches(&actor, &owner, &owner, "other", "original");
+    let wrong_actor = retained_owner_service_context_matches(&delegate, &owner, &owner, "original", "original");
+    proof { reveal_strlit("owner"); reveal_strlit("other"); reveal_strlit("original"); }
+    assert(same && !different_caller && !different_credential && !wrong_actor); // checks retained_owner_service_context_rule with check_retained_owner_service_context in command_credential::retained_owner_service_context_requires_the_original_custody
+}
+
+pub fn check_retained_personal_owner_actor() {
+    let owner = SubjectId("owner".to_owned());
+    let other = SubjectId("other".to_owned());
+    let grants = [Capability::UseOwnSandboxes];
+    let other_grants = [Capability::ManageOwnProfiles];
+    let retained = CredentialSource::<u8>::Retained;
+    let admitted = retained_personal_owner_actor(SubjectId("owner".to_owned()), &owner, None::<&u8>, &retained, &grants);
+    let wrong_owner = retained_personal_owner_actor(SubjectId("owner".to_owned()), &other, None::<&u8>, &retained, &grants);
+    let bound = retained_personal_owner_actor(SubjectId("owner".to_owned()), &owner, Some(&23u8), &retained, &grants);
+    let independent = retained_personal_owner_actor(SubjectId("owner".to_owned()), &owner, None::<&u8>, &CredentialSource::Independent { expires_at: Some(1u8) }, &grants);
+    let other_caps = retained_personal_owner_actor(SubjectId("owner".to_owned()), &owner, None::<&u8>, &retained, &other_grants);
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    assert((admitted matches Some(ResourceActor::Human { subject }) && subject.0@ == owner.0@) && wrong_owner is None && bound is None && independent is None && other_caps is None); // checks retained_personal_owner_actor_rule with check_retained_personal_owner_actor in command_credential::retained_personal_owner_requires_original_unbound_authority
 }
 
 }

@@ -1,0 +1,6 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -289,3 +289,2 @@
+     caller == owner
+-        && observed_credential == retained_credential
+         && match actor {

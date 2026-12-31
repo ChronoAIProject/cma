@@ -1,0 +1,6 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -160,3 +160,2 @@
+     &&& caller.0@ == owner.0@
+-    &&& observed_credential@ == retained_credential@
+     &&& actor matches ResourceActor::Api { subject, delegation_id: None } && subject.0@ == owner.0@

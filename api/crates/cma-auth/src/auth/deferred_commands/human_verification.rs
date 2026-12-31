@@ -5,14 +5,12 @@ use layer2_core::Capability;
 use tokio::time::{timeout_at, Instant};
 
 use crate::command_credential_rules::{
-    human_command_attempt, human_request_custody_matches, retained_human_subject,
-    HumanCommandAttempt, HumanCommandDecision, RetainedSubjectRead,
+    human_command_attempt, human_provider_custody_read, human_request_custody_matches,
+    human_request_with_receipt, retained_human_subject, HumanCommandAttempt, HumanCommandDecision,
+    RetainedSubjectRead,
 };
 
-use super::{
-    cookie_authorization::{self, CustodyError},
-    AuthState, RequestAuth, SubjectAuthState,
-};
+use super::{cookie_authorization, AuthState, RequestAuth, SubjectAuthState};
 
 enum HumanVerifyError {
     Rotated(Box<SubjectAuthState>),
@@ -78,6 +76,9 @@ impl AuthState {
         Err(CommandAuthorizationError::Unavailable)
     }
 
+    // The provider budget uses rules::browser_expiry_is_live. The retained read and final
+    // request identity use retained_human_subject and human_request_custody_matches.
+    // formal: core — Read custody only after the selected provider result and require the verified request with its receipt. | command_credential_rules::human_provider_custody_read | command_credential_rules::human_request_with_receipt
     async fn verify_human_attempt(
         &self,
         state: &SubjectAuthState,
@@ -93,7 +94,7 @@ impl AuthState {
             return Err(self.classify_human_custody_change(state).await);
         }
         let budget = deadline.saturating_duration_since(Instant::now());
-        if budget.is_zero() {
+        if !crate::rules::browser_expiry_is_live(Some(budget.as_nanos())) {
             return Err(HumanVerifyError::Unavailable);
         }
         let mut receipt = None;
@@ -106,12 +107,9 @@ impl AuthState {
             &mut receipt,
         )
         .await;
-        if verification
-            .as_ref()
-            .is_err_and(|error| !matches!(error, CustodyError::PublicationChanged))
-        {
+        let Some(verification) = human_provider_custody_read(verification) else {
             return Err(HumanVerifyError::Unavailable);
-        }
+        };
 
         // Local refresh can invalidate the old evidence before it publishes.
         // Only a durable successor can recover a publication failure.
@@ -128,7 +126,7 @@ impl AuthState {
             cookie_authorization::check_evidence_lifetime(self, &receipt.evidence)
                 .map_err(|_| HumanVerifyError::Unavailable)?;
         }
-        let (Some(request), Some(receipt)) = (resolved, receipt) else {
+        let Some((request, receipt)) = human_request_with_receipt(resolved, receipt) else {
             return Err(HumanVerifyError::Revoked);
         };
         if !human_request_custody_matches(

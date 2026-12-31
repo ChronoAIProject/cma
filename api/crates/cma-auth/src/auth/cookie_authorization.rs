@@ -302,12 +302,7 @@ pub(super) async fn require_current_custody(
         .map_err(CustodyError::into_store)
 }
 
-pub(super) enum CustodyError {
-    Changed,
-    PublicationChanged,
-    ConsumptionChanged,
-    Store(StoreError),
-}
+pub(super) use crate::command_credential_rules::BrowserCustodyError as CustodyError;
 
 impl CustodyError {
     pub(super) fn into_store(self) -> StoreError {

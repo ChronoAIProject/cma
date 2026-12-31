@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -241,3 +241,3 @@
+     match (request, receipt) {
+-        (Some(request), Some(receipt)) => Some((request, receipt)),
++        (Some(_), Some(_)) => None,
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -218,3 +218,3 @@
+     match observed {
+-        Ok(_) | Err(BrowserCustodyError::PublicationChanged) => Some(observed),
++        Ok(_) | Err(BrowserCustodyError::PublicationChanged | BrowserCustodyError::ConsumptionChanged) => Some(observed),
+         _ => None,

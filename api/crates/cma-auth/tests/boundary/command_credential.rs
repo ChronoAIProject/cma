@@ -1,15 +1,19 @@
 use cma_auth::command_credential_rules::{
     command_actor_plan, command_actor_route, command_admission_route, command_receipt_route,
-    human_command_attempt, human_request_custody_matches, input_receipt_credential_is_allowed,
-    retained_human_subject, CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute,
+    human_command_attempt, human_provider_custody_read, human_request_custody_matches,
+    human_request_with_receipt, input_receipt_credential_is_allowed, retained_human_subject,
+    BrowserCustodyError, CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute,
     HumanCommandAttempt, HumanCommandDecision, RetainedSubjectRead,
 };
 use cma_auth::command_credential_rules::{
     owner_service_actor_matches, owner_service_authority_id, owner_service_credential_matches,
-    owner_service_custody, OwnerServiceCustody,
+    owner_service_custody, retained_owner_service_authority_route,
+    retained_owner_service_context_matches, retained_personal_owner_actor, OwnerServiceCustody,
+    RetainedOwnerService,
 };
+use cma_types::authz::Capability;
 use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
-use cma_types::{LaunchId, SubjectId};
+use cma_types::{LaunchId, StoreError, SubjectId};
 
 #[test]
 fn input_receipts_require_independent_custody() {
@@ -31,6 +35,43 @@ fn input_receipts_require_independent_custody() {
     ] {
         assert!(!input_receipt_credential_is_allowed(&refused));
     }
+}
+
+#[test]
+fn provider_custody_distinguishes_publication_from_other_failures() {
+    assert!(matches!(
+        human_provider_custody_read(Ok(Some(37u64))),
+        Some(Ok(Some(37)))
+    ));
+    assert!(matches!(
+        human_provider_custody_read::<u64>(Ok(None)),
+        Some(Ok(None))
+    ));
+    assert!(matches!(
+        human_provider_custody_read::<u64>(Err(BrowserCustodyError::PublicationChanged)),
+        Some(Err(BrowserCustodyError::PublicationChanged))
+    ));
+    for error in [
+        BrowserCustodyError::Changed,
+        BrowserCustodyError::ConsumptionChanged,
+        BrowserCustodyError::Store(StoreError::RevisionConflict {
+            expected: 3,
+            actual: 4,
+        }),
+    ] {
+        assert!(human_provider_custody_read::<u64>(Err(error)).is_none());
+    }
+}
+
+#[test]
+fn verified_request_requires_its_receipt() {
+    assert_eq!(
+        human_request_with_receipt(Some(7u8), Some(11u16)),
+        Some((7, 11))
+    );
+    assert_eq!(human_request_with_receipt(Some(7u8), None::<u16>), None);
+    assert_eq!(human_request_with_receipt(None::<u8>, Some(11u16)), None);
+    assert_eq!(human_request_with_receipt(None::<u8>, None::<u16>), None);
 }
 
 #[test]
@@ -336,4 +377,87 @@ fn owner_service_namespace_preserves_the_original_authority() {
         "owner-api:fixture"
     );
     assert_eq!(owner_service_authority_id(""), "owner-");
+}
+
+#[test]
+fn retained_owner_service_namespace_preserves_the_api_suffix() {
+    assert_eq!(
+        retained_owner_service_authority_route("owner-api:é".as_bytes()),
+        RetainedOwnerService::Api("api:é".as_bytes())
+    );
+    assert_eq!(
+        retained_owner_service_authority_route(b"owner-api:"),
+        RetainedOwnerService::Api(b"api:")
+    );
+    assert_eq!(
+        retained_owner_service_authority_route(b"personal:"),
+        RetainedOwnerService::Personal
+    );
+    for wrong in [
+        b"api:".as_slice(),
+        b"owner-personal:7",
+        b"owner-api",
+        b"OWNER-api:7",
+    ] {
+        assert_eq!(
+            retained_owner_service_authority_route(wrong),
+            RetainedOwnerService::Refuse
+        );
+    }
+}
+
+#[test]
+fn retained_owner_service_context_requires_the_original_custody() {
+    let owner = SubjectId::new("owner");
+    let other = SubjectId::new("other");
+    let ordinary = ResourceActor::Api {
+        subject: owner.clone(),
+        delegation_id: None,
+    };
+    let delegate = ResourceActor::Api {
+        subject: owner.clone(),
+        delegation_id: Some("grant".into()),
+    };
+    assert!(retained_owner_service_context_matches(
+        &ordinary, &owner, &owner, "actual", "actual"
+    ));
+    assert!(!retained_owner_service_context_matches(
+        &ordinary, &other, &owner, "actual", "actual"
+    ));
+    assert!(!retained_owner_service_context_matches(
+        &ordinary, &owner, &owner, "new", "actual"
+    ));
+    assert!(!retained_owner_service_context_matches(
+        &delegate, &owner, &owner, "actual", "actual"
+    ));
+}
+
+#[test]
+fn retained_personal_owner_requires_original_unbound_authority() {
+    let owner = SubjectId::new("owner");
+    let other = SubjectId::new("different-owner");
+    let retained = CredentialSource::<u8>::Retained;
+    let independent = CredentialSource::Independent {
+        expires_at: Some(1u8),
+    };
+    let grants = [Capability::UseOwnSandboxes];
+    assert!(matches!(
+        retained_personal_owner_actor(owner.clone(), &owner, None::<&u8>, &retained, &grants),
+        Some(ResourceActor::Human { subject }) if subject == owner
+    ));
+    for (subject, binding, source, capabilities) in [
+        (&other, None, &retained, grants),
+        (&owner, Some(&23u8), &retained, grants),
+        (&owner, None, &independent, grants),
+        (&owner, None, &retained, [Capability::ManageOwnProfiles]),
+    ] {
+        assert!(retained_personal_owner_actor(
+            owner.clone(),
+            subject,
+            binding,
+            source,
+            &capabilities
+        )
+        .is_none());
+    }
 }

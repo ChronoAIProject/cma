@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -149,3 +149,3 @@
+             && owner_api.is_prefix_of(authority)
+-            && suffix@ == authority.subrange(6, authority.len() as int),
++            && suffix@.len() <= authority.len(),
+         RetainedOwnerService::Refuse =>
