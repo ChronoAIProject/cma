@@ -2707,3 +2707,6 @@ mod outbox_quota_release;
 
 #[path = "boundary/outbox_stored_fields.rs"]
 mod outbox_stored_fields;
+
+#[path = "boundary/outbox_prepared_home.rs"]
+mod outbox_prepared_home;

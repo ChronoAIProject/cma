@@ -7,7 +7,7 @@ use cma_sandbox_ops::{
 };
 
 // formal: no decision — Preserve the original writer error for each field refusal.
-fn writer_error(error: StoredFieldError) -> WriterError {
+pub(super) fn writer_error(error: StoredFieldError) -> WriterError {
     match error {
         StoredFieldError::Superseded => WriterError::Superseded,
         StoredFieldError::StaleFence => WriterError::StaleFence,

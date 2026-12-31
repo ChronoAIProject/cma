@@ -439,6 +439,7 @@ use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
+#[path = "outbox_debts/prepared_home_port.rs"]
 mod prepared_home;
 #[path = "outbox_debts/quota_port.rs"]
 mod quota;

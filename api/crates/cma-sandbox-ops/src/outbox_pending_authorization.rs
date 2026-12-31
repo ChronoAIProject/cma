@@ -1,6 +1,6 @@
 //! Authorize a pending outbox debt using the original BSON observations.
 
-use mongodb::bson::Document;
+use bson::Document;
 
 use crate::{
     outbox_payable_mint_rules::ReferenceResource,

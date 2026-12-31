@@ -1113,6 +1113,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "bson",
  "cma-auth",
  "cma-kit-http",
  "cma-operation-runner",

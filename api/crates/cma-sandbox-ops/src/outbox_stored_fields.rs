@@ -1,7 +1,7 @@
 //! Typed reads and codecs for stored outbox debt fields.
 
 use cma_types::OutboxStatus;
-use mongodb::bson::{self, Bson, Document};
+use bson::{Bson, Document};
 use serde::Serialize;
 
 use crate::{

@@ -1,0 +1,7 @@
+--- a/src/outbox_prepared_home_rules_spec.rs
++++ b/src/outbox_prepared_home_rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn prepared_home_update_rule(count: u64, matched: bool) -> bool {
+-    matched <==> count == 1
++    count == 1 ==> matched
+ }

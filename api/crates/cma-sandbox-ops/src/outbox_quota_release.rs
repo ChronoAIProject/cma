@@ -1,6 +1,6 @@
 //! Verify and acknowledge the original owner-slot quota release.
 
-use mongodb::bson::{Bson, Document};
+use bson::{Bson, Document};
 
 use crate::outbox_quota_release_rules::{
     quota_acknowledgement, quota_historical_fence, quota_historical_lineage,
