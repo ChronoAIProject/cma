@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -216,3 +216,3 @@
+ pub fn scan_row_in_range(expected: i64, head: i64) -> bool {
+-    expected > 0 && expected <= head
++    expected >= 0 && expected <= head
+ }

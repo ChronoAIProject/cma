@@ -40,6 +40,7 @@ pub mod child_writer_claim_diagnostics;
 pub mod creation_evidence;
 pub mod delete_publication;
 pub mod home_backups;
+pub mod legacy_answer;
 pub mod legacy_finalization;
 pub mod legacy_history;
 pub mod legacy_reuse_lifecycle;

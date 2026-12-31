@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -370,3 +370,3 @@
+             expected,
+-            order: -1,
++            order: 1,
+             direction: ScanDirection::Descending,

@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -95,3 +95,3 @@
+     }
+-    true
++    stored.sequence != 1
+ }

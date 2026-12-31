@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -58,3 +58,3 @@
+             Some(charged) => charged as int == total && (bytes == 0 || total <= 4 * 1024 * 1024),
+-            None => bytes > 0 && total > 4 * 1024 * 1024,
++            None => total > 4 * 1024 * 1024,
+         }

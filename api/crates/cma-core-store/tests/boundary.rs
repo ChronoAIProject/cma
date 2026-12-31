@@ -1322,3 +1322,7 @@ mod retired_credentials;
 mod agent_output_telemetry;
 #[path = "boundary/home_backup_discovery.rs"]
 mod home_backup_discovery;
+#[path = "boundary/legacy_answer.rs"]
+mod legacy_answer;
+#[path = "boundary/legacy_answer_event.rs"]
+mod legacy_answer_event;

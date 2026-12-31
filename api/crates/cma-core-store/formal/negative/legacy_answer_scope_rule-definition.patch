@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -9,3 +9,3 @@
+         );
+-        accepted <==> same_identity && expected.head <= current.head
++        (same_identity && expected.head <= current.head) ==> accepted
+     }

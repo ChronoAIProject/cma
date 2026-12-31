@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -493,3 +493,3 @@
+     matches!(first, AnswerEvent::TurnStarted(sequence) if sequence == start)
+-        && matches!(last, AnswerEvent::TurnCompleted(sequence) if sequence == start)
++        && matches!(last, AnswerEvent::TurnCompleted(_))
+ }

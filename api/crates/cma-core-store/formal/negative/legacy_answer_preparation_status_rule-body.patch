@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -398,3 +398,3 @@
+     } else {
+-        "preparing"
++        "ready"
+     }

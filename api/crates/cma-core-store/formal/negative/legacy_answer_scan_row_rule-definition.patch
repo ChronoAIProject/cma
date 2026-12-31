@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -77,3 +77,3 @@
+     pub open spec fn legacy_answer_scan_row_rule(expected: i64, head: i64, eligible: bool) -> bool {
+-        eligible <==> 0 < expected <= head
++        0 < expected <= head ==> eligible
+     }

@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -157,3 +157,3 @@
+     let total = bytes.saturating_add(size);
+-    if bytes > 0 && total > PAGE_BYTES {
++    if total > PAGE_BYTES {
+         None

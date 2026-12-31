@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -36,3 +36,3 @@
+             && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == right[i];
+-        matched <==> stored.sequence == observed.sequence && same_digest
++        (stored.sequence == observed.sequence && same_digest) ==> matched
+     }

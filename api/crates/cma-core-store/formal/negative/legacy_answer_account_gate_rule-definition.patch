@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -247,3 +247,3 @@
+         match gate {
+-            AccountReadiness::Proceed => observed == Ok(false),
++            AccountReadiness::Proceed => observed.is_ok(),
+             AccountReadiness::Erasing => observed == Ok(true),

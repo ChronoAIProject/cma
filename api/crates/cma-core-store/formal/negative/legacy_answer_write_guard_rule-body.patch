@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -249,3 +249,3 @@
+         schema: 1,
+-        quarantine_exists: false,
++        quarantine_exists: true,
+     }

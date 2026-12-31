@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -544,3 +544,3 @@
+         Ok(None) => CurrentFormat::Decode,
+-        Ok(Some(_)) => CurrentFormat::Advanced,
++        Ok(Some(_)) => CurrentFormat::Decode,
+         Err(error) => CurrentFormat::Invalid(error),

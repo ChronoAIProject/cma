@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -296,3 +296,3 @@
+ pub fn signed_coordinate(value: u64) -> Option<i64> {
+-    if value > i64::MAX as u64 {
++    if value >= i64::MAX as u64 {
+         None

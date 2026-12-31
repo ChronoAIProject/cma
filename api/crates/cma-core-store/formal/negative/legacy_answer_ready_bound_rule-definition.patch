@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -122,3 +122,3 @@
+     pub open spec fn legacy_answer_ready_bound_rule(end: i64, head: i64, accepted: bool) -> bool {
+-        accepted <==> head >= end
++        head >= end ==> accepted
+     }

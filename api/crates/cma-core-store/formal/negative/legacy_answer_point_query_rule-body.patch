@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -278,3 +278,3 @@
+         sequence,
+-        snapshot,
++        snapshot: false,
+     }

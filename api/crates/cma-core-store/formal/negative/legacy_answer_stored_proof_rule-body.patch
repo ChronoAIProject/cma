@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -144,3 +144,3 @@
+     proof.key == key
+-        && proof.owner == owner
++        && proof.owner == proof.owner
+         && proof.answer.sequence == sequence

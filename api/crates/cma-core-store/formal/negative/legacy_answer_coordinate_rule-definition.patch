@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -117,3 +117,3 @@
+             Some(coordinate) => coordinate as int == value as int,
+-            None => value as int > i64::MAX as int,
++            None => value as int >= i64::MAX as int,
+         }

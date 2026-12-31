@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -242,3 +242,3 @@
+         let coordinates = points@;
+-        coordinates[0] == start && coordinates[1] == answer && coordinates[2] == terminal
++        coordinates[0] == start && coordinates[2] == terminal
+     }
