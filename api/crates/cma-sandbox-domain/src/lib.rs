@@ -22,6 +22,7 @@ pub mod ownership;
 pub mod pause;
 pub mod placement;
 pub mod readiness;
+pub mod sandbox;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;

@@ -220,3 +220,5 @@ pub fn check_destructive_admission() {
 }
 
 include!("pause_client.rs");
+
+mod service_admission_client;

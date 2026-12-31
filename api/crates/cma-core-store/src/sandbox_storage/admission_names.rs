@@ -1,7 +1,8 @@
 //! Claimable Sandbox names read inside the caller's admission transaction.
 
 use crate::CoreStore;
-use layer2_core::sandbox::store::{allocated_sandbox_name, SandboxAdmissionName};
+use cma_sandbox_domain::sandbox::service_admission::allocated_sandbox_name;
+use layer2_core::sandbox::store::SandboxAdmissionName;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -25,7 +26,8 @@ impl CoreStore {
             }
             SandboxAdmissionName::Allocate(base) => {
                 for number in 1_u64.. {
-                    let candidate = suffixed(base, number);
+                    let candidate = allocated_sandbox_name(base, number)
+                        .expect("admission names are validated before allocation");
                     let row = self.live_sandbox_name(session, owner, &candidate).await?;
                     if let Some(name) = unoccupied_name(candidate, row) {
                         return Ok(Some(name));
@@ -65,20 +67,25 @@ pub fn live_name_documents(owner: &str, name: &str) -> (Document, Document) {
     )
 }
 
-// formal: open — The Layer 2 string allocator owns suffix presentation and UTF-8 truncation. | allocated_sandbox_name
-fn suffixed(base: &str, number: u64) -> String {
-    allocated_sandbox_name(base, number).expect("admission names are validated before allocation")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::suffixed;
+    use super::allocated_sandbox_name;
 
     #[test]
     fn allocated_suffixes_preserve_the_name_limit_and_utf8() {
-        assert_eq!(suffixed("research", 1), "research");
-        assert_eq!(suffixed("research", 2), "research-2");
-        let value = suffixed(&"é".repeat(32), 12);
+        assert_eq!(
+            allocated_sandbox_name("research", 1).as_deref(),
+            Some("research")
+        );
+        assert_eq!(
+            allocated_sandbox_name("research", 2).as_deref(),
+            Some("research-2")
+        );
+        let value = allocated_sandbox_name(&"é".repeat(32), 12).unwrap();
+        assert_eq!(
+            value.as_bytes(),
+            format!("{}-12", "é".repeat(30)).as_bytes()
+        );
         assert!(value.len() <= 64);
         assert!(value.ends_with("-12"));
     }
