@@ -1,7 +1,7 @@
 use cma_runtime::ledger_selection::{
     guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
     retained_device_differs, retained_version_requires_conversion, selection_probe_name,
-    selection_route, unpublished_step, SelectionProbe, UnpublishedObservation,
+    selection_route, unpublished_step, LedgerOpen, SelectionProbe, SelectionRoute, UnpublishedObservation,
 };
 use vstd::prelude::*;
 
@@ -41,7 +41,7 @@ pub fn check_selection_route() {
     let fresh = selection_route(SelectionProbe::Fresh, true);
     let retained = selection_route(SelectionProbe::Manifest, true);
     let aborted = selection_route(SelectionProbe::Lock, true);
-    assert(conversion is ResumeConversion && missing is Inspect && missing->Inspect_0 is Fresh && fresh is ResumeFresh && retained is OpenRetained && aborted is RecoverAborted); // checks selection_route_rule with ledger_selection_client::check_selection_route in ledger_selection::selection_uses_the_first_present_retained_artifact
+    assert(conversion is ResumeConversion && missing == SelectionRoute::Inspect(SelectionProbe::Fresh) && fresh is ResumeFresh && retained is OpenRetained && aborted is RecoverAborted); // checks selection_route_rule with ledger_selection_client::check_selection_route in ledger_selection::selection_uses_the_first_present_retained_artifact
 }
 
 pub fn check_ledger_open() {
@@ -49,7 +49,7 @@ pub fn check_ledger_open() {
     let absent = ledger_open(Some(2u8), None::<u8>, Some(4u8), true);
     let fresh = ledger_open(None::<u8>, Some(3u8), None::<u8>, true);
     let legacy = ledger_open(None::<u8>, Some(3u8), None::<u8>, false);
-    assert(held is Retained && held->Retained_0 == 2 && held->Retained_1 == 3 && held->Retained_2 == Some(4u8) && absent is Hold && fresh is Fresh && fresh->Fresh_0 == Some(3u8) && legacy is Legacy); // checks ledger_open_rule with ledger_selection_client::check_ledger_open in ledger_selection::retained_selection_must_keep_its_original_writer
+    assert(held == LedgerOpen::Retained(2u8, 3u8, Some(4u8)) && absent is Hold && fresh == LedgerOpen::Fresh(Some(3u8)) && legacy is Legacy); // checks ledger_open_rule with ledger_selection_client::check_ledger_open in ledger_selection::retained_selection_must_keep_its_original_writer
 }
 
 pub fn check_selection_probe_name() {

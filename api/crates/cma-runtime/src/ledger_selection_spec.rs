@@ -36,9 +36,9 @@ pub open spec fn selection_route_rule(
     &&& (route is RecoverAborted <==> present && probe is Lock)
     &&& (route is InspectUnpublished <==> !present && probe is Lock)
     &&& (route is Inspect <==> !present && !(probe is Lock))
-    &&& (route is Inspect && probe is Conversion ==> route->Inspect_0 is Fresh)
-    &&& (route is Inspect && probe is Fresh ==> route->Inspect_0 is Manifest)
-    &&& (route is Inspect && probe is Manifest ==> route->Inspect_0 is Lock)
+    &&& (route is Inspect && probe is Conversion ==> route == SelectionRoute::Inspect(SelectionProbe::Fresh))
+    &&& (route is Inspect && probe is Fresh ==> route == SelectionRoute::Inspect(SelectionProbe::Manifest))
+    &&& (route is Inspect && probe is Manifest ==> route == SelectionRoute::Inspect(SelectionProbe::Lock))
 }
 
 pub open spec fn ledger_open_rule<Descriptor, Writer, Pending>(
