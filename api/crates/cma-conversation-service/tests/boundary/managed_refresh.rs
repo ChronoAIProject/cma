@@ -264,3 +264,43 @@ fn refresh_requires_new_idle_work_and_valid_settings() {
     assert!(refresh_settings_ready(Ok::<_, &str>(())));
     assert!(refresh_settings_ready(Ok::<Option<()>, &str>(None)));
 }
+
+#[test]
+fn refresh_guard_preserves_custody() {
+    use cma_conversation_service::managed_refresh::rules::{refresh_guard, RefreshGuardActivity};
+    use cma_conversation_service::settings_replay::rules::RuntimeBinding;
+    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::{DispatchFenced, WriteConfirmed};
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused};
+
+    let expected = RuntimeBinding {
+        agent: "agent-a",
+        conversation: "conv-a",
+        generation: 4,
+    };
+    let replay = RefreshGuardActivity::Replay { current: true };
+    let lost_replay = RefreshGuardActivity::Replay { current: false };
+    let dispatch = |idle, operation| RefreshGuardActivity::Dispatch {
+        idle,
+        sequence: 9,
+        operation,
+    };
+    let owned = |activity, observed| {
+        refresh_guard(activity, expected, observed, "owner", "owner", Active, None::<&u64>)
+    };
+
+    assert!(owned(replay, Some(expected)));
+    assert!(!owned(lost_replay, Some(expected)));
+    assert!(!owned(replay, None));
+    assert!(!owned(replay, Some(RuntimeBinding { generation: 5, ..expected })));
+    assert!(!owned(replay, Some(RuntimeBinding { agent: "agent-b", ..expected })));
+    assert!(!owned(replay, Some(RuntimeBinding { conversation: "conv-b", ..expected })));
+    assert!(!refresh_guard(replay, expected, Some(expected), "owner", "other", Active, None::<&u64>));
+    assert!(!refresh_guard(replay, expected, Some(expected), "owner", "owner", Paused, None::<&u64>));
+    assert!(!refresh_guard(replay, expected, Some(expected), "owner", "owner", Active, Some(&1u64)));
+
+    assert!(owned(dispatch(true, Some((9, DispatchFenced, true))), Some(expected)));
+    assert!(!owned(dispatch(false, Some((9, DispatchFenced, true))), Some(expected)));
+    assert!(!owned(dispatch(true, Some((8, DispatchFenced, true))), Some(expected)));
+    assert!(!owned(dispatch(true, Some((9, WriteConfirmed, true))), Some(expected)));
+    assert!(!owned(dispatch(true, Some((9, DispatchFenced, false))), Some(expected)));
+}

@@ -282,4 +282,40 @@ pub fn check_refresh_settings_ready(observed: Result<u64, u8>) {
     assert(accepted ==> observed is Ok);
 }
 
+pub fn check_refresh_guard(
+    activity: cma_conversation_service::managed_refresh::rules::RefreshGuardActivity,
+    expected: cma_conversation_service::settings_replay::rules::RuntimeBinding<'_>,
+    observed: Option<cma_conversation_service::settings_replay::rules::RuntimeBinding<'_>>,
+    owner: &str,
+    parent_owner: &str,
+    parent_status: SandboxStatus,
+    checkpoint: Option<&u64>,
+) {
+    use cma_conversation_service::managed_refresh::rules::{refresh_guard, RefreshGuardActivity};
+    use cma_conversation_service::settings_replay::rules::RuntimeBinding;
+
+    let original = RuntimeBinding { agent: "a", conversation: "c", generation: 4 };
+    let changed = RuntimeBinding { generation: 5, ..original };
+    let current = RefreshGuardActivity::Replay { current: true };
+    let retargeted = refresh_guard(current, original, Some(changed), "o", "o", SandboxStatus::Active, None::<&u64>);
+    assert(!retargeted); // checks refresh_guard_rule with managed_refresh_client::check_refresh_guard in managed_refresh::refresh_guard_preserves_custody
+    let same = refresh_guard(current, original, Some(original), "o", "o", SandboxStatus::Active, None::<&u64>);
+    assert(same);
+
+    let checked = refresh_guard(activity, expected, observed, owner, parent_owner, parent_status, checkpoint);
+    if checked {
+        assert(owner@ == parent_owner@ && parent_status is Active && checkpoint is None);
+        assert(observed is Some);
+        let ghost seen = observed->Some_0;
+        assert(expected.agent@ == seen.agent@ && expected.conversation@ == seen.conversation@ && expected.generation == seen.generation);
+        match activity {
+            RefreshGuardActivity::Replay { current } => assert(current),
+            RefreshGuardActivity::Dispatch { idle, sequence, operation } => {
+                assert(idle);
+                assert(operation == Some((sequence, AgentOperationDelivery::DispatchFenced, true)));
+            }
+        }
+    }
+}
+
 }

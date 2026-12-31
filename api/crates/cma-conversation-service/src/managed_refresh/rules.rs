@@ -3,7 +3,7 @@
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
-use crate::settings_replay::rules::{replay_settings, SettingFields};
+use crate::settings_replay::rules::{replay_runtime, replay_settings, RuntimeBinding, SettingFields};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -389,4 +389,44 @@ pub fn refresh_preflight(settled: u64, requested: u64, idle: bool) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_settings_ready_rule(observed, result)))]
 pub fn refresh_settings_ready<S, E>(observed: Result<S, E>) -> bool {
     observed.is_ok()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RefreshGuardActivity {
+    Replay {
+        current: bool,
+    },
+    Dispatch {
+        idle: bool,
+        sequence: u64,
+        operation: Option<(u64, AgentOperationDelivery, bool)>,
+    },
+}
+
+// Rule — Both writers need the exact runtime and an eligible parent. Replay
+// requires current retained authority; fresh dispatch needs the idle original fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_guard_rule(
+    activity, expected, observed, owner, parent_owner, parent_status, checkpoint, result,
+)))]
+pub fn refresh_guard<C>(
+    activity: RefreshGuardActivity,
+    expected: RuntimeBinding<'_>,
+    observed: Option<RuntimeBinding<'_>>,
+    owner: &str,
+    parent_owner: &str,
+    parent_status: SandboxStatus,
+    checkpoint: Option<&C>,
+) -> bool {
+    let current = match activity {
+        RefreshGuardActivity::Replay { current } => current,
+        RefreshGuardActivity::Dispatch { idle, sequence, operation } =>
+            idle && refresh_writer_operation(sequence, operation),
+    };
+    let Some(observed) = observed else {
+        return false;
+    };
+    current
+        && replay_runtime(expected, observed)
+        && refresh_writer_parent(owner, parent_owner, parent_status, checkpoint)
 }

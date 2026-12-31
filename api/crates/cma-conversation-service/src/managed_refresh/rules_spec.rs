@@ -1,6 +1,6 @@
 verus! {
 
-use crate::settings_replay::rules::replay_settings_rule;
+use crate::settings_replay::rules::{replay_runtime_rule, replay_settings_rule};
 
 pub open spec fn refresh_text_key(value: Option<&str>) -> Option<Seq<char>> {
     match value { Some(value) => Some(value@), None => None }
@@ -168,6 +168,30 @@ pub open spec fn refresh_preflight_rule(settled: u64, requested: u64, idle: bool
 
 pub open spec fn refresh_settings_ready_rule<S, E>(observed: Result<S, E>, result: bool) -> bool {
     result <==> observed is Ok
+}
+
+pub open spec fn refresh_guard_rule<C>(
+    activity: RefreshGuardActivity,
+    expected: RuntimeBinding<'_>,
+    observed: Option<RuntimeBinding<'_>>,
+    owner: &str,
+    parent_owner: &str,
+    parent_status: SandboxStatus,
+    checkpoint: Option<&C>,
+    result: bool,
+) -> bool {
+    result <==> (
+        match activity {
+            RefreshGuardActivity::Replay { current } => current,
+            RefreshGuardActivity::Dispatch { idle, sequence, operation } =>
+                idle && operation == Some((sequence, AgentOperationDelivery::DispatchFenced, true)),
+        }
+    ) && (
+        match observed {
+            Some(observed) => replay_runtime_rule(expected, observed, true),
+            None => false,
+        }
+    ) && owner@ == parent_owner@ && parent_status is Active && checkpoint is None
 }
 
 }

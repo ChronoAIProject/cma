@@ -1,0 +1,9 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -428,5 +428,5 @@
+     };
+     current
+-        && replay_runtime(expected, observed)
++        && (replay_runtime(expected, observed) || current)
+         && refresh_writer_parent(owner, parent_owner, parent_status, checkpoint)
+ }

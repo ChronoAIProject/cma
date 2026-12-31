@@ -28,9 +28,10 @@ use layer2_core::sandbox::{
 use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
-    guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_preflight, refresh_receipt, refresh_replay_authorized, refresh_replay_reply, refresh_replay_revision,
-    refresh_settings_ready, refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
+    guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guard,
+    refresh_guidance, refresh_parent, refresh_preflight, refresh_receipt, refresh_replay_authorized,
+    refresh_replay_reply, refresh_replay_revision, refresh_settings_ready, refresh_source,
+    refresh_write_request, RefreshAdmission, RefreshCommit, RefreshGuardActivity,
     RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
     RefreshReplayReply, RefreshRequest, RefreshSource,
 };
@@ -402,14 +403,6 @@ fn refresh_request(intent: &AgentOperationIntent) -> Option<RefreshRequest<'_, s
     })
 }
 
-// formal: core — Compare the original Agent, conversation and generation on the observed writer. | settings_replay::rules::replay_runtime
-fn refresh_target_matches(target: &AgentRuntimeTarget, observed: &Agent) -> bool {
-    let Ok(observed) = runtime_target(observed) else {
-        return false;
-    };
-    replay_runtime(binding(target), binding(&observed))
-}
-
 struct ContextReplayGuard {
     store: Arc<dyn super::AgentOperationStore>,
     owner: Arc<Authority>,
@@ -419,6 +412,7 @@ struct ContextReplayGuard {
 
 #[async_trait::async_trait]
 impl ConversationInputGuard for ContextReplayGuard {
+    // formal: core — Recheck the retained refresh and bind it to the original writer and current parent. | managed_refresh::rules::refresh_guard
     async fn check(&self) -> Result<(), AdapterError> {
         let refused = || AdapterError::Unavailable("retained context authority changed".into());
         self.owner.check().await.map_err(|_| refused())?;
@@ -434,14 +428,19 @@ impl ConversationInputGuard for ContextReplayGuard {
             .await
             .map_err(|_| refused())?
             .ok_or_else(refused)?;
-        if !context_replay_matches(self.owner.is_current(), &agent, &self.operation)
-            || !refresh_target_matches(&self.target, &agent)
-            || !refresh_writer_parent(
-                agent.owner.as_str(),
-                parent.owner.as_str(),
-                parent.status,
-                parent.lifecycle.checkpoint_capture.as_ref(),
-            )
+        let activity = RefreshGuardActivity::Replay {
+            current: context_replay_matches(self.owner.is_current(), &agent, &self.operation),
+        };
+        let observed = runtime_target(&agent).ok();
+        if !refresh_guard(
+            activity,
+            binding(&self.target),
+            observed.as_ref().map(binding),
+            agent.owner.as_str(),
+            parent.owner.as_str(),
+            parent.status,
+            parent.lifecycle.checkpoint_capture.as_ref(),
+        )
         {
             return Err(refused());
         }
@@ -485,6 +484,7 @@ pub(super) struct RefreshInputGuard {
 }
 #[async_trait::async_trait]
 impl ConversationInputGuard for RefreshInputGuard {
+    // formal: core — Dispatch only at the idle boundary for the original fenced refresh, runtime and parent. | managed_refresh::rules::refresh_guard
     async fn check(&self) -> Result<(), AdapterError> {
         let refused = || {
             AdapterError::Unavailable(
@@ -503,24 +503,27 @@ impl ConversationInputGuard for RefreshInputGuard {
             .await
             .map_err(|_| refused())?
             .ok_or_else(refused)?;
-        if !idle_except_current_operation(&agent)
-            || !refresh_target_matches(&self.target, &agent)
-            || !refresh_writer_operation(
-                self.sequence,
-                agent.conversation.operation.as_ref().map(|operation| {
-                    (
-                        operation.sequence,
-                        operation.state,
-                        matches!(operation.intent, AgentOperationIntent::RefreshContext { .. }),
-                    )
-                }),
-            )
-            || !refresh_writer_parent(
-                agent.owner.as_str(),
-                parent.owner.as_str(),
-                parent.status,
-                parent.lifecycle.checkpoint_capture.as_ref(),
-            )
+        let activity = RefreshGuardActivity::Dispatch {
+            idle: idle_except_current_operation(&agent),
+            sequence: self.sequence,
+            operation: agent.conversation.operation.as_ref().map(|operation| {
+                (
+                    operation.sequence,
+                    operation.state,
+                    matches!(operation.intent, AgentOperationIntent::RefreshContext { .. }),
+                )
+            }),
+        };
+        let observed = runtime_target(&agent).ok();
+        if !refresh_guard(
+            activity,
+            binding(&self.target),
+            observed.as_ref().map(binding),
+            agent.owner.as_str(),
+            parent.owner.as_str(),
+            parent.status,
+            parent.lifecycle.checkpoint_capture.as_ref(),
+        )
         {
             return Err(refused());
         }
