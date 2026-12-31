@@ -813,13 +813,24 @@ pub open spec fn takeover_read_result(operation: MajorOpKind, target: &Quiescenc
             && !(target is Allocation && (create || operation is UpdateSandboxImage)))
 }
 
-pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
-    let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
+pub open spec fn receiver_wire_owner_coordinates(owner: SandboxOwnerToken<'_>) -> (u32, Seq<char>, u64, Seq<char>, u64, Seq<char>, Seq<char>) {
+    (owner.protocol, owner.member@, owner.epoch, owner.sandbox@, owner.generation, owner.boot@, owner.home@)
+}
+
+pub open spec fn receiver_owner_echo_result(
+    requested: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>, same: bool,
+) -> bool {
+    same <==> receiver_wire_owner_coordinates(requested) == receiver_wire_owner_coordinates(echoed)
+}
+
+pub open spec fn receiver_challenge_result(observed: ReceiverChallenge<'_>, result: ChallengeAdmission) -> bool {
+    let valid = receiver_wire_owner_coordinates(observed.requested_owner) == receiver_wire_owner_coordinates(observed.echoed_owner)
+        && observed.nonce@.len() > 0 && observed.local_remaining_ns != Some(0)
         && observed.advertised_lease_ms == observed.required_lease_ms;
     match result {
         ChallengeAdmission::InvalidChallenge => !valid,
-        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
-        ChallengeAdmission::Admit => valid && observed.grant_covers_lease,
+        ChallengeAdmission::GrantTooShort => valid && observed.grant_headroom_ns == 0,
+        ChallengeAdmission::Admit => valid && observed.grant_headroom_ns > 0,
     }
 }
 

@@ -2,7 +2,7 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
 use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
-use cma_operation_runner::receiver::{receiver_identity_evidence_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
+use cma_operation_runner::receiver::{receiver_identity_evidence_matches, receiver_owner_echo_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -1695,32 +1695,54 @@ pub fn check_receiver_identity_evidence_matches(pinned: ReceiverTargetIdentity<'
     assert((stale, claimed) == (false, same_target && fence == observed_fence)); // checks receiver_identity_evidence_result with check_receiver_identity_evidence_matches in receiver_cases::confirmed_operation_grant_requires_every_receiver_coordinate
 }
 
-pub fn check_receiver_challenge(observed: ReceiverChallenge) {
-    let invalid = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: false, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
-    });
-    assert(invalid is InvalidChallenge); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
-    let short = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
-    });
+pub fn check_receiver_owner_echo_matches(requested: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>) {
+    proof { reveal_strlit("boot-a"); reveal_strlit("boot-b"); }
+    let owner = SandboxOwnerToken {
+        protocol: 1, member: "manager", epoch: 9, sandbox: "sandbox", generation: 2,
+        boot: "boot-a", home: "home",
+    };
+    let exact = receiver_owner_echo_matches(owner, owner);
+    let stale = receiver_owner_echo_matches(owner, SandboxOwnerToken { boot: "boot-b", ..owner });
+    let same = receiver_owner_echo_matches(requested, echoed);
+    let ghost same_coordinates = requested.protocol == echoed.protocol
+        && requested.member@ == echoed.member@ && requested.epoch == echoed.epoch
+        && requested.sandbox@ == echoed.sandbox@ && requested.generation == echoed.generation
+        && requested.boot@ == echoed.boot@ && requested.home@ == echoed.home@;
+    assert(exact);
+    assert(!stale && same == same_coordinates); // checks receiver_owner_echo_result with check_receiver_owner_echo_matches in receiver_cases::wire_owner_echo_checks_every_coordinate
+}
+
+pub fn check_receiver_challenge(observed: ReceiverChallenge<'_>) {
+    proof { reveal_strlit(""); reveal_strlit("nonce"); }
+    let owner = SandboxOwnerToken {
+        protocol: 1, member: "manager", epoch: 9, sandbox: "sandbox", generation: 2,
+        boot: "boot", home: "home",
+    };
+    let challenge = ReceiverChallenge {
+        requested_owner: owner, echoed_owner: owner, nonce: "nonce", advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_remaining_ns: Some(1), grant_headroom_ns: 0,
+    };
+    let invalid = receiver_challenge_admission(ReceiverChallenge { nonce: "", ..challenge });
+    let short = receiver_challenge_admission(ReceiverChallenge { ..challenge });
     assert(short is GrantTooShort);
     let admitted = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: true,
+        local_remaining_ns: None, grant_headroom_ns: 1, ..challenge
     });
     assert(admitted is Admit);
     let ghost snapshot = observed;
     let decision = receiver_challenge_admission(observed);
-    assert((decision is Admit) == (
-        snapshot.owner_matches && snapshot.nonce_present && snapshot.local_window_live
-            && snapshot.advertised_lease_ms == snapshot.required_lease_ms && snapshot.grant_covers_lease
-    ));
-    assert((decision is InvalidChallenge) == (
-        !snapshot.owner_matches || !snapshot.nonce_present || !snapshot.local_window_live
-            || snapshot.advertised_lease_ms != snapshot.required_lease_ms
-    ));
+    let ghost sent = snapshot.requested_owner;
+    let ghost received = snapshot.echoed_owner;
+    let ghost authentic = sent.protocol == received.protocol && sent.member@ == received.member@
+        && sent.epoch == received.epoch && sent.sandbox@ == received.sandbox@
+        && sent.generation == received.generation && sent.boot@ == received.boot@
+        && sent.home@ == received.home@ && snapshot.nonce@.len() > 0
+        && snapshot.advertised_lease_ms == snapshot.required_lease_ms
+        && snapshot.local_remaining_ns != Some(0);
+    let ghost exact_decision = ((decision is Admit) == (authentic && snapshot.grant_headroom_ns > 0))
+        && ((decision is GrantTooShort) == (authentic && snapshot.grant_headroom_ns == 0))
+        && ((decision is InvalidChallenge) == !authentic);
+    assert(invalid is InvalidChallenge && exact_decision); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
 }
 
 pub fn check_matches_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,

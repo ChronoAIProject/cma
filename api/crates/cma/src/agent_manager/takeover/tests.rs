@@ -22,6 +22,7 @@ struct Fixture {
     parent: Option<Sandbox>,
     image_update_original: Option<RuntimeBinding>,
     replacement_boot: Option<&'static str>,
+    challenge_boot: Option<&'static str>,
     challenge_nonce: Option<&'static str>,
     grant_lifetime: Option<Duration>,
     undispatched_until: Option<Instant>,
@@ -120,8 +121,12 @@ impl SandboxEpochReceiver for Fixture {
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.calls.lock().unwrap().push("challenge");
         assert_eq!(handle.as_str(), "prepared-runtime");
+        let mut echoed_owner = owner.clone();
+        if let Some(boot) = self.challenge_boot {
+            echoed_owner.runtime.boot_id = boot.into();
+        }
         Ok(SandboxOwnerChallenge {
-            owner: owner.clone(),
+            owner: echoed_owner,
             nonce: self.challenge_nonce.unwrap_or("fixture-challenge").into(),
             valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
         })
@@ -290,6 +295,15 @@ async fn missing_nonce_and_exact_grant_deadline_never_read_back_or_acknowledge()
     let port = Arc::new(Fixture {
         parent: Some(parent.clone()),
         challenge_nonce: Some(""),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
+    assert!(port.acknowledged.lock().unwrap().is_none());
+
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        challenge_boot: Some(REPLACEMENT_BOOT),
         ..Fixture::default()
     });
     assert!(confirm(&port, &ctx).await.is_none());

@@ -25,7 +25,7 @@ use cma_operation_runner::receiver::{
     provider_startup_window_required, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_epoch_requires_binding,
     receiver_grant_matches, receiver_grant_plan, receiver_native_claim_matches,
-    receiver_operation_expiry, receiver_operation_renews, receiver_placement_renewal,
+    receiver_operation_expiry, receiver_operation_renews, receiver_owner_echo_matches, receiver_placement_renewal,
     receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
     receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
@@ -1362,15 +1362,64 @@ fn drain_labels_and_first_outcome_are_exact() {
     assert_eq!(drain_outcome_to_publish(&Some(Err("first")), Ok(())), None);
 }
 
+fn wire_owner() -> SandboxOwnerToken<'static> {
+    SandboxOwnerToken {
+        protocol: 1,
+        member: "manager",
+        epoch: 9,
+        sandbox: "sandbox",
+        generation: 2,
+        boot: "boot",
+        home: "home",
+    }
+}
+
+#[test]
+fn wire_owner_echo_checks_every_coordinate() {
+    let owner = wire_owner();
+    assert!(receiver_owner_echo_matches(owner, owner));
+    for different in [
+        SandboxOwnerToken {
+            protocol: 2,
+            ..owner
+        },
+        SandboxOwnerToken {
+            member: "elsewhere",
+            ..owner
+        },
+        SandboxOwnerToken { epoch: 8, ..owner },
+        SandboxOwnerToken {
+            sandbox: "other-sandbox",
+            ..owner
+        },
+        SandboxOwnerToken {
+            generation: 1,
+            ..owner
+        },
+        SandboxOwnerToken {
+            boot: "old-boot",
+            ..owner
+        },
+        SandboxOwnerToken {
+            home: "old-home",
+            ..owner
+        },
+    ] {
+        assert!(!receiver_owner_echo_matches(owner, different));
+    }
+}
+
 #[test]
 fn receiver_challenge_refuses_invalid_identity_before_deadline() {
+    let owner = wire_owner();
     let challenge = || ReceiverChallenge {
-        owner_matches: true,
-        nonce_present: true,
+        requested_owner: owner,
+        echoed_owner: owner,
+        nonce: "nonce",
         advertised_lease_ms: 1_000,
         required_lease_ms: 1_000,
-        local_window_live: true,
-        grant_covers_lease: true,
+        local_remaining_ns: Some(1),
+        grant_headroom_ns: 1,
     };
     assert_eq!(
         receiver_challenge_admission(challenge()),
@@ -1378,19 +1427,29 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
     );
     assert_eq!(
         receiver_challenge_admission(ReceiverChallenge {
-            grant_covers_lease: false,
+            grant_headroom_ns: 0,
             ..challenge()
         }),
         ChallengeAdmission::GrantTooShort
     );
+    assert_eq!(
+        receiver_challenge_admission(ReceiverChallenge {
+            local_remaining_ns: None,
+            ..challenge()
+        }),
+        ChallengeAdmission::Admit
+    );
     for invalid in [
         ReceiverChallenge {
-            nonce_present: false,
-            grant_covers_lease: false,
+            nonce: "",
+            grant_headroom_ns: 0,
             ..challenge()
         },
         ReceiverChallenge {
-            owner_matches: false,
+            echoed_owner: SandboxOwnerToken {
+                boot: "old-boot",
+                ..owner
+            },
             ..challenge()
         },
         ReceiverChallenge {
@@ -1398,7 +1457,7 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
             ..challenge()
         },
         ReceiverChallenge {
-            local_window_live: false,
+            local_remaining_ns: Some(0),
             ..challenge()
         },
     ] {

@@ -1278,14 +1278,32 @@ pub fn takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) -> Takeo
     }
 }
 
+/// Rule — A wire owner echo must preserve the protocol, member, epoch and every Sandbox runtime coordinate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_owner_echo_result(requested, echoed, result)))]
+pub fn receiver_owner_echo_matches(
+    requested: SandboxOwnerToken<'_>,
+    echoed: SandboxOwnerToken<'_>,
+) -> bool {
+    requested.protocol == echoed.protocol
+        && requested.member == echoed.member
+        && requested.epoch == echoed.epoch
+        && requested.sandbox == echoed.sandbox
+        && requested.generation == echoed.generation
+        && requested.boot == echoed.boot
+        && requested.home == echoed.home
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ReceiverChallenge {
-    pub owner_matches: bool,
-    pub nonce_present: bool,
+pub struct ReceiverChallenge<'a> {
+    pub requested_owner: SandboxOwnerToken<'a>,
+    pub echoed_owner: SandboxOwnerToken<'a>,
+    pub nonce: &'a str,
     pub advertised_lease_ms: u64,
     pub required_lease_ms: u64,
-    pub local_window_live: bool,
-    pub grant_covers_lease: bool,
+    /// Initial confirmation samples its new local window here. Renewal is
+    /// bounded separately by the previous acknowledgement.
+    pub local_remaining_ns: Option<u128>,
+    pub grant_headroom_ns: u128,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1296,16 +1314,16 @@ pub enum ChallengeAdmission {
     Admit,
 }
 
-/// Rule — Require the exact owner, a nonce, the requested lease period and live local authority before comparing the grant deadline.
+/// Rule — Refuse a mismatched owner, empty nonce, wrong lease period or expired sampled local window before checking strict grant headroom.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_challenge_result(observed, result)))]
-pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdmission {
-    if !observed.owner_matches
-        || !observed.nonce_present
+pub fn receiver_challenge_admission(observed: ReceiverChallenge<'_>) -> ChallengeAdmission {
+    if !receiver_owner_echo_matches(observed.requested_owner, observed.echoed_owner)
+        || observed.nonce.is_empty()
         || observed.advertised_lease_ms != observed.required_lease_ms
-        || !observed.local_window_live
+        || observed.local_remaining_ns == Some(0)
     {
         ChallengeAdmission::InvalidChallenge
-    } else if !observed.grant_covers_lease {
+    } else if !receiver_window_live(observed.grant_headroom_ns) {
         ChallengeAdmission::GrantTooShort
     } else {
         ChallengeAdmission::Admit

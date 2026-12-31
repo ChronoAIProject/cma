@@ -6,9 +6,10 @@ use crate::sandbox::worker::{
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
-    receiver_grant_matches, receiver_identity_evidence_matches, receiver_readback_plan,
-    ChallengeAdmission, OperationGrantRoute, ReceiverChallenge, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverIdentityEvidence, ReceiverReadbackPlan,
+    receiver_grant_matches, receiver_identity_evidence_matches, receiver_owner_echo_matches,
+    receiver_readback_plan, receiver_window_live, ChallengeAdmission, OperationGrantRoute,
+    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentityEvidence,
+    ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -22,7 +23,7 @@ use layer3_adapter::{
     hosted::with_acknowledged_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxOwnerToken, SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
     },
     RuntimeHandle,
 };
@@ -319,7 +320,7 @@ impl DurableSandboxReceiverCustody {
         Ok(undispatched.filter(|until| Instant::now() < *until))
     }
 
-    // formal: core — Compare the wire owner and sampled Instant deadlines, then execute the receiver challenge admission. | receiver::receiver_challenge_admission
+    // formal: core — Pass the wire owners and sampled Instant spans to receiver_challenge_admission and check the acknowledgement before the second readback. | receiver::receiver_challenge_admission
     async fn confirm(
         &self,
         scope: &WorkScope<'_>,
@@ -344,7 +345,7 @@ impl DurableSandboxReceiverCustody {
             return Ok(None);
         }
         let started = Instant::now();
-        if started >= grant.until {
+        if !receiver_window_live(grant.until.saturating_duration_since(started).as_nanos()) {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
@@ -360,12 +361,13 @@ impl DurableSandboxReceiverCustody {
         let valid_until = started + lifetime;
         let expires_by = received + lifetime;
         match receiver_challenge_admission(ReceiverChallenge {
-            owner_matches: challenge.owner == owner,
-            nonce_present: !challenge.nonce.is_empty(),
+            requested_owner: owner_token(&owner),
+            echoed_owner: owner_token(&challenge.owner),
+            nonce: &challenge.nonce,
             advertised_lease_ms: challenge.valid_for_ms,
             required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
-            local_window_live: received < valid_until,
-            grant_covers_lease: expires_by < grant.until,
+            local_remaining_ns: Some(valid_until.saturating_duration_since(received).as_nanos()),
+            grant_headroom_ns: grant.until.saturating_duration_since(expires_by).as_nanos(),
         }) {
             ChallengeAdmission::InvalidChallenge => {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
@@ -406,7 +408,7 @@ impl DurableSandboxReceiverCustody {
                 .receiver
                 .confirm(&grant.target.handle, &confirmation)
                 .await?;
-            if acknowledgement.owner != confirmation.owner {
+            if !receiver_owner_echo_matches(owner_token(&confirmation.owner), owner_token(&acknowledgement.owner)) {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
@@ -437,6 +439,19 @@ impl DurableSandboxReceiverCustody {
         })
         .await
         .map_err(|_| custody_timeout())?
+    }
+}
+
+// formal: no decision — Borrow the wire protocol, holder and runtime coordinates without changing them.
+fn owner_token(owner: &SandboxTransportOwner) -> SandboxOwnerToken<'_> {
+    SandboxOwnerToken {
+        protocol: owner.protocol,
+        member: &owner.instance_id,
+        epoch: owner.epoch,
+        sandbox: &owner.runtime.sandbox_id,
+        generation: owner.runtime.generation,
+        boot: &owner.runtime.boot_id,
+        home: &owner.runtime.home_identity,
     }
 }
 

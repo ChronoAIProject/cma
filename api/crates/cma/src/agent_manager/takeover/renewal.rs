@@ -323,7 +323,7 @@ impl DurableSandboxReceiverCustody {
     /// deadline already acknowledged. Returns the new deadline only when the
     /// grant was proved both before the confirmation and after its
     /// acknowledgement. Nothing here reserves a grant or advances an epoch.
-    // formal: core — The receiver challenge check uses the observed wire owner and grant deadline. Tokio and the store own the actual effect sequence. | receiver::receiver_challenge_admission
+    // formal: core — Pass the exact wire owners and grant span to receiver_challenge_admission, while the previous acknowledgement bounds the effect sequence. | receiver::receiver_challenge_admission
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -332,10 +332,16 @@ impl DurableSandboxReceiverCustody {
     ) -> Result<Option<Instant>, SandboxStoreError> {
         let pin = &renewable.pin;
         let owner = pin.target.owner();
-        if renewable.receiver.acknowledgement.owner != owner
-            || renewable.receiver.handle != pin.target.handle
+        if !receiver_owner_echo_matches(
+            owner_token(&owner),
+            owner_token(&renewable.receiver.acknowledgement.owner),
+        ) || renewable.receiver.handle != pin.target.handle
             || !renewable.placed(scope)
-            || Instant::now() >= previous
+            || !receiver_window_live(
+                previous
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            )
         {
             return Ok(None);
         }
@@ -369,13 +375,16 @@ impl DurableSandboxReceiverCustody {
             let valid_until = started + lifetime;
             let expires_by = received + lifetime;
             if receiver_challenge_admission(ReceiverChallenge {
-                owner_matches: challenge.owner == owner,
-                nonce_present: !challenge.nonce.is_empty(),
+                requested_owner: owner_token(&owner),
+                echoed_owner: owner_token(&challenge.owner),
+                nonce: &challenge.nonce,
                 advertised_lease_ms: challenge.valid_for_ms,
                 required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
                 // Renewal is bounded by the previous acknowledgement and checks it again after readback.
-                local_window_live: true,
-                grant_covers_lease: expires_by < granted_until,
+                local_remaining_ns: None,
+                grant_headroom_ns: granted_until
+                    .saturating_duration_since(expires_by)
+                    .as_nanos(),
             }) != ChallengeAdmission::Admit
             {
                 return Ok(None);
@@ -388,7 +397,10 @@ impl DurableSandboxReceiverCustody {
                 .receiver
                 .confirm(&pin.target.handle, &confirmation)
                 .await?;
-            if acknowledgement.owner != confirmation.owner {
+            if !receiver_owner_echo_matches(
+                owner_token(&confirmation.owner),
+                owner_token(&acknowledgement.owner),
+            ) {
                 return Ok(None);
             }
             // Postproof: the grant survived the acknowledgement.
