@@ -192,74 +192,14 @@ pub(super) fn encode(
     })
 }
 
+// formal: core — Decode the retained Restart record with the original schema and derive its operation ID only after outcome decode. | cma_core_store::restart_acceptance_receipt::decode
 pub(super) fn decode(
     claim: &OperationClaim,
     row: &Document,
 ) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
-    if row.get_document("_id").ok() != Some(&key(claim))
-        || row.get_i64("document_schema_version").ok() != Some(DOCUMENT_SCHEMA_VERSION)
-    {
-        return Err(corrupt());
-    }
-    if row
-        .get_binary_generic("fingerprint")
-        .map_err(|_| corrupt())?
-        .as_slice()
-        != claim.fingerprint()
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let acceptance = decode_outcome(row.get_binary_generic("outcome").map_err(|_| corrupt())?)?;
-    if acceptance.operation_id != operation_id(claim) {
-        return Err(corrupt());
-    }
-    Ok(acceptance)
-}
-
-fn decode_outcome(bytes: &[u8]) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
-    if let Ok(acceptance) = serde_json::from_slice::<AgentRestartAcceptance>(bytes) {
-        if acceptance.source.is_some() {
-            return Ok(acceptance);
-        }
-    }
-
-    let mut outcome: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
-    let source = outcome
-        .as_object_mut()
-        .and_then(|record| record.get_mut("source"))
-        .ok_or_else(corrupt)?;
-    let historical = source.as_object().ok_or_else(corrupt)?;
-    if historical.len() != 7
-        || historical
-            .get("conversation_id")
-            .and_then(|value| value.as_str())
-            .is_none_or(str::is_empty)
-        || ["runtime", "predecessor_open", "predecessor_close"]
-            .iter()
-            .any(|field| {
-                !historical
-                    .get(*field)
-                    .is_some_and(serde_json::Value::is_object)
-            })
-        || [
-            "worktree_revision",
-            "workspace_revision",
-            "sandbox_revision",
-        ]
-        .iter()
-        .any(|field| {
-            historical
-                .get(*field)
-                .and_then(serde_json::Value::as_u64)
-                .is_none_or(|revision| revision == 0)
-        })
-    {
-        return Err(corrupt());
-    }
-    // The public acceptance can replay its original metadata. Historical
-    // Open and Close DTOs supply no typed Stop authority for a new effect.
-    *source = serde_json::Value::Null;
-    serde_json::from_value(outcome).map_err(|_| corrupt())
+    cma_core_store::restart_acceptance_receipt::decode(claim, row, DOCUMENT_SCHEMA_VERSION, || {
+        operation_id(claim)
+    })
 }
 
 fn binary(bytes: Vec<u8>) -> Binary {

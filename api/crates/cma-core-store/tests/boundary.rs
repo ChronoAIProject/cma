@@ -1,5 +1,7 @@
 #[path = "boundary/turn_timeout_discovery.rs"]
 mod turn_timeout_discovery;
+#[path = "boundary/restart_acceptance_receipt.rs"]
+mod restart_acceptance_receipt;
 #[path = "boundary/turn_timeout_purge.rs"]
 mod turn_timeout_purge;
 #[path = "boundary/turn_timeout_publication.rs"]

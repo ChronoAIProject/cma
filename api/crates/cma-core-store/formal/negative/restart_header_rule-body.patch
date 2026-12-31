@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules.rs
++++ b/src/restart_acceptance_receipt/rules.rs
+@@ -79,3 +79,3 @@
+     } else {
+-        Header::Conflict
++        Header::Corrupt
+     }
