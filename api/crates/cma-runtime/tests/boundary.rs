@@ -1933,3 +1933,5 @@ mod desktop_process_state;
 mod desktop_confirmation_effects;
 #[path = "boundary/desktop_guardian_plan.rs"]
 mod desktop_guardian_plan;
+#[path = "boundary/desktop_transport_plan.rs"]
+mod desktop_transport_plan;

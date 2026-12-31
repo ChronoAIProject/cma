@@ -1,0 +1,5 @@
+--- a/src/desktop_process/transport/transport_plan_spec.rs
++++ b/src/desktop_process/transport/transport_plan_spec.rs
+@@ -66,1 +66,1 @@
+-    &&& observed matches Ok(completed) ==> connection == completed
++    &&& true

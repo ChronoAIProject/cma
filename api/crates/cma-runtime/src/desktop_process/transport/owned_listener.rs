@@ -3,11 +3,14 @@ use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd as _;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use cma_runtime::desktop_process_identity::{
     desktop_peer_pid, desktop_process_stamp, desktop_socket_current, desktop_socket_peer,
+};
+use cma_runtime::desktop_transport_plan::{
+    listener_descriptor, listener_open_flags, listener_peer_observed, listener_socket_mode,
 };
 use tokio::net::UnixStream;
 
@@ -20,16 +23,19 @@ pub(in crate::desktop_process) struct OwnedListener {
 }
 
 impl OwnedListener {
+    // formal: core — Retain the opened descriptor and discover the peer through it. | desktop_transport_plan::listener_socket_mode
     pub(super) async fn discover(path: &Path, leader: i32) -> io::Result<(Self, UnixStream)> {
         Self::discover_pinned(path, leader, pin_socket(path)?).await
     }
 
+    // formal: core — Require the pinned file to be a socket before connecting to its peer. | desktop_transport_plan::listener_socket_mode
     async fn discover_pinned(
         path: &Path,
         leader: i32,
         file: File,
     ) -> io::Result<(Self, UnixStream)> {
-        if !file.metadata()?.file_type().is_socket() {
+        // stat(2) defines S_IFMT and S_IFSOCK as the file type mask and socket type.
+        if !listener_socket_mode(file.metadata()?.mode(), libc::S_IFMT, libc::S_IFSOCK) {
             return Err(unowned());
         }
         let stream = connect_pinned(&file).await?;
@@ -55,6 +61,7 @@ impl OwnedListener {
         Ok(stream)
     }
 
+    // formal: core — Use the retained socket descriptor to construct its endpoint. | desktop_transport_plan::descriptor_endpoint
     pub(super) fn pinned_endpoint(&self) -> String {
         super::token_map::endpoint(&self.file)
     }
@@ -74,7 +81,7 @@ impl OwnedListener {
         let current = self.path.symlink_metadata()?;
         let pinned = self.file.metadata()?;
         if desktop_socket_current(
-            current.file_type().is_socket(),
+            listener_socket_mode(current.mode(), libc::S_IFMT, libc::S_IFSOCK),
             (current.dev(), current.ino()),
             (pinned.dev(), pinned.ino()),
         ) {
@@ -85,25 +92,22 @@ impl OwnedListener {
     }
 }
 
+// formal: core — Connect to the exact endpoint of the retained descriptor. | desktop_transport_plan::descriptor_endpoint
 async fn connect_pinned(file: &File) -> io::Result<UnixStream> {
     // Inspect the peer reached through the same inode retained by this
     // descriptor. The visible pathname is checked only for displacement.
     UnixStream::connect(super::token_map::endpoint(file)).await
 }
 
+// formal: core — Open the socket without following links and transfer the successful descriptor. | desktop_transport_plan::listener_descriptor
 fn pin_socket(path: &Path) -> io::Result<File> {
     let path = CString::new(path.as_os_str().as_bytes())?;
     // OpenOptions strips the access-mode bits from custom flags. On musl,
     // O_ACCMODE includes O_PATH, which an open on a socket inode requires.
-    let fd = unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    // open(2) defines O_PATH, O_NOFOLLOW and O_CLOEXEC for this descriptor.
+    let flags = listener_open_flags(libc::O_PATH, libc::O_NOFOLLOW, libc::O_CLOEXEC);
+    let observed = unsafe { libc::open(path.as_ptr(), flags) };
+    let fd = listener_descriptor(observed).ok_or_else(io::Error::last_os_error)?;
     // The descriptor is newly opened and owned exclusively by this File.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
@@ -113,11 +117,11 @@ fn peer_in_session(stream: &UnixStream, leader: i32) -> io::Result<(i32, u64)> {
     let peer = desktop_peer_pid(stream.peer_cred()?.pid()).ok_or_else(unowned)?;
     // The guardian creates this session before launching any desktop process
     // and retains its managed PID until the generation has been invalidated.
-    super::super::guardian::peer_start_ticks(peer, leader)
-        .map(|ticks| (peer, ticks))
-        .ok_or_else(unowned)
+    let ticks = super::super::guardian::peer_start_ticks(peer, leader);
+    listener_peer_observed(peer, ticks).ok_or_else(unowned)
 }
 
+// formal: no decision — Construct the fixed listener identity error.
 fn unowned() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,

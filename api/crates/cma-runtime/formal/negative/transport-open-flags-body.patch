@@ -1,0 +1,5 @@
+--- a/src/desktop_process/transport/transport_plan.rs
++++ b/src/desktop_process/transport/transport_plan.rs
+@@ -10,1 +10,1 @@
+-    path | no_follow | close_on_exec
++    path | close_on_exec

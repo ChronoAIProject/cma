@@ -1,0 +1,5 @@
+--- a/src/desktop_process/transport/transport_plan_spec.rs
++++ b/src/desktop_process/transport/transport_plan_spec.rs
+@@ -13,1 +13,1 @@
+-    accept <==> (mode & kind) == socket
++    accept ==> (mode & kind) == socket

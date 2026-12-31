@@ -3,6 +3,14 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::{fs::File, path::Path, sync::Arc};
 
+#[cfg(target_os = "linux")]
+use cma_runtime::desktop_transport_plan::{
+    display_destination, listener_backend, listener_publication, listener_ready_marker,
+    DisplayDestination, ListenerBackend,
+};
+use cma_runtime::desktop_transport_plan::{
+    display_handshake, display_upgrade, display_within_deadline,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -22,7 +30,7 @@ pub(super) struct DisplayBinding {
     backend: Arc<OwnedListener>,
 }
 
-pub(crate) const DISPLAY_URL: &str = "ws://127.0.0.1:6080/websockify";
+pub(crate) use cma_runtime::desktop_transport_plan::DISPLAY_URL;
 
 pub(crate) trait DisplayIo: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> DisplayIo for T {}
@@ -58,23 +66,26 @@ pub(crate) async fn connect(
     use DisplayOpenFailure::ListenerIdentity;
     use DisplayOpenFailure::{Deadline, ListenerConnect, WebSocketHandshake};
 
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
         #[cfg(target_os = "linux")]
-        if let Some(binding) = &generation.listener {
-            binding
-                .backend
-                .check_current()
-                .map_err(|_| ListenerIdentity)?;
-            let socket = binding.proxy.connect().await.map_err(|_| ListenerConnect)?;
-            let upstream = handshake(socket, generation.token(), DISPLAY_URL)
-                .await
-                .map_err(|_| WebSocketHandshake)?;
-            binding
-                .backend
-                .check_current()
-                .map_err(|_| ListenerIdentity)?;
-            return Ok(upstream);
-        }
+        let display = match display_destination(generation.listener.as_deref(), display) {
+            DisplayDestination::Guarded { binding, url } => {
+                binding
+                    .backend
+                    .check_current()
+                    .map_err(|_| ListenerIdentity)?;
+                let socket = binding.proxy.connect().await.map_err(|_| ListenerConnect)?;
+                let upstream = handshake(socket, generation.token(), url)
+                    .await
+                    .map_err(|_| WebSocketHandshake)?;
+                binding
+                    .backend
+                    .check_current()
+                    .map_err(|_| ListenerIdentity)?;
+                return Ok(upstream);
+            }
+            DisplayDestination::Configured(url) => url,
+        };
         let uri: axum::http::Uri = display.parse().map_err(|_| ListenerConnect)?;
         let authority = uri.authority().ok_or(ListenerConnect)?;
         let socket = tokio::net::TcpStream::connect(authority.as_str())
@@ -85,32 +96,33 @@ pub(crate) async fn connect(
             .await
             .map_err(|_| WebSocketHandshake)
     })
-    .await
-    .map_err(|_| Deadline)?
+    .await;
+    display_within_deadline(observed, Deadline)
 }
 
+// formal: core — Set the checked request limits and credential and retain the upgraded stream. | desktop_transport_plan::display_handshake
 async fn handshake(
     socket: impl DisplayIo + 'static,
     token: &str,
     display: &str,
 ) -> Result<Display, ()> {
+    let plan = display_handshake(display, token);
     let config = WebSocketConfig {
-        max_message_size: Some(8 * 1024 * 1024),
-        max_frame_size: Some(8 * 1024 * 1024),
+        max_message_size: Some(plan.message_limit),
+        max_frame_size: Some(plan.frame_limit),
         ..WebSocketConfig::default()
     };
-    let mut request = display.into_client_request().map_err(|_| ())?;
-    let mut credential: axum::http::HeaderValue = token.parse().map_err(|_| ())?;
-    credential.set_sensitive(true);
-    request.headers_mut().insert("host", credential);
-    tokio_tungstenite::client_async_with_config(
+    let mut request = plan.url.into_client_request().map_err(|_| ())?;
+    let mut credential: axum::http::HeaderValue = plan.credential.parse().map_err(|_| ())?;
+    credential.set_sensitive(plan.sensitive);
+    request.headers_mut().insert(plan.header, credential);
+    let observed = tokio_tungstenite::client_async_with_config(
         request,
         Box::new(socket) as Box<dyn DisplayIo>,
         Some(config),
     )
-    .await
-    .map(|(upstream, _)| upstream)
-    .map_err(|_| ())
+    .await;
+    display_upgrade(observed)
 }
 
 #[cfg(target_os = "linux")]
@@ -122,29 +134,35 @@ pub(super) async fn authenticate(
     backend: &mut Option<Arc<OwnedListener>>,
     stage: &mut &'static str,
 ) -> Result<DisplayBinding, ()> {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
         *stage = "rfb_listener_identity";
-        if backend.is_none() {
-            let path = directory.join("rfb.sock");
-            let (bound, _) = OwnedListener::discover(&path, leader)
-                .await
-                .map_err(|_| ())?;
-            // Each websockify worker opens this descriptor-backed address.
-            // Replacing the pathname cannot retarget those connections.
-            token_map::seal(token_map, token, &bound.pinned_endpoint()).map_err(|_| ())?;
-            *backend = Some(Arc::new(bound));
-        }
-        let backend = backend.as_ref().expect("pinned backend").clone();
+        let backend = match listener_backend(backend.as_ref()) {
+            ListenerBackend::Reuse(existing) => existing.clone(),
+            ListenerBackend::Discover(socket) => {
+                let path = directory.join(socket);
+                let (bound, _) = OwnedListener::discover(&path, leader)
+                    .await
+                    .map_err(|_| ())?;
+                // Each websockify worker opens this descriptor-backed address.
+                // Replacing the pathname cannot retarget those connections.
+                token_map::seal(token_map, token, &bound.pinned_endpoint()).map_err(|_| ())?;
+                let bound = Arc::new(bound);
+                *backend = Some(bound.clone());
+                bound
+            }
+        };
         backend.check_current().map_err(|_| ())?;
         *stage = "listener_authority";
-        let published = directory.join("token-ready");
-        if !published.is_file() {
-            std::fs::File::create(published).map_err(|_| ())?;
+        let plan = listener_publication(directory);
+        let published = plan.directory.join(plan.ready_marker);
+        if let Some(open) = listener_ready_marker(published.is_file(), published) {
+            std::fs::File::create(open).map_err(|_| ())?;
         }
         *stage = "display_listener_connect";
-        let (proxy, socket) = OwnedListener::discover(&directory.join("display.sock"), leader)
-            .await
-            .map_err(|_| ())?;
+        let (proxy, socket) =
+            OwnedListener::discover(&plan.directory.join(plan.proxy_socket), leader)
+                .await
+                .map_err(|_| ())?;
         *stage = "local_websocket_handshake";
         let mut stream = handshake(socket, token, DISPLAY_URL).await?;
         *stage = "rfb_greeting";
@@ -153,8 +171,8 @@ pub(super) async fn authenticate(
         backend.check_current().map_err(|_| ())?;
         Ok(DisplayBinding { proxy, backend })
     })
-    .await
-    .map_err(|_| ())?
+    .await;
+    display_within_deadline(observed, ())
 }
 
 #[cfg(any(target_os = "linux", test))]

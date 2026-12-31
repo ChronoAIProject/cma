@@ -1,0 +1,5 @@
+--- a/src/desktop_process/transport/transport_plan.rs
++++ b/src/desktop_process/transport/transport_plan.rs
+@@ -169,1 +169,1 @@
+-        None => ListenerBackend::Discover("rfb.sock"),
++        None => ListenerBackend::Discover("display.sock"),

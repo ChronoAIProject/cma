@@ -55,3 +55,5 @@ pub mod desktop_process_state;
 pub mod desktop_confirmation_effects;
 #[path = "desktop_process/guardian_plan.rs"]
 pub mod desktop_guardian_plan;
+#[path = "desktop_process/transport/transport_plan.rs"]
+pub mod desktop_transport_plan;

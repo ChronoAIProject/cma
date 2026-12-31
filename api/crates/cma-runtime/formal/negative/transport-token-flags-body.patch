@@ -1,0 +1,5 @@
+--- a/src/desktop_process/transport/transport_plan.rs
++++ b/src/desktop_process/transport/transport_plan.rs
+@@ -37,1 +37,1 @@
+-    close_on_exec | sealing
++    close_on_exec
