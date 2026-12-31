@@ -812,3 +812,6 @@ mod recovery_receipt_read;
 
 #[path = "boundary/recovery_carrier_replace.rs"]
 mod recovery_carrier_replace;
+
+#[path = "boundary/recovery_carrier_envelope.rs"]
+mod recovery_carrier_envelope;
