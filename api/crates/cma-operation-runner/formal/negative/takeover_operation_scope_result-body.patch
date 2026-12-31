@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -688,3 +688,3 @@
+ ) -> bool {
+-    matches!(resource, OperationResource::Sandbox) && epoch != 0 && member == scope_member
++    matches!(resource, OperationResource::Sandbox) && member == scope_member
+ }

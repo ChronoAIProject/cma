@@ -2,7 +2,7 @@
 
 pub mod image_update_takeover;
 
-use crate::ownership::OwnerIdentity;
+use crate::{fenced_timeout::OperationResource, ownership::OwnerIdentity};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
@@ -676,6 +676,17 @@ pub fn cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) -> bo
         assert(runtime@ =~= cold_native_handle_bytes(name@, uid@));
     }
     true
+}
+
+/// Rule — Read the takeover placement only for a Sandbox operation's nonzero epoch and its exact scope member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_operation_scope_result(resource, epoch, member, scope_member, result)))]
+pub fn takeover_operation_scope(
+    resource: &OperationResource,
+    epoch: u64,
+    member: &str,
+    scope_member: &str,
+) -> bool {
+    matches!(resource, OperationResource::Sandbox) && epoch != 0 && member == scope_member
 }
 
 /// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.

@@ -1,3 +1,5 @@
+use cma_operation_runner::fenced_timeout::OperationResource;
+use cma_operation_runner::receiver::takeover_operation_scope;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_reply_matches,
@@ -1473,6 +1475,18 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
         receiver_operation_expiry(FencingRollback, 120, 100, 120),
         None
     );
+}
+
+#[test]
+fn takeover_scope_requires_the_numbered_sandbox_and_exact_member() {
+    assert!(takeover_operation_scope(&OperationResource::Sandbox, 1, "m", "m"));
+    assert!(takeover_operation_scope(&OperationResource::Sandbox, u64::MAX, "m", "m"));
+    assert!(!takeover_operation_scope(&OperationResource::Sandbox, 0, "m", "m"));
+    assert!(!takeover_operation_scope(&OperationResource::Sandbox, 1, "m", "other"));
+    let agent = OperationResource::Agent("agent".into());
+    let workspace = OperationResource::Workspace("workspace".into());
+    assert!(!takeover_operation_scope(&agent, 1, "m", "m"));
+    assert!(!takeover_operation_scope(&workspace, 1, "m", "m"));
 }
 
 #[test]

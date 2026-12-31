@@ -14,7 +14,7 @@ use cma_operation_runner::receiver::image_update_takeover::{
 use cma_operation_runner::receiver::{
     idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms, revive_dispatch_read,
     revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
-    TakeoverTarget,
+    takeover_operation_scope, TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -165,10 +165,12 @@ impl MongoOperationGrant {
     ) -> Result<Option<(OperationContext, Instant, mongodb::bson::Document)>, SandboxStoreError>
     {
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.owner_epoch == 0
-            || ctx.lease.owner_member != scope.member_instance_id
-            || self.placement_deadline(scope, shard).is_none()
+        if !takeover_operation_scope(
+            &ctx.resource,
+            ctx.owner_epoch,
+            &ctx.lease.owner_member,
+            scope.member_instance_id,
+        ) || self.placement_deadline(scope, shard).is_none()
         {
             return Ok(None);
         }

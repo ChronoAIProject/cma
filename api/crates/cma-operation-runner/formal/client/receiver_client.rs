@@ -1,3 +1,5 @@
+use cma_operation_runner::fenced_timeout::OperationResource;
+use cma_operation_runner::receiver::takeover_operation_scope;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
     active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
@@ -88,6 +90,20 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     let actual = cold_native_handle_matches(runtime, name, uid);
     assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
+}
+
+pub fn check_takeover_operation_scope(
+    resource: &OperationResource, epoch: u64, member: &str, scope_member: &str,
+) {
+    let at_zero = takeover_operation_scope(&OperationResource::Sandbox, 0, "a", "a");
+    let allowed = takeover_operation_scope(&OperationResource::Sandbox, 1, "a", "a");
+    let foreign = takeover_operation_scope(&OperationResource::Sandbox, 1, "a", "b");
+    let child = takeover_operation_scope(&OperationResource::Agent("agent".to_owned()), 1, "a", "a");
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    assert(!at_zero && allowed && !foreign && !child); // checks takeover_operation_scope_result with check_takeover_operation_scope in receiver_cases::takeover_scope_requires_the_numbered_sandbox_and_exact_member
+    let actual = takeover_operation_scope(resource, epoch, member, scope_member);
+    assert(actual ==> *resource is Sandbox && epoch > 0 && member@ == scope_member@);
+    assert(*resource is Sandbox && epoch > 0 && member@ == scope_member@ ==> actual);
 }
 
 pub fn check_retained_sandbox_receiver(resource: ReceiverResource<'_>, target: ReceiverQuiescence<'_>) {

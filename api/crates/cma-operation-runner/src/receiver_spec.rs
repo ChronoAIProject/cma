@@ -21,6 +21,16 @@ pub open spec fn cold_native_handle_result(runtime: &[u8], name: &[u8], uid: &[u
     result <==> runtime@ =~= cold_native_handle_bytes(name@, uid@)
 }
 
+pub open spec fn takeover_operation_scope_result(
+    resource: &OperationResource,
+    epoch: u64,
+    member: &str,
+    scope_member: &str,
+    read: bool,
+) -> bool {
+    read <==> (*resource is Sandbox && epoch > 0 && member@ == scope_member@)
+}
+
 pub open spec fn retained_sandbox_receiver_result(
     resource: ReceiverResource<'_>,
     target: ReceiverQuiescence<'_>,
