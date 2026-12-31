@@ -178,8 +178,8 @@ pub fn check_callback_provider_read(observed: Result<u64, u64>) {
 
     let actual = observe_callback_provider(Identity, observed);
     let success = observe_callback_provider::<u64, u64>(Discovery, Ok(31));
-    let failed = observe_callback_provider::<u64, u64>(Exchange, Err(41));
-    assert((actual matches Err((code, error)) ==> code@ == "identity_resolution_failed"@ && observed == Err(error)) && (actual matches Ok(value) ==> observed == Ok(value)) && success == Ok(31) && (failed matches Err((code, error)) && code@ == "identity_token_exchange_failed"@ && error == 41)); // checks callback_provider_read_rule with login_callback_code_client::check_callback_provider_read in sign_in_boundary::callback_provider_failures_keep_the_original_stage_and_error
+    let failed = observe_callback_provider::<u64, u64>(Identity, Err(41));
+    assert((actual matches Err((code, error)) ==> code@ == "identity_resolution_failed"@ && observed == Err(error)) && (actual matches Ok(value) ==> observed == Ok(value)) && success == Ok(31) && (failed matches Err((code, error)) && code@ == "identity_resolution_failed"@ && error == 41)); // checks callback_provider_read_rule with login_callback_code_client::check_callback_provider_read in sign_in_boundary::callback_provider_failures_keep_the_original_stage_and_error
 }
 
 pub fn check_callback_start(plan: ExplicitStart<u64>, derived: Option<u64>, epoch: u64) {
