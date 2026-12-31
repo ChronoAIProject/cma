@@ -1,6 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2348,3 +2348,2 @@
-     !removed
+@@ -3907,4 +3907,3 @@
+ ) -> bool {
+-    !matches!(status, WorkspaceStatus::Removed)
 -        && expected.owner == observed.owner
++    expected.owner == observed.owner
          && expected.sandbox == observed.sandbox

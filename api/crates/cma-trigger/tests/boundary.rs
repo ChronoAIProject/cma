@@ -2615,40 +2615,42 @@ fn workspace_profile_preserves_the_source_and_ordered_content() {
 
 #[test]
 fn workspace_discovery_requires_the_matching_nested_revision() {
+    use WorkerResourceAssignment::*;
+    use WorkerWorkspaceReuse::*;
     let target = ("nested", 4);
     assert!(worker_discover_workspace(
-        true,
-        false,
-        true,
+        Pending::<&str>,
+        AlwaysNew,
+        Created("sandbox"),
         target,
         &[("other", 4), target]
     ));
     assert!(!worker_discover_workspace(
-        true,
-        false,
-        true,
+        Pending::<&str>,
+        AlwaysNew,
+        Created("sandbox"),
         target,
         &[("nested", 3)]
     ));
     assert!(!worker_discover_workspace(
-        true,
-        false,
-        true,
+        Pending::<&str>,
+        AlwaysNew,
+        Created("sandbox"),
         target,
         &[("other", 4)]
     ));
-    assert!(worker_discover_workspace(true, true, false, target, &[]));
+    assert!(worker_discover_workspace(Pending::<&str>, ReuseExisting, Pending::<&str>, target, &[]));
     assert!(!worker_discover_workspace(
-        false,
-        true,
-        true,
+        Created("workspace"),
+        ReuseExisting,
+        Created("sandbox"),
         target,
         &[target]
     ));
     assert!(!worker_discover_workspace(
-        true,
-        false,
-        false,
+        Pending::<&str>,
+        AlwaysNew,
+        Reused("sandbox"),
         target,
         &[target]
     ));
@@ -3668,6 +3670,7 @@ fn guild_stop_causes_preserve_workspace_visibility() {
 
 #[test]
 fn discovered_workspace_requires_owner_target_and_presence() {
+    use cma_sandbox_domain::status::WorkspaceStatus;
     use cma_trigger::rules::{discovered_workspace_target, DiscoveredWorkspaceTarget};
     let target = || DiscoveredWorkspaceTarget {
         owner: "owner",
@@ -3677,12 +3680,13 @@ fn discovered_workspace_requires_owner_target_and_presence() {
     };
     let mut foreign = target();
     foreign.owner = "foreign";
-    assert!(!discovered_workspace_target(target(), foreign, false));
-    assert!(!discovered_workspace_target(target(), target(), true));
+    assert!(!discovered_workspace_target(target(), foreign, WorkspaceStatus::Ready));
+    assert!(!discovered_workspace_target(target(), target(), WorkspaceStatus::Removed));
     let mut crossed = target();
     crossed.revision = 2;
-    assert!(!discovered_workspace_target(target(), crossed, false));
-    assert!(discovered_workspace_target(target(), target(), false));
+    assert!(!discovered_workspace_target(target(), crossed, WorkspaceStatus::Ready));
+    assert!(discovered_workspace_target(target(), target(), WorkspaceStatus::Ready));
+    assert!(discovered_workspace_target(target(), target(), WorkspaceStatus::Removing));
 }
 
 #[test]

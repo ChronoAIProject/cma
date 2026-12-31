@@ -1,7 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -846,3 +846,3 @@
- pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, removed: bool, result: bool) -> bool {
--    !result == (removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
-+    expected.owner@ == observed.owner@ ==> !result == (removed || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
+@@ -1445,3 +1445,4 @@
+ pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, status: WorkspaceStatus, result: bool) -> bool {
+-    !result == (status == WorkspaceStatus::Removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
++    status != WorkspaceStatus::Removed ==>
++        !result == (expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
  }

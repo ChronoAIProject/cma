@@ -1330,13 +1330,19 @@ pub fn check_guild_stopped_run() {
 
 
 pub fn check_discovered_workspace_target() {
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    assert("owner"@ != "foreign"@) by(compute);
     let expected = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
     let observed = DiscoveredWorkspaceTarget { owner: "foreign", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
-    let crossed = discovered_workspace_target(expected, observed, false);
-    assert(!crossed); // checks discovered_workspace_target_result with check_discovered_workspace_target in discovered_workspace_requires_owner_target_and_presence
+    let crossed = discovered_workspace_target(expected, observed, WorkspaceStatus::Ready);
+    assert(!crossed);
     let expected = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
     let observed = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
-    let exact = discovered_workspace_target(expected, observed, false);
+    let removed = discovered_workspace_target(expected, observed, WorkspaceStatus::Removed);
+    assert(!removed); // checks discovered_workspace_target_result with check_discovered_workspace_target in discovered_workspace_requires_owner_target_and_presence
+    let expected = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let observed = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let exact = discovered_workspace_target(expected, observed, WorkspaceStatus::Removing);
     assert(exact);
 }
 

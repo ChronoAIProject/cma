@@ -2,10 +2,10 @@ use std::time::SystemTime;
 
 use layer2_core::profiles::{AgentProvider, ModelAccess, SandboxProfileContent};
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{Sandbox, SandboxOrigin, WorkspaceOrigin, WorkspaceStatus};
+use layer2_core::sandbox::{Sandbox, SandboxOrigin, WorkspaceOrigin};
 use layer2_core::trigger_domain::{
-    Launch, LaunchBlockedReason, LaunchRequirementRefresh, ResolvedResource,
-    ServiceRequirementState, WorkspaceReusePolicy,
+    Launch, LaunchBlockedReason, LaunchRequirementRefresh, ServiceRequirementState,
+    WorkspaceReusePolicy,
 };
 
 use crate::rules::{
@@ -14,7 +14,7 @@ use crate::rules::{
     worker_sandbox_read_deferred, worker_service_repair_allowed, worker_wait_sandbox_progress,
     worker_workspace_origin, worker_workspace_profile_matches, DiscoveredWorkspaceTarget,
     LaunchProfilePin, LaunchResourceIdentity, SandboxOriginView, SandboxProfileView,
-    WaitSandboxProgress, WorkerServiceRepair,
+    WaitSandboxProgress, WorkerServiceRepair, WorkerWorkspaceReuse,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -346,9 +346,12 @@ fn should_discover_workspace(launch: &Launch, context: &FrozenLaunchContext) -> 
         .map(|reference| (reference.id.as_str(), reference.revision))
         .collect::<Vec<_>>();
     worker_discover_workspace(
-        launch.resolution.workspace.is_pending(),
-        context.revision.content.reuse.workspace == WorkspaceReusePolicy::ReuseExisting,
-        matches!(launch.resolution.sandbox, ResolvedResource::Created(_)),
+        resource_assignment(&launch.resolution.workspace),
+        match context.revision.content.reuse.workspace {
+            WorkspaceReusePolicy::ReuseExisting => WorkerWorkspaceReuse::ReuseExisting,
+            WorkspaceReusePolicy::AlwaysNew => WorkerWorkspaceReuse::AlwaysNew,
+        },
+        resource_assignment(&launch.resolution.sandbox),
         (target.id.as_str(), target.revision),
         &nested,
     )
@@ -375,7 +378,7 @@ fn valid_discovered_workspace(
             profile_id: workspace.profile.id.as_str(),
             revision: workspace.profile.revision,
         },
-        workspace.status == WorkspaceStatus::Removed,
+        workspace.status,
     ) && worker_workspace_profile_matches(
         &profile_view(
             LaunchProfilePin {

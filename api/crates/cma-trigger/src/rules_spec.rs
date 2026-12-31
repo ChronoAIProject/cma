@@ -1097,14 +1097,14 @@ pub open spec fn worker_workspace_origin_result(
     }
 }
 
-pub open spec fn worker_discover_workspace_result(
-    pending: bool, reuse: bool, created_sandbox: bool, target: (&str, u32),
+pub open spec fn worker_discover_workspace_result<W, S>(
+    workspace: WorkerResourceAssignment<W>, reuse_policy: WorkerWorkspaceReuse,
+    sandbox: WorkerResourceAssignment<S>, target: (&str, u32),
     nested: &[(&str, u32)], discover: bool,
 ) -> bool {
     let installed = exists|i: int| 0 <= i < nested@.len()
         && worker_workspace_agent_reference(target, #[trigger] nested@[i]);
-    &&& discover ==> pending && (reuse || (created_sandbox && installed))
-    &&& pending && (reuse || (created_sandbox && installed)) ==> discover
+    discover == (workspace is Pending && (reuse_policy is ReuseExisting || (sandbox is Created && installed)))
 }
 
 pub open spec fn workspace_locations_equal(
@@ -1442,8 +1442,8 @@ pub open spec fn guild_stopped_run_result(cause: GuildStoppedCause, halted: bool
 }
 
 
-pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, removed: bool, result: bool) -> bool {
-    !result == (removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
+pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, status: WorkspaceStatus, result: bool) -> bool {
+    !result == (status == WorkspaceStatus::Removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
 }
 
 

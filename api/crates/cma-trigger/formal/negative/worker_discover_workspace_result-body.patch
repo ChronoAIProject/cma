@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2644,3 +2644,3 @@
-             }
--            return true;
-+            return false;
-         }
+@@ -3041,3 +3041,3 @@
+     let reuse = matches!(reuse_policy, WorkerWorkspaceReuse::ReuseExisting);
+-    let created_sandbox = matches!(sandbox, WorkerResourceAssignment::Created(_));
++    let created_sandbox = !matches!(sandbox, WorkerResourceAssignment::Pending);
+     if !pending || !created_sandbox || reuse {

@@ -551,14 +551,19 @@ pub fn check_worker_workspace_profile(expected: &WorkspaceProfileView, observed:
 }
 
 pub fn check_worker_discover_workspace(nested: &[(&str, u32)], target: (&str, u32)) {
+    use WorkerResourceAssignment::*;
+    use WorkerWorkspaceReuse::*;
     let wrong = [("nested", 3u32)];
-    let wrong_revision = worker_discover_workspace(true, false, true, ("nested", 4), &wrong);
-    assert(!wrong_revision); // checks worker_discover_workspace_result with check_worker_discover_workspace in workspace_discovery_requires_the_matching_nested_revision
+    let wrong_revision = worker_discover_workspace(Pending::<&str>, AlwaysNew, Created("sandbox"), ("nested", 4), &wrong);
+    assert(!wrong_revision);
     let original = [("nested", 4u32)];
-    let exact = worker_discover_workspace(true, false, true, ("nested", 4), &original);
+    assert("nested"@ != "other"@) by(compute);
+    let crossed_sandbox = worker_discover_workspace(Pending::<&str>, AlwaysNew, Reused("sandbox"), ("nested", 4), &original);
+    assert(!crossed_sandbox); // checks worker_discover_workspace_result with check_worker_discover_workspace in workspace_discovery_requires_the_matching_nested_revision
+    let exact = worker_discover_workspace(Pending::<&str>, AlwaysNew, Created("sandbox"), ("nested", 4), &original);
     assert(exact);
-    let reused = worker_discover_workspace(true, true, false, target, nested);
-    let resolved = worker_discover_workspace(false, true, true, target, nested);
+    let reused = worker_discover_workspace(Pending::<&str>, ReuseExisting, Reused("sandbox"), target, nested);
+    let resolved = worker_discover_workspace(Created("workspace"), ReuseExisting, Created("sandbox"), target, nested);
     assert(reused && !resolved);
 }
 

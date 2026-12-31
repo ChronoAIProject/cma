@@ -3022,21 +3022,30 @@ pub fn worker_workspace_origin(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkerWorkspaceReuse {
+    ReuseExisting,
+    AlwaysNew,
+}
+
 // Rule — A pending Workspace may be discovered by reuse policy or an exact frozen profile of the new Sandbox.
-#[cfg_attr(verus_keep_ghost, verus_spec(discover => ensures worker_discover_workspace_result(pending, reuse, created_sandbox, target, nested, discover)))]
-pub fn worker_discover_workspace(
-    pending: bool,
-    reuse: bool,
-    created_sandbox: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(discover => ensures worker_discover_workspace_result(workspace, reuse_policy, sandbox, target, nested, discover)))]
+pub fn worker_discover_workspace<W, S>(
+    workspace: WorkerResourceAssignment<W>,
+    reuse_policy: WorkerWorkspaceReuse,
+    sandbox: WorkerResourceAssignment<S>,
     target: (&str, u32),
     nested: &[(&str, u32)],
 ) -> bool {
+    let pending = matches!(workspace, WorkerResourceAssignment::Pending);
+    let reuse = matches!(reuse_policy, WorkerWorkspaceReuse::ReuseExisting);
+    let created_sandbox = matches!(sandbox, WorkerResourceAssignment::Created(_));
     if !pending || !created_sandbox || reuse {
         return pending && reuse;
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= nested.len(), pending, !reuse, created_sandbox,
+        invariant i <= nested.len(), workspace is Pending, !(reuse_policy is ReuseExisting), sandbox is Created,
             forall|j: int| 0 <= j < i ==> !worker_workspace_agent_reference(target, #[trigger] nested@[j]),
         decreases nested.len() - i,
     ))]
@@ -3890,13 +3899,13 @@ pub struct DiscoveredWorkspaceTarget<'a> {
 }
 
 // Rule — A discovered Workspace must belong to the target owner and Sandbox, have the requested profile revision, and remain present.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures discovered_workspace_target_result(expected, observed, removed, r)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures discovered_workspace_target_result(expected, observed, status, r)))]
 pub fn discovered_workspace_target(
     expected: DiscoveredWorkspaceTarget,
     observed: DiscoveredWorkspaceTarget,
-    removed: bool,
+    status: WorkspaceStatus,
 ) -> bool {
-    !removed
+    !matches!(status, WorkspaceStatus::Removed)
         && expected.owner == observed.owner
         && expected.sandbox == observed.sandbox
         && expected.profile_id == observed.profile_id
