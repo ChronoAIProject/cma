@@ -4,8 +4,8 @@ use super::create_allocation_dispatch::cold_allocation_dispatch;
 use super::home_dispatch_rules::{
     self, home_answer_accepted, home_answer_write, home_expiry_window, home_marker,
     home_marker_is_sent, home_replay_step, home_request_is_own, home_send_window,
-    late_answer_fence, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
-    HomeAnswerWrite, HomeAttachments, HomeReplayStep, LateAnswerParent, SentHomeRequest,
+    late_answer_plan, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
+    HomeAnswerWrite, HomeAttachments, HomeReplayStep, SentHomeRequest,
 };
 use crate::agent_access_requests::worker_rules::exactly_one_match;
 use crate::guarded::TransitionOutcome;
@@ -143,7 +143,7 @@ impl CoreStore {
     }
 
     /// A superseded worker may contribute evidence, but cannot publish its old Home.
-    // formal: blocked — Record the first answer under the custody that sent the request. | MongoDB driver, BSON and the provider's receipt type | Decided by create_rollback::home_dispatch_rules::home_answer_accepted, create_rollback::home_dispatch_rules::late_answer_fence, agent_access_requests::worker_rules::exactly_one_match and create_rollback::home_dispatch_rules::home_answer_write. | home_dispatch::an_answer_needs_its_original_request
+    // formal: blocked — Record the first answer under the custody that sent the request. | MongoDB driver, BSON and the provider's receipt type | Decided by create_rollback::home_dispatch_rules::home_answer_accepted, create_rollback::home_dispatch_rules::late_answer_plan, agent_access_requests::worker_rules::exactly_one_match and create_rollback::home_dispatch_rules::home_answer_write. | home_dispatch::an_answer_needs_its_original_request
     pub async fn retain_home_ack(
         &self,
         ctx: &OperationContext,
@@ -151,8 +151,10 @@ impl CoreStore {
         ack: &HomeProvisionReceipt,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
         let marker = single_home_dispatch(cold_home_dispatch(ctx, &ack.home().request)?);
-        let fence = signed(ctx.lease.originating_fence(), "origin_fence")
-            .map_err(SandboxStoreError::Corrupt)?;
+        let late = late_answer_plan(
+            signed(ctx.lease.originating_fence(), "origin_fence")
+                .map_err(SandboxStoreError::Corrupt)?,
+        );
         // A fenced Create may still receive its sole POST reply after rollback.
         // It must match the bound UID, or the original unbound request.
         if !home_answer_accepted(
@@ -171,8 +173,6 @@ impl CoreStore {
             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
         let bound = serialize_to_document(&ack.home().receipt)
             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-        let failed_fence = late_answer_fence(LateAnswerParent::Failed);
-        let retiring_fence = late_answer_fence(LateAnswerParent::Retiring);
         let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:&marker,
         "$or":[{"status":"provisioning","op_lease.op_id": &ctx.lease.op_id}, {
             "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
@@ -182,12 +182,12 @@ impl CoreStore {
             "record.lifecycle.home.native_pool":Bson::Null,
             "record.lifecycle.home.released":{"$ne":true},
             "$expr":{"$and":[
-                {"$eq":["$op_terminal_result.op_fence","$op_lease.op_fence"]},
-                {failed_fence:[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
+                {late.failed_terminal:["$op_terminal_result.op_fence","$op_lease.op_fence"]},
+                {late.failed:[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},late.origin]}
             ]}
         }, {
             "status":"retiring","op_lease.op_kind":"retire_sandbox",
-            "$expr":{retiring_fence:[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
+            "$expr":{late.retiring:[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},late.origin]}
         }]};
         let ack =
             serialize_to_document(ack).map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;

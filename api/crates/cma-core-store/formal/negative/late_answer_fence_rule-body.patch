@@ -1,9 +1,0 @@
---- a/src/create_rollback/home_dispatch_rules.rs
-+++ b/src/create_rollback/home_dispatch_rules.rs
-@@ -256,5 +256,5 @@
- pub fn late_answer_fence(parent: LateAnswerParent) -> &'static str {
-     match parent {
--        LateAnswerParent::Failed => "$eq",
-+        LateAnswerParent::Failed => "$gt",
-         LateAnswerParent::Retiring => "$gt",
-     }

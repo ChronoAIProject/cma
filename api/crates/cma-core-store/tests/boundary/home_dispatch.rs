@@ -5,8 +5,8 @@ use cma_core_store::create_rollback::home_dispatch::{
     HOME_ACK, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
 };
 use cma_core_store::create_rollback::home_dispatch_rules::{
-    home_answer_write, home_expiry_window, home_send_window, late_answer_fence, HomeAnswerWrite,
-    LateAnswerParent,
+    home_answer_write, home_expiry_window, home_send_window, late_answer_plan, HomeAnswerWrite,
+    LateAnswerPlan,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{SandboxHome, SandboxStoreError};
@@ -233,8 +233,17 @@ async fn an_answer_needs_its_original_request() {
 
 #[test]
 fn a_late_answer_needs_the_fence_that_sent_it() {
-    assert_eq!(late_answer_fence(LateAnswerParent::Failed), "$eq");
-    assert_eq!(late_answer_fence(LateAnswerParent::Retiring), "$gt");
+    for origin in [0, 5, i64::MAX] {
+        assert_eq!(
+            late_answer_plan(origin),
+            LateAnswerPlan {
+                origin,
+                failed_terminal: "$eq",
+                failed: "$eq",
+                retiring: "$gt",
+            }
+        );
+    }
 }
 
 #[test]

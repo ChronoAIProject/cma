@@ -243,20 +243,26 @@ pub fn home_answer_accepted<R, S>(
     held && home_answer_matches(answer, sent, same_request, same_scope)
 }
 
-/// A parent that no longer executes the Create when its answer arrives.
+/// How the row of a parent that no longer executes the Create compares its fences with the one that sent the request.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LateAnswerParent {
-    Failed,
-    Retiring,
+pub struct LateAnswerPlan {
+    /// The fence that sent the request. Both parents compare their admitted or current fence with it.
+    pub origin: i64,
+    /// Compares the fence of the failed terminal with the current one.
+    pub failed_terminal: &'static str,
+    pub failed: &'static str,
+    pub retiring: &'static str,
 }
 
-/// Rule — A failed parent still holds the fence that sent the request. A retiring parent holds a later one.
-#[cfg_attr(verus_keep_ghost, verus_spec(comparison => ensures late_answer_fence_rule(parent, comparison)))]
-pub fn late_answer_fence(parent: LateAnswerParent) -> &'static str {
-    match parent {
-        LateAnswerParent::Failed => "$eq",
-        LateAnswerParent::Retiring => "$gt",
+/// Rule — A failed parent ended under its current fence and still holds the fence that sent the request. A retiring parent holds a later one.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures late_answer_plan_rule(origin, plan)))]
+pub fn late_answer_plan(origin: i64) -> LateAnswerPlan {
+    LateAnswerPlan {
+        origin,
+        failed_terminal: "$eq",
+        failed: "$eq",
+        retiring: "$gt",
     }
 }
 
