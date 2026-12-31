@@ -169,16 +169,18 @@ fn verify_drain(
         .get(proof_header)
         .and_then(|value| value.to_str().ok())
         .and_then(|raw| verify(raw, request));
-    if proof.is_none_or(|(sender, owner)| {
-        !exact_drain_custody(
+    let valid = match proof {
+        Some((sender, owner)) => exact_drain_custody(
             &sender,
             &owner.agent_id.0,
             &owner.instance_id,
             owner.epoch,
             owner.protocol,
             PROTOCOL_VERSION,
-        )
-    }) {
+        ),
+        None => false,
+    };
+    if !valid {
         tracing::warn!(
             status = 403_u16,
             reason = "invalid_proof",

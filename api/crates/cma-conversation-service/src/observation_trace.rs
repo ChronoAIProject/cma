@@ -298,6 +298,8 @@ impl OpenTrace {
         signed_epoch: Option<u64>,
     ) {
         let location = Location::caller();
+        let hop = trace_hop(self.has_peer_proof);
+        let route = trace_operation(self.submit);
         // The receiving peer returns an envelope before its inner handler is
         // polled. The response body must retain the request's subscriber.
         tracing::dispatcher::with_default(&self.dispatch, || {
@@ -305,9 +307,9 @@ impl OpenTrace {
                 target: "cma::agent_manager::observation_open",
                 parent: None,
                 request_sha256 = %format_args!("{:x}", self.request_hash),
-                hop = trace_hop(self.has_peer_proof),
+                hop,
                 peer_verified = self.peer_verified,
-                route = trace_operation(self.submit),
+                route,
                 instance = self.instance.as_deref(),
                 outcome,
                 branch,

@@ -104,7 +104,7 @@ impl AgentTitleService {
     }
 
     /// Claim and settle one title after its first durable completed turn.
-    // formal: no decision — Supply the current clock sample to the claim and title coordinator.
+    // formal: core — Supply the current clock sample to the checked title coordinator. | title_service::rules::title_plan
     pub async fn generate_agent_title(
         &self,
         id: &AgentId,

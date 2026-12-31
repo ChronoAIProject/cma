@@ -177,14 +177,15 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
     Ok(record.into())
 }
 
-// formal: no decision — Publish fixed envelope headers and retain the response future in its body.
+// formal: core — Publish the envelope and defer the checked event-stream admission to its body. | observation_admission::event_mime
 pub fn acknowledge(
     drain: Option<tokio::sync::watch::Receiver<bool>>,
     response: impl Future<Output = Response> + Send + 'static,
 ) -> Response {
     // No detached task or prefetch queue. Dropping the peer body cancels cold
     // reconstruction and releases the enclosing relay permit and body budget.
-    let body = stream::once(admitted_record(drain, response)).try_flatten();
+    let admitted = admitted_record(drain, response);
+    let body = stream::once(admitted).try_flatten();
     let mut response = Response::new(Body::from_stream(body));
     response
         .headers_mut()
