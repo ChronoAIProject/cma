@@ -923,6 +923,7 @@ mod measured_discovery;
 mod measured_lease;
 mod measured_bridge;
 mod usage_delivery_reconciliation;
+mod usage_outbox_rules;
 
 mod stored_applied;
 mod stored_booking_day;

@@ -34,6 +34,7 @@ mod usage_amount;
 pub mod usage_delivery_reconciliation;
 mod usage_event_wire;
 mod usage_export_cursor_v1;
+pub mod usage_outbox_rules;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod usage_export_key_rules;
 
@@ -114,6 +115,8 @@ pub use store::usage_reports::{
     MANIFEST_FIELD, ROWS,
 };
 
+#[cfg(feature = "reporting")]
+pub mod allocated_outbox;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

@@ -229,7 +229,7 @@ impl CaptureStore {
                 .session(&mut *session).await.map_err(Driver)? else {
                     return Ok(AllocatedBuild::Retry("projected_event_missing"));
                 };
-            let event = FrozenUsageEvent::read(&event).map_err(Domain)?;
+            let event = FrozenUsageEvent::read(&event).map_err(|_| Domain(corrupt()))?;
             let value: Value =
                 serde_json::from_slice(&event.payload).map_err(|_| Domain(corrupt()))?;
             let interval = Interval {

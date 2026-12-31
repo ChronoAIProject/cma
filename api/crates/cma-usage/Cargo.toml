@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 default = ["reporting"]
-reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:tracing"]
+reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:serde_json_canonicalizer", "dep:tracing"]
 test-support = ["reporting"]
 
 [dependencies]
@@ -26,6 +26,7 @@ num-rational = "0.4.2"
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_json_canonicalizer = { version = "=0.3.2", optional = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
@@ -2587,6 +2588,44 @@ items = [
     "usage_delivery_reconciliation::check_cursor_digest",
     "usage_delivery_reconciliation::inspect_cursor_digests",
     "usage_delivery_reconciliation::retry_seconds",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read exact retained allocated usage outbox records and validate their custody fields."
+items = [
+    "allocated_outbox",
+    "allocated_outbox::FrozenUsageEvent",
+    "allocated_outbox::FrozenUsageEvent::read",
+    "allocated_outbox::InvalidOutboxRecord",
+    "usage_outbox_rules",
+    "usage_outbox_rules::OutboxIdentity",
+    "usage_outbox_rules::StoredOutboxIdentity",
+    "usage_outbox_rules::outbox_envelope",
+    "usage_outbox_rules::same_outbox_text",
+    "usage_outbox_rules::outbox_identity",
+    "usage_outbox_rules::outbox_bytes_match",
+    "usage_outbox_rules::outbox_decimal",
+    "allocated_outbox::FrozenUsageEvent::event_id",
+    "allocated_outbox::FrozenUsageEvent::stream_id",
+    "allocated_outbox::FrozenUsageEvent::namespace",
+    "allocated_outbox::FrozenUsageEvent::sequence",
+    "allocated_outbox::FrozenUsageEvent::digest",
+    "allocated_outbox::FrozenUsageEvent::produced_at_ms",
+    "allocated_outbox::FrozenUsageEvent::payload",
+    "usage_outbox_rules::OutboxIdentity::schema_version",
+    "usage_outbox_rules::OutboxIdentity::event_id",
+    "usage_outbox_rules::OutboxIdentity::stream_id",
+    "usage_outbox_rules::OutboxIdentity::namespace",
+    "usage_outbox_rules::OutboxIdentity::sequence",
+    "usage_outbox_rules::OutboxIdentity::owner",
+    "usage_outbox_rules::OutboxIdentity::sandbox_id",
+    "usage_outbox_rules::StoredOutboxIdentity::event_id",
+    "usage_outbox_rules::StoredOutboxIdentity::stream_id",
+    "usage_outbox_rules::StoredOutboxIdentity::sequence",
+    "usage_outbox_rules::StoredOutboxIdentity::digest",
+    "usage_outbox_rules::StoredOutboxIdentity::owner",
+    "usage_outbox_rules::StoredOutboxIdentity::sandbox_id",
 ]
 
 [[package.metadata.cma.does_not]]

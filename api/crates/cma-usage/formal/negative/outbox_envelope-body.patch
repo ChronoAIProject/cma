@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules.rs
++++ b/src/usage_outbox_rules.rs
+@@ -33,3 +33,3 @@
+         && version == Some(1)
+-        && same_outbox_text(disposition, Some("nonbillable_shadow"))
++        && (disposition.is_none() || same_outbox_text(disposition, Some("nonbillable_shadow")))
+ }

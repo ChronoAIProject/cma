@@ -133,7 +133,7 @@ impl CaptureStore {
                 None => return Ok(None),
             },
         };
-        let event = FrozenUsageEvent::read(&row)?;
+        let event = FrozenUsageEvent::read(&row).map_err(|_| corrupt())?;
         if event.namespace != self.config.namespace {
             return Err(corrupt());
         }
@@ -355,8 +355,12 @@ impl CaptureStore {
             .find_one(doc! {"stream_id":stream,"sequence":records::number(sequence)?})
             .await
             .map_err(unavailable)?;
-        row.map(|row| FrozenUsageEvent::read(&row).map(|event| event.digest))
-            .transpose()
+        row.map(|row| {
+            FrozenUsageEvent::read(&row)
+                .map(|event| event.digest)
+                .map_err(|_| corrupt())
+        })
+        .transpose()
     }
 }
 
@@ -417,7 +421,7 @@ fn state(row: &Document) -> Result<Option<State>, SandboxStoreError> {
     }
     if let Some(receipt) = &state.receipt {
         receipt
-            .validate(&FrozenUsageEvent::read(row)?)
+            .validate(&FrozenUsageEvent::read(row).map_err(|_| corrupt())?)
             .map_err(|_| corrupt())?;
     }
     Ok(Some(state))
