@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1640,3 +1640,3 @@
+             Ok((auth, value)) => caller == Some(auth) && body == Ok(value),
+-            Err(SubmissionProblem::Credential) => caller is None,
++            Err(SubmissionProblem::Credential) => caller is None || body is Err,
+             Err(SubmissionProblem::Json) => caller is Some && body is Err,

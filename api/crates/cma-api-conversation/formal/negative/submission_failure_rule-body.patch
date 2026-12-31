@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3450,3 +3450,3 @@
+         if matches!(failure, SubmissionFailure::KeyConflict) {
+-            if event.is_some() && revision.is_none() {
++            if event.is_some() && revision.is_some() {
+                 return SubmissionRefusal::ReplaySender;

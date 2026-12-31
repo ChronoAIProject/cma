@@ -9,6 +9,7 @@ pub(super) const CODE: &str = "response_review_required";
 pub(super) const MESSAGE: &str =
     "Needs review. Contact your CMA administrator about this response.";
 
+// formal: no decision — Forward the review error to the public envelope.
 pub(super) fn conflict() -> Response {
     error::error(StatusCode::CONFLICT, CODE, MESSAGE, None)
 }

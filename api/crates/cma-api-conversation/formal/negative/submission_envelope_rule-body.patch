@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3486,3 +3486,3 @@
+     let kind = if status >= 500 && status < 600 { "server_error" } else { "invalid_request_error" };
+-    let retry = if matches!(status, 429 | 503) { Some("1") } else { None };
++    let retry = if matches!(status, 429 | 502) { Some("1") } else { None };
+     (kind, retry)

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1679,3 +1679,3 @@
+     pub open spec fn submission_alias_rule(url: &str, selected: &str) -> bool {
+-        url@ == selected@
++        url@ != selected@
+     }

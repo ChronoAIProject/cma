@@ -2055,3 +2055,85 @@ async fn command_review_requires_a_positive_decimal_position() {
         assert_eq!(body["error"]["param"], "text");
     }
 }
+
+#[tokio::test]
+async fn submission_rejects_invalid_fields_in_order() {
+    let router = agent::router(false).await;
+    for path in ["/api/v2/responses", "/api/v2/agents/agt_fixture/responses"] {
+        for (credential, payload, key, duplicate, status, code, field) in [
+            (
+                false,
+                "{",
+                "first",
+                true,
+                401,
+                "authentication_required",
+                None,
+            ),
+            (true, "{", "first", true, 400, "invalid_json", Some("body")),
+            (
+                true,
+                r#"{"event_context":null,"binding_generation":0}"#,
+                "first",
+                true,
+                422,
+                "invalid_idempotency_key",
+                Some("Idempotency-Key"),
+            ),
+            (
+                true,
+                r#"{"event_context":null,"binding_generation":0}"#,
+                "first",
+                false,
+                403,
+                "binding_key_required",
+                Some("event_context"),
+            ),
+            (
+                true,
+                r#"{"binding_generation":1}"#,
+                "first",
+                false,
+                422,
+                "invalid_binding_generation",
+                Some("binding_generation"),
+            ),
+        ] {
+            let mut request = agent::request(path, None);
+            *request.method_mut() = axum::http::Method::POST;
+            *request.body_mut() = Body::from(payload);
+            if credential {
+                request
+                    .extensions_mut()
+                    .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+            }
+            request
+                .headers_mut()
+                .insert("content-type", HeaderValue::from_static("application/json"));
+            request
+                .headers_mut()
+                .insert("idempotency-key", HeaderValue::from_static(key));
+            request
+                .headers_mut()
+                .insert("prefer", HeaderValue::from_static("return=minimal"));
+            if duplicate {
+                request
+                    .headers_mut()
+                    .append("idempotency-key", HeaderValue::from_static("second"));
+            }
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert!(!response.headers().contains_key("x-cma-command-id"));
+            assert!(!response.headers().contains_key("retry-after"));
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["error"]["type"], "invalid_request_error");
+            assert_eq!(body["error"]["code"], code);
+            assert_eq!(body["error"]["param"], json!(field));
+            if duplicate && status == 422 {
+                assert_eq!(body["error"]["message"], "Supply one idempotency key.");
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3399,3 +3399,3 @@
+     }
+-    if event.is_some() {
++    if event.is_none() {
+         return Err(SubmissionProblem::Event);

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3421,3 +3421,3 @@
+ pub fn submission_revision<E>(event: Option<&E>, revision: Option<u64>) -> Option<u64> {
+-    if event.is_some() { revision } else { None }
++    if event.is_none() { revision } else { None }
+ }

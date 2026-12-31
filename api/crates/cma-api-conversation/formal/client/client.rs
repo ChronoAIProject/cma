@@ -1,4 +1,9 @@
 use cma_api_conversation::{
+    minimal_receipt, submission_alias, submission_body, submission_envelope, submission_failure,
+    submission_key, submission_path, submission_revision, MinimalReceiptFailure, SubmissionFailure,
+    SubmissionPath, SubmissionProblem, SubmissionRefusal,
+};
+use cma_api_conversation::{
     input_receipt, interruption_result, interruption_text, receipt_after, receipt_budget,
     receipt_command, receipt_completion, receipt_key, receipt_observation, receipt_path,
     receipt_refusal, response_read_policy, review_limit, InputReceipt, InterruptionFailure,
@@ -2621,5 +2626,123 @@ verus! {
         assert(empty.is_none());
         let oversized = review_limit(Some(5), 4);
         assert(oversized.is_none());
+    }
+
+    pub fn check_submission_body(caller: Option<&str>, body: Result<u64, ()>) {
+        let denied = submission_body::<u64, u64>(None, Err(()));
+        assert(denied == Err(SubmissionProblem::Credential));
+        let malformed = submission_body::<u64, u64>(Some(1), Err(()));
+        assert(malformed == Err(SubmissionProblem::Json)); // checks submission_body_rule with check_submission_body in submission_rejects_invalid_fields_in_order
+        let ready = submission_body(Some(7u64), Ok(5u64));
+        assert(ready == Ok((7, 5)));
+        let result = submission_body(caller, body);
+        assert((result == Err(SubmissionProblem::Credential)) == caller.is_none());
+        assert((result == Err(SubmissionProblem::Json)) == (caller.is_some() && body.is_err()));
+        if let Ok((who, value)) = result {
+            assert(caller == Some(who) && body == Ok(value));
+        }
+    }
+
+    pub fn check_submission_key(first: Option<Result<&str, ()>>, second: Option<&[u8]>) {
+        let repeated = submission_key(Some(Err(())), Some(b"x"));
+        assert(repeated == Err(SubmissionProblem::DuplicateKey)); // checks submission_key_rule with check_submission_key in submission_rejects_invalid_fields_in_order
+        let fresh = submission_key(None, None);
+        assert(fresh == Ok(None));
+        let single = submission_key(Some(Ok("key")), None);
+        assert(single == Ok(Some("key")));
+        let result = submission_key(first, second);
+        assert((result == Err(SubmissionProblem::DuplicateKey)) == second.is_some());
+        if second.is_none() {
+            assert(result == match first {
+                None => Ok(None),
+                Some(Err(_)) => Err(SubmissionProblem::Key),
+                Some(Ok(key)) => Ok(Some(key)),
+            });
+        }
+    }
+
+    pub fn check_submission_path(
+        source: BindingSource, event: Option<&u64>, generation: Option<Option<u64>>,
+        alias: Option<&str>, conversation: Option<&u64>, key: Option<&str>, minimal: bool,
+    ) {
+        let denied = submission_path(BindingSource::Delegated, Some(&2u64), Some(None), Some("a"), None, Some("key"), true);
+        assert(denied == Err(SubmissionProblem::Event));
+        let minimal_path = submission_path::<&str, u64>(BindingSource::Retained, None, None, Some("a"), None, Some("key"), true);
+        assert(minimal_path == Ok(SubmissionPath::Minimal)); // checks submission_path_rule with check_submission_path in submission_rejects_invalid_fields_in_order
+        let bound = submission_path(BindingSource::Binding, Some(&2u64), Some(Some(5)), Some("a"), Some(&3u64), Some("key"), true);
+        assert(bound == Ok(SubmissionPath::Binding { generation: Some(5), parse_alias: None }));
+        let result = submission_path(source, event, generation, alias, conversation, key, minimal);
+        assert((result == Ok(SubmissionPath::Minimal)) == (!(source is Binding)
+            && event.is_none() && generation.is_none() && alias.is_some() && key.is_some() && minimal));
+        if let Ok(SubmissionPath::Binding { generation: chosen, parse_alias }) = result {
+            assert(source is Binding);
+            assert(chosen == generation.unwrap_or(None));
+            assert(chosen.is_none() || chosen->Some_0 > 0);
+            assert(parse_alias == if conversation.is_some() { None } else { alias });
+        }
+        assert((result == Err(SubmissionProblem::Event)) == (!(source is Binding) && event.is_some()));
+    }
+
+    pub fn check_submission_alias(url: &str, selected: &str) {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); }
+        let different = submission_alias("a", "b");
+        assert(!different); // checks submission_alias_rule with check_submission_alias in binding_refuses_stale_generation_before_provider_resolution
+        let matched = submission_alias("a", "a");
+        assert(matched);
+        let result = submission_alias(url, selected);
+        assert(result == (url@ == selected@));
+    }
+
+    pub fn check_submission_revision(event: Option<&u64>, revision: Option<u64>) {
+        let absent = submission_revision::<u64>(None, Some(5));
+        assert(absent.is_none()); // checks submission_revision_rule with check_submission_revision in binding_checks_both_event_schema_versions_before_resolution
+        let event_revision = submission_revision(Some(&2u64), Some(5));
+        assert(event_revision == Some(5));
+        let result = submission_revision(event, revision);
+        assert(result.is_some() == (event.is_some() && revision.is_some()));
+        assert(result.is_none() || result == revision);
+    }
+
+    pub fn check_submission_failure(
+        source: BindingSource, failure: SubmissionFailure, event: Option<&u64>,
+        revision: Option<u64>, key: Option<&str>,
+    ) {
+        let retained = submission_failure(BindingSource::Binding, SubmissionFailure::KeyConflict, Some(&2u64), Some(4), Some("key"));
+        assert(retained == SubmissionRefusal::RetainedConflict); // checks submission_failure_rule with check_submission_failure in binding_checks_both_event_schema_versions_before_resolution
+        let replay = submission_failure(BindingSource::Binding, SubmissionFailure::KeyConflict, Some(&2u64), None, Some("key"));
+        assert(replay == SubmissionRefusal::ReplaySender);
+        let aborted = submission_failure::<u64>(BindingSource::Delegated, SubmissionFailure::RolledBack, None, None, Some("key"));
+        assert(aborted == SubmissionRefusal::Aborted);
+        let ghost conflict = failure is KeyConflict;
+        let ghost rollback = failure is RolledBack;
+        let result = submission_failure(source, failure, event, revision, key);
+        assert((result == SubmissionRefusal::ReplaySender) == (source is Binding && conflict && event.is_some() && revision.is_none()));
+        assert((result == SubmissionRefusal::Aborted) == (!(source is Binding) && rollback && key.is_some()));
+        assert((result == SubmissionRefusal::KeyConflict) == (!(source is Binding) && conflict));
+    }
+
+    pub fn check_minimal_receipt(position: Option<Ordering>, response: Option<&str>) {
+        let expired = minimal_receipt(Some(Ordering::Equal), Some("reply"));
+        assert(expired == Err(MinimalReceiptFailure::Expired)); // checks minimal_receipt_rule with check_minimal_receipt in submission_rejects_invalid_fields_in_order
+        let ok = minimal_receipt(Some(Ordering::Less), Some("reply"));
+        assert(ok == Ok("reply"));
+        let missing = minimal_receipt(None, None);
+        assert(missing == Err(MinimalReceiptFailure::MissingResponse));
+        let result = minimal_receipt(position, response);
+        let ghost timely = position is None || position->Some_0 is Less;
+        assert((result == Err(MinimalReceiptFailure::Expired)) == !timely);
+        assert(result.is_ok() == (timely && response.is_some()));
+        if let Ok(id) = result { assert(response == Some(id)); }
+    }
+
+    pub fn check_submission_envelope(status: u16) {
+        let retry = submission_envelope(503);
+        assert(retry == ("server_error", Some("1"))); // checks submission_envelope_rule with check_submission_envelope in submission_rejects_invalid_fields_in_order
+        let forbidden = submission_envelope(403);
+        assert(forbidden == ("invalid_request_error", None));
+        let (kind, delay) = submission_envelope(status);
+        proof! { reveal_strlit("server_error"); reveal_strlit("invalid_request_error"); }
+        assert((kind == "server_error") == (500 <= status < 600));
+        assert((delay == Some("1")) == (status == 429 || status == 503));
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1712,3 +1712,3 @@
+             (None, None) | (Some(Ordering::Less), None) => Err(MinimalReceiptFailure::MissingResponse),
+-            _ => Err(MinimalReceiptFailure::Expired),
++            _ => Err(MinimalReceiptFailure::MissingResponse),
+         }

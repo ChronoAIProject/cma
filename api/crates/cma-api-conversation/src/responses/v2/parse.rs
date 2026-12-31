@@ -14,6 +14,7 @@ use layer2_core::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+// formal: no decision — Forward the parse error to the public envelope.
 fn refusal(field: &str, code: &str, message: &str) -> Box<Response> {
     Box::new(super::error::field(field, code, message))
 }

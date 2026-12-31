@@ -28,17 +28,14 @@ struct ResponsesV2Error<'a> {
     param: Option<&'a str>,
 }
 
+// formal: core — Select the HTTP error class and default retry delay from the actual status. | replay_rules::submission_envelope
 pub(super) fn error(
     status: StatusCode,
     code: &str,
     message: &str,
     param: Option<&str>,
 ) -> Response {
-    let kind = if status.is_server_error() {
-        "server_error"
-    } else {
-        "invalid_request_error"
-    };
+    let (kind, retry) = crate::replay_rules::submission_envelope(status.as_u16());
     let mut response = (
         status,
         Json(ResponsesV2ErrorEnvelope {
@@ -51,19 +48,18 @@ pub(super) fn error(
         }),
     )
         .into_response();
-    if matches!(
-        status,
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-    ) {
+    if let Some(retry) = retry {
         response
             .headers_mut()
-            .insert("retry-after", "1".parse().unwrap());
+            .insert("retry-after", axum::http::HeaderValue::from_static(retry));
     }
     response
 }
+// formal: no decision — Render the fixed field refusal.
 pub(super) fn field(field: &str, code: &str, message: &str) -> Response {
     error(StatusCode::UNPROCESSABLE_ENTITY, code, message, Some(field))
 }
+// formal: no decision — Render the fixed missing refusal.
 pub fn missing() -> Response {
     error(
         StatusCode::NOT_FOUND,
@@ -72,6 +68,7 @@ pub fn missing() -> Response {
         None,
     )
 }
+// formal: no decision — Render the fixed unauthenticated refusal.
 pub fn unauthenticated() -> Response {
     error(
         StatusCode::UNAUTHORIZED,
@@ -80,10 +77,12 @@ pub fn unauthenticated() -> Response {
         None,
     )
 }
+// formal: no decision — Render the fixed unavailable refusal.
 pub(super) fn unavailable() -> Response {
     error(StatusCode::SERVICE_UNAVAILABLE, "response_unavailable", "The response cannot be observed right now. Retry with the same idempotency key or retrieve the admitted response.", None)
 }
 
+// formal: no decision — Render the fixed admission paused refusal.
 pub(super) fn admission_paused() -> Response {
     let mut response = error(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -97,6 +96,7 @@ pub(super) fn admission_paused() -> Response {
     response
 }
 
+// formal: no decision — Render the fixed session capacity refusal.
 pub(super) fn session_capacity() -> Response {
     let mut response = error(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -110,6 +110,7 @@ pub(super) fn session_capacity() -> Response {
     response
 }
 
+// formal: no decision — Render the fixed home capacity refusal.
 pub(super) fn home_capacity() -> Response {
     let mut response = error(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -266,6 +267,7 @@ fn private_read_error(mut response: Response) -> Response {
     );
     response
 }
+// formal: no decision — Render the fixed admission aborted refusal.
 pub(super) fn admission_aborted() -> Response {
     tracing::info!("Responses v2 command admission conclusively aborted");
     error(
@@ -405,6 +407,7 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
     }
 }
 
+// formal: no decision — Render the fixed forbidden refusal.
 fn forbidden() -> Response {
     error(
         StatusCode::FORBIDDEN,

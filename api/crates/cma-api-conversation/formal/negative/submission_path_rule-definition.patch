@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1667,3 +1667,3 @@
+         match result {
+-            Err(SubmissionProblem::Event) => !binding && event is Some,
++            Err(SubmissionProblem::Event) => !binding,
+             Err(SubmissionProblem::Generation) => !permitted && (binding || event is None),

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1718,3 +1718,3 @@
+         let kind = if status / 100 == 5 { "server_error" } else { "invalid_request_error" };
+-        (kind, if status == 429 || status == 503 { Some("1") } else { None })
++        (kind, if status == 429 || status == 502 { Some("1") } else { None })
+     }

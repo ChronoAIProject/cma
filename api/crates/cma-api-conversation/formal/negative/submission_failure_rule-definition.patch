@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1694,3 +1694,3 @@
+         let binding = source is Binding;
+-        let recovery = event is Some && revision is None;
++        let recovery = event is Some;
+         match result {

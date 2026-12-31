@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3354,3 +3354,3 @@
+ ) -> Result<(C, T), SubmissionProblem> {
+-    let caller = caller.ok_or(SubmissionProblem::Credential)?;
++    let caller = caller.ok_or(SubmissionProblem::Json)?;
+     match body {

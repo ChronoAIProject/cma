@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1685,3 +1685,3 @@
+             (Some(_), Some(id)) => Some(id),
+-            _ => None,
++            _ => revision,
+         }

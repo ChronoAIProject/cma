@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3476,3 +3476,3 @@
+ ) -> Result<&'a str, MinimalReceiptFailure> {
+-    if matches!(position, Some(Ordering::Equal | Ordering::Greater)) {
++    if matches!(position, Some(Ordering::Greater)) {
+         return Err(MinimalReceiptFailure::Expired);

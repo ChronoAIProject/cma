@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3366,3 +3366,3 @@
+ ) -> Result<Option<&'a str>, SubmissionProblem> {
+-    if second.is_some() {
++    if second.is_none() {
+         return Err(SubmissionProblem::DuplicateKey);

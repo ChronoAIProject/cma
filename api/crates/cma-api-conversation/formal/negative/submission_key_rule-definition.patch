@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1650,3 +1650,3 @@
+         match (first, second) {
+-            (_, Some(_)) => Err(SubmissionProblem::DuplicateKey),
++            (_, Some(_)) => Err(SubmissionProblem::Key),
+             (Some(Err(_)), None) => Err(SubmissionProblem::Key),

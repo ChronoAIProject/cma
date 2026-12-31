@@ -1632,4 +1632,90 @@ verus! {
             _ => None,
         }
     }
+
+    pub open spec fn submission_body_rule<C, T>(
+        caller: Option<C>, body: Result<T, ()>, result: Result<(C, T), SubmissionProblem>,
+    ) -> bool {
+        match result {
+            Ok((auth, value)) => caller == Some(auth) && body == Ok(value),
+            Err(SubmissionProblem::Credential) => caller is None,
+            Err(SubmissionProblem::Json) => caller is Some && body is Err,
+            _ => false,
+        }
+    }
+
+    pub open spec fn submission_key_rule<'a>(
+        first: Option<Result<&'a str, ()>>, second: Option<&[u8]>,
+    ) -> Result<Option<&'a str>, SubmissionProblem> {
+        match (first, second) {
+            (_, Some(_)) => Err(SubmissionProblem::DuplicateKey),
+            (Some(Err(_)), None) => Err(SubmissionProblem::Key),
+            (Some(Ok(text)), None) => Ok(Some(text)),
+            (None, None) => Ok(None),
+        }
+    }
+
+    pub open spec fn submission_path_rule<A, E>(
+        source: BindingSource, event: Option<&E>, generation: Option<Option<u64>>, alias: Option<A>,
+        conversation: Option<&E>, key: Option<&str>, minimal: bool,
+        result: Result<SubmissionPath<A>, SubmissionProblem>,
+    ) -> bool {
+        let binding = source is Binding;
+        let permitted = generation is None
+            || (binding && generation->Some_0 is Some && generation->Some_0->Some_0 > 0);
+        let receipt = alias is Some && key is Some && minimal;
+        match result {
+            Err(SubmissionProblem::Event) => !binding && event is Some,
+            Err(SubmissionProblem::Generation) => !permitted && (binding || event is None),
+            Ok(SubmissionPath::Binding { generation: selected, parse_alias }) =>
+                binding && permitted && selected == generation.unwrap_or(None)
+                    && (if conversation is Some { parse_alias is None } else { parse_alias == alias }),
+            Ok(SubmissionPath::Minimal) => !binding && event is None && permitted && receipt,
+            Ok(SubmissionPath::Stream) => !binding && event is None && permitted && !receipt,
+            _ => false,
+        }
+    }
+
+    pub open spec fn submission_alias_rule(url: &str, selected: &str) -> bool {
+        url@ == selected@
+    }
+
+    pub open spec fn submission_revision_rule<E>(event: Option<&E>, revision: Option<u64>) -> Option<u64> {
+        match (event, revision) {
+            (Some(_), Some(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub open spec fn submission_failure_rule<E>(
+        source: BindingSource, failure: SubmissionFailure, event: Option<&E>,
+        revision: Option<u64>, key: Option<&str>, result: SubmissionRefusal,
+    ) -> bool {
+        let binding = source is Binding;
+        let recovery = event is Some && revision is None;
+        match result {
+            SubmissionRefusal::ReplaySender => binding && failure is KeyConflict && recovery,
+            SubmissionRefusal::RetainedConflict => binding && failure is KeyConflict && !recovery,
+            SubmissionRefusal::KeyConflict => !binding && failure is KeyConflict,
+            SubmissionRefusal::Binding => binding && !(failure is KeyConflict),
+            SubmissionRefusal::Aborted => !binding && failure is RolledBack && key is Some,
+            SubmissionRefusal::Personal => !binding && !(failure is KeyConflict)
+                && (!(failure is RolledBack) || key is None),
+        }
+    }
+
+    pub open spec fn minimal_receipt_rule<'a>(
+        position: Option<Ordering>, response: Option<&'a str>,
+    ) -> Result<&'a str, MinimalReceiptFailure> {
+        match (position, response) {
+            (None, Some(id)) | (Some(Ordering::Less), Some(id)) => Ok(id),
+            (None, None) | (Some(Ordering::Less), None) => Err(MinimalReceiptFailure::MissingResponse),
+            _ => Err(MinimalReceiptFailure::Expired),
+        }
+    }
+
+    pub open spec fn submission_envelope_rule(status: u16) -> (&'static str, Option<&'static str>) {
+        let kind = if status / 100 == 5 { "server_error" } else { "invalid_request_error" };
+        (kind, if status == 429 || status == 503 { Some("1") } else { None })
+    }
 }

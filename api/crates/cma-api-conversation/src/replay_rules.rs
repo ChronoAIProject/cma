@@ -3335,3 +3335,155 @@ pub fn review_limit(limit: Option<usize>, maximum: usize) -> Option<usize> {
     let selected = limit.unwrap_or(maximum);
     if selected == 0 || selected > maximum { None } else { Some(selected) }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubmissionProblem {
+    Credential,
+    Json,
+    DuplicateKey,
+    Key,
+    Event,
+    Generation,
+}
+
+// Rule — A credential is required before malformed JSON can be reported.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures submission_body_rule(caller, body, result)))]
+pub fn submission_body<C, T>(
+    caller: Option<C>, body: Result<T, ()>,
+) -> Result<(C, T), SubmissionProblem> {
+    let caller = caller.ok_or(SubmissionProblem::Credential)?;
+    match body {
+        Ok(value) => Ok((caller, value)),
+        Err(()) => Err(SubmissionProblem::Json),
+    }
+}
+
+// Rule — Only an absent key permits generation. A repeated key takes precedence over malformed text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == submission_key_rule(first, second)))]
+pub fn submission_key<'a>(
+    first: Option<Result<&'a str, ()>>, second: Option<&[u8]>,
+) -> Result<Option<&'a str>, SubmissionProblem> {
+    if second.is_some() {
+        return Err(SubmissionProblem::DuplicateKey);
+    }
+    match first {
+        Some(Ok(key)) => Ok(Some(key)),
+        Some(Err(())) => Err(SubmissionProblem::Key),
+        None => Ok(None),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubmissionPath<A> {
+    Binding { generation: Option<u64>, parse_alias: Option<A> },
+    Minimal,
+    Stream,
+}
+
+// Rule — Binding credentials alone may carry events or a generation. A keyed personal alias may request a receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures submission_path_rule(source, event, generation, alias, conversation, key, minimal, result)))]
+pub fn submission_path<A, E>(
+    source: BindingSource, event: Option<&E>, generation: Option<Option<u64>>, alias: Option<A>,
+    conversation: Option<&E>, key: Option<&str>, minimal: bool,
+) -> Result<SubmissionPath<A>, SubmissionProblem> {
+    if matches!(source, BindingSource::Binding) {
+        let generation = match generation {
+            None => None,
+            Some(Some(value)) if value > 0 => Some(value),
+            _ => return Err(SubmissionProblem::Generation),
+        };
+        let parse_alias = if conversation.is_some() { None } else { alias };
+        return Ok(SubmissionPath::Binding { generation, parse_alias });
+    }
+    if event.is_some() {
+        return Err(SubmissionProblem::Event);
+    }
+    if generation.is_some() {
+        return Err(SubmissionProblem::Generation);
+    }
+    if alias.is_some() && key.is_some() && minimal {
+        Ok(SubmissionPath::Minimal)
+    } else {
+        Ok(SubmissionPath::Stream)
+    }
+}
+
+// Rule — The independently resolved URL Agent must equal the selected Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == submission_alias_rule(url, selected)))]
+pub fn submission_alias(url: &str, selected: &str) -> bool {
+    url == selected
+}
+
+// Rule — Only an external event with a pinned sender policy receives a sender revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == submission_revision_rule(event, revision)))]
+pub fn submission_revision<E>(event: Option<&E>, revision: Option<u64>) -> Option<u64> {
+    if event.is_some() { revision } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SubmissionFailure {
+    KeyConflict,
+    RolledBack,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubmissionRefusal {
+    ReplaySender,
+    RetainedConflict,
+    KeyConflict,
+    Binding,
+    Aborted,
+    Personal,
+}
+
+// Rule — Only a binding key conflict on an external event without sender policy can recover a retained sender.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures submission_failure_rule(source, failure, event, revision, key, result)))]
+pub fn submission_failure<E>(
+    source: BindingSource, failure: SubmissionFailure, event: Option<&E>,
+    revision: Option<u64>, key: Option<&str>,
+) -> SubmissionRefusal {
+    if matches!(source, BindingSource::Binding) {
+        if matches!(failure, SubmissionFailure::KeyConflict) {
+            if event.is_some() && revision.is_none() {
+                return SubmissionRefusal::ReplaySender;
+            }
+            return SubmissionRefusal::RetainedConflict;
+        }
+        return SubmissionRefusal::Binding;
+    }
+    match failure {
+        SubmissionFailure::KeyConflict => SubmissionRefusal::KeyConflict,
+        SubmissionFailure::RolledBack if key.is_some() => SubmissionRefusal::Aborted,
+        _ => SubmissionRefusal::Personal,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MinimalReceiptFailure {
+    Expired,
+    MissingResponse,
+}
+
+// Rule — At the credential deadline or later, no receipt identifiers may be disclosed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == minimal_receipt_rule(position, response)))]
+pub fn minimal_receipt<'a>(
+    position: Option<Ordering>, response: Option<&'a str>,
+) -> Result<&'a str, MinimalReceiptFailure> {
+    if matches!(position, Some(Ordering::Equal | Ordering::Greater)) {
+        return Err(MinimalReceiptFailure::Expired);
+    }
+    response.ok_or(MinimalReceiptFailure::MissingResponse)
+}
+
+// Rule — HTTP server errors have a 5xx class. Only 429 and 503 carry the default retry delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == submission_envelope_rule(status)))]
+pub fn submission_envelope(status: u16) -> (&'static str, Option<&'static str>) {
+    let kind = if status >= 500 && status < 600 { "server_error" } else { "invalid_request_error" };
+    let retry = if matches!(status, 429 | 503) { Some("1") } else { None };
+    (kind, retry)
+}

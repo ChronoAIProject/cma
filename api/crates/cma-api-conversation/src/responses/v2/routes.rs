@@ -3,6 +3,11 @@ use super::{
     read_cycle::{read_category, ObservationFailures},
     ResponsesV2State,
 };
+use crate::replay_rules::{
+    minimal_receipt, submission_alias, submission_body, submission_failure, submission_key,
+    submission_path, submission_revision, BindingSource, MinimalReceiptFailure, SubmissionFailure,
+    SubmissionPath, SubmissionProblem, SubmissionRefusal,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, Query, State},
@@ -60,6 +65,7 @@ pub(super) struct CreateV2ResponseRequest {
         (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
     )
 )]
+// formal: no decision — Forward the original request without a URL Agent.
 pub(super) async fn create(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -82,6 +88,7 @@ pub(super) async fn create(
         (status = 422, description = "Invalid request fields or reuse of a message key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope)
     )
 )]
+// formal: no decision — Forward the original request with the URL Agent.
 pub(super) async fn create_alias(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -91,6 +98,41 @@ pub(super) async fn create_alias(
 ) -> Response {
     submit(state, auth, headers, body, Some(AgentId(agent_id))).await
 }
+// formal: no decision — Render the matching public error for the selected request refusal.
+fn submission_problem(problem: SubmissionProblem) -> Response {
+    match problem {
+        SubmissionProblem::Credential => error::unauthenticated(),
+        SubmissionProblem::Json => error::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+            "A JSON response request is required.",
+            Some("body"),
+        ),
+        SubmissionProblem::DuplicateKey => error::field(
+            "Idempotency-Key",
+            "invalid_idempotency_key",
+            "Supply one idempotency key.",
+        ),
+        SubmissionProblem::Key => error::field(
+            "Idempotency-Key",
+            "invalid_idempotency_key",
+            "The idempotency key is invalid.",
+        ),
+        SubmissionProblem::Event => error::error(
+            StatusCode::FORBIDDEN,
+            "binding_key_required",
+            "Event context requires a current binding key.",
+            Some("event_context"),
+        ),
+        SubmissionProblem::Generation => error::field(
+            "binding_generation",
+            "invalid_binding_generation",
+            "Supply a positive generation only with a binding key.",
+        ),
+    }
+}
+
+// formal: core — Apply the selected credential, binding and receipt path before admitting the command. | replay_rules::submission_path
 async fn submit(
     state: ResponsesV2State,
     auth: Auth,
@@ -98,77 +140,54 @@ async fn submit(
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
     alias: Option<AgentId>,
 ) -> Response {
-    let Ok(auth) = auth else {
-        return error::unauthenticated();
+    let caller = auth.as_ref().ok().and_then(|auth| {
+        auth.credential
+            .as_ref()
+            .map(|credential| (auth, credential))
+    });
+    let ((auth, credential), Json(mut body)) = match submission_body(caller, body.map_err(|_| ())) {
+        Ok(ready) => ready,
+        Err(problem) => return submission_problem(problem),
     };
-    let Some(credential) = auth.credential.as_ref() else {
-        return error::unauthenticated();
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let supplied_key = match submission_key(
+        keys.next().map(|value| value.to_str().map_err(|_| ())),
+        keys.next().map(|value| value.as_bytes()),
+    ) {
+        Ok(value) => value,
+        Err(problem) => return submission_problem(problem),
     };
-    let Json(mut body) = match body {
-        Ok(body) => body,
-        Err(_) => {
-            return error::error(
-                StatusCode::BAD_REQUEST,
-                "invalid_json",
-                "A JSON response request is required.",
-                Some("body"),
-            )
-        }
-    };
-    let key = if headers.get_all("idempotency-key").iter().count() > 1 {
-        return error::field(
-            "Idempotency-Key",
-            "invalid_idempotency_key",
-            "Supply one idempotency key.",
-        );
-    } else {
-        match headers.get("idempotency-key") {
-            None => AgentCommandId::generate().to_string(),
-            Some(value) => match value.to_str() {
-                Ok(value) => value.to_owned(),
-                Err(_) => {
-                    return error::field(
-                        "Idempotency-Key",
-                        "invalid_idempotency_key",
-                        "The idempotency key is invalid.",
-                    )
-                }
-            },
-        }
-    };
-    let binding =
-        auth.context.credential_source == layer2_core::resource_access::CredentialSource::Binding;
-    let receipt_only = !binding
-        && alias.is_some()
-        && headers.contains_key("idempotency-key")
-        && crate::agent_v2::preference(&headers, "return=minimal");
+    let key = supplied_key
+        .map(str::to_owned)
+        .unwrap_or_else(|| AgentCommandId::generate().to_string());
+    let source = BindingSource::from(auth.context.credential_source);
     let credential_deadline = auth.context.credential_deadline();
-    if !binding && body.get("event_context").is_some() {
-        return error::error(
-            StatusCode::FORBIDDEN,
-            "binding_key_required",
-            "Event context requires a current binding key.",
-            Some("event_context"),
-        );
-    }
-    let expected_generation = match body
+    let generation = body
         .as_object_mut()
         .and_then(|body| body.remove("binding_generation"))
-    {
-        None => None,
-        Some(value) => match value.as_u64().filter(|value| *value > 0) {
-            Some(value) if binding => Some(value),
-            _ => {
-                return error::field(
-                    "binding_generation",
-                    "invalid_binding_generation",
-                    "Supply a positive generation only with a binding key.",
-                )
-            }
-        },
+        .map(|value| value.as_u64());
+    let path = match submission_path(
+        source,
+        body.get("event_context"),
+        generation,
+        alias.as_ref(),
+        body.get("conversation"),
+        supplied_key,
+        crate::agent_v2::preference(&headers, "return=minimal"),
+    ) {
+        Ok(value) => value,
+        Err(problem) => return submission_problem(problem),
+    };
+    let (binding, expected_generation, parse_alias, receipt_only) = match path {
+        SubmissionPath::Binding {
+            generation,
+            parse_alias,
+        } => (true, generation, parse_alias.cloned(), false),
+        SubmissionPath::Minimal => (false, None, alias.clone(), true),
+        SubmissionPath::Stream => (false, None, alias.clone(), false),
     };
     let binding_policy = if binding {
-        match state.submission_policy(&auth, expected_generation).await {
+        match state.submission_policy(auth, expected_generation).await {
             Ok(policy) => Some(policy),
             Err(error) => return *error,
         }
@@ -176,9 +195,6 @@ async fn submit(
         None
     };
     let binding_generation = binding_policy.as_ref().map(|policy| policy.generation);
-    // A binding's URL and body may use different aliases of the same Agent.
-    let use_body_alias = binding && body.get("conversation").is_some();
-    let parse_alias = alias.as_ref().filter(|_| !use_body_alias).cloned();
     let mut submission = match super::parse::parse(body, parse_alias, key) {
         Ok(value) => value,
         Err(error) => return *error,
@@ -189,7 +205,7 @@ async fn submit(
         {
             match router
                 .route_at_generation(
-                    &auth,
+                    auth,
                     event,
                     binding_generation.expect("binding generation pinned"),
                 )
@@ -209,7 +225,7 @@ async fn submit(
     } else {
         match state
             .resolve_conversation(
-                &auth,
+                auth,
                 &submission.agent_id,
                 binding_generation,
                 submission.command.external_event_mut(),
@@ -223,13 +239,13 @@ async fn submit(
     if binding {
         if let Some(alias) = alias {
             let alias = match state
-                .resolve_conversation(&auth, &alias, binding_generation, None)
+                .resolve_conversation(auth, &alias, binding_generation, None)
                 .await
             {
                 Ok(id) => id,
                 Err(error) => return *error,
             };
-            if alias != submission.agent_id {
+            if !submission_alias(alias.as_str(), submission.agent_id.as_str()) {
                 return error::field(
                     "conversation",
                     "conversation_alias_mismatch",
@@ -238,15 +254,17 @@ async fn submit(
             }
         }
     }
-    let policy_revision = binding_policy
-        .as_ref()
-        .filter(|_| submission.command.external_event().is_some())
-        .and_then(|policy| policy.sender_context_revision);
+    let policy_revision = submission_revision(
+        submission.command.external_event(),
+        binding_policy
+            .as_ref()
+            .and_then(|policy| policy.sender_context_revision),
+    );
     if policy_revision.is_some() {
         match tokio::time::timeout(
             std::time::Duration::from_secs(5),
             state.apply_sender_context(
-                &auth,
+                auth,
                 &mut submission,
                 binding_generation.expect("binding policy"),
             ),
@@ -291,54 +309,74 @@ async fn submit(
     };
     let admitted = match admission {
         Ok(value) => value,
-        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict))
-            if binding
-                && policy_revision.is_none()
-                && submission.command.external_event().is_some() =>
-        {
-            match state.replay_sender_context(&auth, &submission).await {
-                Ok(Some(replay)) => match state
-                    .commands
-                    .admit_at_binding_revision(
-                        &auth.context,
-                        credential.value(),
-                        CommandSubmissionSource::Api,
-                        replay,
-                        None,
-                    )
-                    .await
-                {
-                    Ok(value) => value,
-                    Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
-                        return error::retained_message_conflict(retained_message().await);
+        Err(value) => {
+            let failure = match &value {
+                CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => {
+                    SubmissionFailure::KeyConflict
+                }
+                CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted) => {
+                    SubmissionFailure::RolledBack
+                }
+                _ => SubmissionFailure::Other,
+            };
+            match submission_failure(
+                source,
+                failure,
+                submission.command.external_event(),
+                policy_revision,
+                supplied_key,
+            ) {
+                SubmissionRefusal::ReplaySender => {
+                    match state.replay_sender_context(auth, &submission).await {
+                        Ok(Some(replay)) => match state
+                            .commands
+                            .admit_at_binding_revision(
+                                &auth.context,
+                                credential.value(),
+                                CommandSubmissionSource::Api,
+                                replay,
+                                None,
+                            )
+                            .await
+                        {
+                            Ok(value) => value,
+                            Err(CommandAdmissionError::Ledger(
+                                CommandLedgerError::IdempotencyConflict,
+                            )) => {
+                                return error::retained_message_conflict(retained_message().await);
+                            }
+                            Err(value) => return error::binding_admission(value),
+                        },
+                        Ok(None) => {
+                            return error::retained_message_conflict(retained_message().await)
+                        }
+                        Err(response) => return *response,
                     }
-                    Err(value) => return error::binding_admission(value),
-                },
-                Ok(None) => return error::retained_message_conflict(retained_message().await),
-                Err(response) => return *response,
+                }
+                SubmissionRefusal::RetainedConflict => {
+                    return error::retained_message_conflict(retained_message().await)
+                }
+                SubmissionRefusal::KeyConflict => return error::message_key_reused(),
+                SubmissionRefusal::Binding => return error::binding_admission(value),
+                SubmissionRefusal::Aborted => return error::admission_aborted(),
+                SubmissionRefusal::Personal => return error::admission(value),
             }
         }
-        Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
-            return if binding {
-                error::retained_message_conflict(retained_message().await)
-            } else {
-                error::message_key_reused()
-            };
-        }
-        Err(value) if binding => return error::binding_admission(value),
-        Err(CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted))
-            if headers.contains_key("idempotency-key") =>
-        {
-            return error::admission_aborted()
-        }
-        Err(value) => return error::admission(value),
     };
     if receipt_only {
-        if credential_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-            return error::unauthenticated();
-        }
-        let Some(id) = &admitted.receipt.response_id else {
-            return error::admission(CommandLedgerError::Corrupt.into());
+        let id = match minimal_receipt(
+            credential_deadline.map(|deadline| tokio::time::Instant::now().cmp(&deadline)),
+            admitted
+                .receipt
+                .response_id
+                .as_ref()
+                .map(AgentResponseId::as_str),
+        ) {
+            Ok(id) => id,
+            Err(MinimalReceiptFailure::Expired) => return error::unauthenticated(),
+            Err(MinimalReceiptFailure::MissingResponse) => {
+                return error::admission(CommandLedgerError::Corrupt.into())
+            }
         };
         return (
             StatusCode::NO_CONTENT,
@@ -346,7 +384,7 @@ async fn submit(
                 ("preference-applied", "return=minimal"),
                 ("cache-control", "private, no-store"),
                 ("x-cma-command-id", admitted.receipt.command_id.as_str()),
-                ("x-cma-response-id", id.as_str()),
+                ("x-cma-response-id", id),
             ],
         )
             .into_response();
