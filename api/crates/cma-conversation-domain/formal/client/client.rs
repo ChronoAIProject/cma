@@ -89,4 +89,6 @@ mod retained_model_client;
 
 mod retained_native_id_client;
 
+mod queued_input_rules_client;
+
 mod turn_fact_rules_client;

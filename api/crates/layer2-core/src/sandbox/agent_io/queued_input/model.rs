@@ -1,6 +1,9 @@
 use super::super::{
-    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, CommandLedgerError,
-    CommandStatusView, QueuedCancellationTarget,
+    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, AgentResponseStatus,
+    CommandLedgerError, CommandStatusView, CommandWorkState, QueuedCancellationTarget,
+};
+use cma_conversation_domain::queued_input_rules::{
+    permits_queued_edit, QueuedInput, QueuedInputActor, QueuedInputStatus,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,18 +34,33 @@ impl QueuedInputRevision {
 }
 pub fn queued_input_editable_actor(record: &AdmittedAgentCommand) -> bool {
     // Input admitted for Guild stays as Guild sent it.
-    if record.receipt.envelope.continuation.is_some()
-        || record.receipt.envelope.has_guild_launch_authority()
-    {
-        return false;
+    permits_queued_edit(queued_input(record))
+}
+
+/// Read the stored facts that decide cancellation and editing before dispatch.
+pub(in crate::sandbox::agent_io) fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput {
+    let envelope = &record.receipt.envelope;
+    QueuedInput {
+        message: matches!(envelope.command, AgentCommand::Message { .. }),
+        actor: match envelope.actor {
+            AgentActor::Human { .. } | AgentActor::Api { .. } => QueuedInputActor::Owner,
+            AgentActor::Channel { .. } => QueuedInputActor::Channel,
+            _ => QueuedInputActor::Other,
+        },
+        status: match record.status {
+            AgentResponseStatus::Queued => QueuedInputStatus::Queued,
+            AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
+            _ => QueuedInputStatus::Other,
+        },
+        launch_grant: envelope.has_guild_launch_authority(),
+        continuation: envelope.continuation.is_some(),
+        external_event: envelope.external_event_key().is_some(),
+        dispatched: record.work.dispatch.is_some(),
+        observed: record.work.observation.is_some(),
+        failed: record.work.failure.is_some(),
+        targeted: record.target_turn.is_some(),
+        untouched: record.work == CommandWorkState::default(),
     }
-    matches!(
-        record.receipt.envelope.actor,
-        AgentActor::Human { .. } | AgentActor::Api { .. }
-    ) && matches!(
-        record.receipt.envelope.command,
-        AgentCommand::Message { .. }
-    ) && record.receipt.envelope.external_event_key().is_none()
 }
 impl AdmittedAgentCommand {
     pub fn effective_command(&self) -> Result<AgentCommand, CommandLedgerError> {

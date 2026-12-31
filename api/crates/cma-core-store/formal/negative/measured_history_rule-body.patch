@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules.rs
++++ b/src/agent_log_segments/adoption_pressure/rules.rs
+@@ -22,3 +22,3 @@
+ pub fn measures_current_history(measured: MeasuredHistory, revision: u64, head: u64) -> bool {
+-    measured.revision == revision && measured.head == head && measured.entries == head
++    measured.revision == revision && measured.head == head
+ }

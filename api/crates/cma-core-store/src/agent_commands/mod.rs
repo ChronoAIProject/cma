@@ -12,6 +12,8 @@ pub mod lane_records;
 #[doc(hidden)]
 pub mod lane_settlement_rules;
 mod ledger;
+#[doc(hidden)]
+pub mod ledger_rules;
 pub mod pickup;
 pub mod reconcile_head_lookup;
 mod reconcile_heads;

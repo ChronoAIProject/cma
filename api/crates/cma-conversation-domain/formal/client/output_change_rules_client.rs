@@ -1,7 +1,7 @@
 use cma_conversation_domain::agent_output_index::{
-    AgentOutputChange, AgentOutputTotals, AgentTextOutputTotals, AgentToolOutputState,
+    AgentOutputChange, AgentOutputEvent, AgentOutputTotals, AgentTextOutputTotals, AgentToolOutputState,
 };
-use cma_conversation_domain::output_change_rules::{output_change_valid, recorded_tool_valid, tool_change_valid};
+use cma_conversation_domain::output_change_rules::{output_call, output_change_valid, recorded_tool_valid, tool_change_valid};
 use vstd::prelude::*;
 
 verus! {
@@ -20,6 +20,14 @@ fn totals(items: u64, starts: u64, finishes: u64) -> (totals: AgentOutputTotals)
 {
     AgentOutputTotals { items, messages: 0, nonempty_messages: 0, tool_starts: starts, tool_finishes: finishes,
         text: AgentTextOutputTotals { deltas: 0, finished: 0, open_bytes: 0 } }
+}
+
+pub fn check_output_call(name: &str, status: &str) {
+    let started = output_call(AgentOutputEvent::ToolStarted { call_id: name, status });
+    let updated = output_call(AgentOutputEvent::ToolUpdated { call_id: name, status, output: false });
+    let output = output_call(AgentOutputEvent::ToolOutput { call_id: name });
+    let message = output_call(AgentOutputEvent::Message { bytes: 4 });
+    assert(started is Some && started->0@ == name@ && updated is Some && updated->0@ == name@ && output is Some && output->0@ == name@ && message is None); // checks output_call_rule with output_change_rules_client::check_output_call in output_change_rules::only_the_three_tool_events_name_a_call
 }
 
 pub fn check_recorded_tool() {

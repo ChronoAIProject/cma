@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules_spec.rs
++++ b/src/agent_log_segments/adoption_pressure/rules_spec.rs
+@@ -10,3 +10,3 @@
+     ) -> bool {
+-        current == (measured == MeasuredHistory { revision, head, entries: head })
++        (measured == MeasuredHistory { revision, head, entries: head }) ==> current
+     }

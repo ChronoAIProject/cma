@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules.rs
++++ b/src/queued_input_rules.rs
+@@ -62,3 +62,3 @@
+         && matches!(input.actor, QueuedInputActor::Owner)
+-        && !input.continuation
++        && (input.continuation || !input.continuation)
+         && !input.launch_grant

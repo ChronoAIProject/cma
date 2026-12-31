@@ -10,6 +10,7 @@ pub mod checkpoint;
 pub mod message_checkpoint;
 pub mod output_change_rules;
 pub mod published_text;
+pub mod queued_input_rules;
 pub mod retained_text;
 pub mod turn_fact_rules;
 
