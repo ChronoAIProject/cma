@@ -301,12 +301,25 @@ fn sample_endpoint_keys_keep_fractional_gaps_and_signed_zero() {
 
 #[test]
 fn first_retained_segment_wins_on_duplicate_binding_ids() {
-    use cma_usage::measured_replay_rules::replay_first_segment;
+    use cma_usage::measured_replay_rules::{replay_first_segment, MeasuredReplaySegment};
 
-    let ids = ["other", "retained", "retained"];
-    assert_eq!(replay_first_segment(&ids, "retained"), Some(1));
-    assert_eq!(replay_first_segment(&ids, "missing"), None);
-    assert_eq!(replay_first_segment(&[], "retained"), None);
+    let rows = [
+        MeasuredReplaySegment {
+            id: "other",
+            value: "unrelated",
+        },
+        MeasuredReplaySegment {
+            id: "retained",
+            value: "original",
+        },
+        MeasuredReplaySegment {
+            id: "retained",
+            value: "later",
+        },
+    ];
+    assert_eq!(replay_first_segment(&rows, "retained"), Some(&"original"));
+    assert_eq!(replay_first_segment(&rows, "missing"), None);
+    assert_eq!(replay_first_segment::<&str>(&[], "retained"), None);
 }
 
 #[test]

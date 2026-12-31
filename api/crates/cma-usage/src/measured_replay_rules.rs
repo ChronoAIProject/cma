@@ -325,20 +325,33 @@ pub fn replay_sample_key(bits: u64) -> u64 {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredReplaySegment<'a, Segment> {
+    pub id: &'a str,
+    pub value: Segment,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>
     ensures replay_first_segment_rule(segments@, binding, found)
 ))]
-pub fn replay_first_segment(segments: &[&str], binding: &str) -> Option<usize> {
+pub fn replay_first_segment<'a, Segment>(
+    segments: &'a [MeasuredReplaySegment<'_, Segment>],
+    binding: &str,
+) -> Option<&'a Segment> {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= segments.len(),
-            forall |j: int| 0 <= j < i ==> (#[trigger] segments@[j])@ != binding@,
+            forall |j: int| 0 <= j < i ==> (#[trigger] segments@[j]).id@ != binding@,
         decreases segments.len() - i
     ))]
     while i < segments.len() {
-        if segments[i] == binding {
-            return Some(i);
+        if segments[i].id == binding {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(segments@[i as int].id@ == binding@);
+            }
+            return Some(&segments[i].value);
         }
         i += 1;
     }

@@ -7,7 +7,7 @@ use cma_usage::{
     measured_replay_rules::{
         measured_refresh_metric, measured_refresh_stage, measured_replay_decimal, replay_covers,
         replay_first_segment, replay_sample_key, MeasuredRefreshMetric, MeasuredRefreshStage,
-        MeasuredReplayWitness,
+        MeasuredReplaySegment, MeasuredReplayWitness,
     },
 };
 use layer2_core::{
@@ -158,20 +158,23 @@ fn retains_samples(
     observations: &[ObservedSupport],
     metric: usize,
 ) -> bool {
-    let segment_ids: Vec<_> = previous
+    let segments: Vec<_> = previous
         .support
         .iter()
-        .map(|(_, row)| row.id.as_str())
+        .map(|row| MeasuredReplaySegment {
+            id: row.1.id.as_str(),
+            value: row,
+        })
         .collect();
     previous
         .observations
         .iter()
         .filter(|old| old.metric.index() == metric)
         .all(|old| {
-            let Some(segment) = replay_first_segment(&segment_ids, &old.binding_id) else {
+            let Some(segment) = replay_first_segment(&segments, &old.binding_id) else {
                 return false;
             };
-            let (id, binding) = &previous.support[segment];
+            let (id, binding) = *segment;
             let mut intervals: Vec<_> = observations
                 .iter()
                 .filter(|new| {

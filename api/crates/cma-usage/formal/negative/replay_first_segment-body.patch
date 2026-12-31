@@ -1,5 +1,5 @@
 --- a/src/measured_replay_rules.rs
 +++ b/src/measured_replay_rules.rs
-@@ -340,1 +340,1 @@
--        if segments[i] == binding {
-+        if segments[i] != binding {
+@@ -354,1 +354,1 @@
+-            return Some(&segments[i].value);
++            return None;

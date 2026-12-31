@@ -128,11 +128,16 @@ pub open spec fn replay_sample_key_rule(bits: u64, key: u64) -> bool {
     key as int == centre + position
 }
 
-pub open spec fn replay_first_segment_rule(segments: Seq<&str>, binding: &str, found: Option<usize>) -> bool {
+pub open spec fn replay_first_segment_rule<Segment>(
+    segments: Seq<MeasuredReplaySegment<'_, Segment>>,
+    binding: &str,
+    found: Option<&Segment>,
+) -> bool {
     match found {
-        None => forall |i: int| 0 <= i < segments.len() ==> (#[trigger] segments[i])@ != binding@,
-        Some(index) => index < segments.len() && segments[index as int]@ == binding@
-            && forall |i: int| 0 <= i < index ==> (#[trigger] segments[i])@ != binding@,
+        None => forall |i: int| 0 <= i < segments.len() ==> (#[trigger] segments[i]).id@ != binding@,
+        Some(found) => exists |index: int| 0 <= index < segments.len()
+            && (#[trigger] segments[index]).id@ == binding@ && found == &segments[index].value
+            && forall |i: int| 0 <= i < index ==> (#[trigger] segments[i]).id@ != binding@,
     }
 }
 

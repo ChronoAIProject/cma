@@ -5,7 +5,7 @@ use cma_usage::{
         measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_decimal, measured_replay_scope,
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
         replay_first_segment, replay_same_assignment, replay_sample_key, replay_support_successor,
-        MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
+        MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplaySegment, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -169,10 +169,14 @@ pub fn signed_zero_coordinates_coincide_without_rounding_adjacent_values() {
 
 pub fn first_retained_segment_is_used_for_a_repeated_binding_id() {
     proof { reveal_strlit("first"); reveal_strlit("retained"); reveal_strlit("missing"); }
-    let ids = ["first", "retained", "retained"];
-    let retained = replay_first_segment(&ids, "retained");
-    let missing = replay_first_segment(&ids, "missing");
-    assert(retained == Some(1) && missing.is_none()); // checks replay_first_segment_rule as replay_first_segment with measured_replay_rules::first_retained_segment_is_used_for_a_repeated_binding_id in measured_replay_boundary::first_retained_segment_wins_on_duplicate_binding_ids
+    let segments = [
+        MeasuredReplaySegment { id: "first", value: 2u8 },
+        MeasuredReplaySegment { id: "retained", value: 11u8 },
+        MeasuredReplaySegment { id: "retained", value: 22u8 },
+    ];
+    let retained = replay_first_segment(&segments, "retained");
+    let missing = replay_first_segment(&segments, "missing");
+    assert((retained matches Some(row) && *row == 11) && missing.is_none()); // checks replay_first_segment_rule as replay_first_segment with measured_replay_rules::first_retained_segment_is_used_for_a_repeated_binding_id in measured_replay_boundary::first_retained_segment_wins_on_duplicate_binding_ids
 }
 
 pub fn a_successor_must_keep_the_original_segment_and_witness() {
