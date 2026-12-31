@@ -129,3 +129,63 @@ pub fn parsed_origin_allowed(
         && root_path
         && length <= MAX_ORIGIN
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ParsedOrigin<'a> {
+    pub scheme: &'a str,
+    pub host_present: bool,
+    pub username: &'a str,
+    pub password_present: bool,
+    pub query_present: bool,
+    pub fragment_present: bool,
+    pub path: &'a str,
+    pub normalized_len: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures crate::checked_projection::accepted_origin_rule(original, parsed, accepted),
+))]
+pub fn retain_origin<'a>(original: &'a str, parsed: ParsedOrigin<'_>) -> Option<&'a str> {
+    if parsed_origin_allowed(
+        parsed.scheme == "http" || parsed.scheme == "https",
+        parsed.host_present,
+        parsed.username.is_empty() && !parsed.password_present,
+        !parsed.query_present && !parsed.fragment_present,
+        parsed.path == "/",
+        parsed.normalized_len,
+    ) {
+        Some(original)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(output =>
+    requires crate::checked_projection::origin_parser_available(count, parse),
+    ensures crate::checked_projection::origin_list_rule(count, parse, output),
+))]
+pub fn project_origin_list<T>(count: usize, parse: impl Fn(usize) -> Option<T>) -> Option<Vec<T>> {
+    if !origin_count_allowed(count) {
+        return None;
+    }
+    let mut accepted = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= count,
+            count <= 8,
+            crate::checked_projection::origin_parser_available(count, parse),
+            accepted@.len() == index,
+            forall |i: int| 0 <= i < index ==>
+                #[trigger] parse.ensures(((i as usize),), Some(accepted@[i])),
+        decreases count - index,
+    ))]
+    while index < count {
+        let Some(origin) = parse(index) else {
+            return None;
+        };
+        accepted.push(origin);
+        index += 1;
+    }
+    Some(accepted)
+}

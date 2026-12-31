@@ -1,5 +1,5 @@
 use crate::descriptor::{descriptor_fields, kind_name, Bundle, Descriptor, Kind};
-use crate::observation_rules::{self, ObservationUpdate, PublishedValue, RowSelection};
+use crate::observation_rules::{self, ObservationUpdate, PublishedValue};
 use crate::redaction::{self, PublicValue};
 use crate::{
     HttpOrigin, HttpOriginList, Labels, Mode, Protected, PublicProjection, Registry, SecretSlot,
@@ -100,11 +100,10 @@ impl Recorder {
         }
     }
 
-    // formal: core — Check descriptor identity before validity and record an unnamed refusal before looking up the entry. | observation_rules::entry_refusal
+    // formal: core — Check descriptor identity before validity and record an unnamed refusal before looking up the entry. | observation_rules::descriptor_entry_refusal
     fn entry(&mut self, descriptor: &'static Descriptor) -> Option<&mut Entry> {
         let owned = self.registry.owns(descriptor);
-        if let Some(refusal) = observation_rules::entry_refusal(owned, owned && descriptor.valid())
-        {
+        if let Some(refusal) = observation_rules::descriptor_entry_refusal(owned, descriptor) {
             self.errors.insert((None, refusal));
             return None;
         }
@@ -254,14 +253,10 @@ impl Recorder {
         );
     }
 
-    // formal: core — Refuse an effective mark or a deferred-reason mismatch and validate the descriptor before naming the refusal. | observation_rules::mark_allowed
+    // formal: core — Refuse an effective mark or a deferred-reason mismatch and validate the descriptor before naming the refusal. | observation_rules::accepts_descriptor_mark
     pub fn mark<T>(&mut self, setting: &'static Setting<T>, state: State) {
         let descriptor = setting.descriptor();
-        let deferred_matches = match state {
-            State::Deferred(reason) => Some(Some(reason) == descriptor.deferred_reason),
-            _ => None,
-        };
-        if !observation_rules::mark_allowed(state == State::Effective, deferred_matches) {
+        if !observation_rules::accepts_descriptor_mark(state, descriptor.deferred_reason) {
             if self.entry(descriptor).is_some() {
                 self.errors
                     .insert((Some(descriptor.name), Code::InvalidState));
@@ -278,45 +273,20 @@ impl Recorder {
         );
     }
 
-    // formal: core — Select the row from scope, pending read, saved observation and deferred metadata in that order. | observation_rules::select_row
+    // formal: core — Select the row from scope, pending read, saved observation and deferred metadata in that order. | observation_rules::plan_published_observation
     pub(crate) fn row(&mut self, descriptor: &'static Descriptor) -> Row {
         let entry = self.entries.remove(descriptor.name);
-        let applies = descriptor.scope.applies(self.mode);
         let evidence = entry.map(|entry| (entry.pending, entry.observation));
-        let selected = observation_rules::select_row(applies, evidence, descriptor.deferred_reason);
-        let observed = match selected {
-            RowSelection::OutsideScope => Observed {
-                state: State::NotApplicable(Reason::OutsideScope),
-                origin: None,
-                value: None,
-            },
-            RowSelection::UnresolvedRead => {
-                self.errors
-                    .insert((Some(descriptor.name), Code::UnresolvedRead));
-                missing()
-            }
-            RowSelection::Observed(observed) => observed,
-            RowSelection::Deferred(reason) => Observed {
-                state: State::Deferred(reason),
-                origin: None,
-                value: None,
-            },
-            RowSelection::MissingObservation => {
-                self.errors
-                    .insert((Some(descriptor.name), Code::MissingObservation));
-                missing()
-            }
-        };
+        let (observed, refusal) = observation_rules::plan_published_observation(
+            descriptor.scope,
+            self.mode,
+            evidence,
+            descriptor.deferred_reason,
+        );
+        if let Some(refusal) = refusal {
+            self.errors.insert((Some(descriptor.name), refusal));
+        }
         Row::new(descriptor, observed)
-    }
-}
-
-// formal: no decision — Carry the fixed missing-observation state with no origin or value.
-fn missing() -> Observed {
-    Observed {
-        state: State::Deferred(Reason::MissingObservation),
-        origin: None,
-        value: None,
     }
 }
 

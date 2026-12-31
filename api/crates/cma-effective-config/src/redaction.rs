@@ -1,8 +1,8 @@
 use crate::descriptor::Descriptor;
 use crate::descriptor_validity::checked_label;
 use crate::projection_rules::{
-    accepted_number, origin_count_allowed, parsed_origin_allowed, project_optional,
-    valid_origin_authority, valid_origin_bytes, Number,
+    accepted_number, project_optional, project_origin_list, retain_origin, valid_origin_authority,
+    valid_origin_bytes, Number, ParsedOrigin,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -120,7 +120,7 @@ pub(crate) fn label(descriptor: &Descriptor, index: usize) -> Option<PublicValue
     checked_label(descriptor.labels, index).map(|label| PublicValue::Text(label.into()))
 }
 
-// formal: core — Screen the original bytes and parsed components and keep the original origin text when both checks pass. | projection_rules::parsed_origin_allowed
+// formal: core — Screen the original bytes and parsed components and keep the original origin text when both checks pass. | projection_rules::retain_origin
 fn checked_origin(text: &str) -> Option<String> {
     if !valid_origin_bytes(text.as_bytes()) {
         return None;
@@ -130,34 +130,26 @@ fn checked_origin(text: &str) -> Option<String> {
         return None;
     }
     let parsed = Url::parse(text).ok()?;
-    if !parsed_origin_allowed(
-        matches!(parsed.scheme(), "http" | "https"),
-        parsed.has_host(),
-        parsed.username().is_empty() && parsed.password().is_none(),
-        parsed.query().is_none() && parsed.fragment().is_none(),
-        parsed.path() == "/",
-        parsed.as_str().len(),
-    ) {
-        return None;
-    }
-    // Preserve the approved representation supplied by the parser, including an
-    // explicit port or trailing slash, so the snapshot describes its actual value.
-    Some(text.into())
+    let observed = ParsedOrigin {
+        scheme: parsed.scheme(),
+        host_present: parsed.has_host(),
+        username: parsed.username(),
+        password_present: parsed.password().is_some(),
+        query_present: parsed.query().is_some(),
+        fragment_present: parsed.fragment().is_some(),
+        path: parsed.path(),
+        normalized_len: parsed.as_str().len(),
+    };
+    retain_origin(text, observed).map(str::to_owned)
 }
 
-// formal: core — Render the original accepted origin as text and preserve any refusal. | projection_rules::parsed_origin_allowed
+// formal: core — Render the original accepted origin as text and preserve any refusal. | projection_rules::retain_origin
 pub(crate) fn origin(text: &str) -> Option<PublicValue> {
     checked_origin(text).map(PublicValue::Text)
 }
 
-// formal: core — Enforce the list bound before reading elements and keep the ordered originals only if every origin is accepted. | projection_rules::origin_count_allowed
+// formal: core — Enforce the list bound before reading elements and keep the ordered originals only if every origin is accepted. | projection_rules::project_origin_list
 pub(crate) fn origins(values: &[impl AsRef<str>]) -> Option<PublicValue> {
-    if !origin_count_allowed(values.len()) {
-        return None;
-    }
-    values
-        .iter()
-        .map(|value| checked_origin(value.as_ref()))
-        .collect::<Option<_>>()
+    project_origin_list(values.len(), |index| checked_origin(values[index].as_ref()))
         .map(PublicValue::List)
 }

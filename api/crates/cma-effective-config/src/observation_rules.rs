@@ -1,6 +1,6 @@
 //! Startup observation decisions over the evidence supplied by the recorder.
 
-use crate::descriptor::Kind;
+use crate::descriptor::{Descriptor, Kind};
 use crate::observation::{Code, Observed};
 use crate::redaction::PublicValue;
 use crate::{BundleId, Mode, Origin, Reason, Scope, State};
@@ -368,4 +368,84 @@ pub fn state_fields(state: State) -> (&'static str, Option<Reason>) {
         State::IgnoredCompat(reason) => ("ignored_compat", Some(reason)),
         State::Deferred(reason) => ("deferred", Some(reason)),
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    requires crate::checked_observation::descriptor_observations(registry@, requested, same),
+    ensures crate::checked_observation::registered_identity(registry@, requested, same, found),
+))]
+pub fn contains_descriptor<'a, T>(
+    registry: &[&'a T],
+    requested: &'a T,
+    same: impl Fn((&'a T, &'a T)) -> bool,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= registry.len(),
+            crate::checked_observation::descriptor_observations(registry@, requested, same),
+            forall |i: int| 0 <= i < index ==>
+                #[trigger] same.ensures(((registry@[i], requested),), false),
+        decreases registry.len() - index,
+    ))]
+    while index < registry.len() {
+        if same((registry[index], requested)) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal =>
+    ensures crate::checked_observation::descriptor_entry_rule(owned, descriptor, refusal),
+))]
+pub fn descriptor_entry_refusal(owned: bool, descriptor: &Descriptor) -> Option<Code> {
+    entry_refusal(
+        owned,
+        owned && crate::descriptor::validate_descriptor(descriptor),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures crate::checked_observation::descriptor_mark_rule(state, expected, allowed),
+))]
+pub fn accepts_descriptor_mark(state: State, expected: Option<Reason>) -> bool {
+    let deferred_matches = match state {
+        State::Deferred(reason) => Some(Some(reason) == expected),
+        _ => None,
+    };
+    mark_allowed(matches!(state, State::Effective), deferred_matches)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures crate::checked_observation::published_observation_rule(scope, mode, entry, fallback, plan),
+))]
+pub fn plan_published_observation(
+    scope: Scope,
+    mode: Mode,
+    entry: Option<(bool, Option<Observed>)>,
+    fallback: Option<Reason>,
+) -> (Observed, Option<Code>) {
+    let (state, refusal) = match select_row(scope_applies(scope, mode), entry, fallback) {
+        RowSelection::OutsideScope => (State::NotApplicable(Reason::OutsideScope), None),
+        RowSelection::UnresolvedRead => (
+            State::Deferred(Reason::MissingObservation),
+            Some(Code::UnresolvedRead),
+        ),
+        RowSelection::Observed(observed) => return (observed, None),
+        RowSelection::Deferred(reason) => (State::Deferred(reason), None),
+        RowSelection::MissingObservation => (
+            State::Deferred(Reason::MissingObservation),
+            Some(Code::MissingObservation),
+        ),
+    };
+    (
+        Observed {
+            state,
+            origin: None,
+            value: None,
+        },
+        refusal,
+    )
 }

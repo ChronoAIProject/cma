@@ -1,7 +1,4 @@
-use crate::{
-    descriptor_validity::valid_descriptor,
-    observation_rules::{descriptor_protected, scope_applies},
-};
+use crate::{descriptor_validity::valid_descriptor, observation_rules::descriptor_protected};
 use serde::Serialize;
 use std::marker::PhantomData;
 use std::time::Duration;
@@ -25,13 +22,6 @@ pub enum Scope {
     BackendFree,
     OperatorCommand,
     Build,
-}
-
-impl Scope {
-    // formal: core — Apply the descriptor scope to the recorder mode. | observation_rules::scope_applies
-    pub(crate) const fn applies(self, mode: Mode) -> bool {
-        scope_applies(self, mode)
-    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -150,11 +140,6 @@ impl Descriptor {
     // formal: core — Apply the exact name and kind protection rule to the original descriptor. | observation_rules::descriptor_protected
     pub(crate) fn protected(&self) -> bool {
         is_protected(self)
-    }
-
-    // formal: core — Validate the original descriptor. | descriptor::validate_descriptor
-    pub(crate) fn valid(&self) -> bool {
-        validate_descriptor(self)
     }
 }
 
@@ -301,10 +286,12 @@ impl Registry {
         }
     }
 
-    // formal: blocked — Require an exact registered descriptor identity. | std::ptr::eq | Pointer identity of the static descriptor supplies the membership evidence. The traversal over those identity results still needs its own contract. | observation::descriptor_identity_refuses_same_name_but_still_performs_the_read
+    // formal: core — Require an exact registered pointer identity through the checked traversal. | observation_rules::contains_descriptor
     pub(crate) fn owns(self, descriptor: &Descriptor) -> bool {
-        self.descriptors
-            .iter()
-            .any(|registered| std::ptr::eq(*registered, descriptor))
+        crate::observation_rules::contains_descriptor(
+            self.descriptors,
+            descriptor,
+            |(registered, requested)| std::ptr::eq(registered, requested),
+        )
     }
 }
