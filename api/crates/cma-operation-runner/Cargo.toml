@@ -1087,6 +1087,7 @@ items = [
     "containment::IntentTimes::remove",
     "containment::IntentTimes::retain",
     "containment::IntentTimes::seed_elapsed",
+    "containment::IntentTimes::timed_owner",
     "containment::cooperative_eligibility",
     "containment::RetirementStart",
     "containment::RetirementStart::Keep",

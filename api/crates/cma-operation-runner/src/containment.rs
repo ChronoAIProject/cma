@@ -70,6 +70,11 @@ impl IntentTimes {
         }
     }
 
+    // formal: no decision — Read the owner whose timers are kept for the Agent.
+    pub fn timed_owner(&self, id: &AgentId) -> Option<&OwnershipToken> {
+        self.entries.get(id).map(|entry| &entry.token)
+    }
+
     // formal: core — Remove timing only for the exact completed owner. | ownership::same_owner
     pub fn remove(&mut self, token: &OwnershipToken) {
         let Some(entry) = self.entries.get(&token.agent_id) else {
@@ -197,12 +202,14 @@ pub async fn service_retirements<Port: ContainmentRetirementPort>(
             let (earlier, later) = owned.split_at(plan.start);
             later.iter().chain(earlier).take(plan.count)
         });
-        let inspections = ordered
+        // Collected before the first await, so the future borrows no list and stays Send.
+        let inspections: Vec<_> = ordered
             .map(|authority| (authority.clone(), RetirementIntent::Inactive))
             .chain(
                 hints.into_iter().take(RETRIES_PER_PASS)
                     .map(|authority| (authority, RetirementIntent::Cooperative)),
-            );
+            )
+            .collect();
         stream::iter(inspections)
             .map(|(authority, intent)| async move {
                 if !authority.is_current() {
@@ -244,6 +251,17 @@ pub async fn service_retirements<Port: ContainmentRetirementPort>(
     let (_, _, acquisitions) =
         tokio::join!(cleanup, discovery, coordinator.poll_acquisitions());
     acquisitions
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn service_retirements_is_send<Port: ContainmentRetirementPort>(
+    port: &Port,
+    coordinator: &OwnershipCoordinator,
+    cursor: &AtomicUsize,
+) {
+    fn send<T: Send>(_: T) {}
+    send(service_retirements(port, coordinator, cursor, Vec::new()));
 }
 
 #[cfg(test)]
@@ -304,9 +322,11 @@ mod tests {
         tokio::time::advance(Duration::from_secs(50)).await;
         assert!(!times.eligible(&next, RetirementIntent::Inactive, true));
         times.remove(&old.token);
+        assert_eq!(times.timed_owner(&next.token.agent_id), Some(&next.token));
         tokio::time::advance(Duration::from_secs(60)).await;
         assert!(times.eligible(&next, RetirementIntent::Inactive, true));
         times.remove(&next.token);
         assert!(times.entries.is_empty());
+        assert_eq!(times.timed_owner(&next.token.agent_id), None);
     }
 }

@@ -5,6 +5,7 @@ mod takeover;
 
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+use layer2_core::agent_ownership::RetirementIntent;
 use layer3_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
     TransportAuthority,
