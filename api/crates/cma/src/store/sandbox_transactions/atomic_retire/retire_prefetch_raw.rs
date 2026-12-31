@@ -296,8 +296,9 @@ mod tests {
             member: "worker",
             now_ms,
         };
-        let RetireAdmission::Seal(lease) =
-            request.admit(parent.status, parent.lease.as_ref()).unwrap()
+        let RetireAdmission::Seal(lease) = request
+            .classify_admission(parent.status, parent.lease.as_ref())
+            .unwrap()
         else {
             panic!("an active Machine must admit a new retirement");
         };

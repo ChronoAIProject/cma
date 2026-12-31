@@ -2,10 +2,10 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use layer2_core::sandbox::lifecycle::{
-    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
-    SandboxStatus,
+use cma_sandbox_domain::admission::{
+    classify_request, AdmissionDecision, AdmissionRequest, AdmissionState,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, FirstMessageDelivery,
@@ -88,7 +88,7 @@ pub enum RetireAdmission {
 
 impl RetireRequest<'_> {
     // formal: blocked — Validate the request before applying the existing Sandbox admission state machine and lease constructor | retirement::admission_qualifies_every_request_field
-    pub fn admit(
+    pub fn classify_admission(
         &self,
         status: SandboxStatus,
         previous: Option<&ActiveOpLease>,
@@ -104,7 +104,7 @@ impl RetireRequest<'_> {
                 "retirement request identity or time is invalid",
             ));
         }
-        match admit(AdmissionState::new(status), AdmissionRequest::Retire) {
+        match classify_request(AdmissionState::new(status), AdmissionRequest::Retire) {
             AdmissionDecision::Admit | AdmissionDecision::Preempt => ActiveOpLease::successor(
                 previous,
                 self.op_id.to_owned(),
