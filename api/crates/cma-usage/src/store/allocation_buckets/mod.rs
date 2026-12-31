@@ -185,7 +185,7 @@ impl DayBucket {
     }
 }
 
-// formal: core — Project the BSON field tags for the digest check, preserving absent fields. | allocation_bucket_publication::check_publication_digests
+// formal: no decision — Borrow BSON strings, preserve absent fields, and expose non-string types to the caller.
 fn publication_digests(document: &Document) -> Option<PublicationDigests<'_>> {
     let read = |field| match document.get(field) {
         None => Some(None),
