@@ -1593,5 +1593,8 @@ mod outbox_quota_release_client;
 #[path = "outbox_stored_fields_client.rs"]
 mod outbox_stored_fields_client;
 
+#[path = "outbox_custody_client.rs"]
+mod outbox_custody_client;
+
 #[path = "outbox_prepared_home_client.rs"]
 mod outbox_prepared_home_client;

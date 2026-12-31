@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -77,3 +77,3 @@
+ pub fn custody_attempt_left(attempt: usize, budget: usize) -> bool {
+-    attempt.saturating_add(1) < budget
++    attempt.saturating_add(1) <= budget
+ }

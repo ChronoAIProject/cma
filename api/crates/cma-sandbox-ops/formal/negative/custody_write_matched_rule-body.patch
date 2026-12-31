@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -71,3 +71,3 @@
+ pub fn custody_write_matched(count: u64) -> bool {
+-    count == 1
++    count >= 1
+ }

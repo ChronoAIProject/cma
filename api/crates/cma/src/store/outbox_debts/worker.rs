@@ -1,5 +1,9 @@
 use super::*;
-use cma_sandbox_ops::outbox_candidate::CANDIDATE_EFFECT_FIELDS;
+use cma_sandbox_ops::{
+    outbox_candidate::CANDIDATE_EFFECT_FIELDS,
+    outbox_custody::{claimed_custody_write_route, unlinked_supplement},
+    outbox_custody_rules::CustodyWriteRoute,
+};
 use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 use futures_util::StreamExt as _;
@@ -17,6 +21,7 @@ use mongodb::options::ReturnDocument;
 
 #[path = "worker/candidate_port.rs"]
 mod candidate;
+#[path = "worker/custody_port.rs"]
 mod custody;
 #[path = "worker/refill_recovery_port.rs"]
 mod refill_recovery;
@@ -197,7 +202,7 @@ impl OutboxDebtStore {
                     result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
                 }
             }
-            if custody::unlinked_supplement(&self.rows, row, &result).await? {
+            if unlinked_supplement(&custody::CustodyStore(self), row, &result).await? {
                 result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
             }
         }
@@ -488,14 +493,16 @@ impl OutboxDebtStore {
         let update = doc! {
             "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
         };
-        if result == SETTLED && custody::requires_transaction(&claim.stored_effect) {
-            // Local custody and the claimed settlement share one commit.
-            if tx.is_some() {
+        match claimed_custody_write_route(result, &claim.stored_effect, tx.is_some()) {
+            CustodyWriteRoute::CallerTransaction => {
                 return Err(WriterError::Invalid(
                     "custody settlement inside a caller transaction",
                 ));
             }
-            return self.settle_with_custody(filter, update, claim).await;
+            CustodyWriteRoute::StartCustody => {
+                return self.settle_with_custody(filter, update, claim).await;
+            }
+            CustodyWriteRoute::Ordinary => {}
         }
         let changed = if let Some(session) = tx.as_deref_mut() {
             self.rows

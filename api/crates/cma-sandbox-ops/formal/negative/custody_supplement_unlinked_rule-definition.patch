@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn custody_supplement_unlinked_rule(authorized: bool, unlinked: bool) -> bool {
+-    unlinked != authorized
++    authorized ==> !unlinked
+ }

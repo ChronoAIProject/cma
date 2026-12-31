@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -145,3 +145,3 @@
+         }
+-        CustodyStageAbort::Transient(_) if retry => CustodyAbortRoute::Retry,
++        CustodyStageAbort::Transient(_) if !retry => CustodyAbortRoute::Retry,
+         CustodyStageAbort::Transient(error) | CustodyStageAbort::Failed(error) => {

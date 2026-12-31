@@ -91,6 +91,8 @@ pub mod outbox_channel_delivery;
 pub mod outbox_claim_metadata;
 pub mod outbox_credential_reauthorization;
 pub mod outbox_credential_rules;
+pub mod outbox_custody;
+pub mod outbox_custody_rules;
 pub mod outbox_debt_rules;
 pub mod outbox_finality_rules;
 pub mod outbox_home;

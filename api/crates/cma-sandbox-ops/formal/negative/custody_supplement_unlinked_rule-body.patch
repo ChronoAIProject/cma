@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -161,3 +161,3 @@
+ pub fn custody_supplement_unlinked(authorized: bool) -> bool {
+-    !authorized
++    authorized
+ }
