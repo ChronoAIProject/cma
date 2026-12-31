@@ -6,11 +6,19 @@ use cma_operation_runner::agent_ownership::{HeartbeatError, MaintenancePolicy};
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
     acquisition_finish, acquisition_finish_mode, drain_membership, drain_registration,
     drain_uses_maintenance_lock, late_grant_read_needed, lifecycle_drain_admission,
-    lifecycle_stop_admission, retain_custody_error, AcquisitionFinish, AcquisitionFinishMode,
+    lifecycle_stop_admission, retain_custody_error, stop_admission_revocation, AcquisitionFinish, AcquisitionFinishMode,
     DrainMembership, Lifecycle,
 };
 
 verus! {
+
+pub fn check_stop_admission_revocation(contains_failures: bool) {
+    let containment = stop_admission_revocation(true);
+    let legacy = stop_admission_revocation(false);
+    assert((containment matches Some(reason) && reason@ == "manager_drain"@) && legacy is None); // checks stop_admission_revocation_result with check_stop_admission_revocation in lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
+    let result = stop_admission_revocation(contains_failures);
+    assert(result is None <==> !contains_failures);
+}
 
 pub fn check_heartbeat_diagnostic_millis(millis: u128) {
     let last = heartbeat_diagnostic_millis(u64::MAX as u128);

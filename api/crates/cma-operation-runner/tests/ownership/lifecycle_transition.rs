@@ -49,6 +49,7 @@ impl LifecyclePort for RecordingPort<'_> {
     }
 
     fn contains_failures(&self) -> bool {
+        assert!(self.signals.member_deadline.try_lock().is_ok());
         self.contain
     }
 

@@ -1958,6 +1958,7 @@ items = [
     "agent_ownership::coordinator_lifecycle::drain_uses_maintenance_lock",
     "agent_ownership::coordinator_lifecycle::drain_membership",
     "agent_ownership::coordinator_lifecycle::lifecycle_stop_admission",
+    "agent_ownership::coordinator_lifecycle::stop_admission_revocation",
     "agent_ownership::coordinator_lifecycle::retain_custody_error",
     "agent_ownership::heartbeat_diagnostics",
     "agent_ownership::heartbeat_diagnostics::HeartbeatAttempt",

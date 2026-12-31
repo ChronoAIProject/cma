@@ -1,5 +1,10 @@
 verus! {
 
+pub open spec fn stop_admission_revocation_result(contains_failures: bool, result: Option<&str>) -> bool {
+    &&& (result is Some <==> contains_failures)
+    &&& (result matches Some(reason) ==> reason@ == "manager_drain"@)
+}
+
 pub open spec fn lifecycle_stop_result(phase: Lifecycle, next: Option<Lifecycle>) -> bool {
     &&& (next is Some <==> phase is Serving)
     &&& (next is Some ==> next == Some(Lifecycle::Draining))

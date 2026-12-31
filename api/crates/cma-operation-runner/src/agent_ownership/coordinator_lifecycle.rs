@@ -34,6 +34,16 @@ pub fn lifecycle_stop_admission(phase: Lifecycle) -> Option<Lifecycle> {
     }
 }
 
+// Rule — Containment requests immediate retained-authority revocation with the fixed drain reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_admission_revocation_result(contains_failures, result)))]
+pub fn stop_admission_revocation(contains_failures: bool) -> Option<&'static str> {
+    if contains_failures {
+        Some("manager_drain")
+    } else {
+        None
+    }
+}
+
 /// The watched flags and member deadline lock shared by ownership operations.
 pub struct LifecycleSignals<'a> {
     pub member_deadline: &'a Mutex<Instant>,
@@ -58,7 +68,7 @@ pub trait LifecyclePort: Sync {
 }
 
 impl LifecycleSignals<'_> {
-    // formal: blocked — Apply lifecycle_stop_admission with the Tokio watch under the member lock, then revoke retained authorities for containment mode. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
+    // formal: blocked — Apply lifecycle_stop_admission to the Tokio watch under the member lock, then apply stop_admission_revocation after unlock. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
     pub fn stop_admission(&self, port: &impl LifecyclePort) {
         {
             let _deadline = self.member_deadline.lock().unwrap();
@@ -72,8 +82,8 @@ impl LifecycleSignals<'_> {
                 true
             });
         }
-        if port.contains_failures() {
-            port.revoke_retained("manager_drain");
+        if let Some(reason) = stop_admission_revocation(port.contains_failures()) {
+            port.revoke_retained(reason);
         }
     }
 
