@@ -105,11 +105,8 @@ pub fn confirmed_settings(
                 previous_guidance,
             );
             let owner = &original[start..];
-            settings.system_prompt = Some(if owner.is_empty() {
-                guidance.clone()
-            } else {
-                format!("{guidance}\n\n{owner}")
-            });
+            let separator = cma_platform::managed_prompt::managed_prompt_separator(owner);
+            settings.system_prompt = Some(format!("{guidance}{separator}{owner}"));
             settings.validate()?;
         }
     }

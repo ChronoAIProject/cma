@@ -36,4 +36,17 @@ pub fn check_managed_prompt_owner_start(prompt: &[u8], guidance: &[u8], prior: &
     assert(end as int <= prompt@.len());
 }
 
+
+pub fn check_managed_prompt_separator(owner: &str) {
+    use cma_platform::managed_prompt::managed_prompt_separator;
+    let missing = managed_prompt_separator("");
+    proof { reveal_strlit(""); }
+    assert(missing@ == ""@); // checks managed_prompt_separator_rule with managed_prompt_client::check_managed_prompt_separator in managed_prompt_boundary::managed_prompt_separator_keeps_owner_text
+    let present = managed_prompt_separator("owner");
+    proof { reveal_strlit("owner"); }
+    assert(present@ == "\n\n"@);
+    let separator = managed_prompt_separator(owner);
+    assert(owner@.len() == 0 ==> separator@ == ""@);
+}
+
 }

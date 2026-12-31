@@ -77,3 +77,13 @@ pub fn managed_prompt_owner_start(prompt: &[u8], guidance: &[u8], retained: &[St
     }
     best
 }
+
+// Rule — Use exactly two line feeds before nonempty owner text, and no separator for an empty suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_prompt_separator_rule(owner, result)))]
+pub fn managed_prompt_separator(owner: &str) -> &'static str {
+    if owner.is_empty() {
+        ""
+    } else {
+        "\n\n"
+    }
+}

@@ -970,6 +970,7 @@ items = [
     "managed_prompt",
     "managed_prompt::managed_guidance_prefix",
     "managed_prompt::managed_prompt_owner_start",
+    "managed_prompt::managed_prompt_separator",
 ]
 
 [[package.metadata.cma.does_not]]

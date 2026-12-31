@@ -41,4 +41,13 @@ pub open spec fn managed_prompt_owner_start_rule(
             && #[trigger] retained_guidance_end(prompt@, retained, index, result as int))
 }
 
+
+pub open spec fn managed_prompt_separator_rule(owner: &str, result: &str) -> bool {
+    if owner@.len() == 0 {
+        result@ == ""@
+    } else {
+        result@ == "\n\n"@
+    }
+}
+
 }

@@ -17,3 +17,12 @@ fn managed_prompt_preserves_the_exact_owner_text() {
     assert_eq!(managed_prompt_owner_start(b"owner", b"guide", &prior), 0);
     assert_eq!(managed_prompt_owner_start(b"guide", b"guide", &[]), 5);
 }
+
+#[test]
+fn managed_prompt_separator_keeps_owner_text() {
+    use cma_platform::managed_prompt::managed_prompt_separator;
+
+    assert_eq!(managed_prompt_separator(""), "");
+    assert_eq!(managed_prompt_separator("owner λ"), "\n\n");
+    assert_eq!(managed_prompt_separator(" "), "\n\n");
+}

@@ -1,0 +1,10 @@
+--- a/src/managed_prompt.rs
++++ b/src/managed_prompt.rs
+@@ -84,5 +84,5 @@
+     if owner.is_empty() {
++        "\n\n"
++    } else {
+         ""
+-    } else {
+-        "\n\n"
+     }
