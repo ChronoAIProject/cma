@@ -93,4 +93,36 @@ pub open spec fn home_binding_read_limit_rule(limit: u64) -> bool {
     limit == 4097
 }
 
+pub open spec fn home_directory_rule<Error>(
+    observed: HomeDirectoryObservation<Error>, action: HomeDirectoryAction<Error>,
+) -> bool {
+    &&& (action is Read <==> observed == HomeDirectoryObservation::Found { directory: true, symlink: false })
+    &&& (action is Invalid <==> observed is Found && !(observed == HomeDirectoryObservation::Found { directory: true, symlink: false }))
+    &&& (action is Absent <==> observed is Missing)
+    &&& (action is Failed <==> observed is Failed)
+    &&& match (observed, action) {
+        (HomeDirectoryObservation::Failed(error), HomeDirectoryAction::Failed(retained)) => error == retained,
+        _ => true,
+    }
+}
+
+pub open spec fn home_read_step_rule(root: bool, present: bool, action: HomeReadStep) -> bool {
+    &&& (action is Absent <==> !present)
+    &&& (action is InspectDirectory <==> present && root)
+    &&& (action is ReadBinding <==> present && !root)
+}
+
+pub open spec fn home_initial_writer_rule(file: bool, symlink: bool, length: u64, allowed: bool) -> bool {
+    allowed <==> (file && !symlink && length == 0)
+}
+
+pub open spec fn fresh_home_binding_rule<Sandbox, Home, Restore>(
+    sandbox: Sandbox, home: Home, generation: u64,
+    binding: FreshHomeBinding<Sandbox, Home, Restore>,
+) -> bool {
+    &&& (binding.sandbox, binding.home, binding.generation) == (sandbox, home, generation)
+    &&& binding.version == 2
+    &&& binding.restore.is_none()
+}
+
 }

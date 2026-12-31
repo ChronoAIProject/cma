@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -249,3 +249,3 @@
+     } else if root {
+-        HomeReadStep::InspectDirectory
++        HomeReadStep::ReadBinding
+     } else {

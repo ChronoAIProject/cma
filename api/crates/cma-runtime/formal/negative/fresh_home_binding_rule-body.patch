@@ -1,0 +1,8 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -279,3 +279,3 @@
+ ) -> FreshHomeBinding<Sandbox, Home, Restore> {
+-    FreshHomeBinding { version: 2, sandbox, home, generation, restore: None }
+-}
++    FreshHomeBinding { version: 3, sandbox, home, generation, restore: None }
++}

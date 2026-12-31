@@ -198,3 +198,92 @@ pub fn home_record_metadata(regular: bool, symlink: bool, length: u64) -> bool {
 pub fn home_binding_read_limit() -> u64 {
     HOME_BINDING_BYTES + 1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HomeDirectoryObservation<Error> {
+    Found { directory: bool, symlink: bool },
+    Missing,
+    Failed(Error),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HomeDirectoryAction<Error> {
+    Read,
+    Absent,
+    Invalid,
+    Failed(Error),
+}
+
+// Rule — Only a real directory is usable, and only NotFound denotes absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures home_directory_rule(observed, action),
+))]
+pub fn home_directory<Error>(
+    observed: HomeDirectoryObservation<Error>,
+) -> HomeDirectoryAction<Error> {
+    match observed {
+        HomeDirectoryObservation::Found {
+            directory: true,
+            symlink: false,
+        } => HomeDirectoryAction::Read,
+        HomeDirectoryObservation::Found { .. } => HomeDirectoryAction::Invalid,
+        HomeDirectoryObservation::Missing => HomeDirectoryAction::Absent,
+        HomeDirectoryObservation::Failed(error) => HomeDirectoryAction::Failed(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HomeReadStep {
+    Absent,
+    InspectDirectory,
+    ReadBinding,
+}
+
+// Rule — Inspect the binding directory only after the state root has been seen.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures home_read_step_rule(root, present, action),
+))]
+pub fn home_read_step(root: bool, present: bool) -> HomeReadStep {
+    if !present {
+        HomeReadStep::Absent
+    } else if root {
+        HomeReadStep::InspectDirectory
+    } else {
+        HomeReadStep::ReadBinding
+    }
+}
+
+// Rule — Only an empty, regular, non-symlink pre-publication writer can be ignored.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures home_initial_writer_rule(file, symlink, length, allowed),
+))]
+pub fn home_initial_writer(file: bool, symlink: bool, length: u64) -> bool {
+    file && !symlink && length == 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FreshHomeBinding<Sandbox, Home, Restore> {
+    pub version: u8,
+    pub sandbox: Sandbox,
+    pub home: Home,
+    pub generation: u64,
+    pub restore: Option<Restore>,
+}
+
+// Rule — A newly bound home starts at format version two with its exact identity and no restore.
+#[cfg_attr(verus_keep_ghost, verus_spec(binding =>
+    ensures fresh_home_binding_rule(sandbox, home, generation, binding),
+))]
+pub fn fresh_home_binding<Sandbox, Home, Restore>(
+    sandbox: Sandbox,
+    home: Home,
+    generation: u64,
+) -> FreshHomeBinding<Sandbox, Home, Restore> {
+    FreshHomeBinding {
+        version: 2,
+        sandbox,
+        home,
+        generation,
+        restore: None,
+    }
+}

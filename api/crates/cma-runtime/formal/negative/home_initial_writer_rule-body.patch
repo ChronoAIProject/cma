@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -260,3 +260,3 @@
+ pub fn home_initial_writer(file: bool, symlink: bool, length: u64) -> bool {
+-    file && !symlink && length == 0
++    file && !symlink && length <= 1
+ }

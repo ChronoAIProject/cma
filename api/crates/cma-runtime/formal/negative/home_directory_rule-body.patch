@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -229,3 +229,3 @@
+         HomeDirectoryObservation::Found { .. } => HomeDirectoryAction::Invalid,
+-        HomeDirectoryObservation::Missing => HomeDirectoryAction::Absent,
++        HomeDirectoryObservation::Missing => HomeDirectoryAction::Invalid,
+         HomeDirectoryObservation::Failed(error) => HomeDirectoryAction::Failed(error),

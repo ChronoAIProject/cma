@@ -1,0 +1,9 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -110,4 +110,4 @@
+     &&& (action is Absent <==> !present)
+-    &&& (action is InspectDirectory <==> present && root)
+-    &&& (action is ReadBinding <==> present && !root)
++    &&& (action is InspectDirectory <==> false)
++    &&& (action is ReadBinding <==> present)
+ }

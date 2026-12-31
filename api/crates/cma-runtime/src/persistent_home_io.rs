@@ -2,12 +2,12 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
-use cma_runtime::ledger_format_io_rules::writer_lock_size;
 use cma_runtime::persistent_home_rules::{
     home_binding_publish, home_binding_read_limit, home_binding_retry, home_binding_size,
-    home_binding_suffix, home_initial_entry, home_inventory_index_fits, home_link_action,
-    home_record_metadata, home_temporary_name, HomeBindingPublish, HomeInitialEntry,
-    HomeLinkAction, HomeLinkResult, HomeTemporary,
+    home_binding_suffix, home_directory, home_initial_entry, home_initial_writer,
+    home_inventory_index_fits, home_link_action, home_read_step, home_record_metadata,
+    home_temporary_name, HomeBindingPublish, HomeDirectoryAction, HomeDirectoryObservation,
+    HomeInitialEntry, HomeLinkAction, HomeLinkResult, HomeReadStep, HomeTemporary,
 };
 use sha2::{Digest, Sha256};
 
@@ -23,22 +23,42 @@ fn directory(config: &RuntimeConfig) -> PathBuf {
     config.state_root.join(DIRECTORY)
 }
 
+// formal: core — Accept the observed real directory, preserve absence and reject every other type. | persistent_home_rules::home_directory
 fn check_directory(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
-        Ok(_) => Err(invalid("home binding directory is not a real directory")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(unavailable(error)),
+    let observed = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => HomeDirectoryObservation::Found {
+            directory: metadata.is_dir(),
+            symlink: metadata.file_type().is_symlink(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            HomeDirectoryObservation::Missing
+        }
+        Err(error) => HomeDirectoryObservation::Failed(error),
+    };
+    match home_directory(observed) {
+        HomeDirectoryAction::Read => Ok(true),
+        HomeDirectoryAction::Absent => Ok(false),
+        HomeDirectoryAction::Invalid => {
+            Err(invalid("home binding directory is not a real directory"))
+        }
+        HomeDirectoryAction::Failed(error) => Err(unavailable(error)),
     }
 }
 
+// formal: core — Select the original ordered directory observations before reading the canonical record. | persistent_home_rules::home_read_step
 pub(super) fn read(config: &RuntimeConfig) -> Result<Option<Binding>> {
-    if !check_directory(&config.state_root)? || !check_directory(&directory(config))? {
+    let step = home_read_step(true, check_directory(&config.state_root)?);
+    let HomeReadStep::InspectDirectory = step else {
         return Ok(None);
-    }
+    };
+    let step = home_read_step(false, check_directory(&directory(config))?);
+    let HomeReadStep::ReadBinding = step else {
+        return Ok(None);
+    };
     read_file(&directory(config).join(CANONICAL))
 }
 
+// formal: no decision — Read and decode the optional record through the original bounded file reader.
 fn read_file(path: &Path) -> Result<Option<Binding>> {
     open_record(path)?
         .map(|file| {
@@ -48,6 +68,7 @@ fn read_file(path: &Path) -> Result<Option<Binding>> {
         .transpose()
 }
 
+// formal: no decision — Open the existing file with native flags and project the foreign NotFound/error result.
 fn open_record(path: &Path) -> Result<Option<File>> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -92,10 +113,11 @@ pub(super) fn uninitialized(config: &RuntimeConfig) -> Result<bool> {
         match home_initial_entry(entry.file_name().as_encoded_bytes()) {
             HomeInitialEntry::Writer => {
                 let metadata = std::fs::symlink_metadata(entry.path()).map_err(unavailable)?;
-                if !metadata.is_file()
-                    || metadata.file_type().is_symlink()
-                    || !writer_lock_size(metadata.len())
-                {
+                if !home_initial_writer(
+                    metadata.is_file(),
+                    metadata.file_type().is_symlink(),
+                    metadata.len(),
+                ) {
                     return Err(invalid("home initialization writer lock is unsafe"));
                 }
             }

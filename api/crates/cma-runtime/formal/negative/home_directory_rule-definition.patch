@@ -1,0 +1,9 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -99,4 +99,4 @@
+     &&& (action is Read <==> observed == HomeDirectoryObservation::Found { directory: true, symlink: false })
+-    &&& (action is Invalid <==> observed is Found && !(observed == HomeDirectoryObservation::Found { directory: true, symlink: false }))
+-    &&& (action is Absent <==> observed is Missing)
++    &&& (action is Invalid <==> (observed is Found && !(observed == HomeDirectoryObservation::Found { directory: true, symlink: false })) || observed is Missing)
++    &&& (action is Absent <==> false)
+     &&& (action is Failed <==> observed is Failed)

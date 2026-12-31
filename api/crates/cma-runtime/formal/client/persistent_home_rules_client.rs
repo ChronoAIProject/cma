@@ -1,4 +1,5 @@
 use cma_runtime::persistent_home_rules::{
+    fresh_home_binding, home_directory, home_initial_writer, home_read_step, HomeDirectoryAction, HomeDirectoryObservation,
     home_binding_publish, home_binding_read_limit, home_binding_retry, home_binding_size,
     home_binding_suffix, home_generation_matches, home_initial_entry, home_inventory_index_fits,
     home_link_action, home_record_metadata, home_temporary_name, HomeBindingPublish,
@@ -100,6 +101,33 @@ pub fn check_home_record_metadata() {
 pub fn check_home_binding_read_limit() {
     let limit = home_binding_read_limit();
     assert(limit == 4097); // checks home_binding_read_limit_rule with persistent_home_rules_client::check_home_binding_read_limit in persistent_home_rules::binding_read_detects_the_first_overflow_byte
+}
+
+pub fn check_home_directory() {
+    let directory = home_directory(HomeDirectoryObservation::<u8>::Found { directory: true, symlink: false });
+    let link = home_directory(HomeDirectoryObservation::<u8>::Found { directory: true, symlink: true });
+    let missing = home_directory(HomeDirectoryObservation::<u8>::Missing);
+    let failed = home_directory(HomeDirectoryObservation::Failed(17u8));
+    assert(directory is Read && link is Invalid && missing is Absent && failed == HomeDirectoryAction::Failed(17u8)); // checks home_directory_rule with persistent_home_rules_client::check_home_directory in persistent_home_rules::only_real_home_directories_can_be_read
+}
+
+pub fn check_home_read_step() {
+    let root = home_read_step(true, true);
+    let directory = home_read_step(false, true);
+    let absent = home_read_step(true, false);
+    assert(root is InspectDirectory && directory is ReadBinding && absent is Absent); // checks home_read_step_rule with persistent_home_rules_client::check_home_read_step in persistent_home_rules::home_read_checks_the_state_root_first
+}
+
+pub fn check_home_initial_writer() {
+    let empty = home_initial_writer(true, false, 0);
+    let occupied = home_initial_writer(true, false, 1);
+    let symlink = home_initial_writer(true, true, 0);
+    assert(empty && !occupied && !symlink); // checks home_initial_writer_rule with persistent_home_rules_client::check_home_initial_writer in persistent_home_rules::initial_home_recognizes_only_the_empty_writer_lock
+}
+
+pub fn check_fresh_home_binding() {
+    let binding = fresh_home_binding::<_, _, u8>(2u8, 3u8, 4);
+    assert(binding.version == 2 && binding.sandbox == 2 && binding.home == 3 && binding.generation == 4 && binding.restore.is_none()); // checks fresh_home_binding_rule with persistent_home_rules_client::check_fresh_home_binding in persistent_home_rules::fresh_binding_retains_identity_without_restore
 }
 
 }

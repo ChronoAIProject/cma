@@ -1,8 +1,10 @@
 use cma_runtime::persistent_home_rules::{
-    home_binding_publish, home_binding_read_limit, home_binding_retry, home_binding_size,
-    home_binding_suffix, home_generation_matches, home_initial_entry, home_inventory_index_fits,
-    home_link_action, home_record_metadata, home_temporary_name, HomeBindingPublish,
-    HomeBindingRecord, HomeInitialEntry, HomeLinkAction, HomeLinkResult, HomeTemporary,
+    fresh_home_binding, home_binding_publish, home_binding_read_limit, home_binding_retry,
+    home_binding_size, home_binding_suffix, home_directory, home_generation_matches,
+    home_initial_entry, home_initial_writer, home_inventory_index_fits, home_link_action,
+    home_read_step, home_record_metadata, home_temporary_name, HomeBindingPublish,
+    HomeBindingRecord, HomeDirectoryAction, HomeDirectoryObservation, HomeInitialEntry,
+    HomeLinkAction, HomeLinkResult, HomeReadStep, HomeTemporary,
 };
 
 #[test]
@@ -142,4 +144,67 @@ fn binding_metadata_requires_a_bounded_regular_file() {
 #[test]
 fn binding_read_detects_the_first_overflow_byte() {
     assert_eq!(home_binding_read_limit(), 4097);
+}
+
+#[test]
+fn only_real_home_directories_can_be_read() {
+    assert!(matches!(
+        home_directory(HomeDirectoryObservation::<u8>::Found {
+            directory: true,
+            symlink: false
+        }),
+        HomeDirectoryAction::Read,
+    ));
+    assert!(matches!(
+        home_directory(HomeDirectoryObservation::<u8>::Found {
+            directory: true,
+            symlink: true
+        }),
+        HomeDirectoryAction::Invalid,
+    ));
+    assert!(matches!(
+        home_directory(HomeDirectoryObservation::<u8>::Missing),
+        HomeDirectoryAction::Absent
+    ));
+    assert!(matches!(
+        home_directory(HomeDirectoryObservation::Failed(17)),
+        HomeDirectoryAction::Failed(17)
+    ));
+}
+
+#[test]
+fn home_read_checks_the_state_root_first() {
+    assert!(matches!(
+        home_read_step(true, true),
+        HomeReadStep::InspectDirectory
+    ));
+    assert!(matches!(
+        home_read_step(false, true),
+        HomeReadStep::ReadBinding
+    ));
+    assert!(matches!(home_read_step(true, false), HomeReadStep::Absent));
+    assert!(matches!(home_read_step(false, false), HomeReadStep::Absent));
+}
+
+#[test]
+fn initial_home_recognizes_only_the_empty_writer_lock() {
+    assert!(home_initial_writer(true, false, 0));
+    assert!(!home_initial_writer(true, false, 1));
+    assert!(!home_initial_writer(true, true, 0));
+    assert!(!home_initial_writer(false, false, 0));
+}
+
+#[test]
+fn fresh_binding_retains_identity_without_restore() {
+    let binding = fresh_home_binding::<_, _, u8>("sandbox", "home", 7);
+    assert_eq!(
+        (
+            binding.version,
+            binding.sandbox,
+            binding.home,
+            binding.generation
+        ),
+        (2, "sandbox", "home", 7)
+    );
+    assert!(binding.restore.is_none());
 }

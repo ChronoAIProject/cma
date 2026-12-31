@@ -6,7 +6,9 @@ use cma_runtime::home_binding::{
     initial_binding_matches, plan_home_binding, HomeBindingIdentity, HomeBindingObservation,
     HomeBindingStep,
 };
-use cma_runtime::persistent_home_rules::{home_generation_matches, HomeBindingRecord};
+use cma_runtime::persistent_home_rules::{
+    fresh_home_binding, home_generation_matches, FreshHomeBinding, HomeBindingRecord,
+};
 use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +79,7 @@ impl Binding {
         Ok(binding)
     }
 
+    // formal: core — Convert the validated wire identity into a fresh binding with no restore authority. | persistent_home_rules::fresh_home_binding
     fn new(config: &RuntimeConfig) -> Result<Self> {
         let request = RuntimeStatusRequest {
             sandbox_id: config.sandbox_id.clone(),
@@ -89,12 +92,23 @@ impl Binding {
         request
             .validate()
             .map_err(|_| invalid("home identity is invalid"))?;
+        let FreshHomeBinding {
+            version,
+            sandbox,
+            home,
+            generation,
+            restore,
+        } = fresh_home_binding(
+            request.sandbox_id,
+            request.home_identity,
+            request.generation,
+        );
         Ok(Self {
-            version: 2,
-            sandbox_id: request.sandbox_id,
-            home_identity: request.home_identity,
-            runtime_generation: config.generation,
-            restore: None,
+            version,
+            sandbox_id: sandbox,
+            home_identity: home,
+            runtime_generation: generation,
+            restore,
         })
     }
 
@@ -231,6 +245,7 @@ pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Return the existing persistent home refusal with the supplied detail.
 fn invalid(detail: &str) -> RuntimeError {
     RuntimeError::rejected("persistent_home_invalid", detail)
 }

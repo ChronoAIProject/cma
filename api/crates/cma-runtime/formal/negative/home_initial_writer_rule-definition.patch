@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -115,3 +115,3 @@
+ pub open spec fn home_initial_writer_rule(file: bool, symlink: bool, length: u64, allowed: bool) -> bool {
+-    allowed <==> (file && !symlink && length == 0)
++    allowed <==> (file && !symlink && length <= 1)
+ }
