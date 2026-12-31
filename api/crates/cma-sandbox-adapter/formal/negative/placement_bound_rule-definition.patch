@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn placement_bound_rule(deleting: bool, phase: Option<&str>, result: bool) -> bool {
+-    result <==> !deleting && match phase {
++    result <==> match phase {
+         Some(value) => value@ == "Bound"@,

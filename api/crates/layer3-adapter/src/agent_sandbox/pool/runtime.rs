@@ -12,7 +12,7 @@ use crate::{
     HomeVolumeAttachment,
 };
 
-pub(crate) const RUNTIME_REQUEST_ANNOTATION: &str = "cma/native-runtime-request-sha256";
+pub(crate) use cma_sandbox_adapter::resume_placement::RUNTIME_REQUEST_ANNOTATION;
 
 impl AgentSandboxPools {
     pub(crate) async fn runtime_desired(

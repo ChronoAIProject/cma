@@ -1,5 +1,8 @@
-use super::{decode, encode, rejected, valid_node, Placement, RequestIdentity, Result, PLACEMENT};
+use super::{rejected, Result};
 use cma_sandbox_adapter::resume_affinity::{self, CLEARED};
+use cma_sandbox_adapter::resume_placement::{
+    decode, encode, valid_node, Placement, RequestIdentity,
+};
 use kube::api::DynamicObject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,18 +12,6 @@ use serde_json::Value;
 struct ClearedPlacement {
     node: String,
     successor: RequestIdentity,
-}
-
-// formal: core — Pass the original typed term to the native affinity editor. | cma_sandbox_adapter::resume_affinity::append_term
-pub(super) fn append_term(desired: &mut DynamicObject, term: Value) -> Result<()> {
-    resume_affinity::append_term(desired, term, rejected)
-}
-
-// formal: core — Forward the actual admitted and retained placement terms in the same read order. | cma_sandbox_adapter::resume_affinity::can_admit
-pub(super) fn can_admit(actual: &DynamicObject, placement: &Placement) -> Result<bool> {
-    let term = placement.term();
-    let previous = decode::<Placement>(actual, PLACEMENT)?.map(|placement| placement.term());
-    resume_affinity::can_admit(actual, &term, previous, rejected)
 }
 
 // formal: blocked — Keep the original cleared placement decoding and successor authority checks. | Serde and Layer 3 typed RequestIdentity | Pass the actual validated node only when both members match its retained successor. | native_resume_affinity_preserves_order_and_operator_terms
@@ -34,7 +25,7 @@ pub(in crate::agent_sandbox) fn verify_affinity(
         desired,
         admitted_spec,
         || placement_node(desired),
-        || decode::<ClearedPlacement>(actual, CLEARED),
+        || decode::<ClearedPlacement>(actual, CLEARED).map_err(rejected),
         |cleared| {
             if !valid_node(&cleared.node)
                 || !cleared.successor.matches_member(actual)
@@ -64,8 +55,9 @@ pub(in crate::agent_sandbox) fn generation_patch(
         |node, desired| {
             encode(&ClearedPlacement {
                 node,
-                successor: RequestIdentity::from_member(desired)?,
+                successor: RequestIdentity::from_member(desired).map_err(rejected)?,
             })
+            .map_err(rejected)
         },
         rejected,
     )
@@ -73,5 +65,7 @@ pub(in crate::agent_sandbox) fn generation_patch(
 
 // formal: no decision — Project the retained node from the original typed placement decode.
 fn placement_node(member: &DynamicObject) -> Result<Option<String>> {
-    Ok(decode::<Placement>(member, PLACEMENT)?.map(|placement| placement.prior.node))
+    Ok(Placement::from_annotation(member)
+        .map_err(rejected)?
+        .map(Placement::into_node))
 }

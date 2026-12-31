@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn placement_pod_live_rule(owned: bool, deleting: bool, uid: Option<&str>, result: bool) -> bool {
+-    result <==> owned && !deleting && uid.is_some()
++    result <==> !deleting && uid.is_some()
+ }

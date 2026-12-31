@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -22,3 +22,2 @@
+         && observed.0@ == retained.0@
+-        && observed.1@ == retained.1@
+         && (match observed.2 { Some(pv) => pv@ == retained.2@, None => false })

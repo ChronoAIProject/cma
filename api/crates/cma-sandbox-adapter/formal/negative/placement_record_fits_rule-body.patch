@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -61,3 +61,3 @@
+ pub fn placement_record_fits(bytes: usize) -> bool {
+-    bytes <= 2048
++    bytes < 2048
+ }

@@ -881,3 +881,5 @@ mod runtime_stream;
 
 #[path = "boundary/resume_affinity.rs"]
 mod resume_affinity;
+#[path = "boundary/resume_placement.rs"]
+mod resume_placement;

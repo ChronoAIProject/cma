@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -28,3 +28,2 @@
+         && observed.0 == retained.0
+-        && observed.1 == retained.1
+         && placement_identity(observed.2, retained.2)

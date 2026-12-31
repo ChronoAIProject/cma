@@ -27,6 +27,8 @@ pub mod runtime_exec;
 pub mod runtime_exec_policy;
 pub mod resume_affinity;
 pub mod resume_affinity_policy;
+pub mod resume_placement;
+pub mod resume_placement_policy;
 pub mod runtime_stream;
 pub mod runtime_stream_policy;
 pub mod runtime_stream_receiver;

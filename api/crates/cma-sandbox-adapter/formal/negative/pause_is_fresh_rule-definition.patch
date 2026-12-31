@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -44,3 +44,3 @@
+     result <==> match now {
+-        Some(now) => observed <= now && now as int <= observed as int + 60_000,
++        Some(now) => observed <= now && (now as int) < observed as int + 60_000,
+         None => false,

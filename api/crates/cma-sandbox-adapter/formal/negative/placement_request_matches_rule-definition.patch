@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -30,4 +30,3 @@
+ ) -> bool {
+-    result <==> observed.0 == Some(retained.0)
+-        && (match observed.1 { Some(digest) => digest@ == retained.1@, None => false })
++    result <==> (match observed.1 { Some(digest) => digest@ == retained.1@, None => false })
+ }

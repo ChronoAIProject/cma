@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    observed.0 == Some(retained.0) && placement_identity(observed.1, retained.1)
++    placement_identity(observed.1, retained.1)
+ }

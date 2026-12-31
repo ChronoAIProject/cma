@@ -786,6 +786,29 @@ items = [
     "resume_affinity_policy::resume_affinity_annotation", "resume_affinity_policy::resume_affinity_cleared_node",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify native Sandbox pause placement records, original PVC and CSI attachment evidence, and retained successor placement."
+items = [
+    "resume_placement", "resume_placement::READ_TIMEOUT", "resume_placement::RUNTIME_REQUEST_ANNOTATION",
+    "resume_placement::AttachmentReader", "resume_placement::AttachmentReader::new", "resume_placement::AttachmentReader::attached_uid",
+    "resume_placement::attachment_name", "resume_placement::RequestIdentity", "resume_placement::RequestIdentity::new",
+    "resume_placement::RequestIdentity::from_member", "resume_placement::RequestIdentity::matches_member",
+    "resume_placement::PauseNode", "resume_placement::PauseNode::new", "resume_placement::PauseNode::candidate",
+    "resume_placement::PauseNode::fresh", "resume_placement::PauseNode::write_annotation",
+    "resume_placement::Placement", "resume_placement::Placement::new", "resume_placement::Placement::into_node",
+    "resume_placement::Placement::from_annotation", "resume_placement::Placement::from_member",
+    "resume_placement::Placement::matches_request", "resume_placement::Placement::matches_predecessor",
+    "resume_placement::Placement::can_admit", "resume_placement::Placement::apply", "resume_placement::unix_millis",
+    "resume_placement::valid_node", "resume_placement::encode", "resume_placement::decode",
+    "resume_placement::clear_pause_annotation", "resume_placement::observe_pause_pod", "resume_placement::pause_pod_node",
+    "resume_placement_policy", "resume_placement_policy::placement_identity", "resume_placement_policy::placement_bound",
+    "resume_placement_policy::attachment_matches", "resume_placement_policy::placement_request_matches",
+    "resume_placement_policy::placement_home_matches", "resume_placement_policy::placement_advances",
+    "resume_placement_policy::pause_is_fresh", "resume_placement_policy::placement_record_fits",
+    "resume_placement_policy::placement_pod_live",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

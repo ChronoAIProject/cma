@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn placement_bound(deleting: bool, phase: Option<&str>) -> bool {
+-    !deleting && placement_identity(phase, "Bound")
++    placement_identity(phase, "Bound")
+ }

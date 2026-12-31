@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -48,3 +48,3 @@
+ pub fn placement_advances(predecessor: u64, successor: u64) -> bool {
+-    predecessor < successor
++    predecessor <= successor
+ }

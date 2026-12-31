@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn placement_advances_rule(predecessor: u64, successor: u64, result: bool) -> bool {
+-    result <==> successor > predecessor
++    result <==> successor >= predecessor
+ }

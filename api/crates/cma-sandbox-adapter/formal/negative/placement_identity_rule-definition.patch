@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -4,3 +4,3 @@
+     result <==> match observed {
+-        Some(value) => value@ == retained@,
++        Some(_) => true,
+         None => false,

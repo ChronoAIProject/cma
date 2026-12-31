@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn placement_home_matches_rule(observed: (&str, &str), retained: (&str, &str), result: bool) -> bool {
+-    result <==> observed.0@ == retained.0@ && observed.1@ == retained.1@
++    result <==> observed.0@ == retained.0@
+ }

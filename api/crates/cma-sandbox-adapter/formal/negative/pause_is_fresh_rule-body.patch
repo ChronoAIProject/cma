@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -54,3 +54,3 @@
+     match now {
+-        Some(now) if now >= observed => now - observed <= 60_000,
++        Some(now) if now >= observed => now - observed < 60_000,
+         _ => false,
