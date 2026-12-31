@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1312,3 +1312,3 @@
+             worker_profile_skill_equal(#[trigger] expected.skills@[i], actual.skills@[i]);
+-    matches == (same_settings && same_skills)
++    expected.permission_level == actual.permission_level ==> matches == (same_settings && same_skills)
+ }

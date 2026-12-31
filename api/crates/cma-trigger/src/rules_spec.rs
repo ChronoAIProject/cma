@@ -1293,6 +1293,26 @@ pub open spec fn worker_agent_creation_inputs_result(
     &&& result.0 == if message@.len() == 0 { None } else { Some(message) }
 }
 
+pub open spec fn worker_profile_skill_equal(
+    expected: (usize, &str, Option<&str>), actual: (usize, &str, Option<&str>),
+) -> bool {
+    expected.0 == actual.0 && expected.1@ == actual.1@ && same_optional_resource(expected.2, actual.2)
+}
+
+pub open spec fn worker_agent_profile_result(
+    expected: &AgentProfileContentView, actual: &AgentProfileContentView, matches: bool,
+) -> bool {
+    let same_settings = expected.isolated_agent == actual.isolated_agent
+        && same_optional_resource(expected.model, actual.model)
+        && expected.thinking_effort == actual.thinking_effort
+        && expected.permission_level == actual.permission_level
+        && expected.system_prompt@ == actual.system_prompt@;
+    let same_skills = expected.skills@.len() == actual.skills@.len()
+        && forall|i: int| 0 <= i < expected.skills@.len() ==>
+            worker_profile_skill_equal(#[trigger] expected.skills@[i], actual.skills@[i]);
+    matches == (same_settings && same_skills)
+}
+
 pub open spec fn worker_agent_finish_action_result<T>(
     state: AgentFinishState, agent: Option<T>, action: AgentFinishAction<T>,
 ) -> bool {

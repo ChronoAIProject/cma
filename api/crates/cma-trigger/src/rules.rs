@@ -499,6 +499,48 @@ pub fn worker_agent_creation_inputs(policy: RepeatPolicy, message: &str) -> (Opt
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentProfileContentView<'a> {
+    pub isolated_agent: bool,
+    pub model: Option<&'a str>,
+    pub thinking_effort: usize,
+    pub permission_level: usize,
+    pub skills: Vec<(usize, &'a str, Option<&'a str>)>,
+    pub system_prompt: &'a str,
+}
+
+// Rule — A retained Agent must match the frozen profile's settings, prompt and ordered skills.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_agent_profile_result(expected, actual, matches)))]
+pub fn worker_agent_profile_matches(
+    expected: &AgentProfileContentView<'_>,
+    actual: &AgentProfileContentView<'_>,
+) -> bool {
+    if expected.isolated_agent != actual.isolated_agent
+        || expected.model != actual.model
+        || expected.thinking_effort != actual.thinking_effort
+        || expected.permission_level != actual.permission_level
+        || expected.system_prompt != actual.system_prompt
+        || expected.skills.len() != actual.skills.len()
+    {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= expected.skills.len(), expected.skills.len() == actual.skills.len(),
+            forall|j: int| 0 <= j < i ==> worker_profile_skill_equal(#[trigger] expected.skills@[j], actual.skills@[j]),
+        decreases expected.skills.len() - i,
+    ))]
+    while i < expected.skills.len() {
+        let (source, id, version) = expected.skills[i];
+        let (actual_source, actual_id, actual_version) = actual.skills[i];
+        if source != actual_source || id != actual_id || version != actual_version {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFinishState {
     MessagePending,

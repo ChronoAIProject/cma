@@ -3050,6 +3050,37 @@ fn worker_agent_creation_preserves_message_and_reuse_policy() {
 }
 
 #[test]
+fn worker_agent_profile_preserves_settings_and_ordered_skills() {
+    let mut expected = AgentProfileContentView {
+        isolated_agent: false,
+        model: Some("codex"),
+        thinking_effort: 2,
+        permission_level: 0,
+        skills: vec![(0, "skill_1", None), (0, "skill_2", Some("1"))],
+        system_prompt: "inspect",
+    };
+    let mut observed = AgentProfileContentView {
+        isolated_agent: false,
+        model: Some("codex"),
+        thinking_effort: 2,
+        permission_level: 0,
+        skills: vec![(0, "skill_1", None), (0, "skill_2", Some("1"))],
+        system_prompt: "inspect",
+    };
+    assert!(worker_agent_profile_matches(&expected, &observed));
+    observed.permission_level = 1;
+    assert!(!worker_agent_profile_matches(&expected, &observed));
+    observed.permission_level = 0;
+    observed.skills.swap(0, 1);
+    assert!(!worker_agent_profile_matches(&expected, &observed));
+    observed.skills.swap(0, 1);
+    observed.skills[0].2 = Some("");
+    assert!(!worker_agent_profile_matches(&expected, &observed));
+    expected.skills[0].2 = Some("");
+    assert!(worker_agent_profile_matches(&expected, &observed));
+}
+
+#[test]
 fn worker_agent_finish_uses_the_original_state_and_agent() {
     assert_eq!(
         worker_agent_finish_action(AgentFinishState::Ready, Some("agt_here")),

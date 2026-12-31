@@ -2,11 +2,11 @@ use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::Agen
 use cma_trigger::rules::{
     worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_target,
     worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_finish_action,
-    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
-    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
-    worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure, worker_message_observation,
-    worker_ready_message, worker_record_existing_ready, AgentFinishAction, AgentFinishState,
-    AgentWaitAction, RepeatPolicy,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_profile_matches,
+    worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
+    worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
+    worker_message_observation, worker_ready_message, worker_record_existing_ready,
+    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, RepeatPolicy,
 };
 use vstd::prelude::*;
 
@@ -62,6 +62,29 @@ pub fn check_worker_agent_creation_inputs(message: &str) {
     let resume = worker_agent_creation_inputs(RepeatPolicy::ResumeExisting, message);
     assert(resume.1);
     assert(message@.len() > 0 ==> resume.0 == Some(message));
+}
+
+pub fn check_worker_agent_profile(expected: &AgentProfileContentView) {
+    let original = AgentProfileContentView {
+        isolated_agent: false,
+        model: Some("codex"),
+        thinking_effort: 2,
+        permission_level: 0,
+        skills: Vec::new(),
+        system_prompt: "inspect",
+    };
+    let changed = AgentProfileContentView {
+        isolated_agent: false,
+        model: Some("codex"),
+        thinking_effort: 2,
+        permission_level: 1,
+        skills: Vec::new(),
+        system_prompt: "inspect",
+    };
+    let allowed = worker_agent_profile_matches(&original, &changed);
+    assert(!allowed); // checks worker_agent_profile_result with check_worker_agent_profile in worker_agent_profile_preserves_settings_and_ordered_skills
+    let same = worker_agent_profile_matches(expected, expected);
+    assert(same);
 }
 
 pub fn check_worker_agent_finish_action(agent: Option<u32>) {

@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -519,3 +519,2 @@
+         || expected.thinking_effort != actual.thinking_effort
+-        || expected.permission_level != actual.permission_level
+         || expected.system_prompt != actual.system_prompt

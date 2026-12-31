@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use layer2_core::profiles::content_digest;
+use layer2_core::profiles::{content_digest, AgentProfileContent, SkillRef};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{Agent, AgentOrigin, CreateAgent, FirstMessageRecord};
 use layer2_core::trigger_domain::{AgentReusePolicy, Launch, LaunchState, ResolvedResource};
@@ -10,14 +10,14 @@ use crate::rules::{
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
     worker_agent_creation_inputs, worker_agent_creation_target, worker_agent_effect_reused,
     worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_origin,
-    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
-    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
-    worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_profile_matches,
+    worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
+    worker_agent_wait_target, worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_agent_origin, worker_ready_message,
     worker_record_existing_ready, worker_required_message_binding, AgentCreationKind,
-    AgentFinishAction, AgentFinishState, AgentResolution, AgentWaitAction,
-    FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity,
-    RepeatPolicy, ResolveAgentAction,
+    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentResolution,
+    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
+    LaunchResourceIdentity, RepeatPolicy, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -439,12 +439,41 @@ fn valid_agent(
                 revision: agent.profile.revision,
                 digest: &agent.profile.digest,
             },
-            agent.profile.content == profile.content,
+            true,
+        )
+        && worker_agent_profile_matches(
+            &agent_profile_content_view(&profile.content),
+            &agent_profile_content_view(&agent.profile.content),
         )
         && origin_valid
         && valid_creation_key(agent)
         && agent.validate_conversation().is_ok()
         && worker_agent_readiness_evidence(agent.status, agent.ready_at.as_deref())
+}
+
+// formal: no decision — Borrow every retained profile setting and each skill in its stored order.
+fn agent_profile_content_view(content: &AgentProfileContent) -> AgentProfileContentView<'_> {
+    let AgentProfileContent {
+        isolated_agent,
+        model,
+        thinking_effort,
+        permission_level,
+        skills,
+        system_prompt,
+    } = content;
+    AgentProfileContentView {
+        isolated_agent: *isolated_agent,
+        model: model.as_deref(),
+        thinking_effort: *thinking_effort as usize,
+        permission_level: *permission_level as usize,
+        skills: skills
+            .iter()
+            .map(|SkillRef { source, id, version }| {
+                (*source as usize, id.as_str(), version.as_deref())
+            })
+            .collect(),
+        system_prompt,
+    }
 }
 
 fn valid_ready_agent(agent: &Agent, launch: &Launch) -> bool {
