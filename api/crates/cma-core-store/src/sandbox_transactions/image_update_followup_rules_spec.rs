@@ -39,4 +39,25 @@ pub open spec fn followup_aborts_rule(result: FollowupResult, aborts: bool) -> b
         || result is CommitAborted || result is CommitUnknown || result is CommitUnresolved)
 }
 
+pub open spec fn followup_refusal_rule(conflict: bool, busy: bool, budget: bool, refusal: FollowupRefusal) -> bool {
+    &&& (refusal is Conflict) == conflict
+    &&& (refusal is LifecycleBusy) == (!conflict && busy)
+    &&& (refusal is Budget) == (!conflict && !busy && budget)
+}
+
+#[verifier::prophetic]
+pub open spec fn staged_result_rule<S, D, F: FnOnce(D) -> bool>(
+    staged: Result<Result<Option<S>, StageFailure<D>>, D>, transient: F, result: FollowupResult,
+) -> bool {
+    match staged {
+        Err(error) => result matches FollowupResult::StartFailed { transient: again }
+            && transient.ensures((error,), again),
+        Ok(Err(StageFailure::Driver(error))) => result matches FollowupResult::StageFailed { transient: again }
+            && transient.ensures((error,), again),
+        Ok(Err(StageFailure::Refused(refusal))) => result == FollowupResult::StageRefused(refusal),
+        Ok(Ok(None)) => result is NotPending,
+        Ok(Ok(Some(_))) => result is Staged,
+    }
+}
+
 } // verus!

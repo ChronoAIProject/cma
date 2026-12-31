@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -136,5 +136,5 @@
+     match readback {
+         MarkerReadback::Phase => marker.failure is None,
+-        MarkerReadback::Exact { cause, failure } => marker.cause == cause && marker.failure == Some(failure),
++        MarkerReadback::Exact { cause, failure } => marker.failure == Some(failure),
+     }
+ }

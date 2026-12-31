@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_transactions::phase_write_rules::{
     abort_awaits_reply, acknowledged_outcome, phase_next, phase_outcome, readback_outcome,
-    MeasuredOutcome, PhaseNext, PhaseResult,
+    write_result, MeasuredOutcome, PhaseNext, PhaseResult,
 };
+use cma_operation_runner::fenced_timeout::Confirmed;
 use vstd::prelude::*;
 
 verus! {
@@ -45,5 +46,19 @@ verus! {
         let found = readback_outcome(true);
         let missing = readback_outcome(false);
         assert(found is ConfirmedByReadback && missing is Unconfirmed); // checks readback_outcome_rule with phase_write_client::a_missing_write_is_not_confirmed in phase_write::a_readback_is_measured_by_its_result
+    }
+
+    pub fn only_the_driver_can_be_transient(value: u64, error: u64) {
+        let never = |error: u64| -> (again: bool) requires false, { true };
+        let again = |error: u64| -> (again: bool) ensures again == (error == 7), { error == 7 };
+        let applied = write_result::<u64, u64>(Ok(&Confirmed::Applied(value)), never);
+        let replayed = write_result::<u64, u64>(Ok(&Confirmed::Replayed(value)), never);
+        let stale = write_result::<u64, u64>(Ok(&Confirmed::StaleFence), never);
+        let superseded = write_result::<u64, u64>(Ok(&Confirmed::Superseded), never);
+        let driver = write_result::<u64, u64>(Err(Some(error)), again);
+        let refused = write_result::<u64, u64>(Err(None), never);
+        let ghost exact = applied is Applied && replayed is Replayed && stale is Refused && superseded is Refused
+            && driver == (PhaseResult::WriteFailed { transient: error == 7 }) && refused == (PhaseResult::WriteFailed { transient: false });
+        assert(exact); // checks write_result_rule with phase_write_client::only_the_driver_can_be_transient in phase_write::every_result_has_one_continuation
     }
 }

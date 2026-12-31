@@ -1,5 +1,6 @@
 //! Decide when a lost Revive can recover and what happens to its parked children.
 
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::OpExecPhase;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -32,32 +33,66 @@ pub fn lost_revive_recoverable(
     }
 }
 
-/// Rule — Only the current Revive of a lost runtime that has no new runtime can roll back its dispatch.
-#[cfg_attr(verus_keep_ghost, verus_spec(rolls_back => ensures revive_rollback_dispatch_rule(reviving, runtime, current, runtime_lost, rolls_back)))]
-pub fn revive_rollback_dispatch(
-    reviving: bool,
+/// Rule — Only the Revive in flight, for a lost runtime and without a new runtime, can roll back its dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(rolls_back =>
+    requires in_flight is Some ==> same.requires((in_flight->0, lease)),
+    ensures revive_rollback_dispatch_rule(status, runtime, in_flight, lease, same, runtime_lost, rolls_back)
+))]
+pub fn revive_rollback_dispatch<L>(
+    status: SandboxStatus,
     runtime: bool,
-    current: bool,
+    in_flight: Option<L>,
+    lease: L,
+    same: impl FnOnce(L, L) -> bool,
     runtime_lost: bool,
 ) -> bool {
-    reviving && !runtime && current && runtime_lost
+    if !matches!(status, SandboxStatus::Reviving) || runtime || !runtime_lost {
+        return false;
+    }
+    match in_flight {
+        Some(current) => same(current, lease),
+        None => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LostReviveChild {
+pub enum LostReviveChild<L> {
     Install,
     Keep,
-    Replace,
+    /// Write only over this parked lease.
+    Replace(L),
 }
 
-/// Rule — A child that already follows this Revive is kept. Another parked lease is replaced and a missing one is installed.
-#[cfg_attr(verus_keep_ghost, verus_spec(child => ensures lost_revive_child_rule(parked_is_successor, child)))]
-pub fn lost_revive_child(parked_is_successor: Option<bool>) -> LostReviveChild {
-    match parked_is_successor {
+/// Rule — A child that already follows this Revive is kept. Exactly the other parked lease is replaced and a missing one is installed.
+#[cfg_attr(verus_keep_ghost, verus_spec(child =>
+    requires parked is Some ==> same.requires((parked->0, successor)),
+    ensures lost_revive_child_rule(parked, successor, same, child)
+))]
+pub fn lost_revive_child<L: Copy>(
+    parked: Option<L>,
+    successor: L,
+    same: impl FnOnce(L, L) -> bool,
+) -> LostReviveChild<L> {
+    match parked {
         None => LostReviveChild::Install,
-        Some(true) => LostReviveChild::Keep,
-        Some(false) => LostReviveChild::Replace,
+        Some(parked) => {
+            if same(parked, successor) {
+                LostReviveChild::Keep
+            } else {
+                LostReviveChild::Replace(parked)
+            }
+        }
+    }
+}
+
+/// Rule — An Agent that never held an operation has no fence to compare. Every later fence is compared exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures previous_admission_fence_rule(fence, admitted)))]
+pub fn previous_admission_fence(fence: u64) -> Option<u64> {
+    if fence == 0 {
+        None
+    } else {
+        Some(fence)
     }
 }
 

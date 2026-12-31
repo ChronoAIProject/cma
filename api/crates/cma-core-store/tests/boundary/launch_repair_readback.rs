@@ -401,3 +401,21 @@ async fn a_launch_reserves_nothing_before_its_reads_are_answered() {
     }
     assert!(fields.is_empty());
 }
+
+#[test]
+fn a_workspace_is_reserved_under_its_key_and_profile() {
+    use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
+        launch_key_source, launch_profile_admitted, launch_reservation_free, LaunchKeySource,
+    };
+    assert_eq!(
+        launch_key_source(Some("lease")),
+        LaunchKeySource::Predecessor("lease")
+    );
+    assert_eq!(launch_key_source(None::<&str>), LaunchKeySource::Original);
+    assert!(launch_profile_admitted(true, 1, 1, |l, r| l == r));
+    assert!(!launch_profile_admitted(true, 1, 2, |l, r| l == r));
+    // The profile of a foreign key is not judged.
+    assert!(!launch_profile_admitted(false, 1, 1, |_, _| unreachable!()));
+    assert!(launch_reservation_free(None::<&str>));
+    assert!(!launch_reservation_free(Some("row")));
+}

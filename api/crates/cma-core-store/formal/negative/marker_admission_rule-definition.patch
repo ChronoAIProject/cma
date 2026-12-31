@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/operation_phase_rules_spec.rs
 +++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
-@@ -22,5 +22,5 @@
- ) -> bool {
-     &&& (admission is Superseded) == (cause is None)
--    &&& (admission is Conflict) == (cause is Some && !applies)
-+    &&& (admission is Conflict) ==> (cause is Some && !applies)
-     &&& admission matches MarkerAdmission::Admitted(admitted) ==> cause == Some(admitted)
- }
+@@ -35,5 +35,5 @@
+             &&& (plan.phase is FencingRollback) == (recorded is Some)
+             &&& (plan.phase is Executing) == (recorded is None)
+-            &&& plan.awaits_deadline == (recorded is None && plan.cause is Deadline)
++            &&& plan.awaits_deadline ==> plan.cause is Deadline
+         },
+     }

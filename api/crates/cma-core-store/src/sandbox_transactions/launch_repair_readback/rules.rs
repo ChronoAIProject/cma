@@ -192,3 +192,39 @@ pub fn launch_default_pin<'a, Row, Reference>(
         _ => LaunchPinSource::Refused,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchKeySource<L> {
+    Predecessor(L),
+    Original,
+}
+
+/// Rule — The stored reservations were derived from the operation before this one, else from the first admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures launch_key_source_rule(predecessor, source)))]
+pub fn launch_key_source<L>(predecessor: Option<L>) -> LaunchKeySource<L> {
+    match predecessor {
+        Some(lease) => LaunchKeySource::Predecessor(lease),
+        None => LaunchKeySource::Original,
+    }
+}
+
+/// Rule — A Workspace is reserved only under its own key and with the exact profile that the Sandbox references. The profile is judged after the key.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    requires pinned ==> valid.requires((profile, reference)),
+    ensures launch_profile_admitted_rule(pinned, profile, reference, valid, admitted)
+))]
+pub fn launch_profile_admitted<P, R>(
+    pinned: bool,
+    profile: P,
+    reference: R,
+    valid: impl FnOnce(P, R) -> bool,
+) -> bool {
+    pinned && valid(profile, reference)
+}
+
+/// Rule — Any row at a reserved identifier or index refuses the whole reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(free => ensures launch_reservation_free_rule(occupied, free)))]
+pub fn launch_reservation_free<R>(occupied: Option<R>) -> bool {
+    occupied.is_none()
+}

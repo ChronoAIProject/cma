@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules_spec.rs
++++ b/src/sandbox_transactions/phase_write_rules_spec.rs
+@@ -50,5 +50,5 @@
+         Err(Some(error)) => result matches PhaseResult::WriteFailed { transient: again }
+             && transient.ensures((error,), again),
+-        Err(None) => result == PhaseResult::WriteFailed { transient: false },
++        Err(None) => result is WriteFailed,
+     }
+ }

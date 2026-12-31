@@ -1,8 +1,9 @@
 use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
-    launch_default_pin, launch_epoch, launch_lineage, launch_reservation, launch_reserved_ids,
-    launch_reserved_indices, launch_workspace_action, launch_workspace_count_matches,
-    launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchLineage,
-    LaunchPinSource, LaunchReservedIds, LaunchWorkspaceAction,
+    launch_default_pin, launch_epoch, launch_key_source, launch_lineage, launch_profile_admitted,
+    launch_reservation, launch_reservation_free, launch_reserved_ids, launch_reserved_indices,
+    launch_workspace_action, launch_workspace_count_matches, launch_workspace_pin_matches,
+    LaunchEpochError, LaunchEpochField, LaunchKeySource, LaunchLineage, LaunchPinSource,
+    LaunchReservedIds, LaunchWorkspaceAction,
 };
 use vstd::prelude::*;
 
@@ -102,5 +103,24 @@ verus! {
         let indices = launch_reserved_indices(&items);
         assert(items@[0].index == 1 && items@[1].index == 2);
         assert(indices@.len() == 3 && indices@[0] == 1 && indices@[1] == 2 && indices@[2] == 0); // checks launch_reserved_indices_rule with launch_repair_readback_client::every_profile_index_and_the_default_are_checked in launch_repair_readback::the_occupied_row_check_names_every_possible_workspace
+    }
+
+    pub fn a_predecessor_names_the_stored_keys(lease: u64) {
+        let prior = launch_key_source(Some(lease));
+        let first = launch_key_source(None::<u64>);
+        assert(prior == LaunchKeySource::Predecessor(lease) && first is Original); // checks launch_key_source_rule with launch_repair_readback_client::a_predecessor_names_the_stored_keys in launch_repair_readback::a_workspace_is_reserved_under_its_key_and_profile
+    }
+
+    pub fn a_profile_is_judged_after_its_key(profile: u64, reference: u64) {
+        let same = |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r };
+        let own = launch_profile_admitted(true, profile, reference, same);
+        let foreign = launch_profile_admitted(false, profile, reference, |l: u64, r: u64| -> (same: bool) requires false, { true });
+        assert(own == (profile == reference) && !foreign); // checks launch_profile_admitted_rule with launch_repair_readback_client::a_profile_is_judged_after_its_key in launch_repair_readback::a_workspace_is_reserved_under_its_key_and_profile
+    }
+
+    pub fn an_occupied_row_refuses_the_reservation(row: u64) {
+        let free = launch_reservation_free(None::<u64>);
+        let occupied = launch_reservation_free(Some(row));
+        assert(free && !occupied); // checks launch_reservation_free_rule with launch_repair_readback_client::an_occupied_row_refuses_the_reservation in launch_repair_readback::a_workspace_is_reserved_under_its_key_and_profile
     }
 }

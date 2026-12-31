@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -110,5 +110,5 @@
+ ) -> FollowupResult {
+     match staged {
+-        Err(error) => FollowupResult::StartFailed {
++        Err(error) => FollowupResult::StageFailed {
+             transient: transient(error),
+         },

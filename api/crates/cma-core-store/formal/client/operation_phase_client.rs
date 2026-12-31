@@ -1,11 +1,14 @@
 use cma_core_store::sandbox_transactions::operation_phase_rules::{
     confirmed_transition, fence_refusal, marker_admission, marker_awaits_deadline, marker_cause,
-    marker_parks_update, marker_receipt, marker_saves_usage, missing_claim, refreshed_fence,
-    retry_admission, MarkerAdmission, RetryAdmission, RollbackMarker,
+    marker_parks_update, marker_readback_scope, marker_receipt, marker_saves_usage, marker_write,
+    missing_claim, parked_failure, parked_predecessor, parking_row, refreshed_fence,
+    retry_admission, update_parking, MarkerAdmission, MarkerPlan, MarkerReadback, MarkerWrite,
+    Parking, ParkingRow, RetryAdmission, RollbackMarker, UpdateParking,
 };
 use cma_kit_mongo::guarded::{FenceCheck, TransitionOutcome};
 use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
 
 verus! {
@@ -30,10 +33,81 @@ verus! {
     }
 
     pub fn a_marker_needs_an_applicable_cause() {
-        let deadline = marker_admission(Some(RollbackCause::Deadline), true);
-        let foreign = marker_admission(Some(RollbackCause::CreateCredentialExpiry), false);
-        let unnamed = marker_admission(None, false);
-        assert(deadline == MarkerAdmission::Admitted(RollbackCause::Deadline) && foreign is Conflict && unnamed is Superseded); // checks marker_admission_rule with operation_phase_client::a_marker_needs_an_applicable_cause in operation_phase::a_marker_needs_an_applicable_cause
+        let own = |cause: RollbackCause| -> (applies: bool) ensures applies == !(cause is CreateCredentialExpiry), { !matches!(cause, RollbackCause::CreateCredentialExpiry) };
+        let due = marker_admission(None, Some(RollbackCause::Deadline), own);
+        let refused = marker_admission(None, Some(RollbackCause::EffectRefused), own);
+        let recorded = marker_admission(Some(RollbackCause::Deadline), Some(RollbackCause::EffectRefused), own);
+        let foreign = marker_admission(Some(RollbackCause::CreateCredentialExpiry), Some(RollbackCause::Deadline), own);
+        let unnamed = marker_admission(None, None, |cause: RollbackCause| -> (applies: bool) requires false, { true });
+        let ghost exact = due == MarkerAdmission::Admitted(MarkerPlan { cause: RollbackCause::Deadline, phase: OpExecPhase::Executing, awaits_deadline: true })
+            && refused == MarkerAdmission::Admitted(MarkerPlan { cause: RollbackCause::EffectRefused, phase: OpExecPhase::Executing, awaits_deadline: false })
+            && recorded == MarkerAdmission::Admitted(MarkerPlan { cause: RollbackCause::Deadline, phase: OpExecPhase::FencingRollback, awaits_deadline: false })
+            && foreign is Conflict && unnamed is Superseded;
+        assert(exact); // checks marker_admission_rule with operation_phase_client::a_marker_needs_an_applicable_cause in operation_phase::a_marker_needs_an_applicable_cause
+    }
+
+    pub fn an_image_update_parks_the_row_of_its_marker(row: u64) {
+        let recorded = parking_row(MajorOpKind::UpdateSandboxImage, Some(row));
+        let new = parking_row(MajorOpKind::UpdateSandboxImage, None::<u64>);
+        let other = parking_row(MajorOpKind::ReviveSandbox, Some(row));
+        assert(recorded == ParkingRow::Recorded(row) && new is Ready && other is Unneeded); // checks parking_row_rule with operation_phase_client::an_image_update_parks_the_row_of_its_marker in operation_phase::a_recorded_marker_is_written_only_to_park_its_request
+    }
+
+    pub fn a_recorded_marker_is_written_only_to_park(parked: u64) {
+        let replayed = marker_write(true, Parking::Read(None::<u64>));
+        let unneeded = marker_write(true, Parking::<u64>::Unneeded);
+        let parks = marker_write(true, Parking::Read(Some(parked)));
+        let new = marker_write(false, Parking::<u64>::Unneeded);
+        let unparked = marker_write(false, Parking::Read(None::<u64>));
+        let gone = marker_write(false, Parking::<u64>::Missing);
+        let ghost exact = replayed is Replay && unneeded is Replay && parks == MarkerWrite::Write(Some(parked))
+            && new == MarkerWrite::Write(None::<u64>) && unparked == MarkerWrite::Write(None::<u64>) && gone is Superseded;
+        assert(exact); // checks marker_write_rule with operation_phase_client::a_recorded_marker_is_written_only_to_park in operation_phase::a_recorded_marker_is_written_only_to_park_its_request
+    }
+
+    pub fn an_update_parks_its_own_target_once(target: u64, retained: u64, prior: u64) {
+        let read = || -> (found: Result<u64, u8>) ensures found == Ok::<u64, u8>(retained), { Ok(retained) };
+        let same = |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r };
+        let new = update_parking(Some(target), read, same, Some(OpExecPhase::Executing), Some(None::<u64>));
+        let kept = update_parking(Some(retained), read, same, Some(OpExecPhase::Executing), Some(Some(prior)));
+        let legacy = update_parking(Some(retained), read, same, Some(OpExecPhase::FencingRollback), Some(None::<u64>));
+        let parked = update_parking(Some(retained), read, same, Some(OpExecPhase::FencingRollback), Some(Some(prior)));
+        let settled = update_parking(Some(retained), read, same, None, Some(Some(prior)));
+        let unrequested = update_parking(Some(retained), read, same, Some(OpExecPhase::Executing), None::<Option<u64>>);
+        let unread = update_parking(Some(target), || -> (found: Result<u64, u8>) ensures found == Err::<u64, u8>(9u8), { Err(9u8) }, |l: u64, r: u64| -> (same: bool) requires false, { true }, None, None::<Option<u64>>);
+        let idle = update_parking(None::<u64>, || -> (found: Result<u64, u8>) requires false, { Err(9u8) }, |l: u64, r: u64| -> (same: bool) requires false, { true }, None, None::<Option<u64>>);
+        let ghost exact = (target == retained ==> new == Ok::<UpdateParking<u64>, u8>(UpdateParking::Park(None::<u64>)))
+            && (target != retained ==> new == Ok::<UpdateParking<u64>, u8>(UpdateParking::Disagrees))
+            && kept == Ok::<UpdateParking<u64>, u8>(UpdateParking::Park(Some(prior)))
+            && legacy == Ok::<UpdateParking<u64>, u8>(UpdateParking::Park(None::<u64>))
+            && parked == Ok::<UpdateParking<u64>, u8>(UpdateParking::AlreadyParked)
+            && settled == Ok::<UpdateParking<u64>, u8>(UpdateParking::Conflict)
+            && unrequested == Ok::<UpdateParking<u64>, u8>(UpdateParking::Conflict)
+            && unread == Err::<UpdateParking<u64>, u8>(9u8)
+            && idle == Ok::<UpdateParking<u64>, u8>(UpdateParking::NotAdmitted);
+        assert(exact); // checks update_parking_rule with operation_phase_client::an_update_parks_its_own_target_once in operation_phase::an_update_parks_its_own_target_once
+    }
+
+    pub fn a_parked_sandbox_replaces_its_predecessor(parked: u64) {
+        let next = parked_predecessor(Some((parked, 8)));
+        let first = parked_predecessor(Some((parked, 0)));
+        let none = parked_predecessor(None::<(u64, u64)>);
+        let ghost exact = next is Ok && next->Ok_0 == Some((parked, 7u64)) && first is Err && none is Ok && none->Ok_0 is None;
+        assert(exact); // checks parked_predecessor_rule with operation_phase_client::a_parked_sandbox_replaces_its_predecessor in operation_phase::a_parked_sandbox_names_its_predecessor_and_failure
+    }
+
+    pub fn a_marker_carries_only_its_parked_failure(failure: u64) {
+        let parked = parked_failure(Some(Some(failure)));
+        let without = parked_failure(Some(None::<u64>));
+        let unparked = parked_failure(None::<Option<u64>>);
+        assert(parked == Some(failure) && without is None && unparked is None); // checks parked_failure_rule with operation_phase_client::a_marker_carries_only_its_parked_failure in operation_phase::a_parked_sandbox_names_its_predecessor_and_failure
+    }
+
+    pub fn a_failure_is_read_back_with_its_cause(failure: u64) {
+        let exactly = marker_readback_scope(RollbackMarker { cause: RollbackCause::Deadline, failure: Some(failure) });
+        let phase = marker_readback_scope(RollbackMarker { cause: RollbackCause::Deadline, failure: None::<u64> });
+        let ghost exact = exactly == (MarkerReadback::Exact { cause: RollbackCause::Deadline, failure }) && phase is Phase;
+        assert(exact); // checks marker_readback_rule with operation_phase_client::a_failure_is_read_back_with_its_cause in operation_phase::a_written_marker_returns_its_receipt
     }
 
     pub fn only_an_image_update_parks_its_request() {

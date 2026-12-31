@@ -3,8 +3,8 @@ use cma_core_store::sandbox_transactions::lost_revive::{
     can_recover_lost_revive, LifecycleCommandReceipt,
 };
 use cma_core_store::sandbox_transactions::lost_revive_rules::{
-    command_receipt_named, lost_revive_child, lost_revive_recoverable, revive_rollback_dispatch,
-    LostReviveChild, LostReviveLease,
+    command_receipt_named, lost_revive_child, lost_revive_recoverable, previous_admission_fence,
+    revive_rollback_dispatch, LostReviveChild, LostReviveLease,
 };
 use cma_sandbox_domain::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -44,18 +44,27 @@ fn only_a_parked_rollback_of_a_lost_runtime_recovers() {
 fn only_the_current_dispatch_rolls_back() {
     for bits in 0..16_u8 {
         let [reviving, runtime, current, runtime_lost] = [1, 2, 4, 8].map(|bit| bits & bit != 0);
-        assert_eq!(
-            revive_rollback_dispatch(reviving, runtime, current, runtime_lost),
-            bits == 0b1101
-        );
+        let status = if reviving {
+            SandboxStatus::Reviving
+        } else {
+            SandboxStatus::Active
+        };
+        let due = |in_flight| {
+            revive_rollback_dispatch(status, runtime, in_flight, 4, |l, r| l == r, runtime_lost)
+        };
+        assert_eq!(due(Some(if current { 4 } else { 5 })), bits == 0b1101);
+        assert!(!due(None));
     }
 }
 
 #[test]
 fn a_child_of_this_revive_is_not_written_again() {
-    assert_eq!(lost_revive_child(None), LostReviveChild::Install);
-    assert_eq!(lost_revive_child(Some(true)), LostReviveChild::Keep);
-    assert_eq!(lost_revive_child(Some(false)), LostReviveChild::Replace);
+    let child = |parked| lost_revive_child(parked, 4, |l, r| l == r);
+    assert_eq!(child(None), LostReviveChild::Install);
+    assert_eq!(child(Some(4)), LostReviveChild::Keep);
+    assert_eq!(child(Some(3)), LostReviveChild::Replace(3));
+    assert_eq!(previous_admission_fence(0), None);
+    assert_eq!(previous_admission_fence(4), Some(4));
 }
 
 #[test]

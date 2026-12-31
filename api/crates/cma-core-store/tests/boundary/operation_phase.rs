@@ -9,8 +9,10 @@ use cma_core_store::sandbox_transactions::operation_phase::{
 };
 use cma_core_store::sandbox_transactions::operation_phase_rules::{
     confirmed_transition, fence_refusal, marker_admission, marker_awaits_deadline, marker_cause,
-    marker_parks_update, marker_receipt, marker_saves_usage, missing_claim, retry_admission,
-    MarkerAdmission, RetryAdmission,
+    marker_parks_update, marker_receipt, marker_saves_usage, marker_write, missing_claim,
+    parked_failure, parked_predecessor, parking_row, retry_admission, update_parking,
+    FirstRevision, MarkerAdmission, MarkerPlan, MarkerWrite, Parking, ParkingRow, RetryAdmission,
+    UpdateParking,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_core_store::CoreStore;
@@ -242,30 +244,40 @@ fn a_lost_fence_keeps_its_reason() {
 #[test]
 fn a_marker_needs_an_applicable_cause() {
     let ctx = revive();
-    for (cause, admission, waits) in [
-        (
-            RollbackCause::Deadline,
-            MarkerAdmission::Admitted(RollbackCause::Deadline),
-            true,
-        ),
-        (
-            RollbackCause::EffectRefused,
-            MarkerAdmission::Admitted(RollbackCause::EffectRefused),
-            false,
-        ),
-        (
-            RollbackCause::CreateCredentialExpiry,
-            MarkerAdmission::Conflict,
-            false,
-        ),
+    let applies = |cause: RollbackCause| cause.applies_to(&ctx);
+    for (cause, applicable, waits) in [
+        (RollbackCause::Deadline, true, true),
+        (RollbackCause::EffectRefused, true, false),
+        (RollbackCause::CreateCredentialExpiry, false, false),
     ] {
+        let admission = |phase, awaits_deadline| {
+            if applicable {
+                MarkerAdmission::Admitted(MarkerPlan {
+                    cause,
+                    phase,
+                    awaits_deadline,
+                })
+            } else {
+                MarkerAdmission::Conflict
+            }
+        };
         assert_eq!(
-            marker_admission(Some(cause), cause.applies_to(&ctx)),
-            admission
+            marker_admission(None, Some(cause), applies),
+            admission(OpExecPhase::Executing, waits)
         );
+        // The recorded cause wins and waits for no clock.
+        for named in [None, Some(RollbackCause::EffectRefused)] {
+            assert_eq!(
+                marker_admission(Some(cause), named, applies),
+                admission(OpExecPhase::FencingRollback, false)
+            );
+        }
         assert_eq!(marker_awaits_deadline(cause), waits);
     }
-    assert_eq!(marker_admission(None, true), MarkerAdmission::Superseded);
+    assert_eq!(
+        marker_admission(None, None, |_| true),
+        MarkerAdmission::Superseded
+    );
     for kind in [
         MajorOpKind::ProvisionSandbox,
         MajorOpKind::PauseSandbox,
@@ -279,6 +291,88 @@ fn a_marker_needs_an_applicable_cause() {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn a_recorded_marker_is_written_only_to_park_its_request() {
+    let update = MajorOpKind::UpdateSandboxImage;
+    assert_eq!(
+        parking_row(update, Some("row")),
+        ParkingRow::Recorded("row")
+    );
+    assert_eq!(parking_row(update, None::<&str>), ParkingRow::Ready);
+    for recorded in [None, Some("row")] {
+        assert_eq!(
+            parking_row(MajorOpKind::ReviveSandbox, recorded),
+            ParkingRow::Unneeded
+        );
+    }
+    for (recorded, parking, write) in [
+        (true, Parking::Unneeded, MarkerWrite::Replay),
+        (true, Parking::Read(None), MarkerWrite::Replay),
+        (
+            true,
+            Parking::Read(Some("parked")),
+            MarkerWrite::Write(Some("parked")),
+        ),
+        (false, Parking::Unneeded, MarkerWrite::Write(None)),
+        (false, Parking::Read(None), MarkerWrite::Write(None)),
+        (
+            false,
+            Parking::Read(Some("parked")),
+            MarkerWrite::Write(Some("parked")),
+        ),
+        (false, Parking::Missing, MarkerWrite::Superseded),
+    ] {
+        assert_eq!(marker_write(recorded, parking), write, "{recorded}");
+    }
+}
+
+#[test]
+fn an_update_parks_its_own_target_once() {
+    let park = |admitted, retained: Result<&'static str, &'static str>, phase, failure| {
+        update_parking(admitted, || retained, |l, r| l == r, phase, failure)
+    };
+    let own = |phase, failure| park(Some("v2"), Ok("v2"), phase, failure);
+    let (executing, rollback) = (
+        Some(OpExecPhase::Executing),
+        Some(OpExecPhase::FencingRollback),
+    );
+    assert_eq!(own(executing, Some(None)), Ok(UpdateParking::Park(None)));
+    assert_eq!(
+        own(executing, Some(Some("prior"))),
+        Ok(UpdateParking::Park(Some("prior")))
+    );
+    assert_eq!(own(rollback, Some(None)), Ok(UpdateParking::Park(None)));
+    assert_eq!(
+        own(rollback, Some(Some("prior"))),
+        Ok(UpdateParking::AlreadyParked)
+    );
+    assert_eq!(own(None, Some(None)), Ok(UpdateParking::Conflict));
+    assert_eq!(own(executing, None), Ok(UpdateParking::Conflict));
+    // The target is judged before the operation, and nothing is read without one.
+    assert_eq!(
+        park(Some("v2"), Ok("v1"), None, None),
+        Ok(UpdateParking::Disagrees)
+    );
+    assert_eq!(park(Some("v2"), Err("corrupt"), None, None), Err("corrupt"));
+    assert_eq!(
+        park(None, Err("corrupt"), executing, Some(None)),
+        Ok(UpdateParking::NotAdmitted)
+    );
+}
+
+#[test]
+fn a_parked_sandbox_names_its_predecessor_and_failure() {
+    assert_eq!(
+        parked_predecessor(Some(("parked", 8))),
+        Ok(Some(("parked", 7)))
+    );
+    assert_eq!(parked_predecessor(Some(("parked", 0))), Err(FirstRevision));
+    assert_eq!(parked_predecessor(None::<(&str, u64)>), Ok(None));
+    assert_eq!(parked_failure(Some(Some("failure"))), Some("failure"));
+    assert_eq!(parked_failure(Some(None::<&str>)), None);
+    assert_eq!(parked_failure(None::<Option<&str>>), None);
 }
 
 #[test]

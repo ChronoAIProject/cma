@@ -12,4 +12,17 @@ pub open spec fn sandbox_operation_owns_work(
     )
 }
 
+
+#[verifier::prophetic]
+pub open spec fn runtime_loss_revive_rule<F: FnOnce(u64) -> bool>(
+    kind: MajorOpKind, named: Option<u64>, revision: u64, canonical: F, lost: bool,
+) -> bool {
+    let reached = kind is ReviveSandbox && named is Some && named->0 <= revision;
+    if lost {
+        reached && canonical.ensures((named->0,), true)
+    } else {
+        !reached || canonical.ensures((named->0,), false)
+    }
+}
+
 } // verus!

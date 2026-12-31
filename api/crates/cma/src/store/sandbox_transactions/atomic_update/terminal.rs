@@ -4,6 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, 
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::operation_phase_rules::{update_parking, UpdateParking};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
@@ -66,26 +67,28 @@ pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     cause: RollbackCause,
 ) -> Result<Option<Sandbox>, ApplyError> {
     let mut sandbox = super::read_sandbox(row).map_err(ApplyError::Domain)?;
-    let Some(target_image) = sandbox.admitted_runtime_update_target() else {
-        return Ok(None);
+    let parking = update_parking(
+        sandbox.admitted_runtime_update_target(),
+        || read_target(row, ctx).map(|target| target.target_image),
+        |admitted: &str, retained: String| admitted == retained,
+        sandbox.in_flight_operation().map(|lease| lease.phase),
+        sandbox
+            .runtime_update_request()
+            .map(|request| request.failure.as_ref()),
+    )
+    .map_err(ApplyError::Domain)?;
+    let prior = match parking {
+        UpdateParking::NotAdmitted | UpdateParking::AlreadyParked => return Ok(None),
+        UpdateParking::Disagrees => {
+            return Err(corrupt(
+                "admitted runtime update request disagrees with target".into(),
+            ));
+        }
+        UpdateParking::Conflict => return Err(conflict()),
+        UpdateParking::Park(prior) => prior.cloned(),
     };
-    let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
-    if target_image != target.target_image {
-        return Err(corrupt(
-            "admitted runtime update request disagrees with target".into(),
-        ));
-    }
     let lease = sandbox.in_flight_operation().ok_or_else(conflict)?.clone();
-    let request = sandbox.runtime_update_request().ok_or_else(conflict)?;
-    if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
-        && request.failure.is_some()
-    {
-        return Ok(None);
-    }
-    let failure = request
-        .failure
-        .clone()
-        .unwrap_or_else(|| rollback_failure(cause));
+    let failure = prior.unwrap_or_else(|| rollback_failure(cause));
     let at = layer2_core::now_rfc3339().max(sandbox.updated_at.clone());
     sandbox
         .park_failed_runtime_update(failure, &lease, at)

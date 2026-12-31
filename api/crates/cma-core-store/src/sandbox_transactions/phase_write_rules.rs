@@ -1,5 +1,6 @@
 //! Decide how one attempt of a lifecycle phase write ends and what is measured.
 
+use cma_operation_runner::fenced_timeout::Confirmed;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -30,6 +31,26 @@ pub enum PhaseResult {
     CommitAborted,
     CommitUnknown,
     CommitFailed,
+}
+
+/// Rule — An applied write, a replayed one and a refusal stay apart. Only a failure of the driver can be transient. A refusal of the store never is.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires written is Err && written->Err_0 is Some ==> transient.requires((written->Err_0->0,)),
+    ensures write_result_rule(written, transient, result)
+))]
+pub fn write_result<T, D>(
+    written: Result<&Confirmed<T>, Option<D>>,
+    transient: impl FnOnce(D) -> bool,
+) -> PhaseResult {
+    match written {
+        Ok(Confirmed::Applied(_)) => PhaseResult::Applied,
+        Ok(Confirmed::Replayed(_)) => PhaseResult::Replayed,
+        Ok(Confirmed::StaleFence | Confirmed::Superseded) => PhaseResult::Refused,
+        Err(Some(error)) => PhaseResult::WriteFailed {
+            transient: transient(error),
+        },
+        Err(None) => PhaseResult::WriteFailed { transient: false },
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

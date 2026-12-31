@@ -1,9 +1,11 @@
 //! Confirm, mark and retry one Sandbox operation under its fence.
 
 use super::operation_phase_rules::{
-    self as rules, confirmed_transition, fence_refusal, marker_admission, marker_awaits_deadline,
-    marker_cause, marker_parks_update, marker_receipt, marker_saves_usage, missing_claim,
-    refreshed_fence, retry_admission, MarkerAdmission, RetryAdmission,
+    self as rules, confirmed_transition, fence_refusal, marker_admission, marker_cause,
+    marker_readback_scope, marker_receipt, marker_saves_usage, marker_write, missing_claim,
+    parked_failure, parked_predecessor, parking_row, refreshed_fence, retry_admission,
+    FirstRevision, MarkerAdmission, MarkerReadback, MarkerWrite, Parking, ParkingRow,
+    RetryAdmission,
 };
 use super::phase_write::{finish_readback, unavailable, PhaseWrite, TransactionMeasurement};
 use super::ApplyError;
@@ -83,18 +85,18 @@ pub struct SandboxPhases<'a, S> {
     pub status: &'static str,
 }
 
-// formal: no decision — Bind the recorded cause and its failure into the readback of an image update.
+// formal: core — Bind the recorded cause and its failure into the readback of an image update. | sandbox_transactions::operation_phase_rules::marker_readback_scope
 pub fn marker_readback(
     marker: RollbackMarker,
     phase: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let Some(failure) = marker.failure else {
-        return Ok(phase);
-    };
-    Ok(doc! {"$and": [phase, {"$expr": {"$and": [
-        {"$eq": ["$op_rollback_cause", {"$literal": value(&marker.cause)?}]},
-        {"$eq": ["$record.lifecycle.runtime_update.request.failure", {"$literal": failure}]},
-    ]}}]})
+    match marker_readback_scope(marker) {
+        MarkerReadback::Phase => Ok(phase),
+        MarkerReadback::Exact { cause, failure } => Ok(doc! {"$and": [phase, {"$expr": {"$and": [
+            {"$eq": ["$op_rollback_cause", {"$literal": value(&cause)?}]},
+            {"$eq": ["$record.lifecycle.runtime_update.request.failure", {"$literal": failure}]},
+        ]}}]}),
+    }
 }
 
 // formal: no decision — Decode the recorded cause. A missing or unknown cause is corrupt.
@@ -167,7 +169,7 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         operation_phase_filter(self.status, ctx, phase, require_lease)
     }
 
-    // formal: blocked — Judge the fence, replay the recorded marker or write the first one. | MongoDB driver, BSON and Sandbox aggregate | Decided by sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::operation_phase_rules::marker_admission, sandbox_transactions::operation_phase_rules::marker_parks_update and sandbox_transactions::operation_phase_rules::marker_awaits_deadline. | operation_phase::an_unread_row_takes_no_marker_and_no_retry
+    // formal: blocked — Judge the fence, replay the recorded marker or write the first one. | MongoDB driver, BSON and Sandbox aggregate | Decided by sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::operation_phase_rules::marker_admission, sandbox_transactions::operation_phase_rules::parking_row and sandbox_transactions::operation_phase_rules::marker_write. | operation_phase::an_unread_row_takes_no_marker_and_no_retry
     async fn apply_marker(
         &self,
         ctx: &OperationContext,
@@ -179,73 +181,64 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         if let Some(refused) = fence_refusal(fence) {
             return Ok(refused);
         }
-        let parks = marker_parks_update(ctx.lease.op_kind);
         let rollback = self
             .filters(ctx, OpExecPhase::FencingRollback, true)
             .map_err(ApplyError::Domain)?;
-        if let Some(row) = sandboxes
-            .find_one(rollback.clone())
+        let row = sandboxes
+            .find_one(rollback)
             .session(&mut *session)
             .await
-            .map_err(ApplyError::Driver)?
-        {
-            let recorded = recorded_cause(&row).map_err(ApplyError::Domain)?;
-            let cause = match marker_admission(Some(recorded), recorded.applies_to(ctx)) {
-                MarkerAdmission::Admitted(cause) => cause,
-                MarkerAdmission::Conflict => {
-                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-                }
-                MarkerAdmission::Superseded => return Ok(Confirmed::Superseded),
-            };
-            let next = if parks {
-                self.store.prepare_rollback_marker(&row, ctx, cause)?
-            } else {
-                None
-            };
-            if next.is_some() {
-                return self
-                    .write_rollback_marker(ctx, session, rollback, cause, next)
-                    .await;
-            }
-            return Ok(Confirmed::Replayed(RollbackMarker {
-                cause,
-                failure: None,
-            }));
-        }
-        let applies = cause.is_some_and(|cause| cause.applies_to(ctx));
-        let cause = match marker_admission(cause, applies) {
-            MarkerAdmission::Admitted(cause) => cause,
+            .map_err(ApplyError::Driver)?;
+        let recorded = row
+            .as_ref()
+            .map(recorded_cause)
+            .transpose()
+            .map_err(ApplyError::Domain)?;
+        let plan = match marker_admission(recorded, cause, |cause: RollbackCause| {
+            cause.applies_to(ctx)
+        }) {
+            MarkerAdmission::Admitted(plan) => plan,
             MarkerAdmission::Superseded => return Ok(Confirmed::Superseded),
             MarkerAdmission::Conflict => {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
         };
-        let mut ready = self
-            .filters(ctx, OpExecPhase::Executing, true)
+        let mut predicate = self
+            .filters(ctx, plan.phase, true)
             .map_err(ApplyError::Domain)?;
-        if marker_awaits_deadline(cause) {
-            ready.insert("$and", deadline_guard("$gte"));
+        if plan.awaits_deadline {
+            predicate.insert("$and", deadline_guard("$gte"));
         }
-        let next = if parks {
-            let Some(row) = sandboxes
-                .find_one(ready.clone())
+        let parked = |row: &Document| self.store.prepare_rollback_marker(row, ctx, plan.cause);
+        let parking = match parking_row(ctx.lease.op_kind, row) {
+            ParkingRow::Unneeded => Parking::Unneeded,
+            ParkingRow::Recorded(row) => Parking::Read(parked(&row)?),
+            ParkingRow::Ready => match sandboxes
+                .find_one(predicate.clone())
                 .session(&mut *session)
                 .await
                 .map_err(ApplyError::Driver)?
-            else {
-                return Ok(Confirmed::Superseded);
-            };
-            self.store.prepare_rollback_marker(&row, ctx, cause)?
-        } else {
-            None
+            {
+                Some(row) => Parking::Read(parked(&row)?),
+                None => Parking::Missing,
+            },
         };
-        self.write_rollback_marker(ctx, session, ready, cause, next)
-            .await
+        match marker_write(recorded.is_some(), parking) {
+            MarkerWrite::Superseded => Ok(Confirmed::Superseded),
+            MarkerWrite::Replay => Ok(Confirmed::Replayed(RollbackMarker {
+                cause: plan.cause,
+                failure: None,
+            })),
+            MarkerWrite::Write(next) => {
+                self.write_rollback_marker(ctx, session, predicate, plan.cause, next)
+                    .await
+            }
+        }
     }
 
     /// Write the rollback phase with its cause, and the parked Sandbox when the
     /// operation is an image update.
-    // formal: blocked — Write the marker at the read revision and save usage with an applied change. | MongoDB driver, BSON and async trait | Decided by sandbox_transactions::operation_phase_rules::marker_saves_usage and sandbox_transactions::operation_phase_rules::marker_receipt. | operation_phase::an_unwritten_marker_saves_no_usage
+    // formal: blocked — Write the marker at the read revision and save usage with an applied change. | MongoDB driver, BSON and async trait | Decided by sandbox_transactions::operation_phase_rules::parked_predecessor, sandbox_transactions::operation_phase_rules::marker_saves_usage, sandbox_transactions::operation_phase_rules::parked_failure and sandbox_transactions::operation_phase_rules::marker_receipt. | operation_phase::an_unwritten_marker_saves_no_usage
     pub async fn write_rollback_marker(
         &self,
         ctx: &OperationContext,
@@ -254,11 +247,17 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         cause: RollbackCause,
         next: Option<Sandbox>,
     ) -> Result<Confirmed<RollbackMarker>, ApplyError> {
-        let mut fields = match &next {
-            Some(sandbox) => {
+        let parked = parked_predecessor(next.as_ref().map(|sandbox| (sandbox, sandbox.revision)))
+            .map_err(|FirstRevision| {
+            ApplyError::Domain(SandboxStoreError::Corrupt(
+                "parked Sandbox has no predecessor revision".into(),
+            ))
+        })?;
+        let mut fields = match parked {
+            Some((sandbox, replaced)) => {
                 predicate.insert(
                     "revision",
-                    signed(sandbox.revision - 1, "rollback revision")
+                    signed(replaced, "rollback revision")
                         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                 );
                 self.store
@@ -275,21 +274,18 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         let written = self
             .write_phase_where_in_session(ctx, session, predicate, doc! { "$set": fields })
             .await?;
-        let saves = marker_saves_usage(&written, next.is_some());
-        if let Some(next) = next.as_ref().filter(|_| saves) {
-            self.store
-                .record_saved(session, next, next.revision - 1)
-                .await?;
+        let saves = marker_saves_usage(&written, parked.is_some());
+        if let Some((sandbox, replaced)) = parked.filter(|_| saves) {
+            self.store.record_saved(session, sandbox, replaced).await?;
         }
+        let failure = parked_failure(parked.map(|(sandbox, _)| {
+            sandbox
+                .runtime_update_request()
+                .and_then(|request| request.failure.as_ref())
+        }));
         let receipt = RollbackMarker {
             cause,
-            failure: next
-                .as_ref()
-                .and_then(Sandbox::runtime_update_request)
-                .and_then(|request| request.failure.as_ref())
-                .map(value)
-                .transpose()
-                .map_err(ApplyError::Domain)?,
+            failure: failure.map(value).transpose().map_err(ApplyError::Domain)?,
         };
         Ok(marker_receipt(written, receipt))
     }
@@ -360,7 +356,7 @@ impl<S: SandboxPhaseStore> TimeoutPersistence for SandboxPhases<'_, S> {
             .filter(|current| refreshed_fence(current.lease.op_fence, ctx.lease.op_fence)))
     }
 
-    // formal: blocked — Write the marker and read an unknown commit back with its exact cause. | async trait, MongoDB driver and BSON | Decided by sandbox_transactions::operation_phase_rules::marker_cause and sandbox_transactions::phase_write_rules::readback_outcome. | operation_phase::an_unread_row_takes_no_marker_and_no_retry
+    // formal: blocked — Write the marker and read an unknown commit back with its exact cause. | async trait, MongoDB driver and BSON | Decided by sandbox_transactions::operation_phase_rules::marker_cause, sandbox_transactions::operation_phase_rules::marker_readback_scope and sandbox_transactions::phase_write_rules::readback_outcome. | operation_phase::an_unread_row_takes_no_marker_and_no_retry
     async fn mark_fencing_rollback(
         &self,
         ctx: &OperationContext,

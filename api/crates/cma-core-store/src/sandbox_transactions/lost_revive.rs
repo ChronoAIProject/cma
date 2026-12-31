@@ -1,8 +1,8 @@
 //! Recover a Revive whose runtime was lost and confirm its command receipt.
 
 use super::lost_revive_rules::{
-    command_receipt_named, lost_revive_child, lost_revive_recoverable, revive_rollback_dispatch,
-    LostReviveChild, LostReviveLease,
+    command_receipt_named, lost_revive_child, lost_revive_recoverable, previous_admission_fence,
+    revive_rollback_dispatch, LostReviveChild, LostReviveLease,
 };
 use super::{conflict, corrupt, ApplyError};
 use crate::guarded::lifecycle_admission_filter;
@@ -79,7 +79,7 @@ impl LifecycleCommandReceipt {
 impl CoreStore {
     /// The parked child leases follow the automatic parent successor. Compare
     /// each child independently so Stop or Delete can win without being preempted.
-    // formal: blocked — Replace each parked child lease only at its exact revision, fence and lease, and keep one that already follows this Revive. | MongoDB driver, BSON and Agent aggregates | Decided by sandbox_transactions::lost_revive_rules::lost_revive_child and worktrees::rules::cas_matched_one. | unanswered_reads::an_unread_parent_does_not_continue_a_lost_revive
+    // formal: blocked — Replace each parked child lease only at its exact revision, fence and lease, and keep one that already follows this Revive. | MongoDB driver, BSON and Agent aggregates | Decided by sandbox_transactions::lost_revive_rules::lost_revive_child, sandbox_transactions::lost_revive_rules::previous_admission_fence and worktrees::rules::cas_matched_one. | unanswered_reads::an_unread_parent_does_not_continue_a_lost_revive
     pub async fn readmit_lost_revive_agents(
         &self,
         records: &impl LostReviveRecords,
@@ -100,22 +100,23 @@ impl CoreStore {
                 "owner": previous.owner.as_str(),
                 "revision": signed(agent.revision, "Agent revision").map_err(corrupt)?,
             };
-            let parked = agent.operation_lease();
-            match lost_revive_child(parked.map(|parked| *parked == successor)) {
+            match lost_revive_child(
+                agent.operation_lease(),
+                &successor,
+                |parked: &ActiveOpLease, successor: &ActiveOpLease| parked == successor,
+            ) {
                 LostReviveChild::Keep => continue,
                 LostReviveChild::Install => {}
-                LostReviveChild::Replace => {
-                    let parked = parked.ok_or_else(conflict)?;
+                LostReviveChild::Replace(parked) => {
                     predicate.insert(
                         "op_lease",
                         bson::serialize_to_document(parked).map_err(corrupt)?,
                     );
                 }
             }
-            let previous_fence = agent.operation_fence();
             let filter = lifecycle_admission_filter(
                 agent.id.as_str(),
-                (previous_fence != 0).then_some(previous_fence),
+                previous_admission_fence(agent.operation_fence()),
                 AgentStatus::Paused.as_str(),
                 predicate,
             )?;
@@ -141,9 +142,11 @@ impl CoreStore {
         lease: &ActiveOpLease,
     ) -> Result<bool, SandboxStoreError> {
         if !revive_rollback_dispatch(
-            sandbox.status == SandboxStatus::Reviving,
+            sandbox.status,
             sandbox.runtime.is_some(),
-            sandbox.in_flight_operation() == Some(lease),
+            sandbox.in_flight_operation(),
+            lease,
+            |current: &ActiveOpLease, dispatched: &ActiveOpLease| current == dispatched,
             sandbox.is_runtime_loss_revive(lease),
         ) {
             return Ok(false);

@@ -3,6 +3,7 @@
 use cma_kit_mongo::guarded::{FenceCheck, TransitionOutcome};
 use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::OpExecPhase;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -38,23 +39,54 @@ pub fn missing_claim(fence: FenceCheck) -> Confirmed<()> {
     }
 }
 
+/// The cause of one rollback marker and the operation phase that it is written in.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkerPlan {
+    pub cause: RollbackCause,
+    pub phase: OpExecPhase,
+    /// The write also waits until the database clock reaches the deadline.
+    pub awaits_deadline: bool,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerAdmission {
-    Admitted(RollbackCause),
+    Admitted(MarkerPlan),
     /// No row holds the marker and the caller names no cause.
     Superseded,
     /// The cause does not apply to this operation.
     Conflict,
 }
 
-/// Rule — A marker needs a cause, and the cause must apply to the operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures marker_admission_rule(cause, applies, admission)))]
-pub fn marker_admission(cause: Option<RollbackCause>, applies: bool) -> MarkerAdmission {
-    match cause {
-        None => MarkerAdmission::Superseded,
-        Some(cause) if applies => MarkerAdmission::Admitted(cause),
-        Some(_) => MarkerAdmission::Conflict,
+/// Rule — The recorded cause wins over the named one and stays in its rollback phase. A new cause moves the executing operation, and only a new deadline waits for the clock. Either cause must apply to the operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission =>
+    requires recorded is Some ==> applies.requires((recorded->0,)),
+        recorded is None && named is Some ==> applies.requires((named->0,)),
+    ensures marker_admission_rule(recorded, named, applies, admission)
+))]
+pub fn marker_admission(
+    recorded: Option<RollbackCause>,
+    named: Option<RollbackCause>,
+    applies: impl FnOnce(RollbackCause) -> bool,
+) -> MarkerAdmission {
+    let plan = match (recorded, named) {
+        (Some(cause), _) => MarkerPlan {
+            cause,
+            phase: OpExecPhase::FencingRollback,
+            awaits_deadline: false,
+        },
+        (None, Some(cause)) => MarkerPlan {
+            cause,
+            phase: OpExecPhase::Executing,
+            awaits_deadline: marker_awaits_deadline(cause),
+        },
+        (None, None) => return MarkerAdmission::Superseded,
+    };
+    if applies(plan.cause) {
+        MarkerAdmission::Admitted(plan)
+    } else {
+        MarkerAdmission::Conflict
     }
 }
 
@@ -62,6 +94,132 @@ pub fn marker_admission(cause: Option<RollbackCause>, applies: bool) -> MarkerAd
 #[cfg_attr(verus_keep_ghost, verus_spec(parks => ensures marker_parks_update_rule(kind, parks)))]
 pub fn marker_parks_update(kind: MajorOpKind) -> bool {
     matches!(kind, MajorOpKind::UpdateSandboxImage)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParkingRow<R> {
+    /// The operation parks nothing.
+    Unneeded,
+    Recorded(R),
+    /// Read the executing row under the predicate of the new marker.
+    Ready,
+}
+
+/// Rule — An image update parks the row that holds its marker, else the executing row. Another operation reads no further row.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures parking_row_rule(kind, recorded, row)))]
+pub fn parking_row<R>(kind: MajorOpKind, recorded: Option<R>) -> ParkingRow<R> {
+    if !marker_parks_update(kind) {
+        return ParkingRow::Unneeded;
+    }
+    match recorded {
+        Some(row) => ParkingRow::Recorded(row),
+        None => ParkingRow::Ready,
+    }
+}
+
+/// What the parking of the failed request found.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parking<S> {
+    Unneeded,
+    /// The executing row no longer matches the new marker.
+    Missing,
+    /// The row was read. Nothing is returned when it needs no other write.
+    Read(Option<S>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerWrite<S> {
+    Superseded,
+    Replay,
+    Write(Option<S>),
+}
+
+/// Rule — A new marker is always written, unless its row is gone. A recorded one is replayed, unless its request must still be parked.
+#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures marker_write_rule(recorded, parking, write)))]
+pub fn marker_write<S>(recorded: bool, parking: Parking<S>) -> MarkerWrite<S> {
+    match parking {
+        Parking::Missing => MarkerWrite::Superseded,
+        Parking::Read(Some(parked)) => MarkerWrite::Write(Some(parked)),
+        Parking::Unneeded | Parking::Read(None) => {
+            if recorded {
+                MarkerWrite::Replay
+            } else {
+                MarkerWrite::Write(None)
+            }
+        }
+    }
+}
+
+/// How the request of an image update is parked with its rollback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateParking<F> {
+    NotAdmitted,
+    /// The admitted request names another target than the operation.
+    Disagrees,
+    /// The Sandbox holds no operation or no request.
+    Conflict,
+    AlreadyParked,
+    /// Park the request and keep the failure that it already records.
+    Park(Option<F>),
+}
+
+/// Rule — Only the admitted target of this operation is parked, and only until its rollback records a failure. The target is judged before the operation and its request.
+#[cfg_attr(verus_keep_ghost, verus_spec(parking =>
+    requires admitted is Some ==> retained.requires(()),
+        forall|target: U| admitted is Some && retained.ensures((), Ok::<U, E>(target))
+            ==> #[trigger] same.requires((admitted->0, target)),
+    ensures update_parking_rule(admitted, retained, same, phase, failure, parking)
+))]
+pub fn update_parking<T, U, F, E>(
+    admitted: Option<T>,
+    retained: impl FnOnce() -> Result<U, E>,
+    same: impl FnOnce(T, U) -> bool,
+    phase: Option<OpExecPhase>,
+    failure: Option<Option<F>>,
+) -> Result<UpdateParking<F>, E> {
+    let Some(admitted) = admitted else {
+        return Ok(UpdateParking::NotAdmitted);
+    };
+    let target = match retained() {
+        Ok(target) => target,
+        Err(error) => return Err(error),
+    };
+    if !same(admitted, target) {
+        return Ok(UpdateParking::Disagrees);
+    }
+    Ok(match (phase, failure) {
+        (Some(OpExecPhase::FencingRollback), Some(Some(_))) => UpdateParking::AlreadyParked,
+        (Some(_), Some(prior)) => UpdateParking::Park(prior),
+        _ => UpdateParking::Conflict,
+    })
+}
+
+/// A parked Sandbox at its first revision follows no stored row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstRevision;
+
+/// Rule — The parked Sandbox replaces exactly the revision before its own.
+#[cfg_attr(verus_keep_ghost, verus_spec(replaced => ensures parked_predecessor_rule(parked, replaced)))]
+pub fn parked_predecessor<S>(parked: Option<(S, u64)>) -> Result<Option<(S, u64)>, FirstRevision> {
+    match parked {
+        None => Ok(None),
+        Some((_, 0)) => Err(FirstRevision),
+        Some((parked, revision)) => Ok(Some((parked, revision - 1))),
+    }
+}
+
+/// Rule — The marker carries the failure of the Sandbox that was parked with it, and none without one.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures parked_failure_rule(parked, failure)))]
+pub fn parked_failure<F>(parked: Option<Option<F>>) -> Option<F> {
+    match parked {
+        Some(failure) => failure,
+        None => None,
+    }
 }
 
 /// Rule — Only a deadline marker waits for the database clock to reach the deadline.
@@ -106,6 +264,25 @@ pub fn marker_cause<F>(marker: Confirmed<RollbackMarker<F>>) -> Confirmed<Rollba
         Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),
         Confirmed::StaleFence => Confirmed::StaleFence,
         Confirmed::Superseded => Confirmed::Superseded,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerReadback<F> {
+    Phase,
+    Exact { cause: RollbackCause, failure: F },
+}
+
+/// Rule — A marker with a failure is confirmed only by its own cause and failure. Without one the rollback phase confirms it.
+#[cfg_attr(verus_keep_ghost, verus_spec(readback => ensures marker_readback_rule(marker, readback)))]
+pub fn marker_readback_scope<F>(marker: RollbackMarker<F>) -> MarkerReadback<F> {
+    match marker.failure {
+        Some(failure) => MarkerReadback::Exact {
+            cause: marker.cause,
+            failure,
+        },
+        None => MarkerReadback::Phase,
     }
 }
 

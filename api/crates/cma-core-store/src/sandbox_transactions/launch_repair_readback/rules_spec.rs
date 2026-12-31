@@ -65,6 +65,28 @@ verus! {
         &&& ((reservation is Retain) <==> (saved_pin_matches == Some(true) && same_keys))
     }
 
+    pub open spec fn launch_key_source_rule<L>(predecessor: Option<L>, source: LaunchKeySource<L>) -> bool {
+        match source {
+            LaunchKeySource::Predecessor(lease) => predecessor == Some(lease),
+            LaunchKeySource::Original => predecessor is None,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn launch_profile_admitted_rule<P, R, F: FnOnce(P, R) -> bool>(
+        pinned: bool, profile: P, reference: R, valid: F, admitted: bool,
+    ) -> bool {
+        if admitted {
+            pinned && valid.ensures((profile, reference), true)
+        } else {
+            !pinned || valid.ensures((profile, reference), false)
+        }
+    }
+
+    pub open spec fn launch_reservation_free_rule<R>(occupied: Option<R>, free: bool) -> bool {
+        free == (occupied is None)
+    }
+
     pub open spec fn launch_reserved_ids_prefix<'a>(
         default: [&'a str; 3], items: Seq<LaunchReservedIds<'a>>, count: nat,
     ) -> Seq<&'a str>

@@ -2,7 +2,7 @@
 
 use super::phase_write_rules::{
     abort_awaits_reply, acknowledged_outcome, phase_next, phase_outcome, readback_outcome,
-    MeasuredOutcome, PhaseNext, PhaseResult,
+    write_result, MeasuredOutcome, PhaseNext, PhaseResult,
 };
 use super::ApplyError;
 use crate::sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts;
@@ -44,7 +44,7 @@ pub fn finish_readback<T>(
 
 impl CoreStore {
     /// Repeat a write whose transaction is known to have no effect.
-    // formal: blocked — Start, write and commit within the bounded attempts. | MongoDB driver, async closure and clock | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts, sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::phase_write_rules::phase_outcome. | phase_write::a_transaction_that_never_starts_runs_no_write
+    // formal: blocked — Start, write and commit within the bounded attempts. | MongoDB driver, async closure and clock | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts, sandbox_transactions::phase_write_rules::write_result, sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::phase_write_rules::phase_outcome. | phase_write::a_transaction_that_never_starts_runs_no_write
     pub async fn run_phase_write<P: Sync, T: Send, M: TransactionMeasurement>(
         &self,
         phases: &P,
@@ -131,16 +131,19 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Name the result of the write.
+// formal: core — Name the result of the write from its confirmation or the driver's own error. | sandbox_transactions::phase_write_rules::write_result
 pub fn observe_write<T>(written: &Result<Confirmed<T>, ApplyError>) -> PhaseResult {
-    match written {
-        Ok(Confirmed::Applied(_)) => PhaseResult::Applied,
-        Ok(Confirmed::Replayed(_)) => PhaseResult::Replayed,
-        Ok(Confirmed::StaleFence | Confirmed::Superseded) => PhaseResult::Refused,
-        Err(ApplyError::Driver(error)) => PhaseResult::WriteFailed {
-            transient: is_transient(error),
-        },
-        Err(ApplyError::Domain(_)) => PhaseResult::WriteFailed { transient: false },
+    write_result(
+        written.as_ref().map_err(driver_error),
+        |error: &mongodb::error::Error| is_transient(error),
+    )
+}
+
+// formal: no decision — Borrow the error of the driver.
+pub(super) fn driver_error(error: &ApplyError) -> Option<&mongodb::error::Error> {
+    match error {
+        ApplyError::Driver(error) => Some(error),
+        ApplyError::Domain(_) => None,
     }
 }
 
@@ -180,7 +183,7 @@ pub async fn abort_attempt<M: TransactionMeasurement>(
 }
 
 // formal: no decision — Return the store error or the text of the driver error.
-fn store_error(error: ApplyError) -> SandboxStoreError {
+pub(super) fn store_error(error: ApplyError) -> SandboxStoreError {
     match error {
         ApplyError::Domain(error) => error,
         ApplyError::Driver(error) => unavailable(error),

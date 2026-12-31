@@ -76,6 +76,51 @@ pub enum FollowupResult {
     CommitUnresolved,
 }
 
+/// Rule — A conflict, a busy lifecycle and a spend stop have their own names. Every other refusal is an error.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures followup_refusal_rule(conflict, busy, budget, refusal)))]
+pub fn followup_refusal(conflict: bool, busy: bool, budget: bool) -> FollowupRefusal {
+    if conflict {
+        FollowupRefusal::Conflict
+    } else if busy {
+        FollowupRefusal::LifecycleBusy
+    } else if budget {
+        FollowupRefusal::Budget
+    } else {
+        FollowupRefusal::Other
+    }
+}
+
+/// Why a started admission was not staged.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageFailure<D> {
+    Driver(D),
+    Refused(FollowupRefusal),
+}
+
+/// Rule — A transaction that never started stays apart from a started one. Only the driver's own error can be transient, and a refusal keeps its name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires staged matches Err(error) ==> transient.requires((error,)),
+        staged matches Ok(Err(StageFailure::Driver(error))) ==> transient.requires((error,)),
+    ensures staged_result_rule(staged, transient, result)
+))]
+pub fn staged_result<S, D>(
+    staged: Result<Result<Option<S>, StageFailure<D>>, D>,
+    transient: impl FnOnce(D) -> bool,
+) -> FollowupResult {
+    match staged {
+        Err(error) => FollowupResult::StartFailed {
+            transient: transient(error),
+        },
+        Ok(Err(StageFailure::Driver(error))) => FollowupResult::StageFailed {
+            transient: transient(error),
+        },
+        Ok(Err(StageFailure::Refused(refusal))) => FollowupResult::StageRefused(refusal),
+        Ok(Ok(None)) => FollowupResult::NotPending,
+        Ok(Ok(Some(_))) => FollowupResult::Staged,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowupNext {

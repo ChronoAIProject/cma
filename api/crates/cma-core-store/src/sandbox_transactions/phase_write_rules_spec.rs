@@ -37,4 +37,20 @@ pub open spec fn readback_outcome_rule(found: bool, measured: MeasuredOutcome) -
     &&& !found == (measured is Unconfirmed)
 }
 
+#[verifier::prophetic]
+pub open spec fn write_result_rule<T, D, F: FnOnce(D) -> bool>(
+    written: Result<&Confirmed<T>, Option<D>>, transient: F, result: PhaseResult,
+) -> bool {
+    match written {
+        Ok(confirmed) => {
+            &&& (result is Applied) == (confirmed is Applied)
+            &&& (result is Replayed) == (confirmed is Replayed)
+            &&& (result is Refused) == (confirmed is StaleFence || confirmed is Superseded)
+        },
+        Err(Some(error)) => result matches PhaseResult::WriteFailed { transient: again }
+            && transient.ensures((error,), again),
+        Err(None) => result == PhaseResult::WriteFailed { transient: false },
+    }
+}
+
 } // verus!

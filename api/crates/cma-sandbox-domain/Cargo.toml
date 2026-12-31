@@ -764,6 +764,7 @@ text = "Decide which numbered operation a Sandbox state still holds."
 items = [
     "sandbox_operation",
     "sandbox_operation::operation_owns_work",
+    "sandbox_operation::runtime_loss_revive",
 ]
 
 [[package.metadata.cma.does]]

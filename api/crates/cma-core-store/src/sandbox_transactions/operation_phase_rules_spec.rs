@@ -17,12 +17,26 @@ pub open spec fn missing_claim_rule(fence: FenceCheck, refused: Confirmed<()>) -
     &&& (refused is Superseded) == !(fence is StaleFence)
 }
 
-pub open spec fn marker_admission_rule(
-    cause: Option<RollbackCause>, applies: bool, admission: MarkerAdmission,
+/// The cause that the marker keeps.
+pub open spec fn marker_cause_of(recorded: Option<RollbackCause>, named: Option<RollbackCause>) -> Option<RollbackCause> {
+    if recorded is Some { recorded } else { named }
+}
+
+#[verifier::prophetic]
+pub open spec fn marker_admission_rule<A: FnOnce(RollbackCause) -> bool>(
+    recorded: Option<RollbackCause>, named: Option<RollbackCause>, applies: A, admission: MarkerAdmission,
 ) -> bool {
-    &&& (admission is Superseded) == (cause is None)
-    &&& (admission is Conflict) == (cause is Some && !applies)
-    &&& admission matches MarkerAdmission::Admitted(admitted) ==> cause == Some(admitted)
+    let cause = marker_cause_of(recorded, named);
+    match admission {
+        MarkerAdmission::Superseded => cause is None,
+        MarkerAdmission::Conflict => cause is Some && applies.ensures((cause->0,), false),
+        MarkerAdmission::Admitted(plan) => {
+            &&& cause == Some(plan.cause) && applies.ensures((plan.cause,), true)
+            &&& (plan.phase is FencingRollback) == (recorded is Some)
+            &&& (plan.phase is Executing) == (recorded is None)
+            &&& plan.awaits_deadline == (recorded is None && plan.cause is Deadline)
+        },
+    }
 }
 
 pub open spec fn marker_parks_update_rule(kind: MajorOpKind, parks: bool) -> bool {
@@ -63,6 +77,66 @@ pub open spec fn retry_admission_rule(
 
 pub open spec fn refreshed_fence_rule(current: u64, held: u64, serves: bool) -> bool {
     serves == (held == current)
+}
+
+pub open spec fn parking_row_rule<R>(kind: MajorOpKind, recorded: Option<R>, row: ParkingRow<R>) -> bool {
+    match row {
+        ParkingRow::Unneeded => !(kind is UpdateSandboxImage),
+        ParkingRow::Recorded(row) => kind is UpdateSandboxImage && recorded == Some(row),
+        ParkingRow::Ready => kind is UpdateSandboxImage && recorded is None,
+    }
+}
+
+pub open spec fn marker_write_rule<S>(recorded: bool, parking: Parking<S>, write: MarkerWrite<S>) -> bool {
+    let parked = parking matches Parking::Read(Some(_));
+    match write {
+        MarkerWrite::Superseded => parking is Missing,
+        MarkerWrite::Replay => recorded && !(parking is Missing) && !parked,
+        MarkerWrite::Write(Some(next)) => parking == Parking::Read(Some(next)),
+        MarkerWrite::Write(None) => !recorded && !(parking is Missing) && !parked,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn update_parking_rule<T, U, F, E, G: FnOnce() -> Result<U, E>, H: FnOnce(T, U) -> bool>(
+    admitted: Option<T>, retained: G, same: H, phase: Option<OpExecPhase>, failure: Option<Option<F>>,
+    parking: Result<UpdateParking<F>, E>,
+) -> bool {
+    let judged = |answer: bool| exists|target: U| admitted is Some
+        && #[trigger] retained.ensures((), Ok::<U, E>(target)) && same.ensures((admitted->0, target), answer);
+    let parked = phase == Some(OpExecPhase::FencingRollback) && failure is Some && failure->0 is Some;
+    match parking {
+        Err(error) => admitted is Some && retained.ensures((), Err::<U, E>(error)),
+        Ok(UpdateParking::NotAdmitted) => admitted is None,
+        Ok(UpdateParking::Disagrees) => judged(false),
+        Ok(UpdateParking::Conflict) => judged(true) && (phase is None || failure is None),
+        Ok(UpdateParking::AlreadyParked) => judged(true) && parked,
+        Ok(UpdateParking::Park(prior)) => judged(true) && phase is Some && failure == Some(prior) && !parked,
+    }
+}
+
+pub open spec fn parked_predecessor_rule<S>(
+    parked: Option<(S, u64)>, replaced: Result<Option<(S, u64)>, FirstRevision>,
+) -> bool {
+    match replaced {
+        Err(_) => parked is Some && (parked->0).1 == 0,
+        Ok(None) => parked is None,
+        Ok(Some(previous)) => parked is Some && previous.0 == (parked->0).0 && previous.1 + 1 == (parked->0).1,
+    }
+}
+
+pub open spec fn parked_failure_rule<F>(parked: Option<Option<F>>, failure: Option<F>) -> bool {
+    match failure {
+        Some(failure) => parked == Some(Some(failure)),
+        None => parked is None || parked->0 is None,
+    }
+}
+
+pub open spec fn marker_readback_rule<F>(marker: RollbackMarker<F>, readback: MarkerReadback<F>) -> bool {
+    match readback {
+        MarkerReadback::Phase => marker.failure is None,
+        MarkerReadback::Exact { cause, failure } => marker.cause == cause && marker.failure == Some(failure),
+    }
 }
 
 } // verus!

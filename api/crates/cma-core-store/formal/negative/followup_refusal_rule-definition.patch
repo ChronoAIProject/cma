@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -43,5 +43,5 @@
+     &&& (refusal is Conflict) == conflict
+     &&& (refusal is LifecycleBusy) == (!conflict && busy)
+-    &&& (refusal is Budget) == (!conflict && !busy && budget)
++    &&& (refusal is Budget ==> budget)
+ }
+ 

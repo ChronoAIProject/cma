@@ -1,0 +1,13 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -145,9 +145,5 @@
+         Parking::Read(Some(parked)) => MarkerWrite::Write(Some(parked)),
+         Parking::Unneeded | Parking::Read(None) => {
+-            if recorded {
+-                MarkerWrite::Replay
+-            } else {
+-                MarkerWrite::Write(None)
+-            }
++            MarkerWrite::Replay
+         }
+     }

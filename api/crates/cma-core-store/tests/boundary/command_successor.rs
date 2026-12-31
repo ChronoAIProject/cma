@@ -3,7 +3,8 @@ use cma_core_store::sandbox_transactions::command_successor::{
     command_successor, CommandSuccession, LifecycleAdmission, ShardOwner,
 };
 use cma_core_store::sandbox_transactions::command_successor_rules::{
-    lifecycle_admission_action, lost_revive_placement,
+    lifecycle_admission_action, lost_revive_placement, successor_name, OperationName,
+    SuccessorAuthority, SuccessorRefusal,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
@@ -32,6 +33,41 @@ fn an_unsorted_scope_still_finds_its_shard() {
     for shard in shards {
         assert!(lost_revive_placement(3, "m1", 3, "m1", &shards, shard));
     }
+}
+
+#[test]
+fn every_authority_names_its_own_operation() {
+    let revive = MajorOpKind::ReviveSandbox;
+    let lost = SuccessorAuthority::LostRevive {
+        revision: 3,
+        member: "m1",
+        shards: &[9],
+    };
+    let name = |owner, authority, revision| successor_name(owner, authority, 9, revive, revision);
+    assert_eq!(
+        name(
+            Some((3, "m2")),
+            SuccessorAuthority::Control("cmd"),
+            u64::MAX
+        ),
+        Ok(("m2", OperationName::Control("cmd")))
+    );
+    assert_eq!(
+        name(Some((3, "m2")), SuccessorAuthority::Command, u64::MAX),
+        Ok(("m2", OperationName::Admission("revive.admit")))
+    );
+    assert_eq!(
+        name(Some((3, "m1")), lost, 5),
+        Ok(("m1", OperationName::Loss(6)))
+    );
+    for (owner, revision) in [((3, "m1"), u64::MAX), ((4, "m1"), 5), ((3, "m2"), 5)] {
+        assert_eq!(
+            name(Some(owner), lost, revision),
+            Err(SuccessorRefusal::Conflict)
+        );
+    }
+    // A missing placement is named before every other refusal.
+    assert_eq!(name(None, lost, u64::MAX), Err(SuccessorRefusal::Unplaced));
 }
 
 #[test]

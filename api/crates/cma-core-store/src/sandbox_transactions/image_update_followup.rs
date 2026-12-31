@@ -7,9 +7,10 @@
 
 use super::image_update_followup_rules::{
     followup_aborts, followup_may_attempt, followup_member_named, followup_next,
-    followup_owner_epoch, followup_target, FollowupNext, FollowupRefusal, FollowupResult,
-    StoredOwnerEpoch,
+    followup_owner_epoch, followup_refusal, followup_target, staged_result, FollowupNext,
+    FollowupResult, StageFailure, StoredOwnerEpoch,
 };
+use super::phase_write::store_error;
 use super::ApplyError;
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
@@ -207,7 +208,7 @@ pub fn stored_owner_epoch(row: &Document) -> StoredOwnerEpoch {
 }
 
 /// Name the result of one staged admission and keep its original error.
-// formal: blocked — Observe the driver's transient label and the variant of the refusal. | MongoDB driver error and SandboxStoreError | The observed result is judged by sandbox_transactions::image_update_followup_rules::followup_next and sandbox_transactions::image_update_followup_rules::followup_aborts. | image_update_followup::a_staged_result_keeps_its_original_error
+// formal: blocked — Name the result from the driver's transient label and the class of the refusal. | MongoDB driver error and SandboxStoreError | Decided by sandbox_transactions::image_update_followup_rules::staged_result and sandbox_transactions::image_update_followup_rules::followup_refusal. | image_update_followup::a_staged_result_keeps_its_original_error
 #[allow(clippy::type_complexity)]
 pub fn observe_staged(
     staged: mongodb::error::Result<StagedFollowup>,
@@ -215,30 +216,28 @@ pub fn observe_staged(
     FollowupResult,
     Result<Option<(Sandbox, ActiveOpLease)>, SandboxStoreError>,
 ) {
-    match staged {
-        Err(error) => (
-            FollowupResult::StartFailed {
-                transient: is_transient(&error),
-            },
-            Err(unavailable(error)),
-        ),
-        Ok(Err(ApplyError::Driver(error))) => (
-            FollowupResult::StageFailed {
-                transient: is_transient(&error),
-            },
-            Err(unavailable(error)),
-        ),
-        Ok(Err(ApplyError::Domain(error))) => {
-            let refusal = match &error {
-                SandboxStoreError::Conflict => FollowupRefusal::Conflict,
-                SandboxStoreError::LifecycleBusy { .. } => FollowupRefusal::LifecycleBusy,
-                SandboxStoreError::Budget(_) => FollowupRefusal::Budget,
-                _ => FollowupRefusal::Other,
-            };
-            (FollowupResult::StageRefused(refusal), Err(error))
-        }
-        Ok(Ok(None)) => (FollowupResult::NotPending, Ok(None)),
-        Ok(Ok(staged)) => (FollowupResult::Staged, Ok(staged)),
+    let result = staged_result(
+        staged
+            .as_ref()
+            .map(|staged| staged.as_ref().map(Option::as_ref).map_err(stage_failure)),
+        |error: &mongodb::error::Error| is_transient(error),
+    );
+    let kept = match staged {
+        Ok(staged) => staged.map_err(store_error),
+        Err(error) => Err(unavailable(error)),
+    };
+    (result, kept)
+}
+
+// formal: core — Name the class of the refusal or borrow the error of the driver. | sandbox_transactions::image_update_followup_rules::followup_refusal
+fn stage_failure(error: &ApplyError) -> StageFailure<&mongodb::error::Error> {
+    match error {
+        ApplyError::Driver(error) => StageFailure::Driver(error),
+        ApplyError::Domain(error) => StageFailure::Refused(followup_refusal(
+            matches!(error, SandboxStoreError::Conflict),
+            matches!(error, SandboxStoreError::LifecycleBusy { .. }),
+            matches!(error, SandboxStoreError::Budget(_)),
+        )),
     }
 }
 

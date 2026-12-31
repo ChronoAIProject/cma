@@ -7,17 +7,35 @@ pub open spec fn lost_revive_recoverable_rule(
         && lease->0.phase is FencingRollback && lease->0.runtime_lost)
 }
 
-pub open spec fn revive_rollback_dispatch_rule(
-    reviving: bool, runtime: bool, current: bool, runtime_lost: bool, rolls_back: bool,
+#[verifier::prophetic]
+pub open spec fn revive_rollback_dispatch_rule<L, F: FnOnce(L, L) -> bool>(
+    status: SandboxStatus, runtime: bool, in_flight: Option<L>, lease: L, same: F, runtime_lost: bool,
+    rolls_back: bool,
 ) -> bool {
-    rolls_back == (reviving && !runtime && current && runtime_lost)
+    let due = status is Reviving && !runtime && runtime_lost && in_flight is Some;
+    if rolls_back {
+        due && same.ensures((in_flight->0, lease), true)
+    } else {
+        !due || same.ensures((in_flight->0, lease), false)
+    }
 }
 
-pub open spec fn lost_revive_child_rule(
-    parked_is_successor: Option<bool>, child: LostReviveChild,
+#[verifier::prophetic]
+pub open spec fn lost_revive_child_rule<L, F: FnOnce(L, L) -> bool>(
+    parked: Option<L>, successor: L, same: F, child: LostReviveChild<L>,
 ) -> bool {
-    &&& (child is Install) == (parked_is_successor is None)
-    &&& (child is Keep) == (parked_is_successor == Some(true))
+    match child {
+        LostReviveChild::Install => parked is None,
+        LostReviveChild::Keep => parked is Some && same.ensures((parked->0, successor), true),
+        LostReviveChild::Replace(lease) => parked == Some(lease) && same.ensures((lease, successor), false),
+    }
+}
+
+pub open spec fn previous_admission_fence_rule(fence: u64, admitted: Option<u64>) -> bool {
+    match admitted {
+        Some(admitted) => admitted == fence && fence > 0,
+        None => fence == 0,
+    }
 }
 
 pub open spec fn command_receipt_named_rule(

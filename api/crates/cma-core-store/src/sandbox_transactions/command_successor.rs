@@ -1,6 +1,8 @@
 //! Select the next lifecycle operation of a Pause or Revive command.
 
-use super::command_successor_rules::{lifecycle_admission_action, lost_revive_placement};
+use super::command_successor_rules::{
+    successor_name, OperationName, SuccessorAuthority, SuccessorRefusal,
+};
 use super::ApplyError;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::control::SandboxControlRecord;
@@ -41,7 +43,7 @@ pub trait CommandSuccession: Sync {
 }
 
 /// Number the next operation for the member that owns the Sandbox now.
-// formal: blocked — Refuse a missing placement, then a lost Revive outside its own placement, before the operation is numbered. | async trait and the layer2_core Sandbox and SandboxControlRecord types | Decided by sandbox_transactions::command_successor_rules::lost_revive_placement and sandbox_transactions::command_successor_rules::lifecycle_admission_action. | command_successor::an_operation_is_numbered_only_for_the_current_owner
+// formal: blocked — Refuse a missing placement, then a lost Revive outside its own placement, before the operation is numbered. | async trait and the layer2_core Sandbox and SandboxControlRecord types | Decided by sandbox_transactions::command_successor_rules::successor_name. | command_successor::an_operation_is_numbered_only_for_the_current_owner
 pub async fn command_successor(
     store: &impl CommandSuccession,
     row: &Document,
@@ -49,36 +51,45 @@ pub async fn command_successor(
     kind: MajorOpKind,
     authority: LifecycleAdmission<'_, '_>,
 ) -> Result<ActiveOpLease, ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let shard = sandbox_shard_id(expected.id.as_str());
-    let owner = store.shard_owner(shard).ok_or_else(|| {
-        ApplyError::Domain(SandboxStoreError::Unavailable(
-            "Sandbox lifecycle placement is unavailable".into(),
-        ))
+    let owner = store.shard_owner(shard);
+    let (member, name) = successor_name(
+        owner
+            .as_ref()
+            .map(|owner| (owner.placement_revision, owner.member.as_str())),
+        match authority {
+            LifecycleAdmission::Command => SuccessorAuthority::Command,
+            LifecycleAdmission::DurableControl(record) => {
+                SuccessorAuthority::Control(&record.envelope.command_id)
+            }
+            LifecycleAdmission::LostRevive(startup) => SuccessorAuthority::LostRevive {
+                revision: startup.placement_revision,
+                member: startup.member_instance_id,
+                shards: startup.buckets,
+            },
+        },
+        shard,
+        kind,
+        expected.revision,
+    )
+    .map_err(|refusal| {
+        ApplyError::Domain(match refusal {
+            SuccessorRefusal::Unplaced => {
+                SandboxStoreError::Unavailable("Sandbox lifecycle placement is unavailable".into())
+            }
+            SuccessorRefusal::Conflict => SandboxStoreError::Conflict,
+        })
     })?;
-    if let LifecycleAdmission::LostRevive(startup) = authority {
-        if !lost_revive_placement(
-            owner.placement_revision,
-            &owner.member,
-            startup.placement_revision,
-            startup.member_instance_id,
-            startup.buckets,
-            shard,
-        ) {
-            return Err(conflict());
-        }
-    }
-    let operation_id = match authority {
-        LifecycleAdmission::DurableControl(record) => record.envelope.command_id.to_string(),
-        LifecycleAdmission::LostRevive(_) => expected
-            .runtime_loss_operation_id(expected.revision.checked_add(1).ok_or_else(conflict)?),
-        LifecycleAdmission::Command => {
+    let operation_id = match name {
+        OperationName::Control(command) => command.to_string(),
+        OperationName::Loss(revision) => expected.runtime_loss_operation_id(revision),
+        OperationName::Admission(action) => {
             DeterministicKeyTree::new(expected.id.as_str(), "lifecycle", expected.revision)
-                .supervisor_operation_key(lifecycle_admission_action(kind))
+                .supervisor_operation_key(action)
                 .to_string()
         }
     };
     store
-        .retained_successor(row, kind, &operation_id, &owner.member)
+        .retained_successor(row, kind, &operation_id, member)
         .await
 }

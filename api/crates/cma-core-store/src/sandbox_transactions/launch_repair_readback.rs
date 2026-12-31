@@ -25,10 +25,11 @@ use provider_rules::{
     LaunchAuthority, LaunchClaimIdentity, LaunchController, LaunchPreviousTarget,
 };
 use rules::{
-    launch_default_pin, launch_epoch, launch_lineage, launch_reservation, launch_reserved_ids,
-    launch_reserved_indices, launch_workspace_action, launch_workspace_count_matches,
-    launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchPinSource,
-    LaunchReservation, LaunchReservedIds, LaunchWorkspaceAction,
+    launch_default_pin, launch_epoch, launch_key_source, launch_lineage, launch_profile_admitted,
+    launch_reservation, launch_reservation_free, launch_reserved_ids, launch_reserved_indices,
+    launch_workspace_action, launch_workspace_count_matches, launch_workspace_pin_matches,
+    LaunchEpochError, LaunchEpochField, LaunchKeySource, LaunchPinSource, LaunchReservation,
+    LaunchReservedIds, LaunchWorkspaceAction,
 };
 
 // formal: core — Decode BSON width and map the exact receiver-epoch rejection. | sandbox_transactions::launch_repair_readback::rules::launch_epoch
@@ -107,7 +108,7 @@ fn matches_workspace_pin(
     )
 }
 
-// formal: blocked — Read profiles and refuse an occupied row on the original session. launch_lineage, launch_default_pin, launch_workspace_count_matches, launch_reserved_ids and launch_reserved_indices decide the rest. | MongoDB ClientSession, async profile callback and BSON records | Decided by sandbox_transactions::launch_repair_readback::rules::launch_reservation. | launch_repair_readback::a_launch_reserves_nothing_before_its_reads_are_answered
+// formal: blocked — Read profiles and refuse an occupied row on the original session. | MongoDB ClientSession, async profile callback and BSON records | Decided by sandbox_transactions::launch_repair_readback::rules::launch_lineage, sandbox_transactions::launch_repair_readback::rules::launch_default_pin, sandbox_transactions::launch_repair_readback::rules::launch_profile_admitted, sandbox_transactions::launch_repair_readback::rules::launch_workspace_count_matches, sandbox_transactions::launch_repair_readback::rules::launch_key_source, sandbox_transactions::launch_repair_readback::rules::launch_reservation, sandbox_transactions::launch_repair_readback::rules::launch_reserved_ids, sandbox_transactions::launch_repair_readback::rules::launch_reserved_indices and sandbox_transactions::launch_repair_readback::rules::launch_reservation_free. | launch_repair_readback::a_launch_reserves_nothing_before_its_reads_are_answered
 pub async fn qualify_launch_workspace<S: Sync>(
     profiles: &S,
     workspaces: &Collection<Document>,
@@ -163,9 +164,12 @@ pub async fn qualify_launch_workspace<S: Sync>(
         },
         LaunchPinSource::Refused => return Err(workspace_conflict()),
     };
-    if !matches_workspace_pin((0, &pin.id), &original, 0)
-        || !valid_profile(&pin.profile, references.first())
-    {
+    if !launch_profile_admitted(
+        matches_workspace_pin((0, &pin.id), &original, 0),
+        &pin.profile,
+        references.first(),
+        valid_profile,
+    ) {
         return Err(workspace_conflict());
     }
 
@@ -178,9 +182,10 @@ pub async fn qualify_launch_workspace<S: Sync>(
     if !launch_workspace_count_matches(prior.as_ref().map(Vec::len), later.len()) {
         return Err(workspace_conflict());
     }
-    let prior_keys = predecessor
-        .map(|lease| lease.effect_keys(current.id.as_str()))
-        .unwrap_or_else(|| original.clone());
+    let prior_keys = match launch_key_source(predecessor) {
+        LaunchKeySource::Predecessor(lease) => lease.effect_keys(current.id.as_str()),
+        LaunchKeySource::Original => original.clone(),
+    };
     let keys = successor.effect_keys(current.id.as_str());
     let mut reservations = Vec::with_capacity(later.len());
     for (offset, reference) in later.enumerate() {
@@ -202,7 +207,8 @@ pub async fn qualify_launch_workspace<S: Sync>(
             ),
             _ => return Err(workspace_conflict()),
         };
-        if !valid_profile(&profile, Some(reference)) {
+        // The reservation above judged or derived the key.
+        if !launch_profile_admitted(true, &profile, Some(reference), valid_profile) {
             return Err(workspace_conflict());
         }
         reservations.push(AdditionalLaunchWorkspace { index, id, profile });
@@ -238,7 +244,7 @@ pub async fn qualify_launch_workspace<S: Sync>(
         &reserved,
     );
     let reserved_indices = launch_reserved_indices(&reserved);
-    if workspaces
+    let occupied = workspaces
         .find_one(doc! { "$or": [
             { "_id": { "$in": reserved_ids } },
             { "sandbox_id": current.id.as_str(), "origin_type": "sandbox_profile",
@@ -247,9 +253,8 @@ pub async fn qualify_launch_workspace<S: Sync>(
         .projection(doc! { "_id": 1 })
         .session(session)
         .await
-        .map_err(ApplyError::Driver)?
-        .is_some()
-    {
+        .map_err(ApplyError::Driver)?;
+    if !launch_reservation_free(occupied) {
         return Err(workspace_conflict());
     }
     fields.extend(doc! {

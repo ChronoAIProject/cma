@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_transactions::image_update_followup_rules::{
     followup_aborts, followup_may_attempt, followup_member_named, followup_next,
-    followup_owner_epoch, followup_target, FollowupNext, FollowupRefusal, FollowupResult,
-    StoredOwnerEpoch,
+    followup_owner_epoch, followup_refusal, followup_target, staged_result, FollowupNext,
+    FollowupRefusal, FollowupResult, StageFailure, StoredOwnerEpoch,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
@@ -61,5 +61,27 @@ verus! {
         let staged = followup_aborts(FollowupResult::Staged);
         let unresolved = followup_aborts(FollowupResult::CommitUnresolved);
         assert(empty && refused && failed && !not_started && !staged && !unresolved); // checks followup_aborts_rule with image_update_followup_client::only_a_started_transaction_is_aborted in image_update_followup::a_staged_result_keeps_its_original_error
+    }
+
+    pub fn a_refusal_keeps_its_own_name() {
+        let conflict = followup_refusal(true, false, false);
+        let busy = followup_refusal(false, true, false);
+        let budget = followup_refusal(false, false, true);
+        let other = followup_refusal(false, false, false);
+        assert(conflict is Conflict && busy is LifecycleBusy && budget is Budget && other is Other); // checks followup_refusal_rule with image_update_followup_client::a_refusal_keeps_its_own_name in image_update_followup::a_staged_result_keeps_its_original_error
+    }
+
+    pub fn a_started_admission_keeps_its_failure(value: u64, error: u64) {
+        let never = |error: u64| -> (again: bool) requires false, { true };
+        let again = |error: u64| -> (again: bool) ensures again == (error == 7), { error == 7 };
+        let unstarted = staged_result(Err::<Result<Option<u64>, StageFailure<u64>>, u64>(error), again);
+        let failed = staged_result(Ok::<Result<Option<u64>, StageFailure<u64>>, u64>(Err(StageFailure::Driver(error))), again);
+        let refused = staged_result(Ok::<Result<Option<u64>, StageFailure<u64>>, u64>(Err(StageFailure::Refused(FollowupRefusal::Budget))), never);
+        let empty = staged_result(Ok::<Result<Option<u64>, StageFailure<u64>>, u64>(Ok(None)), never);
+        let staged = staged_result(Ok::<Result<Option<u64>, StageFailure<u64>>, u64>(Ok(Some(value))), never);
+        let ghost exact = unstarted == (FollowupResult::StartFailed { transient: error == 7 })
+            && failed == (FollowupResult::StageFailed { transient: error == 7 })
+            && refused == FollowupResult::StageRefused(FollowupRefusal::Budget) && empty is NotPending && staged is Staged;
+        assert(exact); // checks staged_result_rule with image_update_followup_client::a_started_admission_keeps_its_failure in image_update_followup::a_staged_result_keeps_its_original_error
     }
 }
