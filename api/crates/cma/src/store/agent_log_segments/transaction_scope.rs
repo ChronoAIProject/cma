@@ -7,11 +7,9 @@ use crate::store::agent_log_integrity::TransactionLogError;
 
 mod retired_agent;
 mod retirement;
-mod sandbox_control;
 
 pub(in crate::store) use retired_agent::RetiredAgentScope;
 pub(in crate::store) use retirement::RetirementScope;
-pub(in crate::store) use sandbox_control::SandboxControlScope;
 pub(super) use scope::TransactionIdentity;
 pub(crate) use scope::TransactionScope;
 

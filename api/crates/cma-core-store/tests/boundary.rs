@@ -1611,6 +1611,8 @@ mod runtime_route;
 mod runtime_selection;
 #[path = "boundary/sandbox_collections.rs"]
 mod sandbox_collections;
+#[path = "boundary/sandbox_control_authority.rs"]
+mod sandbox_control_authority;
 #[path = "boundary/sandbox_record_fields.rs"]
 mod sandbox_record_fields;
 #[path = "boundary/sandbox_records.rs"]

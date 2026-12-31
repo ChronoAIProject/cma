@@ -1045,6 +1045,7 @@ mod admission_replay_client;
 mod admission_names_client;
 mod control_records_client;
 mod failed_admission_client;
+mod control_authority_client;
 mod control_preparation_client;
 mod runtime_route_client;
 mod agent_operation_client;
