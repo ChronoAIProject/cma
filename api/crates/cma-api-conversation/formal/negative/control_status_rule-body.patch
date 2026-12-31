@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5228,3 +5228,3 @@
+         ProjectedFailure::TargetTurnChanged => ControlStatus::TargetTurnChanged,
+-        ProjectedFailure::RuntimeUnavailable | ProjectedFailure::SandboxReviveTimeout => ControlStatus::RuntimeUnavailable,
++        ProjectedFailure::RuntimeUnavailable => ControlStatus::RuntimeUnavailable,
+         ProjectedFailure::RuntimeLost => ControlStatus::RuntimeLost,

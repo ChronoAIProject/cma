@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2590,3 +2590,3 @@
+     pub open spec fn cancel_conceal_rule(status: u16, result: bool) -> bool {
+-        result == (403 <= status && status <= 403)
++        !result || (403 <= status && status <= 403)
+     }

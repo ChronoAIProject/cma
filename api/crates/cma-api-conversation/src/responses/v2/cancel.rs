@@ -17,6 +17,7 @@ use crate::AuthenticatedResourceCaller;
         (status = 422, description = "Standard SDK cancellation is unsupported (response_cancel_unsupported). See the controls advertised by GET /api/v2.", body = error::ResponsesV2ErrorEnvelope),
         (status = 503, description = "Response lookup unavailable", body = error::ResponsesV2ErrorEnvelope)
     ))]
+// formal: core — Conceal a forbidden response and keep the original refusal for every other failed lookup. | replay_rules::cancel_conceal
 pub(super) async fn refuse(
     State(state): State<ResponsesV2State>,
     auth: Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>,
@@ -38,7 +39,7 @@ pub(super) async fn refuse(
     {
         let response = error::admission(failure);
         // Callers without history access receive the same result as a miss.
-        return if response.status() == StatusCode::FORBIDDEN {
+        return if crate::replay_rules::cancel_conceal(response.status().as_u16()) {
             error::missing()
         } else {
             response

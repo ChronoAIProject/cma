@@ -2573,4 +2573,50 @@ verus! {
             && (!(code is SessionCapacityUnavailable) && budget is Some ==> result@ == budget->Some_0@)
             && (!(code is SessionCapacityUnavailable) && budget is None ==> result@ == "The admitted Agent command could not complete."@)
     }
+
+    pub open spec fn control_problem_rule<B,F>(failure: ControlFailure<B,F>, result: ControlProblem) -> bool {
+        match failure {
+            ControlFailure::ExternalApproval => result is ExternalApproval,
+            ControlFailure::Busy => result is Busy,
+            ControlFailure::Command(fault) => match result {
+                ControlProblem::Forward => queued_problem_rule(fault, QueuedProblem::Forward),
+                ControlProblem::Invalid => queued_problem_rule(fault, QueuedProblem::Invalid),
+                ControlProblem::Conflict => queued_problem_rule(fault, QueuedProblem::Conflict),
+                _ => false,
+            },
+        }
+    }
+
+    pub open spec fn cancel_conceal_rule(status: u16, result: bool) -> bool {
+        result == (403 <= status && status <= 403)
+    }
+
+    pub open spec fn capabilities_access_rule<T>(caller: Option<&T>, result: bool) -> bool {
+        result == !(caller is None)
+    }
+
+    pub open spec fn control_status_rule(failure: ProjectedFailure, result: ControlStatus) -> bool {
+        match result {
+            ControlStatus::QueueTimeout => failure is QueueTimeout,
+            ControlStatus::AuthorityRevoked => failure is AuthorityRevoked,
+            ControlStatus::AuthorityUnavailable => failure is AuthorityUnavailable,
+            ControlStatus::CredentialSetupRequired => failure is CredentialSetupRequired,
+            ControlStatus::ConnectionsRequired => failure is ConnectionsRequired,
+            ControlStatus::AgentUnavailable => failure is AgentUnavailable,
+            ControlStatus::TargetTurnChanged => failure is TargetTurnChanged,
+            ControlStatus::RuntimeUnavailable => failure is RuntimeUnavailable || failure is SandboxReviveTimeout,
+            ControlStatus::RuntimeLost => failure is RuntimeLost,
+            ControlStatus::ExecutionFailed => failure is ExecutionFailed || failure is OwnerBudgetExhausted
+                || failure is TurnBudgetExhausted || failure is BudgetUnavailable
+                || failure is PlatformBudgetExhausted || failure is SessionCapacityUnavailable,
+        }
+    }
+
+    pub open spec fn targeted_reply_rule<T>(value: TargetedFailure<T>, result: TargetedReply<T>) -> bool {
+        match result {
+                TargetedReply::Admission(error) => value == TargetedFailure::Admission(error),
+                TargetedReply::NotAdmitted => value is Stale,
+                TargetedReply::Unsupported => value is Capability,
+            }
+    }
 }

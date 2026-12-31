@@ -291,7 +291,7 @@ pub(super) fn project(
     Some(response)
 }
 // formal: no decision — Project each stored command failure without discarding its original variant.
-fn failure_kind(code: CommandFailureCode) -> ProjectedFailure {
+pub(super) fn failure_kind(code: CommandFailureCode) -> ProjectedFailure {
     match code {
         CommandFailureCode::OwnerBudgetExhausted => ProjectedFailure::OwnerBudgetExhausted,
         CommandFailureCode::TurnBudgetExhausted => ProjectedFailure::TurnBudgetExhausted,

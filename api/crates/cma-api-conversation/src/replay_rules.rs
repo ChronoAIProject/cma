@@ -5155,3 +5155,105 @@ pub fn projected_guidance(code: ProjectedFailure, capacity: &'static str, budget
         budget.unwrap_or("The admitted Agent command could not complete.")
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ControlFailure<B, F> {
+    ExternalApproval,
+    Busy,
+    Command(CommandFault<B, F>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum ControlProblem {
+    ExternalApproval,
+    Busy,
+    Invalid,
+    Conflict,
+    Forward,
+}
+
+// Rule — A pending approval needs an external caller. A busy control alone selects the control retry response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_problem_rule(failure, result)))]
+pub fn control_problem<B, F>(failure: ControlFailure<B, F>) -> ControlProblem {
+    match failure {
+        ControlFailure::ExternalApproval => ControlProblem::ExternalApproval,
+        ControlFailure::Busy => ControlProblem::Busy,
+        ControlFailure::Command(fault) => match queued_problem(fault) {
+            QueuedProblem::Invalid => ControlProblem::Invalid,
+            QueuedProblem::Conflict => ControlProblem::Conflict,
+            QueuedProblem::Forward => ControlProblem::Forward,
+        },
+    }
+}
+
+// Rule — A forbidden status is concealed for SDK cancellation. Other failures retain their original status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cancel_conceal_rule(status, result)))]
+pub fn cancel_conceal(status: u16) -> bool {
+    status == 403
+}
+
+// Rule — An authenticated caller is required before advertising the control endpoints.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capabilities_access_rule(caller, result)))]
+pub fn capabilities_access<T>(caller: Option<&T>) -> bool {
+    caller.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ControlStatus {
+    QueueTimeout,
+    AuthorityRevoked,
+    AuthorityUnavailable,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    AgentUnavailable,
+    TargetTurnChanged,
+    RuntimeUnavailable,
+    RuntimeLost,
+    ExecutionFailed,
+}
+
+// Rule — Retain the predecessor command status while keeping precise refusal codes on the response itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_status_rule(failure, result)))]
+pub fn control_status(failure: ProjectedFailure) -> ControlStatus {
+    match failure {
+        ProjectedFailure::QueueTimeout => ControlStatus::QueueTimeout,
+        ProjectedFailure::AuthorityRevoked => ControlStatus::AuthorityRevoked,
+        ProjectedFailure::AuthorityUnavailable => ControlStatus::AuthorityUnavailable,
+        ProjectedFailure::CredentialSetupRequired => ControlStatus::CredentialSetupRequired,
+        ProjectedFailure::ConnectionsRequired => ControlStatus::ConnectionsRequired,
+        ProjectedFailure::AgentUnavailable => ControlStatus::AgentUnavailable,
+        ProjectedFailure::TargetTurnChanged => ControlStatus::TargetTurnChanged,
+        ProjectedFailure::RuntimeUnavailable | ProjectedFailure::SandboxReviveTimeout => ControlStatus::RuntimeUnavailable,
+        ProjectedFailure::RuntimeLost => ControlStatus::RuntimeLost,
+        _ => ControlStatus::ExecutionFailed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TargetedFailure<T> {
+    Capability,
+    Stale,
+    Admission(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum TargetedReply<T> {
+    Unsupported,
+    NotAdmitted,
+    Admission(T),
+}
+
+// Rule — Keep permanent stale intent distinct from an unsupported capability and preserve the original admission error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures targeted_reply_rule(value, result)))]
+pub fn targeted_reply<T>(value: TargetedFailure<T>) -> TargetedReply<T> {
+    match value {
+        TargetedFailure::Capability => TargetedReply::Unsupported,
+        TargetedFailure::Stale => TargetedReply::NotAdmitted,
+        TargetedFailure::Admission(error) => TargetedReply::Admission(error),
+    }
+}

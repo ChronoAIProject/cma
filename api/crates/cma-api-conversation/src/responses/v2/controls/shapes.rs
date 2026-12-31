@@ -1,3 +1,4 @@
+use crate::replay_rules::{control_status, ControlStatus};
 use layer2_core::sandbox::{
     agent_io::{
         CommandStatusView, ResponseControlObservation, TargetedControlStatusView, TargetedResponse,
@@ -41,6 +42,7 @@ pub enum V2ApprovalDecision {
 }
 
 impl From<V2ApprovalDecision> for AgentApprovalDecision {
+    // formal: no decision — Copy the selected approval decision without changing its meaning.
     fn from(value: V2ApprovalDecision) -> Self {
         match value {
             V2ApprovalDecision::Allow => Self::Allow,
@@ -56,6 +58,7 @@ macro_rules! public_enum {
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($variant),+ }
         impl From<$core> for $name {
+// formal: no decision — Preserve each source variant of the public command and delivery types.
             fn from(value: $core) -> Self {
                 use $core as Core;
                 match value { $(Core::$variant => Self::$variant),+ }
@@ -104,24 +107,19 @@ pub enum V2CommandFailure {
     ExecutionFailed,
 }
 impl From<layer2_core::sandbox::agent_io::CommandFailureCode> for V2CommandFailure {
+    // formal: core — Retain the predecessor status and conceal precise funding failure details. | replay_rules::control_status
     fn from(value: layer2_core::sandbox::agent_io::CommandFailureCode) -> Self {
-        use layer2_core::sandbox::agent_io::CommandFailureCode as Core;
-        match value {
-            Core::QueueTimeout => Self::QueueTimeout,
-            Core::AuthorityRevoked => Self::AuthorityRevoked,
-            Core::AuthorityUnavailable => Self::AuthorityUnavailable,
-            Core::CredentialSetupRequired => Self::CredentialSetupRequired,
-            Core::ConnectionsRequired => Self::ConnectionsRequired,
-            Core::AgentUnavailable => Self::AgentUnavailable,
-            Core::TargetTurnChanged => Self::TargetTurnChanged,
-            Core::RuntimeUnavailable | Core::SandboxReviveTimeout => Self::RuntimeUnavailable,
-            Core::RuntimeLost => Self::RuntimeLost,
-            Core::ExecutionFailed => Self::ExecutionFailed,
-            Core::OwnerBudgetExhausted
-            | Core::TurnBudgetExhausted
-            | Core::BudgetUnavailable
-            | Core::PlatformBudgetExhausted
-            | Core::SessionCapacityUnavailable => Self::ExecutionFailed,
+        match control_status(super::super::projection::failure_kind(value)) {
+            ControlStatus::QueueTimeout => Self::QueueTimeout,
+            ControlStatus::AuthorityRevoked => Self::AuthorityRevoked,
+            ControlStatus::AuthorityUnavailable => Self::AuthorityUnavailable,
+            ControlStatus::CredentialSetupRequired => Self::CredentialSetupRequired,
+            ControlStatus::ConnectionsRequired => Self::ConnectionsRequired,
+            ControlStatus::AgentUnavailable => Self::AgentUnavailable,
+            ControlStatus::TargetTurnChanged => Self::TargetTurnChanged,
+            ControlStatus::RuntimeUnavailable => Self::RuntimeUnavailable,
+            ControlStatus::RuntimeLost => Self::RuntimeLost,
+            ControlStatus::ExecutionFailed => Self::ExecutionFailed,
         }
     }
 }
@@ -154,6 +152,7 @@ pub struct V2CommandStatus {
 }
 
 impl From<CommandStatusView> for V2CommandStatus {
+    // formal: no decision — Copy the public receipt and command status.
     fn from(value: CommandStatusView) -> Self {
         let receipt = value.receipt;
         Self {
@@ -183,6 +182,7 @@ pub struct V2ResponseControlTarget {
     pub turn_sequence: u64,
 }
 impl From<TargetedResponse> for V2ResponseControlTarget {
+    // formal: no decision — Copy the original target coordinates.
     fn from(value: TargetedResponse) -> Self {
         Self {
             response_id: value.response_id.to_string(),
@@ -199,6 +199,7 @@ pub struct V2ResponseControl {
     pub expected_agent_revision: u64,
 }
 impl From<TargetedControlStatusView> for V2ResponseControl {
+    // formal: no decision — Project the original control and response together.
     fn from(value: TargetedControlStatusView) -> Self {
         Self {
             object: "cma.response.control",
@@ -234,6 +235,7 @@ pub struct V2ResponseControls {
     pub runtime_support: V2ResponseControlRuntimeSupport,
 }
 impl From<ResponseControlObservation> for V2ResponseControls {
+    // formal: no decision — Project the original target, runtime support and Agent revision.
     fn from(value: ResponseControlObservation) -> Self {
         Self {
             object: "cma.response.controls",

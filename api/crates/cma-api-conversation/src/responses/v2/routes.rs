@@ -536,8 +536,9 @@ pub(super) async fn replay(
 }
 
 #[utoipa::path(get, path = "/api/v2", tag = "responses v2", responses((status = 200, body = Value)))]
+// formal: core — Advertise the control surface only to an authenticated caller. | replay_rules::capabilities_access
 pub(super) async fn capabilities(auth: Auth) -> Response {
-    if auth.is_err() {
+    if !crate::replay_rules::capabilities_access(auth.as_ref().ok()) {
         return error::unauthenticated();
     }
     Json(serde_json::json!({

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2618,3 +2618,3 @@
+                 TargetedReply::NotAdmitted => value is Stale,
+-                TargetedReply::Unsupported => value is Capability,
++                TargetedReply::Unsupported => value is Capability || value is Stale,
+             }

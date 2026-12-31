@@ -2378,3 +2378,41 @@ async fn queued_response_refusals_distinguish_conflict_and_missing() {
     assert_eq!(body["response"]["receipt"]["command_id"], "cmd_replay_fixture");
     assert!(body["command_revision"].as_u64().is_some());
 }
+
+#[tokio::test]
+async fn sdk_cancel_requires_a_visible_response() {
+    let path = "/api/v2/responses/resp_fixture/cancel";
+    for (seed, expected, code) in [
+        (false, 404, "response_not_found"),
+        (true, 422, "response_cancel_unsupported"),
+    ] {
+        let mut request = agent::request(path, None);
+        *request.method_mut() = axum::http::Method::POST;
+        let response = agent::router(seed).await.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["param"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn capabilities_require_authenticated_access() {
+    let router = agent::router(false).await;
+    let path = "/api/v2";
+    let anonymous = Request::get(path).body(Body::empty()).unwrap();
+    let response = router.clone().oneshot(anonymous).await.unwrap();
+    assert_eq!(response.status(), 401);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "authentication_required");
+
+    let response = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["object"], "cma.responses.capabilities");
+    assert_eq!(body["controls"]["idempotency_required"], true);
+    assert_eq!(body["controls"]["commands"], json!(["cancel", "steer", "resolve_approval"]));
+}

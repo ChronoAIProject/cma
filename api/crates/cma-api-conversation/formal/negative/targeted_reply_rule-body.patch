@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5255,3 +5255,3 @@
+         TargetedFailure::Capability => TargetedReply::Unsupported,
+-        TargetedFailure::Stale => TargetedReply::NotAdmitted,
++        TargetedFailure::Stale => TargetedReply::Unsupported,
+         TargetedFailure::Admission(error) => TargetedReply::Admission(error),

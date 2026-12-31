@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5180,3 +5180,3 @@
+     match failure {
+-        ControlFailure::ExternalApproval => ControlProblem::ExternalApproval,
++        ControlFailure::ExternalApproval => ControlProblem::Busy,
+         ControlFailure::Busy => ControlProblem::Busy,

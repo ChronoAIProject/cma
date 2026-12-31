@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5199,3 +5199,3 @@
+ pub fn capabilities_access<T>(caller: Option<&T>) -> bool {
+-    caller.is_some()
++    caller.is_none()
+ }

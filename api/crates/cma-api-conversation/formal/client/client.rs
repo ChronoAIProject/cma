@@ -1,4 +1,8 @@
 use cma_api_conversation::{
+    ControlFailure, ControlProblem, control_problem, cancel_conceal, capabilities_access,
+    ControlStatus, control_status, TargetedFailure, TargetedReply, targeted_reply,
+};
+use cma_api_conversation::{
     OutputDelta, output_delta, tool_open, ToolClosure, tool_closure, MessageFinish,
     message_finish, ConversationRow, ConversationItem, conversation_item, projection_origin,
     projection_turn, TurnEvidence, TurnEffect, turn_effect, turn_loss, DeferredEvidence,
@@ -4048,5 +4052,63 @@ verus! {
         let result = projected_guidance(code, capacity, budget);
         assert(code is SessionCapacityUnavailable ==> result@ == capacity@);
         if let Some(message) = budget { assert(!(code is SessionCapacityUnavailable) ==> result@ == message@); }
+    }
+
+    pub fn check_control_problem(failure: ControlFailure<u64,u8>) {
+        let pending = control_problem::<u64,u8>(ControlFailure::ExternalApproval);
+        assert(pending == ControlProblem::ExternalApproval); // checks control_problem_rule with check_control_problem in control_routes_keep_credential_and_query_precedence
+        let busy = control_problem::<u64,u8>(ControlFailure::Busy);
+        assert(busy == ControlProblem::Busy);
+        let funds = control_problem::<u64,u8>(ControlFailure::Command(CommandFault::InputFunding(3)));
+        assert(funds == ControlProblem::Forward);
+        let result = control_problem(failure);
+        assert((result is Busy) == (failure is Busy));
+        assert((result is ExternalApproval) == (failure is ExternalApproval));
+        if let ControlFailure::Command(error) = failure {
+            assert((result is Conflict) == (error is LedgerRejected || error is LedgerConflict || error is LedgerStale || error is LedgerAborted));
+        }
+    }
+
+    pub fn check_cancel_conceal(status: u16) {
+        let hidden = cancel_conceal(403);
+        assert(hidden); // checks cancel_conceal_rule with check_cancel_conceal in sdk_cancel_requires_a_visible_response
+        let retry = cancel_conceal(503);
+        assert(!retry);
+        let result = cancel_conceal(status);
+        assert(result == (status == 403));
+    }
+
+    pub fn check_capabilities_access(caller: Option<&u64>) {
+        let anonymous = capabilities_access::<u64>(None);
+        assert(!anonymous); // checks capabilities_access_rule with check_capabilities_access in capabilities_require_authenticated_access
+        let current = capabilities_access(Some(&1u64));
+        assert(current);
+        let result = capabilities_access(caller);
+        assert(result == caller.is_some());
+    }
+
+    pub fn check_control_status(failure: ProjectedFailure) {
+        let timed = control_status(ProjectedFailure::SandboxReviveTimeout);
+        assert(timed is RuntimeUnavailable); // checks control_status_rule with check_control_status in response_admission_distinguishes_funding_and_conflict
+        let exhausted = control_status(ProjectedFailure::OwnerBudgetExhausted);
+        assert(exhausted is ExecutionFailed);
+        let result = control_status(failure);
+        assert((result is RuntimeUnavailable) == (failure is RuntimeUnavailable || failure is SandboxReviveTimeout));
+        assert((result is ExecutionFailed) == (failure is ExecutionFailed || failure is OwnerBudgetExhausted
+            || failure is TurnBudgetExhausted || failure is BudgetUnavailable || failure is PlatformBudgetExhausted
+            || failure is SessionCapacityUnavailable));
+    }
+
+    pub fn check_targeted_reply(value: TargetedFailure<u64>) {
+        let stale = targeted_reply::<u64>(TargetedFailure::Stale);
+        assert(stale == TargetedReply::NotAdmitted); // checks targeted_reply_rule with check_targeted_reply in control_routes_keep_credential_and_query_precedence
+        let unsupported = targeted_reply::<u64>(TargetedFailure::Capability);
+        assert(unsupported == TargetedReply::Unsupported);
+        let original = targeted_reply(TargetedFailure::Admission(7u64));
+        assert(original == TargetedReply::Admission(7));
+        let result = targeted_reply(value);
+        assert((result is Unsupported) == (value is Capability));
+        assert((result is NotAdmitted) == (value is Stale));
+        if let TargetedFailure::Admission(error) = value { assert(result == TargetedReply::Admission(error)); }
     }
 }

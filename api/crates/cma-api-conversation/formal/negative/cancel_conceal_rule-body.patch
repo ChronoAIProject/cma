@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5193,3 +5193,3 @@
+ pub fn cancel_conceal(status: u16) -> bool {
+-    status == 403
++    status == 404
+ }
