@@ -317,22 +317,26 @@ impl WorkspaceProfileContent {
     }
 
     /// Resolve the canonical directory component from the profile snapshot.
+    // formal: core — Prefer the explicit directory name, or validate the stem of the last repository path segment. | profiles::workspace_checks::workspace_profile_name
     pub fn workspace_name(&self) -> Result<String, ProfileError> {
-        let name = if !self.name.is_empty() {
-            self.name.clone()
-        } else {
-            let WorkspaceLocation::GitRepository { url, .. } = &self.location else {
-                return Err(ProfileError::new("invalid_workspace_name", "name"));
-            };
-            let parsed = url::Url::parse(url)
-                .map_err(|_| ProfileError::new("invalid_repository", "location.url"))?;
-            parsed
-                .path_segments()
-                .and_then(|mut segments| segments.rfind(|part| !part.is_empty()))
-                .map(|name| name.strip_suffix(".git").unwrap_or(name).to_string())
-                .ok_or_else(|| ProfileError::new("invalid_repository", "location.url"))?
+        use super::workspace_checks::{workspace_profile_name, WorkspaceNameRefusal};
+
+        let repository = match &self.location {
+            WorkspaceLocation::GitRepository { url, .. } => Some(url.as_str()),
+            _ => None,
         };
-        validate_workspace_name(&name)?;
+        let (mut name, end) = workspace_profile_name(&self.name, repository.is_some(), || {
+            let parsed = url::Url::parse(repository?).ok()?;
+            parsed
+                .path_segments()?
+                .rfind(|part| !part.is_empty())
+                .map(str::to_owned)
+        })
+        .map_err(|refusal| match refusal {
+            WorkspaceNameRefusal::Name => ProfileError::new("invalid_workspace_name", "name"),
+            WorkspaceNameRefusal::Repository => ProfileError::new("invalid_repository", "location.url"),
+        })?;
+        name.truncate(end);
         Ok(name)
     }
 }

@@ -10,6 +10,7 @@ pub mod sandbox;
 pub mod sandbox_admission_checks;
 pub mod validation;
 pub mod workspace;
+pub mod workspace_checks;
 pub mod workspace_repository;
 
 pub use agent::*;

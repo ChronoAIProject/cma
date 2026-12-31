@@ -105,6 +105,43 @@ fn workspace_name_requires_an_ascii_letter_or_digit_first() {
 }
 
 #[test]
+fn workspace_profile_name_prefers_explicit_and_strips_git_suffix() {
+    use cma_sandbox_domain::profiles::{ProfileError, WorkspaceLocation, WorkspaceProfileContent};
+
+    let mut content = WorkspaceProfileContent {
+        location: WorkspaceLocation::GitRepository {
+            url: "not a URL".into(),
+            reference: None,
+        },
+        name: "explicit.git".into(),
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    assert_eq!(content.workspace_name(), Ok("explicit.git".into()));
+    content.name = "-invalid".into();
+    assert_eq!(
+        content.workspace_name(),
+        Err(ProfileError::new("invalid_workspace_name", "name"))
+    );
+    content.name.clear();
+    for (url, expected) in [
+        ("https://example.invalid/team/name.git.git/?ignored", Ok("name.git".into())),
+        ("https://example.invalid/team/name.GIT", Ok("name.GIT".into())),
+        ("https://example.invalid/", Err(ProfileError::new("invalid_repository", "location.url"))),
+        ("https://example.invalid/team/.git", Err(ProfileError::new("invalid_workspace_name", "name"))),
+        ("not a URL", Err(ProfileError::new("invalid_repository", "location.url"))),
+    ] {
+        content.location = WorkspaceLocation::GitRepository { url: url.into(), reference: None };
+        assert_eq!(content.workspace_name(), expected, "{url}");
+    }
+    content.location = WorkspaceLocation::Directory { name: "directory".into() };
+    assert_eq!(
+        content.workspace_name(),
+        Err(ProfileError::new("invalid_workspace_name", "name"))
+    );
+}
+
+#[test]
 fn profile_command_count_precedes_command_refusal() {
     use cma_sandbox_domain::profiles::{ProfileCapacityBounds, ProfileError};
 
