@@ -15,7 +15,8 @@ use cma_trigger::rules::{
     worker_wait_sandbox_effect, worker_wait_sandbox_progress, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
     RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WaitSandboxProgress, WorkerEffectKind,
     WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
-    worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
+    worker_resolve_sandbox, worker_resolve_workspace, worker_wait_workspace_action,
+    worker_wait_workspace_target, ResolveSandboxAction,
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
     worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
@@ -227,6 +228,17 @@ pub fn check_worker_assigned_resource(assignment: WorkerResourceAssignment<u32>)
     assert(created == Some((29, false)));
     let pending = worker_assigned_resource(WorkerResourceAssignment::<u32>::Pending);
     assert(pending is None);
+}
+
+pub fn check_worker_resolve_sandbox(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {
+    let retained = worker_resolve_sandbox(Some(WorkerEffectKind::ReviveSandbox), WorkerResourceAssignment::Reused(23u32));
+    let action = worker_resolve_sandbox(recorded, assignment);
+    assert(retained == ResolveSandboxAction::Revive(23) && match assignment { WorkerResourceAssignment::Reused(id) => recorded == Some(WorkerEffectKind::ReviveSandbox) ==> action == ResolveSandboxAction::Revive(id), _ => true }); // checks worker_resolve_sandbox_result with check_worker_resolve_sandbox in sandbox_resolution_keeps_the_exact_retained_revival_target
+    let foreign = worker_resolve_sandbox(Some(WorkerEffectKind::RepairSandboxServiceGrant), WorkerResourceAssignment::Reused(23u32));
+    assert(foreign is Refuse);
+    let created = worker_resolve_sandbox(Some(WorkerEffectKind::ReviveSandbox), WorkerResourceAssignment::Created(23u32));
+    assert(created is Refuse);
+    assert((action is ReadReused) == (recorded is None && assignment is Reused));
 }
 
 pub fn check_worker_new_resource(assignment: WorkerResourceAssignment<u32>, replacing: bool) {

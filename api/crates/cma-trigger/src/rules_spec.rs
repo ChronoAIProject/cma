@@ -839,6 +839,24 @@ pub open spec fn worker_service_repair_observation_result<T>(
     }
 }
 
+pub open spec fn worker_resolve_sandbox_result<T>(
+    recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<T>,
+    action: ResolveSandboxAction<T>,
+) -> bool {
+    let revival = recorded == Some(WorkerEffectKind::ReviveSandbox) && assignment is Reused;
+    let assigned_read = recorded is None && assignment is Reused;
+    &&& (action is Create) == (recorded == Some(WorkerEffectKind::CreateSandbox)
+        || recorded is None && assignment is Pending)
+    &&& (action is Revive) == revival
+    &&& (action is ReadReused) == assigned_read
+    &&& match assignment {
+        WorkerResourceAssignment::Reused(id) =>
+            (revival ==> action == ResolveSandboxAction::Revive(id))
+                && (assigned_read ==> action == ResolveSandboxAction::ReadReused(id)),
+        _ => true,
+    }
+}
+
 pub open spec fn worker_assigned_resource_result<T>(
     assignment: WorkerResourceAssignment<T>, target: Option<(T, bool)>,
 ) -> bool {

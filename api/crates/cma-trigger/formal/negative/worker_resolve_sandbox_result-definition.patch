@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -853,3 +853,3 @@
+         WorkerResourceAssignment::Reused(id) =>
+-            (revival ==> action == ResolveSandboxAction::Revive(id))
++            (revival ==> action is Revive)
+                 && (assigned_read ==> action == ResolveSandboxAction::ReadReused(id)),

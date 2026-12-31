@@ -2557,6 +2557,31 @@ pub enum WorkerResourceAssignment<T> {
     Created(T),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveSandboxAction<T> {
+    Create,
+    Revive(T),
+    ReadReused(T),
+    Refuse,
+}
+
+// Rule — Resume a retained Sandbox operation first. Revival and reused observation both retain the exact original Sandbox ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_resolve_sandbox_result(recorded, assignment, action)))]
+pub fn worker_resolve_sandbox<T>(
+    recorded: Option<WorkerEffectKind>,
+    assignment: WorkerResourceAssignment<T>,
+) -> ResolveSandboxAction<T> {
+    match (recorded, assignment) {
+        (Some(WorkerEffectKind::CreateSandbox), _) | (None, WorkerResourceAssignment::Pending) =>
+            ResolveSandboxAction::Create,
+        (Some(WorkerEffectKind::ReviveSandbox), WorkerResourceAssignment::Reused(id)) =>
+            ResolveSandboxAction::Revive(id),
+        (None, WorkerResourceAssignment::Reused(id)) => ResolveSandboxAction::ReadReused(id),
+        _ => ResolveSandboxAction::Refuse,
+    }
+}
+
 // Rule — A recovery read or write uses the original assigned resource and identifies whether it was reused.
 #[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_assigned_resource_result(assignment, target)))]
 pub fn worker_assigned_resource<T>(assignment: WorkerResourceAssignment<T>) -> Option<(T, bool)> {

@@ -2,11 +2,12 @@ use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{CreateSandbox, SandboxOrigin, SandboxStatus};
-use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
+use layer2_core::trigger_domain::Launch;
 
 use crate::rules::{
-    worker_assigned_resource, worker_new_resource, worker_sandbox_recovery_matches,
-    worker_wait_sandbox_effect, SandboxRecoveryOperation, WaitSandboxAction,
+    worker_assigned_resource, worker_new_resource, worker_resolve_sandbox,
+    worker_sandbox_recovery_matches, worker_wait_sandbox_effect, ResolveSandboxAction,
+    SandboxRecoveryOperation, WaitSandboxAction,
 };
 
 use super::driver::LaunchResourceEffect;
@@ -22,29 +23,30 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if let Some(effect) = launch.work.effect.as_ref() {
-            return match effect.kind {
-                LaunchEffectKind::CreateSandbox => {
-                    self.create_sandbox(launch, context, false, now).await
-                }
-                LaunchEffectKind::ReviveSandbox => self.revive_resolved_sandbox(launch, now).await,
-                _ => self.fail_invalid_sandbox(launch, now).await,
-            };
-        }
-        match &launch.resolution.sandbox {
-            ResolvedResource::Pending => self.create_sandbox(launch, context, false, now).await,
-            ResolvedResource::Reused(id) => {
+        let recorded = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_kind(effect.kind));
+        match worker_resolve_sandbox(recorded, resource_assignment(&launch.resolution.sandbox)) {
+            ResolveSandboxAction::Create => self.create_sandbox(launch, context, false, now).await,
+            ResolveSandboxAction::Revive(id) => {
+                let id = id.clone();
+                self.revive_resolved_sandbox(launch, id, now).await
+            }
+            ResolveSandboxAction::ReadReused(id) => {
                 let Some(sandbox) = self.read_sandbox(&launch, id, true, context, now).await?
                 else {
                     return Ok(());
                 };
                 if sandbox.status == SandboxStatus::Paused || sandbox.can_cancel_pause() {
-                    self.revive_resolved_sandbox(launch, now).await
+                    let id = id.clone();
+                    self.revive_resolved_sandbox(launch, id, now).await
                 } else {
                     self.record_sandbox(launch, sandbox.id, true, now).await
                 }
             }
-            ResolvedResource::Created(_) => self.fail_invalid_sandbox(launch, now).await,
+            ResolveSandboxAction::Refuse => self.fail_invalid_sandbox(launch, now).await,
         }
     }
 
@@ -131,15 +133,13 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Revive the selected reused Sandbox and require its exact returned ID before recording. | rules::worker_sandbox_recovery_matches
     async fn revive_resolved_sandbox(
         &self,
         launch: Launch,
+        id: layer2_core::SandboxId,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let id = match &launch.resolution.sandbox {
-            ResolvedResource::Reused(id) => id.clone(),
-            _ => return self.fail_invalid_sandbox(launch, now).await,
-        };
         let (caller, _) = self.caller(&launch);
         let launch_id = launch.id.to_string();
         let outcome = self

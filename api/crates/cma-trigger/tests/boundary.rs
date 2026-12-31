@@ -2734,6 +2734,35 @@ fn sandbox_service_repair_preserves_only_the_matching_observation() {
 }
 
 #[test]
+fn sandbox_resolution_keeps_the_exact_retained_revival_target() {
+    use ResolveSandboxAction::{Create, ReadReused, Refuse, Revive};
+    use WorkerEffectKind::{CreateSandbox, RepairSandboxServiceGrant, ReviveSandbox};
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    assert_eq!(worker_resolve_sandbox(None, Pending::<&str>), Create);
+    assert_eq!(
+        worker_resolve_sandbox(None, Reused("original")),
+        ReadReused("original")
+    );
+    assert_eq!(worker_resolve_sandbox(None, Created("new")), Refuse);
+    assert_eq!(
+        worker_resolve_sandbox(Some(CreateSandbox), Reused("original")),
+        Create
+    );
+    assert_eq!(
+        worker_resolve_sandbox(Some(ReviveSandbox), Reused("original")),
+        Revive("original")
+    );
+    assert_eq!(
+        worker_resolve_sandbox(Some(ReviveSandbox), Created("new")),
+        Refuse
+    );
+    assert_eq!(
+        worker_resolve_sandbox(Some(RepairSandboxServiceGrant), Reused("original")),
+        Refuse
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

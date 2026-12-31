@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2578,3 +2578,3 @@
+         (Some(WorkerEffectKind::ReviveSandbox), WorkerResourceAssignment::Reused(id)) =>
+-            ResolveSandboxAction::Revive(id),
++            ResolveSandboxAction::ReadReused(id),
+         (None, WorkerResourceAssignment::Reused(id)) => ResolveSandboxAction::ReadReused(id),
