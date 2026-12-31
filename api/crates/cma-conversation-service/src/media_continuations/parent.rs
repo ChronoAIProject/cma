@@ -10,6 +10,10 @@ use layer2_core::{
     sandbox::agent_io::{external_event_key, AdmittedAgentCommand, AgentCommandEnvelope},
 };
 
+#[cfg(test)]
+#[path = "parent_tests.rs"]
+mod tests;
+
 impl MediaContinuations {
     // formal: core — Read the original admitted parent and use its exact current binding proof. | media_continuations::attestation_policy::exact_media_binding_grant
     pub(super) async fn parent_for_caller(
