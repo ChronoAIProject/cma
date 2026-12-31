@@ -98,3 +98,26 @@ fn desktop_evidence_clears_only_without_a_refusal() {
     assert!(!desktop_lease_clear(Some("open session")));
     assert!(!desktop_lease_clear(Some("unclear evidence")));
 }
+
+#[test]
+fn source_clock_validates_utc_and_preserves_exact_milliseconds() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_evidence_clock;
+
+    assert_eq!(desktop_evidence_clock("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(
+        desktop_evidence_clock("2000-02-29T00:00:00Z"),
+        Some(951_782_400_000)
+    );
+    assert_eq!(
+        desktop_evidence_clock("9999-12-31T23:59:59Z"),
+        Some(253_402_300_799_000)
+    );
+    for invalid in [
+        "",
+        "1900-02-29T00:00:00Z",
+        "2001-02-29T00:00:00Z",
+        "2026-01-01T00:00:00+00:00",
+    ] {
+        assert_eq!(desktop_evidence_clock(invalid), None);
+    }
+}

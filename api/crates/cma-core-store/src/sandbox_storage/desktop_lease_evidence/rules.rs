@@ -1,6 +1,6 @@
 //! Validate retained desktop lease shape and its two clock observations.
 
-use cma_types::nonblank;
+use cma_types::{nonblank, seconds_from_rfc3339};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -106,4 +106,10 @@ pub fn desktop_lease_milliseconds(seconds: u64) -> Option<i64> {
 #[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures desktop_lease_clear_rule(refusal, clear)))]
 pub fn desktop_lease_clear<T>(refusal: Option<T>) -> bool {
     refusal.is_none()
+}
+
+/// Convert a valid whole-second UTC stamp into the exact signed evidence clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_evidence_clock_rule(stamp, result)))]
+pub fn desktop_evidence_clock(stamp: &str) -> Option<i64> {
+    desktop_lease_milliseconds(seconds_from_rfc3339(stamp)?)
 }

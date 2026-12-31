@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
-    desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
+    desktop_evidence_clock, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub fn linked_desktop_identity(expected: &str, parent: Option<&str>, session: Option<&str>) {
@@ -78,5 +79,23 @@ verus! {
         let none = desktop_lease_clear::<u64>(None);
         let live = desktop_lease_clear(Some(13u64));
         assert(allowed == (observed is None) && none && !live); // checks desktop_lease_clear_rule with desktop_lease_evidence_client::linked_desktop_lease_clear in desktop_lease_evidence::desktop_evidence_clears_only_without_a_refusal
+    }
+
+    pub fn linked_desktop_evidence_clock(last: &str, candidate: &str)
+        requires last.spec_bytes() == seq![57u8,57,57,57,45,49,50,45,51,49,84,50,51,58,53,57,58,53,57,90],
+    {
+        let latest = desktop_evidence_clock(last);
+        let observed = desktop_evidence_clock(candidate);
+        let empty = desktop_evidence_clock("");
+        proof {
+            reveal_strlit("");
+            assert(""@ =~= seq![]);
+            assert(vstd::utf8::encode_utf8(seq![]) =~= seq![]) by (compute);
+        }
+        let ghost exact = latest == Some(253_402_300_799_000i64)
+            && empty is None
+            && (candidate.spec_bytes().len() != 20 ==> observed is None)
+            && (observed matches Some(millis) ==> millis >= 0 && millis % 1000 == 0);
+        assert(exact); // checks desktop_evidence_clock_rule with desktop_lease_evidence_client::linked_desktop_evidence_clock in desktop_lease_evidence::source_clock_validates_utc_and_preserves_exact_milliseconds
     }
 }

@@ -1,3 +1,4 @@
+use cma_types::clock::utc_text_result;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -49,5 +50,11 @@ verus! {
 
     pub open spec fn desktop_lease_clear_rule<T>(refusal: Option<T>, clear: bool) -> bool {
         clear == (refusal is None)
+    }
+
+    pub open spec fn desktop_evidence_clock_rule(stamp: &str, result: Option<i64>) -> bool {
+        &&& ((result is None) <==> utc_text_result(stamp, None))
+        &&& (result matches Some(millis) ==> (millis >= 0 && millis % 1000 == 0
+            && utc_text_result(stamp, Some(millis as u64 / 1000))))
     }
 }

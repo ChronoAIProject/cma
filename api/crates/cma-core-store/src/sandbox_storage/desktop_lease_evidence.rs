@@ -1,7 +1,7 @@
 //! Prove desktop leases expired from the same snapshot used for pause admission.
 use layer2_core::{
     sandbox::{has_open_desktop_session, InactivityPauseRefusal as Refusal},
-    seconds_from_rfc3339, SandboxId,
+    SandboxId,
 };
 use layer3_adapter::DesktopOwnership;
 use mongodb::{
@@ -13,8 +13,8 @@ use mongodb::{
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
-    desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds,
-    desktop_lease_shape, desktop_scan_row, LeaseShape, ObservedVersion,
+    desktop_evidence_clock as stamp_ms, desktop_lease_clear, desktop_lease_expiry,
+    desktop_lease_identity, desktop_lease_shape, desktop_scan_row, LeaseShape, ObservedVersion,
 };
 
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
@@ -148,11 +148,6 @@ pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Opti
         database_now,
         Some((authority.issued_at_ms, authority.expires_at_ms)),
     )
-}
-
-// formal: blocked — Decode RFC 3339 through the existing clock parser, then use desktop_lease_milliseconds.
-fn stamp_ms(stamp: &str) -> Option<i64> {
-    desktop_lease_milliseconds(seconds_from_rfc3339(stamp)?)
 }
 
 // formal: no decision — Record the already selected refusal and return that same value.
