@@ -109,6 +109,7 @@ pub use scalar_count::bounded_scalar_count;
 pub mod agent_environment;
 
 pub mod suggestion_quality;
+pub mod suggestions;
 
 pub mod message_feedback {
     mod reasons;

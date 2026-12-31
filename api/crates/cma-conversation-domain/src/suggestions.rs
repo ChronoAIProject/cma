@@ -1,39 +1,33 @@
-use std::sync::Arc;
+//! Follow-up suggestions for one completed answer: their records, claim and settlement.
 
-use async_trait::async_trait;
+use cma_types::{AgentId, SubjectId};
 use serde::{Deserialize, Serialize};
 
-use super::{agent_io::AnswerContext, AgentReadError, AgentReadService};
-use crate::{AgentId, Caller, SubjectId};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("suggestions_spec.rs");
 
 mod context;
-mod generation;
-mod quality {
-    /// Admit generated suggestions against the goal and answer that they follow.
-    pub fn candidates(output: &str, context: &super::SuggestionContext) -> Option<Vec<String>> {
-        cma_conversation_domain::suggestion_quality::candidates(
-            output,
-            &context.goal,
-            &context.answer,
-        )
-    }
-}
-pub use context::work_is_current;
-pub use context::{authority_digest, work_from_turn, SuggestionContext, MAX_CONTEXT_EVENTS};
-pub use generation::*;
-pub use quality::candidates;
+pub use context::{
+    suggestion_answer_admitted, suggestion_tail_row, suggestion_turn_bounds, suggestion_turn_row,
+    suggestion_work_current, work_from_turn, AgentStanding, AnswerScope, LatestOperation,
+    SuggestionContext, SuggestionCurrency, SuggestionRecord, SuggestionRow, MAX_CONTEXT_EVENTS,
+};
 
 pub const STRATEGY_VERSION: &str = "contextual-v3";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const GENERATION_TIMEOUT_SECONDS: u64 = 60;
 
+/// Published suggestions. `Scope` names the answer that they follow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SuggestedReplySet {
+pub struct SuggestedReplySet<Scope> {
     pub id: String,
     pub viewer_id: String,
     pub agent_id: String,
     pub answer_id: String,
-    pub scope: AnswerContext,
+    pub scope: Scope,
     pub source: SuggestionSource,
     pub items: Vec<SuggestedReply>,
 }
@@ -53,8 +47,41 @@ pub struct SuggestedReply {
     pub rank: u32,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionUsage {
+    pub model: Option<String>,
+    pub input_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cost: Option<ReportedSuggestionCost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportedSuggestionCost {
+    pub amount: String,
+    pub currency: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum SuggestionFailure {
+    Unavailable,
+    Timeout,
+    InvalidResponse,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionObservation {
+    pub elapsed_ms: u64,
+    pub usage: SuggestionUsage,
+    pub failure: Option<SuggestionFailure>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum SuggestionStatus {
     Pending,
     Running,
@@ -65,172 +92,178 @@ pub enum SuggestionStatus {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SuggestionReading {
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub struct SuggestionReading<Scope> {
     pub status: SuggestionStatus,
-    pub set: Option<SuggestedReplySet>,
+    pub set: Option<SuggestedReplySet<Scope>>,
     pub observation: Option<SuggestionObservation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SuggestionWork {
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub struct SuggestionWork<Scope> {
     pub id: String,
     pub owner: SubjectId,
     pub agent_id: AgentId,
-    pub scope: AnswerContext,
+    pub scope: Scope,
     pub completed_sequence: u64,
     pub strategy_version: String,
     pub authority: String,
     pub status: SuggestionStatus,
     pub context: SuggestionContext,
-    pub set: Option<SuggestedReplySet>,
+    pub set: Option<SuggestedReplySet<Scope>>,
     pub created_at_ms: u64,
     pub started_at_ms: Option<u64>,
     pub deadline_ms: Option<u64>,
     pub observation: Option<SuggestionObservation>,
 }
 
-#[async_trait]
-pub trait SuggestionStore: Send + Sync {
-    async fn read_suggestions(
-        &self,
-        owner: &SubjectId,
-        agent: &AgentId,
-        scope: AnswerContext,
-    ) -> Result<SuggestionReading, AgentReadError>;
-    async fn claim_suggestions(
-        &self,
-        now_ms: u64,
-    ) -> Result<Option<SuggestionWork>, AgentReadError>;
-    async fn complete_suggestions(
-        &self,
-        work: &SuggestionWork,
-        completion: SuggestionCompletion,
-    ) -> Result<(), AgentReadError>;
+/// What one generation attempt reports.
+pub trait SuggestionOutcome<Scope> {
+    fn into_parts(
+        self,
+    ) -> (
+        SuggestionStatus,
+        Option<SuggestedReplySet<Scope>>,
+        SuggestionObservation,
+    );
 }
 
-impl SuggestionWork {
-    pub fn reading(&self, current: bool) -> SuggestionReading {
+impl<Scope: Clone> SuggestionWork<Scope> {
+    // formal: core — Copy the published set and observation under the decided status. | suggestions::suggestion_status_now
+    pub fn reading(&self, current: bool) -> SuggestionReading<Scope> {
         // Deadline settlement belongs to the claim path. A still-running
         // claim can publish a result, so a read must keep it observable.
-        let status = if current {
-            self.status
-        } else {
-            SuggestionStatus::Expired
-        };
+        let status = suggestion_status_now(self.status, current);
         SuggestionReading {
             status,
-            set: (status == SuggestionStatus::Ready)
-                .then(|| self.set.clone())
-                .flatten(),
+            set: if suggestion_publishes_set(status) {
+                self.set.clone()
+            } else {
+                None
+            },
             observation: self.observation.clone(),
         }
     }
 
+    // formal: core — Store the decided claim, its times or the interrupted attempt. | suggestions::suggestion_claim
     pub fn claim(&mut self, current: bool, now_ms: u64) -> bool {
-        if self.status == SuggestionStatus::Running
-            && self.deadline_ms.is_some_and(|deadline| deadline <= now_ms)
-        {
-            self.status = SuggestionStatus::Failed;
-            self.observation = Some(SuggestionObservation {
-                elapsed_ms: now_ms.saturating_sub(self.started_at_ms.unwrap_or(now_ms)),
-                failure: Some(SuggestionFailure::Interrupted),
-                usage: SuggestionUsage::default(),
-            });
+        let times = SuggestionTimes {
+            created_at_ms: self.created_at_ms,
+            started_at_ms: self.started_at_ms,
+            deadline_ms: self.deadline_ms,
+        };
+        let same_strategy = self.strategy_version == STRATEGY_VERSION;
+        match suggestion_claim(self.status, times, now_ms, current, same_strategy) {
+            SuggestionClaim::Claimed { deadline_ms } => {
+                self.status = SuggestionStatus::Running;
+                self.started_at_ms = Some(now_ms);
+                self.deadline_ms = Some(deadline_ms);
+                true
+            }
+            SuggestionClaim::Interrupted { elapsed_ms } => {
+                self.status = SuggestionStatus::Failed;
+                self.observation = Some(SuggestionObservation {
+                    elapsed_ms,
+                    failure: Some(SuggestionFailure::Interrupted),
+                    usage: SuggestionUsage::default(),
+                });
+                false
+            }
+            SuggestionClaim::Expired => {
+                self.status = SuggestionStatus::Expired;
+                false
+            }
+            SuggestionClaim::Unchanged => false,
         }
-        if self.status != SuggestionStatus::Pending {
-            return false;
-        }
-        if !current
-            || self.strategy_version != STRATEGY_VERSION
-            || now_ms.saturating_sub(self.created_at_ms) > 120_000
-        {
-            self.status = SuggestionStatus::Expired;
-            return false;
-        }
-        self.status = SuggestionStatus::Running;
-        self.started_at_ms = Some(now_ms);
-        self.deadline_ms = Some(now_ms + (GENERATION_TIMEOUT_SECONDS + 10) * 1000);
-        true
     }
 
-    pub fn complete(&mut self, current: bool, completion: SuggestionCompletion) {
-        self.observation = Some(completion.observation);
-        self.status = if !current {
-            SuggestionStatus::Expired
+    // formal: core — Store the reported observation and the set that the decided status publishes. | suggestions::suggestion_status_now
+    pub fn complete<Outcome: SuggestionOutcome<Scope>>(
+        &mut self,
+        current: bool,
+        completion: Outcome,
+    ) {
+        let (status, set, observation) = completion.into_parts();
+        self.observation = Some(observation);
+        self.status = suggestion_status_now(status, current);
+        self.set = if suggestion_publishes_set(self.status) {
+            set
         } else {
-            completion.status
+            None
         };
-        self.set = (self.status == SuggestionStatus::Ready)
-            .then_some(completion.set)
-            .flatten();
     }
 }
 
-pub struct SuggestionService {
-    reads: Arc<AgentReadService>,
-    store: Arc<dyn SuggestionStore>,
-}
-
-impl SuggestionService {
-    pub fn new(reads: Arc<AgentReadService>, store: Arc<dyn SuggestionStore>) -> Arc<Self> {
-        Arc::new(Self { reads, store })
-    }
-
-    pub async fn read(
-        &self,
-        caller: &Caller,
-        agent: &AgentId,
-        scope: AnswerContext,
-    ) -> Result<SuggestionReading, AgentReadError> {
-        scope.validate().map_err(|_| AgentReadError::NotFound)?;
-        self.reads.read(caller, agent).await?;
-        self.store
-            .read_suggestions(&caller.subject, agent, scope)
-            .await
+// Rule — Work whose answer is no longer current reads as expired. Current work keeps its status, also after its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(shown => ensures suggestion_status_now_rule(status, current, shown)))]
+pub fn suggestion_status_now(status: SuggestionStatus, current: bool) -> SuggestionStatus {
+    if current {
+        status
+    } else {
+        SuggestionStatus::Expired
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// Rule — Only ready work publishes its suggestions.
+#[cfg_attr(verus_keep_ghost, verus_spec(publishes => ensures suggestion_publishes_set_rule(status, publishes)))]
+pub fn suggestion_publishes_set(status: SuggestionStatus) -> bool {
+    matches!(status, SuggestionStatus::Ready)
+}
 
-    #[test]
-    fn late_suggestion_read_stays_running_until_claim_settlement() {
-        let mut work = SuggestionWork {
-            id: "suggestion".into(),
-            owner: SubjectId::new("owner"),
-            agent_id: AgentId("agent".into()),
-            scope: AnswerContext {
-                turn_sequence: 1,
-                answer_sequence: 2,
+/// The stored times of one piece of work, in milliseconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuggestionTimes {
+    pub created_at_ms: u64,
+    pub started_at_ms: Option<u64>,
+    pub deadline_ms: Option<u64>,
+}
+
+/// What a claim does to the stored work.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuggestionClaim {
+    Claimed { deadline_ms: u64 },
+    Interrupted { elapsed_ms: u64 },
+    Expired,
+    Unchanged,
+}
+
+// Rule — Claim only pending work that is current, uses this strategy and waited at most two minutes, with ten seconds beyond the generation timeout. An attempt that reached its deadline is interrupted, and every other status stays.
+#[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures suggestion_claim_rule(status, times, now_ms, current, same_strategy, claim)))]
+pub fn suggestion_claim(
+    status: SuggestionStatus,
+    times: SuggestionTimes,
+    now_ms: u64,
+    current: bool,
+    same_strategy: bool,
+) -> SuggestionClaim {
+    match status {
+        SuggestionStatus::Running => match times.deadline_ms {
+            Some(deadline) if deadline <= now_ms => SuggestionClaim::Interrupted {
+                elapsed_ms: match times.started_at_ms {
+                    Some(started) if started < now_ms => now_ms - started,
+                    _ => 0,
+                },
             },
-            completed_sequence: 3,
-            strategy_version: STRATEGY_VERSION.into(),
-            authority: "authority".into(),
-            status: SuggestionStatus::Pending,
-            context: SuggestionContext {
-                goal: "Compare options".into(),
-                answer: "A comparison".into(),
-                confirmed_resources: Vec::new(),
-            },
-            set: None,
-            created_at_ms: 0,
-            started_at_ms: None,
-            deadline_ms: None,
-            observation: None,
-        };
-
-        assert!(work.claim(true, 0));
-        let deadline = work.deadline_ms.unwrap();
-        assert_eq!(work.reading(true).status, SuggestionStatus::Running);
-        assert_eq!(work.reading(false).status, SuggestionStatus::Expired);
-        assert!(!work.claim(true, deadline));
-        let settled = work.reading(true);
-        assert_eq!(settled.status, SuggestionStatus::Failed);
-        assert_eq!(
-            settled.observation.unwrap().failure,
-            Some(SuggestionFailure::Interrupted)
-        );
+            _ => SuggestionClaim::Unchanged,
+        },
+        SuggestionStatus::Pending => {
+            let waited = now_ms > times.created_at_ms && now_ms - times.created_at_ms > 120_000;
+            if !current || !same_strategy || waited {
+                return SuggestionClaim::Expired;
+            }
+            let allowed = (GENERATION_TIMEOUT_SECONDS + 10) * 1000;
+            SuggestionClaim::Claimed {
+                deadline_ms: if now_ms > u64::MAX - allowed {
+                    u64::MAX
+                } else {
+                    now_ms + allowed
+                },
+            }
+        }
+        _ => SuggestionClaim::Unchanged,
     }
 }

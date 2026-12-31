@@ -1,37 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant, SystemTime};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SuggestionUsage {
-    pub model: Option<String>,
-    pub input_tokens: Option<u64>,
-    pub cached_input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cost: Option<ReportedSuggestionCost>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReportedSuggestionCost {
-    pub amount: String,
-    pub currency: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SuggestionFailure {
-    Unavailable,
-    Timeout,
-    InvalidResponse,
-    Interrupted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SuggestionObservation {
-    pub elapsed_ms: u64,
-    pub usage: SuggestionUsage,
-    pub failure: Option<SuggestionFailure>,
-}
-
 pub struct SuggestionGeneration {
     pub output: String,
     pub usage: SuggestionUsage,
@@ -41,6 +10,20 @@ pub struct SuggestionCompletion {
     pub status: SuggestionStatus,
     pub set: Option<SuggestedReplySet>,
     pub observation: SuggestionObservation,
+}
+
+impl cma_conversation_domain::suggestions::SuggestionOutcome<AnswerContext>
+    for SuggestionCompletion
+{
+    fn into_parts(
+        self,
+    ) -> (
+        SuggestionStatus,
+        Option<SuggestedReplySet>,
+        SuggestionObservation,
+    ) {
+        (self.status, self.set, self.observation)
+    }
 }
 
 #[async_trait]
