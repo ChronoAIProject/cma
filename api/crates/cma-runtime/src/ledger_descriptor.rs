@@ -264,7 +264,7 @@ pub fn barrier_contents<'a>(
     while index < paths.len() {
         if descriptor_path_matches(path, paths[index]) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(descriptor_path_rule(path@, paths@[index as int]@));
                 assert(exists |j: int| 0 <= j < paths@.len()
                     && descriptor_path_rule(path@, #[trigger] paths@[j]@));
