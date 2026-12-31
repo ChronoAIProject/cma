@@ -1960,15 +1960,9 @@ items = [
     "workspace_worker",
     "workspace_worker::authority",
     "workspace_worker::authority::claimed_fence",
-    "workspace_worker::authority::same_parent_operation",
     "workspace_worker::authority::workspace_effect_budget",
     "workspace_worker::authority::workspace_mutation_provenance",
     "workspace_worker::authority_rules",
-    "workspace_worker::authority_rules::ParentOperation",
-    "workspace_worker::authority_rules::ParentOperation::deadline_ms",
-    "workspace_worker::authority_rules::ParentOperation::fence",
-    "workspace_worker::authority_rules::ParentOperation::id",
-    "workspace_worker::authority_rules::ParentOperation::owner",
     "workspace_worker::authority_rules::WorkspaceParent",
     "workspace_worker::authority_rules::WorkspaceParent::active",
     "workspace_worker::authority_rules::WorkspaceParent::capturing_checkpoint",
@@ -1981,7 +1975,6 @@ items = [
     "workspace_worker::authority_rules::workspace_effect_deadline",
     "workspace_worker::authority_rules::workspace_parent_allows",
     "workspace_worker::authority_rules::workspace_runtime_identity",
-    "workspace_worker::authority_rules::workspace_same_parent_operation",
 ]
 
 [[package.metadata.cma.does]]

@@ -9,7 +9,7 @@ use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 
 use super::authority_rules::{
     workspace_claimed_fence, workspace_effect_deadline, workspace_parent_allows,
-    workspace_runtime_identity, workspace_same_parent_operation, ParentOperation, WorkspaceParent,
+    workspace_runtime_identity, WorkspaceParent,
 };
 
 // formal: blocked — Derive the remaining wall-clock budget under the executing lease. | std::time::SystemTime and Duration | workspace_effect_deadline proves phase and conversion before the wall-clock calculation. | worker_custody::workspace_effect_budget_uses_the_operation_deadline
@@ -86,27 +86,4 @@ pub fn workspace_mutation_provenance(
         },
         workspace_id: None,
     })
-}
-
-// formal: blocked — Compare the parent operation by its durable identity and phase. | legacy Sandbox, ActiveOpLease, MajorOpKind and OpExecPhase | workspace_same_parent_operation checks the projected identity and absolute deadline independently of renewal. | worker_custody::workspace_parent_operation_preserves_renewal_only
-pub fn same_parent_operation(original: &Sandbox, current: &Sandbox) -> bool {
-    let original = original.operation_lease();
-    let current = current.operation_lease();
-    workspace_same_parent_operation(
-        original.map(parent_operation),
-        current.map(parent_operation),
-        original.zip(current).is_some_and(|(original, current)| {
-            original.op_kind == current.op_kind && original.phase == current.phase
-        }),
-    )
-}
-
-// formal: blocked — Borrow the stored parent operation fields. | legacy ActiveOpLease and owned String | Project its ID, fence, owner and absolute deadline unchanged. | worker_custody::workspace_parent_operation_preserves_renewal_only
-fn parent_operation(lease: &ActiveOpLease) -> ParentOperation<'_> {
-    ParentOperation {
-        id: &lease.op_id,
-        fence: lease.op_fence,
-        owner: &lease.owner_member,
-        deadline_ms: lease.deadline_at_ms,
-    }
 }

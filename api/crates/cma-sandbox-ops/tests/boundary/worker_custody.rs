@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::workspace::parent::workspace_parent_operation_matches;
 use cma_sandbox_ops::agent_worker::{
     restart_request::{
         restart_request, restart_rollback_request, rollback_target_matches, runtime_identity,
@@ -111,32 +112,32 @@ fn workspace_runtime_rule() {
 
 #[test]
 fn workspace_parent_operation_rule() {
-    let lease = || ParentOperation {
-        id: "operation",
-        fence: 9,
-        owner: "worker",
-        deadline_ms: 100,
-    };
-    assert!(workspace_same_parent_operation(None, None, false));
-    assert!(workspace_same_parent_operation(
-        Some(lease()),
-        Some(lease()),
-        true
-    ));
-    assert!(!workspace_same_parent_operation(Some(lease()), None, false));
-    assert!(!workspace_same_parent_operation(
-        Some(lease()),
-        Some(ParentOperation {
-            deadline_ms: 110,
-            ..lease()
-        }),
-        true
-    ));
-    assert!(!workspace_same_parent_operation(
-        Some(lease()),
-        Some(lease()),
-        false
-    ));
+    let original = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::CreateWorkspace,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    let matches = |observed| workspace_parent_operation_matches(Some(&original), observed);
+
+    assert!(workspace_parent_operation_matches(None, None));
+    assert!(matches(Some(&original)));
+    assert!(!matches(None));
+    assert!(!workspace_parent_operation_matches(None, Some(&original)));
+
+    let mut changed = original.clone();
+    changed.deadline_at_ms += 1;
+    assert!(!matches(Some(&changed)));
+
+    let mut changed = original.clone();
+    changed.op_kind = MajorOpKind::RemoveWorkspace;
+    assert!(!matches(Some(&changed)));
+
+    let mut changed = original.clone();
+    changed.phase = OpExecPhase::FencingRollback;
+    assert!(!matches(Some(&changed)));
 }
 
 #[test]
@@ -274,7 +275,10 @@ fn workspace_provenance_binds_the_retained_parent() {
 fn workspace_parent_operation_preserves_renewal_only() {
     let (mut parent, _) = super::runtime_authority_fixture();
     let mut current = parent.clone();
-    assert!(same_parent_operation(&parent, &current));
+    assert!(workspace_parent_operation_matches(
+        parent.operation_lease(),
+        current.operation_lease()
+    ));
     let mut lease = ActiveOpLease::successor(
         None,
         "workspace".into(),
@@ -284,13 +288,22 @@ fn workspace_parent_operation_preserves_renewal_only() {
     )
     .unwrap();
     parent.hydrate_operation_lease(Some(lease.clone()));
-    assert!(!same_parent_operation(&parent, &current));
+    assert!(!workspace_parent_operation_matches(
+        parent.operation_lease(),
+        current.operation_lease()
+    ));
     lease.lease_until_ms += 100;
     current.hydrate_operation_lease(Some(lease.clone()));
-    assert!(same_parent_operation(&parent, &current));
+    assert!(workspace_parent_operation_matches(
+        parent.operation_lease(),
+        current.operation_lease()
+    ));
     lease.deadline_at_ms += 1;
     current.hydrate_operation_lease(Some(lease));
-    assert!(!same_parent_operation(&parent, &current));
+    assert!(!workspace_parent_operation_matches(
+        parent.operation_lease(),
+        current.operation_lease()
+    ));
 }
 
 #[test]

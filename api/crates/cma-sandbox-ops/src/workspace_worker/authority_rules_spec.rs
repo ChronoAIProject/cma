@@ -29,14 +29,4 @@ pub open spec fn workspace_runtime_rule(generation: Option<u64>, high_water: u64
     }
 }
 
-pub open spec fn workspace_operation_fields(lease: ParentOperation<'_>) -> (Seq<char>, u64, Seq<char>, i64) {
-    (lease.id@, lease.fence, lease.owner@, lease.deadline_ms)
-}
-
-pub open spec fn workspace_parent_operation_rule(original: Option<ParentOperation<'_>>, current: Option<ParentOperation<'_>>, same_kind_and_phase: bool, result: bool) -> bool {
-    result == ((original.is_none() && current.is_none())
-        || (original.is_some() && current.is_some() && same_kind_and_phase
-            && workspace_operation_fields(original.unwrap()) == workspace_operation_fields(current.unwrap())))
-}
-
 }
