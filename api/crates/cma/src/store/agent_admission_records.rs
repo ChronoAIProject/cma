@@ -15,7 +15,7 @@ use super::agent_log_segments::admission;
 use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) use cma_core_store::agent_admission::records::{
-    replay_at_snapshot, replay_in_transaction, AdmissionReceipt, CreatedReceipt,
+    replay_at_snapshot, replay_in_transaction, AdmissionReceipt,
 };
 #[cfg(test)]
 pub(super) use cma_core_store::agent_admission::{

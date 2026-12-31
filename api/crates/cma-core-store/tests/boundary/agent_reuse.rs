@@ -242,7 +242,7 @@ fn writes(command: &Document) -> bool {
     command.contains_key("update") || command.contains_key("insert")
 }
 
-fn fixture(store: &HistoryLog, collection: &str) -> Collection<Document> {
+pub(super) fn fixture(store: &HistoryLog, collection: &str) -> Collection<Document> {
     store
         .client()
         .database("peer_fixture")
@@ -250,7 +250,7 @@ fn fixture(store: &HistoryLog, collection: &str) -> Collection<Document> {
 }
 
 /// Reservations that no message of a Trigger asks for.
-fn reservation<'c>(
+pub(super) fn reservation<'c>(
     store: &'c HistoryLog,
     rows: EvidenceRows<'c>,
     policies: &'c Collection<Document>,

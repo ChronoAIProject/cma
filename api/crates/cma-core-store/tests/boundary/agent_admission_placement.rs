@@ -120,7 +120,7 @@ fn a_full_workspace_reports_its_counted_agents() {
     }
 }
 
-fn launch() -> Launch {
+pub(super) fn launch() -> Launch {
     let mut launch = Launch::new(LaunchSeed {
         trigger_id: TriggerId("trg_one".into()),
         revision_digest: "a".repeat(64),
@@ -149,7 +149,7 @@ fn launch() -> Launch {
     launch
 }
 
-fn initiation(actor: &str) -> LaunchInitiation {
+pub(super) fn initiation(actor: &str) -> LaunchInitiation {
     serde_json::from_value(serde_json::json!({
         "schema_version": 1,
         "launch_id": "lch_one",

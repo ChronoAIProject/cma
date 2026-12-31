@@ -4,8 +4,8 @@ use cma_core_store::agent_log_segments::startup_failure::claim::StartupCommandWi
 use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::{store::AgentAdmission, Agent, Sandbox};
-use mongodb::bson::{Bson, Document};
+use layer2_core::sandbox::Agent;
+use mongodb::bson::Document;
 use mongodb::ClientSession;
 
 use crate::store::agent_admission::ApplyError;
@@ -15,7 +15,6 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 
 pub(in crate::store) use crate::store::agent_admission::{input_evidence, ADMISSION_INPUT};
 pub(in crate::store) use first_command::command_guard_error;
-pub(super) use first_command::AdmissionPath;
 
 // formal: no decision — Lend the four collections that keep the evidence of a first command.
 pub(super) fn evidence_rows(store: &MongoSandboxStore) -> EvidenceRows<'_> {
@@ -50,37 +49,6 @@ pub(in crate::store) fn reservation(
             })
         },
     }
-}
-
-// formal: no decision — Lend the reservations.
-pub(super) async fn reserve(
-    store: &MongoSandboxStore,
-    admission: &AgentAdmission,
-    agent: &Agent,
-    sandbox: &Sandbox,
-    session: &mut ClientSession,
-) -> Result<AdmissionReceipt, ApplyError> {
-    first_command::reserve(reservation(store), admission, agent, sandbox, session).await
-}
-
-// formal: no decision — Lend the evidence rows.
-pub(super) async fn record(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    command: Option<&AdmissionReceipt>,
-    admission_input: Bson,
-    fence: u64,
-    session: &mut ClientSession,
-) -> Result<Option<String>, ApplyError> {
-    first_command::record(
-        evidence_rows(store),
-        agent,
-        command,
-        admission_input,
-        fence,
-        session,
-    )
-    .await
 }
 
 // formal: no decision — Lend the evidence rows.

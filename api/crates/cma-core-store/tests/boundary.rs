@@ -2,6 +2,8 @@
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
+#[path = "boundary/agent_creation.rs"]
+mod agent_creation;
 #[path = "boundary/agent_first_command.rs"]
 mod agent_first_command;
 #[path = "boundary/agent_log_capture_rules.rs"]
@@ -785,6 +787,8 @@ mod agent_reuse;
 mod agent_reuse_history;
 #[path = "boundary/agent_reuse_publication.rs"]
 mod agent_reuse_publication;
+#[path = "boundary/agent_roster.rs"]
+mod agent_roster;
 #[path = "boundary/agent_titles.rs"]
 mod agent_titles;
 #[path = "boundary/title_evidence.rs"]

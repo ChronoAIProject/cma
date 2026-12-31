@@ -1779,6 +1779,86 @@ items = [
     "trigger_first_messages::COLLECTION",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit one new Agent in the caller's transaction: its gates, its parents, its rows and its first command."
+items = [
+    "agent_admission::creation",
+    "agent_admission::creation::rules",
+    "agent_admission::creation::rules::lifecycle_claim",
+    "agent_admission::creation::rules::gate_holds",
+    "agent_admission::creation::rules::keeps_message",
+    "agent_admission::creation::rules::command_origin",
+    "agent_admission::creation::rules::ForeignClaim",
+    "agent_admission::creation::rules::CommandOrigin",
+    "agent_admission::creation::rules::CommandOrigin::Conflict",
+    "agent_admission::creation::rules::CommandOrigin::Named",
+    "agent_admission::creation::rules::CommandOrigin::Nothing",
+    "agent_admission::creation::rules::CommandOrigin::Reserved",
+    "agent_admission::creation::rules::CommandOrigin::Unattached",
+    "agent_admission::creation::create",
+    "agent_admission::creation::lifecycle_operation",
+    "agent_admission::creation::LifecycleClaim",
+    "agent_admission::creation::LifecycleClaim::operation",
+    "agent_admission::creation::LifecycleClaim::owner",
+    "agent_admission::creation::LifecycleClaim::token",
+    "agent_admission::creation::AdmissionGates",
+    "agent_admission::creation::AdmissionGates::admit_binding",
+    "agent_admission::creation::AdmissionGates::fence_initiation",
+    "agent_admission::creation::AdmissionGates::fence_publisher",
+    "agent_admission::creation::AdmissionGates::read_launch",
+    "agent_admission::creation::AdmissionGates::replay",
+    "agent_admission::creation::AdmissionGates::seal_claim",
+    "agent_admission::creation::CreatedAgent",
+    "agent_admission::creation::CreatedAgent::admission",
+    "agent_admission::creation::CreatedAgent::agent",
+    "agent_admission::creation::CreatedAgent::initiation",
+    "agent_admission::creation::CreatedAgent::sandbox",
+    "agent_admission::creation::CreationSteps",
+    "agent_admission::creation::CreationSteps::count_agents",
+    "agent_admission::creation::CreationSteps::profile_is_pinned",
+    "agent_admission::creation::CreationSteps::record_provenance",
+    "agent_admission::creation::CreationSteps::require_budget",
+    "agent_admission::creation::CreationSteps::require_frozen_profile",
+    "agent_admission::creation::CreationSteps::take_prepared",
+    "agent_admission::creation::CreationWork",
+    "agent_admission::creation::CreationWork::gates",
+    "agent_admission::creation::CreationWork::parent",
+    "agent_admission::creation::CreationWork::read_sandbox",
+    "agent_admission::creation::CreationWork::reservation",
+    "agent_admission::creation::CreationWork::reuse",
+    "agent_admission::creation::CreationWork::steps",
+    "agent_admission::creation::CreationRequest",
+    "agent_admission::creation::CreationRequest::admission",
+    "agent_admission::creation::CreationRequest::catalogue",
+    "agent_admission::creation::CreationRequest::initiation",
+    "agent_admission::creation::CreationRequest::lifecycle_token",
+    "agent_admission::creation::CreationRequest::reuse_existing",
+    "agent_admission::creation::AskParents",
+    "agent_admission::creation::AskRequest",
+    "agent_admission::creation::FenceInitiation",
+    "agent_admission::creation::FencePublisher",
+    "agent_admission::creation::RecordProvenance",
+    "agent_admission::creation::RequireBudget",
+    "agent_admission::creation::SealClaim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the pinned Agents of a Sandbox in the transaction that publishes it."
+items = [
+    "agent_admission::roster",
+    "agent_admission::roster::rules",
+    "agent_admission::roster::rules::admits_roster",
+    "agent_admission::roster::rules::roster_refusal",
+    "agent_admission::roster::publish",
+    "agent_admission::roster::RosterSteps",
+    "agent_admission::roster::RosterSteps::admit_agent",
+    "agent_admission::roster::RosterSteps::stage",
+    "agent_admission::roster::AdmitPinned",
+    "agent_admission::roster::StageParent",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

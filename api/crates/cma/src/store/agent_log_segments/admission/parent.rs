@@ -1,5 +1,5 @@
 //! Bind the advance of the Sandbox above a new Agent to this application.
-use super::{AgentAdmission, ApplyError, MongoSandboxStore, TransactionScope};
+use super::MongoSandboxStore;
 use crate::store::{
     agent_log_segments::startup_failure::{append_event, meter_saved},
     sandbox_controls::atomic_pause_revive::SameImageRevive,
@@ -8,21 +8,13 @@ use crate::store::{
 };
 use cma_core_store::agent_admission::parent::{ChildParent, ChildRevival};
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease, Sandbox, SandboxEvent, SandboxReviveCause, Workspace,
-};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Sandbox};
 use layer2_core::SandboxId;
 use mongodb::ClientSession;
 
-pub(super) async fn advance_parent_for_child(
-    store: &MongoSandboxStore,
-    admission: &AgentAdmission,
-    current: &Sandbox,
-    workspace: &Workspace,
-    cause: SandboxReviveCause,
-    scope: &mut TransactionScope<'_>,
-) -> Result<(Sandbox, Option<SandboxEvent>), ApplyError> {
-    let parent = ChildParent {
+// formal: no decision — Lend the revival, the event and the usage of a Sandbox.
+pub(super) fn child_parent(store: &MongoSandboxStore) -> ChildParent<'_, MongoSandboxStore> {
+    ChildParent {
         store,
         core: store.core(),
         replacement_fields: sandbox_replacement_fields,
@@ -30,10 +22,7 @@ pub(super) async fn advance_parent_for_child(
         revive,
         append_event,
         record_saved: meter_saved,
-    };
-    parent
-        .advance(admission, current, workspace, cause, scope)
-        .await
+    }
 }
 
 fn placement(store: &MongoSandboxStore, sandbox: &SandboxId) -> Option<String> {

@@ -1,0 +1,8 @@
+--- a/src/agent_admission/roster/rules.rs
++++ b/src/agent_admission/roster/rules.rs
+@@ -19,4 +19,3 @@
+         AdmissionError::Domain(error) => Ok(error),
+-        AdmissionError::AgentDuplicate => Ok(duplicate),
+-        AdmissionError::Driver(error) => Err(error),
++        AdmissionError::AgentDuplicate | AdmissionError::Driver(_) => Ok(duplicate),
+     }

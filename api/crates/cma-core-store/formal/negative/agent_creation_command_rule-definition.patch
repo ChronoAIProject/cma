@@ -1,0 +1,7 @@
+--- a/src/agent_admission/creation/rules_spec.rs
++++ b/src/agent_admission/creation/rules_spec.rs
+@@ -23,3 +23,3 @@
+         CommandOrigin::Reserved => path is NonLifecycle,
+-        CommandOrigin::Unattached => path is Onboarding && !named,
++        CommandOrigin::Unattached => !named,
+         CommandOrigin::Conflict => path is Trigger && !named,

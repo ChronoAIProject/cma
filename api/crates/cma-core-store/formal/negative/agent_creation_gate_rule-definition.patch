@@ -1,0 +1,7 @@
+--- a/src/agent_admission/creation/rules_spec.rs
++++ b/src/agent_admission/creation/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn agent_creation_gate_rule(answer: Option<bool>, holds: bool) -> bool {
+-    holds <==> answer != Some(false)
++    holds ==> answer != Some(false)
+ }

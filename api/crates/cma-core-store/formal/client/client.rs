@@ -1101,6 +1101,8 @@ mod first_command_client;
 mod reuse_publication_client;
 mod reuse_history_client;
 mod agent_reuse_client;
+mod agent_creation_client;
+mod agent_roster_client;
 mod trigger_first_messages_client;
 mod first_message_replay_client;
 mod first_message_execution_client;
