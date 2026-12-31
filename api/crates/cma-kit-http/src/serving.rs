@@ -35,7 +35,7 @@ pub async fn serve(
         let (stream, peer) = tokio::select! {
             result = listener.accept() => match result {
                 Ok(pair) => pair,
-                Err(error) if connection_error(&error) => continue,
+                Err(error) if retry_accept_immediately(&error) => continue,
                 Err(error) => {
                     // Matches axum::serve: back off instead of spinning on EMFILE.
                     tracing::error!(%error, "HTTP accept failed");
@@ -46,10 +46,9 @@ pub async fn serve(
             () = &mut shutdown => break,
         };
         let _ = stream.set_nodelay(true);
-        let (ordinal, percent) = crate::rules::accept_ordinal(accepted);
-        accepted = ordinal;
         let service = axum::Extension(ConnectInfo(peer)).layer(app.clone());
-        let age = jittered(max_age, percent);
+        let (ordinal, age) = next_connection_age(accepted, max_age);
+        accepted = ordinal;
         let mut stopped = stopped.clone();
         let open = open.clone();
         tokio::spawn(async move {
@@ -92,6 +91,13 @@ pub async fn serve(
     Ok(())
 }
 
+/// Advance the accepted connection ordinal and derive this connection's age limit.
+// formal: core — Advance the exact connection ordinal and apply its checked jitter to the supplied age. | rules::accept_ordinal
+pub fn next_connection_age(accepted: u64, max_age: Duration) -> (u64, Duration) {
+    let (ordinal, percent) = crate::rules::accept_ordinal(accepted);
+    (ordinal, jittered(max_age, percent))
+}
+
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
 // formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | rules::jittered_age_parts
@@ -101,8 +107,9 @@ fn jittered(age: Duration, percent: u64) -> Duration {
     Duration::new(seconds, nanos)
 }
 
-// formal: blocked — std::io::Error::kind exposes the non-exhaustive std::io::ErrorKind. Project its connection-error variants into the verified retry_accept_now rule. | only_transient_connection_errors_skip_backoff
-fn connection_error(error: &std::io::Error) -> bool {
+/// Decide whether an accept error allows an immediate retry.
+// formal: blocked — std::io::Error::kind exposes the non-exhaustive std::io::ErrorKind. Project its connection-error variants into the verified retry_accept_now rule. | serving::only_transient_connection_errors_skip_backoff
+pub fn retry_accept_immediately(error: &std::io::Error) -> bool {
     use crate::rules::AcceptFailure;
     use std::io::ErrorKind;
 
@@ -114,7 +121,3 @@ fn connection_error(error: &std::io::Error) -> bool {
     };
     crate::rules::retry_accept_now(failure)
 }
-
-#[cfg(test)]
-#[path = "serving_tests.rs"]
-mod tests;

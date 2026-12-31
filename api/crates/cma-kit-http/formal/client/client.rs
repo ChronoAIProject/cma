@@ -45,7 +45,7 @@ pub fn check_jittered_age_parts() {
     let half_even = jittered_age_parts(0, 5, 10);
     let half_odd = jittered_age_parts(0, 15, 10);
     let maximum = jittered_age_parts(u64::MAX, 999_999_999, 10);
-    assert(exact == (330, 0) && half_even == (0, 5) && half_odd == (0, 17) // checks jittered_age_parts_rule with check_jittered_age_parts in retirement_jitter_stays_within_ten_percent
+    assert(exact == (330, 0) && half_even == (0, 5) && half_odd == (0, 17) // checks jittered_age_parts_rule with check_jittered_age_parts in serving::retirement_jitter_stays_within_ten_percent
         && maximum == (u64::MAX, 999_999_999));
 }
 
@@ -67,7 +67,7 @@ pub fn check_retirement_rule() {
 
 pub fn check_accept_ordinal_rule() {
     let actual = accept_ordinal(10);
-    assert(actual == (11, 0)); // checks accept_ordinal_rule with check_accept_ordinal_rule in serving::tests::retirement_jitter_stays_within_ten_percent
+    assert(actual == (11, 0)); // checks accept_ordinal_rule with check_accept_ordinal_rule in serving::retirement_jitter_stays_within_ten_percent
 }
 
 pub fn check_lease_charge_plan_rule() {
@@ -227,7 +227,7 @@ pub fn check_accept_retry_rule(error: AcceptFailure) {
     let aborted = retry_accept_now(AcceptFailure::Aborted);
     let reset = retry_accept_now(AcceptFailure::Reset);
     let other = retry_accept_now(AcceptFailure::Other);
-    assert(refused && aborted && reset && !other); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
+    assert(refused && aborted && reset && !other); // checks accept_retry_rule with check_accept_retry_rule in serving::only_transient_connection_errors_skip_backoff
 }
 
 pub fn check_body_append_rule() {
@@ -340,7 +340,7 @@ pub fn check_permit_count_rule() {
 
 pub fn check_jitter_rule() {
     let actual = jitter_percent(21);
-    assert(actual == 10); // checks jitter_rule with check_jitter_rule in serving::tests::retirement_jitter_stays_within_ten_percent
+    assert(actual == 10); // checks jitter_rule with check_jitter_rule in serving::retirement_jitter_stays_within_ten_percent
 }
 
 pub fn held_leases_survive_eviction(owners: usize, expired: Option<bool>) {

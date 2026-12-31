@@ -5,7 +5,7 @@ use axum::{
     routing::get,
     Router,
 };
-use cma_kit_http::serving::serve;
+use cma_kit_http::serving::{next_connection_age, retry_accept_immediately, serve};
 use http_body_util::{BodyExt as _, Empty};
 use hyper::Request;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -193,4 +193,51 @@ async fn shutdown_stops_admission_and_waits_for_responses_in_progress() {
         .expect("serve returns once every connection has finished")
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn retirement_jitter_stays_within_ten_percent() {
+    let age = Duration::from_secs(300);
+    let ages: Vec<_> = (0..22)
+        .map(|accepted| next_connection_age(accepted, age).1)
+        .collect();
+    assert!(ages
+        .iter()
+        .all(|value| *value >= age && *value <= age.mul_f64(1.1)));
+    assert!(ages.iter().any(|value| *value > age));
+    assert_eq!(ages[0], Duration::from_secs(303));
+    assert_eq!(ages[9], Duration::from_secs(330));
+    assert_eq!(ages[10], age);
+    assert_eq!(next_connection_age(u64::MAX, age), (0, age));
+    assert_eq!(
+        next_connection_age(9, Duration::from_nanos(5)).1,
+        Duration::from_nanos(5)
+    );
+    assert_eq!(
+        next_connection_age(9, Duration::from_nanos(15)).1,
+        Duration::from_nanos(17)
+    );
+    assert_eq!(next_connection_age(9, Duration::MAX).1, Duration::MAX);
+}
+
+#[test]
+fn only_transient_connection_errors_skip_backoff() {
+    use std::io::{Error, ErrorKind};
+    for retry in [
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::ConnectionReset,
+    ] {
+        assert!(retry_accept_immediately(&Error::from(retry)));
+    }
+    for backoff in [
+        ErrorKind::Other,
+        ErrorKind::BrokenPipe,
+        ErrorKind::Interrupted,
+        ErrorKind::PermissionDenied,
+        ErrorKind::TimedOut,
+        ErrorKind::WouldBlock,
+    ] {
+        assert!(!retry_accept_immediately(&Error::from(backoff)));
+    }
 }
