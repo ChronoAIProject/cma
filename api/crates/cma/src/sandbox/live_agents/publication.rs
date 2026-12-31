@@ -1,5 +1,7 @@
 use super::*;
-use cma_conversation_service::live_recovery_selection::publication_lost;
+use cma_conversation_service::live_recovery_selection::{
+    existing_publication, publication_lost, staged_publication_ready, ExistingPublication,
+};
 use cma_conversation_service::operation_commit::rules::operation_last_sequence;
 
 impl LiveAgentRegistry {
@@ -70,12 +72,12 @@ impl LiveAgentRegistry {
         state: &mut RegistryState,
         attachment: &LiveAgentAttachment,
     ) -> Result<(), LiveAgentRegistryError> {
-        if let Some(entry) = exact_entry(&state.entries, attachment) {
-            return entry
-                .input
-                .sender()
-                .map(|_| ())
-                .ok_or(LiveAgentRegistryError::NotAttached);
+        let writer_open =
+            exact_entry(&state.entries, attachment).map(|entry| entry.input.sender().is_some());
+        match existing_publication(writer_open) {
+            ExistingPublication::Active => return Ok(()),
+            ExistingPublication::Closed => return Err(LiveAgentRegistryError::NotAttached),
+            ExistingPublication::InspectStaged => {}
         }
         if exact_entry(&state.staged, attachment).is_none() {
             return Err(LiveAgentRegistryError::NotAttached);
@@ -85,7 +87,9 @@ impl LiveAgentRegistry {
             .remove(&attachment.agent_id)
             .ok_or(LiveAgentRegistryError::NotAttached)?;
         let AttachmentInput { input, activation } = &mut entry.input;
-        if input.is_closed() || entry.task.is_finished() {
+        let input_closed = input.is_closed();
+        let task_finished = (!input_closed).then(|| entry.task.is_finished());
+        if !staged_publication_ready(input_closed, task_finished) {
             entry.task.abort();
             return Err(LiveAgentRegistryError::NotAttached);
         }

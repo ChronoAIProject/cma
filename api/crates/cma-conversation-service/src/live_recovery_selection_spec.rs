@@ -110,4 +110,23 @@ pub open spec fn published_target_available_rule(
     result <==> published && writer && (expected.0@, expected.1) == (retained.0@, retained.1)
 }
 
+pub open spec fn existing_publication_rule(
+    writer_open: Option<bool>, result: ExistingPublication,
+) -> bool {
+    match result {
+        ExistingPublication::Active => writer_open == Some(true),
+        ExistingPublication::Closed => writer_open == Some(false),
+        ExistingPublication::InspectStaged => writer_open is None,
+    }
+}
+
+pub open spec fn staged_publication_ready_rule(
+    input_closed: bool, task_finished: Option<bool>, ready: bool,
+) -> bool {
+    match task_finished {
+        Some(false) => ready == !input_closed,
+        _ => !ready,
+    }
+}
+
 }

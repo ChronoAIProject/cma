@@ -214,3 +214,27 @@ pub fn published_target_available(
 ) -> bool {
     published && writer && reconnect_target_matches(expected, retained)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExistingPublication {
+    Active,
+    Closed,
+    InspectStaged,
+}
+
+// Rule — A matching published writer resolves the request before any staged entry is considered.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures existing_publication_rule(writer_open, result)))]
+pub fn existing_publication(writer_open: Option<bool>) -> ExistingPublication {
+    match writer_open {
+        Some(true) => ExistingPublication::Active,
+        Some(false) => ExistingPublication::Closed,
+        None => ExistingPublication::InspectStaged,
+    }
+}
+
+// Rule — Activate a staged writer only while its input is open and its task is observed unfinished.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures staged_publication_ready_rule(input_closed, task_finished, ready)))]
+pub fn staged_publication_ready(input_closed: bool, task_finished: Option<bool>) -> bool {
+    !input_closed && task_finished == Some(false)
+}

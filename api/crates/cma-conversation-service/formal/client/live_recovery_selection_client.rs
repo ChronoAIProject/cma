@@ -1,9 +1,9 @@
 use cma_conversation_service::live_recovery_selection::{
-    live_recovery_attachment, live_recovery_watermark, lost_recording, publication_lost,
+    existing_publication, live_recovery_attachment, live_recovery_watermark, lost_recording, publication_lost,
     published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
-    ConnectionEnd, RegistryWatermarkOrder,
+    staged_publication_ready, ConnectionEnd, RegistryWatermarkOrder,
 };
 
 verus! {
@@ -168,6 +168,27 @@ pub fn check_published_target_available(expected: (&str, u64), retained: (&str, 
     assert(current);
     let result = published_target_available(expected, retained, published, writer);
     assert(result ==> published && expected.0@ == retained.0@ && expected.1 == retained.1);
+}
+
+pub fn check_existing_publication(writer_open: Option<bool>) {
+    let closed = existing_publication(Some(false));
+    assert(closed is Closed); // checks existing_publication_rule with check_existing_publication in live_recovery_selection::existing_writer_resolves_before_staging
+    let active = existing_publication(Some(true));
+    let missing = existing_publication(None);
+    assert(active is Active && missing is InspectStaged);
+    let result = existing_publication(writer_open);
+    assert(result is InspectStaged <==> writer_open is None);
+}
+
+pub fn check_staged_publication_ready(input_closed: bool, task_finished: Option<bool>) {
+    let missing_task = staged_publication_ready(false, None);
+    assert(!missing_task); // checks staged_publication_ready_rule with check_staged_publication_ready in live_recovery_selection::staging_requires_open_input_and_unfinished_task
+    let ready = staged_publication_ready(false, Some(false));
+    let closed = staged_publication_ready(true, Some(false));
+    let finished = staged_publication_ready(false, Some(true));
+    assert(ready && !closed && !finished);
+    let result = staged_publication_ready(input_closed, task_finished);
+    assert(result ==> !input_closed && task_finished == Some(false));
 }
 
 }

@@ -133,3 +133,25 @@ fn published_writers_keep_their_exact_runtime() {
     assert!(!published_target_available(target, ("live", 4), true, true));
     assert!(!published_target_available(target, ("retired", 3), true, true));
 }
+#[test]
+fn existing_writer_resolves_before_staging() {
+    use cma_conversation_service::live_recovery_selection::{
+        existing_publication, ExistingPublication,
+    };
+
+    assert_eq!(existing_publication(Some(true)), ExistingPublication::Active);
+    assert_eq!(existing_publication(Some(false)), ExistingPublication::Closed);
+    assert_eq!(existing_publication(None), ExistingPublication::InspectStaged);
+}
+
+#[test]
+fn staging_requires_open_input_and_unfinished_task() {
+    use cma_conversation_service::live_recovery_selection::staged_publication_ready;
+
+    assert!(staged_publication_ready(false, Some(false)));
+    assert!(!staged_publication_ready(false, Some(true)));
+    assert!(!staged_publication_ready(false, None));
+    assert!(!staged_publication_ready(true, Some(false)));
+    assert!(!staged_publication_ready(true, Some(true)));
+    assert!(!staged_publication_ready(true, None));
+}
