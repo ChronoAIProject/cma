@@ -1,6 +1,7 @@
+use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_revision_notice, shard_sample_window,
+    shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership,
 };
 
 #[test]
@@ -43,4 +44,33 @@ fn revision_notices_carry_only_the_new_value() {
     assert_eq!(shard_revision_notice(9, 10), Some(10));
     assert_eq!(shard_revision_notice(10, 10), None);
     assert_eq!(shard_revision_notice(u64::MAX, 0), Some(0));
+}
+
+fn routing_member(id: &str) -> Member {
+    Member {
+        instance_id: id.into(),
+        protocol: 1,
+        relay_address: "fixture".into(),
+        expires_at_ms: 5,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 1,
+    }
+}
+
+#[test]
+fn standalone_requires_its_exact_singleton() {
+    let local = routing_member("local");
+    let other = routing_member("other");
+    assert!(standalone_membership(false, "local", &[]));
+    assert!(standalone_membership(true, "local", &[&local]));
+    assert!(!standalone_membership(true, "local", &[&other]));
+    assert!(!standalone_membership(true, "local", &[&local, &other]));
+}
+
+#[test]
+fn rank_uses_the_first_exact_identity() {
+    let members = [routing_member("other"), routing_member("local"), routing_member("local")];
+    assert_eq!(shard_member_rank("local", &members), Some(1));
+    assert_eq!(shard_member_rank("absent", &members), None);
 }

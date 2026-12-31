@@ -26,4 +26,20 @@ pub open spec fn shard_revision_notice_result(before: u64, after: u64, result: O
     &&& (result matches Some(revision) ==> revision == after)
 }
 
+
+pub open spec fn standalone_membership_result(
+    standalone: bool, local: &str, members: Seq<&Member>, admitted: bool,
+) -> bool {
+    !admitted <==> standalone && (members.len() != 1 || members[0].instance_id@ != local@)
+}
+
+pub open spec fn shard_member_rank_result(
+    local: &str, members: Seq<Member>, rank: Option<usize>,
+) -> bool {
+    &&& (rank is None <==> forall |i: int| 0 <= i < members.len() ==>
+        (#[trigger] members[i]).instance_id@ != local@)
+    &&& (rank matches Some(index) ==> index < members.len() && members[index as int].instance_id@ == local@
+        && forall |i: int| 0 <= i < index ==> (#[trigger] members[i]).instance_id@ != local@)
+}
+
 }

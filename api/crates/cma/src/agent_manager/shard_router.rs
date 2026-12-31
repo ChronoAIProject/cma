@@ -4,7 +4,7 @@ use cma_operation_runner::{
     agent_ownership::remaining_ns,
     ownership::lease_span_is_live,
     routing::{self, eligible_members, Publication, TopologyPlan},
-    shard_lifecycle::{shard_revision_notice, shard_sample_window, PlacementChange},
+    shard_lifecycle::{shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership, PlacementChange},
 };
 use layer2_core::{
     agent_ownership::{
@@ -147,9 +147,7 @@ impl ShardRouter {
             return Err(OwnershipError::Stale);
         }
         let eligible = eligible_members(&sample.membership)?;
-        if self.standalone
-            && !matches!(eligible.as_slice(), [member] if member.instance_id == self.local_instance_id)
-        {
+        if !standalone_membership(self.standalone, &self.local_instance_id, &eligible) {
             return Err(OwnershipError::Invalid(
                 "standalone requires a confirmed local singleton".into(),
             ));
@@ -185,9 +183,7 @@ impl ShardRouter {
                 )
             }
             TopologyPlan::Rebuild => {
-                let rank = members
-                    .iter()
-                    .position(|member| member.instance_id == self.local_instance_id);
+                let rank = shard_member_rank(&self.local_instance_id, &members);
                 (true, rank, assignments(members.len(), rank))
             }
         };

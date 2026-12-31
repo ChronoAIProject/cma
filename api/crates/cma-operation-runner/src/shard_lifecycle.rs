@@ -2,6 +2,7 @@
 
 use crate::agent_ownership::{MembershipUpdate, OwnershipCoordinator, OwnershipError, remaining_ns};
 use crate::routing::lifecycle_wake_generation;
+use cma_sandbox_domain::ownership::Member;
 use std::sync::Arc;
 use tokio::{sync::{Notify, watch}, time::{Instant, sleep_until}};
 
@@ -36,6 +37,30 @@ pub fn shard_revision_notice(before: u64, after: u64) -> Option<u64> {
     } else {
         Some(after)
     }
+}
+
+/// Standalone routing accepts exactly its own confirmed member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures standalone_membership_result(standalone, local, members@, result)))]
+pub fn standalone_membership(standalone: bool, local: &str, members: &[&Member]) -> bool {
+    !standalone || matches!(members, [member] if member.instance_id.as_str() == local)
+}
+
+/// Return the first rank occupied by the exact local member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_member_rank_result(local, members@, result)))]
+pub fn shard_member_rank(local: &str, members: &[Member]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= members.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] members@[i]).instance_id@ != local@,
+        decreases members.len() - index,
+    ))]
+    while index < members.len() {
+        if members[index].instance_id.as_str() == local {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 /// Only a revised placement with a lane request needs a readiness sample.

@@ -1,0 +1,9 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -38,4 +38,4 @@
+ ) -> bool {
+-    &&& (rank is None <==> forall |i: int| 0 <= i < members.len() ==>
+-        (#[trigger] members[i]).instance_id@ != local@)
++    &&& ((forall |i: int| 0 <= i < members.len() ==>
++        (#[trigger] members[i]).instance_id@ != local@) ==> rank is None)
+     &&& (rank matches Some(index) ==> index < members.len() && members[index as int].instance_id@ == local@

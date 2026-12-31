@@ -1,7 +1,8 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_revision_notice, shard_sample_window,
+    shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership,
 };
+use cma_sandbox_domain::ownership::Member;
 use vstd::prelude::*;
 
 verus! {
@@ -46,6 +47,24 @@ pub fn check_shard_revision_notice() {
     assert(changed == Some(10)); // checks shard_revision_notice_result with check_shard_revision_notice in shard_lifecycle::revision_notices_carry_only_the_new_value
     let unchanged = shard_revision_notice(10, 10);
     assert(unchanged is None);
+}
+
+pub fn check_standalone_membership(local: &str, member: &Member) {
+    let routed = standalone_membership(false, local, &[member]);
+    assert(routed); // checks standalone_membership_result with check_standalone_membership in shard_lifecycle::standalone_requires_its_exact_singleton
+    let absent = standalone_membership(true, local, &[]);
+    assert(!absent);
+    let observed = standalone_membership(true, local, &[member]);
+    assert(observed <==> member.instance_id@ == local@);
+}
+
+pub fn check_shard_member_rank(member: Member) {
+    let local = member.instance_id.as_str();
+    let absent = shard_member_rank(local, &[]);
+    assert(absent is None); // checks shard_member_rank_result with check_shard_member_rank in shard_lifecycle::rank_uses_the_first_exact_identity
+    let members = [member];
+    let present = shard_member_rank(members[0].instance_id.as_str(), &members);
+    assert(present == Some(0));
 }
 
 }

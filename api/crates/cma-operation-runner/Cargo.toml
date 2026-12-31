@@ -1110,6 +1110,8 @@ items = [
     "shard_lifecycle::lifecycle_scope_is_live",
     "shard_lifecycle::shard_sample_window",
     "shard_lifecycle::shard_revision_notice",
+    "shard_lifecycle::standalone_membership",
+    "shard_lifecycle::shard_member_rank",
     "receiver::drain_revocation",
     "receiver::drain_failure_phase",
     "receiver::DrainCause",
