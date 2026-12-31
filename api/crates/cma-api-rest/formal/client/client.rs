@@ -1405,10 +1405,20 @@ pub fn check_creation_submission_receipt(
     );
     let closed = creation_submission_receipt("/api/v1/sandboxes", CreationBegin::<u8>::Closed);
     let selected = creation_submission_receipt("/api/v1/agents", receipt);
-    assert((receipt is Existing && receipt->Existing_operation_id.is_some() ==> selected == CreationSubmissionReceipt::LinkedAgent(receipt->Existing_operation_id.unwrap())) && exact == CreationSubmissionReceipt::LinkedAgent(id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
+    let ghost linked = match receipt {
+        CreationBegin::Existing { operation_id: Some(bound), .. } =>
+            selected == CreationSubmissionReceipt::LinkedAgent(bound),
+        _ => true,
+    };
+    assert(linked && exact == CreationSubmissionReceipt::LinkedAgent(id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
     assert(closed is Conflict);
-    assert(receipt is Acquired ==> selected == CreationSubmissionReceipt::Acquired(receipt->Acquired_0));
-    assert(receipt is Existing && receipt->Existing_operation_id.is_none() ==> selected is Conflict);
+    match receipt {
+        CreationBegin::Acquired(fence) =>
+            assert(selected == CreationSubmissionReceipt::Acquired(fence)),
+        CreationBegin::Existing { operation_id: None, .. } =>
+            assert(selected is Conflict),
+        _ => {},
+    }
 }
 
 

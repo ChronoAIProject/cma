@@ -187,12 +187,31 @@ pub open spec fn creation_submission_inputs_rule<B, K, D>(
 pub open spec fn creation_submission_receipt_rule<F>(
     operation_path: &str, receipt: CreationBegin<F>, result: CreationSubmissionReceipt<F>,
 ) -> bool {
-    let linked = operation_path@ == "/api/v1/agents"@ && receipt is Existing && receipt->Existing_operation_id.is_some();
-    let cached = operation_path@ == "/api/v1/sandboxes"@ && receipt is Existing && receipt->Existing_cached_response.is_some();
-    &&& (receipt is Acquired ==> result == CreationSubmissionReceipt::Acquired(receipt->Acquired_0))
-    &&& (linked ==> result == CreationSubmissionReceipt::LinkedAgent(receipt->Existing_operation_id.unwrap()))
-    &&& (cached ==> result == CreationSubmissionReceipt::CachedSandbox(receipt->Existing_cached_response.unwrap()))
-    &&& (!(receipt is Acquired) && !linked && !cached ==> result is Conflict)
+    &&& (match receipt {
+        CreationBegin::Acquired(fence) => result == CreationSubmissionReceipt::Acquired(fence),
+        _ => true,
+    })
+    &&& (match receipt {
+        CreationBegin::Existing { operation_id: Some(id), .. } =>
+            operation_path@ == "/api/v1/agents"@ ==> result == CreationSubmissionReceipt::LinkedAgent(id),
+        _ => true,
+    })
+    &&& (match receipt {
+        CreationBegin::Existing { cached_response: Some(bytes), .. } =>
+            operation_path@ == "/api/v1/sandboxes"@ ==> result == CreationSubmissionReceipt::CachedSandbox(bytes),
+        _ => true,
+    })
+    &&& (if let CreationBegin::Existing { operation_id, cached_response } = receipt {
+        if operation_path@ == "/api/v1/agents"@ {
+            operation_id.is_none() ==> result is Conflict
+        } else if operation_path@ == "/api/v1/sandboxes"@ {
+            cached_response.is_none() ==> result is Conflict
+        } else {
+            result is Conflict
+        }
+    } else {
+        (receipt is Closed) ==> result is Conflict
+    })
 }
 
 pub open spec fn creation_lower_hex_rule(value: &str, length: usize, result: bool) -> bool {

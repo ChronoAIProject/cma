@@ -1,6 +1,7 @@
 --- a/src/creation_key_spec.rs
 +++ b/src/creation_key_spec.rs
-@@ -185,3 +185,2 @@
-     &&& (receipt is Acquired ==> result == CreationSubmissionReceipt::Acquired(receipt->Acquired_0))
--    &&& (linked ==> result == CreationSubmissionReceipt::LinkedAgent(receipt->Existing_operation_id.unwrap()))
-     &&& (cached ==> result == CreationSubmissionReceipt::CachedSandbox(receipt->Existing_cached_response.unwrap()))
+@@ -202,3 +202,3 @@
+         CreationBegin::Existing { operation_id: Some(id), .. } =>
+-            operation_path@ == "/api/v1/agents"@ ==> result == CreationSubmissionReceipt::LinkedAgent(id),
++            true,
+         _ => true,
