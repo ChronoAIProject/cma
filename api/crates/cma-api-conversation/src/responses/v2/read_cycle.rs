@@ -1,5 +1,7 @@
 use crate::replay_rules::{
-    replay_read_before_deadline, replay_retry, replay_timeout, ReplayRetryBudget, ReplayTimeout,
+    read_action, read_advanced, read_category_name, read_custody, read_recovery, read_stream_code,
+    replay_read_before_deadline, replay_retry, replay_timeout, source_observation, ReadAction,
+    ReadFault, ReplayRetryBudget, ReplayTimeout, ResponseReadFailure,
 };
 use crate::stream_telemetry::CloseReason;
 use layer2_core::sandbox::{
@@ -13,18 +15,39 @@ use sha2::{Digest, Sha256};
 use std::{future::Future, pin::Pin};
 use tokio::time::Instant;
 
+// formal: core — Try durable recovery only after a lost subscription and a dependency failure. | replay_rules::read_recovery
 pub(crate) fn recover_after_custody_loss(
     authorization: &mut AgentEventStreamAuthorization,
     observation: Option<&AgentObservationSubscription>,
     error: &AgentReadError,
 ) -> bool {
-    matches!(error, AgentReadError::Unavailable(_))
-        && observation.is_some_and(AgentObservationSubscription::custody_lost)
-        && authorization.use_personal_durable_reads()
+    can_recover(error, observation) && authorization.use_personal_durable_reads()
+}
+
+// formal: no decision — Project the original Agent read failure variant.
+pub(super) fn read_fault(error: &AgentReadError) -> ReadFault {
+    match error {
+        AgentReadError::NotFound => ReadFault::Missing,
+        AgentReadError::CommandOutputMismatch => ReadFault::Mismatch,
+        AgentReadError::CaptureAdvanced => ReadFault::Advanced,
+        AgentReadError::Corrupt(_) => ReadFault::Integrity,
+        AgentReadError::Unavailable(_) => ReadFault::Dependency,
+        _ => ReadFault::Other,
+    }
+}
+
+// formal: core — Read the exact subscription custody state and preserve the original read error. | replay_rules::read_recovery
+pub(super) fn can_recover(
+    error: &AgentReadError,
+    observation: Option<&AgentObservationSubscription>,
+) -> bool {
+    let lost = observation.map(AgentObservationSubscription::custody_lost);
+    read_recovery(read_fault(error), lost)
 }
 
 type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + Send + 'a>>;
 
+// formal: no decision — Encode the original reading, cursor and authority and hash the complete encoding.
 pub(super) fn indexed_read_key(
     reading: &AgentResponseReading,
     next: Option<u64>,
@@ -79,24 +102,10 @@ pub(super) async fn read_cycle<C, T>(
     }
 }
 
-pub(super) enum ReadFailure {
-    Command(CommandAdmissionError),
-    Header(AgentReadError),
-    Source(AgentReadError),
-    Release(AgentReadError),
-    SourceAndRelease {
-        source: AgentReadError,
-        release: AgentReadError,
-    },
-    Receipt,
-    Projection,
-    Pagination,
-    ReviewRequired,
-    Deadline,
-    Expired,
-}
+pub(super) type ReadFailure = ResponseReadFailure<CommandAdmissionError, AgentReadError>;
 
 impl From<ObservedResponseReadError> for ReadFailure {
+    // formal: no decision — Preserve the original command or header failure.
     fn from(value: ObservedResponseReadError) -> Self {
         match value {
             ObservedResponseReadError::Command(error) => Self::Command(error),
@@ -106,13 +115,16 @@ impl From<ObservedResponseReadError> for ReadFailure {
 }
 
 impl From<AgentResponseObservationError> for ReadFailure {
+    // formal: core — Treat an output mismatch from the source as a review hold. | replay_rules::source_observation
     fn from(value: AgentResponseObservationError) -> Self {
         match value {
             AgentResponseObservationError::Authorization(error) => Self::Header(error),
-            AgentResponseObservationError::Source(AgentReadError::CommandOutputMismatch) => {
-                Self::ReviewRequired
+            AgentResponseObservationError::Source(error) => {
+                match source_observation(read_fault(&error), error) {
+                    Ok(error) => Self::Source(error),
+                    Err(()) => Self::ReviewRequired,
+                }
             }
-            AgentResponseObservationError::Source(error) => Self::Source(error),
             AgentResponseObservationError::Release(error) => Self::Release(error),
             AgentResponseObservationError::SourceAndRelease { source, release } => {
                 Self::SourceAndRelease { source, release }
@@ -121,30 +133,48 @@ impl From<AgentResponseObservationError> for ReadFailure {
     }
 }
 impl ReadFailure {
+    // formal: core — Publish only the selected review or observation failure code. | replay_rules::read_stream_code
     pub fn stream_code(&self) -> &'static str {
-        if matches!(self, Self::ReviewRequired) {
-            super::review::CODE
-        } else {
-            "response_observation_unavailable"
+        read_stream_code(self)
+    }
+
+    // formal: core — Only an advanced source without a failed release can be recaptured. | replay_rules::read_advanced
+    pub fn advanced(&self) -> bool {
+        let source = match self {
+            Self::Source(error) => Some(read_fault(error)),
+            _ => None,
+        };
+        read_advanced(source)
+    }
+
+    // formal: no decision — Borrow the original error payloads for the shared failure rule.
+    fn borrowed(&self) -> ResponseReadFailure<&CommandAdmissionError, &AgentReadError> {
+        match self {
+            Self::Command(error) => ResponseReadFailure::Command(error),
+            Self::Header(error) => ResponseReadFailure::Header(error),
+            Self::Source(error) => ResponseReadFailure::Source(error),
+            Self::Release(error) => ResponseReadFailure::Release(error),
+            Self::SourceAndRelease { source, release } => {
+                ResponseReadFailure::SourceAndRelease { source, release }
+            }
+            Self::Receipt => ResponseReadFailure::Receipt,
+            Self::Projection => ResponseReadFailure::Projection,
+            Self::Pagination => ResponseReadFailure::Pagination,
+            Self::ReviewRequired => ResponseReadFailure::ReviewRequired,
+            Self::Deadline => ResponseReadFailure::Deadline,
+            Self::Expired => ResponseReadFailure::Expired,
         }
     }
 
-    pub fn advanced(&self) -> bool {
-        matches!(self, Self::Source(AgentReadError::CaptureAdvanced))
-    }
-
+    // formal: core — Classify the selected original failure, including release after source failure. | replay_rules::read_action
     pub fn close_reason(&self) -> CloseReason {
-        match self {
-            Self::Command(error) => CloseReason::command(error),
-            Self::Header(error) | Self::Source(error) | Self::Release(error) => {
-                CloseReason::read(error)
-            }
-            Self::SourceAndRelease { release, .. } => CloseReason::read(release),
-            Self::Deadline => CloseReason::DependencyError,
-            Self::Expired => CloseReason::AuthorizationUnavailable,
-            Self::Pagination => CloseReason::PaginationRequired,
-            Self::ReviewRequired => CloseReason::ServerError,
-            Self::Receipt | Self::Projection => CloseReason::ServerError,
+        match read_action(self.borrowed()) {
+            ReadAction::Command(error) => CloseReason::command(error),
+            ReadAction::Read(error) => CloseReason::read(error),
+            ReadAction::Deadline => CloseReason::DependencyError,
+            ReadAction::Expired => CloseReason::AuthorizationUnavailable,
+            ReadAction::Page => CloseReason::PaginationRequired,
+            ReadAction::Review | ReadAction::Server => CloseReason::ServerError,
         }
     }
 
@@ -180,20 +210,14 @@ impl ReadFailure {
     }
 }
 
+// formal: core — Preserve the specialized source categories and the general reader label. | replay_rules::read_category_name
 pub(super) fn read_category(error: &AgentReadError) -> &'static str {
-    match error {
-        AgentReadError::CaptureAdvanced => "capture_advanced",
-        AgentReadError::Corrupt(_) => "integrity",
-        other => CloseReason::read(other).label(),
-    }
+    read_category_name(read_fault(error), CloseReason::read(error).label())
 }
 
+// formal: core — Report the observed custody state without manufacturing an absent subscription. | replay_rules::read_custody
 pub(super) fn custody(observation: Option<&AgentObservationSubscription>) -> &'static str {
-    match observation {
-        Some(observation) if observation.custody_lost() => "lost",
-        Some(_) => "held",
-        None => "none",
-    }
+    read_custody(observation.map(AgentObservationSubscription::custody_lost))
 }
 
 #[derive(Debug)]
@@ -204,6 +228,7 @@ pub(super) struct FailureDiagnostic {
 }
 
 impl From<(&'static str, &'static str)> for FailureDiagnostic {
+    // formal: no decision — Copy the supplied diagnostic pair without a release error.
     fn from((stage, category): (&'static str, &'static str)) -> Self {
         Self {
             stage,

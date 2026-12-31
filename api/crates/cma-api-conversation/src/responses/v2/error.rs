@@ -240,12 +240,14 @@ async fn create_response_preserves_unavailable_sender_readback() {
     assert_eq!(problem["error"]["code"], "response_unavailable");
 }
 
+// formal: core — Expose only the selected missing, review or unavailable response. | replay_rules::read_disclosure
 pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
-    match error {
-        AgentReadError::NotFound => missing(),
-        AgentReadError::CommandOutputMismatch => super::review::conflict(),
-        _ => unavailable(),
+    use crate::replay_rules::{read_disclosure, ReadDisclosure};
+    match read_disclosure(super::read_cycle::read_fault(&error)) {
+        ReadDisclosure::Missing => missing(),
+        ReadDisclosure::Review => super::review::conflict(),
+        ReadDisclosure::Unavailable => unavailable(),
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1777,3 +1777,3 @@
+     pub open spec fn read_custody_rule(lost: Option<bool>) -> &'static str {
+-        if lost is None { "none" }
++        if lost is None { "held" }
+         else if lost->Some_0 { "lost" }

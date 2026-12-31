@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1727,3 +1727,3 @@
+                 || failure == ResponseReadFailure::Release(error)
+-                || (match failure { ResponseReadFailure::SourceAndRelease { release, .. } => release == error, _ => false }),
++                || (match failure { ResponseReadFailure::SourceAndRelease { release, source } => release == error || source == error, _ => false }),
+             ReadAction::Page => failure is Pagination,

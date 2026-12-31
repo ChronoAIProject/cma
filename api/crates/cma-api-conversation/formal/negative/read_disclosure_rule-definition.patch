@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1746,3 +1746,3 @@
+             ReadDisclosure::Missing => fault is Missing,
+-            ReadDisclosure::Review => fault is Mismatch,
++            ReadDisclosure::Review => fault is Mismatch || fault is Missing,
+             ReadDisclosure::Unavailable => !(fault is Missing || fault is Mismatch),

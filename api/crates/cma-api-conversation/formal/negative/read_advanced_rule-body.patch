@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3582,3 +3582,3 @@
+ pub fn read_advanced(source: Option<ReadFault>) -> bool {
+-    matches!(source, Some(ReadFault::Advanced))
++    matches!(source, Some(ReadFault::Mismatch))
+ }

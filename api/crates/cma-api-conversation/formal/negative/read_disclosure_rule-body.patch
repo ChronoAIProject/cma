@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3567,3 +3567,3 @@
+     match fault {
+-        ReadFault::Missing => ReadDisclosure::Missing,
++        ReadFault::Missing => ReadDisclosure::Review,
+         ReadFault::Mismatch => ReadDisclosure::Review,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1752,3 +1752,3 @@
+     pub open spec fn source_observation_rule<E>(fault: ReadFault, error: E, result: Result<E, ()>) -> bool {
+-        (result == Err(()) && fault is Mismatch) || (result == Ok(error) && !(fault is Mismatch))
++        (result == Err(())) || (result == Ok(error) && !(fault is Mismatch))
+     }

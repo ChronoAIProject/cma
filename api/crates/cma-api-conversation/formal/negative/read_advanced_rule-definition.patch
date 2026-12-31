@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1756,3 +1756,3 @@
+     pub open spec fn read_advanced_rule(source: Option<ReadFault>) -> bool {
+-        source is Some && source->Some_0 is Advanced
++        source is Some
+     }

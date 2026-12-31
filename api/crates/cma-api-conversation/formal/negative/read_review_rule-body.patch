@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3595,3 +3595,3 @@
+     let (review, binding) = observed;
+-    if review { Err(()) } else { Ok(binding) }
++    if !review { Err(()) } else { Ok(binding) }
+ }

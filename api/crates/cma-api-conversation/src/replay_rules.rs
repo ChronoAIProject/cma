@@ -3487,3 +3487,131 @@ pub fn submission_envelope(status: u16) -> (&'static str, Option<&'static str>) 
     let retry = if matches!(status, 429 | 503) { Some("1") } else { None };
     (kind, retry)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ResponseReadFailure<C, E> {
+    Command(C),
+    Header(E),
+    Source(E),
+    Release(E),
+    SourceAndRelease { source: E, release: E },
+    Receipt,
+    Projection,
+    Pagination,
+    ReviewRequired,
+    Deadline,
+    Expired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadAction<C, E> {
+    Command(C),
+    Read(E),
+    Page,
+    Review,
+    Deadline,
+    Expired,
+    Server,
+}
+
+// Rule — A failed release supersedes the source error. Keep the original fault for the selected reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_action_rule(failure, result)))]
+pub fn read_action<C, E>(failure: ResponseReadFailure<C, E>) -> ReadAction<C, E> {
+    match failure {
+        ResponseReadFailure::Command(error) => ReadAction::Command(error),
+        ResponseReadFailure::Header(error)
+        | ResponseReadFailure::Source(error)
+        | ResponseReadFailure::Release(error)
+        | ResponseReadFailure::SourceAndRelease { release: error, .. } => ReadAction::Read(error),
+        ResponseReadFailure::Pagination => ReadAction::Page,
+        ResponseReadFailure::ReviewRequired => ReadAction::Review,
+        ResponseReadFailure::Deadline => ReadAction::Deadline,
+        ResponseReadFailure::Expired => ReadAction::Expired,
+        ResponseReadFailure::Receipt | ResponseReadFailure::Projection => ReadAction::Server,
+    }
+}
+
+// Rule — Only review-required failures disclose the review code in the stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_stream_code_rule(failure)))]
+pub fn read_stream_code<C, E>(failure: &ResponseReadFailure<C, E>) -> &'static str {
+    if matches!(failure, ResponseReadFailure::ReviewRequired) {
+        "response_review_required"
+    } else {
+        "response_observation_unavailable"
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFault {
+    Missing,
+    Mismatch,
+    Advanced,
+    Integrity,
+    Dependency,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadDisclosure {
+    Missing,
+    Review,
+    Unavailable,
+}
+
+// Rule — The public status distinguishes a missing Agent and a command output mismatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_disclosure_rule(fault, result)))]
+pub fn read_disclosure(fault: ReadFault) -> ReadDisclosure {
+    match fault {
+        ReadFault::Missing => ReadDisclosure::Missing,
+        ReadFault::Mismatch => ReadDisclosure::Review,
+        _ => ReadDisclosure::Unavailable,
+    }
+}
+
+// Rule — Source mismatch becomes a review refusal. Keep all unrelated source errors intact.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_observation_rule(fault, error, result)))]
+pub fn source_observation<E>(fault: ReadFault, error: E) -> Result<E, ()> {
+    if matches!(fault, ReadFault::Mismatch) { Err(()) } else { Ok(error) }
+}
+
+// Rule — Only an advanced source with no release failure permits a capture retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_advanced_rule(source)))]
+pub fn read_advanced(source: Option<ReadFault>) -> bool {
+    matches!(source, Some(ReadFault::Advanced))
+}
+
+// Rule — A lost shared subscription permits trying the original owner's independent durable path only on dependency loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_recovery_rule(fault, lost)))]
+pub fn read_recovery(fault: ReadFault, lost: Option<bool>) -> bool {
+    matches!(fault, ReadFault::Dependency) && lost == Some(true)
+}
+
+// Rule — A review hold prevents every output binding from reaching its reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_review_rule(observed)))]
+pub fn read_review<T>(observed: (bool, Option<T>)) -> Result<Option<T>, ()> {
+    let (review, binding) = observed;
+    if review { Err(()) } else { Ok(binding) }
+}
+
+// Rule — Preserve the two source-specific categories for integrity and capture changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_category_rule(fault, fallback)))]
+pub fn read_category_name(fault: ReadFault, fallback: &'static str) -> &'static str {
+    match fault {
+        ReadFault::Advanced => "capture_advanced",
+        ReadFault::Integrity => "integrity",
+        _ => fallback,
+    }
+}
+
+// Rule — Keep absence, active custody and lost custody distinct.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == read_custody_rule(lost)))]
+pub fn read_custody(lost: Option<bool>) -> &'static str {
+    match lost {
+        Some(true) => "lost",
+        Some(false) => "held",
+        None => "none",
+    }
+}

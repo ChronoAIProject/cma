@@ -1,4 +1,9 @@
 use cma_api_conversation::{
+    read_action, read_advanced, read_category_name, read_custody, read_disclosure, read_recovery,
+    read_review, read_stream_code, source_observation, ReadAction, ReadDisclosure, ReadFault,
+    ResponseReadFailure,
+};
+use cma_api_conversation::{
     minimal_receipt, submission_alias, submission_body, submission_envelope, submission_failure,
     submission_key, submission_path, submission_revision, MinimalReceiptFailure, SubmissionFailure,
     SubmissionPath, SubmissionProblem, SubmissionRefusal,
@@ -2744,5 +2749,108 @@ verus! {
         proof! { reveal_strlit("server_error"); reveal_strlit("invalid_request_error"); }
         assert((kind == "server_error") == (500 <= status < 600));
         assert((delay == Some("1")) == (status == 429 || status == 503));
+    }
+
+    pub fn check_read_action(failure: ResponseReadFailure<u64,u64>) {
+        let both = read_action::<u64, u64>(ResponseReadFailure::SourceAndRelease { source: 6, release: 7 });
+        assert(both == ReadAction::Read(7)); // checks read_action_rule with check_read_action in response_read_preserves_missing_and_unauthenticated_refusals
+        let review = read_action::<u64, u64>(ResponseReadFailure::ReviewRequired);
+        assert(review == ReadAction::Review);
+        let invalid = read_action::<u64, u64>(ResponseReadFailure::Receipt);
+        assert(invalid == ReadAction::Server);
+        let ghost original = failure;
+        let result = read_action(failure);
+        assert((result is Review) == (original is ReviewRequired));
+        assert((result is Page) == (original is Pagination));
+        assert(match original {
+            ResponseReadFailure::SourceAndRelease { release, .. } => result == ReadAction::Read(release),
+            _ => true,
+        });
+    }
+
+    pub fn check_read_stream_code(failure: &ResponseReadFailure<u64,u64>) {
+        let denied = read_stream_code::<u64, u64>(&ResponseReadFailure::ReviewRequired);
+        assert(denied == "response_review_required"); // checks read_stream_code_rule with check_read_stream_code in response_read_preserves_missing_and_unauthenticated_refusals
+        let missing = read_stream_code::<u64, u64>(&ResponseReadFailure::Receipt);
+        assert(missing == "response_observation_unavailable");
+        let result = read_stream_code(failure);
+        proof! { reveal_strlit("response_review_required"); reveal_strlit("response_observation_unavailable"); }
+        assert((result == "response_review_required") == (failure is ReviewRequired));
+    }
+
+    pub fn check_read_disclosure(fault: ReadFault) {
+        let missing = read_disclosure(ReadFault::Missing);
+        assert(missing == ReadDisclosure::Missing); // checks read_disclosure_rule with check_read_disclosure in response_read_preserves_missing_and_unauthenticated_refusals
+        let mismatch = read_disclosure(ReadFault::Mismatch);
+        assert(mismatch == ReadDisclosure::Review);
+        let other = read_disclosure(ReadFault::Integrity);
+        assert(other == ReadDisclosure::Unavailable);
+        let result = read_disclosure(fault);
+        assert((result == ReadDisclosure::Review) == (fault is Mismatch));
+        assert((result == ReadDisclosure::Missing) == (fault is Missing));
+    }
+
+    pub fn check_source_observation(fault: ReadFault, error: u64) {
+        let blocked = source_observation(ReadFault::Mismatch, 7u64);
+        assert(blocked == Err(()));
+        let original = source_observation(ReadFault::Dependency, 8u64);
+        assert(original == Ok(8)); // checks source_observation_rule with check_source_observation in response_read_preserves_missing_and_unauthenticated_refusals
+        let result = source_observation(fault, error);
+        assert(result.is_err() == (fault is Mismatch));
+        assert(result.is_ok() ==> result == Ok(error));
+    }
+
+    pub fn check_read_advanced(source: Option<ReadFault>) {
+        let refused = read_advanced(Some(ReadFault::Mismatch));
+        assert(!refused); // checks read_advanced_rule with check_read_advanced in response_read_preserves_missing_and_unauthenticated_refusals
+        let advanced = read_advanced(Some(ReadFault::Advanced));
+        assert(advanced);
+        let absent = read_advanced(None);
+        assert(!absent);
+        let result = read_advanced(source);
+        assert(result == (source is Some && source->Some_0 is Advanced));
+    }
+
+    pub fn check_read_recovery(fault: ReadFault, lost: Option<bool>) {
+        let held = read_recovery(ReadFault::Dependency, Some(false));
+        assert(!held); // checks read_recovery_rule with check_read_recovery in response_read_preserves_missing_and_unauthenticated_refusals
+        let lost_actor = read_recovery(ReadFault::Dependency, Some(true));
+        assert(lost_actor);
+        let denied = read_recovery(ReadFault::Mismatch, Some(true));
+        assert(!denied);
+        let result = read_recovery(fault, lost);
+        assert(result == (fault is Dependency && lost == Some(true)));
+    }
+
+    pub fn check_read_review(observed: (bool, Option<u64>)) {
+        let held = read_review((true, Some(7u64)));
+        assert(held == Err(())); // checks read_review_rule with check_read_review in response_read_preserves_missing_and_unauthenticated_refusals
+        let visible = read_review((false, Some(7u64)));
+        assert(visible == Ok(Some(7)));
+        let result = read_review(observed);
+        assert(result.is_err() == observed.0);
+        assert(result.is_ok() ==> result == Ok(observed.1));
+    }
+
+    pub fn check_read_category(fault: ReadFault, fallback: &'static str) {
+        let corrupt = read_category_name(ReadFault::Integrity, "other");
+        assert(corrupt == "integrity"); // checks read_category_rule with check_read_category in response_read_preserves_missing_and_unauthenticated_refusals
+        let advanced = read_category_name(ReadFault::Advanced, "other");
+        assert(advanced == "capture_advanced");
+        let result = read_category_name(fault, fallback);
+        assert(!(fault is Integrity || fault is Advanced) ==> result == fallback);
+    }
+
+    pub fn check_read_custody(lost: Option<bool>) {
+        let absent = read_custody(None);
+        assert(absent == "none"); // checks read_custody_rule with check_read_custody in response_read_preserves_missing_and_unauthenticated_refusals
+        let held = read_custody(Some(false));
+        assert(held == "held");
+        let changed = read_custody(Some(true));
+        assert(changed == "lost");
+        let result = read_custody(lost);
+        proof! { reveal_strlit("held"); reveal_strlit("none"); reveal_strlit("lost"); }
+        assert((result == "lost") == (lost == Some(true)));
+        assert((result == "held") == (lost == Some(false)));
     }
 }

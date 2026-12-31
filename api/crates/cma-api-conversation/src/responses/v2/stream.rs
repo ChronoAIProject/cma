@@ -114,16 +114,15 @@ async fn snapshot_mode(
     Ok((response, bound))
 }
 
+// formal: core — Route the original selected command, read, review or pagination refusal. | replay_rules::read_action
 pub(super) fn http_error(failure: ReadFailure) -> Response {
-    match failure {
-        ReadFailure::Command(error) => error::admission(error),
-        ReadFailure::Header(error)
-        | ReadFailure::Source(error)
-        | ReadFailure::Release(error)
-        | ReadFailure::SourceAndRelease { release: error, .. } => error::read(error),
-        ReadFailure::Pagination => pagination_required(),
-        ReadFailure::ReviewRequired => review::conflict(),
-        _ => error::unavailable(),
+    use crate::replay_rules::{read_action, ReadAction};
+    match read_action(failure) {
+        ReadAction::Command(error) => error::admission(error),
+        ReadAction::Read(error) => error::read(error),
+        ReadAction::Page => pagination_required(),
+        ReadAction::Review => review::conflict(),
+        ReadAction::Deadline | ReadAction::Expired | ReadAction::Server => error::unavailable(),
     }
 }
 
@@ -366,6 +365,7 @@ fn open_legacy(
     response(body, &response_id, &command_id, evidence)
 }
 
+// formal: no decision — Return the fixed pagination refusal and response guidance.
 pub(super) fn pagination_required() -> Response {
     error::field("output","response_pagination_required",
         "The complete response exceeds the result budget. Read its /output pages and /events replay; output was not truncated.")

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3525,3 +3525,3 @@
+         | ResponseReadFailure::Release(error)
+-        | ResponseReadFailure::SourceAndRelease { release: error, .. } => ReadAction::Read(error),
++        | ResponseReadFailure::SourceAndRelease { source: error, .. } => ReadAction::Read(error),
+         ResponseReadFailure::Pagination => ReadAction::Page,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3603,3 +3603,3 @@
+         ReadFault::Advanced => "capture_advanced",
+-        ReadFault::Integrity => "integrity",
++        ReadFault::Integrity => "capture_advanced",
+         _ => fallback,

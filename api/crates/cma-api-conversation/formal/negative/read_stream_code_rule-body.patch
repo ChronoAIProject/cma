@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3537,3 +3537,3 @@
+ pub fn read_stream_code<C, E>(failure: &ResponseReadFailure<C, E>) -> &'static str {
+-    if matches!(failure, ResponseReadFailure::ReviewRequired) {
++    if matches!(failure, ResponseReadFailure::Receipt) {
+         "response_review_required"

@@ -1,10 +1,11 @@
 use super::{
-    super::read_cycle::{custody, read_category},
+    super::read_cycle::{can_recover, custody, read_category},
     Open,
 };
-use layer2_core::sandbox::{agent_observation::AgentObservationSubscription, AgentReadError};
+use layer2_core::sandbox::AgentReadError;
 
 impl Open {
+    // formal: no decision — Execute the original owner's guarded durable handoff and clear only unreleased state.
     pub(super) fn resume_from_durable(&mut self) -> bool {
         if !self.authorization.use_personal_durable_reads() {
             return false;
@@ -21,15 +22,12 @@ impl Open {
         true
     }
 
+    // formal: core — Apply the selected recovery and preserve the current unreleased sequence. | replay_rules::read_recovery
     pub(super) fn resume_from_durable_history(&mut self, error: &AgentReadError) -> bool {
-        matches!(error, AgentReadError::Unavailable(_))
-            && self
-                .observation
-                .as_ref()
-                .is_some_and(AgentObservationSubscription::custody_lost)
-            && self.resume_from_durable()
+        can_recover(error, self.observation.as_ref()) && self.resume_from_durable()
     }
 
+    // formal: core — Record the observed custody and the result of the guarded recovery. | replay_rules::read_recovery
     pub(super) fn recover_after(
         &mut self,
         stage: &'static str,

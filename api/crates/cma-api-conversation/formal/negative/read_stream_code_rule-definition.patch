@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1738,3 +1738,3 @@
+         match failure {
+-            ResponseReadFailure::ReviewRequired => "response_review_required",
++            ResponseReadFailure::Receipt => "response_review_required",
+             _ => "response_observation_unavailable",

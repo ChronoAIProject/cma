@@ -14,6 +14,7 @@ pub(super) fn conflict() -> Response {
     error::error(StatusCode::CONFLICT, CODE, MESSAGE, None)
 }
 
+// formal: no decision — Use the current review check and discard the successful binding.
 pub(super) async fn check(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
@@ -24,20 +25,17 @@ pub(super) async fn check(
         .map(|_| ())
 }
 
+// formal: core — Require a cleared review before returning the observed binding. | replay_rules::read_review
 pub(super) async fn check_with_preflight(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
     receipt: &CommandReceiptView,
     preflight: bool,
 ) -> Result<Option<CommandOutputBinding>, ReadFailure> {
-    let (review_required, binding) = state
+    let observed = state
         .commands
         .response_read_disposition(authorization, receipt, preflight)
         .await
         .map_err(ReadFailure::Command)?;
-    if review_required {
-        Err(ReadFailure::ReviewRequired)
-    } else {
-        Ok(binding)
-    }
+    crate::replay_rules::read_review(observed).map_err(|_| ReadFailure::ReviewRequired)
 }

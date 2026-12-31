@@ -2137,3 +2137,37 @@ async fn submission_rejects_invalid_fields_in_order() {
         }
     }
 }
+
+#[tokio::test]
+async fn response_read_preserves_missing_and_unauthenticated_refusals() {
+    use cma_api_conversation::responses::v2::response_read_authorization_error;
+    use layer2_core::sandbox::AgentReadError;
+
+    let router = agent::router(false).await;
+    let denied = router
+        .oneshot(Request::get(EVENTS).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 401);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(denied.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "authentication_required");
+
+    for (failure, status, code, retry) in [
+        (AgentReadError::NotFound, 404, "response_not_found", false),
+        (AgentReadError::CommandOutputMismatch, 409, "response_review_required", false),
+        (AgentReadError::CaptureAdvanced, 503, "response_unavailable", true),
+        (AgentReadError::Corrupt("private input".into()), 503, "response_unavailable", true),
+    ] {
+        let response = response_read_authorization_error(failure);
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(response.headers().get("retry-after").map(|value| value.to_str().unwrap()), retry.then_some("1"));
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["param"], Value::Null);
+        assert_eq!(body["error"]["type"], if retry { "server_error" } else { "invalid_request_error" });
+        assert!(!body.to_string().contains("private input"));
+    }
+}

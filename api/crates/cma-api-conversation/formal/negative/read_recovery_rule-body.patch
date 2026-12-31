@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3588,3 +3588,3 @@
+ pub fn read_recovery(fault: ReadFault, lost: Option<bool>) -> bool {
+-    matches!(fault, ReadFault::Dependency) && lost == Some(true)
++    matches!(fault, ReadFault::Dependency) && lost == Some(false)
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1771,3 +1771,3 @@
+     pub open spec fn read_category_rule(fault: ReadFault, fallback: &'static str) -> &'static str {
+-        if fault is Integrity { "integrity" }
++        if fault is Integrity { "capture_advanced" }
+         else if fault is Advanced { "capture_advanced" }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1760,3 +1760,3 @@
+     pub open spec fn read_recovery_rule(fault: ReadFault, lost: Option<bool>) -> bool {
+-        lost is Some && lost->Some_0 && fault is Dependency
++        lost is Some && fault is Dependency
+     }

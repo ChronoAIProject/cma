@@ -1718,4 +1718,65 @@ verus! {
         let kind = if status / 100 == 5 { "server_error" } else { "invalid_request_error" };
         (kind, if status == 429 || status == 503 { Some("1") } else { None })
     }
+
+    pub open spec fn read_action_rule<C, E>(failure: ResponseReadFailure<C, E>, result: ReadAction<C, E>) -> bool {
+        match result {
+            ReadAction::Command(error) => failure == ResponseReadFailure::Command(error),
+            ReadAction::Read(error) => failure == ResponseReadFailure::Header(error)
+                || failure == ResponseReadFailure::Source(error)
+                || failure == ResponseReadFailure::Release(error)
+                || (match failure { ResponseReadFailure::SourceAndRelease { release, .. } => release == error, _ => false }),
+            ReadAction::Page => failure is Pagination,
+            ReadAction::Review => failure is ReviewRequired,
+            ReadAction::Deadline => failure is Deadline,
+            ReadAction::Expired => failure is Expired,
+            ReadAction::Server => failure is Receipt || failure is Projection,
+        }
+    }
+
+    pub open spec fn read_stream_code_rule<C, E>(failure: &ResponseReadFailure<C, E>) -> &'static str {
+        match failure {
+            ResponseReadFailure::ReviewRequired => "response_review_required",
+            _ => "response_observation_unavailable",
+        }
+    }
+
+    pub open spec fn read_disclosure_rule(fault: ReadFault, result: ReadDisclosure) -> bool {
+        match result {
+            ReadDisclosure::Missing => fault is Missing,
+            ReadDisclosure::Review => fault is Mismatch,
+            ReadDisclosure::Unavailable => !(fault is Missing || fault is Mismatch),
+        }
+    }
+
+    pub open spec fn source_observation_rule<E>(fault: ReadFault, error: E, result: Result<E, ()>) -> bool {
+        (result == Err(()) && fault is Mismatch) || (result == Ok(error) && !(fault is Mismatch))
+    }
+
+    pub open spec fn read_advanced_rule(source: Option<ReadFault>) -> bool {
+        source is Some && source->Some_0 is Advanced
+    }
+
+    pub open spec fn read_recovery_rule(fault: ReadFault, lost: Option<bool>) -> bool {
+        lost is Some && lost->Some_0 && fault is Dependency
+    }
+
+    pub open spec fn read_review_rule<T>(observed: (bool, Option<T>)) -> Result<Option<T>, ()> {
+        match observed {
+            (false, original) => Ok(original),
+            (true, _) => Err(()),
+        }
+    }
+
+    pub open spec fn read_category_rule(fault: ReadFault, fallback: &'static str) -> &'static str {
+        if fault is Integrity { "integrity" }
+        else if fault is Advanced { "capture_advanced" }
+        else { fallback }
+    }
+
+    pub open spec fn read_custody_rule(lost: Option<bool>) -> &'static str {
+        if lost is None { "none" }
+        else if lost->Some_0 { "lost" }
+        else { "held" }
+    }
 }

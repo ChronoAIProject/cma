@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1766,3 +1766,3 @@
+             (false, original) => Ok(original),
+-            (true, _) => Err(()),
++            (true, binding) => Ok(binding),
+         }
