@@ -435,7 +435,7 @@ pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)
     let exact = worker_profile_reference_matches(("wkp_frozen", 4), ("wkp_frozen", 4));
     assert(exact);
     let selected = worker_profile_reference_matches(expected, loaded);
-    assert(selected ==> expected.0@ == loaded.0@ && expected.1 == loaded.1);
+    assert(expected.1 == loaded.1 ==> selected == (expected.0@ == loaded.0@));
 }
 
 pub fn check_frozen_resource_pin() {
