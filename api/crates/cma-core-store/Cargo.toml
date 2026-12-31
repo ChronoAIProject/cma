@@ -1022,6 +1022,15 @@ items = [
     "agent_capacity_recovery::source_receipt::source_predecessor",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the retained capacity recovery publication and status event."
+items = [
+    "agent_capacity_recovery::receipt_read",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_step",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_event",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
