@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy_spec.rs
++++ b/src/provider/home_creation_policy_spec.rs
+@@ -56,3 +56,3 @@
+     match route {
+-        HomeRecovery::Existing(claim) => observed == Ok(Some(claim)),
++        HomeRecovery::Existing(_) => matches!(observed, Ok(Some(_))),
+         HomeRecovery::PostFailed(error) => observed == Ok(None) && error == post_error,

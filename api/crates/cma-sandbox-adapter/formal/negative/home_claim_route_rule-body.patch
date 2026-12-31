@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -37,3 +37,3 @@
+         (Some(claim), false) => HomeClaimRoute::Recover(claim),
+-        (Some(_), true) => HomeClaimRoute::AlreadyPresent,
++        (Some(claim), true) => HomeClaimRoute::Recover(claim),
+     }

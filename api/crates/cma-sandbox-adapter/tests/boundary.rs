@@ -831,3 +831,5 @@ mod provider_volumes;
 mod home_native_recovery;
 #[path = "boundary/home_inventory.rs"]
 mod home_inventory;
+#[path = "boundary/home_creation.rs"]
+mod home_creation;

@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy_spec.rs
++++ b/src/provider/home_creation_policy_spec.rs
+@@ -48,3 +48,3 @@
+         Some(HomeReceiptRoute::WithReceipt { operation: original, version: captured }) =>
+-            may_issue && operation == Some(original) && version == Some(captured),
++            !deleting && operation == Some(original) && version == Some(captured),
+     }

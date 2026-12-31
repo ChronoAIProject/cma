@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy_spec.rs
++++ b/src/provider/home_creation_policy_spec.rs
+@@ -8,3 +8,3 @@
+     match dispatch {
+-        HomePostDispatch::Prepared(request) => prepared == Some(request),
++        HomePostDispatch::Prepared(_) => prepared is Some,
+         HomePostDispatch::Ordinary => prepared is None,

@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy_spec.rs
++++ b/src/provider/home_creation_policy_spec.rs
+@@ -28,3 +28,3 @@
+         HomePostRoute::Acknowledged(claim) => response == Ok(claim),
+-        HomePostRoute::CheckForRecovery(error) => !require_ack && response == Err(error),
++        HomePostRoute::CheckForRecovery(error) => response == Err(error),
+         HomePostRoute::Rejected(error) => require_ack && response == Err(error),
