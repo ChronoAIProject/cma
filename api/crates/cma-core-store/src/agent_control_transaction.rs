@@ -10,8 +10,8 @@ use crate::{
     agent_log_reads::transaction_error,
     agent_log_segments::log_store::SegmentLogStore,
     agent_log_storage::{
-        legacy_integrity::parse_integrity,
         legacy_proof::{trusted_summary_and_tail_at_head, LegacyProofStore},
+        parse_integrity,
     },
     agent_restart_receipt::RecordedRestart,
     control_publication_error::{rules::ControlFailure, PublicationError},
