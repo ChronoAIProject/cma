@@ -83,7 +83,7 @@ impl FirstMessageRecord {
         first_message_unattempted(&self.delivery_shape())
     }
 
-    // formal: no decision — Borrow the state, the attempt fields and the terminal evidence.
+    // formal: core — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence. | first message record without a verified export | Each of the seven stored states has exactly one state in the rule. | cma_sandbox_domain::first_message_shape::first_message_startup_step
     fn delivery_shape(&self) -> FirstMessageShape<'_> {
         FirstMessageShape {
             state: match self.state {
