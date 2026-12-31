@@ -67,6 +67,42 @@ async fn catalog(RawQuery(query): RawQuery) -> Result<Json<Value>, StatusCode> {
 }
 
 #[tokio::test]
+async fn requestable_catalog_prefers_presented_credential_without_owner_lookup() {
+    use axum::http::{header, HeaderMap};
+
+    async fn presented(headers: HeaderMap) -> StatusCode {
+        assert_eq!(
+            headers.get(header::AUTHORIZATION).unwrap(),
+            "Bearer fixture-presented"
+        );
+        StatusCode::FORBIDDEN
+    }
+
+    let app = Router::new()
+        .route("/api/v1/catalog", get(presented))
+        .route("/api/v1/services", get(presented))
+        .route("/api/v1/user-services", get(presented));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broker = NyxidServiceConnectionBroker::new(
+        reqwest::Client::new(),
+        format!("http://{}", listener.local_addr().unwrap()),
+        "https://identity.example.test",
+        Arc::new(FixtureCredential),
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // FixtureCredential accepts only fixture-owner. This request must never look it up.
+    let owner = SubjectId::new("fixture-other-owner");
+    let credential = AuthoringCredential::new("fixture-presented".into());
+    let error = broker
+        .read_requestable_catalog(&owner, Some(&credential))
+        .await
+        .unwrap_err();
+    server.abort();
+    assert_eq!(error, ServiceConnectionError::Refused);
+}
+
+#[tokio::test]
 async fn no_auth_service_is_listed_and_requestable() {
     let catalog_id = uuid::Uuid::new_v4().to_string();
     let (catalog, _) = listed_catalog(&catalog_id, json!([])).await;
