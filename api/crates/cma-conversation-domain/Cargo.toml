@@ -62,6 +62,31 @@ items = [
     "checkpoint::finish_checkpoint_turn",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a queued message whose dispatch was never settled can be recovered."
+items = [
+    "queued_dispatch_recovery",
+    "queued_dispatch_recovery::DispatchOperation",
+    "queued_dispatch_recovery::DispatchOperation::fenced",
+    "queued_dispatch_recovery::DispatchOperation::fenced_at",
+    "queued_dispatch_recovery::DispatchOperation::fenced_seconds",
+    "queued_dispatch_recovery::DispatchOperation::in_active_turn",
+    "queued_dispatch_recovery::DispatchOperation::payload_sha256",
+    "queued_dispatch_recovery::QueuedDispatch",
+    "queued_dispatch_recovery::QueuedDispatch::fenced",
+    "queued_dispatch_recovery::QueuedDispatch::fenced_at",
+    "queued_dispatch_recovery::QueuedDispatch::first_unsettled",
+    "queued_dispatch_recovery::QueuedDispatch::payload_sha256",
+    "queued_dispatch_recovery::QueuedDispatchRecovery",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Absent",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Conflict",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::InvalidFence",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::InvalidObservation",
+    "queued_dispatch_recovery::QueuedDispatchRecovery::Recover",
+    "queued_dispatch_recovery::queued_dispatch_recovery",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

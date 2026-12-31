@@ -69,3 +69,5 @@ pub proof fn attachment_boundaries() {
 
 include!("checkpoint_client.rs");
 include!("checkpoint_transition.rs");
+
+include!("queued_dispatch_client.rs");

@@ -1,0 +1,5 @@
+--- a/src/queued_dispatch_recovery_spec.rs
++++ b/src/queued_dispatch_recovery_spec.rs
+@@ -19,1 +19,1 @@
+-    &&& recovery is Recover <==> timed && observed_seconds is Some && working && dispatched_unsettled(message->0, operation->0)
++    &&& recovery is Recover ==> timed && observed_seconds is Some && working && dispatched_unsettled(message->0, operation->0)
