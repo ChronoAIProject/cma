@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/lineage_rules_spec.rs
++++ b/src/retirement_archive/lineage_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_lineage_size_rule(identities: usize, allowed: bool) -> bool {
+-    allowed == (identities <= 100_000)
++    identities <= 100_000 ==> allowed
+ }

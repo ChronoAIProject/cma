@@ -12,6 +12,9 @@ pub mod evidence;
 #[doc(hidden)]
 pub mod evidence_rules;
 pub mod legacy_census;
+pub mod lineage;
+#[doc(hidden)]
+pub mod lineage_rules;
 mod model;
 #[doc(hidden)]
 pub mod model_rules;

@@ -1,10 +1,8 @@
 //! Typed ownership closure, never a generic identity/prefix scan.
 use super::census_catalog::{Policy, AUDIT, DEPLOYMENT_ONLY, OUTSIDE_MANIFEST};
 use super::*;
-use cma_core_store::retirement_archive::{activity, budget};
+use cma_core_store::retirement_archive::{activity, budget, lineage::Lineage};
 use std::collections::BTreeSet;
-#[path = "census_retained.rs"]
-mod retained;
 
 pub(super) struct Closure {
     sandbox: Vec<String>,
@@ -262,7 +260,12 @@ pub(super) async fn identities(
             }
         }
     }
-    retained::extend(db, sandbox, session, &mut ids, &mut agents).await?;
+    Lineage {
+        ids: &mut ids,
+        agents: &mut agents,
+    }
+    .extend(db, sandbox, session, crate::store::agent_provenance::read)
+    .await?;
     let agents: Vec<_> = agents.into_iter().collect();
     let mut commands = Vec::new();
     let mut cursor = db

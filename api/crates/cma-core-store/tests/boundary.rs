@@ -1336,3 +1336,5 @@ mod credential_issuance;
 mod credential_purge;
 #[path = "boundary/checkpoint_publication.rs"]
 mod checkpoint_publication;
+#[path = "boundary/retirement_archive_lineage.rs"]
+mod retirement_archive_lineage;
