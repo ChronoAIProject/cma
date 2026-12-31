@@ -875,3 +875,6 @@ mod recovery_lineage_cursor;
 
 #[path = "boundary/agent_tool_open_fence.rs"]
 mod agent_tool_open_fence;
+
+#[path = "boundary/agent_tool_open_identity.rs"]
+mod agent_tool_open_identity;

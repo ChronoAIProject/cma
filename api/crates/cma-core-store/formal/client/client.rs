@@ -768,3 +768,5 @@ mod capacity_status_projection_client;
 mod capacity_lineage_cursor_client;
 
 mod agent_tool_open_fence_client;
+
+mod agent_tool_open_identity_client;
