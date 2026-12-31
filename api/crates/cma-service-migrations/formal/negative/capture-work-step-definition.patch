@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn capture_work_step_rule(field_count: usize, kind: Option<&str>, next_fence: i64, result: bool) -> bool {
+-    result <==> field_count == 1 && 1 <= next_fence
++    result ==> field_count == 1 && 1 <= next_fence
+         && (kind matches Some(name) && name@ == "run_lifecycle_operation"@)

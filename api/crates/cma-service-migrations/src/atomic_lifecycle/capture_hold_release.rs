@@ -6,6 +6,14 @@ use mongodb::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::capture_rules::{
+    attempts_fit, capture_byte, capture_fence_present, capture_release_acknowledged, capture_write,
+    expected_release_token, fence_field, may_abandon_capture, nonnegative_timestamp,
+    release_work_lease_valid, resume_generation_plan, valid_admitted_fence,
+    valid_capture_operation_fence, valid_capture_work_step, valid_release_authority_generation,
+    valid_release_revision, FenceField, ReleaseObservations, ResumeGeneration,
+    CAPTURE_FENCE_CHANGED,
+};
 use crate::{database_error, Result};
 
 use super::convergence::{int, optional_document, required_string, SANDBOXES};
@@ -14,7 +22,7 @@ const HOLD: &str = "record.lifecycle.checkpoint_capture";
 const OUTCOME: &str = "checkpoint_capture_outcome";
 const EPOCH: &str = "record.lifecycle.checkpoint_epoch_high_water";
 const INVALID_HOLD: &str = "invalid predecessor checkpoint capture hold";
-const STALE_HOLD: &str = "predecessor checkpoint capture fence changed during convergence";
+const STALE_HOLD: &str = CAPTURE_FENCE_CHANGED;
 
 /// Called with the predecessor row from the runner's fenced transaction.
 pub(super) async fn release(
@@ -65,25 +73,25 @@ pub(super) async fn release(
         .session(&mut *session)
         .await
         .map_err(database_error)?;
-    if current_fence.is_none() {
-        return Err(STALE_HOLD);
-    }
+    capture_fence_present(current_fence.as_ref())?;
 
     let revision = int(row, "revision").map_err(|_| INVALID_HOLD)?;
-    if revision <= 0 || int(record, "revision").map_err(|_| INVALID_HOLD)? != revision {
+    if !valid_release_revision(revision, int(record, "revision").ok()) {
         return Err(INVALID_HOLD);
     }
     if !matches!(row.get("op_fence"), None | Some(Bson::Null))
-        && int(row, "op_fence").map_err(|_| INVALID_HOLD)? < 0
+        && !valid_capture_operation_fence(int(row, "op_fence").map_err(|_| INVALID_HOLD)?)
     {
         return Err(INVALID_HOLD);
     }
     if let Some(lease) = optional_document(row, "op_lease").map_err(|_| INVALID_HOLD)? {
         let fence = int(lease, "op_fence").map_err(|_| INVALID_HOLD)?;
-        if fence <= 0
-            || (!matches!(lease.get("admitted_fence"), None | Some(Bson::Null))
-                && !(1..=fence).contains(&int(lease, "admitted_fence").map_err(|_| INVALID_HOLD)?))
-        {
+        let admitted = if !matches!(lease.get("admitted_fence"), None | Some(Bson::Null)) {
+            Some(int(lease, "admitted_fence").map_err(|_| INVALID_HOLD)?)
+        } else {
+            None
+        };
+        if !valid_admitted_fence(fence, admitted) {
             return Err(INVALID_HOLD);
         }
     }
@@ -97,19 +105,21 @@ pub(super) async fn release(
         .map_or(Ok(0), |_| int(lifecycle, "checkpoint_epoch_high_water"))
         .map_err(|_| INVALID_HOLD)?;
     let status = required_string(row, "status").map_err(|_| INVALID_HOLD)?;
-    if record.get_str("id").ok() != Some(id)
-        || !matches!(status, "active" | "retiring" | "failed")
-        || record.get_str("status").ok() != Some(status)
-        || !matches!(lifecycle.get("operation"), None | Some(Bson::Null))
-        || record.get_document("runtime").ok() != Some(runtime)
-        || !matches!(hold.get_str("phase"), Ok("capture" | "resume_writers"))
-        || epoch <= 0
-        || high_water < 0
+    if !may_abandon_capture(ReleaseObservations {
+        row_id: id,
+        record_id: record.get_str("id").ok(),
+        row_status: status,
+        record_status: record.get_str("status").ok(),
+        lifecycle_operation_present: !matches!(lifecycle.get("operation"), None | Some(Bson::Null)),
+        capture_phase: hold.get_str("phase").ok(),
+        epoch,
+        high_water,
+    }) || record.get_document("runtime").ok() != Some(runtime)
     {
         return Err(INVALID_HOLD);
     }
     let capture_id = release_token(id, lifecycle, hold)?;
-    let next_revision = revision.checked_add(1).ok_or(INVALID_HOLD)?;
+    let write = capture_write(revision, epoch, high_water).ok_or(INVALID_HOLD)?;
     let filter = doc! {"$and": [fences, doc! {
         "$expr": {"$and": [
             same_value("$record.id", record.get("id")),
@@ -125,9 +135,9 @@ pub(super) async fn release(
     }]};
     let change = doc! {
         "$set": {
-            "revision": next_revision,
-            "record.revision": next_revision,
-            (EPOCH): epoch.max(high_water),
+            "revision": write.revision,
+            "record.revision": write.revision,
+            (EPOCH): write.epoch,
             (OUTCOME): {
                 "outcome": "abandoned",
                 "capture_id": capture_id,
@@ -142,7 +152,7 @@ pub(super) async fn release(
         .session(session)
         .await
         .map_err(database_error)?;
-    if result.modified_count != 1 {
+    if !capture_release_acknowledged(result.modified_count) {
         return Err(STALE_HOLD);
     }
     Ok(())
@@ -150,10 +160,11 @@ pub(super) async fn release(
 
 // Query predicates can match array elements. Compare the field itself and its
 // BSON type, including when the snapshot has no field at all.
+// formal: core — Select the exact present value or a missing-field fence before building the BSON expression. | capture_rules::fence_field
 fn same_value(path: &str, value: Option<&Bson>) -> Document {
-    match value {
-        None => doc! {"$eq": [{"$type": path}, "missing"]},
-        Some(value) => {
+    match fence_field(path, value) {
+        FenceField::Missing { path } => doc! {"$eq": [{"$type": path}, "missing"]},
+        FenceField::Equal { path, value } => {
             let expected = doc! {"$literal": value};
             doc! {"$and": [
                 {"$eq": [{"$type": path}, {"$type": &expected}]},
@@ -179,7 +190,11 @@ fn valid_timestamp(row: &Document, key: &str) -> bool {
                     19 => byte == b'Z',
                     _ => byte.is_ascii_digit(),
                 })
-            && DateTime::parse_rfc3339_str(value).is_ok_and(|at| at.timestamp_millis() >= 0)
+            && nonnegative_timestamp(
+                DateTime::parse_rfc3339_str(value)
+                    .ok()
+                    .map(|at| at.timestamp_millis()),
+            )
     })
 }
 
@@ -224,20 +239,16 @@ fn validate_work(work: &Document) -> Result<()> {
     let step = work.get_document("step").map_err(|_| INVALID_HOLD)?;
     let next_fence = int(work, "next_fence").map_err(|_| INVALID_HOLD)?;
     let attempts = int(work, "attempts").map_err(|_| INVALID_HOLD)?;
-    if step.len() != 1
-        || !matches!(step.get_str("kind"), Ok("run_lifecycle_operation"))
+    if !valid_capture_work_step(step.len(), step.get_str("kind").ok(), next_fence)
         || !valid_timestamp(work, "ready_at")
-        || u32::try_from(attempts).is_err()
-        || next_fence <= 0
+        || !attempts_fit(attempts)
         || !work.iter().all(|(key, value)| valid_work_field(key, value))
     {
         return Err(INVALID_HOLD);
     }
     if let Some(lease) = optional_document(work, "lease").map_err(|_| INVALID_HOLD)? {
         let fence = int(lease, "fence").map_err(|_| INVALID_HOLD)?;
-        if lease.len() != 3
-            || fence <= 0
-            || fence >= next_fence
+        if !release_work_lease_valid(lease.len(), fence, next_fence)
             || !lease
                 .get_str("holder")
                 .is_ok_and(|holder| !holder.trim().is_empty())
@@ -265,7 +276,7 @@ fn valid_work_field(key: &str, value: &Bson) -> bool {
             execution.len() == 3
                 && int(execution, "command_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
                 && int(execution, "total_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
-                && int(execution, "clone_depth").is_ok_and(|depth| u32::try_from(depth).is_ok())
+                && int(execution, "clone_depth").is_ok_and(attempts_fit)
         }
         ("retirement_credential_recovery", Bson::Document(recovery)) => {
             valid_retirement_recovery(recovery)
@@ -307,10 +318,12 @@ fn valid_retirement_authority(admitted: &Document) -> bool {
 fn valid_byte_array(row: &Document, key: &str, len: usize) -> bool {
     row.get_array(key).is_ok_and(|bytes| {
         bytes.len() == len
-            && bytes.iter().all(|byte| match byte {
-                Bson::Int32(value) => u8::try_from(*value).is_ok(),
-                Bson::Int64(value) => u8::try_from(*value).is_ok(),
-                _ => false,
+            && bytes.iter().all(|byte| {
+                capture_byte(match byte {
+                    Bson::Int32(value) => Some(i64::from(*value)),
+                    Bson::Int64(value) => Some(*value),
+                    _ => None,
+                })
             })
     })
 }
@@ -327,8 +340,7 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
     let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
     let generation = int(authority, "generation").map_err(|_| INVALID_HOLD)?;
     let operation_id = required_string(authority, "operation_id").map_err(|_| INVALID_HOLD)?;
-    if generation <= 0
-        || generation >= int(lifecycle, "next_authority").map_err(|_| INVALID_HOLD)?
+    if !valid_release_authority_generation(generation, int(lifecycle, "next_authority").ok())
         || operation_id != format!("sandbox-lifecycle-v1:{id}:{generation}")
         || !valid_timestamp(authority, "requested_at")
         || authority.keys().any(|key| {
@@ -348,13 +360,15 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
         .get("writer_resume_generation")
         .map_or(Ok(0), |_| int(authority, "writer_resume_generation"))
         .map_err(|_| INVALID_HOLD)?;
-    let expected = match resume_generation {
-        0 => Sha256::digest(operation_id.as_bytes()),
-        1.. => Sha256::digest(format!("{operation_id}:writer-hold:{resume_generation}")),
-        _ => return Err(INVALID_HOLD),
+    let expected = match resume_generation_plan(resume_generation) {
+        ResumeGeneration::Initial => Sha256::digest(operation_id.as_bytes()),
+        ResumeGeneration::Continuation(resume_generation) => {
+            Sha256::digest(format!("{operation_id}:writer-hold:{resume_generation}"))
+        }
+        ResumeGeneration::Invalid => return Err(INVALID_HOLD),
     };
     let token = required_string(authority, "writer_resume_token").map_err(|_| INVALID_HOLD)?;
-    if token != format!("{expected:x}") {
+    if !expected_release_token(token, &format!("{expected:x}")) {
         return Err(INVALID_HOLD);
     }
     Ok(token)

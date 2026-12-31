@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -96,3 +96,3 @@
+ pub fn capture_byte(value: Option<i64>) -> bool {
+-    matches!(value, Some(value) if 0 <= value && value <= u8::MAX as i64)
++    matches!(value, Some(value) if 0 <= value && value < u8::MAX as i64)
+ }

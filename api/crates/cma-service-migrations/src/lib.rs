@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 pub mod atomic_lifecycle;
 mod authority_rules;
+mod capture_rules;
 mod claim_order;
 mod effect_outcome;
 mod effects;
@@ -38,6 +39,8 @@ pub use schema::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("authority_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("capture_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("claim_order_spec.rs");
 #[cfg(verus_keep_ghost)]
