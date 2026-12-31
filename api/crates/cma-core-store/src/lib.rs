@@ -71,6 +71,7 @@ pub mod turn_timeout_discovery;
 pub mod turn_timeout_publication;
 pub mod turn_timeout_purge;
 pub mod work_schema;
+pub mod work_lease_renewal;
 pub mod workspace_worker_store;
 pub mod worktrees;
 

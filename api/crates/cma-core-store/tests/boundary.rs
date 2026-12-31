@@ -1209,3 +1209,6 @@ mod open_reply_loss;
 
 #[path = "boundary/legacy_history.rs"]
 mod legacy_history;
+
+#[path = "boundary/work_lease_renewal.rs"]
+mod work_lease_renewal;
