@@ -62,7 +62,10 @@ pub open spec fn resolve_agent_result<T>(
     let agent_effect = effect is Some && effect->0 is CreateAgent;
     &&& (result is Create) == (agent_effect || (effect is None && resolution is Pending))
     &&& (result is ReadReused) == (effect is None && resolution is Reused)
-    &&& (result is ReadReused) ==> result->0 == resolution->0
+    &&& match (resolution, result) {
+        (AgentResolution::Reused(expected), ResolveAgentAction::ReadReused(observed)) => observed == expected,
+        _ => true,
+    }
     &&& (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
 }
 

@@ -1,12 +1,14 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -62,6 +62,6 @@
+@@ -62,4 +62,4 @@
      let agent_effect = effect is Some && effect->0 is CreateAgent;
 -    &&& (result is Create) == (agent_effect || (effect is None && resolution is Pending))
 -    &&& (result is ReadReused) == (effect is None && resolution is Reused)
 +    &&& !(agent_effect && resolution is Created) ==> (result is Create) == (agent_effect || (effect is None && resolution is Pending))
 +    &&& !(agent_effect && resolution is Created) ==> (result is ReadReused) == (effect is None && resolution is Reused)
-     &&& (result is ReadReused) ==> result->0 == resolution->0
+     &&& match (resolution, result) {
+@@ -68,3 +68,3 @@
+     }
 -    &&& (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
 +    &&& !(agent_effect && resolution is Created) ==> (result is Refuse) == ((effect is Some && !agent_effect) || (effect is None && resolution is Created))
  }
