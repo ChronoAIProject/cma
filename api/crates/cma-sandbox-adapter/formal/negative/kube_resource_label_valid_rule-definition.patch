@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields_spec.rs
++++ b/src/kube_request_fields_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn kube_resource_label_valid_rule(bytes: Seq<u8>) -> bool {
+-    forall |i: int| 0 <= i < bytes.len() ==> resource_label_byte(#[trigger] bytes[i])
++    forall |i: int| 0 <= i < bytes.len() ==> (resource_label_byte(#[trigger] bytes[i]) || bytes[i] == b'Z')
+ }

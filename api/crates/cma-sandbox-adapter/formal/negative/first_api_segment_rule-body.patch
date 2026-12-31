@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields.rs
++++ b/src/kube_request_fields.rs
+@@ -15,3 +15,3 @@
+         if segments[index] == "api" || segments[index] == "apis" {
+-            return Some(index);
++            return None;
+         }

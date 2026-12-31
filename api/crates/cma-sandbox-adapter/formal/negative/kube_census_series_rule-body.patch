@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields.rs
++++ b/src/kube_request_fields.rs
+@@ -151,3 +151,3 @@
+     let verb = (index / 2) % 4;
+-    let scope = index % 2;
++    let scope = 1 - index % 2;
+     let series = (CENSUS_RESOURCES[resource], CENSUS_VERBS[verb], CENSUS_SCOPES[scope]);

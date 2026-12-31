@@ -10,40 +10,29 @@ use std::task::{Context, Poll};
 use http::{Method, Request, Uri};
 use tower::{Layer, Service};
 
+use crate::kube_request_fields::{
+    kube_census_series, kube_request_verb, kube_resource_fields, kube_resource_label_valid,
+    kube_watch_pair,
+};
+
 pub const KUBE_REQUESTS: &str = "cma_kube_requests_total";
 
-/// Resources the Agent Manager reads, watches or deletes, initialized at zero.
-const CENSUS_RESOURCES: [&str; 7] = [
-    "sandboxes",
-    "sandboxclaims",
-    "sandboxwarmpools",
-    "sandboxtemplates",
-    "networkpolicies",
-    "pods",
-    "persistentvolumeclaims",
-];
-const CENSUS_VERBS: [&str; 4] = ["list", "watch", "get", "delete"];
-const SCOPES: [&str; 2] = ["namespace", "cluster"];
-
 /// Register the monitored request series at zero before the first scrape.
+// formal: core — Register each checked resource, verb and scope series at zero. | kube_request_fields::kube_census_series
 pub fn initialize() {
-    for resource in CENSUS_RESOURCES {
-        for verb in CENSUS_VERBS {
-            for scope in SCOPES {
-                metrics::counter!(
-                    KUBE_REQUESTS,
-                    "verb" => verb,
-                    "resource" => resource,
-                    "scope" => scope
-                )
-                .increment(0);
-            }
-        }
+    for index in 0..crate::kube_request_fields::KUBE_CENSUS_SERIES {
+        let Some((resource, verb, scope)) = kube_census_series(index) else {
+            break;
+        };
+        metrics::counter!(
+            KUBE_REQUESTS,
+            "verb" => verb,
+            "resource" => resource,
+            "scope" => scope
+        )
+        .increment(0);
     }
 }
-
-/// Count each attempt and preserve the single-send contract for marked Creates.
-pub use crate::agent_sandbox::connection::standard_client as client;
 
 /// Count each request that reaches the wrapped transport.
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,6 +41,7 @@ pub struct KubeRequestLayer;
 impl<S> Layer<S> for KubeRequestLayer {
     type Service = KubeRequestCounter<S>;
 
+    // formal: no decision — Store the supplied transport in the counter wrapper.
     fn layer(&self, inner: S) -> Self::Service {
         KubeRequestCounter { inner }
     }
@@ -70,10 +60,12 @@ where
     type Error = S::Error;
     type Future = S::Future;
 
+    // formal: no decision — Forward the opaque readiness result from the original transport.
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
 
+    // formal: core — Count the request under its logical verb before dispatch. | metrics and tower | The metrics recorder and transport each perform an external effect. | kube_request_fields::kube_request_verb
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let (verb, resource, scope) = classify(request.method(), request.uri());
         metrics::counter!(
@@ -89,54 +81,33 @@ where
 
 /// Classify one request as `(verb, resource, scope)`. Paths outside a
 /// resource collection (discovery, version) count as `get` of `discovery`.
-pub(crate) fn classify(method: &Method, uri: &Uri) -> (&'static str, String, &'static str) {
+// formal: core — Classify the logical verb using the raw route and watch field. | http | Uri exposes the route and query; the raw watch-value check delegates to kube_watch_pair. | kube_request_fields::kube_request_verb
+pub fn classify(method: &Method, uri: &Uri) -> (&'static str, String, &'static str) {
     let Some((scope, resource, named)) = resource_path(uri.path()) else {
         return ("get", "discovery".to_owned(), "cluster");
     };
-    let watch = uri.query().is_some_and(|query| {
-        query
-            .split('&')
-            .any(|pair| pair == "watch=true" || pair == "watch=1")
-    });
-    let verb = match *method {
-        Method::GET | Method::HEAD if watch => "watch",
-        Method::GET | Method::HEAD if named => "get",
-        Method::GET | Method::HEAD => "list",
-        Method::POST => "create",
-        Method::PUT => "update",
-        Method::PATCH => "patch",
-        Method::DELETE if named => "delete",
-        Method::DELETE => "deletecollection",
-        _ => "other",
-    };
+    let watch = uri
+        .query()
+        .is_some_and(|query| query.split('&').any(kube_watch_pair));
+    let verb = kube_request_verb(method.as_str(), named, watch);
     (verb, resource, scope)
 }
 
 /// `(scope, resource[/subresource], named)` of a core or group API path,
 /// found after any proxy prefix in front of `/api` or `/apis`.
+// formal: core — Preserve the selected resource and scope and apply the label alphabet. | string projection | Split supplies the raw path components and formatting joins resource and subresource. | kube_request_fields::kube_resource_fields
 fn resource_path(path: &str) -> Option<(&'static str, String, bool)> {
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let start = segments
-        .iter()
-        .position(|part| *part == "api" || *part == "apis")?;
-    let skip = if segments[start] == "api" { 2 } else { 3 };
-    let rest = segments.get(start + skip..)?;
-    let (scope, resource, tail) = match rest {
-        [] => return None,
-        ["namespaces", _, resource, tail @ ..] => ("namespace", *resource, tail),
-        [resource, tail @ ..] => ("cluster", *resource, tail),
-    };
-    let label = match tail.get(1) {
+    let (scope, resource, subresource, named) = kube_resource_fields(&segments)?;
+    let label = match subresource {
         Some(subresource) => format!("{resource}/{subresource}"),
         None => resource.to_owned(),
     };
-    let bounded = label
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"./-".contains(&byte));
+    let bounded = kube_resource_label_valid(label.as_bytes());
     Some((
         scope,
         if bounded { label } else { "other".to_owned() },
-        !tail.is_empty(),
+        named,
     ))
 }
 

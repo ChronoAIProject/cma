@@ -13,10 +13,17 @@ http = "1"
 hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
+metrics = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tower = "0.5"
 tracing = { workspace = true }
+
+[dev-dependencies]
+metrics-exporter-prometheus = { workspace = true }
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -187,6 +194,18 @@ items = ["pods", "pods::name_hash", "pods::TRACKING_LABEL"]
 check = "exports"
 text = "Translate typed Kubernetes Create results into the unchanged provider disposition."
 items = ["create_outcome", "create_outcome::outcome"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record one Kubernetes census observation for each dispatched request and register the fixed startup series."
+items = [
+    "kube_requests", "kube_requests::KUBE_REQUESTS", "kube_requests::initialize",
+    "kube_requests::KubeRequestLayer", "kube_requests::KubeRequestCounter", "kube_requests::classify",
+    "kube_request_fields", "kube_request_fields::KubeResourceFields", "kube_request_fields::first_api_segment",
+    "kube_request_fields::kube_resource_fields", "kube_request_fields::kube_resource_label_valid",
+    "kube_request_fields::kube_watch_pair", "kube_request_fields::kube_request_verb",
+    "kube_request_fields::KUBE_CENSUS_SERIES", "kube_request_fields::kube_census_series",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"

@@ -1,0 +1,6 @@
+--- a/src/kube_request_fields_spec.rs
++++ b/src/kube_request_fields_spec.rs
+@@ -103,3 +103,2 @@
+     &&& (series is Some ==> series->0.1 == kube_census_verbs()[(index as int / 2) % 4])
+-    &&& (series is Some ==> series->0.2 == kube_census_scopes()[index as int % 2])
+ }

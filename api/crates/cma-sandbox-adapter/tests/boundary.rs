@@ -13,6 +13,9 @@ mod native_create_outcome;
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 
+#[path = "boundary/kube_request_fields.rs"]
+mod kube_request_fields;
+
 #[path = "boundary/native_pod_tracking.rs"]
 mod native_pod_tracking;
 

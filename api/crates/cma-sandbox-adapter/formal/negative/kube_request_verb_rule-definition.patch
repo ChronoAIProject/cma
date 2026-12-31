@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields_spec.rs
++++ b/src/kube_request_fields_spec.rs
+@@ -82,3 +82,3 @@
+     &&& (result@ == "delete"@) == (removed && named)
+-    &&& (result@ == "deletecollection"@) == (removed && !named)
++    &&& (result@ == "deletecollection"@) == (removed && named)
+     &&& (result@ == "other"@) == (!read && !removed && method@ != "POST"@ && method@ != "PUT"@ && method@ != "PATCH"@)

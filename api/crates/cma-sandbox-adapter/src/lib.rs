@@ -9,6 +9,8 @@ mod hosted;
 pub mod hosted_identity_policy;
 mod codex;
 mod create;
+pub mod kube_request_fields;
+pub mod kube_requests;
 pub mod receiver_renewal;
 mod retry;
 mod scheduling;
