@@ -66,7 +66,11 @@ mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
-pub mod runtime_request_audit;
+pub mod runtime_request_audit {
+    pub use cma_sandbox_contract::runtime_request_audit::{
+        record_remove_workspace_attempt, STARTUP_MARKER, TARGET,
+    };
+}
 mod runtime_startup {
     pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
     pub use cma_sandbox_contract::runtime_startup::{RuntimeStartupFailure, RuntimeStartupProbe};

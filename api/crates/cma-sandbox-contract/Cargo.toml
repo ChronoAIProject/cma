@@ -323,6 +323,12 @@ check = "exports"
 text = "Define bounded metrics selections, render selectors and decode export data with stable series names. Emit the identifier-only Workspace removal attempt diagnostic."
 items = [
     "runtime_request_audit",
+    "runtime_request_audit::record_mutation_attempt",
+    "runtime_request_audit::workspace_removal_audit",
+    "runtime_request_audit::WorkspaceRemovalAudit",
+    "runtime_request_audit::WorkspaceRemovalAudit::workspace_id",
+    "runtime_request_audit::WorkspaceRemovalAudit::sandbox_id",
+    "runtime_request_audit::WorkspaceRemovalAudit::rt_op_id",
     "runtime_request_audit::STARTUP_MARKER",
     "runtime_request_audit::TARGET",
     "runtime_request_audit::record_remove_workspace_attempt",

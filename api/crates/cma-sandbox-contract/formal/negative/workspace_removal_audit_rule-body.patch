@@ -1,0 +1,7 @@
+--- a/src/runtime_request_audit/dispatch.rs
++++ b/src/runtime_request_audit/dispatch.rs
+@@ -25,3 +25,3 @@
+             workspace_id,
+-            sandbox_id,
++            sandbox_id: workspace_id,
+             rt_op_id,
