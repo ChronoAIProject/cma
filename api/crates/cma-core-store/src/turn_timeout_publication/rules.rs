@@ -48,3 +48,28 @@ pub fn competing_commands<'a>(agent: &'a str, command: &'a str) -> CompetingComm
         excluded_kind: "message",
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiptFields<'a> {
+    pub version: i32,
+    pub action: &'a str,
+    pub fingerprint: &'a str,
+    pub agent: &'a str,
+    pub sequence: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_receipt_rule(action, fingerprint, agent, sequence, result)))]
+pub fn receipt_fields<'a>(
+    action: &'a str,
+    fingerprint: &'a str,
+    agent: &'a str,
+    sequence: i64,
+) -> ReceiptFields<'a> {
+    ReceiptFields {
+        version: 1,
+        action,
+        fingerprint,
+        agent,
+        sequence,
+    }
+}

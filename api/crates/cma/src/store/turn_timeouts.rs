@@ -1,7 +1,9 @@
 //! Policy terminal publication shares the conversation writer transaction.
 use cma_core_store::{
     agent_log_reader_rules::gate_write_matched,
-    turn_timeout_publication::{competing_command_read, parent_write},
+    turn_timeout_publication::{
+        competing_command_read, parent_write, receipt_document, receipt_matches,
+    },
 };
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
 use mongodb::bson::{doc, Document};
@@ -123,15 +125,22 @@ async fn apply(
     Ok(())
 }
 
+// formal: core — Project the original checkpoint, Agent and optional dispatch sequence into the retained receipt. | cma_core_store::turn_timeout_publication::receipt_document
 fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
-        "version":1_i32, "action_id":&proof.checkpoint().update_id,
-        "fingerprint":&proof.checkpoint().update_fingerprint,
-        "agent_id":proof.snapshot().agent.id.as_str(),
-        "turn_sequence":signed(proof.command().work.dispatch.as_ref().ok_or(SandboxStoreError::Conflict)?.turn_sequence,"turn policy sequence").map_err(SandboxStoreError::Corrupt)?,
-    })
+    receipt_document(
+        &proof.checkpoint().update_id,
+        &proof.checkpoint().update_fingerprint,
+        proof.snapshot().agent.id.as_str(),
+        proof
+            .command()
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.turn_sequence),
+    )
 }
 
+// formal: core — Read the retained receipt before decoding and checking the original command status. | cma_core_store::turn_timeout_publication::receipt_matches
 async fn confirmed(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -148,7 +157,7 @@ async fn confirmed(
     let Some(actual) = row.get(RECEIPT) else {
         return Ok(false);
     };
-    if actual.as_document() != Some(&receipt(proof)?)
+    if !receipt_matches(actual, &receipt(proof)?)
         || records::read(&row)
             .map_err(|_| SandboxStoreError::Conflict)?
             .status

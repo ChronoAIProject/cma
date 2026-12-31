@@ -46,3 +46,44 @@ fn competing_read_preserves_nonmessage_exclusion() {
         ),
     );
 }
+
+#[test]
+fn receipt_retains_exact_bson_and_numeric_refusals() {
+    use cma_core_store::turn_timeout_publication::{receipt_document, receipt_matches};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::Bson;
+
+    let exact = doc! {
+        "version": 1_i32,
+        "action_id": "update-a",
+        "fingerprint": "fingerprint-a",
+        "agent_id": "agt-a",
+        "turn_sequence": i64::MAX,
+    };
+    let last =
+        receipt_document("update-a", "fingerprint-a", "agt-a", Some(i64::MAX as u64)).unwrap();
+    assert_eq!(last, exact);
+    assert!(receipt_matches(&Bson::Document(exact.clone()), &last));
+    assert!(!receipt_matches(&Bson::Null, &last));
+
+    let mut wrong_version_width = exact.clone();
+    wrong_version_width.insert("version", 1_i64);
+    let mut changed = exact.clone();
+    changed.insert("fingerprint", "different");
+    let mut missing = exact.clone();
+    missing.remove("agent_id");
+    let mut extra = exact;
+    extra.insert("unexpected", true);
+    for invalid in [wrong_version_width, changed, missing, extra] {
+        assert!(!receipt_matches(&Bson::Document(invalid), &last));
+    }
+
+    assert!(matches!(
+        receipt_document("update-a", "fingerprint-a", "agt-a", None),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        receipt_document("update-a", "fingerprint-a", "agt-a", Some(i64::MAX as u64 + 1)),
+        Err(SandboxStoreError::Corrupt(message)) if message == "turn policy sequence exceeds the BSON integer range"
+    ));
+}

@@ -552,6 +552,8 @@ items = [
     "turn_timeout_publication",
     "turn_timeout_publication::parent_write",
     "turn_timeout_publication::competing_command_read",
+    "turn_timeout_publication::receipt_document",
+    "turn_timeout_publication::receipt_matches",
     "turn_timeout_publication::rules",
     "turn_timeout_publication::rules::ParentFence",
     "turn_timeout_publication::rules::ParentFence::id",
@@ -564,9 +566,16 @@ items = [
     "turn_timeout_publication::rules::CompetingCommands::statuses",
     "turn_timeout_publication::rules::CompetingCommands::kind_field",
     "turn_timeout_publication::rules::CompetingCommands::excluded_kind",
+    "turn_timeout_publication::rules::ReceiptFields",
+    "turn_timeout_publication::rules::ReceiptFields::version",
+    "turn_timeout_publication::rules::ReceiptFields::action",
+    "turn_timeout_publication::rules::ReceiptFields::fingerprint",
+    "turn_timeout_publication::rules::ReceiptFields::agent",
+    "turn_timeout_publication::rules::ReceiptFields::sequence",
     "turn_timeout_publication::rules::parent_allows",
     "turn_timeout_publication::rules::parent_fence",
     "turn_timeout_publication::rules::competing_commands",
+    "turn_timeout_publication::rules::receipt_fields",
 ]
 
 [[package.metadata.cma.does_not]]

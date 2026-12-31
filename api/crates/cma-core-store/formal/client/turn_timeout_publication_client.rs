@@ -1,5 +1,5 @@
 use cma_core_store::turn_timeout_publication::rules::{
-    competing_commands, parent_allows, parent_fence,
+    competing_commands, parent_allows, parent_fence, receipt_fields,
 };
 use vstd::prelude::*;
 
@@ -30,6 +30,14 @@ fn competing_commands_omit_the_target_and_message_input(agent: &str, command: &s
         && example.statuses@[0]@ == "queued"@ && example.statuses@[1]@ == "in_progress"@
         && example.statuses@[2]@ == "waiting_action"@;
     assert(original_ids && exact && example.kind_field@ == "record.receipt.envelope.command.type"@ && example.excluded_kind@ == "message"@); // checks turn_timeout_competing_rule with turn_timeout_publication_client::competing_commands_omit_the_target_and_message_input in turn_timeout_publication::competing_read_preserves_nonmessage_exclusion
+}
+
+fn receipt_preserves_the_exact_terminal_identity(action: &str, fingerprint: &str, agent: &str, sequence: i64) {
+    let fields = receipt_fields(action, fingerprint, agent, sequence);
+    let example = receipt_fields("update-a", "fingerprint-a", "agt-a", i64::MAX);
+    let ghost exact = fields.action@ == action@ && fields.fingerprint@ == fingerprint@ && fields.agent@ == agent@ && fields.sequence == sequence;
+    let ghost literal = example.version == 1 && example.action@ == "update-a"@ && example.fingerprint@ == "fingerprint-a"@ && example.agent@ == "agt-a"@ && example.sequence == i64::MAX;
+    assert(exact && literal); // checks turn_timeout_receipt_rule with turn_timeout_publication_client::receipt_preserves_the_exact_terminal_identity in turn_timeout_publication::receipt_retains_exact_bson_and_numeric_refusals
 }
 
 }

@@ -23,4 +23,11 @@ pub open spec fn turn_timeout_competing_rule(
         && filter.excluded_kind@ == "message"@
 }
 
+pub open spec fn turn_timeout_receipt_rule(
+    action: &str, fingerprint: &str, agent: &str, sequence: i64, fields: ReceiptFields<'_>,
+) -> bool {
+    fields.version == 1 && fields.action@ == action@ && fields.fingerprint@ == fingerprint@
+        && fields.agent@ == agent@ && fields.sequence == sequence
+}
+
 } // verus!
