@@ -1,0 +1,5 @@
+--- a/src/export_package_rules_spec.rs
++++ b/src/export_package_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& (result.additional_output_retained <==> retained == Some(true))
++    &&& (retained == Some(true) ==> result.additional_output_retained)

@@ -1,0 +1,5 @@
+--- a/src/export_package_rules.rs
++++ b/src/export_package_rules.rs
+@@ -89,1 +89,1 @@
+-        Ok(result) => result,
++        Ok(result) => match result { Ok(value) => Ok(value), Err(_) => Err(timeout) },

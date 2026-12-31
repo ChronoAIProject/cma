@@ -3251,3 +3251,124 @@ async fn document_quota_router_preserves_ready_counts_and_refusal_details() {
         json!(["document_count", "retained_objects"])
     );
 }
+
+#[test]
+fn export_package_keeps_turn_and_refusal_projections() {
+    use cma_api_rest::export_package_rules::*;
+    for (turn, retained, outcome, finished, additional, gap) in [
+        (ExportTurn::Active, None, "active", None, false, false),
+        (
+            ExportTurn::Completed("completed-at"),
+            Some(true),
+            "completed",
+            Some("completed-at"),
+            true,
+            false,
+        ),
+        (
+            ExportTurn::Interrupted("interrupted-at"),
+            Some(false),
+            "interrupted",
+            Some("interrupted-at"),
+            false,
+            false,
+        ),
+        (
+            ExportTurn::Failed {
+                at: "failed-at",
+                class: "conversation_output_gap",
+            },
+            Some(true),
+            "failed",
+            Some("failed-at"),
+            true,
+            true,
+        ),
+        (
+            ExportTurn::Failed {
+                at: "failed-at",
+                class: "conversation_output_gap_extra",
+            },
+            None,
+            "failed",
+            Some("failed-at"),
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            export_turn(turn, retained),
+            ExportTurnMetadata {
+                outcome,
+                finished_at: finished,
+                additional_output_retained: additional,
+                known_output_gap: gap
+            }
+        );
+    }
+    assert_eq!(export_role(ExportRole::Owner), "user");
+    assert_eq!(export_role(ExportRole::Agent), "assistant");
+    assert_eq!(export_record_failure(true), RecordWriteError::DeliveryLimit);
+    assert_eq!(export_record_failure(false), RecordWriteError::Unavailable);
+    assert_eq!(export_record_count(0), 1);
+    assert_eq!(export_record_count(1048575), 1048576);
+    assert_eq!(
+        export_deadline(Ok::<_, u8>(Ok::<_, &str>(7)), "timeout"),
+        Ok(7)
+    );
+    assert_eq!(
+        export_deadline(Ok::<_, u8>(Err::<u8, _>("domain")), "timeout"),
+        Err("domain")
+    );
+    assert_eq!(
+        export_deadline(Err::<Result<u8, &str>, u8>(2), "timeout"),
+        Err("timeout")
+    );
+    for (reason, status, code, detail) in [
+        (
+            ExportRefusal::Invalid,
+            400,
+            "privacy_export_invalid_page",
+            "The export page is invalid.",
+        ),
+        (
+            ExportRefusal::TooLarge,
+            413,
+            "privacy_export_page_too_large",
+            "The export page exceeds its delivery limit. Try a smaller page.",
+        ),
+        (
+            ExportRefusal::OwnerSessionRequired,
+            403,
+            "privacy_export_owner_session_required",
+            "Sign in as the personal owner to export account data.",
+        ),
+        (
+            ExportRefusal::Erasing,
+            403,
+            "account_deletion_in_progress",
+            "Account deletion is in progress.",
+        ),
+        (
+            ExportRefusal::SourceChanged,
+            409,
+            "privacy_export_source_changed",
+            "The export source changed. Start a fresh export.",
+        ),
+        (
+            ExportRefusal::SourceUnavailable,
+            503,
+            "privacy_export_source_unavailable",
+            "This history cannot currently be exported within the source limits.",
+        ),
+        (
+            ExportRefusal::Unavailable,
+            503,
+            "privacy_export_unavailable",
+            "The export could not be prepared.",
+        ),
+    ] {
+        assert_eq!(export_refusal::<u8>(reason), Ok((status, code, detail)));
+    }
+    assert_eq!(export_refusal(ExportRefusal::Read(17)), Err(17));
+}

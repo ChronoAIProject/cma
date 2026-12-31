@@ -9,7 +9,13 @@ use utoipa::ToSchema;
 
 use super::Problem;
 
-use crate::release_rules::{export_append_allowed, export_window};
+use crate::{
+    export_package_rules::{
+        export_record_count, export_record_failure, export_role, export_turn, ExportRole,
+        ExportTurn, RecordWriteError,
+    },
+    release_rules::{export_append_allowed, export_window},
+};
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct TranscriptPackage<'a> {
@@ -82,6 +88,7 @@ enum Record<'a> {
     },
 }
 
+// formal: core — Project each public record and exact outcome, preserve sequence and continuation, then encode the bounded payload. | export_package_rules::export_turn
 pub(super) fn transcript_package<'a>(
     owner_subject: &'a str,
     request: &AgentTranscriptPageRequest,
@@ -90,28 +97,29 @@ pub(super) fn transcript_package<'a>(
     let transcript = &page.transcript;
     let mut buffer = Payload::default();
     for turn in &transcript.turns {
-        let (outcome, finished_at) = match &turn.outcome {
-            AgentTurnOutcome::Active => ("active", None),
-            AgentTurnOutcome::Completed { at } => ("completed", Some(at.as_str())),
-            AgentTurnOutcome::Failed { at, .. } => ("failed", Some(at.as_str())),
-            AgentTurnOutcome::Interrupted { at } => ("interrupted", Some(at.as_str())),
+        let outcome = match &turn.outcome {
+            AgentTurnOutcome::Active => ExportTurn::Active,
+            AgentTurnOutcome::Completed { at } => ExportTurn::Completed(at.as_str()),
+            AgentTurnOutcome::Failed { at, failure } => ExportTurn::Failed {
+                at: at.as_str(),
+                class: failure.class.as_str(),
+            },
+            AgentTurnOutcome::Interrupted { at } => ExportTurn::Interrupted(at.as_str()),
         };
+        let metadata = export_turn(outcome, turn.retained_output.map(|value| value.available));
         buffer.record(Record::Turn {
             turn_sequence: turn.turn_sequence,
             started_at: &turn.started_at,
-            outcome,
-            finished_at,
-            additional_output_retained: turn.retained_output.is_some_and(|value| value.available),
-            known_output_gap: matches!(
-                &turn.outcome,
-                AgentTurnOutcome::Failed { failure, .. } if failure.class == "conversation_output_gap"
-            ),
+            outcome: metadata.outcome,
+            finished_at: metadata.finished_at,
+            additional_output_retained: metadata.additional_output_retained,
+            known_output_gap: metadata.known_output_gap,
         })?;
         for message in &turn.messages {
-            let role = match message.role {
-                AgentTranscriptRole::Owner => "user",
-                AgentTranscriptRole::Agent => "assistant",
-            };
+            let role = export_role(match message.role {
+                AgentTranscriptRole::Owner => ExportRole::Owner,
+                AgentTranscriptRole::Agent => ExportRole::Agent,
+            });
             buffer.record(Record::Message {
                 turn_sequence: turn.turn_sequence,
                 sequence: message.sequence,
@@ -187,17 +195,17 @@ struct Payload {
 }
 
 impl Payload {
+    // formal: core — Apply the serialization refusal and increment only after the bounded newline write succeeds. | export_package_rules::export_record_count
     fn record(&mut self, value: Record<'_>) -> Result<(), Problem> {
         use std::io::Write as _;
         serde_json::to_writer(&mut *self, &value).map_err(|error| {
-            if error.is_io() {
-                Problem::TooLarge
-            } else {
-                Problem::Unavailable
+            match export_record_failure(error.is_io()) {
+                RecordWriteError::DeliveryLimit => Problem::TooLarge,
+                RecordWriteError::Unavailable => Problem::Unavailable,
             }
         })?;
         self.write_all(b"\n").map_err(|_| Problem::TooLarge)?;
-        self.records += 1;
+        self.records = export_record_count(self.records);
         Ok(())
     }
 }

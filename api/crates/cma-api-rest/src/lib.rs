@@ -13,6 +13,8 @@ pub mod deletion_rules;
 #[doc(hidden)]
 pub mod document_read_rules;
 mod entity_tag;
+#[doc(hidden)]
+pub mod export_package_rules;
 mod http_problem;
 #[doc(hidden)]
 pub mod model_lineage;

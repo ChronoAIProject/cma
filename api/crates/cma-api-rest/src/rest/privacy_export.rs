@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 
 use super::account_deletion::AccountReader;
 use crate::{
+    export_package_rules::{export_deadline, export_refusal, ExportRefusal},
     release_rules::{
         export_cursor_allowed, export_query, export_transcript_request, ExportAdmissionError,
     },
@@ -181,12 +182,14 @@ fn json_response(body: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
+// formal: core — Preserve the operation result or return the original unavailable refusal on timeout. | export_package_rules::export_deadline
 async fn within_deadline(
     operation: impl std::future::Future<Output = Result<Response, Problem>>,
 ) -> Result<Response, Problem> {
-    tokio::time::timeout(DEADLINE, operation)
-        .await
-        .map_err(|_| Problem::Unavailable)?
+    export_deadline(
+        tokio::time::timeout(DEADLINE, operation).await,
+        Problem::Unavailable,
+    )
 }
 
 async fn private_response(mut response: Response) -> Response {
@@ -215,48 +218,28 @@ impl From<PrivacyExportError> for Problem {
 }
 
 impl IntoResponse for Problem {
+    // formal: core — Apply the exact export refusal and preserve delegated instance read failures. | export_package_rules::export_refusal
     fn into_response(self) -> Response {
         use PrivacyExportError::*;
-        let (status, code, detail) = match self {
-            Self::Invalid | Self::Domain(Read(AgentReadError::InvalidPage)) => (
-                StatusCode::BAD_REQUEST,
-                "privacy_export_invalid_page",
-                "The export page is invalid.",
-            ),
-            Self::TooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "privacy_export_page_too_large",
-                "The export page exceeds its delivery limit. Try a smaller page.",
-            ),
-            Self::Domain(OwnerSessionRequired) => (
-                StatusCode::FORBIDDEN,
-                "privacy_export_owner_session_required",
-                "Sign in as the personal owner to export account data.",
-            ),
-            Self::Domain(Erasing) => (
-                StatusCode::FORBIDDEN,
-                "account_deletion_in_progress",
-                "Account deletion is in progress.",
-            ),
-            Self::Domain(SourceChanged) => (
-                StatusCode::CONFLICT,
-                "privacy_export_source_changed",
-                "The export source changed. Start a fresh export.",
-            ),
-            Self::Domain(SourceUnavailable) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "privacy_export_source_unavailable",
-                "This history cannot currently be exported within the source limits.",
-            ),
-            Self::Domain(Read(error)) => {
+        let reason = match self {
+            Self::Invalid | Self::Domain(Read(AgentReadError::InvalidPage)) => {
+                ExportRefusal::Invalid
+            }
+            Self::TooLarge => ExportRefusal::TooLarge,
+            Self::Domain(OwnerSessionRequired) => ExportRefusal::OwnerSessionRequired,
+            Self::Domain(Erasing) => ExportRefusal::Erasing,
+            Self::Domain(SourceChanged) => ExportRefusal::SourceChanged,
+            Self::Domain(SourceUnavailable) => ExportRefusal::SourceUnavailable,
+            Self::Unavailable => ExportRefusal::Unavailable,
+            Self::Domain(Read(error)) => ExportRefusal::Read(error),
+        };
+        let (status, code, detail) = match export_refusal(reason) {
+            Ok(metadata) => metadata,
+            Err(error) => {
                 return super::instance_problem::InstanceProblem::from(error).into_response()
             }
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "privacy_export_unavailable",
-                "The export could not be prepared.",
-            ),
         };
+        let status = StatusCode::from_u16(status).expect("reviewed export refusal status");
         tracing::debug!(code, "Privacy export request refused");
         super::problem_response(
             status,

@@ -1,0 +1,5 @@
+--- a/src/export_package_rules_spec.rs
++++ b/src/export_package_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    &&& (observed is Err ==> result == Err(timeout))
++    &&& (observed is Err ==> result is Err)
