@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -41,3 +41,3 @@
+     ParkMarker {
+-        version: 1,
++        version: 2,
+         id: input.id,
