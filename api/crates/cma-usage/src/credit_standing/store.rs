@@ -587,7 +587,7 @@ fn mongo_number(value: u64) -> Result<i64, CreditStandingStoreError> {
     credit_standing_number(value).ok_or(CreditStandingStoreError::Invalid)
 }
 
-// formal: core — Project only the driver's write-error subtype before qualifying a first-insert race. | credit_standing::storage_rules::credit_standing_insert_race
+// formal: blocked — MongoDB ErrorKind and WriteFailure provide the opaque write-error subtype and code to credit_standing::storage_rules::credit_standing_insert_race. | credit_standing::store::storage_boundary_tests::only_the_real_write_duplicate_qualifies_during_insert
 fn duplicate_key(inserting: bool, kind: &mongodb::error::ErrorKind) -> bool {
     use mongodb::error::{ErrorKind, WriteFailure};
     let write_error_code = match kind {
