@@ -1,7 +1,6 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -44,3 +44,3 @@
+@@ -968,3 +968,2 @@
          && allocation == expected_allocation
 -        && !controller_present
-+        && (!controller_present || sandbox_operation)
  }

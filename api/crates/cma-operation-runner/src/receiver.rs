@@ -1,13 +1,17 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
 pub mod image_update_takeover;
+pub mod operation_takeover;
 
-use crate::ownership::OwnerIdentity;
+pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
+
+use crate::{fenced_timeout::{OperationResource, QuiescenceTarget}, ownership::OwnerIdentity};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
+    runtime_binding::RuntimeBinding,
     status::{AgentStatus, SandboxStatus},
 };
 
@@ -403,11 +407,14 @@ pub enum ReviveReceiverRead<D> {
 
 /// Rule — A decoded dispatch takes precedence and requires binding verification.
 /// Only an allocation with no dispatch may try idle reopen.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_receiver_read_result(dispatch, allocation, result)))]
-pub fn revive_receiver_read<D>(dispatch: Option<D>, allocation: bool) -> ReviveReceiverRead<D> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_receiver_read_result(dispatch, target, result)))]
+pub fn revive_receiver_read<D>(
+    dispatch: Option<D>,
+    target: &QuiescenceTarget,
+) -> ReviveReceiverRead<D> {
     match dispatch {
         Some(dispatch) => ReviveReceiverRead::VerifyDispatch(dispatch),
-        None if allocation => ReviveReceiverRead::IdleReopen,
+        None if matches!(target, QuiescenceTarget::Allocation { .. }) => ReviveReceiverRead::IdleReopen,
         None => ReviveReceiverRead::NoReceiver,
     }
 }
@@ -678,6 +685,50 @@ pub fn cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) -> bo
     true
 }
 
+/// Rule — Read the takeover placement only for a Sandbox operation's nonzero epoch and its exact scope member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_operation_scope_result(resource, epoch, member, scope_member, result)))]
+pub fn takeover_operation_scope(
+    resource: &OperationResource,
+    epoch: u64,
+    member: &str,
+    scope_member: &str,
+) -> bool {
+    matches!(resource, OperationResource::Sandbox) && epoch != 0 && member == scope_member
+}
+
+/// Rule — An active image-update replacement needs the exact original binding and a nonempty recorded boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_image_update_source_result(observed, original, result)))]
+pub fn active_image_update_source_matches(
+    observed: &RuntimeBinding,
+    original: &RuntimeBinding,
+) -> bool {
+    same_runtime_binding(observed, original)
+        && match &observed.boot_id {
+            Some(boot) => !boot.is_empty(),
+            None => false,
+        }
+}
+
+/// Rule — Only an unbound ProvisionSandbox allocation may read an undispatched Create observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(kind, target, result)))]
+pub fn undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) -> bool {
+    matches!(kind, MajorOpKind::ProvisionSandbox)
+        && matches!(
+            target,
+            QuiescenceTarget::Allocation {
+                claim: None,
+                controller: None,
+                ..
+            }
+        )
+}
+
+/// Rule — An active grant readback must have the pinned owner epoch and write fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_grant_numbers_result(observed, pinned, result)))]
+pub fn active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) -> bool {
+    observed.0 == pinned.0 && observed.1 == pinned.1
+}
+
 /// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_sandbox_receiver_result(resource, target, result)))]
 pub fn retained_sandbox_receiver<'a>(
@@ -921,19 +972,40 @@ pub fn cold_receiver_parent_matches(
 }
 
 /// Rule — An allocated home must belong to its Sandbox and canonical allocation, with no controller.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_receiver_home_result(sandbox_operation, parent, expected_parent, allocation, expected_allocation, controller_present, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_receiver_home_result(resource, parent, expected_parent, allocation, expected_allocation, controller_present, result)))]
 pub fn allocated_receiver_home_matches(
-    sandbox_operation: bool,
+    resource: &OperationResource,
     parent: &str,
     expected_parent: &str,
     allocation: &str,
     expected_allocation: &str,
     controller_present: bool,
 ) -> bool {
-    sandbox_operation
+    matches!(resource, OperationResource::Sandbox)
         && parent == expected_parent
         && allocation == expected_allocation
         && !controller_present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AllocatedHomeRoute<Claim, Authority> {
+    Plain,
+    Native(Claim, Authority),
+    Refuse,
+}
+
+/// Rule — A native Home requires both the pinned claim and receipt authority. A plain Home must have neither and no retained pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_home_route_result(claim, authority, pool_present, result)))]
+pub fn allocated_home_route<Claim, Authority>(
+    claim: Option<Claim>,
+    authority: Option<Authority>,
+    pool_present: bool,
+) -> AllocatedHomeRoute<Claim, Authority> {
+    match (claim, authority) {
+        (Some(claim), Some(authority)) => AllocatedHomeRoute::Native(claim, authority),
+        (None, None) if !pool_present => AllocatedHomeRoute::Plain,
+        _ => AllocatedHomeRoute::Refuse,
+    }
 }
 
 /// Rule — A startup runtime target borrows the recorded nonempty boot id and retains its positive generation.
@@ -992,6 +1064,7 @@ pub fn provisioning_readback(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct ReceiverGrantObservation<'a> {
     pub sandbox: &'a str,
     pub member: &'a str,
@@ -1000,6 +1073,49 @@ pub struct ReceiverGrantObservation<'a> {
     pub generation: u64,
     pub boot: &'a str,
     pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReceiverTargetIdentity<'a> {
+    pub handle: &'a str,
+    pub sandbox: &'a str,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverIdentityEvidence<'a> {
+    Target(ReceiverTargetIdentity<'a>),
+    Grant { target: ReceiverTargetIdentity<'a>, write_fence: u64 },
+}
+
+/// Rule — A target comparison requires every receiver coordinate. A grant comparison also requires the exact write fence. The evidence kinds cannot substitute for each other.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_identity_evidence_result(pinned, readback, result)))]
+pub fn receiver_identity_evidence_matches(
+    pinned: ReceiverIdentityEvidence<'_>,
+    readback: ReceiverIdentityEvidence<'_>,
+) -> bool {
+    let (expected, actual) = match (pinned, readback) {
+        (ReceiverIdentityEvidence::Target(expected), ReceiverIdentityEvidence::Target(actual)) => {
+            (expected, actual)
+        }
+        (ReceiverIdentityEvidence::Grant { target: expected, write_fence: fence },
+         ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence })
+            if fence == observed_fence => (expected, actual),
+        _ => return false,
+    };
+    expected.handle == actual.handle
+        && expected.sandbox == actual.sandbox
+        && expected.member == actual.member
+        && expected.epoch == actual.epoch
+        && expected.generation == actual.generation
+        && expected.boot == actual.boot
+        && expected.home == actual.home
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1041,6 +1157,42 @@ pub fn receiver_grant_matches(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationGrantRoute {
+    CheckReviveReplacement,
+    CheckRetainedReceiver,
+    CheckImageGeneration,
+    Admit,
+    Refuse,
+}
+
+/// Rule — A retained Revive checks replacement identity only at the admitted generation.
+/// Other retained targets check the receiver, image allocations check their leg, and ordinary allocations need exact generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_grant_route_result(kind, target, admitted, observed, result)))]
+pub fn operation_grant_route(
+    kind: MajorOpKind,
+    target: &QuiescenceTarget,
+    admitted: u64,
+    observed: u64,
+) -> OperationGrantRoute {
+    match target {
+        QuiescenceTarget::RetainedRuntime { .. } => match kind {
+            MajorOpKind::ReviveSandbox if observed == admitted => {
+                OperationGrantRoute::CheckReviveReplacement
+            }
+            MajorOpKind::ReviveSandbox => OperationGrantRoute::Refuse,
+            _ => OperationGrantRoute::CheckRetainedReceiver,
+        },
+        QuiescenceTarget::Allocation { .. } => match kind {
+            MajorOpKind::UpdateSandboxImage => OperationGrantRoute::CheckImageGeneration,
+            _ if observed == admitted => OperationGrantRoute::Admit,
+            _ => OperationGrantRoute::Refuse,
+        },
+        QuiescenceTarget::AgentSlot { .. } => OperationGrantRoute::Refuse,
+    }
+}
+
 /// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
 pub fn receiver_operation_expiry(
@@ -1073,17 +1225,6 @@ pub fn receiver_remaining_ms(expires_at_ms: i64, server_now_ms: i64) -> Option<u
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TakeoverTarget {
-    Allocation {
-        claim_present: bool,
-        controller_present: bool,
-    },
-    RetainedRuntime,
-    AgentSlot,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakeoverRead {
     Revive,
     Retained,
@@ -1093,27 +1234,44 @@ pub enum TakeoverRead {
     NoReceiver,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColdReceiverRead<T> {
+    Observed(Option<T>),
+    ReadAllocation,
+}
+
+/// Rule — Read the allocated parent only when the cold parent is absent. A present cold parent retains its exact qualification result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_receiver_read_result(cold, result)))]
+pub fn cold_receiver_read<T>(cold: Option<Option<T>>) -> ColdReceiverRead<T> {
+    match cold {
+        Some(qualified) => ColdReceiverRead::Observed(qualified),
+        None => ColdReceiverRead::ReadAllocation,
+    }
+}
+
 /// Rule — Revive always uses its own read. Other operations use their retained runtime or a compatible allocation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_read_result(operation, target, result)))]
-pub fn takeover_read(operation: MajorOpKind, target: TakeoverTarget) -> TakeoverRead {
+pub fn takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) -> TakeoverRead {
     if matches!(operation, MajorOpKind::ReviveSandbox) {
         return TakeoverRead::Revive;
     }
 
     match (target, operation) {
-        (TakeoverTarget::RetainedRuntime, _) => TakeoverRead::Retained,
+        (QuiescenceTarget::RetainedRuntime { .. }, _) => TakeoverRead::Retained,
         (
-            TakeoverTarget::Allocation {
-                claim_present: false,
-                controller_present: false,
+            QuiescenceTarget::Allocation {
+                claim: None,
+                controller: None,
+                ..
             },
             MajorOpKind::ProvisionSandbox,
         ) => TakeoverRead::ColdCreate,
         (
-            TakeoverTarget::Allocation { .. },
+            QuiescenceTarget::Allocation { .. },
             MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
         ) => TakeoverRead::AllocatedCreate,
-        (TakeoverTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
+        (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
             TakeoverRead::ImageUpdate
         }
         _ => TakeoverRead::NoReceiver,
@@ -1152,18 +1310,6 @@ pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdm
     } else {
         ChallengeAdmission::Admit
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReviveFrom<'a> {
-    Allocation,
-    RetainedRuntime {
-        runtime: &'a str,
-        boot: &'a str,
-        home: &'a str,
-    },
-    AgentSlot,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1287,17 +1433,20 @@ pub fn worker_receiver_authorizes(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_unbound_create_result(operation, target, remaining, result)))]
 pub fn worker_unbound_create_authorizes(
     operation: MajorOpKind,
-    target: TakeoverTarget,
+    target: &QuiescenceTarget,
     remaining: u128,
 ) -> bool {
-    receiver_window_live(remaining)
-        && matches!(operation, MajorOpKind::ProvisionSandbox)
+    remaining > 0
         && matches!(
-            target,
-            TakeoverTarget::Allocation {
-                claim_present: false,
-                controller_present: false
-            }
+            (operation, target),
+            (
+                MajorOpKind::ProvisionSandbox,
+                QuiescenceTarget::Allocation {
+                    claim: None,
+                    controller: None,
+                    ..
+                },
+            )
         )
 }
 
@@ -1813,7 +1962,7 @@ pub fn matches_revive_replacement(
     kind: MajorOpKind,
     phase: OpExecPhase,
     generation: u64,
-    source: ReviveFrom<'_>,
+    source: &QuiescenceTarget,
     replacement: ReceiverIdentity<'_>,
 ) -> bool {
     if !matches!(kind, MajorOpKind::ReviveSandbox)
@@ -1826,13 +1975,17 @@ pub fn matches_revive_replacement(
         return false;
     }
     match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime {
-            runtime,
-            boot,
-            home,
-        } => runtime == replacement.runtime && boot != replacement.boot && home == replacement.home,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } => {
+            runtime_id.as_str() == replacement.runtime
+                && boot_id.as_str() != replacement.boot
+                && home_identity.as_str() == replacement.home
+        }
+        QuiescenceTarget::AgentSlot { .. } => false,
     }
 }
 

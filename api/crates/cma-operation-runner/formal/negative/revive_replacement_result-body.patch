@@ -1,7 +1,7 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -55,3 +55,3 @@
-             home,
--        } => runtime == replacement.runtime && boot != replacement.boot && home == replacement.home,
-+        } => runtime == replacement.runtime && boot == replacement.boot && home == replacement.home,
-         ReviveFrom::AgentSlot => false,
+@@ -1891,3 +1891,3 @@
+             runtime_id.as_str() == replacement.runtime
+-                && boot_id.as_str() != replacement.boot
++                && boot_id.as_str() == replacement.boot
+                 && home_identity.as_str() == replacement.home

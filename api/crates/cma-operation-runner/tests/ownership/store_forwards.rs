@@ -11,6 +11,7 @@ use cma_operation_runner::agent_ownership::{
     HeartbeatError, Member, Membership, OwnershipError, OwnershipStore, OwnershipToken,
     PROTOCOL_VERSION,
 };
+use cma_operation_runner::discovery::{connection_page_read, ConnectionPageRead};
 use cma_sandbox_contract::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase,
 };
@@ -59,11 +60,13 @@ async fn discovery_read_failure_never_supplies_an_empty_page() {
         .await
     });
     let connections = tokio::spawn(async move {
+        let ConnectionPageRead::Read { limit, .. } = connection_page_read(1, 9, None) else {
+            panic!("a valid fleet page must read");
+        };
         scan_agent_connection_page::<AgentId, Refused>(
             &agents,
             Document::new(),
-            1,
-            2,
+            limit,
             |_| panic!("an unavailable read has no row to decode"),
             |_| panic!("an unavailable read has no continuation key"),
         )

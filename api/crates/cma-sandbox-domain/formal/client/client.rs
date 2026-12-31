@@ -1,4 +1,5 @@
 mod profile_snapshot_client;
+mod runtime_binding_client;
 mod workspace_profile_equality_client;
 mod agent_profile_equality_client;
 mod sandbox_profile_equality_client;

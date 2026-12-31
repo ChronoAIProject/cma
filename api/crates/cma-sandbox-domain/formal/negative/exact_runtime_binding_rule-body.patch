@@ -1,0 +1,7 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -80,4 +80,3 @@
+         && left.runtime_version.as_str() == right.runtime_version.as_str()
+         && left.provision_generation == right.provision_generation
+-        && left.bound_at.as_str() == right.bound_at.as_str()
+ }

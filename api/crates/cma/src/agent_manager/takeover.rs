@@ -5,16 +5,17 @@ use crate::sandbox::worker::{
 };
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
-    image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
-    receiver_readback_plan, ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverReadbackPlan,
+    image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
+    receiver_grant_matches, receiver_identity_evidence_matches, receiver_readback_plan,
+    ChallengeAdmission, OperationGrantRoute, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentityEvidence, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Sandbox, SandboxStatus},
+    sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
@@ -28,6 +29,7 @@ use layer3_adapter::{
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+#[path = "takeover/store_port.rs"]
 mod mongo;
 #[cfg(test)]
 pub(crate) mod receiver_gate_port;
@@ -60,7 +62,7 @@ impl CustodyRequest<'_> {
         }
     }
 
-    // formal: blocked — The runner matches durable grant identity. Comparing reconstructed legacy runtime targets still requires the decoded aggregate. | committed_receiver_grant_requires_the_exact_pinned_identity
+    // formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_identity_evidence_matches
     fn matches(&self, grant: &ReceiverGrant) -> bool {
         let custody = match self {
             Self::Operation(ctx) => ReceiverGrantCustody::Operation {
@@ -72,54 +74,53 @@ impl CustodyRequest<'_> {
                 observed_epoch: *observed_epoch,
             },
         };
-        if !receiver_grant_matches(
-            self.sandbox_id().as_str(),
-            custody,
-            ReceiverGrantObservation {
-                sandbox: &grant.target.runtime.sandbox_id,
-                member: &grant.target.member,
-                epoch: grant.target.epoch,
-                fence: grant.write_fence,
-                generation: grant.target.runtime.generation,
-                boot: &grant.target.runtime.boot_id,
-                home: &grant.target.runtime.home_identity,
-            },
-        ) {
+        if !receiver_grant_matches(self.sandbox_id().as_str(), custody, grant.observation()) {
             return false;
         }
         match self {
-            Self::Operation(ctx) => match &ctx.quiescence_target {
-                QuiescenceTarget::RetainedRuntime { .. }
-                    if ctx.lease.op_kind == MajorOpKind::ReviveSandbox =>
-                {
-                    grant.target.runtime.generation == ctx.runtime_generation
-                        && ReceiverTarget::matches_revive_replacement(
-                            ctx,
-                            grant.target.handle.as_str(),
-                            &grant.target.runtime.boot_id,
-                            &grant.target.runtime.home_identity,
-                        )
+            Self::Operation(ctx) => match operation_grant_route(
+                ctx.lease.op_kind,
+                &ctx.quiescence_target,
+                ctx.runtime_generation,
+                grant.target.runtime.generation,
+            ) {
+                OperationGrantRoute::CheckReviveReplacement => {
+                    ReceiverTarget::matches_revive_replacement(
+                        ctx,
+                        grant.target.handle.as_str(),
+                        &grant.target.runtime.boot_id,
+                        &grant.target.runtime.home_identity,
+                    )
                 }
-                QuiescenceTarget::RetainedRuntime { .. } => {
-                    ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
+                OperationGrantRoute::CheckRetainedReceiver => {
+                    let Some(target) = ReceiverTarget::retained_operation(ctx) else {
+                        return false;
+                    };
+                    receiver_identity_evidence_matches(
+                        ReceiverIdentityEvidence::Target(target.identity()),
+                        ReceiverIdentityEvidence::Target(grant.target.identity()),
+                    )
                 }
-                QuiescenceTarget::Allocation { .. }
-                    if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
-                {
+                OperationGrantRoute::CheckImageGeneration => {
                     image_update_grant_generation_matches(
                         ctx.lease.phase,
                         ctx.runtime_generation,
                         grant.target.runtime.generation,
                     )
                 }
-                QuiescenceTarget::Allocation { .. } => {
-                    grant.target.runtime.generation == ctx.runtime_generation
-                }
-                QuiescenceTarget::AgentSlot { .. } => false,
+                OperationGrantRoute::Admit => true,
+                OperationGrantRoute::Refuse => false,
             },
             Self::Active { sandbox, .. } => {
-                ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
-                    .is_some_and(|target| target == grant.target)
+                let Some(target) =
+                    ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
+                else {
+                    return false;
+                };
+                receiver_identity_evidence_matches(
+                    ReceiverIdentityEvidence::Target(target.identity()),
+                    ReceiverIdentityEvidence::Target(grant.target.identity()),
+                )
             }
         }
     }
@@ -129,6 +130,29 @@ pub(crate) struct ReceiverGrant {
     pub(crate) target: ReceiverTarget,
     pub(crate) write_fence: u64,
     pub(crate) until: Instant,
+}
+
+impl ReceiverGrant {
+    // formal: no decision — Borrow the exact grant coordinates and the independently returned runtime handle.
+    fn identity(&self) -> ReceiverIdentityEvidence<'_> {
+        ReceiverIdentityEvidence::Grant {
+            target: self.target.identity(),
+            write_fence: self.write_fence,
+        }
+    }
+
+    // formal: no decision — Borrow the recorded runtime, member, epoch and fence fields.
+    fn observation(&self) -> ReceiverGrantObservation<'_> {
+        ReceiverGrantObservation {
+            sandbox: &self.target.runtime.sandbox_id,
+            member: &self.target.member,
+            epoch: self.target.epoch,
+            fence: self.write_fence,
+            generation: self.target.runtime.generation,
+            boot: &self.target.runtime.boot_id,
+            home: &self.target.runtime.home_identity,
+        }
+    }
 }
 
 #[async_trait::async_trait]

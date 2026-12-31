@@ -1,13 +1,24 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
     AcquisitionSettlement, LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome,
     LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition, acquisition_needs_reconciliation, acquisition_settlement,
-    apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_task_loss,
+    apply_receipt, bounded_store_reply, lease_placement_allows_acquisition, lease_task_is_running, lease_task_loss,
     lease_write_receipt, replacement_acquisition, settled_acquisition_epoch,
     supersede_acquisition_receiver, unissued_acquisition, unresolved,
 };
 use cma_operation_runner::agent_ownership::{MaintenancePolicy, Settlement};
 
 verus! {
+
+pub fn check_bounded_store_reply(value: u64, error: OwnershipError) {
+    let elapsed = bounded_store_reply::<u64>(None);
+    assert(elapsed matches Err(OwnershipError::Unavailable(message)) && message@ == "ownership operation exceeded its deadline"@); // checks bounded_store_reply_result with check_bounded_store_reply in lease_operation::bounded_store_reply_keeps_store_errors_distinct_from_elapsed
+
+    let success = bounded_store_reply(Some(Ok(value)));
+    assert(success == Ok(value));
+    let ghost requested_error = error;
+    let refused = bounded_store_reply::<u64>(Some(Err(error)));
+    assert(refused == Err(requested_error));
+}
 
 pub fn check_acquisition_needs_reconciliation<Clock, Lease, Token>(
     outcome: &LeaseWriteOutcome<Clock, Lease, Token>,

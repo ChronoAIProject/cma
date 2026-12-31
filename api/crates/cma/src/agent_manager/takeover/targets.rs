@@ -1,14 +1,17 @@
 use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, OperationResource, QuiescenceTarget,
+    OperationContext, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    active_receiver_parent, allocated_receiver_home_matches, anchored_receiver_generation_matches,
+    active_image_update_source_matches, active_receiver_parent, allocated_home_route,
+    allocated_receiver_home_matches, AllocatedHomeRoute,
+    anchored_receiver_generation_matches,
     cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    retained_sandbox_receiver, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
-    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
+    retained_sandbox_receiver, same_runtime_binding, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
+    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
+    ReceiverTargetIdentity,
 };
 use layer2_core::{
     sandbox::{
@@ -90,6 +93,19 @@ pub(crate) struct ReceiverTarget {
 }
 
 impl ReceiverTarget {
+    // formal: no decision — Borrow the exact target coordinates, including its independent handle.
+    pub(super) fn identity(&self) -> ReceiverTargetIdentity<'_> {
+        ReceiverTargetIdentity {
+            handle: self.handle.as_str(),
+            sandbox: &self.runtime.sandbox_id,
+            member: &self.member,
+            epoch: self.epoch,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+            home: &self.runtime.home_identity,
+        }
+    }
+
     // formal: core — Qualify the observed Sandbox status before resolving its recorded runtime and Home. | receiver::active_receiver_parent
     pub(super) fn active(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
         if !active_receiver_parent(sandbox.status) {
@@ -170,31 +186,18 @@ impl ReceiverTarget {
         })
     }
 
-    // formal: blocked — Project the legacy operation context and quiescence target; the runner proves the recovery identity rule. | revive_replacement_refuses_missing_identity_and_agent_slot_authority
+    // formal: core — Compare the persisted target and requested runtime, boot and Home through the exact recovery rule. | receiver::matches_revive_replacement
     pub(super) fn matches_revive_replacement(
         ctx: &OperationContext,
         runtime_id: &str,
         boot_id: &str,
         home_identity: &str,
     ) -> bool {
-        let source = match &ctx.quiescence_target {
-            QuiescenceTarget::Allocation { .. } => ReviveFrom::Allocation,
-            QuiescenceTarget::RetainedRuntime {
-                runtime_id: source,
-                boot_id: old_boot,
-                home_identity: home,
-            } => ReviveFrom::RetainedRuntime {
-                runtime: source,
-                boot: old_boot,
-                home,
-            },
-            QuiescenceTarget::AgentSlot { .. } => ReviveFrom::AgentSlot,
-        };
         matches_revive_replacement(
             ctx.lease.op_kind,
             ctx.lease.phase,
             ctx.runtime_generation,
-            source,
+            &ctx.quiescence_target,
             ReceiverIdentity {
                 runtime: runtime_id,
                 boot: boot_id,
@@ -242,13 +245,15 @@ impl ReceiverTarget {
         .then_some(target)
     }
 
+    // formal: core — Compare the canonical binding before observing its Home and forming the allocated receiver. | cma_sandbox_domain::runtime_binding::same_runtime_binding
     pub(super) fn image_update_original(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<Self> {
-        if sandbox.runtime.as_ref() != Some(original) {
+        let observed = sandbox.runtime.as_ref()?;
+        if !same_runtime_binding(observed, original) {
             return None;
         }
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
@@ -269,23 +274,17 @@ impl ReceiverTarget {
     ) -> Option<Self> {
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
         let source_matches = match &sandbox.runtime {
-            Some(binding) => {
-                binding == original
-                    && binding
-                        .boot_id
-                        .as_ref()
-                        .is_some_and(|boot| !boot.is_empty())
-            }
-            None => {
-                sandbox.lifecycle.suspended_runtime.as_deref() == Some(original)
-                    && sandbox
-                        .lifecycle
-                        .unpublished_recovery
-                        .as_ref()
-                        .is_some_and(|recovery| {
-                            recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
-                        })
-            }
+            Some(binding) => active_image_update_source_matches(binding, original),
+            None => match sandbox.lifecycle.suspended_runtime.as_deref() {
+                Some(binding) if same_runtime_binding(binding, original) => sandbox
+                    .lifecycle
+                    .unpublished_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| {
+                        recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
+                    }),
+                _ => false,
+            },
         };
         let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
         if !source_matches {
@@ -364,7 +363,7 @@ impl ReceiverTarget {
             return None;
         };
         if !allocated_receiver_home_matches(
-            ctx.resource == OperationResource::Sandbox,
+            &ctx.resource,
             sandbox.id.as_str(),
             ctx.sandbox_id.as_str(),
             allocation_id,
@@ -376,9 +375,13 @@ impl ReceiverTarget {
         let home = sandbox.lifecycle.home.as_ref()?;
         home.validate(&sandbox.id).ok()?;
         let attachment = home.attachment()?;
-        match (claim, attachment.receipt.native_authority.as_deref()) {
-            (None, None) if home.native_pool.is_none() => {}
-            (Some(expected), Some(authority)) => {
+        match allocated_home_route(
+            claim.as_ref(),
+            attachment.receipt.native_authority.as_deref(),
+            home.native_pool.is_some(),
+        ) {
+            AllocatedHomeRoute::Plain => {}
+            AllocatedHomeRoute::Native(expected, authority) => {
                 let stored = home.retained_native_claim()?;
                 let stored_labels = stored
                     .request
@@ -457,7 +460,7 @@ impl ReceiverTarget {
                     return None;
                 }
             }
-            _ => return None,
+            AllocatedHomeRoute::Refuse => return None,
         }
         Some(attachment)
     }

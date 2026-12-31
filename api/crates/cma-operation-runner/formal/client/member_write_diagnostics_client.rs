@@ -1,5 +1,5 @@
 use cma_operation_runner::agent_ownership::member_write_diagnostics::{
-    member_command_outcome, unfinished_member_command,
+    member_command_deadline, member_command_outcome, unfinished_member_command,
 };
 
 verus! {
@@ -12,6 +12,11 @@ pub fn check_member_command_outcome(error: Option<Option<i32>>) {
     assert(uncoded@ == "driver_error"@);
     let actual = member_command_outcome(error);
     assert(error is Some && error != Some(Some(112)) ==> actual@ == "driver_error"@);
+}
+
+pub fn check_member_command_deadline(mut finished: bool) {
+    let outcome = member_command_deadline(&mut finished);
+    assert(finished && outcome@ == "deadline"@); // checks member_command_deadline_result with check_member_command_deadline in member_write_diagnostics::member_command_outcomes_keep_driver_code_and_drop_state_distinct
 }
 
 pub fn check_unfinished_member_command(finished: bool) {

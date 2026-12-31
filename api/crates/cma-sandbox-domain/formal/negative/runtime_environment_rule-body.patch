@@ -1,0 +1,7 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -55,3 +55,3 @@
+             && self.runtime_version == current.runtime_version
+-            && self.provision_generation == current.provision_generation
++            && true
+     }

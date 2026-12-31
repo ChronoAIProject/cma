@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     member_timing::{hash, AdmissionTiming},
     member_write_diagnostics::{
-        member_command_outcome, unfinished_member_command, MemberWrite, MemberWriteContext,
+        member_command_deadline, member_command_outcome, unfinished_member_command, CommandTiming,
+        MemberWrite, MemberWriteContext,
     },
 };
 use mongodb::{
@@ -81,6 +82,10 @@ fn member_write_diagnostics_distinguish_queue_expiry_and_write_conflict() {
             tokio::time::advance(Duration::from_millis(3)).await;
             drop(permit);
 
+            let mut deadline = CommandTiming::<TestContext>::start("deadline-fixture", None).unwrap();
+            deadline.deadline();
+            drop(deadline);
+
             let session = doc! { "id": Binary {
                 subtype: BinarySubtype::Uuid, bytes: vec![31; 16]
             }};
@@ -111,6 +116,12 @@ fn member_write_diagnostics_distinguish_queue_expiry_and_write_conflict() {
         hash("fixture-prior-member")
     )));
     assert!(log.contains("outcome=\"write_conflict\" driver_code=112"));
+    let deadline: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("deadline-fixture"))
+        .collect();
+    assert_eq!(deadline.len(), 1);
+    assert!(deadline[0].contains("outcome=\"deadline\""));
     assert!(!log.contains("fixture-member"));
     assert!(!log.contains("fixture-prior-member"));
     assert!(!log.contains("fixture-error-details"));
@@ -118,6 +129,12 @@ fn member_write_diagnostics_distinguish_queue_expiry_and_write_conflict() {
 
 #[test]
 fn member_command_outcomes_keep_driver_code_and_drop_state_distinct() {
+    for initial in [false, true] {
+        let mut finished = initial;
+        assert_eq!(member_command_deadline(&mut finished), "deadline");
+        assert!(finished);
+        assert!(!unfinished_member_command(finished));
+    }
     assert_eq!(member_command_outcome(None), "ok");
     assert_eq!(member_command_outcome(Some(Some(112))), "write_conflict");
     assert_eq!(member_command_outcome(Some(None)), "driver_error");

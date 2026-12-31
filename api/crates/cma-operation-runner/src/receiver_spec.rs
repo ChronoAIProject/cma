@@ -1,5 +1,6 @@
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
+use cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -19,6 +20,39 @@ pub open spec fn cold_native_handle_prefix(runtime: Seq<u8>, name: Seq<u8>, uid:
 
 pub open spec fn cold_native_handle_result(runtime: &[u8], name: &[u8], uid: &[u8], result: bool) -> bool {
     result <==> runtime@ =~= cold_native_handle_bytes(name@, uid@)
+}
+
+pub open spec fn takeover_operation_scope_result(
+    resource: &OperationResource,
+    epoch: u64,
+    member: &str,
+    scope_member: &str,
+    read: bool,
+) -> bool {
+    read <==> (*resource is Sandbox && epoch > 0 && member@ == scope_member@)
+}
+
+pub open spec fn active_image_update_source_result(
+    observed: &RuntimeBinding,
+    original: &RuntimeBinding,
+    eligible: bool,
+) -> bool {
+    eligible <==> (exact_runtime_binding_fields(observed) == exact_runtime_binding_fields(original)
+        && (&observed.boot_id matches Some(boot) && boot@.len() != 0))
+}
+
+pub open spec fn undispatched_create_scope_result(
+    kind: MajorOpKind,
+    target: &QuiescenceTarget,
+    read: bool,
+) -> bool {
+    read <==> (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
+        claim: None, controller: None, ..
+    })
+}
+
+pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
+    matches <==> observed == pinned
 }
 
 pub open spec fn retained_sandbox_receiver_result(
@@ -444,10 +478,10 @@ pub open spec fn worker_receiver_authority_result(operation: MajorOpKind,
     result <==> remaining >= 1 && (operation is PauseSandbox ==> retained_matches)
 }
 
-pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
+pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: &QuiescenceTarget,
     remaining: u128, admitted: bool) -> bool {
-    admitted <==> remaining > 0 && (operation, target) == (MajorOpKind::ProvisionSandbox,
-        TakeoverTarget::Allocation { claim_present: false, controller_present: false })
+    admitted <==> remaining > 0 && operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. }
 }
 
 pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
@@ -500,12 +534,12 @@ pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> 
     read <==> phase is Executing
 }
 
-pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, allocation: bool,
+pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, target: &QuiescenceTarget,
     plan: ReviveReceiverRead<D>) -> bool {
     match plan {
         ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
-        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
-        ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,
+        ReviveReceiverRead::IdleReopen => dispatch is None && target is Allocation,
+        ReviveReceiverRead::NoReceiver => dispatch is None && !(target is Allocation),
     }
 }
 
@@ -650,10 +684,24 @@ pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Opti
     (result ==> eligible && same) && (eligible && same ==> result)
 }
 
-pub open spec fn allocated_receiver_home_result(sandbox_operation: bool, parent: &str, expected_parent: &str,
+pub open spec fn allocated_receiver_home_result(resource: &OperationResource, parent: &str, expected_parent: &str,
     allocation: &str, expected_allocation: &str, controller_present: bool, result: bool) -> bool {
-    result <==> (parent@, allocation@, sandbox_operation, controller_present)
-        == (expected_parent@, expected_allocation@, true, false)
+    result <==> (*resource is Sandbox && !controller_present
+        && (parent@, allocation@) == (expected_parent@, expected_allocation@))
+}
+
+pub open spec fn allocated_home_route_result<Claim, Authority>(
+    claim: Option<Claim>,
+    authority: Option<Authority>,
+    pool_present: bool,
+    result: AllocatedHomeRoute<Claim, Authority>,
+) -> bool {
+    let plain = claim is None && authority is None && !pool_present;
+    let paired = claim is Some && authority is Some;
+    &&& (result is Plain <==> plain)
+    &&& (result is Refuse <==> !plain && !paired)
+    &&& (result matches AllocatedHomeRoute::Native(pinned_claim, receipt_authority)
+        ==> (claim, authority) == (Some(pinned_claim), Some(receipt_authority)))
 }
 
 pub open spec fn startup_runtime_target_result(generation: Option<u64>, boot: Option<&str>,
@@ -710,19 +758,56 @@ pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_unti
     }
 }
 
+pub open spec fn receiver_target_frame(target: ReceiverTargetIdentity<'_>) -> (Seq<char>, Seq<char>, Seq<char>, u64, u64, Seq<char>, Seq<char>) {
+    (target.handle@, target.sandbox@, target.member@, target.epoch, target.generation, target.boot@, target.home@)
+}
+
+pub open spec fn receiver_identity_evidence_result(
+    pinned: ReceiverIdentityEvidence<'_>, readback: ReceiverIdentityEvidence<'_>, same: bool,
+) -> bool {
+    match (pinned, readback) {
+        (ReceiverIdentityEvidence::Target(expected), ReceiverIdentityEvidence::Target(actual)) =>
+            same <==> receiver_target_frame(expected) == receiver_target_frame(actual),
+        (ReceiverIdentityEvidence::Grant { target: expected, write_fence },
+         ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence }) =>
+            same <==> (receiver_target_frame(expected), write_fence) == (receiver_target_frame(actual), observed_fence),
+        _ => !same,
+    }
+}
+
+pub open spec fn operation_grant_route_result(
+    kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64, result: OperationGrantRoute,
+) -> bool {
+    let replacement = kind is ReviveSandbox && target is RetainedRuntime;
+    let retained = target is RetainedRuntime && !replacement;
+    let image = kind is UpdateSandboxImage && target is Allocation;
+    let allocation = target is Allocation && !image;
+    (result is CheckReviveReplacement <==> replacement && observed == admitted)
+        && (result is CheckRetainedReceiver <==> retained)
+        && (result is CheckImageGeneration <==> image)
+        && (result is Admit <==> allocation && observed == admitted)
+        && (result is Refuse <==> target is AgentSlot || ((replacement || allocation) && observed != admitted))
+}
+
 pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms: i64, result: Option<u64>) -> bool {
     let remaining = expires_at_ms as int - server_now_ms as int;
     (result is Some <==> 0 <= remaining <= i64::MAX)
         && (result is Some ==> result->Some_0 as int == remaining)
 }
 
-pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
-    let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+pub open spec fn cold_receiver_read_result<T>(cold: Option<Option<T>>, result: ColdReceiverRead<T>) -> bool {
+    (result is ReadAllocation <==> cold is None)
+        && (result matches ColdReceiverRead::Observed(target) ==> cold == Some(target))
+}
+
+pub open spec fn takeover_read_result(operation: MajorOpKind, target: &QuiescenceTarget, result: TakeoverRead) -> bool {
+    let cold_create = operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
     let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
     (result is Revive <==> operation is ReviveSandbox)
         && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
-        && (result is ColdCreate <==> cold && operation is ProvisionSandbox)
-        && (result is AllocatedCreate <==> target is Allocation && create && !(cold && operation is ProvisionSandbox))
+        && (result is ColdCreate <==> cold_create)
+        && (result is AllocatedCreate <==> target is Allocation && create && !cold_create)
         && (result is ImageUpdate <==> target is Allocation && operation is UpdateSandboxImage)
         && (result is NoReceiver <==> !(operation is ReviveSandbox) && !(target is RetainedRuntime)
             && !(target is Allocation && (create || operation is UpdateSandboxImage)))
@@ -740,15 +825,15 @@ pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: 
 
 pub open spec fn revive_replacement_result(
     kind: MajorOpKind, phase: OpExecPhase, generation: u64,
-    source: ReviveFrom<'_>, replacement: ReceiverIdentity<'_>, accepted: bool,
+    source: &QuiescenceTarget, replacement: ReceiverIdentity<'_>, accepted: bool,
 ) -> bool {
     let valid_identity = replacement.runtime@.len() > 0 && replacement.boot@.len() > 0
         && replacement.home@.len() > 0;
     let addressable = match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
-            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity } =>
+            (replacement.runtime@, replacement.home@) == (runtime_id@, home_identity@) && replacement.boot@ != boot_id@,
+        QuiescenceTarget::AgentSlot { .. } => false,
     };
     accepted <==> addressable && valid_identity && generation > 0
         && kind is ReviveSandbox && phase is Executing

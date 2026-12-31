@@ -8,8 +8,7 @@ use cma_operation_runner::receiver::{
     renewed_receiver_deadline, renewed_receiver_matches, worker_claim_matches,
     worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
     ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, TakeoverTarget,
-    WorkerReceiverAuthority,
+    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -88,19 +87,9 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
             )
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-            let target = match &claim.quiescence_target {
-                QuiescenceTarget::Allocation {
-                    claim, controller, ..
-                } => TakeoverTarget::Allocation {
-                    claim_present: claim.is_some(),
-                    controller_present: controller.is_some(),
-                },
-                QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
-                QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
-            };
             worker_unbound_create_authorizes(
                 claim.lease.op_kind,
-                target,
+                &claim.quiescence_target,
                 valid_until
                     .saturating_duration_since(Instant::now())
                     .as_nanos(),

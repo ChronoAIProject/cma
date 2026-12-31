@@ -1,6 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
-        acquisition_needs_reconciliation, acquisition_settlement, apply_receipt, lease_placement_allows_acquisition,
+        acquisition_needs_reconciliation, acquisition_settlement, apply_receipt, bounded,
+        lease_placement_allows_acquisition,
         lease_task_is_running, lease_write_receipt, replacement_acquisition,
         settled_acquisition_epoch, supersede_acquisition_receiver, unissued_acquisition,
         AcquisitionSettlement, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
@@ -20,6 +21,28 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[tokio::test(start_paused = true)]
+async fn bounded_store_reply_keeps_store_errors_distinct_from_elapsed() {
+    use std::future::{pending, ready};
+
+    assert_eq!(bounded(ready(Ok(7u64))).await, Ok(7));
+    assert_eq!(
+        bounded(ready(Err::<u64, _>(OwnershipError::Stale))).await,
+        Err(OwnershipError::Stale)
+    );
+    let unavailable = OwnershipError::Unavailable("fixture store refused".into());
+    assert_eq!(
+        bounded(ready(Err::<u64, _>(unavailable.clone()))).await,
+        Err(unavailable)
+    );
+    assert_eq!(
+        bounded(pending::<Result<u64, _>>()).await,
+        Err(OwnershipError::Unavailable(
+            "ownership operation exceeded its deadline".into()
+        ))
+    );
+}
 
 #[test]
 fn acquisition_readback_requires_an_uncertain_write() {
@@ -329,6 +352,14 @@ async fn lease_acquisition_resolves_placement_before_issuing_a_write() {
             &["membership", "placement", "parent support", "acquire"],
         ),
     ] {
+        let expected_target = pinned
+            .as_ref()
+            .or_else(|| {
+                observed
+                    .as_ref()
+                    .filter(|target| target.agent_id.as_str() == "agent-a")
+            })
+            .cloned();
         let store = Arc::new(RecordingStore {
             calls: Mutex::new(vec![]),
             target: observed,
@@ -356,6 +387,7 @@ async fn lease_acquisition_resolves_placement_before_issuing_a_write() {
                 WriteOutcome::NotIssued(OwnershipError::Stale)
             ));
         }
+        assert_eq!(write.placement_target(), expected_target.as_ref());
         assert_eq!(*store.calls.lock().unwrap(), calls);
     }
 }

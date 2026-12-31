@@ -24,6 +24,7 @@ pub mod pause;
 pub mod placement;
 pub mod profiles;
 pub mod readiness;
+pub mod runtime_binding;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;

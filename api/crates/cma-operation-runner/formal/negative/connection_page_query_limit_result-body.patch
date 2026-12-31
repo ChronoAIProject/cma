@@ -1,0 +1,7 @@
+--- a/src/discovery.rs
++++ b/src/discovery.rs
+@@ -49,3 +49,3 @@
+ pub fn connection_page_query_limit(limit: &ConnectionPageLimit) -> i64 {
+-    limit.0 as i64 + 1
++    limit.0 as i64
+ }

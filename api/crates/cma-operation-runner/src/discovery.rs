@@ -9,6 +9,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("discovery_spec.rs");
 
+/// The page size accepted by connection discovery admission.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConnectionPageLimit(u16);
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectionPageRead<'a> {
@@ -16,11 +21,11 @@ pub enum ConnectionPageRead<'a> {
     Empty,
     Read {
         buckets: Option<&'a [u16]>,
-        row_limit: i64,
+        limit: ConnectionPageLimit,
     },
 }
 
-/// Rule — Validate the requested limit before skipping an empty shard scope. A read keeps the exact scope and asks for one extra row.
+/// Rule — Validate the requested limit before skipping an empty shard scope. A read keeps the exact scope and admitted size.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_page_read_result(limit, maximum, buckets, result)))]
 pub fn connection_page_read(
     limit: u16,
@@ -35,14 +40,20 @@ pub fn connection_page_read(
     }
     ConnectionPageRead::Read {
         buckets,
-        row_limit: limit as i64 + 1,
+        limit: ConnectionPageLimit(limit),
     }
 }
 
-/// Rule — A connection page discards the extra row and sets a continuation only when more rows arrived than the requested limit.
+/// Rule — The query limit allows exactly one lookahead row beyond the admitted connection page size.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_page_query_limit_result(limit, result)))]
+pub fn connection_page_query_limit(limit: &ConnectionPageLimit) -> i64 {
+    limit.0 as i64 + 1
+}
+
+/// Rule — A connection page discards the extra row and sets a continuation only when more rows arrived than the admitted size.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_page_has_more_result(rows, limit, result)))]
-pub fn connection_page_has_more(rows: usize, limit: u16) -> bool {
-    rows > limit as usize
+pub fn connection_page_has_more(rows: usize, limit: &ConnectionPageLimit) -> bool {
+    rows > limit.0 as usize
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

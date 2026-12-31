@@ -26,19 +26,32 @@ pub fn check_connection_page_read(limit: u16, maximum: u16, buckets: Option<&[u1
     let invalid = connection_page_read(0, 9, Some(empty));
     assert(invalid is Invalid);
     let fleet = connection_page_read(u16::MAX, u16::MAX, None);
-    assert(fleet matches ConnectionPageRead::Read { buckets: None, row_limit: 65_536 });
+    assert(fleet matches ConnectionPageRead::Read { buckets: None, limit: admitted }
+        && admitted_connection_page_size(&admitted) == u16::MAX);
     let actual = connection_page_read(limit, maximum, buckets);
-    assert(actual matches ConnectionPageRead::Read { buckets: observed, row_limit }
-        ==> observed == buckets && row_limit as int == (limit as int) + 1);
+    assert(actual matches ConnectionPageRead::Read { buckets: observed, limit: admitted }
+        ==> observed == buckets && admitted_connection_page_size(&admitted) == limit);
 }
 
-pub fn check_connection_page_has_more(rows: usize, limit: u16) {
-    let equal = connection_page_has_more(2, 2);
-    assert(!equal); // checks connection_page_has_more_result with check_connection_page_has_more in writer::connection_page_keeps_shard_and_lookahead
-    let extra = connection_page_has_more(3, 2);
-    assert(extra);
+pub fn check_connection_page_query_limit(limit: &ConnectionPageLimit) {
+    let actual = connection_page_query_limit(limit);
+    let fleet = connection_page_read(u16::MAX, u16::MAX, None);
+    if let ConnectionPageRead::Read { limit: widest, .. } = fleet {
+        let query = connection_page_query_limit(&widest);
+        assert(query == 65_536 && actual as int == (admitted_connection_page_size(limit) as int) + 1); // checks connection_page_query_limit_result with check_connection_page_query_limit in writer::connection_page_keeps_shard_and_lookahead
+    }
+}
+
+pub fn check_connection_page_has_more(rows: usize, limit: &ConnectionPageLimit) {
+    let page = connection_page_read(2, 9, None);
+    if let ConnectionPageRead::Read { limit: admitted, .. } = page {
+        let equal = connection_page_has_more(2, &admitted);
+        assert(!equal); // checks connection_page_has_more_result with check_connection_page_has_more in writer::connection_page_keeps_shard_and_lookahead
+        let extra = connection_page_has_more(3, &admitted);
+        assert(extra);
+    }
     let actual = connection_page_has_more(rows, limit);
-    assert(rows as int > limit as int ==> actual);
+    assert(rows as int > admitted_connection_page_size(limit) as int ==> actual);
 }
 
 pub fn check_workspace_probe(observation: WorkspaceProbe) {

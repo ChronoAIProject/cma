@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -39,4 +39,4 @@
+ ) -> bool {
+-    eligible <==> (exact_runtime_binding_fields(observed) == exact_runtime_binding_fields(original)
+-        && (&observed.boot_id matches Some(boot) && boot@.len() != 0))
++    (exact_runtime_binding_fields(observed) == exact_runtime_binding_fields(original)
++        && (&observed.boot_id matches Some(boot) && boot@.len() != 0)) ==> eligible
+ }
