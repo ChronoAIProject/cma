@@ -22,8 +22,9 @@ pub fn retry_duration_literals() {
     let maximum = remaining_parts(maximum_seconds + 999_999_999, 0);
     let borrowed = remaining_parts(maximum_seconds, 1);
     let expired = remaining_parts(1, 2);
+    let below_maximum = u64::MAX - 1;
     assert(maximum == (u64::MAX, 999_999_999));
-    assert(borrowed == (u64::MAX - 1, 999_999_999));
+    assert(borrowed == (below_maximum, 999_999_999));
     assert(expired == (0, 0));
 }
 
