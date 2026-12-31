@@ -1,12 +1,12 @@
 use cma_operation_runner::fenced_timeout::{
-    native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed,
+    native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError,
     TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
-use std::sync::Mutex;
+use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 fn operation() -> OperationContext {
@@ -173,9 +173,20 @@ impl TimeoutError for TestError {
     }
 }
 
-#[derive(Default)]
 struct RecordingPort {
     steps: Mutex<Vec<&'static str>>,
+    refreshes: Mutex<VecDeque<Option<u64>>>,
+    fence: Confirmed<RollbackCause>,
+}
+
+impl Default for RecordingPort {
+    fn default() -> Self {
+        Self {
+            steps: Mutex::default(),
+            refreshes: Mutex::new([Some(3), Some(3)].into()),
+            fence: Confirmed::Replayed(RollbackCause::Deadline),
+        }
+    }
 }
 
 impl RecordingPort {
@@ -193,7 +204,17 @@ impl TimeoutPersistence for RecordingPort {
         context: &OperationContext,
     ) -> Result<Option<OperationContext>, TestError> {
         self.record("refresh");
-        Ok(Some(context.clone()))
+        Ok(self
+            .refreshes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap()
+            .map(|epoch| {
+                let mut current = context.clone();
+                current.owner_epoch = epoch;
+                current
+            }))
     }
 
     async fn mark_fencing_rollback(
@@ -203,7 +224,7 @@ impl TimeoutPersistence for RecordingPort {
     ) -> Result<Confirmed<RollbackCause>, TestError> {
         self.record("fence");
         assert_eq!(cause, None);
-        Ok(Confirmed::Replayed(RollbackCause::Deadline))
+        Ok(self.fence)
     }
 
     async fn schedule_retry(
@@ -221,7 +242,10 @@ impl TimeoutPersistence for RecordingPort {
 
 #[tokio::test]
 async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication() {
-    let port = RecordingPort::default();
+    let port = RecordingPort {
+        fence: Confirmed::Replayed(RollbackCause::EffectRefused),
+        ..RecordingPort::default()
+    };
     let mut context = operation();
     context.lease.phase = OpExecPhase::FencingRollback;
     let guard = FencedTimeoutGuard::new(&port, &|| panic!("rollback must skip the wall sample"));
@@ -238,7 +262,7 @@ async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publica
             async |(): ()| panic!("rollback must skip forward publication"),
             async |_: QuiescenceProof, cause| {
                 port.record("publish");
-                assert_eq!(cause, RollbackCause::Deadline);
+                assert_eq!(cause, RollbackCause::EffectRefused);
                 Ok(Confirmed::Applied(()))
             },
         )
@@ -250,4 +274,87 @@ async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publica
         *port.steps.lock().unwrap(),
         ["refresh", "fence", "quiescence", "refresh", "publish"]
     );
+}
+
+#[tokio::test]
+async fn rollback_driver_stops_before_publication_without_current_proof() {
+    let replay = Confirmed::Replayed(RollbackCause::Deadline);
+    let before_fence = &["refresh"][..];
+    let fenced = &["refresh", "fence"][..];
+    let observed = &["refresh", "fence", "quiescence"][..];
+    let reread = &["refresh", "fence", "quiescence", "refresh"][..];
+    let cases = [
+        (
+            replay,
+            vec![None],
+            true,
+            Some(Outcome::Superseded),
+            before_fence,
+        ),
+        (
+            Confirmed::StaleFence,
+            vec![Some(3)],
+            true,
+            Some(Outcome::StaleFence),
+            fenced,
+        ),
+        (
+            Confirmed::Superseded,
+            vec![Some(3)],
+            true,
+            Some(Outcome::Superseded),
+            fenced,
+        ),
+        (
+            replay,
+            vec![Some(3)],
+            false,
+            Some(Outcome::AwaitingQuiescence),
+            observed,
+        ),
+        (
+            replay,
+            vec![Some(3), None],
+            true,
+            Some(Outcome::Superseded),
+            reread,
+        ),
+        (replay, vec![Some(3), Some(4)], true, None, reread),
+    ];
+
+    let mut context = operation();
+    context.lease.phase = OpExecPhase::FencingRollback;
+    for (fence, refreshes, has_finality, expected, steps) in cases {
+        let port = RecordingPort {
+            steps: Mutex::default(),
+            refreshes: Mutex::new(refreshes.into()),
+            fence,
+        };
+        let guard =
+            FencedTimeoutGuard::new(&port, &|| panic!("rollback must skip the wall sample"));
+        let outcome = guard
+            .run(
+                &context,
+                async { panic!("rollback must skip forward dispatch") },
+                async |fenced| {
+                    port.record("quiescence");
+                    if has_finality {
+                        Ok(Some(
+                            QuiescenceProof::confirm(fenced, evidence(fenced)).unwrap(),
+                        ))
+                    } else {
+                        Ok(None)
+                    }
+                },
+                async |(): ()| panic!("rollback must skip forward publication"),
+                async |_: QuiescenceProof, _| panic!("refused rollback must skip publication"),
+            )
+            .await;
+
+        match expected {
+            Some(expected) => assert_eq!(outcome.unwrap(), expected),
+            None => assert!(matches!(outcome, Err(ExecError::MismatchedProof))),
+        }
+        assert_eq!(*port.steps.lock().unwrap(), steps);
+    }
 }

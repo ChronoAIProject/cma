@@ -8,9 +8,10 @@ pub use context::{
     QuiescenceTarget,
 };
 pub use driver::{
-    constructed, native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed,
-    ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
+    constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
+    retry_wake_ms, rollback_fence_cause, rollback_finality_read, Confirmed, ExecError,
+    FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
