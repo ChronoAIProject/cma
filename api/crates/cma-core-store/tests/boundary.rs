@@ -160,6 +160,23 @@ fn archive_request_binds_its_operation_and_exclusion_authority() {
 fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
     let request = archive_request();
     assert_eq!(request.validate(), Ok(()));
+    use cma_core_store::retirement_archive::hash;
+
+    let expected = "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae";
+    assert_eq!(request.roots_sha256().unwrap(), expected);
+    assert!(hash(expected));
+    assert!(!hash(&expected.to_ascii_uppercase()));
+    assert!(!hash(&expected[..63]));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        let mut invalid = request.clone();
+        invalid.roots[0].path = std::ffi::OsString::from_vec(vec![b'/', 0xff]).into();
+        assert_eq!(invalid.roots_sha256(), Err(REFUSED));
+    }
+
     let receipt = json!({
         "format": 1,
         "operation_id": "00000000-0000-4000-8000-000000000001",
@@ -167,7 +184,7 @@ fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
         "source_sha256": "a".repeat(64),
         "cohort_sha256": "c".repeat(64),
         "home_identity": "home-a",
-        "roots_sha256": "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae",
+        "roots_sha256": expected,
         "epoch": 3,
         "qualified_at": "2026-01-01T00:00:00Z",
         "expires_at": "2026-01-02T00:00:00Z",
