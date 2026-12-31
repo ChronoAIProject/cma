@@ -19,7 +19,7 @@ type MutationReply<T, E> = Result<Result<FencedReceipt<T>, MutationRefusal>, E>;
 
 /// Decode after transport admission and validate the receipt before recording
 /// a decision. The caller validates the route-specific identities in the body.
-// formal: blocked — Decode and record the guarded reply with the original typed validation. | Serde, route validation and tracing | Apply guarded_mutation_status and guarded_mutation_fence_allowed to the actual response. | guarded_close_telemetry::tests::uncorrelated_and_unavailable_replies_do_not_record_a_guarded_decision
+// formal: blocked — Decode and record the guarded reply with the original typed validation. | Serde, route validation and tracing | Apply guarded_mutation_status and guarded_mutation_fence_allowed to the actual response. | guarded_mutation::guarded_adapter_refusals_emit_no_decision
 pub fn decode_guarded_mutation<T: DeserializeOwned, E>(
     trace: GuardedMutationTrace<'_>,
     status: StatusCode,
@@ -58,7 +58,7 @@ pub fn decode_guarded_mutation<T: DeserializeOwned, E>(
     }
 }
 
-// formal: blocked — Publish the exact safe trace fields after the caller's checked disposition. | tracing and SHA-256 | Preserve the original telemetry field set and redaction. | guarded_close_telemetry::tests::matching_guarded_receipt_records_its_fence
+// formal: blocked — Publish the exact safe trace fields after the caller's checked disposition. | tracing and SHA-256 | Preserve the original telemetry field set and redaction. | guarded_mutation::guarded_adapter_receipt_emits_only_safe_fields
 fn record(trace: &GuardedMutationTrace<'_>, outcome: &'static str, response_fence: u64) {
     tracing::info!(
         parent: None,
@@ -73,7 +73,7 @@ fn record(trace: &GuardedMutationTrace<'_>, outcome: &'static str, response_fenc
     );
 }
 
-// formal: blocked — Render the original telemetry digest. | sha2::Sha256 and formatting | Keep the raw identifier out of the trace. | guarded_close_telemetry::tests::matching_guarded_receipt_records_its_fence
+// formal: blocked — Render the original telemetry digest. | sha2::Sha256 and formatting | Keep the raw identifier out of the trace. | guarded_mutation::guarded_adapter_receipt_emits_only_safe_fields
 fn sha256(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
