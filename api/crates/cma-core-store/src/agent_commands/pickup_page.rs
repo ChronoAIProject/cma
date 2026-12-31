@@ -1,7 +1,7 @@
 //! Read-only pickup. The worker claims the exact row by revision at dispatch.
 use std::{future::Future, time::Duration};
 
-use super::pickup::ControlCursor;
+use super::pickup::{rules, ControlCursor};
 use crate::CoreStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -23,6 +23,7 @@ pub trait InterruptEvidence: Sync {
 }
 
 impl CoreStore {
+    // formal: core — Keep the owner scope, exact cursor position and checked evidence on discovery. | MongoDB BSON | Apply writes_cursor before reading the deadline and preserve each checked candidate or its fallback key. | agent_commands::pickup::rules::permits_discovery
     pub async fn pending_interrupt_page(
         &self,
         owners: Option<Vec<String>>,
@@ -31,7 +32,7 @@ impl CoreStore {
         discovery_deadline: Duration,
         evidence: &impl InterruptEvidence,
     ) -> Result<(Vec<ScheduledAgentCommand>, Option<ControlCursor>), CommandLedgerError> {
-        if owners.as_ref().is_some_and(Vec::is_empty) {
+        if !rules::permits_discovery(owners.as_ref().map(Vec::len)) {
             return Ok((Vec::new(), None));
         }
         let now = layer2_core::now_rfc3339();
@@ -56,7 +57,7 @@ impl CoreStore {
                 .get_document("lane")
                 .ok()
                 .and_then(|lane| super::lane_records::read(lane, &agent_id).ok());
-            if items.len() + 1 == usize::from(limit) {
+            if rules::writes_cursor(items.len(), limit) {
                 next = Some((field("queue_deadline")?, id.clone()));
             }
             items.push(ScheduledAgentCommand {

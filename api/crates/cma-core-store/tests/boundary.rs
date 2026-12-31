@@ -1263,3 +1263,6 @@ mod image_update_permit;
 
 #[path = "boundary/sandbox_collections.rs"]
 mod sandbox_collections;
+
+#[path = "boundary/pending_interrupt_pickup.rs"]
+mod pending_interrupt_pickup;
