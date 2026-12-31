@@ -1,5 +1,7 @@
 use super::*;
-use crate::bot_key_rules::{bot_service_listing, bot_service_selection, BotServiceView};
+use crate::bot_key_rules::{
+    bot_service_listing, bot_service_selection, provider_grant_id_unseen, BotServiceView,
+};
 
 impl KeyIssuer {
     /// Exact Bot namespace and optional relay callback; an empty grant is only
@@ -69,7 +71,7 @@ impl KeyIssuer {
             .ok_or(KeyIssuerError::UnexpectedAuthority)
     }
 
-    // Also applies bot_key_rules::bot_service_listing.
+    // Also applies bot_key_rules::bot_service_listing and bot_key_rules::provider_grant_id_unseen.
     // formal: core — Read the provider listing, then select the unique allowed service for each requested ID or slug. | bot_key_rules::bot_service_selection
     async fn resolve_bot_services(
         &self,
@@ -123,11 +125,11 @@ impl KeyIssuer {
         for service in services {
             let id = bot_service_selection(owner, service.as_str(), &views)
                 .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
-            if !granted.iter().any(|granted| granted == id) {
-                granted.push(id.to_owned());
+            if provider_grant_id_unseen(id, &granted) {
+                granted.push(id);
             }
         }
-        Ok(granted)
+        Ok(granted.into_iter().map(str::to_owned).collect())
     }
 }
 
