@@ -6,8 +6,9 @@ use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
 use crate::rules::{
     launch_resource_identity_matches, publisher_recheck_observation, publisher_retired_refusal,
     should_recheck_publisher, worker_agent_origin, worker_assigned_agent_id_matches,
-    worker_profile_digest_matches, worker_retained_admission_allowed,
-    worker_retained_agent_receipt_matches, worker_retained_agent_recovery, LaunchResourceIdentity,
+    worker_profile_digest_matches, worker_publisher_revision_check,
+    worker_retained_admission_allowed, worker_retained_agent_receipt_matches,
+    worker_retained_agent_recovery, LaunchResourceIdentity, PublisherRevisionCheck,
     RetainedAgentRecovery, WorkerLaunchStep,
 };
 use layer2_core::profiles::{
@@ -24,6 +25,7 @@ pub(super) fn retired() -> LaunchResourceError {
 }
 
 impl LaunchWorker {
+    // formal: core — Recheck the publisher only for the exact terminal creation refusals. | rules::should_recheck_publisher
     pub(super) async fn recheck_publisher_refusal(
         &self,
         launch: &Launch,
@@ -38,6 +40,7 @@ impl LaunchWorker {
         self.recheck_publisher_erasure(launch, failure).await
     }
 
+    // formal: core — Apply the erasure rule to the absence of a frozen revision and the actual erasure response. | rules::publisher_recheck_observation
     pub(super) async fn missing_trigger_revision(
         &self,
         launch: &Launch,
@@ -46,22 +49,25 @@ impl LaunchWorker {
             .map_err(|detail| corrupt(detail.into()))
     }
 
+    // formal: core — Read the original Trigger revision and use its exact result to gate the erasure read. | rules::worker_publisher_revision_check
     pub(super) async fn recheck_publisher_erasure(
         &self,
         launch: &Launch,
         failure: LaunchResourceError,
     ) -> Result<LaunchResourceError, LaunchWorkerError> {
-        let missing = match self
+        let revision = self
             .resources
             .trigger_revision(&launch.trigger_id, &launch.revision_digest)
-            .await
-        {
-            Ok(revision) => revision.is_none(),
-            Err(failure) if failure.retryable => return Ok(failure),
-            Err(_) => return Err(corrupt("frozen Trigger revision is not usable".into())),
+            .await;
+        let original = match worker_publisher_revision_check(failure, revision) {
+            PublisherRevisionCheck::ReadErasure(original) => original,
+            PublisherRevisionCheck::Retry(failure) => return Ok(failure),
+            PublisherRevisionCheck::Corrupt => {
+                return Err(corrupt("frozen Trigger revision is not usable".into()));
+            }
         };
         publisher_recheck_observation(
-            (!missing).then_some(failure),
+            original,
             self.resources.trigger_publisher_erased(launch).await,
         )
         .map_err(|detail| corrupt(detail.into()))

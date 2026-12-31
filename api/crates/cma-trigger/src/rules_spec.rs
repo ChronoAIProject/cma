@@ -756,6 +756,17 @@ pub open spec fn worker_effect_recheck_checkpoint_result(code: &str, read: bool)
     read == (code@ == "launch_sandbox_not_ready"@)
 }
 
+pub open spec fn worker_publisher_revision_result<T>(
+    original: LaunchResourceError, revision: Result<Option<T>, LaunchResourceError>,
+    action: PublisherRevisionCheck,
+) -> bool {
+    &&& (action is ReadErasure) == (revision is Ok)
+    &&& revision is Ok && revision->Ok_0 is Some ==> action == PublisherRevisionCheck::ReadErasure(Some(original))
+    &&& revision is Ok && revision->Ok_0 is None ==> action == PublisherRevisionCheck::ReadErasure(None)
+    &&& revision is Err && revision->Err_0.retryable ==> action == PublisherRevisionCheck::Retry(revision->Err_0)
+    &&& (action is Corrupt) == (revision is Err && !revision->Err_0.retryable)
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

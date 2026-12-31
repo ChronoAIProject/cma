@@ -2371,6 +2371,19 @@ fn only_started_effects_settle_using_the_original_state() {
 }
 
 #[test]
+fn publisher_recheck_preserves_only_observed_revision_evidence() {
+    use PublisherRevisionCheck::{Corrupt, ReadErasure, Retry};
+    let prior = LaunchResourceError::terminal("agent_launch_rejected", "Agent creation was rejected");
+    let retry = LaunchResourceError::retryable("revision_read_unavailable", "Retry the frozen revision read");
+    let bad = LaunchResourceError::terminal("revision_invalid", "Frozen revision is unusable");
+
+    assert_eq!(worker_publisher_revision_check(prior.clone(), Ok(Some(7))), ReadErasure(Some(prior.clone())));
+    assert_eq!(worker_publisher_revision_check(prior.clone(), Ok(None::<u32>)), ReadErasure(None));
+    assert_eq!(worker_publisher_revision_check(prior.clone(), Err::<Option<u32>, _>(retry.clone())), Retry(retry));
+    assert_eq!(worker_publisher_revision_check(prior, Err::<Option<u32>, _>(bad)), Corrupt);
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

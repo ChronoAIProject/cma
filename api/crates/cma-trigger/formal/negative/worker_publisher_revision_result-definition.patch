@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -764,3 +764,3 @@
+     &&& revision is Ok && revision->Ok_0 is Some ==> action == PublisherRevisionCheck::ReadErasure(Some(original))
+-    &&& revision is Ok && revision->Ok_0 is None ==> action == PublisherRevisionCheck::ReadErasure(None)
++    &&& revision is Ok && revision->Ok_0 is None ==> (action == PublisherRevisionCheck::ReadErasure(None) || action == PublisherRevisionCheck::ReadErasure(Some(original)))
+     &&& revision is Err && revision->Err_0.retryable ==> action == PublisherRevisionCheck::Retry(revision->Err_0)

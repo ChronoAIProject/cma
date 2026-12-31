@@ -11,8 +11,9 @@ use cma_trigger::rules::{
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_settlement,
-    worker_recorded_effect, AgentBindingRevision, RecordedEffect, WorkerEffectKind,
-    WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep,
+    worker_publisher_revision_check, worker_recorded_effect, AgentBindingRevision, LaunchResourceError,
+    PublisherRevisionCheck, RecordedEffect, WorkerEffectKind, WorkerEffectSettlement,
+    WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -130,6 +131,18 @@ pub fn check_worker_effect_recheck_checkpoint(code: &str) {
     assert(!missing && (recheck ==> code@ == "launch_sandbox_not_ready"@)); // checks worker_effect_recheck_checkpoint_result with check_worker_effect_recheck_checkpoint in only_sandbox_not_ready_refusal_rechecks_checkpoint
     let waiting = worker_effect_recheck_checkpoint("launch_sandbox_not_ready");
     assert(waiting);
+}
+
+pub fn check_worker_publisher_revision(original: LaunchResourceError, revision: Result<Option<u32>, LaunchResourceError>) {
+    let prior = LaunchResourceError::terminal("agent_launch_rejected", "Agent creation was rejected");
+    let missing = worker_publisher_revision_check(prior, Ok(None::<u32>));
+    let ghost observed = revision;
+    let ghost original_value = original;
+    let result = worker_publisher_revision_check(original, revision);
+    assert(missing == PublisherRevisionCheck::ReadErasure(None) && (observed is Ok && observed->Ok_0 is None ==> result == PublisherRevisionCheck::ReadErasure(None))); // checks worker_publisher_revision_result with check_worker_publisher_revision in publisher_recheck_preserves_only_observed_revision_evidence
+    assert(observed is Ok && observed->Ok_0 is Some ==> result == PublisherRevisionCheck::ReadErasure(Some(original_value)));
+    assert(observed is Err && observed->Err_0.retryable ==> result == PublisherRevisionCheck::Retry(observed->Err_0));
+    assert(observed is Err && !observed->Err_0.retryable ==> result is Corrupt);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

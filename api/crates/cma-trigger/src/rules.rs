@@ -2381,6 +2381,28 @@ pub fn worker_effect_recheck_checkpoint(code: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublisherRevisionCheck {
+    ReadErasure(Option<LaunchResourceError>),
+    Retry(LaunchResourceError),
+    Corrupt,
+}
+
+// Rule — A readable revision permits an erasure read. Only a retained revision carries the original provider refusal forward.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_publisher_revision_result(original, revision, action)))]
+pub fn worker_publisher_revision_check<T>(
+    original: LaunchResourceError,
+    revision: Result<Option<T>, LaunchResourceError>,
+) -> PublisherRevisionCheck {
+    match revision {
+        Ok(Some(_)) => PublisherRevisionCheck::ReadErasure(Some(original)),
+        Ok(None) => PublisherRevisionCheck::ReadErasure(None),
+        Err(error) if error.retryable => PublisherRevisionCheck::Retry(error),
+        Err(_) => PublisherRevisionCheck::Corrupt,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,

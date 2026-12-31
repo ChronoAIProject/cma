@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2398,3 +2398,3 @@
+         Ok(Some(_)) => PublisherRevisionCheck::ReadErasure(Some(original)),
+-        Ok(None) => PublisherRevisionCheck::ReadErasure(None),
++        Ok(None) => PublisherRevisionCheck::ReadErasure(Some(original)),
+         Err(error) if error.retryable => PublisherRevisionCheck::Retry(error),
