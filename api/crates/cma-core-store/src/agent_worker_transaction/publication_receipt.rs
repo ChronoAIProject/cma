@@ -80,7 +80,7 @@ pub struct PublicationRows<'a, S: CompleteLogReader> {
 }
 
 /// Read a publication back at the time of its unknown commit.
-// formal: no decision — Open a snapshot at the commit time and compare the publication in it.
+// formal: blocked — Open a snapshot at the commit time and compare the publication in it. | MongoDB driver session | The session reads at exactly the supplied time, and a driver error is unavailable. | publication_receipt::a_whole_publication_is_confirmed_in_one_snapshot
 pub async fn confirm_publication<S: CompleteLogReader, P: WorkPublication>(
     rows: &PublicationRows<'_, S>,
     receipt: &PublicationReceipt<P>,
@@ -189,7 +189,7 @@ fn published_entry(
     Ok(())
 }
 
-// formal: no decision — Read one row by its identity in the caller's snapshot.
+// formal: blocked — Read one row by its identity in the caller's snapshot. | MongoDB driver and BSON document | The identity is the complete filter, and the read names the snapshot. | publication_receipt::a_whole_publication_is_confirmed_in_one_snapshot
 async fn find(
     rows: &Collection<Document>,
     id: &str,
@@ -202,7 +202,7 @@ async fn find(
         .map_err(driver)
 }
 
-// formal: no decision — Report a driver error as unavailable with its original text.
+// formal: blocked — Report a driver error as unavailable with its original text. | MongoDB driver error | The text of the source stays readable, and the category is unavailable. | publication_receipt::the_agent_must_be_the_published_one
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

@@ -244,7 +244,7 @@ async fn refresh_cohort<S: ObservationReader>(
 
 type AccessAnswer = Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
-// formal: no decision — Name each answer of the access reader by its Agent.
+// formal: blocked — Name each answer of the access reader by its Agent. | Rust map and String | The first answer belongs to the first Agent, and so on. | observation_reads::a_refresh_answers_every_token
 fn by_agent(ids: Vec<AgentId>, snapshots: Vec<AccessAnswer>) -> BTreeMap<String, AccessAnswer> {
     ids.into_iter()
         .map(|id| id.to_string())

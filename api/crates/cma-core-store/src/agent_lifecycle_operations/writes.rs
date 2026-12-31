@@ -215,7 +215,7 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
         Ok(true)
     }
 
-    // formal: no decision — Extend the claim by one lease from the time of the server.
+    // formal: blocked — Extend the claim by one lease from the time of the server. | MongoDB driver and BSON document | The lease is a constant and the time comes from the server. | lifecycle_writes::a_renewed_claim_ends_one_lease_later
     pub async fn renew(self) -> Result<(), OperationError> {
         let update = vec![doc! { "$set": {
             "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
@@ -284,7 +284,7 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
         self.write(filter, update).await
     }
 
-    // formal: no decision — Bind the operation to its Sandbox and the shard of that Sandbox.
+    // formal: blocked — Bind the operation to its Sandbox and the shard of that Sandbox. | MongoDB driver and BSON document | The identity is copied and its shard comes from the shared shard rule. | lifecycle_writes::a_sandbox_is_bound_once
     pub async fn mark_sandbox(self, sandbox: &str) -> Result<(), OperationError> {
         let update = doc! { "$set": {
             "sandbox_id": sandbox, "updated_at": DateTime::now(),
@@ -295,7 +295,7 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
     }
 
     /// Record the immutable public source and its credential-free mode together.
-    // formal: no decision — Pin the public source of the operation.
+    // formal: blocked — Pin the public source of the operation. | MongoDB driver and BSON document | The address and the commit are copied into one value. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
     pub async fn pin_public_repository(
         self,
         url: &str,
@@ -308,7 +308,7 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
     }
 
     /// Pin the original probe result before allocating or building profiles.
-    // formal: no decision — Pin the commit of the operation.
+    // formal: blocked — Pin the commit of the operation. | MongoDB driver and BSON document | The commit is copied. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
     pub async fn pin_repository_commit(self, commit: &str) -> Result<(), OperationError> {
         let filter = commit_filter(self.live.clone(), commit);
         let update =
@@ -316,7 +316,7 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
         self.write(filter, update).await
     }
 
-    // formal: no decision — Pin the repository access of the operation together with its commit.
+    // formal: blocked — Pin the repository access of the operation together with its commit. | MongoDB driver and BSON document | The pin and its commit are written together. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
     pub async fn pin_repository_access(self, pin: AccessPin<'_>) -> Result<(), OperationError> {
         let filter = access_filter(self.live.clone(), &pin);
         let update = doc! { "$set": {
@@ -327,13 +327,13 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
         self.write(filter, update).await
     }
 
-    // formal: no decision — Name the Agent of the operation.
+    // formal: blocked — Name the Agent of the operation. | MongoDB driver and BSON document | The identity is copied. | lifecycle_writes::a_lost_claim_writes_nothing
     pub async fn mark_agent(self, agent: &str) -> Result<(), OperationError> {
         let update = doc! { "$set": { "agent_id": agent, "updated_at": DateTime::now() } };
         self.write(self.live.clone(), update).await
     }
 
-    // formal: no decision — Give the claim up until the user has repaired the connection.
+    // formal: blocked — Give the claim up until the user has repaired the connection. | MongoDB driver and BSON document | The connection is a literal and every other value is fixed. | lifecycle_writes::an_operation_waits_for_its_connection_without_a_claim
     pub async fn wait_for_connection(self, connection: Bson) -> Result<(), OperationError> {
         let update = vec![doc! { "$set": { "status": "waiting_for_connection",
             "connection": { "$literal": connection }, "lease_token": Bson::Null,

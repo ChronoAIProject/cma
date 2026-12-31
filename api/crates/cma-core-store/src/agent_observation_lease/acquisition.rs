@@ -274,7 +274,7 @@ pub async fn acquire_in_session<S: ObservationSource>(
         .ok_or_else(|| unavailable("observation acquisition changed").into())
 }
 
-// formal: no decision — Insert the empty lease of this Agent and mark it as ended.
+// formal: blocked — Insert the empty lease of this Agent and mark it as ended. | MongoDB driver and BSON document | The stored lease has no mark; only the returned one is marked as ended. | observation_acquisition::a_first_lease_starts_empty
 async fn create<S: ObservationSource>(
     source: &S,
     claim: ObservationClaim<'_>,
