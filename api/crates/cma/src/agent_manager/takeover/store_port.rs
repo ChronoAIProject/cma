@@ -8,27 +8,24 @@ use crate::store::{
     ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
     MongoSandboxStore,
 };
+use cma_operation_runner::receiver::confirmed_grant_identity;
 use cma_operation_runner::receiver::image_update_takeover::{
     ImageRollbackAnchor, ImageUpdateReceiverPort,
 };
 use cma_operation_runner::receiver::operation_takeover::{
-    observe_operation, operation_deadline, OperationTakeoverPort,
-};
-use cma_operation_runner::receiver::{
-    active_grant_numbers_match, confirmed_grant_identity, receiver_remaining_ms, receiver_window_live,
-    undispatched_create_scope,
+    active_deadline, clamped_grant, confirm_active, observe_operation, observe_undispatched_create,
+    reserve_active, ActiveGrantCheck, ActiveGrantReadback, OperationTakeoverPort,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
-        lifecycle::OpExecPhase,
         store::{SandboxStore, SandboxStoreError},
         RetainedReopenReceipt, RuntimeBinding, Sandbox,
     },
     sandbox_shard_id,
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::time::Instant;
 
 /// The existing Sandbox phase store owns the committed claim and its fence.
@@ -38,122 +35,6 @@ pub(crate) struct MongoOperationGrant {
 }
 
 impl MongoOperationGrant {
-    async fn reserve_active(
-        &self,
-        scope: &WorkScope<'_>,
-        sandbox: &Sandbox,
-        observed_epoch: u64,
-        purpose: ActiveReceiverPurpose,
-    ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let shard = sandbox_shard_id(sandbox.id.as_str());
-        if ReceiverTarget::active(sandbox, scope.member_instance_id, observed_epoch).is_none()
-            || self.placement_deadline(scope, shard).is_none()
-        {
-            return Ok(None);
-        }
-        let started = Instant::now();
-        let Some(committed) = self
-            .store
-            .reserve_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
-            .await?
-        else {
-            return Ok(None);
-        };
-        Ok(self
-            .active_deadline(
-                scope,
-                shard,
-                started,
-                committed.server_now_ms,
-                committed.expires_at_ms,
-            )
-            .and_then(|until| {
-                Some(ReceiverGrant {
-                    target: ReceiverTarget::active(
-                        sandbox,
-                        scope.member_instance_id,
-                        committed.owner_epoch,
-                    )?,
-                    write_fence: committed.write_fence,
-                    until,
-                })
-            }))
-    }
-
-    // formal: core — Apply the signed grant interval and compare the sampled placement cap through receiver_window_live. | receiver::receiver_remaining_ms
-    fn active_deadline(
-        &self,
-        scope: &WorkScope<'_>,
-        shard: u16,
-        started: Instant,
-        server_now_ms: i64,
-        expires_at_ms: i64,
-    ) -> Option<Instant> {
-        let remaining_ms = receiver_remaining_ms(expires_at_ms, server_now_ms)?;
-        let database_until = started.checked_add(Duration::from_millis(remaining_ms))?;
-        let until = database_until.min(self.placement_deadline(scope, shard)?);
-        receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
-            .then_some(until)
-    }
-
-    // formal: core — Sample the placement and clock in order and return the exact live grant. | receiver::receiver_window_live
-    fn clamped_grant(
-        &self,
-        scope: &WorkScope<'_>,
-        shard: u16,
-        target: ReceiverTarget,
-        write_fence: u64,
-        until: Instant,
-    ) -> Option<ReceiverGrant> {
-        let until = until.min(self.placement_deadline(scope, shard)?);
-        receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
-            .then_some(ReceiverGrant {
-                target,
-                write_fence,
-                until,
-            })
-    }
-
-    // formal: core — Read or renew the active grant and check both observed numbers before projecting its deadline. | receiver::active_grant_numbers_match
-    async fn confirm_active_grant(
-        &self,
-        scope: &WorkScope<'_>,
-        sandbox: &Sandbox,
-        grant: &ReceiverGrant,
-        purpose: ActiveReceiverPurpose,
-        renew: bool,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        let shard = sandbox_shard_id(sandbox.id.as_str());
-        if self.placement_deadline(scope, shard).is_none() {
-            return Ok(None);
-        }
-        let started = Instant::now();
-        let current = if renew {
-            self.store
-                .renew_active_receiver(scope, sandbox, grant.target.epoch, purpose)
-                .await?
-        } else {
-            self.store
-                .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
-                .await?
-        };
-        let Some(current) = current.filter(|current| {
-            active_grant_numbers_match(
-                (current.owner_epoch, current.write_fence),
-                (grant.target.epoch, grant.write_fence),
-            )
-        }) else {
-            return Ok(None);
-        };
-        Ok(self.active_deadline(
-            scope,
-            shard,
-            started,
-            current.server_now_ms,
-            current.expires_at_ms,
-        ))
-    }
-
     // formal: core — Sample the routing view and retain its deadline only if the original grant scope holds. | routing::grant_scope_matches
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
         let view = self.routing.snapshot(Instant::now())?;
@@ -175,10 +56,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                 sandbox,
                 observed_epoch,
                 purpose,
-            } => {
-                self.reserve_active(scope, sandbox, observed_epoch, purpose)
-                    .await
-            }
+            } => reserve_active(self, scope, sandbox, observed_epoch, purpose).await,
         }
     }
 
@@ -195,34 +73,13 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .await
     }
 
-    // formal: core — Qualify the actual allocation before observing the lease and dispatch evidence. | receiver::undispatched_create_scope
+    // formal: core — Keep the undispatched observation on its exact typed allocation. | receiver::receiver_operation_expiry
     async fn undispatched_create(
         &self,
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<Instant>, SandboxStoreError> {
-        if !undispatched_create_scope(ctx.lease.op_kind, &ctx.quiescence_target) {
-            return Ok(None);
-        }
-        let Some((persisted, until, _)) = operation_deadline(self, scope, ctx).await? else {
-            return Ok(None);
-        };
-        let proven = match persisted.lease.phase {
-            OpExecPhase::Executing => self.store.confirm_unbound_cold_create(&persisted).await?,
-            OpExecPhase::FencingRollback => {
-                self.store
-                    .confirm_undispatched_create_rollback(&persisted)
-                    .await?
-            }
-        };
-        let shard = sandbox_shard_id(persisted.sandbox_id.as_str());
-        Ok(self
-            .placement_deadline(scope, shard)
-            .map(|current| until.min(current))
-            .filter(|until| {
-                proven
-                    && receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
-            }))
+        observe_undispatched_create(self, scope, ctx).await
     }
 
     async fn renew_grant(
@@ -237,8 +94,15 @@ impl ReceiverGrantStore for MongoOperationGrant {
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {
-                self.confirm_active_grant(scope, sandbox, grant, purpose, true)
-                    .await
+                confirm_active(
+                    self,
+                    scope,
+                    sandbox,
+                    purpose,
+                    ActiveGrantCheck::Renew,
+                    (grant.target.epoch, grant.write_fence),
+                )
+                .await
             }
         }
     }
@@ -255,14 +119,23 @@ impl ReceiverGrantStore for MongoOperationGrant {
                 let Some(current) = observe_operation(self, scope, ctx).await? else {
                     return Ok(None);
                 };
-                Ok(confirmed_grant_identity(grant.identity(), current.identity())
-                    .then_some(current.until))
+                Ok(
+                    confirmed_grant_identity(grant.identity(), current.identity())
+                        .then_some(current.until),
+                )
             }
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {
-                self.confirm_active_grant(scope, sandbox, grant, purpose, false)
-                    .await
+                confirm_active(
+                    self,
+                    scope,
+                    sandbox,
+                    purpose,
+                    ActiveGrantCheck::Read,
+                    (grant.target.epoch, grant.write_fence),
+                )
+                .await
             }
         }
     }
@@ -275,7 +148,7 @@ async fn revive_observation_checks_phase_before_decoding_dispatch() {
     use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
     use crate::store::sandbox_maintenance::mongo_integration_tests::database;
     use cma_operation_runner::receiver::operation_takeover::observe_revive;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use mongodb::bson::{doc, Bson};
 
     let (client, name, store) = database().await;
@@ -326,7 +199,8 @@ impl OperationTakeoverPort for MongoOperationGrant {
     type HeldRow = mongodb::bson::Document;
     type ReviveDispatch = (String, String, String);
     type IdleReceipt = RetainedReopenReceipt;
-    type IdleParent = Sandbox;
+    type ParentRecord = Sandbox;
+    type ActivePurpose = ActiveReceiverPurpose;
 
     // formal: no decision — Forward the same scope and shard to the placement observation.
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
@@ -385,8 +259,15 @@ impl OperationTakeoverPort for MongoOperationGrant {
         ctx: &OperationContext,
         row: &Self::HeldRow,
     ) -> Result<Option<Self::ReviveDispatch>, Self::Error> {
-        Ok(MongoSandboxStore::revive_dispatch_from_row(ctx, row)?
-            .map(|dispatch| (dispatch.runtime_id, dispatch.boot_id, dispatch.home_identity)))
+        Ok(
+            MongoSandboxStore::revive_dispatch_from_row(ctx, row)?.map(|dispatch| {
+                (
+                    dispatch.runtime_id,
+                    dispatch.boot_id,
+                    dispatch.home_identity,
+                )
+            }),
+        )
     }
 
     // formal: no decision — Pack the pinned generation and actual dispatch for the Store binding check.
@@ -427,7 +308,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
     async fn read_idle_parent(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<Self::IdleParent>, Self::Error> {
+    ) -> Result<Option<Self::ParentRecord>, Self::Error> {
         self.store.get_sandbox(&ctx.sandbox_id).await
     }
 
@@ -435,7 +316,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
     fn idle_target(
         &self,
         ctx: &OperationContext,
-        parent: &Self::IdleParent,
+        parent: &Self::ParentRecord,
         receipt: &Self::IdleReceipt,
     ) -> Option<Self::Target> {
         ReceiverTarget::idle_reopen(ctx, parent, receipt)
@@ -443,7 +324,10 @@ impl OperationTakeoverPort for MongoOperationGrant {
 
     // formal: no decision — Borrow both exact boot fields from the same retained receipt.
     fn idle_receipt_boots<'a>(&self, receipt: &'a Self::IdleReceipt) -> (Option<&'a str>, &'a str) {
-        (receipt.proof.expected_runtime.boot_id.as_deref(), &receipt.proof.observed_boot)
+        (
+            receipt.proof.expected_runtime.boot_id.as_deref(),
+            &receipt.proof.observed_boot,
+        )
     }
 
     // formal: no decision — Apply the existing Store binding observation to the exact target.
@@ -452,7 +336,9 @@ impl OperationTakeoverPort for MongoOperationGrant {
         ctx: &OperationContext,
         target: &Self::Target,
     ) -> Result<bool, Self::Error> {
-        self.store.bound_receiver_matches(ctx, &target.handle, &target.runtime).await
+        self.store
+            .bound_receiver_matches(ctx, &target.handle, &target.runtime)
+            .await
     }
 
     // formal: no decision — Reload the same Sandbox and shard through the Store.
@@ -461,7 +347,103 @@ impl OperationTakeoverPort for MongoOperationGrant {
         ctx: &OperationContext,
         shard: u16,
     ) -> Result<Option<OperationContext>, Self::Error> {
-        self.store.read_admitted_sandbox_operation(&ctx.sandbox_id, shard).await
+        self.store
+            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+            .await
+    }
+
+    // formal: no decision — Borrow the exact ID of the stored parent.
+    fn sandbox_id<'a>(&self, parent: &'a Self::ParentRecord) -> &'a layer2_core::SandboxId {
+        &parent.id
+    }
+
+    // formal: no decision — Apply the existing constructor to the original parent, member and epoch.
+    fn active_target(
+        &self,
+        parent: &Self::ParentRecord,
+        member: &str,
+        epoch: u64,
+    ) -> Option<Self::Target> {
+        ReceiverTarget::active(parent, member, epoch)
+    }
+
+    // formal: no decision — Carry the exact committed coordinates and Store clock from the requested effect.
+    async fn reserve_active(
+        &self,
+        scope: &WorkScope<'_>,
+        parent: &Self::ParentRecord,
+        epoch: u64,
+        purpose: Self::ActivePurpose,
+    ) -> Result<Option<ActiveGrantReadback>, Self::Error> {
+        Ok(self
+            .store
+            .reserve_active_credential_receiver(scope, parent, epoch, purpose)
+            .await?
+            .map(|grant| ActiveGrantReadback {
+                owner_epoch: grant.owner_epoch,
+                write_fence: grant.write_fence,
+                server_now_ms: grant.server_now_ms,
+                expires_at_ms: grant.expires_at_ms,
+            }))
+    }
+
+    // formal: no decision — Carry the exact committed coordinates and Store clock from the requested effect.
+    async fn read_active(
+        &self,
+        scope: &WorkScope<'_>,
+        parent: &Self::ParentRecord,
+        epoch: u64,
+        purpose: Self::ActivePurpose,
+    ) -> Result<Option<ActiveGrantReadback>, Self::Error> {
+        Ok(self
+            .store
+            .read_active_credential_receiver(scope, parent, epoch, purpose)
+            .await?
+            .map(|grant| ActiveGrantReadback {
+                owner_epoch: grant.owner_epoch,
+                write_fence: grant.write_fence,
+                server_now_ms: grant.server_now_ms,
+                expires_at_ms: grant.expires_at_ms,
+            }))
+    }
+
+    // formal: no decision — Carry the exact committed coordinates and Store clock from the requested effect.
+    async fn renew_active(
+        &self,
+        scope: &WorkScope<'_>,
+        parent: &Self::ParentRecord,
+        epoch: u64,
+        purpose: Self::ActivePurpose,
+    ) -> Result<Option<ActiveGrantReadback>, Self::Error> {
+        Ok(self
+            .store
+            .renew_active_receiver(scope, parent, epoch, purpose)
+            .await?
+            .map(|grant| ActiveGrantReadback {
+                owner_epoch: grant.owner_epoch,
+                write_fence: grant.write_fence,
+                server_now_ms: grant.server_now_ms,
+                expires_at_ms: grant.expires_at_ms,
+            }))
+    }
+
+    // formal: no decision — Construct the grant from the exact observed target, fence and bounded deadline.
+    fn active_grant(&self, target: Self::Target, fence: u64, until: Instant) -> Self::Grant {
+        ReceiverGrant {
+            target,
+            write_fence: fence,
+            until,
+        }
+    }
+
+    // formal: no decision — Return the existing executing cold Create confirmation.
+    async fn confirm_cold_execution(&self, ctx: &OperationContext) -> Result<bool, Self::Error> {
+        self.store.confirm_unbound_cold_create(ctx).await
+    }
+
+    // formal: no decision — Return the existing undispatched rollback confirmation.
+    async fn confirm_cold_rollback(&self, ctx: &OperationContext) -> Result<bool, Self::Error> {
+        self.store.confirm_undispatched_create_rollback(ctx).await
     }
 }
 
@@ -588,7 +570,7 @@ impl ImageUpdateReceiverPort for MongoOperationGrant {
         server_now_ms: i64,
         deadline_at_ms: i64,
     ) -> Option<Instant> {
-        MongoOperationGrant::active_deadline(
+        active_deadline(
             self,
             scope,
             shard,
@@ -607,6 +589,6 @@ impl ImageUpdateReceiverPort for MongoOperationGrant {
         fence: u64,
         until: Instant,
     ) -> Option<Self::Grant> {
-        self.clamped_grant(scope, shard, target, fence, until)
+        clamped_grant(self, scope, shard, target, fence, until)
     }
 }

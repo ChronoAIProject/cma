@@ -29,6 +29,7 @@ use layer3_adapter::{
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+#[path = "takeover/store_port.rs"]
 mod mongo;
 #[cfg(test)]
 pub(crate) mod receiver_gate_port;
