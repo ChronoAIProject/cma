@@ -1147,3 +1147,6 @@ mod agent_log_publication_record;
 
 #[path = "boundary/recovery_lineage_bounds.rs"]
 mod recovery_lineage_bounds;
+
+#[path = "boundary/recovery_admission_source.rs"]
+mod recovery_admission_source;
