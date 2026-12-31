@@ -88,4 +88,29 @@ pub fn check_workspace_bootstrap_rule(
     assert(inspection && !prepare);
 }
 
+
+pub fn check_workspace_bootstrap_lineage(
+    parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>,
+) {
+    let ghost owner = child.owner;
+    let ghost child_id = child.sandbox_id;
+    let ghost slot = child.profile_slot;
+    let ghost status = child.status;
+    let parent_id = parent.sandbox_id;
+    let parent_owner = parent.owner;
+    let result = workspace_bootstrap_lineage(parent, child);
+    assert(result ==> owner@ == parent_owner@ && child_id@ == parent_id@ && slot.is_some()); // checks workspace_bootstrap_lineage_rule with check_workspace_bootstrap_lineage in workspace_bootstrap::workspace_lineage_keeps_the_exact_profile
+    assert(result ==> status is Preparing || status is Ready);
+}
+
+pub fn check_workspace_preparation_deferred(
+    parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>, recovery_present: bool,
+    runtime_present: bool,
+) {
+    let credential = parent.credential_delivered;
+    let deferred = workspace_preparation_deferred(parent, child, recovery_present, runtime_present);
+    assert(deferred ==> !recovery_present); // checks workspace_preparation_deferred_rule with check_workspace_preparation_deferred in workspace_bootstrap::workspace_preparation_defers_only_before_runtime_delivery
+    assert(deferred ==> !(credential && runtime_present));
+}
+
 }

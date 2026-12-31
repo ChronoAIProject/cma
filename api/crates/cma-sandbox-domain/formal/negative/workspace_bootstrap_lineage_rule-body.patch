@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -211,3 +211,3 @@
+ pub fn workspace_bootstrap_lineage(parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>) -> bool {
+-    if child.owner != parent.owner || child.sandbox_id != parent.sandbox_id {
++    if child.owner != parent.owner {
+         return false;

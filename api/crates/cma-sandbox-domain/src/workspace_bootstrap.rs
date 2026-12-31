@@ -205,3 +205,39 @@ pub fn workspace_bootstrap_allows(
             child.profile_revision,
         )
 }
+
+/// Match the retained Workspace to the same Sandbox, owner and profile slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_bootstrap_lineage_rule(parent, child, result)))]
+pub fn workspace_bootstrap_lineage(parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>) -> bool {
+    if child.owner != parent.owner || child.sandbox_id != parent.sandbox_id {
+        return false;
+    }
+    let Some(slot) = child.profile_slot else {
+        return false;
+    };
+    workspace_profile_slot_matches(
+        parent.profiles, Some(slot), child.profile_id, child.profile_revision,
+    )
+        && matches!(child.status, WorkspaceStatus::Preparing | WorkspaceStatus::Ready)
+        && !child.failed
+        && !child.removed
+}
+
+/// Defer child preparation while the original create has yet to deliver its runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_preparation_deferred_rule(parent, child, recovery_present, runtime_present, result)))]
+pub fn workspace_preparation_deferred(
+    parent: BootstrapParent<'_>,
+    child: BootstrapWorkspace<'_>,
+    recovery_present: bool,
+    runtime_present: bool,
+) -> bool {
+    let Some(retained) = parent.lifecycle else {
+        return false;
+    };
+    lifecycle_bootstrap_allows(
+        parent.status, parent.sandbox_id.as_bytes(), retained.origin_operation, Some(retained),
+    ) && workspace_bootstrap_lineage(parent, child)
+        && matches!(child.status, WorkspaceStatus::Preparing)
+        && !recovery_present
+        && (!parent.credential_delivered || !runtime_present)
+}

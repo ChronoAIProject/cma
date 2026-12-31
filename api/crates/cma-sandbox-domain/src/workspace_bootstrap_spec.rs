@@ -73,4 +73,34 @@ pub open spec fn workspace_bootstrap_rule(
         && (child.status == WorkspaceStatus::Preparing || inspect_ready))
 }
 
+
+pub open spec fn workspace_bootstrap_lineage_rule(
+    parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>, result: bool,
+) -> bool {
+    result == ((child.owner@, child.sandbox_id@) == (parent.owner@, parent.sandbox_id@)
+        && (child.status is Preparing || child.status is Ready)
+        && !child.failed && !child.removed
+        && match child.profile_slot {
+            Some(slot) => slot < parent.profiles@.len()
+                && parent.profiles@[slot as int].id.0@ == child.profile_id@
+                && parent.profiles@[slot as int].revision == child.profile_revision,
+            None => false,
+        })
+}
+
+pub open spec fn workspace_preparation_deferred_rule(
+    parent: BootstrapParent<'_>, child: BootstrapWorkspace<'_>, recovery_present: bool,
+    runtime_present: bool, result: bool,
+) -> bool {
+    let admitted_parent = match parent.lifecycle {
+        Some(retained) => lifecycle_bootstrap_decision(
+            parent.status, parent.sandbox_id.spec_bytes(), retained.origin_operation, Some(retained), true,
+        ),
+        None => false,
+    };
+    result == (admitted_parent && workspace_bootstrap_lineage_rule(parent, child, true)
+        && child.status is Preparing && !recovery_present
+        && !(parent.credential_delivered && runtime_present))
+}
+
 }

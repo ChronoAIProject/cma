@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_bootstrap_spec.rs
++++ b/src/sandbox/agent_bootstrap_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    if agent.workspace_id@ == workspace_id@ && workspace_bootstrap_lineage_rule(parent, workspace, true) {
++    if workspace_bootstrap_lineage_rule(parent, workspace, true) {
+         agent_bootstrap_operation_rule(origin, agent, parent, effects, result)

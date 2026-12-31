@@ -322,3 +322,4 @@ mod creation_worktree_client;
 mod answer_context_client;
 mod service_admission_client;
 mod agent_restart_client;
+mod agent_bootstrap_client;

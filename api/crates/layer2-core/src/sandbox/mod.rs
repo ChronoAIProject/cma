@@ -119,7 +119,42 @@ pub use conversation_record_observation::{observe_agent_output, AgentOutputCateg
 pub mod ledger_census;
 pub use cma_sandbox_domain::sandbox::ledger_collection_artifact;
 pub mod ledger_maintenance;
-mod lifecycle_bootstrap;
+mod lifecycle_bootstrap {
+    use super::{Agent, Sandbox, Workspace};
+
+    pub(super) use cma_sandbox_domain::sandbox::lifecycle_bootstrap::bootstrap_workspace;
+
+    pub trait AgentBootstrapPolicy {
+        fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str>;
+        fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str>;
+        fn prepared_creation_lineage<'a>(
+            &'a self,
+            parent: &Sandbox,
+            workspace: &Workspace,
+        ) -> Option<&'a str>;
+    }
+
+    impl AgentBootstrapPolicy for Agent {
+        fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str> {
+            self.lifecycle_bootstrap_operation(parent)
+        }
+
+        fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str> {
+            self.lifecycle_bootstrap_lineage(parent, workspace)
+        }
+
+        fn prepared_creation_lineage<'a>(
+            &'a self,
+            parent: &Sandbox,
+            workspace: &Workspace,
+        ) -> Option<&'a str> {
+            self.prepared_lifecycle_creation_lineage(parent, workspace)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests;
+}
 mod provenance;
 mod provenance_inventory;
 mod provenance_service;

@@ -491,24 +491,24 @@ impl Agent {
     /// and receipts on this lifecycle reservation proves there is nothing to remove.
     // formal: core — Project presence from each original field and pass the exact origin. | agent_transition::no_agent_runtime_effects
     pub fn has_no_runtime_effects(&self) -> bool {
-        use crate::agent_transition::{no_agent_runtime_effects, AgentRuntimeEffects};
+        crate::agent_transition::no_agent_runtime_effects(&self.origin, self.runtime_effect_observation())
+    }
 
-        no_agent_runtime_effects(
-            &self.origin,
-            AgentRuntimeEffects {
-                work_receipts: !self.work.receipts.is_empty(),
-                cleanup_debt: !self.work.cleanup_debt.is_empty(),
-                resolved_skills: self.work.resolved_skills.is_some(),
-                warm_conversation_id: self.work.warm_conversation_id.is_some(),
-                live_skills: !self.work.live_skills.is_empty(),
-                conversation_id: self.conversation.conversation_id.is_some(),
-                runtime_generation: self.conversation.runtime_generation.is_some(),
-                active_turn: self.conversation.active_turn.is_some(),
-                operation: self.conversation.operation.is_some(),
-                queued_messages: !self.conversation.queued_messages.is_empty(),
-                ready_at: self.ready_at.is_some(),
-            },
-        )
+    // formal: no decision — Read presence from each retained runtime field.
+    pub(crate) fn runtime_effect_observation(&self) -> crate::agent_transition::AgentRuntimeEffects {
+        crate::agent_transition::AgentRuntimeEffects {
+            work_receipts: !self.work.receipts.is_empty(),
+            cleanup_debt: !self.work.cleanup_debt.is_empty(),
+            resolved_skills: self.work.resolved_skills.is_some(),
+            warm_conversation_id: self.work.warm_conversation_id.is_some(),
+            live_skills: !self.work.live_skills.is_empty(),
+            conversation_id: self.conversation.conversation_id.is_some(),
+            runtime_generation: self.conversation.runtime_generation.is_some(),
+            active_turn: self.conversation.active_turn.is_some(),
+            operation: self.conversation.operation.is_some(),
+            queued_messages: !self.conversation.queued_messages.is_empty(),
+            ready_at: self.ready_at.is_some(),
+        }
     }
 }
 

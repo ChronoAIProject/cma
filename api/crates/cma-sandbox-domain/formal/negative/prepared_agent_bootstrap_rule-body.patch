@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_bootstrap.rs
++++ b/src/sandbox/agent_bootstrap.rs
+@@ -120,3 +120,2 @@
+         && !prepared.operation
+-        && prepared.warm_conversation
+     {

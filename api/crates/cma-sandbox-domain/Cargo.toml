@@ -5209,3 +5209,33 @@ items = [
     "workspace_bootstrap::workspace_bootstrap_allows",
     "workspace_bootstrap::workspace_profile_slot_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Lifecycle Agent creation and Workspace preparation from retained lineage."
+items = [
+    "sandbox::agent_bootstrap",
+    "sandbox::agent_bootstrap::BootstrapAgent",
+    "sandbox::agent_bootstrap::PreparedAgentState",
+    "sandbox::agent_bootstrap::BootstrapAgent::owner",
+    "sandbox::agent_bootstrap::BootstrapAgent::sandbox_id",
+    "sandbox::agent_bootstrap::BootstrapAgent::workspace_id",
+    "sandbox::agent_bootstrap::BootstrapAgent::status",
+    "sandbox::agent_bootstrap::BootstrapAgent::lease",
+    "sandbox::agent_bootstrap::BootstrapAgent::stop_requested",
+    "sandbox::agent_bootstrap::PreparedAgentState::ready",
+    "sandbox::agent_bootstrap::PreparedAgentState::failed",
+    "sandbox::agent_bootstrap::PreparedAgentState::stopped",
+    "sandbox::agent_bootstrap::PreparedAgentState::deleted",
+    "sandbox::agent_bootstrap::PreparedAgentState::active_turn",
+    "sandbox::agent_bootstrap::PreparedAgentState::operation",
+    "sandbox::agent_bootstrap::PreparedAgentState::warm_conversation",
+    "workspace_bootstrap::workspace_bootstrap_lineage",
+    "workspace_bootstrap::workspace_preparation_deferred",
+    "sandbox::agent_bootstrap::agent_bootstrap_operation",
+    "sandbox::agent_bootstrap::agent_bootstrap_lineage",
+    "sandbox::agent_bootstrap::prepared_agent_bootstrap",
+    "agent::Agent::lifecycle_bootstrap_operation",
+    "agent::Agent::lifecycle_bootstrap_lineage",
+    "agent::Agent::prepared_lifecycle_creation_lineage",
+]

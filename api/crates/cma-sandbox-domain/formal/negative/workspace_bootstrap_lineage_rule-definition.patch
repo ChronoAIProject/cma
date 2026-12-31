@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -79,3 +79,3 @@
+ ) -> bool {
+-    result == ((child.owner@, child.sandbox_id@) == (parent.owner@, parent.sandbox_id@)
++    result == (child.owner@ == parent.owner@
+         && (child.status is Preparing || child.status is Ready)
