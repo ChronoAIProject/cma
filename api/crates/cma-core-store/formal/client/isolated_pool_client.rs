@@ -1,5 +1,5 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    retired_queue_plan, retirement_access, rotation_plan,
+    handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
 };
 use vstd::prelude::*;
 
@@ -9,6 +9,14 @@ pub fn fallback_never_marks_an_epoch() {
     let unowned = retirement_access(false);
     let owned = retirement_access(true);
     assert(unowned is LeaveFallback && owned is MarkOwned); // checks epoch_ownership_rule with fallback_never_marks_an_epoch in isolated_epoch_rotation_requires_live_owned_epoch
+}
+
+pub fn a_reaper_may_receive_only_an_owned_retired_client() {
+    let ready = handoff_retired_client(Some(true), true);
+    let borrowed = handoff_retired_client(None, true);
+    let live = handoff_retired_client(Some(false), true);
+    let no_reaper = handoff_retired_client(Some(true), false);
+    assert(ready && !borrowed && !live && !no_reaper); // checks retired_client_handoff_rule with a_reaper_may_receive_only_an_owned_retired_client in retired_client_handoff_requires_all_three_conditions
 }
 
 pub fn reaper_caps_the_queue_at_128_and_claims_only_the_idle_worker() {

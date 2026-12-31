@@ -15,7 +15,7 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    retired_queue_plan, retirement_access, rotation_plan, RetirementAccess,
+    handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan, RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -175,6 +175,43 @@ mod reaper_tests {
         });
         assert_eq!(reaper.state.lock().unwrap().queue.len(), 2);
     }
+
+    #[tokio::test]
+    async fn only_a_retired_owned_epoch_hands_its_original_sessions_to_the_reaper() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let client = Client::with_options(options).unwrap();
+        let reaper = Arc::new(RetiredClientReaper::default());
+        reaper.state.lock().unwrap().worker_running = true;
+
+        let fallback = IsolatedClientEpoch::fallback(1, client.clone());
+        fallback.stash_retired_session(client.start_session().await.unwrap());
+        assert!(fallback.retired_sessions.lock().unwrap().is_empty());
+        drop(fallback);
+
+        let live = IsolatedClientEpoch::isolated(2, client.clone(), Arc::clone(&reaper));
+        live.stash_retired_session(client.start_session().await.unwrap());
+        assert_eq!(live.retired_sessions.lock().unwrap().len(), 1);
+        drop(live);
+        assert!(reaper.state.lock().unwrap().queue.is_empty());
+
+        let retired = Arc::new(IsolatedClientEpoch::isolated(
+            3,
+            client.clone(),
+            Arc::clone(&reaper),
+        ));
+        let session = client.start_session().await.unwrap();
+        let expected = session.id().clone();
+        retired.stash_retired_session(session);
+        retired.mark_retired();
+        let last_owner = Arc::clone(&retired);
+        drop(retired);
+        assert!(reaper.state.lock().unwrap().queue.is_empty());
+        drop(last_owner);
+        let state = reaper.state.lock().unwrap();
+        assert_eq!(state.queue.len(), 1);
+        assert_eq!(state.queue[0].sessions.len(), 1);
+        assert_eq!(state.queue[0].sessions[0].id(), &expected);
+    }
 }
 
 /// One isolated driver client epoch and its own `ServerSessionPool`.
@@ -235,8 +272,12 @@ impl IsolatedClientEpoch {
 
     /// Retain an ambiguously-killed session on its retiring epoch until this
     /// epoch's `Client` has completed `shutdown().immediate(true)`.
+    // formal: core — Retain the exact session only on an owned epoch. | MongoDB session and mutex | Drop a borrowed client's session or push the original owned session unchanged. | transaction_terminal::isolated_pool_rules::retirement_access
     pub fn stash_retired_session(&self, session: ClientSession) {
-        if !self.owns_client {
+        if matches!(
+            retirement_access(self.owns_client),
+            RetirementAccess::LeaveFallback
+        ) {
             drop(session);
             return;
         }
@@ -248,6 +289,7 @@ impl IsolatedClientEpoch {
 }
 
 impl Drop for IsolatedClientEpoch {
+    // formal: core — Send the original retired owned client and sessions to its reaper. | MongoDB client and mutex | Drain sessions, take the client and apply the handoff decision. Drop sessions before dropping a locally released client. | transaction_terminal::isolated_pool_rules::handoff_retired_client
     fn drop(&mut self) {
         let retired_sessions = std::mem::take(
             &mut *self
@@ -259,14 +301,16 @@ impl Drop for IsolatedClientEpoch {
             drop(retired_sessions);
             return;
         };
-        if self.owns_client && self.retired.load(Ordering::SeqCst) {
-            if let Some(reaper) = self.reaper.take() {
-                reaper.enqueue(RetiredClient {
-                    client,
-                    sessions: retired_sessions,
-                });
-                return;
-            }
+        let owned_retired = self
+            .owns_client
+            .then(|| self.retired.load(Ordering::SeqCst));
+        let handoff = handoff_retired_client(owned_retired, self.reaper.is_some());
+        if let Some(reaper) = self.reaper.take_if(|_| handoff) {
+            reaper.enqueue(RetiredClient {
+                client,
+                sessions: retired_sessions,
+            });
+            return;
         }
         drop(retired_sessions);
         drop(client);

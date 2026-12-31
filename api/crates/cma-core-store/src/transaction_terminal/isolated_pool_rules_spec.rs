@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn retired_client_handoff_rule(
+    owned_retired: Option<bool>, has_reaper: bool, send: bool,
+) -> bool {
+    send <==> owned_retired == Some(true) && has_reaper
+}
+
 pub open spec fn retired_queue_rule(
     queued: usize, worker_running: bool, plan: RetiredQueuePlan,
 ) -> bool {
