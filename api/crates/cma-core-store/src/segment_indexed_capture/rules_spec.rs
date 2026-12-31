@@ -32,4 +32,41 @@ verus! {
     pub open spec fn capture_text_length_rule(expected: u32, text: &[u8], result: bool) -> bool {
         result <==> text@.len() == expected
     }
+
+    pub open spec fn capture_checkpoint_gate_rule<E>(
+        validation: Result<(), E>, captured: CapturedAnchor, checkpoint: CheckpointAnchor,
+        result: Result<(), CheckpointRejection<E>>,
+    ) -> bool {
+        match validation {
+            Err(error) => result == Err(CheckpointRejection::Invalid(error)),
+            Ok(()) => match result {
+                Ok(()) => capture_checkpoint_rule(captured, checkpoint, true),
+                Err(CheckpointRejection::AnchorMismatch) => capture_checkpoint_rule(captured, checkpoint, false),
+                Err(CheckpointRejection::Invalid(_)) => false,
+            },
+        }
+    }
+
+    pub open spec fn capture_head_regression_rule(
+        original_revision: u64, original_through: u64, captured_revision: u64, captured_through: u64,
+        regressed: bool,
+    ) -> bool {
+        !regressed <==> original_revision <= captured_revision && original_through <= captured_through
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn capture_published_text_rule<
+        'a, 'b, C, T, E, Gate: FnOnce(&'a C, CapturedAnchor<'b>) -> Result<(), CheckpointRejection<E>>,
+        Read: FnOnce(&'a C) -> Option<T>,
+    >(
+        captured: CapturedAnchor<'b>, checkpoint: &'a C, gate: Gate, published: Read,
+        result: Result<Option<T>, CheckpointRejection<E>>,
+    ) -> bool {
+        exists |checked: Result<(), CheckpointRejection<E>>|
+            #[trigger] gate.ensures((checkpoint, captured), checked)
+            && match checked {
+                Err(refusal) => result == Err(refusal),
+                Ok(()) => result matches Ok(text) && published.ensures((checkpoint,), text),
+            }
+    }
 }

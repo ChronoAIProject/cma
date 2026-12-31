@@ -1,9 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -249,5 +249,5 @@
-     let length = token.len();
-     if length >= 2 && matches!(token[0], b'\'' | b'"') && token[0] == token[length - 1] {
--        (1, length - 1)
-+        (0, length)
-     } else {
-         (0, length)

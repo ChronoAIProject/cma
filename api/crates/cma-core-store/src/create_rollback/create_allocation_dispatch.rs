@@ -24,14 +24,13 @@ pub mod rules;
 mod authority_tests;
 
 use rules::{
-    allocation_identity_matches, allocation_marker_forms, claim_cleanup_update,
-    cleanup_claim_uid_matches, cold_dispatch_identity, fenced_post_custody_matches,
-    fenced_post_phase_is_open, fenced_post_runtime, journaled_marker,
-    provider_journal_record_matches, provider_journal_slot, provider_live_authority,
-    provider_post_identity_matches, provider_post_read, provider_post_replay,
-    provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
-    provider_receipt_write, provider_send_update, retained_checkpoint_cleanup,
-    send_acknowledgement, send_phase_is_open, AllocationIdentity, AllocationMarker, CheckpointPost,
+    allocation_identity_matches, allocation_marker_forms, checkpoint_write, claim_cleanup_update,
+    cold_dispatch_identity, fenced_post_custody_matches, fenced_post_phase_is_open,
+    fenced_post_runtime, journaled_marker, provider_journal_record_matches, provider_journal_slot,
+    provider_live_authority, provider_post_identity_matches, provider_post_read,
+    provider_post_replay, provider_receipt_authority, provider_receipt_matches,
+    provider_receipt_update, provider_receipt_write, provider_send_update, send_acknowledgement,
+    send_phase_is_open, AllocationIdentity, AllocationMarker, CheckpointPost, CheckpointWrite,
     ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
     FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderPostReplay,
     ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality,
@@ -335,7 +334,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
-    // formal: open — Typed cleanup validation and prior cleanup equality remain open. retained_checkpoint_cleanup verifies the original POST, object and refusal, then returns the original retained cleanup for comparison.
+    // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
     async fn checkpoint_claim_cleanup(
         &self,
         rollback: &CreateAllocationRollback,
@@ -349,20 +348,20 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
         let observed = observed
             .as_ref()
             .map(|record| (checkpoint_post(record), &record.claim_cleanup));
-        if retained_checkpoint_cleanup(&checkpoint_post(post), observed)
-            != Some(&post.claim_cleanup)
-        {
-            return Ok(false);
-        }
-        let Some(object) = &post.object else {
-            return Err(invalid());
-        };
-        if !cleanup_claim_uid_matches(
-            &object.uid,
+        let object = match checkpoint_write(
+            &checkpoint_post(post),
+            observed,
+            &post.claim_cleanup,
+            |found, prior| found == prior,
+            post.object
+                .as_ref()
+                .map(|object| (object, object.uid.as_str())),
             cleanup.claim.as_ref().map(|claim| claim.uid.as_str()),
         ) {
-            return Err(invalid());
-        }
+            CheckpointWrite::Superseded => return Ok(false),
+            CheckpointWrite::Invalid => return Err(invalid()),
+            CheckpointWrite::Write(object) => object,
+        };
         let (authority, update) = render_claim_cleanup_update(
             self.authority()?,
             &post.post,

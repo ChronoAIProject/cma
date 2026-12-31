@@ -1,0 +1,7 @@
+--- a/src/workspace_revival/rules.rs
++++ b/src/workspace_revival/rules.rs
+@@ -20,3 +20,3 @@
+     match stored {
+-        Some(last) => last.checked_add(1),
++        Some(last) => last.checked_add(2),
+         None => None,

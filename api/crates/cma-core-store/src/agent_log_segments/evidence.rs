@@ -10,10 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{corrupt, projection_output, Head};
 
+pub mod acceptance;
 pub mod header;
 pub mod key;
+pub mod output_row;
 pub mod record;
 
+use acceptance::{record_accepted, RecordCheck};
 use key::{KeySource, KeyValue};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,7 +91,7 @@ pub fn identity(head: &Head, kind: &str, key: &str) -> String {
     )
 }
 
-// formal: core — Read an evidence row at the requested head. | BSON decode and stored identity formatting | Check the exact seek fields and decoded header, then validate the retained content. | agent_log_segments::evidence::header::writer_evidence_record_header_rule
+// formal: core — Read an evidence row at the requested head. Check its seek fields and header before its content. | agent_log_segments::evidence::header::record_allowed
 pub fn read_evidence(
     head: &Head,
     kind: &str,
@@ -134,17 +137,22 @@ pub fn read_evidence(
     Ok(evidence.record)
 }
 
-// formal: open — Match the retained domain record and check consistency of its stored seek fields. | The output and turn validators still need a joined rule. Legacy positions and kind/key comparisons use verified rules.
+// formal: core — Accept checked output evidence, or a retained record with valid positions and its exact stored kind and key. | agent_log_segments::evidence::acceptance::record_accepted
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
-    if projection_output::validate(evidence, through)? {
+    if projection_output::validate(evidence, through)? && record_accepted(RecordCheck::Output) {
         return Ok(());
     }
     let (source, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }
         | EvidenceRecord::OutputChange { .. }
-        | EvidenceRecord::ToolOutput { .. } => return Err(corrupt()),
+        | EvidenceRecord::ToolOutput { .. } => {
+            if record_accepted(RecordCheck::UncheckedOutput) {
+                return Ok(());
+            }
+            return Err(corrupt());
+        }
         EvidenceRecord::Turn { facts } => (
             KeySource::Turn(facts.turn_sequence),
             facts.validate(through).is_ok(),
@@ -208,7 +216,11 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         ),
     };
     let (kind, key) = rendered_key(source);
-    if !valid || !key::agrees((&evidence.kind, &evidence.entity_key), (kind, &key)) {
+    if !record_accepted(RecordCheck::Retained {
+        valid,
+        stored: (&evidence.kind, &evidence.entity_key),
+        expected: (kind, &key),
+    }) {
         return Err(corrupt());
     }
     Ok(())
@@ -216,7 +228,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
 
 /// Planning is shared with bootstrap/rebuild; only the later gated publication
 /// transaction may persist these rows for an activated Agent.
-// formal: core — Write the legacy evidence row. | Retained BSON record and Serde | Use the original payload and the verified kind and key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
+// formal: core — Write the legacy evidence row from the original payload and its checked kind and key. | agent_log_segments::evidence::key::project
 pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
     use AgentLogEvidenceChange as Change;
     let (source, record) = match change {
@@ -289,7 +301,7 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
     bson::serialize_to_document(&evidence).map_err(|_| corrupt())
 }
 
-// formal: core — Format the original numeric coordinate or carry the original text. | Rust formatter | Render only the selected key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
+// formal: core — Render only the selected key: format its number or carry its text. | agent_log_segments::evidence::key::project
 fn rendered_key(source: KeySource<String>) -> (&'static str, String) {
     let (kind, key) = key::project(source);
     let key = match key {

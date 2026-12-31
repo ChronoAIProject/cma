@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_activity/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_activity/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn activity_capture_agent_rule<T>(live: bool, input: T, selected: Option<T>) -> bool {
+-    &&& (selected is Some) <==> live
++    &&& (selected is Some) ==> live
+     &&& selected matches Some(agent) ==> agent == input

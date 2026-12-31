@@ -102,4 +102,11 @@ verus! {
             Err(label) => source == Err(AuditReadError::Driver) && label@ == "database"@,
         }
     }
+
+    pub open spec fn audit_observed_evidence_rule<T, E>(
+        evidence: Option<T>, observed: Result<(), E>, kept: Option<T>,
+    ) -> bool {
+        &&& (kept is Some) == (evidence is Some && observed.is_ok())
+        &&& (kept is Some ==> kept == evidence)
+    }
 }

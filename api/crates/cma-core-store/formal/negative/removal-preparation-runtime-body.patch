@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -88,3 +88,3 @@
+     let offline = match parent {
+-        Some(status) => status == "paused" || status == "retired",
++        Some(status) => status == "paused",
+         None => false,

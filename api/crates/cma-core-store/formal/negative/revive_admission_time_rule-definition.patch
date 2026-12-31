@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -23,3 +23,3 @@
+     match admitted {
+-        Some(admitted) => limit_ms as int <= i64::MAX as int && admitted as int == exact,
++        Some(admitted) => admitted as int == exact,
+         None => limit_ms as int > i64::MAX as int || exact < i64::MIN as int,

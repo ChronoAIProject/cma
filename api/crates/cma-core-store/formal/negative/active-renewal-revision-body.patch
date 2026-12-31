@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -75,3 +75,3 @@
+     if credential_delivery {
+-        Some(("$active_credential_receiver.revision", "$revision"))
++        Some(("$active_credential_receiver.revision", "$owner_epoch"))
+     } else {

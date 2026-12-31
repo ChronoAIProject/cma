@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -166,3 +166,3 @@
+ ) -> Result<(), AgentCreateRefusal> {
+-    if revision != 1 || has_skills {
++    if revision != 1 {
+         Err(AgentCreateRefusal::Conflict)

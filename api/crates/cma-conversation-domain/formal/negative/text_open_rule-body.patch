@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -91,1 +91,1 @@
+-        self.open_bytes != 0
++        self.open_bytes > 1

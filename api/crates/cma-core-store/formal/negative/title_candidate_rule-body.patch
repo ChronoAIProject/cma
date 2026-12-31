@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -45,3 +45,3 @@
+         TitleAttempt::Legacy | TitleAttempt::Ready => (false, false),
+-        TitleAttempt::LegacyUnknown | TitleAttempt::Retained(None) => (true, false),
++        TitleAttempt::LegacyUnknown | TitleAttempt::Retained(None) => (false, false),
+         TitleAttempt::Retained(Some(_)) => (false, true),

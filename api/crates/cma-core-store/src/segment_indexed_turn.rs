@@ -15,7 +15,8 @@ mod facts;
 pub mod rules;
 
 use rules::{
-    point_request, source_matches, turn_in_snapshot, turn_index_matches, FollowingPoint, TurnStart,
+    point_request, source_matches, turn_in_snapshot, turn_index_matches, validate_turn_evidence,
+    FollowingPoint, TurnStart,
 };
 
 pub trait TurnRead {
@@ -35,7 +36,7 @@ pub trait TurnRead {
     ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send;
 }
 
-// formal: open — The opaque retained AgentLogTurnFacts and AgentTurnOutputIndex validation still need their domain contracts. | segment_indexed_turn::rules::turn_in_snapshot | segment_indexed_turn::rules::turn_index_matches | segment_indexed_turn::rules::point_request | segment_indexed_turn::rules::source_matches
+// formal: core — Load the certified turn facts, index and source rows. The Conversation Domain turn rules validate the facts. | segment_indexed_turn::rules::validate_turn_evidence
 pub async fn load_turn(
     read: &mut impl TurnRead,
     agent_id: &AgentId,
@@ -60,10 +61,13 @@ pub async fn load_turn(
     ) {
         return Err(corrupt());
     }
-    index.validate().map_err(|_| corrupt())?;
-    facts
-        .validate(index.through_sequence)
-        .map_err(|_| corrupt())?;
+    validate_turn_evidence(
+        &index,
+        facts.as_ref(),
+        AgentTurnOutputIndex::validate,
+        |index, facts| facts.validate(index.through_sequence),
+    )
+    .map_err(|_| corrupt())?;
 
     let planned = point_request(turn, index.through_sequence, through);
     let mut points = vec![planned.start];

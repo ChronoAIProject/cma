@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn fence_only_envelope_rule(fields: usize, alone: bool) -> bool {
+-    alone == (fields == 1)
++    fields == 1 ==> alone
+ }

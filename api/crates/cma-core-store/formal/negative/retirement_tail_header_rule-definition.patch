@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules_spec.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    valid <==> ((row matches Some(actual_row) && actual_row@ == expected_row@)
++    valid ==> ((row matches Some(actual_row) && actual_row@ == expected_row@)
+         && (agent matches Some(actual_agent) && actual_agent@ == expected_agent@))

@@ -239,6 +239,7 @@ mod admission_cases;
 #[path = "boundary/home_backup.rs"]
 mod home_backup_cases;
 mod lease_cases;
+mod mutation_guard_cases;
 mod ownership_cases;
 mod pause_cases;
 mod placement_cases;

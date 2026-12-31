@@ -73,6 +73,11 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define the one-use scope for the prepared transport of an admitted Revive."
+items = ["revive_receiver", "revive_receiver::PreparedReviveScope", "revive_receiver::PreparedReviveScope::run"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Describe neutral conversation input, evidence, observations and permission decisions."
 items = [
     "DesktopFrame",

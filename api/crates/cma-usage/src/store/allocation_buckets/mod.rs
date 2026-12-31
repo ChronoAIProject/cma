@@ -81,6 +81,9 @@ impl DayBucket {
         existing: &Document,
         document: &Document,
     ) -> Result<bool> {
+        let current_projection = existing
+            .get("projection_version")
+            .is_some_and(|version| !matches!(version, mongodb::bson::Bson::Int32(1 | 2)));
         if self.owner != bucket.owner
             || self.created_at != bucket.created_at
             || self.tracking_started_at != bucket.tracking_started_at
@@ -102,12 +105,18 @@ impl DayBucket {
                 || self.source_revision != bucket.source_revision
                 || self.allocation != bucket.allocation
                 || self.last_observed_at != bucket.last_observed_at
+                // A bucket written before the continuity fix can have different
+                // totals at the same source revision and exact coverage range.
                 || (self.total.range == bucket.total.range
-                    && existing.get("content_sha256") != document.get("content_sha256")))
+                    && current_projection
+                    && (existing.get("content_sha256") != document.get("content_sha256")
+                        || existing.get("revision_evidence_sha256")
+                            != document.get("revision_evidence_sha256"))))
         {
             return Err(MetricsError::Unavailable);
         }
         if self.revision == bucket.revision
+            && current_projection
             && self
                 .boundary
                 .as_ref()
@@ -176,8 +185,66 @@ impl DayBucket {
                     .is_some_and(|input| input.queried_to == self.day + DAY));
         Ok(self.revision < state.revision
             && self.last_observed_at <= state.last_observed_at
+            && (self.last_observed_at > self.day || state.created_at >= self.day)
             && (self.total.projection.period.complete || closed)
             && self.total.projection.period.projected_tail_seconds == 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_types::{SandboxId, SubjectId};
+
+    #[test]
+    fn legacy_projection_can_be_replaced_at_the_same_source_revision() {
+        let state = SandboxUsage {
+            sandbox_id: SandboxId("bucket-fixture".into()),
+            owner: SubjectId("owner-fixture".into()),
+            name: String::new(),
+            status: "active".into(),
+            allocation: Allocation::default(),
+            created_at: 0,
+            tracking_started_at: 0,
+            last_observed_at: 0,
+            source_seq: 1,
+            source_revision: 1,
+            revision: 1,
+            has_started: true,
+            complete_lifecycle: true,
+            totals: Default::default(),
+        };
+        let next = build_covered(&state, &[], Range { from: 0, to: HOUR }, DAY).unwrap();
+        let document = next.document().unwrap();
+        let stored_projection = document
+            .get_document("record")
+            .unwrap()
+            .get_document("total")
+            .unwrap()
+            .get_document("projection")
+            .unwrap();
+        assert!(!stored_projection.contains_key("continuity"));
+        assert!(document.contains_key("revision_evidence_record"));
+        assert!(DayBucket::read(&document)
+            .unwrap()
+            .total
+            .projection
+            .continuity
+            .is_some());
+        assert_eq!(
+            document.get_i32("projection_version").ok(),
+            Some(allocation::PROJECTION_VERSION)
+        );
+        let mut stale = next.clone();
+        stale.total.projection.period.complete = false;
+        let mut old_document = stale.document().unwrap();
+        assert!(stale.may_replace(&next, &old_document, &document).is_err());
+        old_document.insert("projection_version", 2_i32);
+        let old = DayBucket::read(&old_document).unwrap();
+        assert!(old.may_replace(&next, &old_document, &document).unwrap());
+        old_document.remove("projection_version");
+        let old = DayBucket::read(&old_document).unwrap();
+        assert!(old.may_replace(&next, &old_document, &document).unwrap());
     }
 }
 

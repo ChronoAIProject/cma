@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn stored_lease_rule(lease: NumberedLease<'_>, expected: MajorOpKind, valid: bool) -> bool {
+-    valid <==> {
++    valid ==> {
+         &&& lease.kind == expected

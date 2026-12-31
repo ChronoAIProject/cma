@@ -1,5 +1,6 @@
 use super::retry_history::legacy_history;
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{
         ensure_append_capacity, prepare_append, AppendCapacity, TransactionLogError,

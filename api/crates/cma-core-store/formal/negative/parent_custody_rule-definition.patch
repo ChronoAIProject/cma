@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
+@@ -32,3 +32,2 @@
+             &&& matches.ensures((action, current), true)
+-            &&& matches.ensures((action, next), true)
+             &&& same_lifecycle.ensures((current, next), true)

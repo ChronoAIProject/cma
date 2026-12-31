@@ -90,6 +90,7 @@ impl ViewSelection {
         let bytes = serde_json::to_vec(&(
             1_u32,
             ALGORITHM_VERSION,
+            super::allocation::PROJECTION_VERSION,
             scope,
             self.window,
             fixed_range,

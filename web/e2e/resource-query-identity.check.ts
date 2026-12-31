@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 test('LOCAL Agents inventory withdraws prior rows when the same account loses a capability', async ({
@@ -71,8 +72,9 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
     holdOld = true;
     await inventory.getByRole('button', { name: 'Refresh', exact: true }).click();
     await oldStarted;
+    await emulateHidden(page, true);
     reduced = true;
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await emulateHidden(page, false);
     await newStarted;
     await expect(retiring).toHaveCount(0);
     releaseOld?.();

@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules.rs
++++ b/src/snapshot_hierarchy/rules.rs
+@@ -62,3 +62,3 @@
+ pub fn active_start_is_missing(active_turn: Option<u64>, known: Option<&str>) -> bool {
+-    active_turn.is_some() && known.is_none()
++    active_turn.is_some()
+ }

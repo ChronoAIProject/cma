@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -111,3 +111,3 @@
+     if length >= 2 && matches!(token[0], b'\'' | b'"') && token[0] == token[length - 1] {
+-        (1, length - 1)
++        (0, length)
+     } else {

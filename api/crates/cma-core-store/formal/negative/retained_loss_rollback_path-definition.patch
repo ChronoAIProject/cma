@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -53,3 +53,3 @@
+             LossRollbackPath::Refused => !terminal,
+-            LossRollbackPath::Unlaunched => terminal && untouched,
++            LossRollbackPath::Unlaunched => terminal,
+             LossRollbackPath::Dispatched => terminal && !untouched,

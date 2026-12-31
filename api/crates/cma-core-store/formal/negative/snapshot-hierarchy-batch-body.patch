@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules.rs
++++ b/src/snapshot_hierarchy/rules.rs
+@@ -52,3 +52,3 @@
+         BatchRead::Empty
+-    } else if requested > maximum {
++    } else if requested >= maximum {
+         BatchRead::Invalid

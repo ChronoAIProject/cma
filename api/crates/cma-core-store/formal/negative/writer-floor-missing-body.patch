@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -131,3 +131,3 @@
+             None => return MissingFloor::Read(ProtectedRows::CredentialIssuance),
+-            Some(true) => return MissingFloor::Refused,
++            Some(true) => return MissingFloor::Read(ProtectedRows::Workspaces),
+             Some(false) => {}

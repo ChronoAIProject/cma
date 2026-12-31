@@ -635,3 +635,38 @@ pub fn claim_cleanup_update<'a, P, O, C>(
         replacement,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CheckpointWrite<O> {
+    /// The retained record is no longer the one that the caller read.
+    Superseded,
+    Invalid,
+    Write(O),
+}
+
+/// Rule — A cleanup replaces only the record and the earlier cleanup the caller read, and only for the object of that record. A changed record is reported first.
+#[cfg_attr(verus_keep_ghost, verus_spec(write =>
+    requires observed matches Some((_, found)) ==> same_cleanup.requires((found, prior)),
+    ensures checkpoint_write_rule(expected, observed, prior, same_cleanup, object, claim_uid, write)
+))]
+pub fn checkpoint_write<'a, C, O>(
+    expected: &CheckpointPost<'_>,
+    observed: Option<(CheckpointPost<'_>, &'a Option<C>)>,
+    prior: &'a Option<C>,
+    same_cleanup: impl FnOnce(&'a Option<C>, &'a Option<C>) -> bool,
+    object: Option<(O, &str)>,
+    claim_uid: Option<&str>,
+) -> CheckpointWrite<O> {
+    let Some(found) = retained_checkpoint_cleanup(expected, observed) else {
+        return CheckpointWrite::Superseded;
+    };
+    if !same_cleanup(found, prior) {
+        return CheckpointWrite::Superseded;
+    }
+    match object {
+        Some((object, uid)) if cleanup_claim_uid_matches(uid, claim_uid) => {
+            CheckpointWrite::Write(object)
+        }
+        _ => CheckpointWrite::Invalid,
+    }
+}

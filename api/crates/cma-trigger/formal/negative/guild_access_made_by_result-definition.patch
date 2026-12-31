@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -923,3 +923,3 @@
+ pub open spec fn guild_access_made_by_result(additive: bool, sequence: Option<u64>, turn: u64, made: u64, times: (u64, u64), result: bool) -> bool {
+-    result == (additive && (sequence is Some ==> sequence->0 >= turn) && times.0 <= made <= times.1)
++    result ==> additive && times.0 <= made <= times.1
+ }

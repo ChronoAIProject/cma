@@ -1,9 +1,9 @@
 use super::{
     evidence_rules::{
         audit_agent, audit_agent_query, audit_deferred, audit_dispatch_turn, audit_evidence_source,
-        audit_legacy_evidence, audit_legacy_scan, audit_read_failure, audit_terminal_count,
-        audit_terminal_turn, audit_undispatched, audit_verified_status, AuditEvidenceSource,
-        AuditLogEvent, AuditReadError, AuditStatus, LegacyEvidence,
+        audit_legacy_evidence, audit_legacy_scan, audit_observed_evidence, audit_read_failure,
+        audit_terminal_count, audit_terminal_turn, audit_undispatched, audit_verified_status,
+        AuditEvidenceSource, AuditLogEvent, AuditReadError, AuditStatus, LegacyEvidence,
     },
     measure_evidence_read,
     report::update_count,
@@ -72,7 +72,7 @@ pub fn undispatched(command: &AdmittedAgentCommand) -> &'static str {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB session reads and the existing asynchronous certified/legacy ports supply the evidence. | task_audit::evidence_rules::audit_agent_query | task_audit::evidence_rules::audit_agent | task_audit::evidence_rules::audit_evidence_source | task_audit::evidence_rules::audit_read_failure | task_audit::evidence_rules::audit_verified_status
+    // formal: blocked — MongoDB session reads and the asynchronous certified and legacy ports supply the evidence; the evidence rules select its source and result. | task_audit::only_a_missing_certified_source_selects_the_legacy_scan
     pub async fn classify_audit_agent(
         &self,
         port: &impl AuditEvidencePort,
@@ -137,7 +137,7 @@ struct LegacyFold {
 }
 
 impl LegacyFold {
-    // formal: blocked — CommandEvidence::new decodes the canonical command fold; the plain dispatch rule returns the retained sequence or its exact default. | task_audit::evidence_rules::audit_dispatch_turn
+    // formal: core — Start one fold with the retained dispatch turn. A command that CommandEvidence cannot decode has no evidence. | task_audit::evidence_rules::audit_dispatch_turn
     fn new(command: &AdmittedAgentCommand) -> Self {
         Self {
             turn_sequence: audit_dispatch_turn(
@@ -153,7 +153,7 @@ impl LegacyFold {
     }
 }
 
-// formal: blocked — The async log scanner feeds the existing CommandEvidence decoder; the rules fix completion, terminal multiplicity, and refusal precedence. | task_audit::evidence_rules::audit_legacy_scan | task_audit::evidence_rules::audit_legacy_evidence | task_audit::evidence_rules::audit_terminal_turn | task_audit::evidence_rules::audit_terminal_count | task_audit::rules::audit_counter_next
+// formal: core — Fold one complete scan for every command and drop the evidence of a command after its first refused row. | task_audit::evidence_rules::audit_observed_evidence
 async fn classify_legacy(
     port: &impl AuditEvidencePort,
     agent: &Agent,
@@ -169,14 +169,13 @@ async fn classify_legacy(
         .scan_legacy(agent, session, |entry| {
             let terminal = audit_terminal_turn(audit_log_event(&entry.kind));
             for fold in &mut folds {
-                if let Some(evidence) = &mut fold.evidence {
+                if let Some(mut evidence) = fold.evidence.take() {
                     update_count(
                         &mut fold.terminals,
                         audit_terminal_count(fold.turn_sequence, terminal),
                     );
-                    if evidence.observe(&entry).is_err() {
-                        fold.evidence = None;
-                    }
+                    let observed = evidence.observe(&entry);
+                    fold.evidence = audit_observed_evidence(Some(evidence), observed);
                 }
             }
             Ok(())
@@ -204,7 +203,7 @@ fn audit_log_event(kind: &AgentLogKind) -> AuditLogEvent {
     }
 }
 
-// formal: blocked — The Conversation Domain CommandEvidence supplies the verified status. | task_audit::evidence_rules::audit_deferred | task_audit::evidence_rules::audit_verified_status
+// formal: core — Compare the status that CommandEvidence verifies with the durable status, after a deferred source. | task_audit::evidence_rules::audit_verified_status
 fn classify(
     evidence: &CommandEvidence,
     command: &AdmittedAgentCommand,

@@ -1,4 +1,4 @@
-use super::*;
+use super::{rules::retained_checkpoint_cleanup, *};
 use layer2_core::{sandbox::lifecycle::OpExecPhase, SandboxId};
 
 #[test]

@@ -8,6 +8,11 @@ use zeroize::Zeroizing;
 
 pub(super) const ENABLED: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
+/// Whether more work may begin to wait for access its Agent asked for.
+/// Off until every process that may run reads such work, the one gone
+/// back to included: one that does not would end the work instead. Work
+/// that waits already goes on with it off.
+const ACCESS_WAITS: &str = "CHRONO_GUILD_ACCESS_WAITS_ENABLED";
 /// The id Guild gave this service when it was registered there.
 const RUNTIME_ID: &str = "CHRONO_GUILD_RUNTIME_ID";
 /// The secrets Guild signs its deliveries with: one, or up to five while
@@ -24,6 +29,8 @@ pub(crate) struct GuildRuntime {
     pub runtime_id: String,
     /// Where Guild is and what this service calls it as.
     pub service: GuildService,
+    /// Whether more work may begin to wait for access.
+    pub access_waits: bool,
 }
 
 /// Off unless configured. What the events are about are shares, so they
@@ -38,8 +45,12 @@ pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     shares: bool,
 ) -> Result<Option<GuildRuntime>, String> {
+    let access_waits = super::features::flag(lookup, ACCESS_WAITS)?;
     if !super::features::flag(lookup, ENABLED)? {
-        return Ok(None);
+        return match access_waits {
+            true => Err(format!("{ACCESS_WAITS} requires {ENABLED}")),
+            false => Ok(None),
+        };
     }
     if !shares {
         return Err(format!("{ENABLED} requires {SHARES}"));
@@ -62,6 +73,7 @@ pub(super) fn from_lookup(
     Ok(Some(GuildRuntime {
         runtime_id,
         service,
+        access_waits,
     }))
 }
 
@@ -99,7 +111,9 @@ mod tests {
                     "CHRONO_GUILD_URL" => Some("https://guild.example"),
                     "CHRONO_GUILD_CLIENT_ID" => Some("synthetic-client"),
                     "CHRONO_GUILD_CLIENT_SECRET" => Some("synthetic-value"),
-                    "CHRONO_GUILD_TOKEN_SCOPE" | "CHRONO_GUILD_TOKEN_AUDIENCE" => None,
+                    ACCESS_WAITS | "CHRONO_GUILD_TOKEN_SCOPE" | "CHRONO_GUILD_TOKEN_AUDIENCE" => {
+                        None
+                    }
                     _ => panic!("unexpected configuration key {key}"),
                 }
                 .map(str::to_owned))

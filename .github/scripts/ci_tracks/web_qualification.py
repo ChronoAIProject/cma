@@ -9,7 +9,7 @@ from web_job_evidence import successful_attempts
 from web_unit_reports import read_json
 
 JOBS = ("web", "web-journeys", "web-lifecycle", "web-design", "web-conversation",
-        "web-screenshots", "web-preview", "web-regressions", "web-polling")
+        "web-contract-shards", "web-screenshots", "web-preview", "web-regressions", "web-polling")
 LEGACY_JOBS = ("Web checks", "Web browser: harness and journeys",
                "Web browser: lifecycle and recovery", "Web browser: design, shell and auth",
                "Web browser: conversation and usage")
@@ -27,6 +27,9 @@ MATRIX_STEPS = {
     "Screenshot regression (1600px)": ("Compare fixture screenshots", "Upload screenshot renderer identity"),
     **{f"Build Web preview ({profile})": ("Build compiled preview", "Upload compiled preview") for profile in PREVIEW_PROFILES},
     **{f"Web browser ({shard})": ("Execute and verify browser shard",) for shard in BROWSER_SHARDS},
+    **{f"Web browser: {suite} ({part}/{total})": ("Run browser contract shard",)
+       for suite, total in (("resource-lifecycle", 2), ("agent-v2", 4))
+       for part in range(1, total + 1)},
 }
 
 

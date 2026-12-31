@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -102,3 +102,3 @@
+         AdmissionKind::Profile
+-    } else if trigger {
++    } else if !trigger {
+         AdmissionKind::Trigger

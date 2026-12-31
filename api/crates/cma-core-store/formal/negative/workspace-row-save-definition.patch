@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -82,3 +82,3 @@
+     &&& (route matches SaveRoute::AppendReady { event_at, resolved_commit } ==> save.ready_at == Some(event_at) && save.resolved_commit == Some(resolved_commit))
+-    &&& (route is Publish <==> save_is_current(save) && !first_ready(save) && save.authority)
++    &&& (route is Publish ==> save_is_current(save) && !first_ready(save) && save.authority)
+     &&& (route is Replace <==> save_is_current(save) && !first_ready(save) && !save.authority)

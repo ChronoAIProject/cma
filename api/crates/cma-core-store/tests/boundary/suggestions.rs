@@ -191,14 +191,10 @@ async fn parent_fence_writes_once_on_the_original_session() {
     let original_session = std::ptr::addr_of!(session);
     let mut writes = 0;
     let refused = core
-        .fence_suggestion_parent(
-            parent_fence_input(9, None),
-            &mut session,
-            async |_, _, _| {
-                writes += 1;
-                Ok::<_, ParentFenceRefusal>(true)
-            },
-        )
+        .fence_suggestion_parent(parent_fence_input(9, None), &mut session, |_, _, _| {
+            writes += 1;
+            Box::pin(async { Ok::<_, ParentFenceRefusal>(true) })
+        })
         .await;
     assert_eq!(refused, Err(ParentFenceRefusal::MissingGeneration));
     assert_eq!(writes, 0);
@@ -207,7 +203,7 @@ async fn parent_fence_writes_once_on_the_original_session() {
             .fence_suggestion_parent(
                 parent_fence_input(9, Some(5)),
                 &mut session,
-                async |collection, session, fence| {
+                |collection, session, fence| {
                     writes += 1;
                     assert_eq!(
                         collection.namespace().to_string(),
@@ -219,7 +215,7 @@ async fn parent_fence_writes_once_on_the_original_session() {
                         fence.update,
                         doc! {"$inc":{"suggestion_completion_fence":1_i64}}
                     );
-                    Ok::<_, ParentFenceRefusal>(applied)
+                    Box::pin(async move { Ok::<_, ParentFenceRefusal>(applied) })
                 },
             )
             .await;

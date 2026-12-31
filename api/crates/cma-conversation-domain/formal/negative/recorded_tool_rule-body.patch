@@ -1,0 +1,6 @@
+--- a/src/output_change_rules.rs
++++ b/src/output_change_rules.rs
+@@ -24,3 +24,2 @@
+         && tool.start_sequence > tool.turn_sequence
+-        && tool.start_sequence <= through
+         && tool.item_ordinal < tool.start_sequence - tool.turn_sequence

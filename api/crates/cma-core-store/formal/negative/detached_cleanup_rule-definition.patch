@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -183,5 +183,5 @@
+             None => !admitted,
+             Some((claim, members)) => exists|same: bool| #[trigger] same_claim.ensures((claim, origin), same)
+-                && (admitted <==> same && lists_cleanup_member(members@, retained)),
++                && (admitted ==> same && lists_cleanup_member(members@, retained)),
+         }
+     }

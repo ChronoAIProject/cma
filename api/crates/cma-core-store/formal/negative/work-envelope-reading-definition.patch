@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn envelope_rule(stored: StoredEnvelope, reading: EnvelopeReading) -> bool {
+-    &&& (reading is OriginDisagrees <==> !origin_agrees(stored))
++    &&& (reading is OriginDisagrees ==> !origin_agrees(stored))
+     &&& (reading is Accepted <==> origin_agrees(stored) && writer_agrees(stored))

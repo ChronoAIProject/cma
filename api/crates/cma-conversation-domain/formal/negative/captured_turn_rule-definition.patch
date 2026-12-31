@@ -1,0 +1,7 @@
+--- a/src/capture_window_spec.rs
++++ b/src/capture_window_spec.rs
+@@ -17,3 +17,3 @@
+     };
+-    accepted == (1 <= turn <= end)
++    accepted == (turn <= end)
+ }

@@ -199,3 +199,12 @@ pub fn audit_evidence_source<S>(
         },
     }
 }
+
+// Rule — A failed observation clears the evidence of its command, and cleared evidence never returns.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures audit_observed_evidence_rule(evidence, observed, kept)))]
+pub fn audit_observed_evidence<T, E>(evidence: Option<T>, observed: Result<(), E>) -> Option<T> {
+    match observed {
+        Ok(()) => evidence,
+        Err(_) => None,
+    }
+}

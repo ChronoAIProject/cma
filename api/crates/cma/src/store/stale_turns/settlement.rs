@@ -16,7 +16,7 @@ use mongodb::{
 };
 
 use super::{
-    evidence::{positive, progress, MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
+    evidence::{MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
     ProofBudget, ScanError, StaleTurnStore,
 };
 use crate::store::{
@@ -32,6 +32,7 @@ use crate::store::{
     },
     sandboxes::read_sandbox,
 };
+use cma_core_store::stale_turns::{positive, progress};
 
 const RECEIPT: &str = "stale_turn_publication";
 const READ_DEADLINE: Duration = Duration::from_secs(1);

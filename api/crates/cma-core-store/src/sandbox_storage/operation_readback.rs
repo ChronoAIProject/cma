@@ -17,7 +17,7 @@ use rules::{
     AdmittedNumber, AdmittedNumericField,
 };
 
-type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 impl CoreStore {
@@ -40,7 +40,7 @@ impl CoreStore {
             .map(|(operation, _)| operation))
     }
 
-    // formal: core — Refuse the wrong shard before reading and decode the operation and clock from one row. | MongoDB find_one, BSON | Preserve the majority read and the first row decoder error. | admitted_shard_matches, read_admitted_with_clock
+    // formal: core — Refuse the wrong shard before reading and decode the operation and clock from one row. | MongoDB find_one, BSON | read_admitted_with_clock preserves the first row decoder error of the majority read. | sandbox_storage::operation_readback::rules::admitted_shard_matches
     pub async fn admitted_sandbox_operation_with_clock(
         &self,
         id: &SandboxId,
@@ -66,7 +66,7 @@ impl CoreStore {
 
     /// Read the admitted context and evaluate the exact live phase on that same row.
     /// Create and executing Revive also need this row's dispatch and binding.
-    // formal: core — Keep the original indexed row and include its held binding only for Create or executing Revive. | MongoDB aggregate and cursor | Keep the phase predicate, clock and metadata/held-row read order. | held_observation_includes_binding, read_admitted_with_clock, numbered_phase_filter_plan
+    // formal: core — Keep the original indexed row and include its held binding only for Create or executing Revive. | MongoDB aggregate and cursor | The phase plan selects the row and read_admitted_with_clock keeps the metadata, clock and held-row order. | sandbox_storage::operation_readback::rules::held_observation_includes_binding
     pub async fn receiver_operation_observation(
         &self,
         expected: &OperationContext,
@@ -115,7 +115,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | BSON and retained epoch decoder | Preserve the original attempt, lease, status, epoch, generation and target read order. | admitted_numeric_value, read_admitted_status, admitted_owner_epoch
+// formal: core — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | BSON and retained epoch decoder | read_admitted_status compares the status and admitted_owner_epoch selects the epoch decoder, in the original read order. | sandbox_storage::operation_readback::rules::admitted_numeric_value
 fn admitted_operation_from_row(
     id: &SandboxId,
     row: &Document,
@@ -162,7 +162,7 @@ fn admitted_operation_from_row(
     })
 }
 
-// formal: core — Forward the live filter's actual Sandbox context, target and attempt. | BSON Document | Serialize the held phase with the live lease plan. | work_schema::numbered_phase::rules::numbered_phase_filter_plan
+// formal: core — Forward the live filter's actual Sandbox context, target and attempt. | BSON Document | Serialize the held phase with the live lease plan. | work_schema::numbered_phase::rules::plan
 pub(super) fn live_sandbox_phase_filter(
     status: &str,
     context: &OperationContext,
@@ -183,7 +183,7 @@ pub(super) fn live_sandbox_phase_filter(
     )
 }
 
-// formal: core — Render the verified exact Sandbox, phase, status and inclusive retry predicate. | BSON Document | Encode the matching fields and the two retry alternatives. | rules::admitted_query
+// formal: core — Render the verified exact Sandbox, phase, status and inclusive retry predicate. | BSON Document | Encode the matching fields and the two retry alternatives. | sandbox_storage::operation_readback::rules::admitted_query
 fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
     let query = admitted_query(id.as_str(), shard_id);
     doc! {
@@ -198,7 +198,7 @@ fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
     }
 }
 
-// formal: core — Decode the operation and its sampled clock from the same stored row. | BSON Document | Pass the observed row to each decoder and preserve the first error. | read_admitted_with_clock
+// formal: core — Decode the operation and its sampled clock from the same stored row. | BSON Document | Pass the observed row to each decoder and preserve the first error. | sandbox_storage::operation_readback::rules::read_admitted_with_clock
 fn admitted_operation_and_clock(
     id: &SandboxId,
     row: &Document,

@@ -209,3 +209,28 @@ pub fn observed_page_complete(
     let (start, tail) = page_bookends(from, end, changes, first, last, captured);
     page_complete(count, expected, true, start, tail)
 }
+
+/// One admitted row of an output page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputRow {
+    pub bytes: usize,
+    pub ordinal: u64,
+}
+
+// Rule — A row within the budget has the ordinal that follows the rows already read.
+#[cfg_attr(verus_keep_ghost, verus_spec(row =>
+    ensures output_row_rule(from, bytes, added, rows, expected, byte_limit, row),
+))]
+pub fn output_row(
+    from: u64,
+    bytes: usize,
+    added: usize,
+    rows: u64,
+    expected: u64,
+    byte_limit: usize,
+) -> Option<OutputRow> {
+    let bytes = row_budget(bytes, added, rows, expected, byte_limit)?;
+    let ordinal = from.checked_add(rows)?;
+    Some(OutputRow { bytes, ordinal })
+}

@@ -136,23 +136,6 @@ jobs:
           path: "${{ runner.temp }}/cma-receipt-recovery"
           retention-days: 1
       -
-        name: "Local resource lifecycle contracts"
-        id: resource_lifecycle
-        timeout-minutes: 8
-        env:
-          CMA_LIFECYCLE_EVIDENCE_DIR: "${{ runner.temp }}/cma-resource-lifecycle"
-        run: |
-          node node_modules/playwright/cli.js test --config e2e/resource-lifecycle.config.ts --list
-          node node_modules/playwright/cli.js test --config e2e/resource-lifecycle.config.ts
-      -
-        name: "Resource lifecycle failure evidence"
-        if: "failure() && steps.resource_lifecycle.outcome == 'failure'"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "resource-lifecycle-failure"
-          path: "${{ runner.temp }}/cma-resource-lifecycle"
-          retention-days: 1
-      -
         name: "Local Sandbox status filter contracts"
         id: sandbox_status_filter
         timeout-minutes: 5
@@ -340,37 +323,8 @@ jobs:
         run: "bash scripts/ci-preview-download.sh"
       - *web_install_browser
       -
-        name: "Local Agent v2 contracts (1/2)"
-        id: agent_v2
-        timeout-minutes: 8
-        env:
-          CMA_AGENT_V2_PREVIEW_URL: "http://127.0.0.1:4359"
-          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/first"
-        run: |
-          node -e 'console.log("Agent v2 browser:", process.env.CMA_E2E_BROWSER_PATH)'
-          "$CMA_E2E_BROWSER_PATH" --version
-          node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts --shard=1/2
-      -
-        name: "Local Agent v2 contracts (2/2)"
-        id: agent_v2_second
-        # Once setup succeeds, each suite runs even if an earlier suite fails.
-        if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
-        timeout-minutes: 8
-        env:
-          CMA_AGENT_V2_PREVIEW_URL: "http://127.0.0.1:4389" # A timed-out first shard can leave its preview listening.
-          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/second"
-        run: "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts --shard=2/2"
-      -
-        name: "Agent v2 failure evidence"
-        if: "failure() && (steps.agent_v2.outcome == 'failure' || steps.agent_v2_second.outcome == 'failure')"
-        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-        with:
-          name: "agent-v2-failure"
-          path: "${{ runner.temp }}/cma-agent-v2"
-          retention-days: 1
-      -
         name: "Usage browser layouts and states (1/2)"
-        if: *web_browser_ready
+        if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 8
         run: "npx playwright test --config e2e/usage.config.ts --shard=1/2"
       -
@@ -406,6 +360,55 @@ jobs:
         timeout-minutes: 5
         run: "npx playwright test --config e2e/documents.config.ts documents-unsaved.check.ts documents-legacy-history.check.ts documents-creation.check.ts documents-image-insertion.check.ts documents-markdown-round-trip.check.ts documents-outline.check.ts documents-quota.check.ts documents-editor-validation.check.ts"
     timeout-minutes: 60
+  web-contract-shards:
+    name: "Web browser: ${{ matrix.suite }} (${{ matrix.part }}/${{ matrix.total }})"
+    needs: ["web-preview"]
+    runs-on: "ubuntu-24.04"
+    defaults: *web_defaults
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: "resource-lifecycle", part: 1, total: 2 }
+          - { suite: "resource-lifecycle", part: 2, total: 2 }
+          - { suite: "agent-v2", part: 1, total: 4 }
+          - { suite: "agent-v2", part: 2, total: 4 }
+          - { suite: "agent-v2", part: 3, total: 4 }
+          - { suite: "agent-v2", part: 4, total: 4 }
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      - *web_install
+      -
+        name: "Production build"
+        timeout-minutes: 4
+        env: *web_preview_access
+        run: "bash scripts/ci-preview-download.sh"
+      - *web_install_browser
+      -
+        name: "Run browser contract shard"
+        id: browser_contract_shard
+        timeout-minutes: 8
+        env:
+          BROWSER_SUITE: "${{ matrix.suite }}"
+          BROWSER_SHARD: "${{ matrix.part }}/${{ matrix.total }}"
+          CMA_LIFECYCLE_EVIDENCE_DIR: "${{ runner.temp }}/cma-browser-contracts"
+          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-browser-contracts"
+        run: |
+          "$CMA_E2E_BROWSER_PATH" --version
+          node node_modules/playwright/cli.js test --config "e2e/$BROWSER_SUITE.config.ts" --shard="$BROWSER_SHARD" --list
+          node node_modules/playwright/cli.js test --config "e2e/$BROWSER_SUITE.config.ts" --shard="$BROWSER_SHARD"
+      -
+        name: "Browser contract shard failure evidence"
+        if: "failure() && steps.browser_contract_shard.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "${{ matrix.suite }}-${{ matrix.part }}-of-${{ matrix.total }}-failure"
+          path: "${{ runner.temp }}/cma-browser-contracts"
+          retention-days: 1
+    timeout-minutes: 60
   web-screenshots:
     name: "Web screenshot regression"
     uses: "./.github/workflows/ci-web-screenshots.yml"
@@ -415,7 +418,7 @@ jobs:
     name: "Web qualification result"
     if: "always()"
     needs: [web, web-journeys, web-lifecycle, web-design, web-conversation,
-            web-screenshots, web-preview, web-regressions, web-polling]
+            web-contract-shards, web-screenshots, web-preview, web-regressions, web-polling]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:

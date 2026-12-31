@@ -56,4 +56,19 @@ verus! {
                 && fields.prewrite_sequence == prewrite,
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn indexed_turn_validation_rule<
+        'a, I, F, E, IndexCheck: FnOnce(&'a I) -> Result<(), E>,
+        FactsCheck: FnOnce(&'a I, &'a F) -> Result<(), E>,
+    >(
+        index: &'a I, facts: &'a F, validate_index: IndexCheck, validate_facts: FactsCheck,
+        result: Result<(), E>,
+    ) -> bool {
+        exists |checked: Result<(), E>| #[trigger] validate_index.ensures((index,), checked)
+            && match checked {
+                Err(error) => result == Err(error),
+                Ok(()) => validate_facts.ensures((index, facts), result),
+            }
+    }
 }

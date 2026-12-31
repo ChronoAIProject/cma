@@ -1,0 +1,7 @@
+--- a/src/workspace_admission_retry/rules.rs
++++ b/src/workspace_admission_retry/rules.rs
+@@ -10,3 +10,3 @@
+     } else if attempt >= 6 {
+-        Some(32)
++        Some(31)
+     } else {

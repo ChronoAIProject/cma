@@ -6,12 +6,12 @@ use layer2_core::sandbox::{
 use mongodb::options::Hint;
 
 use crate::segment_output_page::rules::{
-    observed_page_complete, output_cursor, row_budget, row_matches, OutputCursor, OutputTotals,
-    OutputTransition,
+    observed_page_complete, output_cursor, output_row, row_matches, OutputCursor, OutputRow,
+    OutputTotals, OutputTransition,
 };
 
 impl<P: ReadPort> Reader<P> {
-    // formal: blocked — MongoDB SessionCursor, BSON serialization and the async evidence read supply the observed rows to the proved page decisions. | segment_output_page::rules::output_cursor | segment_output_page::rules::row_budget | segment_output_page::rules::row_matches | segment_output_page::rules::observed_page_complete
+    // formal: core — Read the bounded page of change rows and check each ordinal, its identity and the complete page. | segment_output_page::rules::output_row
     pub(super) async fn output_changes(
         &mut self,
         from: u64,
@@ -56,9 +56,12 @@ impl<P: ReadPort> Reader<P> {
                 .map_err(|_| corrupt())?
                 .len();
             let rows = result.len() as u64;
-            bytes =
-                row_budget(bytes, added, rows, expected, OUTPUT_PAGE_BYTES).ok_or_else(corrupt)?;
-            let ordinal = from + rows;
+            let OutputRow {
+                bytes: total,
+                ordinal,
+            } = output_row(from, bytes, added, rows, expected, OUTPUT_PAGE_BYTES)
+                .ok_or_else(corrupt)?;
+            bytes = total;
             let key = format!("{}:{ordinal}", index.turn_sequence);
             let change = self
                 .store

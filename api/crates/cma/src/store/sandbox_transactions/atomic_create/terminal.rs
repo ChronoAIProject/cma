@@ -8,7 +8,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
 use crate::sandbox::worker::native_create::{CreateRollbackReceipt, CreateStartup};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;

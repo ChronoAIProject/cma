@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules.rs
++++ b/src/sandbox_summary_projection/rules.rs
+@@ -59,3 +59,3 @@
+ pub fn summary_pending_matches(pending: Option<bool>, has_lease: bool) -> bool {
+-    matches!(pending, Some(true)) || (matches!(pending, Some(false)) && !has_lease)
++    matches!(pending, Some(false)) || (matches!(pending, Some(false)) && !has_lease)
+ }

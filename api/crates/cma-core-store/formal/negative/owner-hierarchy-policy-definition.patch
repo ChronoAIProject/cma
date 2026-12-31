@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules_spec.rs
++++ b/src/owner_hierarchy/rules_spec.rs
+@@ -14,3 +14,3 @@
+     &&& (refusal == Some(PolicyRefusal::Duplicate) <==> policies >= 2)
+-    &&& (refusal is None <==> policies <= 1 && (first is None || first == Some(PolicyOwner::Person)))
++    &&& (refusal is None ==> policies <= 1 && (first is None || first == Some(PolicyOwner::Person)))
+     &&& (policies <= 1 && first == Some(PolicyOwner::Malformed) ==> refusal == Some(PolicyRefusal::Malformed))

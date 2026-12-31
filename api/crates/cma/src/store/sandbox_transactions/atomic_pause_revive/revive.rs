@@ -1,4 +1,5 @@
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
@@ -16,8 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::transaction::retained_operation_fields;
 use super::readback::read_revive_authority;
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, guarded_error, retained_publication_filter,
-    CurrentRevivePublication, RetainedAgentPublication, ReviveCredentialRenewal,
+    capture_revive_credential_renewal, conflict, corrupt, db_unavailable, domain_error,
+    guarded_error, retained_publication_filter, CurrentRevivePublication, RetainedAgentPublication,
+    ReviveCredentialRenewal,
 };
 #[path = "revive/command_settlement.rs"]
 mod command_settlement;
@@ -188,7 +190,8 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?,
                 sandbox: current.clone(),
                 agents: agents.clone(),
-                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)?,
+                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)
+                    .map_err(ApplyError::Domain)?,
                 runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
                     sandbox_id: id.to_owned(),
@@ -409,7 +412,7 @@ pub(in crate::store) fn retained_revive_fields(
     if let Some(target) = next.pending_followup_update() {
         fields.insert("pending_followup_update", target);
     }
-    let renewal = ReviveCredentialRenewal::capture(next, lease.deadline_at_ms)?;
+    let renewal = capture_revive_credential_renewal(next, lease.deadline_at_ms)?;
     fields.insert(
         "op_revive_credential_renewal",
         bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,

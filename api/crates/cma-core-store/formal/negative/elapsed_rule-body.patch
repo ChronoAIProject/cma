@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -154,3 +154,3 @@
+     match day.checked_add(CLOSING_DELAY_DAYS) {
+-        Some(end) => end <= today,
++        Some(end) => end < today,
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn claimable_operation_rule(lease: Option<()>, unclaimed: bool, claimable: bool) -> bool {
+-    claimable <==> (lease is None ==> unclaimed)
++    claimable ==> (lease is None ==> unclaimed)
+ }

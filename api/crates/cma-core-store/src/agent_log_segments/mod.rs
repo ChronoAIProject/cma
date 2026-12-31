@@ -31,6 +31,7 @@ pub mod read_observation;
 pub mod reads;
 pub mod snapshot;
 pub mod source_keys;
+pub mod transaction_scope;
 pub mod transcript_materialize;
 pub mod writer_admission;
 pub mod writer_gate;

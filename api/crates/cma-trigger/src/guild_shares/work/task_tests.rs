@@ -144,6 +144,7 @@ fn a_task_with_every_part_too_long_fits_one_message_and_keeps_what_matters_most(
         messages: (0..50)
             .map(|n| format!("message {n} {}", long(4_000)))
             .collect(),
+        waited_for: Vec::new(),
     };
     let text = huge.text();
     assert!(text.len() <= MAX_AGENT_MESSAGE_BYTES);

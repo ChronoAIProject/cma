@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -11,3 +11,3 @@
+         &&& 1 <= fence <= i64::MAX
+-        &&& stored == StoredFence::Long(fence as i64)
++        &&& stored is Long
+     }

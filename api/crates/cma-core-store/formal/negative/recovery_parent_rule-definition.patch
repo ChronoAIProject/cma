@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/unpublished_recovery_admission/rules_spec.rs
++++ b/src/sandbox_storage/unpublished_recovery_admission/rules_spec.rs
+@@ -19,3 +19,2 @@
+     &&& (parent.revision, parent.last_seq) == (revision, last_seq)
+-    &&& parent.before_ms == lease_until_ms
+ }

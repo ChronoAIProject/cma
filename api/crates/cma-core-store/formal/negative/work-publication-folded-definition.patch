@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    folded <==> match first {
++    folded ==> match first {
+         Some(ClaimedRow::Sandbox(row)) => claims == 1 && sandbox@ == row@,

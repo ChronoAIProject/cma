@@ -1,9 +1,11 @@
 //! One captured snapshot per bounded output observation; never a history fold.
 use super::*;
 use crate::segment_indexed_capture::rules::{
-    bound_turn, capture_interval, capture_text_matches, capture_text_read, checkpoint_anchor,
-    tool_identity, CapturedAnchor, CheckpointAnchor,
+    bound_turn, capture_head_regressed, capture_interval, capture_published_text,
+    capture_text_matches, capture_text_read, checkpoint_gate, tool_identity, CapturedAnchor,
+    CheckpointAnchor, CheckpointRejection,
 };
+use crate::segment_response_advance::history_proves_advance;
 use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
@@ -31,7 +33,7 @@ struct Reader<P: ReadPort> {
     message_checkpoint: Option<Bson>,
 }
 
-// formal: open — Agent::has_same_output_head, may_have_output_advance and proves_output_advance still need their Conversation Domain contracts. | segment_indexed_capture::rules::bound_turn | segment_indexed_capture::rules::capture_interval | segment_indexed_capture::rules::capture_text_read | segment_indexed_capture::rules::capture_text_matches
+// formal: core — Open one snapshot and follow the bounded rows from the requested to the captured head. The Conversation Domain capture rules prove the advance. | segment_indexed_capture::rules::capture_interval
 pub(super) async fn open<'a, P: ReadPort + 'a>(
     store: P,
     agent: &Agent,
@@ -62,9 +64,12 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
     }
     let advanced = !advance::same_output_head(agent, &snapshot_agent);
     if advanced && !advance::may_have_advanced(agent, &snapshot_agent, turn) {
-        if snapshot_agent.revision < agent.revision
-            || snapshot_agent.conversation.last_seq < agent.conversation.last_seq
-        {
+        if capture_head_regressed(
+            agent.revision,
+            agent.conversation.last_seq,
+            snapshot_agent.revision,
+            snapshot_agent.conversation.last_seq,
+        ) {
             Branch::HeadRegressed.record();
         } else {
             Branch::HeadIncompatible.record();
@@ -132,8 +137,7 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
                 return Err(checkpoint_error());
             }
         }
-        let proven = advance::classify(agent, &snapshot_agent, turn, &rows)
-            == SandboxStoreError::CaptureAdvanced;
+        let proven = history_proves_advance(agent, &snapshot_agent, turn, &rows);
         if !proven {
             Branch::AdvanceUnproved.record();
         }
@@ -186,7 +190,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         self.source_points(sequences).await
     }
-    // formal: open — The checkpoint validation and published-text selection still need domain contracts after the BSON and captured-anchor checks. | segment_indexed_capture::rules::checkpoint_anchor
+    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::checkpoint_gate
     async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
         let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
             mongodb::bson::deserialize_from_bson(
@@ -195,10 +199,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
                     .ok_or_else(checkpoint_error)?,
             )
             .map_err(|_| checkpoint_error())?;
-        checkpoint
-            .validate()
-            .inspect_err(|_| Branch::Checkpoint.record())?;
-        if !checkpoint_anchor(
+        match capture_published_text(
             CapturedAnchor {
                 through: self.metadata.through,
                 active_turn: self.metadata.active_turn,
@@ -209,20 +210,28 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
                     .as_ref()
                     .map(|turn| turn.facts.conversation_id.as_str()),
             },
-            CheckpointAnchor {
-                through: checkpoint.after_seq,
-                active_turn: checkpoint.active_turn,
-                generation: checkpoint.runtime_generation,
-                conversation: &checkpoint.native_conversation_id,
+            &checkpoint,
+            |retained, captured| {
+                checkpoint_gate(
+                    retained.validate(),
+                    captured,
+                    CheckpointAnchor {
+                        through: retained.after_seq,
+                        active_turn: retained.active_turn,
+                        generation: retained.runtime_generation,
+                        conversation: &retained.native_conversation_id,
+                    },
+                )
             },
+            |retained| retained.assembly.published_text(),
         ) {
-            return Err(checkpoint_error());
+            Ok(Some(text)) => Ok(text.to_owned()),
+            Err(CheckpointRejection::Invalid(error)) => {
+                Branch::Checkpoint.record();
+                Err(error)
+            }
+            Ok(None) | Err(CheckpointRejection::AnchorMismatch) => Err(checkpoint_error()),
         }
-        checkpoint
-            .assembly
-            .published_text()
-            .map(str::to_owned)
-            .ok_or_else(checkpoint_error)
     }
     // formal: core — Execute the source interval within the captured turn or return its proved refusal. | segment_source_points::rules::point_page
     async fn source_page(

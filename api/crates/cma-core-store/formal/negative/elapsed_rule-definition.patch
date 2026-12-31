@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules_spec.rs
++++ b/src/creation_coverage/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn elapsed_rule(day: i64, today: i64, done: bool) -> bool {
+-    done == days_elapsed(day, today)
++    done ==> days_elapsed(day, today)
+ }

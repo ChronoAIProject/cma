@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules_spec.rs
++++ b/src/workspace_effect_target/rules_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (generation is Some <==> retained > 0 && observed == Some(retained))
+-    &&& (generation matches Some(value) ==> value == retained)
++    &&& (generation matches Some(value) ==> value <= retained)
+ }

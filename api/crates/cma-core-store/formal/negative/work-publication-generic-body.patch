@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -89,3 +89,3 @@
+         (ClaimedRow::Sandbox(row), Some(ClaimedCollection::Sandboxes)) => Some(row),
+-        (ClaimedRow::Workspace(row), Some(ClaimedCollection::Workspaces)) => Some(row),
++        (ClaimedRow::Workspace(row), Some(ClaimedCollection::Sandboxes)) => Some(row),
+         _ => None,

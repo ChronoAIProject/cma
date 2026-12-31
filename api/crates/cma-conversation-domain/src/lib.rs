@@ -2,8 +2,21 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_output_index;
+pub mod capture_advance;
+pub mod capture_replay;
+pub mod capture_window;
 pub mod checkpoint;
 pub mod feedback;
+pub mod checkpoint_output;
+pub mod message_checkpoint;
+pub mod output_change_rules;
+pub mod published_text;
+pub mod reopen_guard;
+pub mod retained_text;
+pub mod title_fold;
+pub mod title_transcript;
+pub mod turn_fact_rules;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

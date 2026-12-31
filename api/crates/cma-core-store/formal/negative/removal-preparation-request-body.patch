@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -77,3 +77,3 @@
+     match (status, claim_matches) {
+-        (WorkspaceStatus::Removing, None | Some(true)) => RemovalRequest::Continues,
++        (WorkspaceStatus::Removing, _) => RemovalRequest::Continues,
+         (_, Some(_)) => RemovalRequest::Superseded,

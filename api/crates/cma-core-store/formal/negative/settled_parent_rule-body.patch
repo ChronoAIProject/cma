@@ -1,0 +1,9 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -183,5 +183,5 @@
+     match row {
+         Some(row) => Ok(row),
+-        None => Err(SettledCreateRead::Superseded),
++        None => Err(SettledCreateRead::StaleFence),
+     }
+ }

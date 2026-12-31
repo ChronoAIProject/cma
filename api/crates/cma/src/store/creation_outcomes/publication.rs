@@ -6,8 +6,29 @@ use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
 
-mod settlement;
-use settlement::settle_lifecycle;
+async fn settle_lifecycle(
+    operations: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    filter: &Document,
+    update: &Document,
+) -> Result<bool, GuardedWriteError> {
+    cma_core_store::creation_settlement::settle_lifecycle(
+        operations,
+        session,
+        id,
+        filter,
+        update,
+        async |operations, session, id, token, predicate, update| {
+            transition_claimed_outcome(operations, session, id, token, predicate, update)
+                .await
+                .map(|outcome| outcome == TransitionOutcome::Applied)
+        },
+        claim_identity,
+        |message| GuardedWriteError::Invalid(message.into()),
+    )
+    .await
+}
 
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
 

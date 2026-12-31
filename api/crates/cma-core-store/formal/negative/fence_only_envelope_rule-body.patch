@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -96,3 +96,3 @@
+ pub fn fence_only_envelope(fields: usize) -> bool {
+-    fields == 1
++    fields <= 1
+ }

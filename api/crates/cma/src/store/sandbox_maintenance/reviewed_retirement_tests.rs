@@ -160,7 +160,7 @@ async fn child_publication_between_snapshot_and_retirement_prevents_admission() 
     store.create_agent(child.clone()).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let sources = CapturedActivities::capture(&store, &member.sandbox_id, &mut scope)
+    let sources = evidence::capture_activities(&store, &member.sandbox_id, &mut scope)
         .await
         .unwrap();
     let prior = child.revision;

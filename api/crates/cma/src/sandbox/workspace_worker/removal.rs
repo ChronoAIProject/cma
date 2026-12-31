@@ -13,6 +13,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, AgentSlot};
 
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
@@ -241,16 +243,7 @@ pub(super) fn removal_parent_blocker(
     if authorities
         .iter()
         .filter_map(|authority| authority.parent())
-        .any(|original| {
-            original.id == parent.id
-                && (original.owner != parent.owner
-                    || original.status != parent.status
-                    || original.runtime != parent.runtime
-                    || original.credential.key_generation != parent.credential.key_generation
-                    || original.lifecycle.runtime_generation_high_water
-                        != parent.lifecycle.runtime_generation_high_water
-                    || !super::same_parent_operation(original, parent))
-        })
+        .any(|original| super::parent_authority_changed(original, parent))
     {
         return Some(WorkerFailure::retryable(
             "Workspace parent runtime authority changed",
@@ -412,6 +405,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 
@@ -446,10 +440,15 @@ impl WorkspaceWorker {
         {
             return Ok(false);
         }
-        self.dependencies
+        let removed = self
+            .dependencies
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await
+            .await?;
+        if removed {
+            Operation::workspace_finished(workspace, End::Succeeded);
+        }
+        Ok(removed)
     }
 }
 

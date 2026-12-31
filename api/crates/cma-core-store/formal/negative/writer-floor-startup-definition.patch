@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules_spec.rs
++++ b/src/work_schema/writer_floor/rules_spec.rs
+@@ -33,3 +33,3 @@
+         Some(retained) => (equal.ensures((retained, expected), true) && state is Accepted)
+-            || (equal.ensures((retained, expected), false) && state is Malformed),
++            || equal.ensures((retained, expected), false),
+     }

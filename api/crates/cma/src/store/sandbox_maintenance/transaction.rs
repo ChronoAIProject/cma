@@ -16,16 +16,14 @@ use super::super::sandbox_events::{
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::super::sandboxes::read_sandbox;
 use super::evidence::{
-    fence_live_agents, live_activities_with_sources, open_session, scoped::CapturedActivities,
+    fence_live_agents, live_activities_with_sources, open_session, CapturedActivities,
     LogValidation,
 };
 
 mod keep_alive;
-mod reconciliation;
 mod request;
 mod scoped;
 use keep_alive::keep_alive_and_fence_policy;
-pub(super) use reconciliation::reconcile;
 use request::Admission;
 pub(super) use request::MaintenanceRequest;
 #[cfg(test)]
@@ -40,6 +38,36 @@ pub(super) struct MaintenanceReceipt {
     pub(super) outcome: SandboxMaintenanceOutcome,
     pub(super) refusal: Option<Refusal>,
     pub(super) next_legacy_proof: Option<Box<Agent>>,
+}
+
+pub(super) async fn reconcile(
+    store: &MongoSandboxStore,
+    receipt: &MaintenanceReceipt,
+    snapshot_time: mongodb::bson::Timestamp,
+) -> Result<bool, SandboxStoreError> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(snapshot_time)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    cma_core_store::sandbox_storage::maintenance_reconciliation::reconcile(
+        store,
+        &store.sandboxes,
+        &mut session,
+        &receipt.sandbox,
+        receipt.event.as_ref(),
+        read_sandbox,
+        |store, event, session| {
+            Box::pin(
+                crate::store::sandbox_events::reconcile_event_with_snapshot_session(
+                    store, event, session,
+                ),
+            )
+        },
+    )
+    .await
 }
 
 impl MaintenanceReceipt {

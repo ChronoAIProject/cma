@@ -102,3 +102,75 @@ fn terminal_events_require_the_exact_commit_and_failure() {
         &WorkspaceEvent::Removed { id: "workspace-b" },
     ));
 }
+
+#[test]
+fn ready_transition_requires_the_prepared_workspace_parent() {
+    use cma_core_store::sandbox_transaction_validation::rules::{
+        workspace_ready_transition, ReadyWorkspace, ReadyWrite,
+    };
+    use cma_sandbox_domain::status::WorkspaceStatus;
+
+    let prepared = ReadyWorkspace {
+        status: WorkspaceStatus::Preparing,
+        owner: "owner-a",
+        sandbox_id: "sbx-a",
+    };
+    let ready = ReadyWorkspace {
+        status: WorkspaceStatus::Ready,
+        ..prepared
+    };
+    assert_eq!(
+        workspace_ready_transition(&prepared, &ready),
+        ReadyWrite::ReadParent {
+            sandbox_id: "sbx-a"
+        },
+    );
+    assert_eq!(
+        workspace_ready_transition(&ready, &prepared),
+        ReadyWrite::Skip
+    );
+    assert_eq!(
+        workspace_ready_transition(&ready, &ready),
+        ReadyWrite::Refuse
+    );
+    for changed in [
+        ReadyWorkspace {
+            owner: "owner-b",
+            ..ready
+        },
+        ReadyWorkspace {
+            sandbox_id: "sbx-b",
+            ..ready
+        },
+    ] {
+        assert_eq!(
+            workspace_ready_transition(&prepared, &changed),
+            ReadyWrite::Refuse
+        );
+    }
+}
+
+#[test]
+fn ready_parent_requires_the_owner_before_checking_bootstrap() {
+    use cma_core_store::sandbox_transaction_validation::rules::{
+        workspace_ready_parent, ReadyParent,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    assert_eq!(
+        workspace_ready_parent("a", "b", SandboxStatus::Active),
+        ReadyParent::Refuse
+    );
+    assert_eq!(
+        workspace_ready_parent("a", "b", SandboxStatus::Provisioning),
+        ReadyParent::Refuse
+    );
+    assert_eq!(
+        workspace_ready_parent("a", "a", SandboxStatus::Active),
+        ReadyParent::Active
+    );
+    assert_eq!(
+        workspace_ready_parent("a", "a", SandboxStatus::Provisioning),
+        ReadyParent::CheckBootstrap
+    );
+}

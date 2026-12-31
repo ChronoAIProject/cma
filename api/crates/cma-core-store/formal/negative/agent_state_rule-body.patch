@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -124,3 +124,3 @@
+ ) -> bool {
+-    status_equal && stored_pending == Some(pending) && !matches!(generation_equal, Some(false))
++    status_equal && stored_pending == Some(pending) && matches!(generation_equal, Some(true))
+ }

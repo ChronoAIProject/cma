@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn removal_keeps_its_children(request: RemovalRequest, matches_admitted: bool) -> bool {
+-    matches_admitted || !matches!(request, RemovalRequest::Continues)
++    true
+ }

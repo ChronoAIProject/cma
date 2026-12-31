@@ -1,6 +1,6 @@
 use cma_core_store::segment_output_page::rules::{
-    observed_page_complete, output_cursor, output_page, page_bookends, page_complete, row_budget,
-    row_matches, totals_match, OutputCursor, OutputPage, OutputTotals, OutputTransition,
+    observed_page_complete, output_cursor, output_page, output_row, page_bookends, page_complete, row_budget,
+    row_matches, totals_match, OutputCursor, OutputPage, OutputRow, OutputTotals, OutputTransition,
 };
 use vstd::prelude::*;
 
@@ -101,6 +101,17 @@ verus! {
             assert(observations@.len() == expected);
             assert forall|i: int| 0 < i < observations@.len() implies
                 (#[trigger] observations@[i]).before@ =~= observations@[i - 1].after@ by {};
+        }
+    }
+
+    fn row(from: u64, bytes: usize, added: usize, rows: u64, expected: u64, limit: usize) {
+        let third = output_row(7, 10, 5, 2, 3, 20);
+        assert(third == Some(OutputRow { bytes: 15, ordinal: 9 })); // checks output_row_rule with segment_output_page_client::row in segment_output_page::an_admitted_row_takes_the_next_ordinal
+        let excess = output_row(7, 10, 5, 3, 3, 20);
+        let overflow = output_row(u64::MAX, 10, 5, 1, 3, 20);
+        assert(excess.is_none() && overflow.is_none());
+        if let Some(row) = output_row(from, bytes, added, rows, expected, limit) {
+            assert(row.ordinal as int == from as int + rows as int && row.bytes <= limit);
         }
     }
 }

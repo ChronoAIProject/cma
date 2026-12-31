@@ -1,0 +1,7 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -79,3 +79,3 @@
+         match row {
+-            CohortRow::Invalid => decoded.is_err(),
++            CohortRow::Invalid => true,
+             CohortRow::Process(command) => decoded.is_ok() && decoded->Ok_0 == command,

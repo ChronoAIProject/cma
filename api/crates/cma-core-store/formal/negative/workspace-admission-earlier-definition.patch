@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -17,3 +17,3 @@
+     &&& (kind is Manual ==> earlier is Skip)
+-    &&& (!(kind is Manual) && origin is Manual ==> earlier is Refuse)
++    &&& (!(kind is Manual) && origin is Manual ==> !(earlier is Skip))
+     &&& (!(kind is Manual) && !(origin is Manual) ==> earlier is Read)

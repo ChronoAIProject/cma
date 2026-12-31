@@ -1,5 +1,6 @@
 //! Unknown-commit witness reconciliation for startup rollback operations.
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::transaction_terminal::QuarantineScope;
 
 /// Reserve bounded cleanup capacity immediately before admitting a member write

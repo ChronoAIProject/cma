@@ -125,4 +125,77 @@ verus! {
     ) -> bool {
         matches <==> (member.0@, member.1@) == (retained.0@, retained.1@)
     }
+
+    pub open spec fn startup_child_rule(
+        parent: (&str, &str, Option<&str>), agent: (&str, &str, Option<&str>), status: AgentStatus,
+        lease_matches: bool, receipt: (&str, Option<&str>, bool), admitted: bool,
+    ) -> bool {
+        admitted <==> {
+            &&& startup_lineage_rule(parent, agent, status, true)
+            &&& lease_matches
+            &&& startup_receipt_rule(receipt.0, receipt.1, receipt.2, true)
+        }
+    }
+
+    pub open spec fn startup_failure_class_rule(
+        route: StartupFailureRoute, no_runtime_effects: bool, result: Result<Option<&'static str>, ()>,
+    ) -> bool {
+        match route {
+            StartupFailureRoute::Original => result == Ok::<Option<&'static str>, ()>(None),
+            StartupFailureRoute::RequireNoRuntimeEffects { class } => {
+                &&& (result is Ok) <==> no_runtime_effects
+                &&& result matches Ok(chosen) ==> chosen == Some(class)
+            },
+            StartupFailureRoute::Conflict => result is Err,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn detached_home_step_rule<H, Q, P, F: FnOnce(&H, Q) -> bool, G: FnOnce(&H, P) -> bool>(
+        stored: DetachedStoredHome<H>, request: Q, receipt: P, same_request: F, same_receipt: G,
+        step: DetachedHomeStep<H>,
+    ) -> bool {
+        match stored {
+            DetachedStoredHome::Install => step is Install,
+            DetachedStoredHome::CheckRequest(home) => exists|same: bool|
+                #[trigger] same_request.ensures((&home, request), same)
+                    && (if same { step == DetachedHomeStep::Bind(home) } else { step is Conflict }),
+            DetachedStoredHome::CheckReceipt(home) => exists|same: bool|
+                #[trigger] same_receipt.ensures((&home, receipt), same)
+                    && (if same { step is Keep } else { step is Conflict }),
+            DetachedStoredHome::Conflict => step is Conflict,
+        }
+    }
+
+    pub open spec fn same_cleanup_member(member: (&str, &str), retained: (&str, &str)) -> bool {
+        member.0@ == retained.0@ && member.1@ == retained.1@
+    }
+
+    pub open spec fn lists_cleanup_member(members: Seq<(&str, &str)>, retained: (&str, &str)) -> bool {
+        exists|i: int| 0 <= i < members.len() && same_cleanup_member(#[trigger] members[i], retained)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn detached_cleanup_rule<C, O, F: FnOnce(C, O) -> bool>(
+        cleanup: Option<(C, &[(&str, &str)])>, origin: O, retained: (&str, &str), same_claim: F, admitted: bool,
+    ) -> bool {
+        match cleanup {
+            None => !admitted,
+            Some((claim, members)) => exists|same: bool| #[trigger] same_claim.ensures((claim, origin), same)
+                && (admitted <==> same && lists_cleanup_member(members@, retained)),
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn home_cleanup_target_rule<C, N, F: FnOnce(&C, &N) -> bool>(
+        cleanup: Option<C>, native: Option<N>, same_request: F, target: Result<Option<(N, C)>, ()>,
+    ) -> bool {
+        match (cleanup, native) {
+            (None, _) => target == Ok::<Option<(N, C)>, ()>(None),
+            (Some(cleanup), Some(native)) => exists|same: bool|
+                #[trigger] same_request.ensures((&cleanup, &native), same)
+                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target is Err }),
+            (Some(_), None) => target is Err,
+        }
+    }
 }

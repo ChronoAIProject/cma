@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules.rs
++++ b/src/work_claim_authority/rules.rs
+@@ -26,3 +26,3 @@
+     match until {
+-        Some(until) => AcquisitionDeadline::Future(until),
++        Some(until) => AcquisitionDeadline::Future(0),
+         None => AcquisitionDeadline::Due,

@@ -1,5 +1,6 @@
 use cma_core_store::segment_response_window::rules::{
-    binding_matches, response_window_end, response_window_plan, response_window_witness, Lineage, WindowPlan, WindowWitness,
+    binding_matches, response_window_end, response_window_open, response_window_plan, response_window_witness, Lineage,
+    WindowPlan, WindowWitness,
 };
 use vstd::prelude::*;
 
@@ -56,5 +57,13 @@ verus! {
         if matches!(response_window_witness(turn, first, next, last), WindowWitness::Verified) {
             assert(first == Some(turn) && (next.is_none() || next == last));
         }
+    }
+
+    fn check_gate() {
+        let open = response_window_open(true, || -> (selected: bool) ensures selected { true });
+        assert(open); // checks response_window_gate_rule with segment_response_window_client::check_gate in segment_response_window::a_window_needs_the_reader_and_the_selected_agent
+        let unselected = response_window_open(true, || -> (selected: bool) ensures !selected { false });
+        let off = response_window_open(false, || -> (selected: bool) ensures selected { true });
+        assert(!unselected && !off);
     }
 }

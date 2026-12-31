@@ -82,7 +82,7 @@ fn persisted_status_preserves_corruption_order() {
     }
 }
 
-fn cleanup_fixture() -> NativePoolCleanup {
+pub(super) fn cleanup_fixture() -> NativePoolCleanup {
     let home_policy = doc! {
         "mode": "native_vct_full_home_v2", "storage_class": "fixture-storage", "capacity_gib": 1,
     };
@@ -326,4 +326,108 @@ fn persisted_confirmation_keeps_decode_and_custody_refusals_in_order() {
         confirm_terminal_replay(&row, &expected, None, decoder),
         Err(SandboxStoreError::Corrupt(message)) if message == "invalid op_terminal_result sha256"
     ));
+}
+
+#[test]
+fn a_gone_parent_is_superseded() {
+    use cma_core_store::create_rollback::terminal_custody::settled_parent;
+
+    assert_eq!(settled_parent(Some("row")), Ok("row"));
+    assert_eq!(
+        settled_parent(None::<&str>),
+        Err(SettledCreateRead::Superseded)
+    );
+}
+
+#[test]
+fn a_recorded_cleanup_is_compared_only_when_present() {
+    use cma_core_store::create_rollback::terminal_custody::recorded_cleanup;
+
+    assert_eq!(
+        recorded_cleanup(Some(7), |found| Ok::<_, &str>(found == 7)),
+        Ok(Some(7))
+    );
+    assert_eq!(
+        recorded_cleanup(Some(7), |found| Ok::<_, &str>(found == 8)),
+        Ok(None)
+    );
+    assert_eq!(
+        recorded_cleanup(Some(7), |_| Err::<bool, _>("encoding")),
+        Err("encoding")
+    );
+    assert_eq!(
+        recorded_cleanup(None::<u8>, |_| -> Result<bool, &str> {
+            panic!("a missing record has nothing to compare")
+        }),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_confirmation_reports_custody_before_cleanup() {
+    use cma_core_store::create_rollback::terminal_custody::{
+        settled_confirmation, SettledConfirmation::*,
+    };
+
+    let cleanup_refuses = || Err("cleanup");
+    assert_eq!(
+        settled_confirmation(Some(7), |_| Ok(true), || Ok::<_, &str>(())),
+        Confirmed
+    );
+    assert_eq!(
+        settled_confirmation(Some(7), |_| Ok(true), cleanup_refuses),
+        Failed("cleanup")
+    );
+    assert_eq!(
+        settled_confirmation(Some(7), |_| Ok(false), cleanup_refuses),
+        WrongCustody
+    );
+    assert_eq!(
+        settled_confirmation(Some(7), |_| Err("fence"), cleanup_refuses),
+        Failed("fence")
+    );
+    assert_eq!(
+        settled_confirmation(None::<u8>, |_| Ok(true), cleanup_refuses),
+        WrongCustody
+    );
+}
+
+#[test]
+fn a_replay_needs_a_matching_row_and_its_confirmation() {
+    use cma_core_store::create_rollback::terminal_custody::settled_replay;
+
+    assert_eq!(settled_replay(Some(7), |_| Ok::<_, &str>(())), Ok(true));
+    assert_eq!(settled_replay(Some(7), |_| Err("refused")), Err("refused"));
+    assert_eq!(settled_replay(None::<u8>, |_| Err("refused")), Ok(false));
+}
+
+#[tokio::test]
+async fn an_unread_parent_settles_nothing() {
+    use mongodb::options::{ClientOptions, ServerAddress};
+
+    let options = ClientOptions::builder()
+        .hosts(vec![ServerAddress::Tcp {
+            host: "127.0.0.1".into(),
+            port: Some(1),
+        }])
+        .server_selection_timeout(std::time::Duration::from_millis(20))
+        .build();
+    let client = mongodb::Client::with_options(options).unwrap();
+    let store = cma_core_store::CoreStore::new(client.database("settled_create_fixture"));
+    let mut session = client.start_session().await.unwrap();
+    let decoder = RollbackRecordDecoder {
+        require_schema: |_| panic!("no row was read"),
+        read_lease: |_| panic!("no row was read"),
+    };
+    let read = store
+        .read_settled_create_rollback(
+            &mut session,
+            &layer2_core::SandboxId("sbx-fixture".into()),
+            &lease(),
+            &doc! {},
+            None,
+            decoder,
+        )
+        .await;
+    assert!(matches!(read, Err(SandboxStoreError::Unavailable(_))));
 }

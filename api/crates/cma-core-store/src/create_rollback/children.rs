@@ -57,7 +57,7 @@ pub trait RollbackChildWrites: Sync {
     ) -> Result<(), ApplyError>;
 }
 
-// formal: open — Fail the exact startup child and preserve the guarded update, Sandbox event and optional command settlement order. | create_rollback::failed_child_retains_startup_lineage
+// formal: blocked — Write the failed Agent, the parent event and any command result, in this order. | async write trait, MongoDB session and BSON | Decided by create_rollback::rules::startup_write_authority and create_rollback::rules::startup_publication. The failed Agent comes from CreateStartup::failed_child. | create_rollback::a_failed_child_writes_agent_event_and_command_in_order
 pub async fn fail_agent(
     writes: &impl RollbackChildWrites,
     session: &mut ClientSession,

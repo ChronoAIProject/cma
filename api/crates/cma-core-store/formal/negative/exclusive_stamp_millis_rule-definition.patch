@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -8,3 +8,3 @@
+         &&& (clamped == 0) == (millis <= 0)
+-        &&& millis > 0 ==> (clamped as int) == (millis as int)
++        &&& millis > 0 ==> clamped > 0
+     }

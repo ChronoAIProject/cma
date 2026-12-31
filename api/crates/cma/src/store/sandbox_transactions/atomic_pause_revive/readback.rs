@@ -2,9 +2,15 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
+use cma_core_store::retained_provider_readback::{
+    check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
+    provider_row_matches, read_provider_row, verified_revive_source, ProviderClaimVersion,
+    ReviveAllocation,
+};
+use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
+use layer2_core::sandbox::{Agent, Sandbox};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
@@ -59,44 +65,19 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = verified_revive_source(&sandbox, &row)?;
-        let recovery = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let native = home
-            .receipt
-            .as_ref()
-            .and_then(|receipt| receipt.native_authority.as_ref())
-            .ok_or(SandboxStoreError::Conflict)?;
-        let retained_claim = home
-            .retained_native_claim()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if sandbox.runtime.is_some()
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || Some(recovery.source_generation) != source.provision_generation
-            || recovery.source_generation >= ctx.runtime_generation
-            || allocation_id != sandbox.id.as_str()
-            || claim.as_ref().is_none_or(|claim| {
-                claim.uid != retained_claim.uid
-                    || claim.resource_version != retained_claim.resource_version
-            })
-            || controller
-                .as_ref()
-                .is_some_and(|controller| controller.uid != native.sandbox_uid)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        recovery
-            .validate_for(&sandbox)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        sandbox
-            .require_unpublished_runtime_quiescence()
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        check_revive_provider_source(
+            &sandbox,
+            &row,
+            &ReviveAllocation {
+                allocation_id,
+                generation: ctx.runtime_generation,
+                claim: claim.as_ref().map(|claim| ProviderClaimVersion {
+                    uid: &claim.uid,
+                    resource_version: &claim.resource_version,
+                }),
+                controller_uid: controller.as_ref().map(|controller| controller.uid.as_str()),
+            },
+        )?;
         Ok(Some((sandbox, row)))
     }
 
@@ -111,8 +92,6 @@ impl MongoSandboxStore {
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
         use crate::store::work_schema::sandbox_phase_filter;
-        use mongodb::bson::Bson;
-        use mongodb::options::ReadConcern;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != kind
@@ -129,31 +108,17 @@ impl MongoSandboxStore {
         } else {
             doc! {}
         };
-        let Some(row) = self
-            .sandboxes
-            .find_one(doc! {"$and": [phase, evidence, deadline]})
-            .read_concern(ReadConcern::majority())
+        let Some(row) = read_provider_row(&self.sandboxes, phase, evidence, deadline)
             .await
             .map_err(db_unavailable)?
         else {
             return Ok(None);
         };
-        let numeric = |field| match row.get(field) {
-            Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
-            Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
-            _ => None,
-        };
-        let attempt = if row.contains_key("op_attempt") {
-            numeric("op_attempt")
-        } else {
-            Some(0)
-        };
         let target = row
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if attempt != Some(u64::from(ctx.attempt))
-            || numeric("runtime_generation") != Some(ctx.runtime_generation)
+        if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
             || target.as_ref() != Some(&ctx.quiescence_target)
         {
             return Ok(None);
@@ -240,10 +205,11 @@ impl MongoSandboxStore {
             let lease =
                 bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
-            let credential_renewal = ReviveCredentialRenewal::admitted(&row, &sandbox)?;
+            let credential_renewal =
+                ReviveCredentialRenewal::admitted(&row, &sandbox).map_err(ApplyError::Domain)?;
             let tombstones = match row.get("op_revive_dispatch") {
                 Some(value) => {
-                    bson::deserialize_from_bson::<ReviveBatchDispatch>(value.clone())
+                    decode_revive_dispatch(value)
                         .map_err(|error| corrupt(error.to_string()))?
                         .tombstones
                 }
@@ -296,49 +262,19 @@ impl MongoSandboxStore {
         sandbox: &Sandbox,
         session: &mut ClientSession,
     ) -> Result<Vec<Agent>, ApplyError> {
-        use crate::store::agents::read_agent;
-        use layer2_core::sandbox::{store::MAX_SANDBOX_LIFECYCLE_AGENTS, AgentStatus};
-
-        let mut cursor = self
-            .agents
-            .find(doc! {
-                "sandbox_id": sandbox.id.as_str(),
-                "status": "paused",
-            })
-            .sort(doc! {"_id": 1})
-            .limit(MAX_SANDBOX_LIFECYCLE_AGENTS as i64 + 1)
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut agents = Vec::new();
-        while let Some(row) = cursor.next(&mut *session).await {
-            let row = row.map_err(ApplyError::Driver)?;
-            if agents.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
-                return Err(corrupt("too many Agents for retained Revive".into()));
-            }
-            let agent = read_agent(&row).map_err(ApplyError::Domain)?;
-            if agent.sandbox_id != sandbox.id
-                || agent.owner != sandbox.owner
-                || agent.status != AgentStatus::Paused
-            {
-                return Err(conflict());
-            }
-            agents.push(agent);
-        }
-        Ok(agents)
+        read_paused_agents(
+            &self.agents,
+            session,
+            sandbox.id.as_str(),
+            sandbox.owner.as_str(),
+            crate::store::agents::read_agent,
+        )
+        .await
+        .map_err(|error| match error {
+            RetainedReviveAgentReadError::Domain(error) => ApplyError::Domain(error),
+            RetainedReviveAgentReadError::Driver(error) => ApplyError::Driver(error),
+        })
     }
-}
-
-fn verified_revive_source<'a>(
-    sandbox: &'a Sandbox,
-    row: &Document,
-) -> Result<&'a RuntimeBinding, SandboxStoreError> {
-    sandbox
-        .lifecycle
-        .suspended_runtime
-        .as_deref()
-        .filter(|source| row.get_str("runtime_image").ok() == Some(source.runtime_version.as_str()))
-        .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
 }
 
 #[cfg(test)]
@@ -346,7 +282,7 @@ impl MongoSandboxStore {
     pub(crate) fn fixture_verified_revive_source<'a>(
         sandbox: &'a Sandbox,
         row: &Document,
-    ) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+    ) -> Result<&'a layer2_core::sandbox::RuntimeBinding, SandboxStoreError> {
         verified_revive_source(sandbox, row)
     }
 }
@@ -356,29 +292,11 @@ pub(super) fn read_revive_authority(
     generation: u64,
     payload_sha256: &str,
 ) -> Result<(Sandbox, ReviveBatchDispatch), ApplyError> {
-    let dispatch: ReviveBatchDispatch = bson::deserialize_from_bson(
-        row.get("op_revive_dispatch")
-            .cloned()
-            .ok_or_else(conflict)?,
-    )
-    .map_err(|error| corrupt(error.to_string()))?;
+    let dispatch = decode_revive_dispatch(row.get("op_revive_dispatch").ok_or_else(conflict)?)
+        .map_err(|error| corrupt(error.to_string()))?;
     let sandbox = read_sandbox(row).map_err(ApplyError::Domain)?;
-    let source = sandbox
-        .lifecycle
-        .suspended_runtime
-        .as_ref()
-        .ok_or_else(conflict)?;
-    if dispatch.payload_sha256 != payload_sha256
-        || dispatch.runtime_id != source.runtime_id
-        || source.boot_id.as_ref() == Some(&dispatch.boot_id)
-        || sandbox.lifecycle.runtime_generation_high_water != generation
-        || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
-        || sandbox
-            .retained_home_recovery()
-            .is_none_or(|home| home.home_identity != dispatch.home_identity)
-    {
-        return Err(conflict());
-    }
+    check_revive_publication(row, &sandbox, &dispatch, generation, payload_sha256)
+        .map_err(ApplyError::Domain)?;
     Ok((sandbox, dispatch))
 }
 

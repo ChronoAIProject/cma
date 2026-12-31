@@ -1,5 +1,6 @@
 //! Atomic Mongo scheduling for owner-authorized agent stop and deletion.
 
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest, SandboxStoreError,

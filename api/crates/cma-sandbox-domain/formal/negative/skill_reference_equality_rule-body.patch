@@ -1,0 +1,9 @@
+--- a/src/profiles/agent.rs
++++ b/src/profiles/agent.rs
+@@ -98,5 +98,5 @@
+             (None, None) => true,
+             (Some(left), Some(right)) => left.as_str() == right.as_str(),
+-            _ => false,
++            _ => true,
+         }
+ }

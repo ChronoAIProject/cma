@@ -1,26 +1,29 @@
 use cma_core_store::conversation_reopen_fence::{
-    apply, reopen_update, restart_filter, rules::reopen_plan, ReopenWrite, RestartFilter,
+    apply, reopen_update, restart_filter,
+    rules::{reopen_match, reopen_plan},
+    ReopenWrite, RestartFilter,
 };
 use mongodb::bson::doc;
 
 #[tokio::test]
 async fn reopen_fences_agent_before_sandbox_and_stops_on_refusal() {
-    for (current, restart, refused, expected, effects) in [
-        (false, Some(17), false, Err("stale"), &[][..]),
-        (true, Some(17), true, Err("unmatched"), &[("agent", 17)]),
+    for (validation, restart, refused, expected, effects) in [
+        (Err("invalid guard"), Some(17), false, Err("stale"), &[][..]),
+        (Err("invalid guard"), None, false, Err("stale"), &[][..]),
+        (Ok(()), Some(17), true, Err("unmatched"), &[("agent", 17)]),
         (
-            true,
+            Ok(()),
             Some(17),
             false,
             Ok(()),
             &[("agent", 17), ("sandbox", 0)],
         ),
-        (true, None, false, Ok(()), &[("sandbox", 0)]),
+        (Ok(()), None, false, Ok(()), &[("sandbox", 0)]),
     ] {
         let mut recorded = Vec::new();
         let result = apply(
             &mut recorded,
-            reopen_plan(current, restart),
+            reopen_plan(validation, restart),
             || "stale",
             |recorded, write| async move {
                 match write {
@@ -72,4 +75,12 @@ fn restart_filter_keeps_original_field_order_and_values() {
         reopen_update(),
         doc! {"$inc": {"agent_conversation_reopen_fence": 1_i64}}
     );
+}
+
+#[test]
+fn reopen_requires_exactly_one_record_match() {
+    assert!(!reopen_match(0));
+    assert!(reopen_match(1));
+    assert!(!reopen_match(2));
+    assert!(!reopen_match(u64::MAX));
 }

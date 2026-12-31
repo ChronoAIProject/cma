@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -78,3 +78,3 @@
+     if current < i64::MAX as u64 {
+-        Some(current + 1)
++        Some(current)
+     } else {

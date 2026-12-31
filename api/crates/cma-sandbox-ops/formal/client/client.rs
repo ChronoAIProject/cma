@@ -508,8 +508,8 @@ mod review_client;
 
 mod runtime_mapping_rules_client;
 
-mod startup_hold_sweep;
 mod runtime_proof_scope;
+mod startup_hold_sweep;
 
 mod reconciliation_telemetry_client;
 
@@ -520,3 +520,6 @@ mod authority_client;
 mod suggestion_response_rules_client;
 
 mod retained_custody_client;
+
+#[path = "revive_acquisition_client.rs"]
+mod revive_acquisition;

@@ -34,6 +34,12 @@ impl CoreStore {
         )
     }
 
+    // formal: no decision — Construct the database's default handle for raw operation claim rows.
+    pub(crate) fn operation_documents(&self) -> Collection<Document> {
+        self.database
+            .collection(crate::operation_claims::OPERATIONS)
+    }
+
     // formal: no decision — Construct the existing majority handle for the owned command collection.
     pub(crate) fn command_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, AGENT_COMMANDS)
@@ -67,6 +73,11 @@ impl CoreStore {
     // formal: no decision — Construct the existing majority handle for owned Sandbox session rows.
     pub(crate) fn sandbox_sessions(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_SESSIONS)
+    }
+
+    // formal: no decision — Construct the existing majority handle for owned Sandbox control rows.
+    pub(crate) fn sandbox_controls(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, SANDBOX_CONTROLS)
     }
 
     // formal: no decision — Construct the existing majority handle for owned Sandbox event rows.
@@ -116,6 +127,7 @@ pub const AGENTS: &str = "agents";
 pub const SANDBOXES: &str = "sandboxes";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
+const SANDBOX_CONTROLS: &str = "sandbox_controls";
 pub(crate) const WORKSPACES: &str = "workspaces";
 pub(crate) const WORKTREES: &str = "worktrees";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

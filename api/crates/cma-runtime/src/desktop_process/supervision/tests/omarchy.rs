@@ -34,7 +34,7 @@ async fn waits_for_the_current_launchers_readiness_marker() {
 
 #[tokio::test]
 async fn installs_and_recovers_the_default_theme() {
-    run_checks("test_default_theme_cold_and_recovery(*sys.argv[1:])").await;
+    run_checks("test_default_theme_cold_and_recovery(sys.argv[2])").await;
 }
 
 #[tokio::test]

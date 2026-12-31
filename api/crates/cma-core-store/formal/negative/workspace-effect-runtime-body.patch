@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules.rs
++++ b/src/workspace_effect_target/rules.rs
+@@ -72,3 +72,3 @@
+     match (effect_generation(observed, retained), boot, home) {
+-        (Some(generation), Some(boot), Some(home)) if !boot.is_empty() => Some(EffectRuntime {
++        (Some(generation), Some(boot), Some(home)) if boot.is_empty() => Some(EffectRuntime {
+             generation,

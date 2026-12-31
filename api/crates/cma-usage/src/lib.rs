@@ -24,6 +24,8 @@ pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod completeness_contract;
+pub mod completeness_delivery;
+pub mod completeness_prefix;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
 pub mod deployment_capacity;
