@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    if !sandbox_work_owner_rule(previous, holder, fence, true) {
++    if before < u32::MAX && !sandbox_work_owner_rule(previous, holder, fence, true) {
+         &&& result == Err(SandboxModelError::InvalidValue { field: "sandbox.work.fence" })

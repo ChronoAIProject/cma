@@ -1,14 +1,20 @@
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use super::SandboxModelError;
+use work_schedule::{claim_sandbox_work, retry_sandbox_work, sandbox_work_due, sandbox_work_owns};
 
 pub use crate::retirement_credential::{RetirementAuthorityVersion, RetirementCredentialRecovery};
 
 // A stopped retirement keeps the failing step for a revision-fenced operator
 // retry. A distant due time also keeps older workers from claiming the row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
 
 mod work_lease_record;
+pub mod work_schedule;
 pub use work_lease_record::SandboxWorkLease;
 
 /// Durable scheduling and fencing state for lifecycle work.
@@ -48,43 +54,31 @@ impl SandboxWorkState {
         }
     }
 
-    // formal: open — Prove the parked sentinel and both retained time bounds.
+    // formal: core — Check the parked sentinel and both retained schedule times. | provision::work_schedule::sandbox_work_due
     pub fn is_due(&self, now: &str) -> bool {
-        self.ready_at != RETIREMENT_STOPPED
-            && self.ready_at.as_str() <= now
-            && self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+        sandbox_work_due(&self.ready_at, &self.lease, now)
     }
 
-    // formal: open — Prove refusal precedence and exact fenced successor publication.
+    // formal: core — Check admission and publish the exact fenced lease on success. | provision::work_schedule::claim_sandbox_work
     pub fn claim(
         &mut self,
         holder: String,
         now: &str,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        if holder.trim().is_empty() || expires_at.as_str() <= now || !self.is_due(now) {
-            return Err(SandboxModelError::invalid_value("sandbox.work.lease"));
-        }
-        let fence = self.next_fence;
-        self.next_fence = fence
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("sandbox.work.next_fence"))?;
-        self.lease = Some(SandboxWorkLease {
+        claim_sandbox_work(
+            &self.ready_at,
+            &mut self.lease,
+            &mut self.next_fence,
             holder,
-            fence,
+            now,
             expires_at,
-        });
-        Ok(fence)
+        )
     }
 
-    // formal: open — Prove equality of the caller holder and fence with the retained lease.
+    // formal: core — Match the holder and fence against the actual retained lease. | provision::work_schedule::sandbox_work_owns
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
+        sandbox_work_owns(&self.lease, holder, fence)
     }
 
     pub fn reset_schedule(&mut self, ready_at: String) {
@@ -98,23 +92,21 @@ impl SandboxWorkState {
         self.reset_schedule(ready_at);
     }
 
-    // formal: open — Prove owner fencing, checked attempt count and exact reschedule.
+    // formal: core — Refuse stale ownership before overflow and release the lease when rescheduling. | provision::work_schedule::retry_sandbox_work
     pub fn retry(
         &mut self,
         holder: &str,
         fence: u64,
         ready_at: String,
     ) -> Result<(), SandboxModelError> {
-        if !self.owns(holder, fence) {
-            return Err(SandboxModelError::invalid_value("sandbox.work.fence"));
-        }
-        self.attempts = self
-            .attempts
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("sandbox.work.attempts"))?;
-        self.ready_at = ready_at;
-        self.lease = None;
-        Ok(())
+        retry_sandbox_work(
+            &mut self.lease,
+            &mut self.attempts,
+            &mut self.ready_at,
+            holder,
+            fence,
+            ready_at,
+        )
     }
 }
 

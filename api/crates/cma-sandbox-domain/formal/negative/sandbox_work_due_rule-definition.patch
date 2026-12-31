@@ -1,0 +1,8 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -8,4 +8,3 @@
+ pub open spec fn sandbox_work_due_rule(ready_at: &str, lease: &Option<SandboxWorkLease>, now: &str, due: bool) -> bool {
+-    due == (ready_at@ != RETIREMENT_STOPPED@
+-        && !strict_byte_order(now.spec_bytes(), ready_at.spec_bytes())
++    due == (!strict_byte_order(now.spec_bytes(), ready_at.spec_bytes())
+         && match lease {

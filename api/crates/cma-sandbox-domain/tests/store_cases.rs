@@ -10,6 +10,88 @@ use cma_types::SandboxId;
 use serde_json::json;
 
 #[test]
+fn sandbox_work_claim_preserves_due_boundaries_and_refusal_order() {
+    use cma_sandbox_domain::provision::{SandboxWorkLease, SandboxWorkState, RETIREMENT_STOPPED};
+    use cma_sandbox_domain::SandboxModelError;
+
+    let mut work = SandboxWorkState::settled(RETIREMENT_STOPPED.into());
+    assert!(!work.is_due(RETIREMENT_STOPPED));
+    assert!(!work.is_due("z"));
+
+    work.ready_at = "b".into();
+    assert!(!work.is_due("a"));
+    assert!(work.is_due("b"));
+    work.lease = Some(SandboxWorkLease {
+        holder: "original".into(),
+        fence: 2,
+        expires_at: "c".into(),
+    });
+    assert!(!work.is_due("b"));
+    assert!(work.is_due("c"));
+    work.next_fence = u64::MAX;
+    let prior = work.clone();
+    let invalid = Err(SandboxModelError::InvalidValue {
+        field: "sandbox.work.lease",
+    });
+    assert_eq!(work.claim("\u{2003}".into(), "c", "d".into()), invalid);
+    assert_eq!(work.claim("worker".into(), "c", "c".into()), invalid);
+    assert_eq!(work.claim("worker".into(), "b", "d".into()), invalid);
+    assert_eq!(
+        work.claim("worker".into(), "c", "d".into()),
+        Err(SandboxModelError::InvalidValue {
+            field: "sandbox.work.next_fence",
+        })
+    );
+    assert_eq!(work, prior);
+
+    work.next_fence = 3;
+    let mut expected = work.clone();
+    expected.next_fence = 4;
+    expected.lease = Some(SandboxWorkLease {
+        holder: " worker ".into(),
+        fence: 3,
+        expires_at: "d".into(),
+    });
+    assert_eq!(work.claim(" worker ".into(), "c", "d".into()), Ok(3));
+    assert_eq!(work, expected);
+}
+
+#[test]
+fn sandbox_work_retry_requires_the_exact_owner_and_fence() {
+    use cma_sandbox_domain::provision::SandboxWorkState;
+    use cma_sandbox_domain::SandboxModelError;
+
+    let mut work = SandboxWorkState::settled("a".into());
+    assert_eq!(work.claim("worker".into(), "a", "b".into()), Ok(1));
+    work.attempts = u32::MAX;
+    let prior = work.clone();
+    let stale = Err(SandboxModelError::InvalidValue {
+        field: "sandbox.work.fence",
+    });
+    assert!(!work.owns("other", 1));
+    assert!(!work.owns("worker", 2));
+    assert!(work.owns("worker", 1));
+    assert_eq!(work.retry("other", 1, "c".into()), stale);
+    assert_eq!(work.retry("worker", 2, "c".into()), stale);
+    assert_eq!(
+        work.retry("worker", 1, "c".into()),
+        Err(SandboxModelError::InvalidValue {
+            field: "sandbox.work.attempts",
+        })
+    );
+    assert_eq!(work, prior);
+
+    work.attempts -= 1;
+    let mut expected = work.clone();
+    expected.ready_at = "c".into();
+    expected.attempts = u32::MAX;
+    expected.lease = None;
+    assert_eq!(work.retry("worker", 1, "c".into()), Ok(()));
+    assert_eq!(work, expected);
+    assert!(!work.owns("worker", 1));
+}
+
+#[test]
 fn work_lease_grants_use_exact_remaining_authority() {
     use cma_sandbox_domain::store::work_lease::{
         rules::checked_work_lease_remaining, WorkLeaseGrant,

@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -19,3 +19,3 @@
+         None => false,
+-        Some(current) => current.holder@ == holder@ && current.fence == fence,
++        Some(current) => current.holder@ == holder@ && current.fence >= fence,
+     }

@@ -2623,6 +2623,11 @@ text = "Own retained Sandbox work scheduling, lease authority, and retirement cr
 items = [
     "provision",
     "provision::RETIREMENT_STOPPED",
+    "provision::work_schedule",
+    "provision::work_schedule::claim_sandbox_work",
+    "provision::work_schedule::retry_sandbox_work",
+    "provision::work_schedule::sandbox_work_due",
+    "provision::work_schedule::sandbox_work_owns",
     "provision::RetirementAuthorityVersion",
     "provision::RetirementAuthorityVersion::grant",
     "provision::RetirementAuthorityVersion::granted_at_ms",

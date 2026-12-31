@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -77,3 +77,3 @@
+         return Err(SandboxModelError::InvalidValue {
+-            field: "sandbox.work.fence",
++            field: "sandbox.work.attempts",
+         });

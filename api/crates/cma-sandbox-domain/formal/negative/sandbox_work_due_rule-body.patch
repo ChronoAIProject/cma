@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -12,3 +12,3 @@
+ pub fn sandbox_work_due(ready_at: &str, lease: &Option<SandboxWorkLease>, now: &str) -> bool {
+-    if ready_at == RETIREMENT_STOPPED || activity_ids_ordered(now.as_bytes(), ready_at.as_bytes()) {
++    if activity_ids_ordered(now.as_bytes(), ready_at.as_bytes()) {
+         return false;
