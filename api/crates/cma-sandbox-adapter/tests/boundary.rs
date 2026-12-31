@@ -889,3 +889,6 @@ mod guarded_mutation;
 
 #[path = "boundary/credential_rotation.rs"]
 mod credential_rotation;
+
+#[path = "boundary/memory_preparation.rs"]
+mod memory_preparation;

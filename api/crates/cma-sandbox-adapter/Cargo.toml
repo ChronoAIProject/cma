@@ -1267,3 +1267,11 @@ items = [
     "credential_rotation_policy::CredentialReceiptDisposition::NotInstalled",
     "credential_rotation_policy::CredentialReceiptDisposition::Installed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original installed preparation exception for in-memory Agent and empty Workspace startup."
+items = [
+    "memory_preparation", "memory_preparation::prepared_agent_without_credential",
+    "memory_preparation::prepared_workspace_without_credential",
+]

@@ -520,3 +520,5 @@ mod resume_placement;
 mod guarded_mutation;
 
 mod credential_rotation;
+
+mod memory_preparation;

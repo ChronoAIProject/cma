@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::process;
-use super::state::{digest, runtime_home, safe_identity, successful_commands};
+use super::state::{digest, require_credential, runtime_home, safe_identity, successful_commands};
 use super::MemoryRuntime;
 use crate::wire::v4::{
     InitializeWorkspacePayload, InitializeWorkspaceReceipt, PublishedWorkspace,
@@ -72,7 +72,16 @@ pub(super) fn initialize(
     request: &InitializeWorkspacePayload,
     refuse_source: impl FnOnce() -> crate::Result<()>,
 ) -> crate::Result<InitializeWorkspaceReceipt> {
-    super::preparation::require_workspace_initialization(runtime, request)?;
+    if !cma_sandbox_adapter::memory_preparation::prepared_workspace_without_credential(
+        &request.workspace.name,
+        &request.workspace.source,
+        request.workspace.repository_connection_id.is_some(),
+        !request.setup.commands.is_empty(),
+        runtime.installation_ready,
+        runtime.prepared_install.is_some(),
+    ) {
+        require_credential(runtime)?;
+    }
     super::bootstrap::validate_commands(&request.setup)?;
     let workspace = plan(runtime, &request.workspace)?;
     refuse_source()?;

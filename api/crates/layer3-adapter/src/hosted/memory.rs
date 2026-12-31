@@ -35,8 +35,6 @@ mod home;
 mod mutations;
 #[path = "memory_observations.rs"]
 mod observations;
-#[path = "memory_preparation.rs"]
-mod preparation;
 #[path = "memory_prepared_bootstrap.rs"]
 mod prepared_bootstrap;
 #[path = "memory_probes.rs"]

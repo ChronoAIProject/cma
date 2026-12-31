@@ -1,4 +1,4 @@
-use super::state::{runtime_home, safe_identity};
+use super::state::{require_credential, runtime_home, safe_identity};
 use super::{MemoryAgent, MemoryRuntime};
 use crate::wire::v4::{
     AgentProcessPlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt,
@@ -13,7 +13,12 @@ pub(super) fn open(
     request: &OpenAgentCompletePayload,
     fence: u64,
 ) -> crate::Result<OpenAgentCompleteReceipt> {
-    super::preparation::require_preparation(runtime)?;
+    if !cma_sandbox_adapter::memory_preparation::prepared_agent_without_credential(
+        runtime.installation_ready,
+        runtime.prepared_install.is_some(),
+    ) {
+        require_credential(runtime)?;
+    }
     let resources =
         super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
     let conversation_name = format!(
