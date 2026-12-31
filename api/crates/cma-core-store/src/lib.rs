@@ -86,6 +86,7 @@ pub mod work_lease_update;
 pub mod workspace_admission_retry;
 pub mod workspace_numbered_renewal;
 pub mod workspace_orphan_deferral;
+pub mod workspace_publication_save;
 pub mod workspace_removal_child_finality;
 pub mod workspace_worker_store;
 pub mod worktrees;

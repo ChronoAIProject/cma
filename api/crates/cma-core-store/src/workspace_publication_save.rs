@@ -1,24 +1,15 @@
-//! Persist ordinary Workspace execution state under its parent fence.
+//! Persist the guarded Workspace state and observe an uncertain publication.
 
-use super::super::{retry_workspace_write, workspace_deadline, FenceError};
-use super::*;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Workspace};
+use mongodb::{
+    bson::{doc, Document},
+    options::ReadConcern,
+    ClientSession, Collection,
+};
 
-pub(in crate::store) async fn save(
-    store: &MongoSandboxStore,
-    current: &Workspace,
-    workspace: &Workspace,
-) -> Result<(), SandboxStoreError> {
-    let stage = retry_stage(store.workspace_authority_retry, current, workspace);
-    let observe = stage.is_some();
-    // The scoped parent fence can abort any Workspace publication before commit.
-    let deadline = workspace_deadline(current)?;
-    retry_workspace_write(deadline, stage.unwrap_or("workspace_save"), || {
-        save_once(store, current.revision, workspace, observe)
-    })
-    .await
-}
+use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT_SCHEMA_VERSION};
 
-fn retry_stage(
+pub fn retry_stage(
     workspace_authority_retry: bool,
     current: &Workspace,
     workspace: &Workspace,
@@ -41,68 +32,49 @@ fn retry_stage(
     })
 }
 
-async fn save_once(
-    store: &MongoSandboxStore,
-    expected: u64,
+pub async fn save_in_transaction<E>(
+    rows: &Collection<Document>,
+    session: &mut ClientSession,
     workspace: &Workspace,
-    observe_unknown: bool,
-) -> Result<(), FenceError> {
-    let mut session = store.client.start_session().await?;
-    start_transaction(&mut session).await?;
-    let outcome = async {
-        super::super::fence_transaction(store, &mut session).await?;
-        let result = store.workspaces.update_one(crate::store::work_schema::query(super::super::workspace(doc! {
+    expected: u64,
+    qualify_filter: impl FnOnce(Document, &str) -> Result<Document, SandboxStoreError>,
+    replacement: impl FnOnce(&Workspace) -> Result<Vec<Document>, SandboxStoreError>,
+) -> Result<(), E>
+where
+    E: From<SandboxStoreError> + From<mongodb::error::Error>,
+{
+    let filter = qualify_filter(
+        doc! {
             "_id":workspace.id.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,
             "revision":signed(expected,"Workspace publication revision").map_err(SandboxStoreError::Corrupt)?,
             "channel_reuse_cleanup_execution":{"$exists":false},
             "owned_workspace_cleanup_admission_v1":{"$exists":false},
-        }, workspace.id.as_str())?), crate::store::work_lease_update::replacement(
-            crate::store::workspaces::workspace_replacement_fields(workspace)?))
-            .session(&mut session).await?;
-        if result.matched_count != 1 { return Err(SandboxStoreError::Conflict.into()); }
-        Ok(())
-    }.await;
-    if let Err(error) = outcome {
-        if let Err(abort) = session.abort_guarded().await {
-            tracing::warn!(error = %abort, "Workspace publication abort was not acknowledged");
-        }
-        return Err(error);
+        },
+        workspace.id.as_str(),
+    )?;
+    let result = rows
+        .update_one(filter, replacement(workspace)?)
+        .session(session)
+        .await?;
+    if !cas_matched_one(result.matched_count) {
+        return Err(SandboxStoreError::Conflict.into());
     }
-    match commit_transaction(&mut session).await {
-        CommitOutcome::Committed => Ok(()),
-        CommitOutcome::Retry(error) => Err(FenceError::Driver(error)),
-        CommitOutcome::Unknown(error) => {
-            if observe_unknown {
-                let durable_target_observed = observe_publication(store, workspace).await;
-                tracing::warn!(
-                    workspace_id = %workspace.id,
-                    target_status = ?workspace.status,
-                    target_operation = ?workspace.operation_kind(),
-                    target_revision = workspace.revision,
-                    durable_target_observed,
-                    "Workspace publication commit remained unknown"
-                );
-            }
-            // Readback is evidence for recovery. The current caller must not
-            // dispatch another effect after an unresolved commit.
-            Err(SandboxStoreError::Unavailable(error.to_string()).into())
-        }
-        CommitOutcome::Failed(error) => {
-            Err(SandboxStoreError::Unavailable(error.to_string()).into())
-        }
-    }
+    Ok(())
 }
 
-async fn observe_publication(store: &MongoSandboxStore, workspace: &Workspace) -> bool {
-    let stored = store
-        .workspaces
+pub async fn observe_publication(
+    rows: &Collection<Document>,
+    workspace: &Workspace,
+    decode: fn(&Document) -> Result<Workspace, SandboxStoreError>,
+) -> bool {
+    let stored = rows
         .find_one(doc! {"_id":workspace.id.as_str()})
         .read_concern(ReadConcern::majority())
         .await
         .ok()
         .flatten()
-        .and_then(|row| crate::store::workspaces::read_workspace(&row).ok());
-    crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
+        .and_then(|row| decode(&row).ok());
+    crate::work_lease_update::workspace_matches(stored.as_ref(), workspace)
 }
 
 #[cfg(test)]
@@ -116,6 +88,7 @@ mod tests {
         ProvisioningExecution, WorkspaceOrigin, WorkspacePrepareRecovery,
         WorkspacePrepareRecoveryAttempt, WorkspaceSource, WorkspaceWorkState,
     };
+    use layer2_core::sandbox::{TypedFailure, WorkspaceStatus};
     use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
 
     fn sample_workspace(status: WorkspaceStatus) -> Workspace {
