@@ -2,6 +2,13 @@ use super::*;
 use crate::{cloned, distinct};
 
 #[test]
+fn public_nonblank_uses_unicode_whitespace() {
+    assert!(!cma_types::nonblank(""));
+    assert!(!cma_types::nonblank("\t\u{2003}\u{00a0}"));
+    assert!(cma_types::nonblank("\u{2003}é\u{00a0}"));
+}
+
+#[test]
 fn context_scope_and_error_variants() {
     let context = |issuer: &str, subject: &str, credential: &str| CredentialContext {
         issuer: issuer.into(),

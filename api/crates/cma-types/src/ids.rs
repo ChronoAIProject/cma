@@ -26,7 +26,7 @@ macro_rules! string_id {
             }
 
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0
@@ -72,7 +72,7 @@ macro_rules! generated_id {
             }
 
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0

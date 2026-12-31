@@ -1,0 +1,7 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -211,3 +211,3 @@
+     ::vstd::prelude::proof! { assert(ALL@.take(index as int) =~= ALL@); }
+-    GrantValues { items, used }
++    GrantValues { items, used: 0 }
+ }

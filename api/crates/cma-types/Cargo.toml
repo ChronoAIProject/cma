@@ -169,6 +169,7 @@ items = [
 check = "exports"
 text = "Define caller, capability, sharing, and access evidence values and evaluate rules over supplied authorization context."
 items = [
+    "nonblank",
     "Authorization",
     "Authorization::allows",
     "Authorization::iter",

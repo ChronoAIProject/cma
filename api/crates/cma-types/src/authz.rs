@@ -62,7 +62,7 @@ pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
     /// An authorization that grants nothing.
-    // Projection — Start with no capabilities.
+    // Rule — Start with no capabilities.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures grants_nothing(granted_set(&r))))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn none() -> Self {
@@ -70,44 +70,36 @@ impl Authorization {
     }
 
     /// Build an authorization from verified capabilities.
-    // formal: blocked — Fold every input grant into the mask and rebuild exactly those capabilities in the ordered set.
+    // formal: core — Forward every capability to the verified grant fold and retain the decoded set. | generic IntoIterator and BTreeSet | Collect exactly the decoded prefix with the standard ordered-set constructor. | authz::permissions::grant_values
     pub fn new(capabilities: impl IntoIterator<Item = Capability>) -> Self {
-        let mask = capabilities.into_iter().fold(0, permissions::grants);
-        Self(
-            permissions::ALL
-                .into_iter()
-                .filter(|item| permissions::granted(mask, *item))
-                .collect(),
-        )
+        let values = permissions::grant_values(capabilities.into_iter());
+        Self(values.as_slice().iter().copied().collect())
     }
 
     /// Whether this authority contains a capability.
     // formal: core — Check membership of the requested capability. | authz::permissions::allows
     pub fn allows(&self, capability: Capability) -> bool {
-        permissions::allows(&self.values()[..self.0.len()], capability)
+        let values = self.values();
+        permissions::allows(values.as_slice(), capability)
     }
 
     /// Refuse unless a capability is present.
     // formal: core — Grant a present capability and return Forbidden for any missing one. | authz::permissions::require
     pub fn require(&self, capability: Capability) -> Result<(), CoreError> {
-        permissions::require(&self.values()[..self.0.len()], capability)
+        let values = self.values();
+        permissions::require(values.as_slice(), capability)
     }
 
-    // Copy the occupied prefix in set order. The set has at most one of
-    // each variant, so a check never needs a heap allocation.
-    // formal: blocked — Copy the ordered set into a fixed buffer. Only the occupied prefix is used.
-    fn values(&self) -> [Capability; permissions::ALL.len()] {
-        let mut values = permissions::ALL;
-        for (slot, value) in values.iter_mut().zip(self.iter()) {
-            *slot = value;
-        }
-        values
+    // formal: core — Copy only the retained grants into a fixed buffer in declaration order. | BTreeSet iterator | Forward the whole ordered set and decode exactly its verified grant mask. | authz::permissions::grant_values
+    fn values(&self) -> permissions::GrantValues {
+        permissions::grant_values(self.0.iter().copied())
     }
 
     /// Iterate over the verified capabilities in stable order.
-    // formal: no decision — Copy the stored capabilities in their set iteration order.
+    // formal: core — Iterate over exactly the occupied grant prefix in stable order. | standard array iterator | The iterator consumes the proved buffer and stops at its exact occupied length. | authz::permissions::GrantValues::into_prefix_parts
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
-        self.0.iter().copied()
+        let (items, used) = self.values().into_prefix_parts();
+        items.into_iter().take(used)
     }
 }
 
