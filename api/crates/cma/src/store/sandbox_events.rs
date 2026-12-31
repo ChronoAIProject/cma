@@ -1,11 +1,15 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::telemetry::agent_output::inherit_commands;
+use cma_core_store::confirmed_write::{confirmed_write, Attempted, WriteReports};
 pub(super) use cma_core_store::sandbox_storage::event_append::EventAppendError as TransactionEventError;
 use cma_core_store::sandbox_storage::event_append::EventParentSchema;
 use cma_core_store::sandbox_storage::event_reads::event_sequence_index;
 pub(super) use cma_core_store::sandbox_storage::event_records::{
     event_document, event_id, read_event,
+};
+use cma_core_store::sandbox_transactions::{
+    retirement_attempts::RetirementAttemptError, ApplyError as CoreApplyError,
 };
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
@@ -13,9 +17,15 @@ use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
 use mongodb::bson::Document;
 use mongodb::{ClientSession, Collection, IndexModel};
 
-use super::sandbox_mongo::{
-    commit_transaction, is_transient, start_transaction, wait_for_reconciliation, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
+use super::sandbox_mongo::{commit_transaction, start_transaction, MongoSandboxStore};
+
+const EVENT_COMMIT: WriteReports = WriteReports {
+    wait: "sandbox event commit",
+    untimed: |error| {
+        format!("sandbox event commit remained unknown without an operation time: {error}")
+    },
+    late: |deadline, commit| format!("{deadline}; ambiguous commit: {commit}"),
+    exhausted: |last| format!("sandbox event transaction exhausted its retry budget: {last}"),
 };
 
 pub(super) fn sandbox_event_indexes() -> Vec<IndexModel> {
@@ -179,93 +189,48 @@ impl SandboxEventStore for MongoSandboxStore {
         appended_at: String,
         kind: SandboxEventKind,
     ) -> Result<SandboxEvent, SandboxStoreError> {
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            if attempt > 0 {
-                tokio::task::yield_now().await;
-            }
-            let mut session = match self.client.start_session().await {
-                Ok(session) => session,
-                Err(error) if is_transient(&error) => {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-            };
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let event = match append_in_transaction(
-                self,
-                &mut session,
-                sandbox_id,
-                appended_at.clone(),
-                kind.clone(),
-            )
-            .await
-            {
-                Ok(event) => event,
-                Err(TransactionEventError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(TransactionEventError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(event),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    let snapshot_time = session.operation_time().ok_or_else(|| {
-                        SandboxStoreError::Unavailable(format!(
-                            "sandbox event commit remained unknown without an operation time: {error}"
-                        ))
-                    })?;
-                    let commit_error = error.to_string();
-                    let unresolved_error = commit_error.clone();
-                    let store = self.clone();
-                    return wait_for_reconciliation("sandbox event commit", async move {
-                        store
-                            .core()
-                            .confirm_unknown_event_append(
-                                &event,
-                                snapshot_time,
-                                super::work_schema::require,
-                            )
-                            .await?
-                            .ok_or_else(|| {
-                                SandboxStoreError::Unavailable(format!(
-                                    "sandbox event commit remained unknown: {unresolved_error}"
-                                ))
-                            })
+        confirmed_write(
+            &self.client,
+            EVENT_COMMIT,
+            &(self, sandbox_id, appended_at, kind),
+            |session, (store, sandbox_id, appended_at, kind)| {
+                Box::pin(async move {
+                    start_transaction(session)
+                        .await
+                        .map_err(RetirementAttemptError::Start)?;
+                    let (appended_at, kind) = (appended_at.clone(), kind.clone());
+                    let event =
+                        append_in_transaction(store, session, sandbox_id, appended_at, kind)
+                            .await
+                            .map_err(CoreApplyError::from)?;
+                    Ok(Attempted::Written {
+                        answer: event,
+                        record: (),
                     })
-                    .await
-                    .map_err(|deadline| {
-                        SandboxStoreError::Unavailable(format!(
-                            "{deadline}; ambiguous commit: {commit_error}"
-                        ))
-                    })?;
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(SandboxStoreError::Unavailable(format!(
-            "sandbox event transaction exhausted its retry budget: {}",
-            last_transient.unwrap_or_else(|| "no driver result".into())
-        )))
+                })
+            },
+            commit_transaction,
+            |event, (), lost| {
+                let store = self.clone();
+                inherit_commands(async move {
+                    store
+                        .core()
+                        .confirm_unknown_event_append(
+                            &event,
+                            lost.time,
+                            super::work_schema::require,
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            SandboxStoreError::Unavailable(format!(
+                                "sandbox event commit remained unknown: {}",
+                                lost.error
+                            ))
+                        })
+                })
+            },
+        )
+        .await
     }
 
     async fn sandbox_events(

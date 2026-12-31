@@ -1,5 +1,10 @@
 //! Atomic, owner-consented reopening on an already restored retained runtime.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::telemetry::agent_output::inherit_commands;
+use cma_core_store::confirmed_write::{confirmed_write, Attempted, WriteReports};
+use cma_core_store::sandbox_transactions::{
+    retirement_attempts::RetirementAttemptError, ApplyError as CoreApplyError,
+};
 use layer2_core::{
     sandbox::{
         RetainedReopenAccepted, RetainedReopenHistory, RetainedReopenPath, RetainedReopenReceipt,
@@ -11,10 +16,7 @@ use mongodb::{bson::doc, options::ReadConcern};
 
 use super::agent_log_integrity::IntegrityFailurePolicy;
 use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
-use super::sandbox_mongo::{
-    commit_transaction, is_transient, wait_for_reconciliation, CommitOutcome, MongoSandboxStore,
-    TRANSACTION_ATTEMPTS,
-};
+use super::sandbox_mongo::{commit_transaction, MongoSandboxStore};
 use super::sandbox_unpublished_recovery::transaction::ApplyError;
 use super::sandbox_unpublished_recovery::transaction::NativeFacts;
 
@@ -181,63 +183,52 @@ pub(super) async fn receipt(
         .map_err(ApplyError::domain)
 }
 
+const REOPENING_COMMIT: WriteReports = WriteReports {
+    wait: "retained reopening commit",
+    untimed: |error| format!("recovery commit time unavailable: {error}"),
+    late: |deadline, _| deadline.into(),
+    exhausted: |_| "retained reopening transaction retries exhausted".into(),
+};
+
 pub(super) async fn admit(
     store: &MongoSandboxStore,
     request: RetainedReopenRequest,
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     request.proof.validate(&request.snapshot)?;
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(unavailable(error)),
-        };
-        let applied = match transaction::apply_scoped(store, &request, scope).await {
-            Ok(applied) => applied,
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(error.domain());
-            }
-        };
-        // An exact replay needs no write or event and was read at majority.
-        let transaction::Applied::Commit {
-            receipt,
-            event,
-            repeat,
-        } = applied
-        else {
-            let transaction::Applied::Replay(accepted) = applied else {
-                unreachable!()
-            };
-            let _ = session.abort_guarded().await;
-            return Ok(accepted);
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(receipt.accepted),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) => {
-                let time = session.operation_time().ok_or_else(|| {
-                    unavailable(format!("recovery commit time unavailable: {error}"))
-                })?;
-                let store = store.clone();
-                return wait_for_reconciliation("retained reopening commit", async move {
-                    transaction::reconcile(&store, &receipt, &event, time, repeat).await?;
-                    Ok(receipt.accepted)
+    confirmed_write(
+        &store.client,
+        REOPENING_COMMIT,
+        &(store, &request),
+        |session, (store, request)| {
+            Box::pin(async move {
+                let scope = TransactionScope::start(session)
+                    .await
+                    .map_err(RetirementAttemptError::Start)?;
+                let applied = transaction::apply_scoped(store, request, scope).await;
+                Ok(match applied.map_err(CoreApplyError::from)? {
+                    // An exact replay needs no write or event and was read at majority.
+                    transaction::Applied::Replay(accepted) => Attempted::Kept(accepted),
+                    transaction::Applied::Commit {
+                        receipt,
+                        event,
+                        repeat,
+                    } => Attempted::Written {
+                        answer: receipt.accepted.clone(),
+                        record: (receipt, event, repeat),
+                    },
                 })
-                .await
-                .map_err(unavailable)?;
-            }
-            CommitOutcome::Failed(error) => return Err(unavailable(error)),
-        }
-    }
-    Err(unavailable(
-        "retained reopening transaction retries exhausted",
-    ))
+            })
+        },
+        commit_transaction,
+        |accepted, (receipt, event, repeat), lost| {
+            let store = store.clone();
+            inherit_commands(async move {
+                transaction::reconcile(&store, &receipt, &event, lost.time, repeat).await?;
+                Ok(accepted)
+            })
+        },
+    )
+    .await
 }
 
 fn domain(message: &'static str) -> ApplyError {

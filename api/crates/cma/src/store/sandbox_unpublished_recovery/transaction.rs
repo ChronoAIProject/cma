@@ -63,6 +63,15 @@ impl From<cma_core_store::sandbox_transactions::ApplyError> for ApplyError {
     }
 }
 
+impl From<ApplyError> for cma_core_store::sandbox_transactions::ApplyError {
+    fn from(error: ApplyError) -> Self {
+        match error {
+            ApplyError::Domain(error) => Self::Domain(error),
+            ApplyError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
 impl From<LifecycleLoadError> for ApplyError {
     fn from(error: LifecycleLoadError) -> Self {
         match error {

@@ -1,6 +1,5 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
@@ -210,57 +209,49 @@ enum Applied {
     Commit(Box<RetainedSuspendedReopenReceipt>, SandboxEvent, bool),
 }
 
+const SUSPENDED_COMMIT: WriteReports = WriteReports {
+    wait: "suspended retained reopening commit",
+    untimed: |error| error.to_string(),
+    late: |deadline, _| deadline.into(),
+    exhausted: |_| "suspended retained reopening transaction retries exhausted".into(),
+};
+
 pub(in crate::store) async fn admit_suspended(
     store: &MongoSandboxStore,
     request: RetainedSuspendedReopenRequest,
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     request.proof.validate(&request.snapshot)?;
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        // A replay can use its committed receipt even if the admission clock is unavailable.
-        let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(unavailable(error)),
-        };
-        let (receipt, event, repeat) = match apply(store, &request, admitted_at, scope).await {
-            Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
-            Ok(Applied::Replay(accepted)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(accepted);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(error.domain());
-            }
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(receipt.accepted),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) => {
-                let time = session.operation_time().ok_or_else(|| unavailable(error))?;
-                let store = store.clone();
-                return wait_for_reconciliation(
-                    "suspended retained reopening commit",
-                    async move {
-                        reconcile(&store, &receipt, &event, time, repeat).await?;
-                        Ok(receipt.accepted)
+    confirmed_write(
+        &store.client,
+        SUSPENDED_COMMIT,
+        &(store, &request),
+        |session, (store, request)| {
+            Box::pin(async move {
+                // A replay can use its committed receipt even if the admission clock is unavailable.
+                let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
+                let scope = TransactionScope::start(session)
+                    .await
+                    .map_err(RetirementAttemptError::Start)?;
+                let applied = apply(store, request, admitted_at, scope).await;
+                Ok(match applied.map_err(CoreApplyError::from)? {
+                    Applied::Replay(accepted) => Attempted::Kept(accepted),
+                    Applied::Commit(receipt, event, repeat) => Attempted::Written {
+                        answer: receipt.accepted.clone(),
+                        record: (receipt, event, repeat),
                     },
-                )
-                .await
-                .map_err(unavailable)?;
-            }
-            CommitOutcome::Failed(error) => return Err(unavailable(error)),
-        }
-    }
-    Err(unavailable(
-        "suspended retained reopening transaction retries exhausted",
-    ))
+                })
+            })
+        },
+        commit_transaction,
+        |accepted, (receipt, event, repeat), lost| {
+            let store = store.clone();
+            inherit_commands(async move {
+                reconcile(&store, &receipt, &event, lost.time, repeat).await?;
+                Ok(accepted)
+            })
+        },
+    )
+    .await
 }
 
 /// The admission transaction body, built before the retry loop polls it.
