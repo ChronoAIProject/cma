@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -137,3 +137,3 @@
+ pub fn failure_fields(code: &[u8], detail_chars: usize) -> bool {
+-    if code.is_empty() || code.len() > 128 || detail_chars > 1024 {
++    if code.is_empty() || code.len() > 128 || detail_chars >= 1024 {
+         return false;

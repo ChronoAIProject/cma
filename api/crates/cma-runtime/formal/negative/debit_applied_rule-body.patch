@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -180,3 +180,3 @@
+ pub fn debit_applied(rows: usize) -> bool {
+-    rows == 1
++    rows > 0
+ }

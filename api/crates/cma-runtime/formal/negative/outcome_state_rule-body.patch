@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -21,3 +21,3 @@
+         Outcome::Completed => 2,
+-        Outcome::Indeterminate(..) => 4,
++        Outcome::Indeterminate(..) => 3,
+         _ => 3,

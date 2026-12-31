@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn stored_status_rule(persisted: i64, decoded: Option<i64>, result: bool) -> bool {
+-    result <==> (decoded == Some(persisted) || (decoded is None && persisted == 0))
++    result ==> (decoded == Some(persisted) || (decoded is None && persisted == 0))
+ }

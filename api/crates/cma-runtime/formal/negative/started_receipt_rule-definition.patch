@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn started_receipt_rule(state: i64, result: bool) -> bool {
+-    result <==> state == 1
++    result ==> state == 1
+ }

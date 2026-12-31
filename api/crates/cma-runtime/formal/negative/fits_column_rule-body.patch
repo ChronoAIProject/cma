@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -131,3 +131,3 @@
+     };
+-    length <= capacity
++    length < capacity
+ }

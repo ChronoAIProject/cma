@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn indexed_operation_key_rule(stored_id: &str, requested_id: &str, stored_scope: u64, requested_scope: u64, result: bool) -> bool {
+-    result <==> (stored_id@ == requested_id@ && stored_scope == requested_scope)
++    result ==> (stored_id@ == requested_id@ && stored_scope == requested_scope)
+ }

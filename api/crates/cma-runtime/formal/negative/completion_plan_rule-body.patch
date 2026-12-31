@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -112,3 +112,3 @@
+         }
+-        2 | 3 => Completion::RankAndEvict,
++        2 | 3 | 4 => Completion::RankAndEvict,
+         _ => Completion::Persist,

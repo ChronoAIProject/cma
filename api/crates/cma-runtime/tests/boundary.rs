@@ -1898,3 +1898,5 @@ mod journal_operation;
 mod journal_receipt;
 #[path = "boundary/skill_custody.rs"]
 mod skill_custody;
+#[path = "boundary/mutation_receipt.rs"]
+mod mutation_receipt;
