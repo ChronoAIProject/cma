@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint_spec.rs
++++ b/src/sandbox/reconciliation_checkpoint_spec.rs
+@@ -36,3 +36,3 @@
+     };
+-    allowed <==> (current && later)
++    allowed || !(current && later)
+ }

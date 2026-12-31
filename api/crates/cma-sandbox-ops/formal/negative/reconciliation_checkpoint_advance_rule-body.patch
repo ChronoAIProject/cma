@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint.rs
++++ b/src/sandbox/reconciliation_checkpoint.rs
+@@ -90,3 +90,3 @@
+     }
+-    matches!(order, Ordering::Less)
++    matches!(order, Ordering::Less | Ordering::Equal)
+ }

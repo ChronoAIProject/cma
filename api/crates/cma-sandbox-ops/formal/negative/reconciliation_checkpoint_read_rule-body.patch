@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint.rs
++++ b/src/sandbox/reconciliation_checkpoint.rs
+@@ -34,3 +34,3 @@
+     if stored_revision > placement_revision {
+-        return CheckpointRead::Conflict;
++        return CheckpointRead::Beginning;
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint_spec.rs
++++ b/src/sandbox/reconciliation_checkpoint_spec.rs
+@@ -14,3 +14,3 @@
+     match read {
+-        CheckpointRead::Beginning => stored_revision < placement_revision,
++        CheckpointRead::Beginning => stored_revision != placement_revision,
+         CheckpointRead::Conflict => stored_revision > placement_revision,

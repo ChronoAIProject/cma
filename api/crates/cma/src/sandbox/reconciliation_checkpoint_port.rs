@@ -1,6 +1,9 @@
-//! Page acceptance is atomic; an incomplete scan never grants cleanup authority.
+//! Mongo membership cursor I/O and the application reconciliation fixtures.
 use super::corrupt;
 use crate::store::agent_ownership::active_member;
+use cma_sandbox_ops::sandbox::reconciliation_checkpoint::{
+    advance_checkpoint, checkpoint_written, read_checkpoint, CheckpointRead, StoredPosition,
+};
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
     sandbox::SandboxStoreError,
@@ -50,19 +53,20 @@ impl StartupCheckpoint {
             .ok()
             .and_then(|revision| u64::try_from(revision).ok())
             .ok_or_else(|| corrupt("invalid startup cursor placement revision"))?;
-        if revision < scope.placement_revision {
-            return Ok(Self::Beginning);
-        }
-        if revision > scope.placement_revision {
-            return Err(SandboxStoreError::Conflict);
-        }
-        match cursor.get("after") {
-            Some(Bson::Null) => Ok(Self::Complete),
-            Some(Bson::String(after)) if !after.is_empty() => Ok(Self::After(ScopedCursor {
+        let position = match cursor.get("after") {
+            Some(Bson::Null) => StoredPosition::Null,
+            Some(Bson::String(after)) => StoredPosition::Text(after),
+            _ => StoredPosition::Invalid,
+        };
+        match read_checkpoint(revision, scope.placement_revision, position) {
+            CheckpointRead::Beginning => Ok(Self::Beginning),
+            CheckpointRead::Conflict => Err(SandboxStoreError::Conflict),
+            CheckpointRead::Complete => Ok(Self::Complete),
+            CheckpointRead::After(after) => Ok(Self::After(ScopedCursor {
                 placement_revision: revision,
-                after: after.clone(),
+                after: after.to_owned(),
             })),
-            _ => Err(corrupt("invalid startup cursor position")),
+            CheckpointRead::Corrupt => Err(corrupt("invalid startup cursor position")),
         }
     }
 
@@ -76,13 +80,7 @@ impl StartupCheckpoint {
         previous: Option<&ScopedCursor<String>>,
         next: Option<&ScopedCursor<String>>,
     ) -> Result<(), SandboxStoreError> {
-        if previous.is_some_and(|cursor| !scope.accepts_cursor(cursor))
-            || next.is_some_and(|cursor| {
-                !scope.accepts_cursor(cursor)
-                    || cursor.after.is_empty()
-                    || previous.is_some_and(|previous| previous.after >= cursor.after)
-            })
-        {
+        if !advance_checkpoint(scope, previous.map(cursor_bytes), next.map(cursor_bytes)) {
             return Err(SandboxStoreError::Conflict);
         }
         let revision =
@@ -113,10 +111,17 @@ impl StartupCheckpoint {
             "reconcile_startup_checkpoint",
         )
         .await?;
-        if result.matched_count != 1 {
+        if !checkpoint_written(result.matched_count) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
+    }
+}
+
+fn cursor_bytes(cursor: &ScopedCursor<String>) -> ScopedCursor<&[u8]> {
+    ScopedCursor {
+        placement_revision: cursor.placement_revision,
+        after: cursor.after.as_bytes(),
     }
 }
 

@@ -34,7 +34,7 @@ mod homes;
 #[cfg(test)]
 mod recovery;
 
-#[path = "reconciliation_authority.rs"]
+#[path = "reconciliation_checkpoint_port.rs"]
 mod authority;
 use cma_sandbox_ops::reconciliation_binding_holds as binding_holds;
 #[path = "reconciliation_binding_observation.rs"]

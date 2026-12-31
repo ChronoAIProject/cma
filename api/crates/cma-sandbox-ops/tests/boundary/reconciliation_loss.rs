@@ -31,6 +31,79 @@ use layer3_adapter::{
 type Page = StartupPage<ScopedCursor<String>>;
 
 #[test]
+fn startup_checkpoint_requires_a_strictly_later_current_cursor() {
+    use cma_sandbox_ops::sandbox::reconciliation_checkpoint::{
+        advance_checkpoint, checkpoint_written,
+    };
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 8,
+    };
+    let cursor = |placement_revision, after| {
+        Some(ScopedCursor {
+            placement_revision,
+            after,
+        })
+    };
+    let current = || cursor(8, b"a" as &[u8]);
+    assert!(advance_checkpoint(&scope, None, None));
+    assert!(advance_checkpoint(&scope, current(), None));
+    assert!(advance_checkpoint(&scope, None, current()));
+    assert!(advance_checkpoint(&scope, current(), cursor(8, b"ab")));
+    assert!(advance_checkpoint(
+        &scope,
+        current(),
+        cursor(8, "é".as_bytes())
+    ));
+    assert!(!advance_checkpoint(&scope, current(), current()));
+    assert!(!advance_checkpoint(&scope, current(), cursor(8, b"")));
+    assert!(!advance_checkpoint(&scope, cursor(8, b"ab"), current()));
+    assert!(!advance_checkpoint(&scope, cursor(7, b"a"), None));
+    assert!(!advance_checkpoint(&scope, None, cursor(9, b"ab")));
+    assert!(!checkpoint_written(0));
+    assert!(checkpoint_written(1));
+    assert!(!checkpoint_written(2));
+}
+
+#[test]
+fn startup_checkpoint_restarts_an_old_placement_and_rejects_future_positions() {
+    use cma_sandbox_ops::sandbox::reconciliation_checkpoint::{
+        read_checkpoint, CheckpointRead, StoredPosition,
+    };
+    for position in [
+        StoredPosition::Invalid,
+        StoredPosition::Null,
+        StoredPosition::Text(""),
+        StoredPosition::Text("first"),
+    ] {
+        assert!(matches!(
+            read_checkpoint(7, 8, position),
+            CheckpointRead::Beginning
+        ));
+    }
+    assert!(matches!(
+        read_checkpoint(9, 8, StoredPosition::Null),
+        CheckpointRead::Conflict
+    ));
+    for position in [StoredPosition::Invalid, StoredPosition::Text("")] {
+        assert!(matches!(
+            read_checkpoint(8, 8, position),
+            CheckpointRead::Corrupt
+        ));
+    }
+    assert!(matches!(
+        read_checkpoint(8, 8, StoredPosition::Null),
+        CheckpointRead::Complete
+    ));
+    assert!(matches!(
+        read_checkpoint(8, 8, StoredPosition::Text("  cursor  ")),
+        CheckpointRead::After("  cursor  ")
+    ));
+}
+
+#[test]
 fn startup_inspection_preserves_classified_and_unclassified_errors() {
     use cma_sandbox_ops::{
         review_rules::StartupFailure,

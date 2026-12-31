@@ -1550,5 +1550,8 @@ mod scheduler_retry_client;
 #[path = "reconciliation_loss_client.rs"]
 mod reconciliation_loss_client;
 
+#[path = "reconciliation_checkpoint_client.rs"]
+mod reconciliation_checkpoint_client;
+
 #[path = "reconciliation_startup_binding_client.rs"]
 mod reconciliation_startup_binding_client;
