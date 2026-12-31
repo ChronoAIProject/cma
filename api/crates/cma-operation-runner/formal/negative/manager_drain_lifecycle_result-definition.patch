@@ -1,0 +1,8 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -46,4 +46,3 @@
+     &&& (registered matches Some(lifecycle) ==> result == Ok(lifecycle))
+-    &&& (registered is None ==> (result matches Err(error)
+-        && error@ == "Agent Manager lifecycle drain is missing"@))
++    &&& (registered is None ==> result is Err)
+ }

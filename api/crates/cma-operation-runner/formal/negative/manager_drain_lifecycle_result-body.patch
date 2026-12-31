@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -142,3 +142,3 @@
+         Some(lifecycle) => Ok(lifecycle),
+-        None => Err("Agent Manager lifecycle drain is missing"),
++        None => Err("Agent Manager lifecycle already registered"),
+     }

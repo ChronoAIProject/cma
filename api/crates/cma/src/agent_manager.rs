@@ -30,14 +30,14 @@ use crate::{
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
-    activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
-    observe_manager_ready, prepare_manager_registration, register_configured_manager,
-    register_manager_lifecycle, stop_manager_admission, wait_for_manager_failure,
-    ManagerActivationPort,
+    activate_manager, drain_manager_lifecycle, enable_legacy_receiver_containment,
+    manager_confirmation_is_current, observe_manager_ready, prepare_manager_registration,
+    register_configured_manager, register_manager_lifecycle, stop_manager_admission,
+    wait_for_manager_failure, ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
-use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
+use cma_operation_runner::legacy_drain::drain_legacy;
 #[cfg(test)]
 use layer2_core::agent_ownership::{Member, PROTOCOL_VERSION};
 #[cfg(test)]
@@ -97,24 +97,25 @@ impl AgentManager {
         .await
     }
 
-    // formal: blocked — Provide the application lifecycle and registry effects to the ordered Runner drain. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    // formal: core — Provide the original lifecycle and registry effects to the ordered Runner drain. | legacy_drain::drain_legacy
     async fn drain_inner(&self, until: Instant) -> Result<(), String> {
         drain_legacy(
             &self.drain,
             &self.coordinator,
             until,
             |until| async move {
-                let lifecycle = self
-                    .lifecycle
-                    .get()
-                    .ok_or("Agent Manager lifecycle drain is missing")?;
-                let remaining = until.saturating_duration_since(Instant::now());
-                lifecycle
-                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(
-                        remaining.as_nanos(),
-                    )))
-                    .await
-                    .map_err(|error| error.to_string())
+                drain_manager_lifecycle(
+                    self.lifecycle.get(),
+                    until,
+                    Instant::now,
+                    |lifecycle, budget| async move {
+                        lifecycle
+                            .drain(budget)
+                            .await
+                            .map_err(|error| error.to_string())
+                    },
+                )
+                .await
             },
             |token| self.registry.detach_owner(token),
         )

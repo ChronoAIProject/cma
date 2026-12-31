@@ -1,10 +1,10 @@
 use cma_operation_runner::agent_ownership::MaintenancePolicy;
 use cma_operation_runner::configuration::{
-    activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
-    manager_failure_action, manager_ready_action, manager_registration_plan,
-    observe_manager_failure, observe_manager_ready, prepare_manager_registration,
-    register_configured_manager, register_manager_lifecycle, stop_manager_admission,
-    wait_for_manager_failure, ManagerActivationPort, ManagerFailureAction,
+    activate_manager, drain_manager_lifecycle, enable_legacy_receiver_containment,
+    manager_confirmation_is_current, manager_failure_action, manager_ready_action,
+    manager_registration_plan, observe_manager_failure, observe_manager_ready,
+    prepare_manager_registration, register_configured_manager, register_manager_lifecycle,
+    stop_manager_admission, wait_for_manager_failure, ManagerActivationPort, ManagerFailureAction,
     ManagerFailureObservation, ManagerReadyAction, ManagerReadyObservation,
     ManagerRegistrationPlan,
 };
@@ -133,6 +133,63 @@ fn registration_requires_store_before_identity() {
                 assert_eq!(member.max_owned_agents, u32::MAX);
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn drain_samples_time_only_with_a_registered_lifecycle() {
+    use std::{cell::RefCell, time::Duration};
+
+    let sampled = Instant::now();
+    let missing = drain_manager_lifecycle(
+        None::<u64>,
+        sampled,
+        || panic!("an absent lifecycle must skip the sample"),
+        |_, _| async { panic!("an absent lifecycle must skip draining") },
+    )
+    .await;
+    assert_eq!(
+        missing,
+        Err("Agent Manager lifecycle drain is missing".into())
+    );
+
+    for (deadline, expected_budget, result) in [
+        (sampled - Duration::from_nanos(1), Duration::ZERO, Ok(())),
+        (
+            sampled + Duration::from_nanos(49),
+            Duration::from_nanos(49),
+            Err(String::from("original drain refusal")),
+        ),
+        (
+            sampled + Duration::from_secs(9),
+            Duration::from_secs(5),
+            Ok(()),
+        ),
+    ] {
+        let trace = RefCell::new(Vec::new());
+        let actual = drain_manager_lifecycle(
+            Some(17),
+            deadline,
+            || {
+                trace.borrow_mut().push("clock");
+                sampled
+            },
+            |lifecycle, budget| {
+                assert_eq!(lifecycle, 17);
+                assert_eq!(budget, expected_budget);
+                trace.borrow_mut().push("drain");
+                let result = result.clone();
+                let trace = &trace;
+                async move {
+                    tokio::task::yield_now().await;
+                    trace.borrow_mut().push("drained");
+                    result
+                }
+            },
+        )
+        .await;
+        assert_eq!(actual, result);
+        assert_eq!(trace.into_inner(), ["clock", "drain", "drained"]);
     }
 }
 

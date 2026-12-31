@@ -129,6 +129,34 @@ pub fn prepare_manager_registration<'a, Store>(
     ))
 }
 
+/// Rule — Drain the exact registered lifecycle or report that the lifecycle is missing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_drain_lifecycle_result(registered, result)))]
+pub fn manager_drain_lifecycle<Lifecycle>(
+    registered: Option<Lifecycle>,
+) -> Result<Lifecycle, &'static str> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("Agent Manager lifecycle drain is missing");
+    }
+    match registered {
+        Some(lifecycle) => Ok(lifecycle),
+        None => Err("Agent Manager lifecycle drain is missing"),
+    }
+}
+
+// formal: core — Resolve the original lifecycle before sampling the clock and run it with the checked remaining budget. | configuration::manager_drain_lifecycle
+pub async fn drain_manager_lifecycle<Lifecycle, Drain: Future<Output = Result<(), String>>>(
+    registered: Option<Lifecycle>,
+    until: Instant,
+    sample: impl FnOnce() -> Instant,
+    drain: impl FnOnce(Lifecycle, Duration) -> Drain,
+) -> Result<(), String> {
+    let lifecycle = manager_drain_lifecycle(registered)?;
+    let remaining = until.saturating_duration_since(sample());
+    let budget = crate::legacy_drain::lifecycle_drain_budget_ns(remaining.as_nanos());
+    drain(lifecycle, Duration::from_nanos(budget)).await
+}
+
 /// Rule — Accept the initial lifecycle installation and report the exact duplicate error after a refused installation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_registration_result(installed, result)))]
 pub fn lifecycle_registration_outcome<Lifecycle>(

@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{MaintenancePolicy, PROTOCOL_VERSION};
 use cma_operation_runner::configuration::{
     initial_manager_member, lifecycle_admission_shutdown, lifecycle_registration_outcome,
-    manager_activation_action, manager_confirmation_is_current, manager_failure_action,
+    manager_activation_action, manager_confirmation_is_current, manager_drain_lifecycle, manager_failure_action,
     manager_maintenance_policy, manager_ready_action, manager_registration_input,
     manager_registration_plan, LifecycleAdmissionShutdown, ManagerActivationObservation,
     ManagerFailureObservation, ManagerReadyObservation, ManagerRegistrationDependency,
@@ -52,6 +52,16 @@ pub fn check_initial_manager_member(instance: String, relay: String, capacity: u
     let zero = initial_manager_member("manager".to_string(), "relay".to_string(), 0);
     assert(zero.instance_id@ == "manager"@ && zero.relay_address@ == "relay"@);
     assert(zero.max_owned_agents == 0 && zero.protocol == 1);
+}
+
+pub fn check_manager_drain_lifecycle(registered: Option<u64>) {
+    let result = manager_drain_lifecycle(registered);
+    assert(registered matches Some(lifecycle) ==> result == Ok(lifecycle));
+    assert(result is Ok <==> registered is Some);
+    let present = manager_drain_lifecycle(Some(17u64));
+    assert(present == Ok(17u64));
+    let missing = manager_drain_lifecycle(None::<u64>);
+    assert(missing matches Err(error) && error@ == "Agent Manager lifecycle drain is missing"@); // checks manager_drain_lifecycle_result with check_manager_drain_lifecycle in configuration::drain_samples_time_only_with_a_registered_lifecycle
 }
 
 pub fn check_lifecycle_registration(installed: Result<(), usize>) {

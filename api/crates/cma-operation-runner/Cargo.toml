@@ -1285,6 +1285,8 @@ items = [
     "configuration::manager_registration_input",
     "configuration::initial_manager_member",
     "configuration::prepare_manager_registration",
+    "configuration::manager_drain_lifecycle",
+    "configuration::drain_manager_lifecycle",
     "configuration::lifecycle_registration_outcome",
     "configuration::register_manager_lifecycle",
     "configuration::LifecycleAdmissionShutdown",

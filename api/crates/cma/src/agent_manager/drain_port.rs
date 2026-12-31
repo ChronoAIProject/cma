@@ -1,4 +1,5 @@
 use super::*;
+use cma_operation_runner::configuration::manager_drain_lifecycle;
 use cma_operation_runner::contained_drain::{
     drain_with_membership, join_supervisor, DrainMembership, DrainState, DrainSupervisor,
 };
@@ -35,15 +36,17 @@ impl AgentManager {
             membership,
             || self.stop_admission(),
             |until| async move {
-                let lifecycle = self
-                    .lifecycle
-                    .get()
-                    .ok_or("Agent Manager lifecycle drain is missing")?;
-                let remaining = until.saturating_duration_since(Instant::now());
-                lifecycle
-                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(remaining.as_nanos())))
-                    .await
-                    .map_err(|_| "Agent Manager local lifecycle drain was not confirmed".into())
+                drain_manager_lifecycle(
+                    self.lifecycle.get(),
+                    until,
+                    Instant::now,
+                    |lifecycle, budget| async move {
+                        lifecycle.drain(budget).await.map_err(|_| {
+                            "Agent Manager local lifecycle drain was not confirmed".into()
+                        })
+                    },
+                )
+                .await
             },
             |until| self.drain_inner(until),
             |token| self.registry.detach_owner(token),
@@ -56,9 +59,7 @@ impl AgentManager {
         join_supervisor(self.drain_supervisor(), until, true, || self.failed_by_expiry()).await?;
         // The coordinator retains admitted writes until quiesce_drain after
         // membership expiry is confirmed. Aborting here loses late receipts.
-        self.lifecycle
-            .get()
-            .ok_or("Agent Manager lifecycle drain is missing")?
+        manager_drain_lifecycle(self.lifecycle.get())?
             .drain(until.saturating_duration_since(Instant::now()))
             .await
             .map_err(|_| "Agent Manager local lifecycle drain was not confirmed".into())

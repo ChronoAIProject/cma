@@ -40,6 +40,14 @@ pub open spec fn manager_maintenance_policy_result(plan: &ManagerRegistrationPla
     policy is ContainFailures <==> plan.contains_failures
 }
 
+pub open spec fn manager_drain_lifecycle_result<Lifecycle>(
+    registered: Option<Lifecycle>, result: Result<Lifecycle, &str>,
+) -> bool {
+    &&& (registered matches Some(lifecycle) ==> result == Ok(lifecycle))
+    &&& (registered is None ==> (result matches Err(error)
+        && error@ == "Agent Manager lifecycle drain is missing"@))
+}
+
 pub open spec fn lifecycle_registration_result<Lifecycle>(
     installed: Result<(), Lifecycle>, result: Result<(), &str>,
 ) -> bool {
