@@ -1,0 +1,975 @@
+#!/usr/bin/env python3
+"""Run the exact product's Verus proofs independently of qualification."""
+
+PROOFROOT = r'''"""The proof modules of a crate at their real paths, without its composition code.
+
+Every file with a contract stays byte for byte. A file without one that lies above such a file in the module tree is reduced to
+its module lines, the re-exports of proof modules and the plain constants that proof modules read. Nothing is written by hand."""
+import re
+from contextlib import contextmanager
+from pathlib import PurePosixPath
+
+MOD = re.compile(r"^(?P<vis>pub(?:\([^)]*\))? )?mod (?P<name>\w+);$")
+PROOF_TYPE = re.compile(r"verus_verify\)\]\n(?:(?:#\[|//)[^\n]*\n|[ \t]+[^\n]*\n|\)\]\n)*(?:pub(?:\([^)]*\))? )?(?:struct|enum) ")
+ITEM = re.compile(r"\b(?:fn|struct|enum|union|const|static|type|trait|mod)\s+(\w+)")
+
+
+def statements(text):
+    """Top-level statements with the attribute lines above them. Bodies are skipped by indentation, as rustfmt writes them."""
+    attributes, lines, at = [], text.split("\n"), 0
+    while at < len(lines):
+        line = lines[at]
+        if line.startswith("#["):
+            piece = [line]
+            while "\n".join(piece).count("[") > "\n".join(piece).count("]"):
+                at += 1
+                piece.append(lines[at])
+            attributes.append("\n".join(piece))
+        elif re.match(r"(?:pub(?:\([^)]*\))? )?(?:use\b|mod \w+;|const (?!fn|unsafe)|static\b)|include!", line):
+            piece = [line]
+            while not piece[-1].rstrip().endswith(";"):
+                at += 1
+                piece.append(lines[at])
+            yield attributes, "\n".join(piece)
+            attributes = []
+        elif line.strip() and not line.startswith("//"):
+            attributes = []
+        at += 1
+
+
+def leaves(tree, prefix=()):
+    """All (path, name, alias) of one use tree."""
+    tree = tree.strip()
+    brace = tree.find("{")
+    if brace >= 0:
+        head = [p for p in tree[:brace].split("::") if p.strip()]
+        inner, depth, word = tree[brace + 1:tree.rindex("}")], 0, ""
+        parts = []
+        for c in inner:
+            depth += (c == "{") - (c == "}")
+            if c == "," and not depth:
+                parts.append(word)
+                word = ""
+            else:
+                word += c
+        for part in [*parts, word]:
+            if part.strip():
+                yield from leaves(part, (*prefix, *(h.strip() for h in head)))
+        return
+    path, _, alias = tree.partition(" as ")
+    words = [*prefix, *(p.strip() for p in path.split("::"))]
+    if words[-1] == "self":
+        words.pop()
+    yield tuple(words[:-1]), words[-1], alias.strip() or None
+
+
+class Tree:
+    def __init__(self, files, root="lib.rs", clients=(), library=""):
+        self.files = files
+        self.clients, self.library = clients, library
+        self.modules, self.where, self.declared = {(): root}, {root: ()}, {}
+        todo = [()]
+        while todo:
+            path = todo.pop()
+            file = PurePosixPath(self.modules[path])
+            self.declared[path] = []
+            for attributes, text in statements(files[str(file)]):
+                found = MOD.match(text)
+                if not found or any("cfg(test)" in a or "cfg(all(test" in a for a in attributes):
+                    continue
+                name = found["name"]
+                given = next((m[1] for a in attributes if (m := re.match(r'#\[path = "([^"]+)"\]', a))), None)
+                owner = file.name in ("mod.rs", "lib.rs", "main.rs")
+                if given:
+                    options = [file.parent / given]
+                else:
+                    base = file.parent if owner else file.with_suffix("")
+                    options = [base / f"{name}.rs", base / name / "mod.rs"]
+                child = next((str(o) for o in options if str(o) in files), None)
+                if child is None:
+                    raise ValueError(f"{file}: no file for module {name}")
+                self.modules[(*path, name)] = child
+                self.where[child] = (*path, name)
+                self.declared[path].append((name, attributes, text))
+                todo.append((*path, name))
+        self.proof = {p for p, f in self.modules.items() if p and ("verus_spec(" in files[f] or PROOF_TYPE.search(files[f]))}
+        self.kept = {p[:n] for p in self.proof for n in range(len(p) + 1)}
+        self.taken = {}
+        # A contract file keeps all its own module lines, so those children stay, whole or reduced.
+        for path in list(self.proof):
+            self.kept |= {(*path, name) for name, _, _ in self.declared[path]}
+        for path in [*self.proof, None]:
+            for words, name, _ in self.outside(path):
+                for target in ((*words, name), words):
+                    if target in self.modules:
+                        self.kept |= {target[:n] for n in range(len(target) + 1)}
+                        break
+
+    def outside(self, path):
+        """Every crate-local path that the text of one file names. None stands for the independent clients."""
+        if path is None:
+            path, body, start = (), "\n".join(self.clients), self.library
+        else:
+            body, start = self.files[self.modules[path]].split("#[cfg(test)]\nmod tests {")[0], "crate|super|self"
+        body = re.sub(r"//[^\n]*", "", body)
+        if not start:
+            return
+        for found in re.finditer(rf"(?<![\w:])(?:{start})::", body):
+            rest, depth, end = body[found.start():], 0, 0
+            for end, c in enumerate(rest):
+                if not (c.isalnum() or c in "_:{},*" or c.isspace() and depth) or (c == "}" and not depth) or (c == "," and not depth):
+                    break
+                depth += (c == "{") - (c == "}")
+                if c == "}" and not depth:
+                    end += 1
+                    break
+            for words, name, alias in leaves(re.sub(r"\s+", " ", rest[:end]).strip(": ")):
+                words, base = list(words), list(path)
+                if words[:1] in (["crate"], [self.library]):
+                    base, words = [], words[1:]
+                while words and words[0] in ("self", "super"):
+                    if words.pop(0) == "super":
+                        base = base[:-1]
+                yield (*base, *words), name, alias
+
+    def missing(self):
+        """Names that proof files read and the reduced tree does not offer."""
+        found = set()
+        for path in [*self.proof, None]:
+            for words, name, _ in self.outside(path):
+                if name in ("crate", "super", "self", "*", "") or (*words, name) in self.kept:
+                    continue
+                while words and words not in self.modules:  # an enum variant or an associated function
+                    words, name = words[:-1], words[-1]
+                if words in self.kept and name not in self.names[words]:
+                    found.add(f"{self.modules.get(path, 'a client')} needs {'::'.join((*words, name))}")
+                elif words not in self.kept:
+                    found.add(f"{self.modules.get(path, 'a client')} needs module {'::'.join(words)}")
+        return sorted(found)
+
+    def complete(self):
+        """Keep whole the local modules that define a type which proof files read, until nothing is missing or nothing helps."""
+        while True:
+            out, before = self.skeletons(), len(self.proof) + len(self.taken)
+            for line in self.missing():
+                words = tuple(line.split(" needs ")[1].removeprefix("module ").split("::"))
+                path, name = words[:-1], words[-1]
+                if path not in self.kept:
+                    continue
+                source = self.files[self.modules[path]]
+                block = re.search(rf"^(?:#\[[^\n]*\n)*(?:pub(?:\([^)]*\))? )?(?:struct|enum|type) {name}\b[\s\S]*?(?:;\n|^\}}\n)", source, re.M)
+                if block and path == ():
+                    self.taken[name] = block[0]
+                    continue
+                if block:
+                    self.whole(path)
+                    continue
+                for _, text in statements(source):
+                    found = re.match(r"(?:pub(?:\([^)]*\))? )?use (.*);$", text, re.S)
+                    for inner, item, alias in leaves(re.sub(r"\s+", " ", found[1])) if found else ():
+                        target = self.resolve(path, inner) if inner else None
+                        if (alias or item) == name and target in self.modules and target not in self.proof and target:
+                            self.whole(target)
+            if len(self.proof) + len(self.taken) == before:
+                return out
+
+    def whole(self, path):
+        todo = [path]
+        while todo:
+            path = todo.pop()
+            self.proof.add(path)
+            self.kept |= {path[:n] for n in range(len(path) + 1)} | {(*path, name) for name, _, _ in self.declared[path]}
+
+    def resolve(self, path, words):
+        words = list(words)
+        if words[:1] == ["crate"]:
+            return tuple(words[1:])
+        base = list(path)
+        while words and words[0] in ("self", "super"):
+            if words.pop(0) == "super":
+                base.pop()
+        if words and (*base, words[0]) not in self.modules and tuple(base) == tuple(path) and words[0] not in self.names.get(path, {}):
+            return None
+        return (*base, *words)
+
+    def text(self, path):
+        """The source of a module with the specification files that it includes."""
+        file = PurePosixPath(self.modules[path])
+        body = self.files[str(file)]
+        for name in re.findall(r'include!\("([^"]+)"\)', body):
+            body += self.files.get(str(file.parent / name), "")
+        return body
+
+    def skeletons(self):
+        frames = self.kept - self.proof
+        asked = {}
+        for path in [*self.proof, None]:
+            for words, name, _ in self.outside(path):
+                asked.setdefault(words, set()).add(name)
+        self.names = {p: {} for p in self.kept}
+        for path in self.proof:
+            self.names[path] = {name: None for name in ITEM.findall(self.text(path))}
+            for attributes, text in statements(self.files[self.modules[path]]):
+                if re.match(r"(?:pub(?:\([^)]*\))? )?use", text):
+                    for _, name, alias in leaves(re.sub(r"^.*?use |;$", "", text, flags=re.S)):
+                        self.names[path][alias or name] = None
+        wanted = set()
+        for path in self.proof:
+            body = self.files[self.modules[path]]
+            wanted |= set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", body))
+        constants = {}
+        for path in frames:
+            for _, text in statements(self.files[self.modules[path]]):
+                if found := re.match(r"(?:pub(?:\([^)]*\))? )?const (\w+)", text):
+                    constants.setdefault(found[1], set()).update(re.findall(r"\b[A-Z][A-Z0-9_]+\b", text.partition("=")[2]))
+        todo = list(wanted)
+        while todo:
+            more = constants.get(todo.pop(), set()) - wanted
+            wanted |= more
+            todo += more
+        lines = {}
+        for path in frames:
+            out = [line for line in self.files[self.modules[path]].split("\n") if line.startswith("#![")]
+            for name, attributes, text in self.declared[path]:
+                if (*path, name) in self.kept:
+                    out += [a for a in attributes if a.startswith("#[path")] + [text]
+                    self.names[path][name] = None
+            for attributes, text in statements(self.files[self.modules[path]]):
+                constant = re.match(r"(?:pub(?:\([^)]*\))? )?const (\w+)", text)
+                if constant and constant[1] in wanted and "::" not in text.partition("=")[2] and "(" not in text.partition("=")[2]:
+                    out += [a for a in attributes if "verus" in a] + [text]
+                    self.names[path][constant[1]] = None
+                elif text.startswith("include!") or "vstd" in text:
+                    out += [*attributes, text]
+            if path == ():
+                if not any("proc_macro_hygiene" in line for line in out):
+                    out.insert(0, "#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]")
+                out += self.taken.values()
+                self.names[path].update(dict.fromkeys(self.taken))
+            lines[path] = out
+        changed = True
+        while changed:
+            changed = False
+            for path in sorted(frames):
+                for attributes, text in statements(self.files[self.modules[path]]):
+                    found = re.match(r"(?P<vis>pub(?:\([^)]*\))? )?use (?P<tree>.*);$", text, re.S)
+                    if not found or "vstd" in text or any("test" in a for a in attributes):
+                        continue
+                    for words, name, alias in leaves(re.sub(r"\s+", " ", found["tree"])):
+                        shown = alias or name
+                        target = self.resolve(path, words) if words else path
+                        if (target is None and words and shown in asked.get(path, ()) and shown not in self.names[path]
+                                and words[0] not in ("crate", "self", "super") and (*path, words[0]) not in self.modules
+                                and words[0] not in self.names[path]):
+                            lines[path].append(f"#[allow(unused_imports)]\n{found['vis'] or ''}use {'::'.join((*words, name))}"
+                                               f"{f' as {alias}' if alias else ''};")
+                            self.names[path][shown] = None
+                            changed = True
+                            continue
+                        if target is None or target not in self.kept or shown in self.names[path] and name != "*":
+                            continue
+                        if name == "*":
+                            line = f"{found['vis'] or ''}use crate::{'::'.join((*target, '*'))};"
+                            new = {n: None for n in self.names[target] if n not in self.names[path]}
+                            if not new:
+                                continue
+                        elif name in self.names[target]:
+                            line = f"{found['vis'] or ''}use crate::{'::'.join((*target, name))}{f' as {alias}' if alias else ''};"
+                            new = {shown: None}
+                        else:
+                            continue
+                        line = "#[allow(unused_imports)]\n" + line
+                        if line not in lines[path]:
+                            lines[path].append(line)
+                        self.names[path] = {**new, **self.names[path]}
+                        changed = True
+        return {self.modules[path]: "// Module lines, proof re-exports and constants only.\n" + "\n".join(sorted(lines[path], key=lambda l: not l.startswith("#!["))) + "\n"
+                for path in frames}
+
+
+@contextmanager
+def proof_modules(source, report=None, library=""):
+    """Reduce the composition files of one crate in place for the length of the block."""
+    files = {str(p.relative_to(source)): p.read_text() for p in source.rglob("*.rs")}
+    formal = source.parent / "formal"
+    tree = Tree(files, clients=[p.read_text() for folder in ("client", "standalone") for p in sorted((formal / folder).rglob("*.rs"))],
+                library=library)
+    changed = tree.complete()
+    if tree.missing():
+        print("names outside the proof modules:", *tree.missing(), sep="\n  ", flush=True)
+    if report is not None:
+        report.update({"proof_files": sorted(tree.modules[p] for p in tree.proof), "reduced_files": sorted(changed),
+                       "contract_files_outside_the_tree": sorted(
+                           f for f, text in files.items() if "verus_spec(" in text and f not in tree.where)})
+    try:
+        for name, text in changed.items():
+            (source / name).write_text(text)
+        yield tree
+    finally:
+        for name in changed:
+            (source / name).write_text(files[name])
+'''
+import argparse
+from collections import Counter
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import types
+from tempfile import TemporaryDirectory
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("crate")
+    parser.add_argument("output_directory", nargs="?", type=Path)
+    parser.add_argument("--source", default="c08b950b631c1ee9d34b2eb72b254500616cccfe")
+    parser.add_argument("--checker", default="1de8afd7c72379532350975545a1926fa2f481e9")
+    parser.add_argument("--result", type=Path)
+    parser.add_argument("--inventory-receipt", type=Path)
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
+    return parser.parse_args()
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(root), *args], text=True).strip()
+
+
+def qualified_source(root, args):
+    skill = ".agents/skills/verify"
+    if git(root, "rev-parse", "HEAD") != args.source:
+        raise ValueError("HEAD must be the exact requested product commit")
+    git(root, "diff", "--exit-code", args.source, "--", ".", f":(exclude){skill}")
+    git(root, "diff", "--exit-code", args.checker, "--", skill)
+    if git(root, "ls-files", "--others", "--exclude-standard"):
+        raise ValueError("Use the disposable product checkout with the frozen Verify overlay")
+    return git(root, "rev-parse", args.source + "^{tree}"), git(root, "rev-parse", f"{args.checker}:{skill}")
+
+
+# Crates whose composition code cannot compile in the proof build: it reaches the proved libraries a second time through unproved ones.
+REDUCED = {"cma-core-store", "cma-access", "cma-usage", "cma-platform", "cma-trigger", "layer3-adapter"}
+proofroot = types.ModuleType("proofroot")
+exec(PROOFROOT, proofroot.__dict__)
+
+
+class Replay:
+    def __init__(self, checkout, args):
+        self.checkout = checkout
+        self.args = args
+        self.producers = []
+        self.clients = []
+        self.controls = []
+        self.failures = []
+        self.planned_controls = []
+        self.dependencies = []
+        self.scope = "whole-producer"
+        self.producer_sources = []
+        self.registration_variances = {}
+        self.registered = []
+        self.linked_clients = []
+        self.focused = []
+        self.reduced = {}
+        self.exports = {}
+        self.export_names = {}
+
+    @contextmanager
+    def stage(self, kind, subject):
+        try:
+            yield
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            finding = {"stage": kind, "subject": subject, "error": str(error)}
+            self.failures.append(finding)
+            print(json.dumps(finding), flush=True)
+
+    def producer(self, crate, target, work, *, dependency=False):
+        vir_log = work / "vir"
+        params = [*target.compiler_args, target.root, "--log", "vir", "--log-dir", str(vir_log)]
+        if target.kind == "lib":
+            params += ["--export", str(work / "product.vir"), "--compile", "--out-dir", str(work)]
+        result = engine.run(crate, params, extra_env=target.env)
+        entry = {"package": target.env["CARGO_PKG_NAME"], "target": target.name,
+                 "verification_results": result["verification-results"]}
+        (self.dependencies if dependency else self.producers).append(entry)
+        print("producer", json.dumps(entry), flush=True)
+        return vir_log / "crate.vir", result
+
+    def export(self, dependency, work, target):
+        # One export per compiled unit, so every user sees the same types.
+        key = (dependency.package_id, dependency.features, dependency.fingerprint)
+        if key in self.exports:
+            return self.exports[key]
+        target = self.with_indirect_imports(target)
+        self.producer(dependency.crate, target, work, dependency=True)
+        library, vir = work / f"lib{target.name}.rlib", work / "product.vir"
+        if not all(path.is_file() and path.stat().st_size for path in (library, vir)):
+            raise ValueError(f"Missing verified export for {target.name}")
+        self.exports[key] = library, vir
+        self.export_names[target.name] = vir
+        return library, vir
+
+    def with_indirect_imports(self, target):
+        """Import the verified export of every proved library that a direct proof dependency re-exports."""
+        direct = {value.partition("=")[0] for flag, value in zip(target.args, target.args[1:]) if flag == "--import"}
+        if not direct:
+            return target
+        extra = [word for name, vir in sorted(self.export_names.items()) if name not in direct and name != target.name
+                 for word in ("--import", f"{name}={vir}")]
+        return replace(target, args=[*target.args, *extra])
+
+    def client(self, crate, target, work, source, claims=()):
+        params = ["--crate-type", "lib", "--edition", target.edition, "--crate-name", "formal_consumer",
+                  *target.args]
+        if target.kind == "lib":
+            params += ["--extern", f"{target.name}={work / f'lib{target.name}.rlib'}",
+                       "--import", f"{target.name}={work / 'product.vir'}"]
+        result = engine.run(crate, [*params, str(source.relative_to(crate))], extra_env=target.env)
+        missing = set(claims) - success_names(result)
+        if missing:
+            raise ValueError(f"Missing independent client checks: {sorted(missing)}")
+        entry = {"file": str(source.relative_to(crate)), "target": target.name,
+                 "verification_results": result["verification-results"]}
+        self.clients.append(entry)
+        print("client", json.dumps(entry), flush=True)
+
+    def run_cma(self, crate):
+        self.scope = "registered-rule-modules"
+        units = (
+            ("sandbox/lifecycle_diagnostics/rules.rs", "lifecycle_diagnostics.rs"),
+            ("store/retained_choice_warning/rules.rs", "retained_choice_warning.rs"),
+            ("sandbox/live_agents/recovery/selection.rs", None),
+        )
+        expected = {client for _, client in units if client}
+        covered = {f"api/crates/cma/src/{path}" for path, _ in units}
+        selected = set(git(self.checkout.root, "grep", "-l", "-e", "verus_spec", self.args.source,
+                           "--", "api/crates/cma/src").splitlines())
+        selected = {row.split(":", 1)[1] for row in selected}
+        self.producer_sources = sorted(covered)
+        if selected != covered:
+            raise ValueError(f"CMA producer registration changed: {sorted(selected ^ covered)}")
+        actual = {p.name for p in (crate / "formal/client").glob("*.rs")}
+        if actual != expected or self.planned_controls:
+            raise ValueError(f"CMA standalone registration changed: clients={sorted(actual)}")
+        for path, client_name in units:
+            with TemporaryDirectory() as directory:
+                work = Path(directory)
+                original = crate / "src" / path
+                driver = work / "producer.rs"
+                driver.write_text('#![feature(proc_macro_hygiene)]\n'
+                                  f'#[path = {json.dumps(str(original))}]\nmod rules;\n')
+                params = ["--crate-type", "lib", "--edition", "2021", "--crate-name", "standalone_producer"]
+                with self.stage("producer", path):
+                    result = engine.run(work, [*params, str(driver)])
+                    entry = {"file": f"src/{path}", "target": "standalone_producer",
+                             "verification_results": result["verification-results"]}
+                    if client_name is None:
+                        entry["embedded_client"] = "sandbox/live_agents/recovery/selection_spec.rs"
+                    self.producers.append(entry)
+                    print("producer", json.dumps(entry), flush=True)
+                if client_name is None:
+                    continue
+                with self.stage("client", client_name):
+                    source = crate / "formal/client" / client_name
+                    result = engine.run(work, [*params[:-1], "standalone_client", str(source),
+                                               "--", "-Zcrate-attr=feature(proc_macro_hygiene)"]
+                                        if "#![feature(proc_macro_hygiene)]" not in source.read_text()
+                                        else [*params[:-1], "standalone_client", str(source)])
+                    entry = {"file": f"formal/client/{client_name}", "target": "standalone_client",
+                             "verification_results": result["verification-results"]}
+                    self.clients.append(entry)
+                    print("client", json.dumps(entry), flush=True)
+
+    @contextmanager
+    def producer_root(self, crate, target):
+        """Bind the complete registered rule-module set while omitting composition."""
+        if self.args.crate == "cma-api-rest":
+            modules = {
+                "activity_request", "creation_key", "entity_tag", "http_problem", "model_lineage",
+                "preference", "request_rules", "reservation", "runtime_update", "transfer_charge",
+            }
+            children = set()
+            exports = """
+pub use activity_request::*;
+pub use entity_tag::*;
+pub use http_problem::*;
+pub use request_rules::*;
+pub use preference::prefer_field_matches;
+"""
+        elif self.args.crate == "cma-auth":
+            modules = {
+                "account_access_rules", "actor_rules", "credential_claims", "custody_rules",
+                "fencing", "owner_grant_fence", "permissions", "redirect_rules", "rules",
+                "standing_rules",
+            }
+            children = {"auth/browser_session_retry", "auth/owner_renewal_rules",
+                        "auth/worker_credentials/audit_writer",
+                        "account_access_rules/owner_refusal", "account_access_rules/service_connection"}
+            exports = """
+pub mod auth {
+    mod browser_session_retry;
+    pub mod owner_renewal_rules;
+    mod worker_credentials {
+        pub mod audit_writer;
+    }
+    include!("auth/browser_session_retry_exports_spec.rs");
+    include!("auth/owner_renewal_rules_exports_spec.rs");
+    include!("auth/worker_credentials_spec.rs");
+}
+"""
+        else:
+            yield target
+            return
+
+        tracked = set(git(self.checkout.root, "grep", "-l", "-e", "verus_spec", self.args.source,
+                          "--", str((crate / "src").relative_to(self.checkout.root))).splitlines())
+        tracked = {path.split(":", 1)[1] for path in tracked}
+        expected = {str((crate / "src" / f"{name}.rs").relative_to(self.checkout.root))
+                    for name in modules | children}
+        if tracked != expected:
+            raise ValueError(f"Standalone producer list differs from exact contracts: {sorted(tracked ^ expected)}")
+        entry = crate / "src/standalone_proof_root.rs"
+        with entry.open("x") as root:
+            root.write("#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]\n")
+            root.write("".join(f"pub mod {name};\n" for name in sorted(modules)))
+            root.write(exports)
+        try:
+            self.scope = "registered-rule-modules"
+            self.producer_sources = sorted(expected)
+            yield replace(target, root="src/standalone_proof_root.rs")
+        finally:
+            entry.unlink()
+
+    def source_clients(self, crate, target, work):
+        for source in sorted((crate / "formal").glob("*.rs")):
+            with self.stage("client", str(source.relative_to(crate))):
+                params = ["--crate-type", "lib", "--edition", target.edition,
+                          "--crate-name", "standalone_client", *target.args,
+                          str(source.relative_to(crate))]
+                if "feature(proc_macro_hygiene)" not in source.read_text():
+                    params += ["--", "-Zcrate-attr=feature(proc_macro_hygiene)"]
+                result = engine.run(crate, params, extra_env=target.env)
+                entry = {"file": str(source.relative_to(crate)), "target": target.name,
+                         "verification_results": result["verification-results"]}
+                self.clients.append(entry)
+                print("client", json.dumps(entry), flush=True)
+
+    def standalone_roots(self, crate, target):
+        """Independent proof roots that include their product module themselves."""
+        for source in sorted((crate / "formal/standalone").glob("*.rs")):
+            name = str(source.relative_to(crate))
+            with self.stage("client", name):
+                result = engine.run(crate, standalone_params(target, name))
+                entry = {"file": name, "target": "standalone", "verification_results": result["verification-results"]}
+                self.clients.append(entry)
+                print("client", json.dumps(entry), flush=True)
+
+    def run(self):
+        with self.checkout.activated():
+            packages = self.checkout.metadata()
+            package = packages[self.args.crate]
+            crate = Path(package["manifest_path"]).parent
+            declared_patches = sorted(str(path.relative_to(crate / "formal"))
+                                      for path in (crate / "formal").rglob("*.patch"))
+            self.registered = declared_patches
+            if not 0 <= self.args.shard < self.args.shards:
+                raise ValueError("Invalid shard")
+            self.planned_controls = declared_patches[self.args.shard::self.args.shards]
+            if self.args.crate == "cma":
+                self.run_cma(crate)
+                return
+            targets = cargo_inputs.build(package, self.checkout.api, self.checkout.api)
+            if not targets:
+                raise ValueError("No Cargo product target")
+            for target in targets:
+                with ExitStack() as stack, self.stage("producer", target.name):
+                    replay, _ = engine.prepare_proof_inputs(target, stack, diagnostic_export=self.export)
+                    replay = stack.enter_context(self.producer_root(crate, self.with_indirect_imports(replay)))
+                    if crate.name in REDUCED:
+                        stack.enter_context(proofroot.proof_modules(crate / "src", self.reduced, crate.name.replace("-", "_")))
+                        self.scope = "all-proof-modules-without-composition"
+                        self.producer_sources = self.reduced["proof_files"]
+                        print("proof modules", len(self.reduced["proof_files"]), "reduced files", len(self.reduced["reduced_files"]),
+                              "contracts outside", self.reduced["contract_files_outside_the_tree"], flush=True)
+                        if self.reduced["contract_files_outside_the_tree"]:
+                            raise ValueError("A contract file is outside the module tree")
+                    work = Path(stack.enter_context(TemporaryDirectory()))
+                    vir, positive = self.producer(crate, replay, work)
+                    client_dir = crate / "formal/client"
+                    client_root = client_dir / "client.rs"
+                    with self.stage("client", target.name):
+                        if client_root.is_file():
+                            claims = replay_assertions(crate, client_dir, self.registration_variances)
+                            self.client(crate, replay, work, client_root,
+                                        registered_client_names(client_root, claims.values()))
+                        else:
+                            for client in sorted(client_dir.glob("*.rs")):
+                                with self.stage("client", client.name):
+                                    if client.name != "open.rs":
+                                        self.client(crate, replay, work, client)
+                    self.source_clients(crate, replay, work)
+                    self.standalone_roots(crate, replay)
+                    if client_root.is_file() and self.args.shard == 0:
+                        with self.stage("linked", target.name), linked_client(crate, replay):
+                            result = engine.run(crate, [*replay.compiler_args, replay.root], extra_env=replay.env)
+                            entry = {"target": target.name, "verification_results": result["verification-results"]}
+                            self.linked_clients.append(entry)
+                            print("linked", json.dumps(entry), flush=True)
+                    if self.planned_controls:
+                        with self.stage("controls", target.name):
+                            run_registered(self, crate, replay, vir)
+
+
+def paths_from_vir(crate, target, log):
+    """Bind controls to local compiled Verus items without building an inventory."""
+    from inventory import (VIR_FUNCTION_RECORD, VIR_SPAN, VIR_FUNCTION, spec_identity,
+                           vir_fields, vir_items, vir_list, vir_claim, vir_closure_claims)
+    functions, specs = [], []
+    for record in vir_items(log):
+        head = VIR_FUNCTION_RECORD.match(record)
+        if not head:
+            continue
+        path = VIR_SPAN.fullmatch(head[1])
+        if not path or not path["file"].startswith("src/"):
+            continue
+        fields = vir_fields(vir_list(vir_list(record)[2])[1:])
+        declaration = VIR_FUNCTION.fullmatch(fields.get(":name", ""))
+        if not declaration or not declaration[1].startswith(target.name + "::"):
+            continue
+        name = spec_identity(declaration[1])
+        parts = vir_list(fields.get(":body", "None"))
+        body = VIR_SPAN.fullmatch(parts[1]) if len(parts) >= 3 and parts[0] == "@@" else None
+        if not body or body["file"] != path["file"] or not body["end_line"]:
+            continue
+        first, last = int(body["line"]), int(body["end_line"])
+        bounds = (first, last) if first == last else (first + 1, last - 1)
+        rel = path["file"].removeprefix("src/")
+        if fields.get(":mode") == "Spec":
+            specs.append((name, rel, bounds))
+            continue
+        if fields.get(":mode") != "Exec":
+            continue
+        ensures = vir_list(fields.get(":ensure", ""))
+        calls = vir_list(ensures[1]) if len(ensures) == 3 and ensures[0] == "tuple" else []
+        postconditions = []
+        for call in calls:
+            try:
+                predicate, statement = vir_claim(call, target.name, name,
+                                                 returns=fields.get(":outer_ret", "None"))
+                if statement["file"] == path["file"]:
+                    postconditions.append((predicate, int(statement["line"])))
+            except Refusal:
+                continue
+        nested = {}
+        if "NonSpecClosure" in fields[":body"]:
+            lines = (crate / path["file"]).read_text().rstrip("\n").split("\n")
+            offsets = [0]
+            for text in lines:
+                offsets.append(offsets[-1] + len(text.encode()) + 1)
+            nested = vir_closure_claims(fields[":body"], path["file"], target.name, name, lines, offsets)
+        for predicate, line in postconditions or [("", None)]:
+            functions.append((name, predicate, rel, bounds, line, nested))
+    return functions, specs
+
+
+def other_postconditions(crate, target, log, functions):
+    """Every single call to a local predicate in a compiled postcondition, for contracts with more than one clause."""
+    from inventory import (VIR_FUNCTION, VIR_FUNCTION_RECORD, VIR_SPAN, spec_identity, vir_fields, vir_items, vir_list)
+    call = re.compile(r"\(CallTarget Fun \(CallTargetKind Static\) \(Fun :path ([^ )]+)\)")
+    known = {row[0]: row for row in functions}
+    found = []
+    for record in vir_items(log):
+        head = VIR_FUNCTION_RECORD.match(record)
+        if not head:
+            continue
+        fields = vir_fields(vir_list(vir_list(record)[2])[1:])
+        declaration = VIR_FUNCTION.fullmatch(fields.get(":name", ""))
+        if not declaration or spec_identity(declaration[1]) not in known:
+            continue
+        owner, _, filename, bounds, _, _ = known[spec_identity(declaration[1])]
+        ensures = vir_list(fields.get(":ensure", ""))
+        for expression in vir_list(ensures[1]) if len(ensures) == 3 and ensures[0] == "tuple" else []:
+            form = vir_list(expression)
+            span = VIR_SPAN.fullmatch(form[1]) if len(form) == 4 and form[0] == "@@" else None
+            if span and span["file"] == f"src/{filename}":
+                for path in {spec_identity(p) for p in call.findall(expression) if p.startswith(target.name + "::")}:
+                    found.append((path, filename, bounds, int(span["line"])))
+    return found
+
+
+def standalone_params(target, source):
+    return ["--crate-type", "lib", "--edition", target.edition, "--num-threads", "2", source]
+
+
+# Controls of functions that only the standalone root calls: the patched file, the proof root and the one exact refusal.
+STANDALONE_CONTROLS = {
+    ("cma-sandbox-domain", "negative/backup-counter-body.patch"):
+        ("src/backup_retention.rs", "formal/standalone/../../src/backup_retention.rs", 14, "postcondition not satisfied"),
+    ("cma-sandbox-domain", "negative/backup-counter-definition.patch"):
+        ("src/backup_retention_spec.rs", "formal/standalone/backup_retention.rs", 17, "assertion failed"),
+    ("cma-sandbox-domain", "negative/backup-claim-authority-body.patch"):
+        ("src/backup_retention.rs", "formal/standalone/../../src/backup_retention.rs", 24, "postcondition not satisfied"),
+    ("cma-sandbox-domain", "negative/backup-claim-authority-definition.patch"):
+        ("src/backup_retention_spec.rs", "formal/standalone/backup_retention.rs", 26, "assertion failed"),
+}
+
+
+def standalone_control(crate, target, rel, site):
+    patched, refused, line, reason = site
+    patch = crate / "formal" / rel
+    if patch.read_text().splitlines()[0] != f"--- a/{patched}":
+        raise ValueError(f"Unexpected control source in {rel}")
+    path = crate / patched
+    original = path.read_bytes()
+    try:
+        for check in (["--check"], []):
+            subprocess.run(["git", "apply", "--unidiff-zero", *check, str(patch)], cwd=crate, check=True)
+        if path.read_bytes() == original:
+            raise ValueError(f"Patch did not change the registered source: {rel}")
+        engine.run(crate, standalone_params(target, "formal/standalone/backup_retention.rs"), (reason, {(refused, line)}))
+    finally:
+        path.write_bytes(original)
+
+
+def select_specs(specs, predicate):
+    return [entry for entry in specs if entry[0] == predicate
+            or ("::" not in predicate and entry[0].rsplit("::", 1)[-1] == predicate)]
+
+
+def registered_client_names(root, claims):
+    declarations = [(path or f"{module}.rs", module) for path, module in re.findall(
+        r'^(?:#\[path = "([^"]+)"\]\n)?(?:#\[[^\n]*\]\n)*(?:pub )?mod (\w+);$', root.read_text(), re.M)]
+    by_file = {}
+    for filename, module in declarations:
+        if filename in by_file:
+            raise ValueError(f"Duplicate client module selector for {filename}")
+        by_file[filename] = module
+    included = set(re.findall(r'^\s*include!\("([^"]+)"\);$', root.read_text(), re.M))
+    if included & by_file.keys():
+        raise ValueError(f"Client file is both included and a module: {sorted(included & by_file.keys())}")
+    for claim in claims:
+        if claim.file == root.name or claim.file in included:
+            yield claim.client
+        else:
+            module = by_file[claim.file]
+            yield claim.client if claim.client.startswith(module + "::") else f"{module}::{claim.client}"
+
+
+def replay_assertions(crate, directory, variances):
+    if crate.name != "cma-api-rest":
+        return assertions(directory)
+
+    refused = []
+    claims = assertions(directory, refusals=refused)
+    if not refused:
+        return claims
+    # The frozen REST client puts the marker on the closing line of a
+    # two-line assertion. Accept only that exact source pair in this replay.
+    key = "subscription_caller_rule"
+    if [(e.code, str(e), e.fields) for e in refused] != [
+        ("PROOF-CLIENT", f"ambiguous assertion {key}", {"control": key})
+    ]:
+        raise refused[0]
+    lines = (directory / "client.rs").read_text().splitlines()
+    opening = "    assert(required && !person && id.is_some() && digest.is_some()"
+    closing = ("        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 "
+               "==> plan == CheckOutside(id.unwrap(), digest.unwrap())); "
+               "// checks subscription_caller_rule with check_subscription_caller "
+               "in personal_key_route_rules_preserve_port_decisions")
+    matches = [line for line, pair in enumerate(zip(lines, lines[1:]), 1)
+               if pair == (opening, closing)]
+    if len(matches) != 1 or key in claims:
+        raise refused[0]
+    claims[key] = Assertion(key, "check_subscription_caller", matches[0],
+                            "personal_key_route_rules_preserve_port_decisions")
+    variances[key] = {"file": "formal/client/client.rs", "assertion_line": matches[0],
+                      "marker_line": matches[0] + 1, "stock_refusal": str(refused[0])}
+    return claims
+
+
+def control_site(crate, patch, claim, functions, specs, others=(), variances=None):
+    with patch.open() as source:
+        header = re.fullmatch(r"--- a/src/([^\n]+)\n", source.readline())
+    if not header:
+        raise ValueError(f"Invalid patch header for {patch.name}")
+    filename = header[1]
+    path = crate / "src" / filename
+    if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(crate / "src"):
+        raise ValueError(f"Control source is outside the product: {filename}")
+    predicate = claim.predicate
+    if patch.name.endswith("-definition.patch"):
+        candidates = [entry for entry in select_specs(specs, predicate) if entry[1] == filename]
+        if len(candidates) != 1:
+            raise ValueError(f"Cannot bind specification {predicate} uniquely: {candidates}")
+        return path, filename, {candidates[0][2]}, ("assertion failed", {(f"src/{claim.file}", claim.line)})
+    if claim.scope == "closure":
+        matches = [span for name, _, rel, _, _, nested in functions
+                   if rel == filename and name == claim.owner
+                   for key, span in nested.items() if key == predicate
+                   or ("::" not in predicate and key.rsplit("::", 1)[-1] == predicate)]
+        candidates = sorted({(line, (first, last) if first == last else (first + 1, last - 1))
+                             for line, first, last in matches})
+        message = "unable to prove post-condition of closure"
+    else:
+        candidates = [(line, bounds) for _, key, rel, bounds, line, _ in functions
+                      if rel == filename and line is not None and
+                      (key == predicate or ("::" not in predicate and key.rsplit("::", 1)[-1] == predicate))]
+        message = "postcondition not satisfied"
+    if not candidates and claim.scope != "closure":
+        candidates = sorted({(line, bounds) for key, rel, bounds, line in others if rel == filename
+                             and (key == predicate or ("::" not in predicate and key.rsplit("::", 1)[-1] == predicate))})
+        if candidates and variances is not None:
+            variances[patch.name] = {"bound_by": "another clause of the contract", "lines": [line for line, _ in candidates]}
+    if not candidates:
+        raise ValueError(f"Cannot bind a checked postcondition to {predicate} in {filename}")
+    sites = {(f"src/{filename}", line) for line, _ in candidates}
+    return path, filename, {bounds for _, bounds in candidates}, (message, sites)
+
+
+@contextmanager
+def linked_client(crate, target):
+    root = crate / target.root
+    original = root.read_bytes()
+    directory = crate / "formal/client"
+    added = []
+    try:
+        for client in sorted(directory.rglob("*.rs")):
+            if client.name == "open.rs":
+                continue
+            destination = root.parent / client.relative_to(directory)
+            if destination.exists():
+                raise ValueError(f"Linked client collides with product source: {destination}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            added.append(destination)
+            shutil.copyfile(client, destination)
+        alias = f"extern crate self as {target.name};\n" if target.kind == "lib" else ""
+        root.write_bytes(original + f'\n{alias}#[path = "client.rs"]\nmod client;\n'.encode())
+        yield
+    finally:
+        root.write_bytes(original)
+        for path in reversed(added):
+            path.unlink(missing_ok=True)
+
+
+def refuse(replay, rel, crate, target, expected, module):
+    """The whole crate first. If another function runs out of resources there, the module of the registered assertion alone."""
+    try:
+        engine.run(crate, [*target.compiler_args, target.root], expected, extra_env=target.env)
+        return
+    except Refusal as error:
+        if "inconclusive verifier result" not in str(error) or "resource limit" not in str(error):
+            raise
+        first = str(error)
+    strict, flags = engine.control_summary, engine.FLAGS
+    # Verus takes a single module only without this flag. The unchanged crate has passed with it.
+    engine.FLAGS = type(flags)(flag for flag in flags if flag != "--no-cheating")
+    engine.control_summary = lambda result, summary, count: strict(
+        result, {**summary, "is-verifying-entire-crate": True}, count)
+    try:
+        engine.run(crate, [*target.compiler_args, target.root, "--verify-module", module], expected, extra_env=target.env)
+    finally:
+        engine.control_summary, engine.FLAGS = strict, flags
+    entry = {"control": rel, "module": module, "site": sorted(map(list, expected[1])),
+             "whole_crate": re.sub(r"\s+", " ", first)[:400]}
+    replay.focused.append(entry)
+    print("control refused in its module only", json.dumps(entry), flush=True)
+
+
+def run_registered(replay, crate, target, vir):
+    if Path(target.root).parent != Path("src"):
+        raise ValueError(f"Unsupported standalone control target root: {target.root}")
+    functions, specs = paths_from_vir(crate, target, vir.read_text())
+    claims = replay_assertions(crate, crate / "formal/client", getattr(replay, "registration_variances", {}))
+    others = other_postconditions(crate, target, vir.read_text(), functions)
+    for rel in replay.planned_controls:
+        with replay.stage("control", rel):
+            site = STANDALONE_CONTROLS.get((crate.name, rel))
+            if site:
+                standalone_control(crate, target, rel, site)
+                replay.controls.append(rel)
+                print("control refused", rel, flush=True)
+                continue
+            patch = crate / "formal" / rel
+            key, separator, kind = patch.stem.rpartition("-")
+            if not separator or kind not in {"body", "definition"} or key not in claims:
+                raise ValueError(f"No exact client registration for {rel}")
+            path, filename, ranges, expected = control_site(
+                crate, patch, claims[key], functions, specs, others, replay.registration_variances)
+            edited = [line[1:] for line in patch.read_text().splitlines()[2:]
+                      if line.startswith(("+", "-"))]
+            if "verus_spec" in "".join(edited):
+                raise ValueError(f"Control edits a statement: {rel}")
+            original = path.read_bytes()
+            changed = mutate(patch, path.read_text(), filename, ranges)
+            try:
+                path.write_text(changed)
+                if kind == "definition":
+                    name = next(registered_client_names(crate / "formal/client/client.rs", [claims[key]]))
+                    with linked_client(crate, target):
+                        refuse(replay, rel, crate, target, expected, "::".join(["client", *name.split("::")[:-1]]))
+                else:
+                    site = sorted(expected[1])[0][0]
+                    words = Path(site).relative_to("src").with_suffix("").parts
+                    refuse(replay, rel, crate, target, expected,
+                           "::".join(words[:-1] if words[-1] in {"mod", "lib"} else words) or "crate")
+            finally:
+                path.write_bytes(original)
+            replay.controls.append(rel)
+            print("control refused", rel, flush=True)
+
+
+def main():
+    args = parse_args()
+    if args.result is None:
+        if args.output_directory is None:
+            raise ValueError("Provide an output directory or --result")
+        args.result = args.output_directory.resolve() / "result.json"
+    args.result = args.result.resolve()
+    args.result.parent.mkdir(parents=True, exist_ok=True)
+    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
+    source_tree, checker_tree = qualified_source(root, args)
+    sys.path.insert(0, str(root / ".agents/skills/verify/lib"))
+    global engine, cargo_inputs, Assertion, assertions, mutate, success_names, Refusal
+    import proof_engine as engine
+    import cargo_inputs
+    from audit import success_names
+    from controls import Assertion, assertions, mutate
+    from refusals import Refusal
+    from context import Checkout
+
+    inventory = {"status": "not-run", "ordinary_qualification": "unchanged"}
+    if args.inventory_receipt:
+        prior = json.loads(args.inventory_receipt.read_text())
+        if prior["crate"] != args.crate or prior["source"] != args.source:
+            raise ValueError("Inventory receipt is from a different source or crate")
+        inventory["ordinary_qualification"] = prior["inventory"]["status"]
+        inventory["refusal_counts"] = dict(Counter(row["code"] for row in prior["inventory"]["refusals"]))
+    replay = Replay(Checkout(root / ".agents/skills/verify"), args)
+    with replay.stage("setup", args.crate):
+        replay.run()
+    qualified_source(root, args)
+    pending = sorted(set(replay.planned_controls) - set(replay.controls))
+    verdict = "failed" if replay.failures or pending or not replay.producers or not replay.clients else "passed"
+    data = {
+        "mode": "standalone-verus-diagnostic", "acceptance_receipt": False, "status": verdict,
+        "source": args.source, "source_tree": source_tree, "crate": args.crate,
+        "checker": args.checker, "checker_tree": checker_tree, "inventory": inventory,
+        "replay_scope": replay.scope, "source_modules": replay.producer_sources,
+        "producers": replay.producers, "clients": replay.clients, "dependency_producers": replay.dependencies,
+        "linked_clients": replay.linked_clients, "shard": args.shard, "shards": args.shards,
+        "crate_controls": len(replay.registered),
+        "registered_controls": len(replay.planned_controls), "controls_refused": replay.controls,
+        "reduced_files": replay.reduced.get("reduced_files", []),
+        "controls_refused_in_module_only": replay.focused,
+        "controls_without_refusal": pending, "failures": replay.failures,
+        "diagnostic_registration_variances": replay.registration_variances,
+    }
+    args.result.write_text(json.dumps(data, indent=2) + "\n")
+    return verdict != "passed"
+
+
+if __name__ == "__main__":
+    sys.exit(main())
