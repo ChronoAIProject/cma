@@ -25,3 +25,6 @@ pub mod credential_rotation_policy;
 pub mod memory_preparation;
 
 pub mod runtime_routing_backend_ingress;
+
+pub mod acp_ownership;
+pub(super) mod acp_ownership_policy;

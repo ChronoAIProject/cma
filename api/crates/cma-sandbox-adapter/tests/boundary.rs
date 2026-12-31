@@ -895,3 +895,6 @@ mod memory_preparation;
 
 #[path = "boundary/ingress_routing.rs"]
 mod ingress_routing;
+
+#[path = "boundary/acp_ownership.rs"]
+mod acp_ownership;

@@ -1,43 +1,30 @@
-//! A bridge captures its opening epoch; later callers cannot replace it.
-use super::{Bridge, Message};
-use crate::ingress_budget::diagnostic::text;
-use crate::AdapterError;
-use futures_util::SinkExt as _;
+//! Respect the opening owner for ACP writes and reader revocation.
+use std::{future::Future, time::Duration};
 
-impl Bridge {
-    pub(super) async fn check_owner(&self) -> crate::Result<()> {
-        match &self.authority {
-            Some(authority) if !authority.is_current() => {
-                Err(AdapterError::Rejected(text("conversation owner expired")))
-            }
-            Some(_) => Ok(()),
-            None => Ok(()),
-        }
+pub use super::acp_ownership_policy::captured_acp_owner_allows_write;
+
+// formal: blocked — Wait for the original owner loss notification. | captured revocation future and std::future::pending | A bridge with no captured owner has no revocation event. | acp_ownership::no_owner_leaves_revocation_pending
+pub async fn captured_owner_revoked(revoked: Option<impl Future<Output = ()>>) {
+    match revoked {
+        Some(revoked) => revoked.await,
+        None => std::future::pending().await,
     }
+}
 
-    pub(super) async fn owner_revoked(&self) {
-        match &self.authority {
-            Some(authority) => authority.revoked().await,
-            None => std::future::pending().await,
-        }
-    }
-
-    pub(super) async fn write_owned(&self, message: Message) -> crate::Result<()> {
-        let write = async {
-            let mut sink = self.sink.lock().await;
-            // Recheck after queueing behind another sender, including ACKs.
-            self.check_owner().await?;
-            sink.send(message)
-                .await
-                .map_err(|_| AdapterError::Unavailable(text("conversation write failed")))
-        };
-        if self.authority.is_none() {
-            return write.await;
-        }
-        tokio::select! { biased;
-            _ = self.owner_revoked() => Err(AdapterError::Rejected(text("conversation owner expired"))),
-            result = tokio::time::timeout(std::time::Duration::from_secs(5), write) => result
-                .map_err(|_| AdapterError::Unavailable(text("owned conversation write timed out")))?,
-        }
+// formal: blocked — Scope the write to captured authority and its original budget. | Tokio biased select and timeout | Prefer observed revocation when both futures are ready and preserve the original outcome. | acp_ownership::revocation_wins_before_a_simultaneously_ready_write
+pub async fn complete_captured_owner_write<T, E>(
+    revoked: Option<impl Future<Output = ()>>,
+    write: impl Future<Output = Result<T, E>>,
+    expired: impl FnOnce() -> E,
+    timed_out: impl FnOnce() -> E,
+) -> Result<T, E> {
+    let Some(revoked) = revoked else {
+        return write.await;
+    };
+    tokio::select! { biased;
+        _ = revoked => Err(expired()),
+        result = tokio::time::timeout(Duration::from_secs(5), write) => {
+            result.map_err(|_| timed_out())?
+        },
     }
 }

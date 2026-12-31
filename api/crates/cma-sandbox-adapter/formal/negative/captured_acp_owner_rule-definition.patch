@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ownership_spec.rs
++++ b/src/hosted/acp_ownership_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn captured_acp_owner_rule(current: Option<bool>, allowed: bool) -> bool {
+-    allowed == (current is None || current->Some_0)
++    allowed ==> (current is None || current->Some_0)
+ }

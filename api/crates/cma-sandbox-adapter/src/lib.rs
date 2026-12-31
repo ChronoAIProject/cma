@@ -118,3 +118,5 @@ pub use hosted::{credential_rotation, credential_rotation_policy};
 pub use hosted::memory_preparation;
 
 pub use hosted::runtime_routing_backend_ingress;
+
+pub use hosted::acp_ownership;

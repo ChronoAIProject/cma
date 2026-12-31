@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ownership_policy.rs
++++ b/src/hosted/acp_ownership_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn captured_acp_owner_allows_write(current: Option<bool>) -> bool {
+-    current != Some(false)
++    current != Some(true)
+ }

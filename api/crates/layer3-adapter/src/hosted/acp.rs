@@ -86,9 +86,6 @@ mod output;
 #[path = "acp_reader.rs"]
 mod reader;
 
-#[path = "acp_ownership.rs"]
-mod ownership;
-
 pub(super) struct PendingCall {
     pub(super) answer: tokio::sync::oneshot::Sender<super::retained_json::JsonFrame>,
     pub(super) prompt: bool,
@@ -388,3 +385,45 @@ mod write;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 pub(super) mod tests;
+
+impl Bridge {
+    // formal: core | cma_sandbox_adapter::acp_ownership::captured_acp_owner_allows_write
+    pub(super) async fn check_owner(&self) -> crate::Result<()> {
+        if cma_sandbox_adapter::acp_ownership::captured_acp_owner_allows_write(
+            self.authority
+                .as_ref()
+                .map(|authority| authority.is_current()),
+        ) {
+            Ok(())
+        } else {
+            Err(AdapterError::Rejected(text("conversation owner expired")))
+        }
+    }
+
+    // formal: inline — Await the same captured authority's revocation.
+    pub(super) async fn owner_revoked(&self) {
+        cma_sandbox_adapter::acp_ownership::captured_owner_revoked(
+            self.authority.as_ref().map(|authority| authority.revoked()),
+        )
+        .await;
+    }
+
+    // formal: blocked — Queue the original socket write under the captured owner. | Mutex and socket sink | Recheck captured_acp_owner_allows_write after locking the sink, then delegate to complete_captured_owner_write. | acp_ownership::revocation_wins_before_a_simultaneously_ready_write
+    pub(super) async fn write_owned(&self, message: Message) -> crate::Result<()> {
+        let write = async {
+            let mut sink = self.sink.lock().await;
+            // Recheck after queueing behind another sender, including ACKs.
+            self.check_owner().await?;
+            sink.send(message)
+                .await
+                .map_err(|_| AdapterError::Unavailable(text("conversation write failed")))
+        };
+        cma_sandbox_adapter::acp_ownership::complete_captured_owner_write(
+            self.authority.as_ref().map(|authority| authority.revoked()),
+            write,
+            || AdapterError::Rejected(text("conversation owner expired")),
+            || AdapterError::Unavailable(text("owned conversation write timed out")),
+        )
+        .await
+    }
+}

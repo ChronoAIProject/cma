@@ -1286,3 +1286,11 @@ items = [
     "runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox",
     "runtime_routing_backend_ingress::AdmittedRuntimeRoute::OpenSandbox",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep ACP writes and reader revocation bound to the original captured owner."
+items = [
+    "acp_ownership", "acp_ownership::captured_acp_owner_allows_write",
+    "acp_ownership::captured_owner_revoked", "acp_ownership::complete_captured_owner_write",
+]
