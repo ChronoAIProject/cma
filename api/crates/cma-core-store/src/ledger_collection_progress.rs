@@ -15,7 +15,7 @@ use mongodb::{
 };
 
 use crate::{agent_access_requests::worker_rules::exactly_one_match, DOCUMENT_SCHEMA_VERSION};
-use cma_kit_mongo::bson_values::{record_bson, signed};
+use cma_kit_mongo::{record_bson, signed};
 use rules::{
     hold_step, progress_changes, retention_held, starts_collection, usable_marker, HoldStep,
     MarkerRefusal, ProgressStart, StoredMarker,

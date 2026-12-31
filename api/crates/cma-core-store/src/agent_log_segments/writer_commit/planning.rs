@@ -1,7 +1,7 @@
 //! Assemble a publication only after the caller's capture context is certified.
 use super::{
     rules::{
-        asks_rollover, has_stored_source, publication_continues, publication_route,
+        asks_rollover, has_stored_source, is_turn_row, publication_continues, publication_route,
         publication_source, queued_source_open, recovery_refusal, stored_exactly,
         turn_evidence_current, turn_source, AgentPosition, CapturedBasis, Lineage,
         PublicationRoute, QueuedSource, RecoveryChange, StoredTurn, TurnSource,
