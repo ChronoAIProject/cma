@@ -4,16 +4,21 @@ use cma_auth::auth::owner_renewal_rules::{
     renewal_wake_is_current,
 };
 
+mod wake_revision_rules;
+use wake_revision_rules::{stored_wake_revision, WakeRevisionField};
+
 const WAKE_REVISION: &str = "credential_renewal_wake_revision";
 const CLAIM_WAKE_REVISION: &str = "credential_maintenance_wake_revision";
 
-// formal: blocked — The driver decodes the two persisted revision fences. | renewal_wake_result
+// formal: core — Project the MongoDB BSON field and preserve the field-specific corruption detail. | wake_revision_rules::stored_wake_revision
 pub(super) fn read_wake_revision(row: &Document, field: &str) -> Result<i64, SandboxStoreError> {
-    match row.get(field) {
-        None => Ok(0),
-        Some(mongodb::bson::Bson::Int64(revision)) if *revision >= 0 => Ok(*revision),
-        Some(_) => Err(SandboxStoreError::Corrupt(format!("invalid {field}"))),
-    }
+    let observed = match row.get(field) {
+        None => WakeRevisionField::Missing,
+        Some(mongodb::bson::Bson::Int64(revision)) => WakeRevisionField::Signed(*revision),
+        Some(_) => WakeRevisionField::WrongType,
+    };
+    stored_wake_revision(observed)
+        .ok_or_else(|| SandboxStoreError::Corrupt(format!("invalid {field}")))
 }
 
 // formal: blocked — Advance the owner fence even if the first hold is still being examined. | renewal_wake_result
@@ -266,6 +271,34 @@ impl cma_auth::auth::SandboxRenewalWake for MongoSandboxStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_revision_preserves_the_bson_type_and_nonnegative_boundary() {
+        use mongodb::bson::Bson;
+
+        for field in [WAKE_REVISION, CLAIM_WAKE_REVISION] {
+            assert_eq!(read_wake_revision(&doc! {}, field).unwrap(), 0);
+            for revision in [0_i64, 1, i64::MAX] {
+                assert_eq!(
+                    read_wake_revision(&doc! { field: Bson::Int64(revision) }, field).unwrap(),
+                    revision
+                );
+            }
+            for value in [
+                Bson::Int64(i64::MIN),
+                Bson::Int64(-1),
+                Bson::Int32(0),
+                Bson::Double(0.0),
+                Bson::Null,
+                Bson::String("0".into()),
+            ] {
+                assert!(matches!(
+                    read_wake_revision(&doc! { field: value }, field),
+                    Err(SandboxStoreError::Corrupt(detail)) if detail == format!("invalid {field}")
+                ));
+            }
+        }
+    }
 
     #[test]
     fn renewal_retry_grows_and_caps() {

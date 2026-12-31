@@ -25,6 +25,7 @@ use layer2_core::sandbox::{SandboxPolicySource, ServiceConnectionSelection};
 use layer2_core::trigger_domain::ServiceConnectionError;
 use layer2_core::{AgentId, Caller, Capability, ServiceId};
 
+mod approval_consent_policy;
 mod catalog_approval;
 use std::sync::Arc;
 
@@ -43,16 +44,13 @@ struct GithubApprovalProvider {
     broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
 }
 impl AgentAccessService {
-    // formal: blocked — Observe provider consent only when an independent owner approves. | owner_renewal_rules::may_renew_approved_scope
+    // formal: blocked — Observe provider consent only when the approval policy requests it. | Arc<dyn PersonalCommandAdmissionAuthority> | The provider call is async trait dispatch. | capture_approval_consent_distinguishes_skipped_and_observed_absent
     async fn capture_approval_consent(
         &self,
         context: &CallerContext,
         credential: &str,
     ) -> Result<Option<Option<[u8; 16]>>, AgentAccessError> {
-        if matches!(
-            context.credential_source,
-            CredentialSource::Independent { .. }
-        ) {
+        if approval_consent_policy::observes_provider_consent(context.credential_source) {
             return self
                 .authority
                 .owner_service_consent_id(context, credential)

@@ -412,10 +412,19 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         latest_consent(vec![cycle, renewed.clone()], &pending),
         Err(AgentAccessError::Invalid)
     );
-    let mut foreign = renewed;
-    foreign.requester.owner = SubjectId::new("foreign");
+    let mut unapproved = renewed.clone();
+    unapproved.decision = None;
     assert_eq!(
-        latest_consent(vec![failed, foreign], &pending),
+        latest_consent(vec![failed.clone(), unapproved.clone()], &pending),
+        Err(AgentAccessError::Conflict)
+    );
+    unapproved.requester.owner = SubjectId::new("foreign");
+    assert_eq!(
+        latest_consent(vec![failed.clone(), unapproved], &pending),
+        Err(AgentAccessError::Invalid)
+    );
+    assert_eq!(
+        latest_consent(vec![failed.clone(), renewed.clone(), renewed], &pending),
         Err(AgentAccessError::Invalid)
     );
     client.database(&name).drop().await.unwrap();

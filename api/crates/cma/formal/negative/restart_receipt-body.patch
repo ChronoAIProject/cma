@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -154,7 +154,7 @@
+         && actual.operation == expected.operation
+         && actual.conversation == expected.conversation
+         && generation_matches
+-        && actual.authority_fence == expected.authority_fence
++        && actual.authority_fence <= expected.authority_fence
+ }
+ 
+ /// Read a nonnegative revision only from an applied receipt.

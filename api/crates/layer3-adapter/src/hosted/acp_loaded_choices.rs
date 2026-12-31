@@ -2,23 +2,27 @@
 use std::time::Duration;
 
 use super::acp::Bridge;
-use super::acp_choice_refusal::{classify_choice_refusal, RefusalAction};
+use super::acp_choice_refusal;
 use super::acp_settings::confirm_effort;
 use super::retained_json::JsonFrame;
 use crate::ingress_budget::diagnostic::text;
 use crate::{AdapterError, RetainedAgentSettings, RetainedChoiceRestore};
 
+mod rules;
+use rules::{ChoiceReply, EffortOutcome, ReplyPhase, RetainedPlan};
+
+#[cfg(test)]
+mod tests;
+
 const CHOICE_RETRY_DELAY: Duration = Duration::from_millis(200);
 
-// formal: no decision — Project the returned JSON-RPC error object.
-fn answered_with_error(response: &JsonFrame) -> bool {
-    response
-        .get("error")
-        .is_some_and(serde_json::Value::is_object)
+// formal: no decision — Project the presence and Serde JSON kind of the error field.
+fn error_shape(response: &JsonFrame) -> Option<bool> {
+    response.get("error").map(serde_json::Value::is_object)
 }
 
 impl Bridge {
-    // formal: blocked — Apply the selected choices and instructions using live runtime acknowledgement.
+    // formal: blocked — Tokio ACP calls and tracing execute restore_plan and after_reload. | loaded_model_catalogue_refusal_is_retried_once_then_owner_can_change_model
     pub(super) async fn restore_retained_configuration(
         &self,
         agent_id: &str,
@@ -27,29 +31,51 @@ impl Bridge {
         loaded: bool,
         channel: bool,
     ) -> crate::Result<RetainedChoiceRestore> {
-        let Some(settings) = settings.filter(|settings| settings.model.is_some()) else {
-            if channel {
-                self.configure_channel_effort(session).await;
+        let plan = rules::restore_plan(
+            settings.map(|settings| {
+                (
+                    settings,
+                    settings.model.as_deref(),
+                    settings.reopened_before_attach,
+                    settings.restart_instructions.as_deref(),
+                )
+            }),
+            loaded,
+            channel,
+        );
+        let (settings, choices, instructions) = match plan {
+            RetainedPlan::Skip { channel_low } => {
+                if channel_low {
+                    self.configure_channel_effort(session).await;
+                }
+                return Ok(RetainedChoiceRestore::NotAttempted);
             }
-            return Ok(RetainedChoiceRestore::NotAttempted);
+            RetainedPlan::Restore {
+                settings,
+                choices,
+                instructions,
+            } => (settings, choices, instructions),
         };
-        // A numbered native reopen may have loaded the session while the
-        // runtime verified startup, before this bridge's greeting.
         let mut retry_available = true;
-        let mut restored = if loaded || settings.reopened_before_attach {
+        let restored = if choices {
             self.restore_loaded_choices(session, settings, &mut retry_available)
                 .await?
         } else {
             RetainedChoiceRestore::NotAttempted
         };
-        if let Some(instructions) = settings.restart_instructions.as_deref() {
-            if let Some(after_reload) = self
-                .restore_restart_instructions(session, settings, instructions, &mut retry_available)
+        let after_reload = match instructions {
+            Some(instructions) => {
+                self.restore_restart_instructions(
+                    session,
+                    settings,
+                    instructions,
+                    &mut retry_available,
+                )
                 .await?
-            {
-                restored = after_reload;
             }
-        }
+            None => None,
+        };
+        let restored = rules::after_reload(restored, after_reload);
         match restored {
             RetainedChoiceRestore::ModelAndEffortRefused => {
                 tracing::warn!(
@@ -70,54 +96,59 @@ impl Bridge {
         Ok(restored)
     }
 
-    // formal: blocked — Use the provider's actual replies and the proved one-retry rule.
+    // formal: blocked — Tokio ACP calls and serde_json frame reads supply model_request, reply_action and effort_outcome. | loaded_choices_retry_old_and_new_error_replies_but_require_an_acknowledgement
     pub(super) async fn restore_loaded_choices(
         &self,
         session: &str,
         settings: &RetainedAgentSettings,
         retry_available: &mut bool,
     ) -> crate::Result<RetainedChoiceRestore> {
-        let Some(model) = settings.model.as_deref() else {
+        let Ok(model) = rules::model_request(settings.model.as_deref()) else {
             return Ok(RetainedChoiceRestore::NotAttempted);
         };
         let effort = settings.reasoning_effort;
         let response = self
             .retry_choice_error(retry_available, || self.set_model(session, model, effort))
             .await?;
-        if answered_with_error(&response) {
-            return Ok(RetainedChoiceRestore::ModelAndEffortRefused);
-        }
-        if response.get("error").is_some()
-            || !response
-                .get("result")
-                .is_some_and(serde_json::Value::is_object)
-        {
-            return Err(AdapterError::Unavailable(text(
-                "runtime did not acknowledge requested model",
-            )));
+        match rules::reply_action(
+            ReplyPhase::Model {
+                result_is_object: response
+                    .get("result")
+                    .is_some_and(serde_json::Value::is_object),
+            },
+            error_shape(&response),
+        ) {
+            ChoiceReply::Refused => return Ok(RetainedChoiceRestore::ModelAndEffortRefused),
+            ChoiceReply::Malformed => {
+                return Err(AdapterError::Unavailable(text(
+                    "runtime did not acknowledge requested model",
+                )));
+            }
+            ChoiceReply::CheckAcknowledgement => {}
         }
         drop(response);
         let response = self
             .retry_choice_error(retry_available, || self.set_effort(session, effort))
             .await?;
-        if answered_with_error(&response) {
-            return Ok(RetainedChoiceRestore::EffortRefused);
-        }
-        let result =
-            super::acp::rpc_result("session/set_config_option", response).map_err(|_| {
-                AdapterError::Unavailable(text(
-                    "runtime did not acknowledge requested reasoning effort",
-                ))
-            })?;
-        confirm_effort(&result, effort).map_err(|_| {
-            AdapterError::Unavailable(text(
+        let result = match rules::reply_action(ReplyPhase::Effort, error_shape(&response)) {
+            ChoiceReply::Refused => return Ok(RetainedChoiceRestore::EffortRefused),
+            ChoiceReply::Malformed | ChoiceReply::CheckAcknowledgement => {
+                super::acp::rpc_result("session/set_config_option", response).map_err(|_| {
+                    AdapterError::Unavailable(text(
+                        "runtime did not acknowledge requested reasoning effort",
+                    ))
+                })?
+            }
+        };
+        match rules::effort_outcome(confirm_effort(&result, effort).is_ok()) {
+            EffortOutcome::Applied => Ok(RetainedChoiceRestore::Applied),
+            EffortOutcome::Unavailable => Err(AdapterError::Unavailable(text(
                 "runtime did not acknowledge requested reasoning effort",
-            ))
-        })?;
-        Ok(RetainedChoiceRestore::Applied)
+            ))),
+        }
     }
 
-    // formal: blocked — A live RPC supplies the answer. The proved refusal rule spends the attach's remaining retry only on an error response.
+    // formal: blocked — Async ACP RPC and Tokio sleep execute retry_plan with one shared budget. | loaded_choices_retry_old_and_new_error_replies_but_require_an_acknowledgement
     async fn retry_choice_error<F, Fut>(
         &self,
         retry_available: &mut bool,
@@ -128,14 +159,14 @@ impl Bridge {
         Fut: std::future::Future<Output = crate::Result<JsonFrame>>,
     {
         let first = send().await?;
-        match classify_choice_refusal(answered_with_error(&first), *retry_available) {
-            RefusalAction::RetryOnce => {
-                *retry_available = false;
-                drop(first);
-                tokio::time::sleep(CHOICE_RETRY_DELAY).await;
-                send().await
-            }
-            RefusalAction::KeepCurrent | RefusalAction::AwaitConfirmation => Ok(first),
+        let (resend, remaining) = rules::retry_plan(error_shape(&first), *retry_available);
+        *retry_available = remaining;
+        if resend {
+            drop(first);
+            tokio::time::sleep(CHOICE_RETRY_DELAY).await;
+            send().await
+        } else {
+            Ok(first)
         }
     }
 }

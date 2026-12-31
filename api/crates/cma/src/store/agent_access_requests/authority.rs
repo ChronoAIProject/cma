@@ -8,6 +8,10 @@ use futures_util::TryStreamExt;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "consent_chain.rs"]
+mod consent_chain;
+use consent_chain::{consent_row_allows, read_consent_chain, select_consent_leaf, ConsentRowCheck};
+
 pub(super) use cma_core_store::agent_access_requests::valid_owner_authorization;
 
 fn scope_filter(sandbox: &Sandbox) -> Result<mongodb::bson::Document, AgentAccessError> {
@@ -19,53 +23,50 @@ fn scope_filter(sandbox: &Sandbox) -> Result<mongodb::bson::Document, AgentAcces
     })
 }
 
-// A unique linked chain makes selection independent of clock order. A fork,
-// missing ancestor or cycle fails closed, including after a process restart.
+// formal: core — Project exact custody and linked record indices for consent selection. | AgentAccessRecord, BTreeMap and BTreeSet | Preserve the first invalid record or approval error. | store::agent_access_requests::authority::consent_chain::select_consent_leaf
 fn latest_consent(
-    records: Vec<AgentAccessRecord>,
+    mut records: Vec<AgentAccessRecord>,
     sandbox: &Sandbox,
 ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
-    if records.is_empty() {
-        return Ok(None);
-    }
     let mut by_id = BTreeMap::new();
-    let mut parents = BTreeSet::new();
-    for record in records {
-        if record.requester.owner != sandbox.owner
-            || record.requester.sandbox_id != sandbox.id
-            || record.approved_services()? != sandbox.credential.effective_reaches()
-            || record.progress.grant_generation_floor
-                != Some(sandbox.credential.service_access_generation_floor())
-            || record
+    let mut used_parents = BTreeSet::new();
+    for (index, record) in records.iter().enumerate() {
+        if !consent_row_allows(ConsentRowCheck::Custody {
+            same_owner: record.requester.owner == sandbox.owner,
+            same_sandbox: record.requester.sandbox_id == sandbox.id,
+        }) {
+            return Err(AgentAccessError::Invalid);
+        }
+        if !consent_row_allows(ConsentRowCheck::Scope {
+            same_services: record.approved_services()? == sandbox.credential.effective_reaches(),
+            stored_floor: record.progress.grant_generation_floor,
+            current_floor: sandbox.credential.service_access_generation_floor(),
+        }) {
+            return Err(AgentAccessError::Invalid);
+        }
+        if !consent_row_allows(ConsentRowCheck::Links {
+            repeated_parent: record
                 .progress
                 .renewed_from
-                .as_ref()
-                .is_some_and(|id| !parents.insert(id.clone()))
-            || by_id.insert(record.id.clone(), record).is_some()
-        {
+                .as_deref()
+                .is_some_and(|id| !used_parents.insert(id)),
+            duplicate_id: by_id.insert(record.id.as_str(), index).is_some(),
+        }) {
             return Err(AgentAccessError::Invalid);
         }
     }
-    let leaves: Vec<_> = by_id.keys().filter(|id| !parents.contains(*id)).collect();
-    let [leaf] = leaves.as_slice() else {
-        return Err(AgentAccessError::Invalid);
-    };
-    let latest = by_id.get(*leaf).ok_or(AgentAccessError::Invalid)?;
-    let mut current = latest;
-    let mut seen = BTreeSet::new();
-    loop {
-        if !seen.insert(&current.id) {
-            return Err(AgentAccessError::Invalid);
-        }
-        let Some(parent) = &current.progress.renewed_from else {
-            break;
-        };
-        current = by_id.get(parent).ok_or(AgentAccessError::Invalid)?;
-    }
-    if seen.len() != by_id.len() {
-        return Err(AgentAccessError::Invalid);
-    }
-    Ok(Some(latest.clone()))
+    let parents: Vec<_> = records
+        .iter()
+        .map(|record| {
+            record
+                .progress
+                .renewed_from
+                .as_deref()
+                .map(|id| by_id.get(id).copied().unwrap_or(records.len()))
+        })
+        .collect();
+    let leaf = select_consent_leaf(&parents).map_err(|()| AgentAccessError::Invalid)?;
+    Ok(leaf.map(|index| records.swap_remove(index)))
 }
 
 pub(crate) struct CredentialScopeApproval {
@@ -124,13 +125,13 @@ impl MongoSandboxStore {
     }
 
     /// Project only the live Agent that can renew the existing approval chain.
-    // formal: blocked — Read approval and Agent in one snapshot and apply the two eligibility rules. | renewal_approval_candidate, renewal_agent_eligibility
+    // formal: blocked — Apply the consent-chain and Agent eligibility rules using one snapshot. | mongodb::ClientSession and SessionCursor | The driver supplies the rows in the caller's transaction. | mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting_audit
     pub(in crate::store) async fn renewal_approval_agent(
         &self,
         sandbox: &Sandbox,
         session: &mut ClientSession,
     ) -> Result<Option<AgentId>, Error> {
-        if sandbox.credential.service_access_generation_floor() == 0 {
+        if !read_consent_chain(sandbox.credential.service_access_generation_floor()) {
             return Ok(None);
         }
         let read_error = |_| Error::Domain(AgentAccessError::Unavailable);
@@ -192,13 +193,13 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Read one approval chain under the caller's MongoDB snapshot. | owner_renewal_rules::may_renew_approved_scope
+// formal: blocked — Apply the consent-chain rule to rows in the caller's snapshot. | mongodb::ClientSession and SessionCursor | The driver supplies the rows in the caller's transaction. | mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting_audit
 pub(super) async fn current_consent_in_session(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     session: &mut ClientSession,
 ) -> TxResult<Option<AgentAccessRecord>> {
-    if sandbox.credential.service_access_generation_floor() == 0 {
+    if !read_consent_chain(sandbox.credential.service_access_generation_floor()) {
         return Ok(None);
     }
     let mut cursor = store

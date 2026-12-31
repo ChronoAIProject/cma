@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -72,7 +72,7 @@
+ }
+ 
+ pub(super) open spec fn batch_confirmation(deliveries: &[(ChoiceConfirmation, bool)], result: bool) -> bool {
+-    result == exists|i: int| 0 <= i < deliveries@.len() && observed_choice(#[trigger] deliveries@[i])
++    (exists|i: int| 0 <= i < deliveries@.len() && observed_choice(#[trigger] deliveries@[i])) ==> result
+ }
+ 
+ pub(super) open spec fn confirmation_update_rule<T>(confirmed: bool, receipt: Option<T>, result: ConfirmationUpdate<T>) -> bool {

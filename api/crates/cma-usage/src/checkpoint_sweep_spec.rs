@@ -1,5 +1,32 @@
 verus! {
 
+pub open spec fn checkpoint_attempt_rule<T, D, E>(
+    attempt: CheckpointAttempt<T, D, E>, result: CheckpointAttemptPlan<T, D, E>,
+) -> bool {
+    match result {
+        CheckpointAttemptPlan::Commit(outcome) => attempt == CheckpointAttempt::Recorded(outcome),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Return(outcome)) =>
+            attempt == CheckpointAttempt::ReadOnly(outcome),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Retry) => attempt is TransientDriver,
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Driver(error)) => attempt == CheckpointAttempt::Driver(error),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Domain(error)) => attempt == CheckpointAttempt::Domain(error),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Conflict(cause)) => attempt == CheckpointAttempt::Conflict(cause),
+    }
+}
+
+pub open spec fn checkpoint_commit_rule<D>(outcome: CheckpointCommit<D>, result: CheckpointCommitPlan<D>) -> bool {
+    match result {
+        CheckpointCommitPlan::Return => outcome is Committed,
+        CheckpointCommitPlan::Retry => outcome is Retry,
+        CheckpointCommitPlan::Stop(error) =>
+            outcome == CheckpointCommit::Unknown(error) || outcome == CheckpointCommit::Failed(error),
+    }
+}
+
+pub open spec fn checkpoint_exhausted_rule<E>(result: CheckpointFailure<E>) -> bool {
+    result == CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)
+}
+
 pub open spec fn conflict_count(before: u64, occurred: bool) -> int {
     if occurred && before < u64::MAX { before as int + 1 } else { before as int }
 }

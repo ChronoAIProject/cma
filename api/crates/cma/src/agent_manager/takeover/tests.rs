@@ -208,6 +208,34 @@ fn prepared() -> (OperationContext, Sandbox) {
 }
 
 #[test]
+fn only_executing_sandbox_operations_request_startup_receivers() {
+    let (mut ctx, sandbox) = prepared();
+    ctx.lease.phase = OpExecPhase::Executing;
+    for kind in [
+        MajorOpKind::ProvisionSandbox,
+        MajorOpKind::ClaimPreparedSandbox,
+        MajorOpKind::ReviveSandbox,
+    ] {
+        ctx.lease.op_kind = kind;
+        assert!(CustodyRequest::Operation(&ctx).startup_eligible());
+    }
+    ctx.resource = OperationResource::Agent("agent".into());
+    assert!(!CustodyRequest::Operation(&ctx).startup_eligible());
+    ctx.resource = OperationResource::Sandbox;
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(!CustodyRequest::Operation(&ctx).startup_eligible());
+    ctx.lease.phase = OpExecPhase::Executing;
+    ctx.lease.op_kind = MajorOpKind::RestartAgent;
+    assert!(!CustodyRequest::Operation(&ctx).startup_eligible());
+    assert!(!CustodyRequest::Active {
+        sandbox: &sandbox,
+        observed_epoch: 1,
+        purpose: ActiveReceiverPurpose::CredentialDelivery,
+    }
+    .startup_eligible());
+}
+
+#[test]
 fn cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation() {
     let (_, mut parent) = prepared();
     let mut ctx = operation(parent.id.clone(), MajorOpKind::ProvisionSandbox, None);

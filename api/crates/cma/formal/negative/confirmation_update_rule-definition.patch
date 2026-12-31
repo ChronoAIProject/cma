@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -81,7 +81,7 @@
+     } else {
+         match (receipt, result) {
+             (Some(value), ConfirmationUpdate::Write { receipt }) => receipt == value,
+-            (None, ConfirmationUpdate::ClearNull) => true,
++            (None, _) => true,
+             _ => false,
+         }
+     }

@@ -220,7 +220,23 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Bind the exact Mongo readback to the acknowledged Restart and its confirmed choices.
+// formal: no decision — Borrow the complete settings and carry both unit enum discriminants.
+fn restart_settings(settings: &layer2_core::sandbox::AgentSettings) -> rules::RestartSettings<'_> {
+    let layer2_core::sandbox::AgentSettings {
+        model,
+        reasoning_effort,
+        permission_mode,
+        system_prompt,
+    } = settings;
+    rules::RestartSettings {
+        model,
+        effort: *reasoning_effort as u8,
+        permission: *permission_mode as u8,
+        system_prompt: system_prompt.as_deref(),
+    }
+}
+
+// formal: core — Feed the exact Mongo attachment and pinned Restart expectations to the rule. | rules::restart_receipt_matches
 fn matches_restart_receipt(
     witness: &RuntimeAttachmentWitness,
     before: &Agent,
@@ -229,20 +245,36 @@ fn matches_restart_receipt(
 ) -> bool {
     let attachment = &witness.attachment;
     let conversation: &str = dispatch.payload.agent.conversation_id.0.as_ref();
-    let generation = before
-        .conversation
-        .runtime_generation
-        .and_then(|value| value.checked_add(1));
-    witness.agent.id == before.id
-        && witness.agent.created_at == before.created_at
-        && witness.agent.conversation.settings == before.conversation.settings
-        && witness.retained_choice_application_revision.is_none()
-        && attachment.boot_id == dispatch.provenance.runtime.boot_id
-        && attachment.provision_generation == dispatch.provenance.runtime.generation
-        && attachment.rt_op_id == dispatch.payload.rt_op_id
-        && attachment.conversation_id == conversation
-        && Some(attachment.conversation_generation) == generation
-        && attachment.authority_fence == fence
+    rules::restart_receipt_matches(
+        rules::RestartIdentity {
+            agent: witness.agent.id.as_str(),
+            created_at: &witness.agent.created_at,
+            settings: witness
+                .agent
+                .conversation
+                .settings
+                .as_ref()
+                .map(restart_settings),
+            boot: &attachment.boot_id,
+            provision_generation: attachment.provision_generation,
+            operation: &attachment.rt_op_id,
+            conversation: &attachment.conversation_id,
+            authority_fence: attachment.authority_fence,
+        },
+        rules::RestartIdentity {
+            agent: before.id.as_str(),
+            created_at: &before.created_at,
+            settings: before.conversation.settings.as_ref().map(restart_settings),
+            boot: &dispatch.provenance.runtime.boot_id,
+            provision_generation: dispatch.provenance.runtime.generation,
+            operation: &dispatch.payload.rt_op_id,
+            conversation,
+            authority_fence: fence,
+        },
+        before.conversation.runtime_generation,
+        attachment.conversation_generation,
+        witness.retained_choice_application_revision,
+    )
 }
 
 /// Only expose the warning for the authorized snapshot's incarnation and choices.
@@ -283,18 +315,14 @@ fn project(row: &Document, agent: &Agent) -> Option<RetainedChoiceWarning> {
     }
 }
 
-// formal: blocked — Read the exact application stamp from the matched BSON receipt.
+// formal: blocked — Decode the candidate revision with mongodb::bson::Document and delegate tag and range checks.
 pub(super) fn applied_revision(row: &Document, agent: &Agent) -> Option<u64> {
-    if current_observation(row, agent)? != "applied" {
-        return None;
-    }
-    u64::try_from(
-        row.get_document(FIELD)
-            .ok()?
-            .get_i64("agent_revision")
-            .ok()?,
-    )
-    .ok()
+    let tag = current_observation(row, agent);
+    let revision = row
+        .get_document(FIELD)
+        .and_then(|receipt| receipt.get_i64("agent_revision"))
+        .ok();
+    rules::applied_revision_from_receipt(tag, revision)
 }
 
 // formal: blocked — BSON supplies the decoded identity; matches_observation compares it to the current attachment and choices.
@@ -339,42 +367,51 @@ fn current_observation<'a>(row: &'a Document, agent: &Agent) -> Option<&'a str> 
 }
 
 /// A confirmed user write supersedes the previous result for these attached choices.
-// formal: blocked — Read the observed operation tags and update the BSON receipt under the conversation write fence.
+// formal: blocked — Read and write the application receipt through mongodb::bson::Document; delegate confirmation and effect selection.
 pub(super) fn record_confirmation(
     logs: &[AgentLogKind],
     row: &Document,
     agent: &Agent,
     fields: &mut Document,
 ) {
-    let confirmed = logs.iter().any(|log| {
-        let AgentLogKind::OperationDeliveryChanged {
+    let mut deliveries = Vec::new();
+    for log in logs {
+        if let AgentLogKind::OperationDeliveryChanged {
             operation, state, ..
         } = log
-        else {
-            return false;
-        };
-        let operation = match operation {
-            AgentOperationKind::UpdateSettings => rules::ChoiceConfirmation::Settings,
-            AgentOperationKind::RefreshContext => rules::ChoiceConfirmation::Context,
-            _ => rules::ChoiceConfirmation::Other,
-        };
-        rules::confirms_choices(
-            operation,
-            *state == AgentOperationDelivery::ExecutionObserved,
-        )
-    });
-    if !confirmed {
-        return;
+        {
+            let operation = match operation {
+                AgentOperationKind::UpdateSettings => rules::ChoiceConfirmation::Settings,
+                AgentOperationKind::RefreshContext => rules::ChoiceConfirmation::Context,
+                _ => rules::ChoiceConfirmation::Other,
+            };
+            deliveries.push((
+                operation,
+                *state == AgentOperationDelivery::ExecutionObserved,
+            ));
+        }
     }
-    let current = row
-        .get_document("runtime_attachment")
-        .ok()
-        .and_then(|attachment| {
-            observation(agent, attachment, ObservationOutcome::Applied)
-                .ok()
-                .flatten()
-        });
-    fields.insert(FIELD, current.unwrap_or(Bson::Null));
+    let confirmed = rules::confirms_choice_batch(&deliveries);
+    let current = if confirmed {
+        row.get_document("runtime_attachment")
+            .ok()
+            .and_then(|attachment| {
+                observation(agent, attachment, ObservationOutcome::Applied)
+                    .ok()
+                    .flatten()
+            })
+    } else {
+        None
+    };
+    match rules::confirmation_update(confirmed, current) {
+        rules::ConfirmationUpdate::NoOp => {}
+        rules::ConfirmationUpdate::Write { receipt } => {
+            fields.insert(FIELD, receipt);
+        }
+        rules::ConfirmationUpdate::ClearNull => {
+            fields.insert(FIELD, Bson::Null);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -411,6 +448,14 @@ mod tests {
         .unwrap();
         assert_eq!(applied_revision(&row, &agent), Some(agent.revision));
         assert_eq!(project(&row, &agent), None);
+        for rejected in [Bson::Int64(-1), Bson::Int32(1), Bson::Null] {
+            let mut malformed = row.clone();
+            malformed
+                .get_document_mut(FIELD)
+                .unwrap()
+                .insert("agent_revision", rejected);
+            assert_eq!(applied_revision(&malformed, &agent), None);
+        }
 
         add_publication_fields(
             &agent,
@@ -475,5 +520,126 @@ mod tests {
             replaced.get_document("runtime_attachment").unwrap(),
         );
         assert_eq!(applied_revision(&row, &agent), None);
+    }
+
+    #[test]
+    fn retained_choice_restart_receipt_exact() {
+        let identity = |fence, prompt| rules::RestartIdentity {
+            agent: "test-agent",
+            created_at: "test-creation",
+            settings: Some(rules::RestartSettings {
+                model: "test-model",
+                effort: 3,
+                permission: 1,
+                system_prompt: prompt,
+            }),
+            boot: "test-boot",
+            provision_generation: 3,
+            operation: "test-operation",
+            conversation: "test-conversation",
+            authority_fence: fence,
+        };
+        let matches = |seen, expected, before, after, applied| {
+            rules::restart_receipt_matches(seen, expected, before, after, applied)
+        };
+        assert!(matches(
+            identity(9, None),
+            identity(9, None),
+            Some(u64::MAX - 1),
+            u64::MAX,
+            None
+        ));
+        assert!(!matches(
+            identity(9, None),
+            identity(9, None),
+            Some(u64::MAX),
+            0,
+            None
+        ));
+        assert!(!matches(
+            identity(9, None),
+            identity(9, None),
+            None,
+            0,
+            None
+        ));
+        assert!(!matches(
+            identity(8, None),
+            identity(9, None),
+            Some(3),
+            4,
+            None
+        ));
+        assert!(!matches(
+            identity(9, Some("")),
+            identity(9, None),
+            Some(3),
+            4,
+            None
+        ));
+        assert!(!matches(
+            identity(9, None),
+            identity(9, None),
+            Some(3),
+            4,
+            Some(0)
+        ));
+    }
+
+    #[test]
+    fn retained_choice_confirmation_preserves_noop_write_and_explicit_null() {
+        let mut agent = super::super::agent_log_segments::mongo_tests::fixtures::agent();
+        agent.conversation.settings = Some(AgentSettings {
+            model: "saved-model".into(),
+            reasoning_effort: ThinkingEffort::High,
+            permission_mode: PermissionLevel::Guarded,
+            system_prompt: None,
+        });
+        let delivery =
+            |operation_sequence, operation, state| AgentLogKind::OperationDeliveryChanged {
+                operation_sequence,
+                operation,
+                state,
+            };
+        let pending = delivery(
+            1,
+            AgentOperationKind::UpdateSettings,
+            AgentOperationDelivery::PreWriteFailed,
+        );
+        let applied = delivery(
+            2,
+            AgentOperationKind::RefreshContext,
+            AgentOperationDelivery::ExecutionObserved,
+        );
+        let mut fields = doc! { (FIELD): "previous", "unchanged": true };
+        record_confirmation(&[], &Document::new(), &agent, &mut fields);
+        record_confirmation(
+            std::slice::from_ref(&pending),
+            &Document::new(),
+            &agent,
+            &mut fields,
+        );
+        assert_eq!(fields.get_str(FIELD).unwrap(), "previous");
+        let attachment = doc! {
+            "runtime_id": "fixture-runtime", "conversation_id": "fixture-conversation",
+            "provision_generation": 3_i64, "boot_id": "fixture-boot", "rt_op_id": "fixture-operation",
+            "authority_fence": 2_i64, "conversation_generation": 4_i64,
+        };
+        record_confirmation(
+            &[pending, applied.clone()],
+            &doc! { "runtime_attachment": attachment },
+            &agent,
+            &mut fields,
+        );
+        let receipt = fields.get_document(FIELD).unwrap();
+        assert_eq!(receipt.get_str("warning").unwrap(), "applied");
+        assert_eq!(receipt.get_str("model").unwrap(), "saved-model");
+        assert_eq!(
+            receipt.get_i64("agent_revision").unwrap(),
+            agent.revision as i64
+        );
+        record_confirmation(&[applied], &Document::new(), &agent, &mut fields);
+        assert_eq!(fields.get(FIELD), Some(&Bson::Null));
+        assert!(fields.get_bool("unchanged").unwrap());
     }
 }

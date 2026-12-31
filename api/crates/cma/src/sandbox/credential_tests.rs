@@ -33,6 +33,63 @@ mod provided_tests;
 #[path = "credential/retirement_reauthorization_tests.rs"]
 mod retirement_reauthorization_tests;
 
+#[test]
+fn provider_http_refusal_keeps_renewal_specific_approval_and_retry_boundaries() {
+    for status in [401, 403] {
+        assert_eq!(
+            credential_http_refusal(status, true),
+            CredentialError::RenewalApprovalRequired
+        );
+        assert_eq!(
+            classify_issuer(KeyIssuerError::Refused(status)),
+            CredentialError::Security(format!("identity service returned HTTP {status}"))
+        );
+    }
+    for status in [429, 500, 599, 600, u16::MAX] {
+        assert_eq!(
+            credential_http_refusal(status, true),
+            CredentialError::Unavailable(format!("identity service returned HTTP {status}"))
+        );
+    }
+    for status in [400, 402, 404, 428, 430, 499] {
+        assert_eq!(
+            credential_http_refusal(status, true),
+            CredentialError::Security(format!("identity service returned HTTP {status}"))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn maintenance_preparation_maps_timeout_and_unavailability_and_preserves_other_results() {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(30);
+    assert_eq!(
+        maintenance_preparation(deadline, async { Ok(17) }).await,
+        Ok(17)
+    );
+    for error in [
+        CredentialError::RenewalApprovalRequired,
+        CredentialError::Uncertain,
+        CredentialError::Security("fixed detail".into()),
+    ] {
+        assert_eq!(
+            maintenance_preparation(deadline, async { Err::<(), _>(error.clone()) }).await,
+            Err(error)
+        );
+    }
+    assert_eq!(
+        maintenance_preparation(deadline, async {
+            Err::<(), _>(CredentialError::Unavailable("dependency".into()))
+        })
+        .await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    );
+    assert_eq!(
+        maintenance_preparation(deadline, std::future::pending::<Result<(), _>>()).await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    );
+    assert!(tokio::time::Instant::now() >= deadline);
+}
+
 #[derive(Default)]
 struct Tokens {
     calls: AtomicUsize,

@@ -25,4 +25,35 @@ fn check_checkpoint_step(error: u64, before: u64) {
     assert(unchanged is Ok);
     assert(counts.identity_mismatch == 3 && counts.state_write_miss == 4);
 }
+
+fn check_checkpoint_attempt(payload: u64, error: u64) {
+    let read_only = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::ReadOnly(payload));
+    assert(read_only == CheckpointAttemptPlan::Abort(CheckpointAbort::Return(payload))); // checks checkpoint_attempt_rule as checkpoint_attempt_plan with check_checkpoint_attempt in checkpoint_sweep::checkpoint_attempt_keeps_the_transaction_plan
+    let recorded = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::Recorded(41));
+    assert(recorded == CheckpointAttemptPlan::Commit(41));
+    let transient = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::TransientDriver);
+    assert(transient == CheckpointAttemptPlan::Abort(CheckpointAbort::Retry));
+    let driver = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::Driver(error));
+    assert(driver == CheckpointAttemptPlan::Abort(CheckpointAbort::Driver(error)));
+    let domain = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::Domain(error));
+    assert(domain == CheckpointAttemptPlan::Abort(CheckpointAbort::Domain(error)));
+    let conflict = checkpoint_attempt_plan::<u64, u64, u64>(CheckpointAttempt::Conflict(CheckpointConflict::StateWriteMiss));
+    assert(conflict == CheckpointAttemptPlan::Abort(CheckpointAbort::Conflict(CheckpointConflict::StateWriteMiss)));
+}
+
+fn check_checkpoint_commit(error: u64) {
+    let unknown = checkpoint_commit_plan(CheckpointCommit::Unknown(error));
+    assert(unknown == CheckpointCommitPlan::Stop(error)); // checks checkpoint_commit_rule as checkpoint_commit_plan with check_checkpoint_commit in checkpoint_sweep::checkpoint_commit_keeps_the_driver_outcome
+    let failed = checkpoint_commit_plan(CheckpointCommit::Failed(42u64));
+    assert(failed == CheckpointCommitPlan::Stop(42));
+    let retry = checkpoint_commit_plan::<u64>(CheckpointCommit::Retry);
+    assert(retry is Retry);
+    let committed = checkpoint_commit_plan::<u64>(CheckpointCommit::Committed);
+    assert(committed is Return);
+}
+
+fn check_checkpoint_exhausted() {
+    let exhausted = checkpoint_exhausted::<u64>();
+    assert(exhausted == CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)); // checks checkpoint_exhausted_rule as checkpoint_exhausted with check_checkpoint_exhausted in checkpoint_sweep::checkpoint_exhaustion_has_its_own_cause
+}
 }
