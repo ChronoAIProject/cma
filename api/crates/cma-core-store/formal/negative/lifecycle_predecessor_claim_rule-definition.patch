@@ -1,0 +1,7 @@
+--- a/src/creation_settlement/rules_spec.rs
++++ b/src/creation_settlement/rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    valid <==> {
++    valid ==> {
+         ||| token is Absent && expiry is Absent

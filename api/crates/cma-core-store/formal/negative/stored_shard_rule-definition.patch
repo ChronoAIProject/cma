@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -54,3 +54,3 @@
+         StoredShard::Wide(shard) => shard as int == bucket as int,
+-        StoredShard::Other => false,
++        StoredShard::Other => matches,
+     }

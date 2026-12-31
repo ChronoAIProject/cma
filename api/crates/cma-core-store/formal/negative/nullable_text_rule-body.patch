@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -25,3 +25,3 @@
+         Some(value) => matches!(stored, TextColumn::Text(text) if text == value),
+-        None => matches!(stored, TextColumn::Null),
++        None => !matches!(stored, TextColumn::Text(_)),
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_cutover/rules_spec.rs
++++ b/src/sandbox_storage/runtime_cutover/rules_spec.rs
+@@ -6,3 +6,3 @@
+         CutoverStep::LookForRetained => !initialized && retained is None,
+-        CutoverStep::Walk => !initialized && retained == Some(true),
++        CutoverStep::Walk => !initialized && retained is Some,
+         CutoverStep::Record => !initialized && retained == Some(false),

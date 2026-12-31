@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -163,3 +163,3 @@
+                 && (lease.operation != history.operation
+-                    || matches!(lease.kind, MajorOpKind::ReviveSandbox))
++                    || !matches!(lease.kind, MajorOpKind::RetireSandbox))
+         }

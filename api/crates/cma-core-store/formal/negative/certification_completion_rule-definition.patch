@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_certification/rules_spec.rs
+@@ -35,3 +35,3 @@
+     &&& (outcome is Missing) <==> progress is Missing
+-    &&& outcome matches Completion::Missing(reason) ==> reason == budget
++
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -196,3 +196,3 @@
+ pub fn batch_is_full(rows: usize, batch: u32) -> bool {
+-    rows as u64 == batch as u64
++    rows as u64 <= batch as u64
+ }

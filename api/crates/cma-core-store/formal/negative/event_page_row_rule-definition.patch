@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules_spec.rs
++++ b/src/sandbox_storage/event_reads/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn event_page_row_rule(after: u64, offset: u64, sequence: u64, placed: bool) -> bool {
+-    placed <==> sequence as int == after as int + offset as int + 1
++    placed ==> sequence as int == after as int + offset as int + 1
+ }

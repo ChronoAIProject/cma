@@ -1,0 +1,7 @@
+--- a/src/creation_settlement/rules.rs
++++ b/src/creation_settlement/rules.rs
+@@ -56,3 +56,3 @@
+             matches!(holder, Some(actual) if actual == expected_holder)
+-                && fence == Some(expected_fence)
++                && fence != Some(expected_fence)
+                 && matches!(expiry, StoredLifecycleExpiry::Date)

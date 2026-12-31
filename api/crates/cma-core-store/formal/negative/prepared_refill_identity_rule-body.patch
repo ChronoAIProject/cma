@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -238,5 +238,5 @@
+     Some(PreparedRefillIdentity {
+         operation_id,
+-        reservation_id: sandbox_id,
++        reservation_id: operation_id,
+         sandbox_id,
+     })

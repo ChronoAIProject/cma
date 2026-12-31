@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules.rs
++++ b/src/creation_expiry/rules.rs
+@@ -81,3 +81,3 @@
+         operations: ["sandbox", "agent_bootstrap"],
+-        deadline: ("$lte", "$lease_until", "$$NOW"),
++        deadline: ("$lt", "$lease_until", "$$NOW"),
+         projection: ["_id", "owner", "identity", "generation"],

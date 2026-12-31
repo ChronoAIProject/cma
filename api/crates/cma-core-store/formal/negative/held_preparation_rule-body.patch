@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules.rs
++++ b/src/sandbox_control_storage/preparation/rules.rs
+@@ -27,3 +27,3 @@
+         command_id,
+-        revision: 1,
++        revision: 2,
+         queued: true,

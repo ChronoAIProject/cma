@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/failed_admission/rules.rs
++++ b/src/sandbox_storage/failed_admission/rules.rs
+@@ -89,3 +89,3 @@
+         set_operator: "$in",
+-        batch_size: max_page as u32 + 1,
++        batch_size: max_page as u32,
+     })

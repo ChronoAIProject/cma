@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -95,3 +95,3 @@
+ ) -> bool {
+-    allowed <==> (found.key@ == requested@ && original < found.expected && found.accepted < latest)
++    allowed ==> (found.key@ == requested@ && original < found.expected && found.accepted < latest)
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -9,3 +9,3 @@
+         &&& ((decision is Allow) <==> (inactive || (active && accounted)))
+-        &&& ((decision is MissingOriginalIntent) <==> (active && !accounted))
++        &&& ((decision is MissingOriginalIntent) ==> (active && !accounted))
+     }

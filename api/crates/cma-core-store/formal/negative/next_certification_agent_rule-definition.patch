@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_certification/rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    selected <==> {
++    selected ==> {
+         &&& previous is None

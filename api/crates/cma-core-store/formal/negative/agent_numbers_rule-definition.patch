@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    matches == {
++    matches ==> {
+         &&& stored.next_fence == Some(value.next_fence)

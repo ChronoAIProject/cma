@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -41,3 +41,3 @@
+     match previous {
+-        None => ParentFence::Advance,
++        None => ParentFence::Keep(0),
+         Some(epoch) => ParentFence::Keep(exclusive_epoch_bson(epoch)),

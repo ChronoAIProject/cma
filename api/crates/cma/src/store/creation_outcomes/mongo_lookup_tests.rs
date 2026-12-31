@@ -545,6 +545,9 @@ async fn exercise_opaque_lifecycle_lookup(desktop: bool) {
         crate::store::MongoSandboxStore::open(store.database.client(), store.database.name())
             .await
             .unwrap();
+    sandbox_store
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let mut request = query(
         &store,
         &owner,

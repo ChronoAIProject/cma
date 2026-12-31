@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules_spec.rs
++++ b/src/sandbox_storage/admission_names/rules_spec.rs
+@@ -12,3 +12,3 @@
+         match observed {
+-            Err(error) => result == Err(error),
++            Err(error) => result == Err(error) || result == Ok(Some(candidate)),
+             Ok(None) => result == Ok(Some(candidate)),

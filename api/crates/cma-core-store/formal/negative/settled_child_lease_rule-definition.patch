@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    done == ((settled_operation matches Some(settled) && settled@ == operation@) && settled_fence == Some(fence))
++    done ==> ((settled_operation matches Some(settled) && settled@ == operation@) && settled_fence == Some(fence))
+ }

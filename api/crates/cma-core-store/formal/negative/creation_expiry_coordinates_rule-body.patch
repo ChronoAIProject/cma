@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules.rs
++++ b/src/creation_expiry/rules.rs
+@@ -137,3 +137,3 @@
+ pub fn creation_expiry_coordinates(owner: &str, identity: &[u8], generation: &[u8]) -> bool {
+-    if owner.is_empty() || !lower_hex_64(identity) || generation.len() != 32 {
++    if owner.len() == 1 || !lower_hex_64(identity) || generation.len() != 32 {
+         return false;

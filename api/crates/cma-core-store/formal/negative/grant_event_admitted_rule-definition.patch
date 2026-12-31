@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_append/rules_spec.rs
++++ b/src/sandbox_storage/event_append/rules_spec.rs
+@@ -24,3 +24,3 @@
+         Ok(scope) => event == GrantEvent::<S, K>::AccessRevised(scope),
+-        Err(refused) => refused == event && event is Other,
++        Err(refused) => refused == event,
+     }

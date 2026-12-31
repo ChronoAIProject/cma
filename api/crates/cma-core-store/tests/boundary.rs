@@ -44,6 +44,18 @@ mod sandbox_event_storage;
 
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;
+#[path = "boundary/retirement_log_tail.rs"]
+mod retirement_log_tail;
+
+#[path = "boundary/creation_startup.rs"]
+mod creation_startup;
+
+#[path = "boundary/creation_settlement.rs"]
+mod creation_settlement;
+
+#[path = "boundary/creation_expiry.rs"]
+mod creation_expiry;
+
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
@@ -793,6 +805,30 @@ mod writer_link;
 #[path = "boundary/writer_projection_custody.rs"]
 mod writer_projection_custody;
 
+#[path = "boundary/maintenance_reconciliation.rs"]
+mod maintenance_reconciliation;
+
+#[path = "boundary/inactivity_activity.rs"]
+mod inactivity_activity;
+
+#[path = "boundary/inactivity_certification.rs"]
+mod inactivity_certification;
+
+#[path = "boundary/inactivity_log_budget.rs"]
+mod inactivity_log_budget;
+
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
+
+#[path = "boundary/reopen_history.rs"]
+mod reopen_history;
+
+#[path = "boundary/reopen_receipt.rs"]
+mod reopen_receipt;
+
+#[path = "boundary/retirement_child_fence.rs"]
+mod retirement_child_fence;
+
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 
@@ -1231,3 +1267,63 @@ mod retained_revive_agents;
 
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+
+#[path = "boundary/retirement_parent_custody.rs"]
+mod retirement_parent_custody;
+
+#[path = "boundary/admission_replay.rs"]
+mod admission_replay;
+
+#[path = "boundary/admission_names.rs"]
+mod admission_names;
+
+#[path = "boundary/control_preparation.rs"]
+mod control_preparation;
+
+#[path = "boundary/control_records.rs"]
+mod control_records;
+
+#[path = "boundary/failed_admission.rs"]
+mod failed_admission;
+
+#[path = "boundary/runtime_route.rs"]
+mod runtime_route;
+
+#[path = "boundary/agent_operation.rs"]
+mod agent_operation;
+
+#[path = "boundary/event_append.rs"]
+mod event_append;
+
+#[path = "boundary/exclusive_sessions.rs"]
+mod exclusive_sessions;
+
+#[path = "boundary/legacy_sessions.rs"]
+mod legacy_sessions;
+
+#[path = "boundary/agent_records.rs"]
+mod agent_records;
+
+#[path = "boundary/sandbox_records.rs"]
+mod sandbox_records;
+
+#[path = "boundary/unpublished_recovery_admission.rs"]
+mod unpublished_recovery_admission;
+
+#[path = "boundary/startup_containment.rs"]
+mod startup_containment;
+
+#[path = "boundary/event_reads.rs"]
+mod event_reads;
+
+#[path = "boundary/retirement_credential_marker.rs"]
+mod retirement_credential_marker;
+
+#[path = "boundary/sandbox_record_fields.rs"]
+mod sandbox_record_fields;
+
+#[path = "boundary/runtime_selection.rs"]
+mod runtime_selection;
+
+#[path = "boundary/runtime_cutover.rs"]
+mod runtime_cutover;

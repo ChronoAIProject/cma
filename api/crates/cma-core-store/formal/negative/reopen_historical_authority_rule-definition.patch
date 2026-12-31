@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -75,3 +75,3 @@
+                 (numbered_lease is None || numbered_lease.unwrap()@ != current.operation@)
+-                && (current.operation@ != history.operation@ || current.kind is ReviveSandbox),
++                && (current.operation@ != history.operation@ || !(current.kind is RetireSandbox)),
+         }

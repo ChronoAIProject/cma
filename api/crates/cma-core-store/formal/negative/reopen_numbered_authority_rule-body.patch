@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -122,3 +122,3 @@
+     if lease.operation == operation {
+-        matches!(lease.kind, MajorOpKind::ReviveSandbox) && lease.origin == fence
++        lease.origin == fence
+     } else {
