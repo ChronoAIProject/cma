@@ -789,6 +789,37 @@ items = [
     "transaction_terminal::isolated_pool_rules::rotation_plan",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the retained Agent turn-timeout due query and decode its exact projected records."
+items = [
+    "turn_timeout_discovery",
+    "turn_timeout_discovery::Candidate",
+    "turn_timeout_discovery::Candidate::id",
+    "turn_timeout_discovery::Candidate::deadline_at_ms",
+    "turn_timeout_discovery::PAGE_SIZE",
+    "turn_timeout_discovery::index",
+    "turn_timeout_discovery::query",
+    "turn_timeout_discovery::read_candidate",
+    "turn_timeout_discovery::rules",
+    "turn_timeout_discovery::rules::PAGE_SIZE",
+    "turn_timeout_discovery::rules::DuePage",
+    "turn_timeout_discovery::rules::DuePage::cutoff_ms",
+    "turn_timeout_discovery::rules::DuePage::after",
+    "turn_timeout_discovery::rules::DuePage::state_field",
+    "turn_timeout_discovery::rules::DuePage::deadline_field",
+    "turn_timeout_discovery::rules::DuePage::id_field",
+    "turn_timeout_discovery::rules::DuePage::state",
+    "turn_timeout_discovery::rules::DuePage::due_operator",
+    "turn_timeout_discovery::rules::DuePage::continuation_operator",
+    "turn_timeout_discovery::rules::DuePage::alternatives_operator",
+    "turn_timeout_discovery::rules::DuePage::index",
+    "turn_timeout_discovery::rules::DuePage::rows",
+    "turn_timeout_discovery::rules::DuePage::query_seconds",
+    "turn_timeout_discovery::rules::due_page",
+    "turn_timeout_discovery::rules::due_candidate",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
