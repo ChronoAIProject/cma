@@ -14,9 +14,13 @@ mod stop_plan;
 mod wire_ids;
 
 pub use bridge_open_rules::{
-    configured_provider, counted_native_open, has_session_title, keep_open_record,
-    native_open_effects, plan_session_load, select_opened_thread, NativeOpenEffects,
-    SessionLoadPlan,
+    can_install_open_session, carry_open_record, configured_provider, counted_native_open,
+    evict_open_record, generation_target, has_session_title, keep_open_record,
+    loaded_inventory_empty, native_open_effects, native_work_blocks_open, needs_loaded_inventory,
+    open_query, plan_close_open, plan_session_load, publish_open_workspace, read_open_record,
+    record_native_result, release_open_slot, reserve_open_slot, select_opened_thread,
+    CloseOpenPlan, CompletedOpen, NativeOpenEffects, NativeOpenResult, OpenQuery,
+    OpenSessionObservation, SessionLoadPlan,
 };
 pub use message_kind::{classify_message, MessageKind};
 pub use mode_preset::{mode_from_native_policy, ModePreset};

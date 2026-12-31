@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn native_work_blocks_rule(in_flight: usize, result: bool) -> bool {
+-    result <==> in_flight != 0
++    in_flight > 1 ==> result
+ }

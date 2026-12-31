@@ -584,3 +584,164 @@ fn observed_prompt_and_permission_are_bound_to_exact_native_text() {
     assert!(overflow.frames.is_empty());
     assert!(overflow.overflowed);
 }
+
+#[test]
+fn open_queue_counts_and_limits() {
+    use cma_codex_acp::{
+        evict_open_record, native_work_blocks_open, plan_close_open, release_open_slot,
+        reserve_open_slot, CloseOpenPlan,
+    };
+
+    assert_eq!(reserve_open_slot(31, 32), Some(32));
+    assert_eq!(reserve_open_slot(32, 32), None);
+    assert_eq!(reserve_open_slot(usize::MAX, usize::MAX), None);
+    assert_eq!(release_open_slot(32), 31);
+    assert_eq!(release_open_slot(1), 0);
+    assert_eq!(release_open_slot(0), 0);
+    assert!(!native_work_blocks_open(0));
+    assert!(native_work_blocks_open(1));
+    assert!(!evict_open_record(31, 32));
+    assert!(evict_open_record(32, 32));
+
+    assert_eq!(
+        plan_close_open(Some("other"), "closed", 63, 64),
+        CloseOpenPlan {
+            remember_closed_id: true,
+            invalidate: false
+        },
+    );
+    assert_eq!(
+        plan_close_open(Some("closed"), "closed", 63, 64),
+        CloseOpenPlan {
+            remember_closed_id: true,
+            invalidate: true
+        },
+    );
+    assert_eq!(
+        plan_close_open(None, "closed", 64, 64),
+        CloseOpenPlan {
+            remember_closed_id: false,
+            invalidate: true
+        },
+    );
+}
+
+#[test]
+fn loaded_inventory_has_no_threads_or_cursor() {
+    use cma_codex_acp::{loaded_inventory_empty, needs_loaded_inventory};
+
+    assert!(!needs_loaded_inventory(OpenKind::New, false));
+    assert!(needs_loaded_inventory(OpenKind::Load, false));
+    assert!(needs_loaded_inventory(OpenKind::Resume, false));
+    assert!(!needs_loaded_inventory(OpenKind::Resume, true));
+    assert!(loaded_inventory_empty(Some(0), true));
+    assert!(!loaded_inventory_empty(Some(0), false));
+    assert!(!loaded_inventory_empty(Some(1), true));
+    assert!(!loaded_inventory_empty(None, true));
+}
+
+#[test]
+fn open_evidence_binds_native_result() {
+    use cma_codex_acp::{
+        can_install_open_session, carry_open_record, generation_target, record_native_result,
+        NativeOpenResult,
+    };
+
+    assert_eq!(generation_target(OpenKind::New, Some("thread")), None);
+    assert_eq!(
+        generation_target(OpenKind::Load, Some("thread")),
+        Some("thread")
+    );
+    assert_eq!(generation_target(OpenKind::Resume, None), None);
+    assert!(carry_open_record(Some("v1:one"), "v1:one"));
+    assert!(!carry_open_record(Some("v1:two"), "v1:one"));
+    assert!(!carry_open_record(None, "v1:one"));
+    assert!(can_install_open_session(None, "new"));
+    assert!(can_install_open_session(Some("old"), "old"));
+    assert!(!can_install_open_session(Some("old"), "new"));
+
+    assert_eq!(
+        record_native_result(None, Some("new"), Some("/repo"), Some("/repo")),
+        NativeOpenResult {
+            session: Some("new"),
+            complete: true
+        },
+    );
+    assert_eq!(
+        record_native_result(Some("old"), Some("new"), Some("/repo"), Some("/other")),
+        NativeOpenResult {
+            session: Some("old"),
+            complete: false
+        },
+    );
+    assert_eq!(
+        record_native_result(None, None, Some("/repo"), Some("/repo")),
+        NativeOpenResult {
+            session: None,
+            complete: false
+        },
+    );
+    assert_eq!(
+        record_native_result(None, Some("new"), None, None),
+        NativeOpenResult {
+            session: Some("new"),
+            complete: false
+        },
+    );
+}
+
+#[test]
+fn open_publication_requires_the_installed_session() {
+    use cma_codex_acp::{
+        publish_open_workspace, CompletedOpen, OpenSessionObservation, SessionVersion,
+    };
+
+    let publish = |generation, instance, cwd, closed| {
+        publish_open_workspace(
+            CompletedOpen {
+                session: Some("thread"),
+                native_session: Some("thread"),
+                requested_generation: Some(3),
+                installed_instance: Some(7),
+                binding_cwd: "/repo",
+                carried_cwd: Some("/original"),
+                eligible: true,
+                invalid: false,
+                native_complete: true,
+                native_calls: 1,
+                installs: 1,
+            },
+            OpenSessionObservation {
+                id: "thread",
+                cwd,
+                version: SessionVersion {
+                    generation,
+                    instance,
+                },
+                exists: true,
+                closing: false,
+                closed_during_open: closed,
+            },
+            true,
+            false,
+        )
+    };
+    assert_eq!(publish(3, 7, Some("/repo"), false), Some("/original"));
+    assert_eq!(publish(4, 7, Some("/repo"), false), None);
+    assert_eq!(publish(3, 8, Some("/repo"), false), None);
+    assert_eq!(publish(3, 7, Some("/different"), false), None);
+    assert_eq!(publish(3, 7, Some("/repo"), true), None);
+}
+
+#[test]
+fn open_query_requires_exact_action_and_binding() {
+    use cma_codex_acp::{open_query, read_open_record, OpenQuery};
+
+    assert_eq!(open_query(Some("support")), OpenQuery::Support);
+    assert_eq!(open_query(Some("current")), OpenQuery::Current);
+    assert_eq!(open_query(Some("read")), OpenQuery::Read);
+    assert_eq!(open_query(Some("Read")), OpenQuery::Invalid);
+    assert_eq!(open_query(None), OpenQuery::Invalid);
+    assert!(read_open_record("v1:one", "v1:one"));
+    assert!(!read_open_record("v1:one", "v1:two"));
+}
