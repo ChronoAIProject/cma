@@ -238,6 +238,8 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
         let pending = harness.launch();
         assert_eq!(pending.state, LaunchState::MessagePending);
         let agent_id = pending.resolution.agent.id().unwrap().clone();
+        let evidence = pending.first_message_evidence.as_ref().unwrap();
+        assert_eq!(evidence.agent_id, agent_id);
         calls.lock().unwrap().clear();
 
         match observation {
@@ -269,7 +271,9 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
             "{observation}"
         );
         assert_terminal_code(&harness, expected);
-        assert!(harness.launch().first_message_evidence.is_none());
+        let refused = harness.launch();
+        assert_eq!(refused.first_message_evidence, pending.first_message_evidence);
+        assert_eq!(refused.first_message, pending.first_message);
         assert_eq!(harness.driver.calls().len(), 3);
     }
 }
