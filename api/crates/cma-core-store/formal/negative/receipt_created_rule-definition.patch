@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules_spec.rs
++++ b/src/creation_legacy/rules_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn receipt_created_rule(status: u16, created: bool) -> bool {
+-    created == (status == 201)
++    created ==> (status == 201)
+ }

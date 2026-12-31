@@ -1414,3 +1414,5 @@ mod transaction_publication;
 
 #[path = "boundary/agent_log_transaction_scope.rs"]
 mod agent_log_transaction_scope;
+#[path = "boundary/creation_legacy.rs"]
+mod creation_legacy;

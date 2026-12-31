@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules_spec.rs
++++ b/src/creation_legacy/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn hex_digit_rule(value: u8, digit: u8) -> bool {
+-    digit as int == (if value < 16 { hex_digit_of(value as int) } else { 0 })
++    digit as int >= (if value < 16 { hex_digit_of(value as int) } else { 0 })
+ }

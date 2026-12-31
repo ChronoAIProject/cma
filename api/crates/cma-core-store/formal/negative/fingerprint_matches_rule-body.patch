@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -140,3 +140,3 @@
+     if stored.len() != FINGERPRINT_BYTES || text.len() != 2 * FINGERPRINT_BYTES {
+-        return false;
++        return stored.len() < FINGERPRINT_BYTES;
+     }

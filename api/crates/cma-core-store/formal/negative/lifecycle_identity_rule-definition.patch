@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules_spec.rs
++++ b/src/creation_legacy/rules_spec.rs
+@@ -112,3 +112,3 @@
+         IdentityAnswer::Unreadable => !exact_legacy_id(stored),
+-        IdentityAnswer::Conflict => exact_legacy_id(stored) && !named,
++        IdentityAnswer::Conflict => exact_legacy_id(stored),
+         IdentityAnswer::Exact => exact_legacy_id(stored) && named,

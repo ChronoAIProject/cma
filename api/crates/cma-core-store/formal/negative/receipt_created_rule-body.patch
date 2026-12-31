@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -213,3 +213,3 @@
+ pub fn receipt_created(status: u16) -> bool {
+-    status == 201
++    status >= 200 && status < 300
+ }

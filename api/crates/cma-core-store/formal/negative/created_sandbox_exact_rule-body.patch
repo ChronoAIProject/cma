@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -219,3 +219,3 @@
+ pub fn created_sandbox_exact(id: &str, created_owner: &str, owner: &str) -> bool {
+-    valid_sandbox_id(id) && created_owner == owner
++    valid_sandbox_id(id) || created_owner == owner
+ }
