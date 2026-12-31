@@ -25,8 +25,25 @@ pub open spec fn scoped_installation_rule(cell: Scope, offered: Scope, result: b
     result <==> cell == offered
 }
 
-pub open spec fn installation_target_rule<V, L>(state: &PolicyState<V, L>, result: bool) -> bool {
-    result <==> state is Platform
+pub open spec fn installation_target_rule<V, L>(
+    state: &PolicyState<V, L>, result: InstallationTarget<'_, L>,
+) -> bool {
+    match result {
+        InstallationTarget::Environment => state is Environment,
+        InstallationTarget::First(decision) => state matches PolicyState::Platform(None) &&
+            decision is Installed,
+        InstallationTarget::Compare(current) => state matches PolicyState::Platform(Some(loaded)) &&
+            *current == *loaded,
+    }
+}
+
+pub open spec fn failure_target_rule<V, L>(
+    state: &PolicyState<V, L>, result: Option<&L>,
+) -> bool {
+    match result {
+        None => state is Environment || state matches PolicyState::Platform(None),
+        Some(retained) => state matches PolicyState::Platform(Some(loaded)) && *retained == *loaded,
+    }
 }
 
 pub open spec fn projection_capture_rule<V, L>(

@@ -30,3 +30,4 @@ authority::environment_source	deciding	statement	Only environment authority bypa
 authority::installed_freshness	deciding	statement	Use the captured age and freshness mark.	Exact original caller decision.	proof	installed-freshness
 authority::installed_key_set	deciding	statement	Compare the exact ordered active keys and retained membership.	Exact original caller decision.	proof	installed-key-set
 authority::equal_policy_keys	deciding	statement	Identify every key in its original order.	Exact original caller decision.	proof	equal-policy-keys
+authority::failure_target	deciding	statement	Select exactly the installed platform observation.	Refuse a stale mark for environment and cold fallback.	proof	failure-target

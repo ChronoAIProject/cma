@@ -4,10 +4,10 @@ use std::{
 };
 
 use crate::{
+    authority::{self, Captured, InstallationTarget, OperationCapture, PolicyState},
+    rules::{self, InstallationUpdate, Observation, RevisionRefusal},
     ContractError, Freshness, Mutex, Projection, RegistryV1, RuntimeSwitchKey, Scope,
     SnapshotVersion, SwitchValues, ValidatedSnapshot,
-    authority::{self, Captured, OperationCapture, PolicyState},
-    rules::{self, InstallationUpdate, Observation, RevisionRefusal},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -214,15 +214,10 @@ impl SnapshotCell {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if !authority::installation_target(&*state) {
-            return Err(ContractError::Environment);
-        }
-        let State::Platform(loaded) = &mut *state else {
-            unreachable!("the guarded state is platform policy");
-        };
-        let decision = match loaded {
-            None => InstallResult::Installed,
-            Some(current) => {
+        let decision = match authority::installation_target(&*state) {
+            InstallationTarget::Environment => return Err(ContractError::Environment),
+            InstallationTarget::First(decision) => decision,
+            InstallationTarget::Compare(current) => {
                 let installed = current.snapshot.installation_view();
                 let offered = snapshot.installation_view();
                 // The earlier observation is the common zero for these offsets.
@@ -251,6 +246,9 @@ impl SnapshotCell {
                     RevisionRefusal::RevisionMismatch => ContractError::RevisionMismatch,
                 })?
             }
+        };
+        let State::Platform(loaded) = &mut *state else {
+            unreachable!("the guarded state is platform policy");
         };
         match rules::plan_installation_update(decision, snapshot, now, source_age, stale) {
             InstallationUpdate::Replace {
@@ -295,7 +293,7 @@ impl SnapshotCell {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let State::Platform(Some(loaded)) = &mut *state else {
+        let Some(loaded) = authority::failure_target(&*state) else {
             return;
         };
         let authority_order = read_started.and_then(|read_started| {
@@ -305,6 +303,9 @@ impl SnapshotCell {
                 .map(|authority_at| authority_at.cmp(&read_started) as i8)
         });
         if rules::should_mark_stale(loaded.stale, authority_order) {
+            let State::Platform(Some(loaded)) = &mut *state else {
+                unreachable!("the guarded state contains the loaded policy");
+            };
             Arc::make_mut(loaded).stale = true;
         }
     }

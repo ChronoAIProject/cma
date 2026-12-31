@@ -570,14 +570,25 @@ pub fn check_only_the_cell_scope_can_install() {
 }
 
 pub fn check_only_platform_state_can_install() {
-    use cma_runtime_policy::proofs::{PolicyState, installation_target};
+    use cma_runtime_policy::proofs::{InstallationTarget, PolicyState, installation_target};
     let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
     let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
     let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
     let a = installation_target(&environment);
     let b = installation_target(&cold);
     let c = installation_target(&loaded);
-    assert(!a && b && c); // checks installation_target_rule as installation-target with check_only_platform_state_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+    assert(a is Environment && (b matches InstallationTarget::First(install) && install is Installed) && (c matches InstallationTarget::Compare(saved) && *saved == 8)); // checks installation_target_rule as installation-target with check_only_platform_state_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_failure_alters_only_a_loaded_policy() {
+    use cma_runtime_policy::proofs::{PolicyState, failure_target};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = failure_target(&environment);
+    let b = failure_target(&cold);
+    let c = failure_target(&loaded);
+    assert(a.is_none() && b.is_none() && (c matches Some(saved) && *saved == 8)); // checks failure_target_rule as failure-target with check_failure_alters_only_a_loaded_policy in read_failure_compares_the_authority_timestamp_and_includes_equality
 }
 
 pub fn check_projection_requires_loaded_authority() {

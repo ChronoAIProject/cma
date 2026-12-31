@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -70,3 +70,3 @@
+     match state {
+-        PolicyState::Platform(Some(loaded)) => Some(loaded),
++        PolicyState::Platform(Some(_)) => None,
+         _ => None,

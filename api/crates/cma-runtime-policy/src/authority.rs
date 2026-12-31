@@ -1,6 +1,6 @@
 //! Decisions over the policy authority observed by the guarded state adapters.
 
-use crate::{Freshness, RuntimeSwitchKey, Scope, SourceMode};
+use crate::{Freshness, InstallResult, RuntimeSwitchKey, Scope, SourceMode};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -31,7 +31,11 @@ pub fn captured_version<V, L>(captured: &Captured<V, L>) -> Option<&L> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_lookup_rule(key, result)))]
 pub fn live_lookup(key: RuntimeSwitchKey) -> Option<RuntimeSwitchKey> {
-    if key.active() { Some(key) } else { None }
+    if key.active() {
+        Some(key)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_installation_rule(cell, offered, result)))]
@@ -45,9 +49,28 @@ pub enum PolicyState<V, L> {
     Platform(Option<L>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InstallationTarget<'a, L> {
+    Environment,
+    First(InstallResult),
+    Compare(&'a L),
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures installation_target_rule(state, result)))]
-pub fn installation_target<V, L>(state: &PolicyState<V, L>) -> bool {
-    matches!(state, PolicyState::Platform(_))
+pub fn installation_target<V, L>(state: &PolicyState<V, L>) -> InstallationTarget<'_, L> {
+    match state {
+        PolicyState::Environment(_) => InstallationTarget::Environment,
+        PolicyState::Platform(None) => InstallationTarget::First(InstallResult::Installed),
+        PolicyState::Platform(Some(loaded)) => InstallationTarget::Compare(loaded),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_target_rule(state, result)))]
+pub fn failure_target<V, L>(state: &PolicyState<V, L>) -> Option<&L> {
+    match state {
+        PolicyState::Platform(Some(loaded)) => Some(loaded),
+        _ => None,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projection_capture_rule(state, scope, result)))]
