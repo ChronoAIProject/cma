@@ -6,6 +6,7 @@ mod agent_access_validation_client;
 mod active_certificate_rules_client;
 mod agent_log_point_rules_client;
 mod agent_log_adoption_pressure_client;
+mod agent_log_codec_key_client;
 mod agent_log_evidence_client;
 mod agent_log_read_plan_client;
 mod preview_budget_client;

@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/key_spec.rs
++++ b/src/agent_log_codec/key_spec.rs
+@@ -54,3 +54,3 @@
+     let expected_key = agent@.push(':') + decimal_representation(sequence as u64, 20);
+-    result == (0 <= sequence && position == Some(sequence)
++    result == (0 <= sequence
+         && (key matches Some(key) && key@ == expected_key)

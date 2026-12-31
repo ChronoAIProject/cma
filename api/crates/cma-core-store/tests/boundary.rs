@@ -969,3 +969,6 @@ async fn isolated_pool_initial_state_follows_runtime_and_factory() {
     assert!(!first.owns_client());
     assert_eq!(first.epoch(), 1);
 }
+
+#[path = "boundary/agent_log_codec_key.rs"]
+mod agent_log_codec_key;
