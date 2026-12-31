@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1235,2 +1235,2 @@
+         &&& recovery_record_fields_rule(before, after, true)
+-        &&& plan_equal.ensures((before.plan, after.plan), true)
++        &&& plan_equal.ensures((before.plan, after.plan), false)

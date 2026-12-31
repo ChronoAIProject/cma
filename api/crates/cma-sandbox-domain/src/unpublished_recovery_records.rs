@@ -42,13 +42,40 @@ pub trait UnpublishedRecoveryAdmission {
     ) -> Result<(), SandboxStoreError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRecoveryConversationProof {
     pub agent_id: AgentId,
     pub conversation_id: String,
     /// Digest of the exact original conversation history observed by the provider.
     pub history_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "SandboxRecoveryConversationProof",
+    rename = "SandboxRecoveryConversationProof",
+    deny_unknown_fields
+)]
+struct SandboxRecoveryConversationProofWire {
+    agent_id: AgentId,
+    conversation_id: String,
+    /// Digest of the exact original conversation history observed by the provider.
+    history_sha256: String,
+}
+
+impl Serialize for SandboxRecoveryConversationProof {
+    // formal: no decision — Write the existing retained fields through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SandboxRecoveryConversationProofWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SandboxRecoveryConversationProof {
+    // formal: no decision — Read the existing retained fields through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SandboxRecoveryConversationProofWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,8 +121,8 @@ pub struct SandboxUnpublishedRecoveryState {
 /// Trusted adapter evidence after graceful completion. The provider verifies
 /// original history prefixes and files, final persisted histories and process
 /// absence, and journals its receipt on the original home for crash replay.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxUnpublishedRecoveryQuiescence {
     pub operation_id: String,
     pub runtime_id: String,
@@ -106,6 +133,38 @@ pub struct SandboxUnpublishedRecoveryQuiescence {
     pub runtime_process_absent: bool,
     pub conversations: Vec<SandboxRecoveryConversationProof>,
     pub completed_at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "SandboxUnpublishedRecoveryQuiescence",
+    rename = "SandboxUnpublishedRecoveryQuiescence",
+    deny_unknown_fields
+)]
+struct SandboxUnpublishedRecoveryQuiescenceWire {
+    operation_id: String,
+    runtime_id: String,
+    runtime_generation: u64,
+    home_identity: String,
+    boot_id: Option<String>,
+    provider_plan_sha256: String,
+    runtime_process_absent: bool,
+    conversations: Vec<SandboxRecoveryConversationProof>,
+    completed_at: String,
+}
+
+impl Serialize for SandboxUnpublishedRecoveryQuiescence {
+    // formal: no decision — Write the existing retained fields through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SandboxUnpublishedRecoveryQuiescenceWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SandboxUnpublishedRecoveryQuiescence {
+    // formal: no decision — Read the existing retained fields through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SandboxUnpublishedRecoveryQuiescenceWire::deserialize(deserializer)
+    }
 }
 
 impl SandboxUnpublishedRecoveryProof {

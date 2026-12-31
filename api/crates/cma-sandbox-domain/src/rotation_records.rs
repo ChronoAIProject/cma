@@ -26,13 +26,36 @@ pub trait SandboxRotationSource {
 }
 
 /// Stable lineage that must survive replacement of the runtime itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRotationAgentIdentity {
     pub agent_id: AgentId,
     pub workspace_id: WorkspaceId,
     pub worktree_id: WorktreeId,
     pub conversation_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SandboxRotationAgentIdentity", rename = "SandboxRotationAgentIdentity", deny_unknown_fields)]
+struct SandboxRotationAgentIdentityWire {
+    agent_id: AgentId,
+    workspace_id: WorkspaceId,
+    worktree_id: WorktreeId,
+    conversation_id: String,
+}
+
+impl Serialize for SandboxRotationAgentIdentity {
+    // formal: no decision — Encode the original Agent and conversation fields through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SandboxRotationAgentIdentityWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SandboxRotationAgentIdentity {
+    // formal: no decision — Decode the original Agent and conversation fields through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SandboxRotationAgentIdentityWire::deserialize(deserializer)
+    }
 }
 
 /// Sandbox, profile, and live-agent identities held across a rotation.
