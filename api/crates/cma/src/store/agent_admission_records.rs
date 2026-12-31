@@ -2,7 +2,7 @@
 
 pub(super) use super::agent_admission::binding_id;
 use super::agent_admission::{exact_artifact_matches, find_at_snapshot};
-use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::agent_admission_replay_source::ReplayRead;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
 use layer2_core::sandbox::store::{
@@ -13,7 +13,6 @@ use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::TransactionLogError;
 use super::agents::read_agent;
 use super::sandbox_events::read_event;
@@ -22,6 +21,7 @@ use super::sandboxes::read_sandbox;
 use super::workspaces::read_workspace;
 use super::worktrees::read_worktree;
 
+#[path = "agent_admission_records/source_port.rs"]
 mod source;
 mod unknown_existing;
 pub(super) use unknown_existing::reconcile_existing;
@@ -118,12 +118,6 @@ pub(super) async fn replay_at_snapshot(
     .map_err(load_error)
 }
 
-#[derive(Clone, Copy)]
-enum ReplayRead {
-    Transaction,
-    Snapshot,
-    UncertainSnapshot,
-}
 
 async fn load_replay_with_session(
     store: &MongoSandboxStore,

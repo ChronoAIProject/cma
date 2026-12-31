@@ -1247,3 +1247,6 @@ mod delete_checkout_identity;
 
 #[path = "boundary/segment_collection_lookup.rs"]
 mod segment_collection_lookup;
+
+#[path = "boundary/agent_admission_replay_source.rs"]
+mod agent_admission_replay_source;
