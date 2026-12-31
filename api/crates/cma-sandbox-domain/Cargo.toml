@@ -2744,6 +2744,10 @@ check = "exports"
 text = "Own retained Agent work, live skill records, and checkout recovery evidence."
 items = [
     "agent_skill_records",
+    "agent_skill_records::material",
+    "agent_skill_records::material::effective_skill_material",
+    "agent_skill_records::material::first_prepared_skill",
+    "agent_skill_records::material::latest_installed_skill",
     "agent_skill_records::AgentSkillInstallStatus",
     "agent_skill_records::AgentSkillInstallStatus::Failed",
     "agent_skill_records::AgentSkillInstallStatus::Installed",
