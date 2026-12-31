@@ -1,0 +1,7 @@
+--- a/src/bson_values/rules_spec.rs
++++ b/src/bson_values/rules_spec.rs
+@@ -40,3 +40,3 @@
+     }
+-    &&& (result is Err) ==> result->Err_0 == observed
++    &&& (result is Err) ==> true
+ }
