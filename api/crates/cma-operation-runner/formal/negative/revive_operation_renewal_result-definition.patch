@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -374,4 +374,4 @@
+         == (old.0, old.1, old.2, old.3, old.4, old.6, old.7);
+-    admitted <==> receiver_claim_context_result(observed, expected, true)
+-        && observed.epoch == expected.epoch && same_identity && old.5 <= new.5
++    let fresh = observed.epoch == expected.epoch && same_identity && old.5 <= new.5;
++    (admitted ==> fresh) && (fresh && receiver_claim_context_result(observed, expected, true) ==> admitted)
+ }

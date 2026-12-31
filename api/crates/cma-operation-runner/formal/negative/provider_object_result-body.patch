@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -175,3 +175,3 @@
+         (Some((uid, version)), Some((actual_uid, actual_version))) => {
+-            !uid.is_empty() && !version.is_empty() && uid == actual_uid && version == actual_version
++            !uid.is_empty() && !version.is_empty() && uid == actual_uid && !actual_version.is_empty()
+         }

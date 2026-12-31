@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -84,5 +84,4 @@
+     &&& (result == Err(Outcome::Superseded) <==> observed is None)
+     &&& (result is Ok <==> observed is Some)
+-    &&& (observed is Some ==> result == Ok(observed->Some_0))
+ }
+ 

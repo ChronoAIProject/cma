@@ -90,7 +90,7 @@ pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
 
 #[async_trait::async_trait]
 pub(in crate::sandbox) trait StartupAttemptPersistence:
-    TimeoutPersistence
+    TimeoutPersistence<Error = SandboxStoreError>
 {
     async fn read_worktree_refusal(
         &self,
