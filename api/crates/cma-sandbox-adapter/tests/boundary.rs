@@ -829,3 +829,5 @@ mod codex_recovery;
 mod provider_volumes;
 #[path = "boundary/home_native_recovery.rs"]
 mod home_native_recovery;
+#[path = "boundary/home_inventory.rs"]
+mod home_inventory;

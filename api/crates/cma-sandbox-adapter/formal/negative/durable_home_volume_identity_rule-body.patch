@@ -1,0 +1,7 @@
+--- a/src/provider/home_inventory_policy.rs
++++ b/src/provider/home_inventory_policy.rs
+@@ -11,3 +11,3 @@
+ ) -> Result<(), &'static str> {
+-    if prior == Some(volume_id) {
++    if prior.is_some() {
+         Err("durable home inventory repeats an identity")

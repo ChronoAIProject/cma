@@ -116,6 +116,45 @@ async fn inventory_is_scoped_complete_and_rejects_invalid_later_pages() {
     }
 }
 
+#[tokio::test]
+async fn durable_home_cursor_retries_the_same_page_after_partial_validation() {
+    let mut later_request = request();
+    later_request.volume_id = "home-second".into();
+    let mut later = identity::desired_claim("cma-test", "deployment", &later_request).unwrap();
+    later.metadata.uid = Some("disk-two".into());
+    later.metadata.resource_version = Some("2".into());
+    let page = |items: Vec<PersistentVolumeClaim>, cursor: Option<&str>| {
+        let metadata = cursor.map_or_else(|| json!({}), |cursor| json!({"continue": cursor}));
+        (200, json!({
+            "apiVersion": "v1", "kind": "PersistentVolumeClaimList", "metadata": metadata,
+            "items": items,
+        }))
+    };
+    let fixture = serve(vec![
+        page(vec![claim("1", "disk-one")], Some("next")),
+        page(vec![later.clone(), claim("1", "disk-one")], Some("next")),
+        page(vec![later.clone()], Some("next")),
+        page(vec![later], None),
+    ]).await;
+    let mut cursor = fixture.store.inventory_cursor().unwrap();
+    assert!(cursor.advance().await.unwrap().is_none());
+    assert!(matches!(cursor.advance().await, Err(AdapterError::Rejected(message))
+        if message == "durable home inventory repeats an identity"));
+    assert!(matches!(cursor.advance().await, Err(AdapterError::Rejected(message))
+        if message == "durable home inventory did not advance"));
+    let items = cursor.advance().await.unwrap().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].request, request());
+    assert_eq!(items[1].request, later_request);
+    let requests = fixture.finish().await;
+    let lines: Vec<_> = requests.iter().map(|request| request.lines().next().unwrap()).collect();
+    assert_eq!(lines.len(), 4);
+    assert!(!lines[0].contains("continue="));
+    assert!(lines[1].contains("continue=next"));
+    assert_eq!(lines[1], lines[2]);
+    assert_eq!(lines[2], lines[3]);
+}
+
 pub(super) struct Fixture {
     pub(super) store: PersistentHomeVolumes,
     requests: Arc<Mutex<Vec<String>>>,

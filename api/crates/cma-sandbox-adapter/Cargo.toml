@@ -812,3 +812,22 @@ items = [
     "home_native_recovery_policy::native_home_recovery_label",
     "home_native_recovery_policy::native_home_recovery_page",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate a full durable Home inventory page before advancing its custody checkpoint."
+items = [
+    "home_inventory",
+    "home_inventory::HomeInventory",
+    "home_inventory::HomeInventory::accept_page",
+    "home_inventory::HomeInventory::list_params",
+    "home_inventory::HomeInventory::new",
+    "home_inventory::HomeInventoryError",
+    "home_inventory::HomeInventoryError::Claim",
+    "home_inventory::HomeInventoryError::Claim::0",
+    "home_inventory::HomeInventoryError::Rejected",
+    "home_inventory::HomeInventoryError::Rejected::0",
+    "home_inventory_policy",
+    "home_inventory_policy::durable_home_cursor",
+    "home_inventory_policy::durable_home_volume_identity",
+]

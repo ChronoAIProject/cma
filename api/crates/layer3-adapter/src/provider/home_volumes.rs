@@ -1,4 +1,5 @@
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
+use cma_sandbox_adapter::home_inventory::{HomeInventory, HomeInventoryError};
 use kube::api::{Api, DeleteParams, DynamicObject, PostParams, Preconditions};
 use kube::core::{ApiResource, GroupVersionKind};
 
@@ -290,7 +291,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
-        let mut cursor = inventory::Cursor::new(self.clone());
+        let mut cursor = HomeVolumeInventoryCursor::new(self.clone());
         loop {
             if let Some(items) = crate::InventoryCursor::advance(&mut cursor).await? {
                 return Ok(items);
@@ -299,7 +300,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
-        Some(Box::new(inventory::Cursor::new(self.clone())))
+        Some(Box::new(HomeVolumeInventoryCursor::new(self.clone())))
     }
 
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
@@ -412,5 +413,43 @@ fn failure(operation: &str, error: kube::Error) -> AdapterError {
 #[path = "home_volumes_tests.rs"]
 mod tests;
 
-#[path = "home_inventory.rs"]
-mod inventory;
+struct HomeVolumeInventoryCursor {
+    store: PersistentHomeVolumes,
+    inventory: HomeInventory<HomeVolumeAttachment>,
+}
+
+impl HomeVolumeInventoryCursor {
+    // formal: no decision — Construct a checkpoint from the existing controller and retain the original store.
+    fn new(store: PersistentHomeVolumes) -> Self {
+        let inventory = HomeInventory::new(&store.controller);
+        Self { store, inventory }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::InventoryCursor<HomeVolumeAttachment> for HomeVolumeInventoryCursor {
+    // formal: core — Obtain the timed provider inventory page and apply typed claim validation. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+    async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
+        use crate::inventory_cursor::{request, Child};
+
+        let page = request(Child::RouteList, async {
+            self.store
+                .claims
+                .list(self.inventory.list_params())
+                .await
+                .map_err(|error| failure("list durable home authority", error))
+        })
+        .await?;
+        self.inventory
+            .accept_page(page, |claim| {
+                let request = identity::recorded_request(claim)?;
+                let receipt = self.store.receipt(&request, claim)?;
+                receipt.validate_for(&request)?;
+                Ok((request.volume_id.clone(), HomeVolumeAttachment { request, receipt }))
+            })
+            .map_err(|error| match error {
+                HomeInventoryError::Claim(error) => error,
+                HomeInventoryError::Rejected(message) => AdapterError::Rejected(message.into()),
+            })
+    }
+}

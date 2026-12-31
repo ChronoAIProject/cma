@@ -495,3 +495,4 @@ mod codex_hosted_runtime;
 mod codex_recovery;
 mod provider_volumes;
 mod home_native_recovery;
+mod home_inventory;

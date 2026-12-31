@@ -25,6 +25,8 @@ mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider {
+    pub mod home_inventory;
+    pub mod home_inventory_policy;
     pub mod home_native_recovery;
     pub mod home_native_recovery_policy;
     pub mod metadata;
@@ -32,6 +34,7 @@ mod provider {
     pub mod volumes;
 }
 pub use provider::{
+    home_inventory, home_inventory_policy,
     home_native_recovery, home_native_recovery_policy,
     metadata as provider_metadata, volume_policy as provider_volume_policy,
     volumes as provider_volumes,
