@@ -48,6 +48,22 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Apply the selected public relay operation to its original lower resource authority and refusal response."
+items = [
+    "relay_public_access",
+    "relay_public_access::PublicRefusal",
+    "relay_public_access::PublicRefusal::Status",
+    "relay_public_access::PublicRefusal::Status::0",
+    "relay_public_access::PublicRefusal::AccountDeletionInProgress",
+    "relay_public_access::RelayPublicAccess",
+    "relay_public_access::RelayPublicAccess::new",
+    "relay_public_access::RelayPublicAccess::authorize_selected",
+    "relay_public_access::operation",
+    "relay_public_access::refusal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Keep the public Agent relay's exact authorization refusal code for its observed status."
 items = [
     "relay_public_access_policy",

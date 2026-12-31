@@ -134,6 +134,7 @@ mod poke;
 pub(crate) use poke::{
     PreparedPickup, RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff, WakeAfterCommit,
 };
+#[path = "public_access_port.rs"]
 pub(crate) mod public_access;
 pub(crate) use cma_conversation_service::queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,

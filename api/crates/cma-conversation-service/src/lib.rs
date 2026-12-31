@@ -172,3 +172,6 @@ pub mod relay_diagnostics;
 
 /// Admission and exact refusal codes for public relay access.
 pub mod relay_public_access_policy;
+
+/// Serving resource authorization for public relay operations.
+pub mod relay_public_access;

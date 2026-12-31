@@ -1,17 +1,15 @@
-//! Public owner routing reuses the serving operation's domain authorization.
-use super::{ingress, relay_diagnostics::RelayDiagnostic, Refusal, Relay};
-use axum::{
-    extract::Request,
-    http::{HeaderMap, Method, StatusCode, Uri},
-    response::{IntoResponse, Response},
+//! Public resource authorization for the serving relay.
+
+use crate::relay_public_access_policy::{
+    relay_access_failure, relay_browser_query_key, relay_browser_read, relay_file_purpose,
+    relay_mutation_principal, relay_public_action, relay_public_refusal_code, relay_public_route,
+    relay_read_failure, relay_wrapped_access_failure, RelayAccessFailure, RelayAccessStoreFailure,
+    RelayPublicAction, RelayPublicFailure, RelayPublicNonFile, RelayPublicOperation as Operation,
+    RelayPublicRefusal as RouteRefusal, RelayPublicRoute, RelayReadFailure,
 };
-use cma_conversation_service::relay_public_access_policy::{
-    relay_access_failure, relay_browser_match_order, relay_browser_query_key, relay_browser_read,
-    relay_file_purpose, relay_mutation_principal, relay_public_action, relay_public_entry,
-    relay_public_route, relay_read_failure, relay_wrapped_access_failure, RelayAccessFailure,
-    RelayAccessStoreFailure, RelayPublicAction, RelayPublicEntryRefusal, RelayPublicFailure,
-    RelayPublicNonFile, RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal,
-    RelayPublicRoute, RelayReadFailure,
+use axum::{
+    http::{Method, StatusCode, Uri},
+    response::Response,
 };
 use layer2_core::{
     resource_access::{
@@ -26,155 +24,50 @@ use layer2_core::{
 };
 use std::{sync::Arc, time::SystemTime};
 
-pub(super) fn authorize_public<'a>(
-    relay: &'a Relay,
-    id: &'a AgentId,
-    request: &'a Request,
-    diagnostic: Option<&'a RelayDiagnostic>,
-    browser_proof: Option<&'a crate::auth::relay::BrowserRelayProof>,
-    capture_write_target: bool,
-) -> impl std::future::Future<
-    Output = Result<Option<layer2_core::sandbox::agent_filesystem::FileWriteTarget>, Response>,
-> + use<'a> {
-    let access = relay.public_access.get();
-    let context = request
-        .extensions()
-        .get::<layer2_core::resource_access::CallerContext>();
-    let credential = request
-        .extensions()
-        .get::<layer1_public::DelegatedCredential>()
-        .map(layer1_public::DelegatedCredential::value);
-    let input = context.map(|context| PublicRequest {
-        id,
-        method: request.method(),
-        uri: request.uri(),
-        headers: ingress::headers(request),
-        context,
-        credential,
-        browser_proof,
-        peer_browser: request
-            .extensions()
-            .get::<crate::auth::relay::PeerBrowserReceipt>(),
-        capture_write_target,
-    });
-    async move {
-        let (access, input) =
-            relay_public_entry(access, input).map_err(|refusal| match refusal {
-                RelayPublicEntryRefusal::Unavailable => {
-                    super::http::unavailable_with(diagnostic, Refusal::AuthorizationUnavailable)
-                }
-                RelayPublicEntryRefusal::MissingRequester => {
-                    StatusCode::UNAUTHORIZED.into_response()
-                }
-            })?;
-        access.authorize(input).await.map_err(|error| {
-            if let (Some(diagnostic), PublicRefusal::Status(StatusCode::SERVICE_UNAVAILABLE)) =
-                (diagnostic, &error)
-            {
-                diagnostic.record_authorization_unavailable();
-            }
-            refusal(error)
-        })
-    }
-}
-
-pub(super) struct PublicRequest<'a> {
-    pub id: &'a AgentId,
-    pub method: &'a Method,
-    pub uri: &'a Uri,
-    pub headers: &'a HeaderMap,
-    pub context: &'a CallerContext,
-    pub credential: Option<&'a str>,
-    pub browser_proof: Option<&'a crate::auth::relay::BrowserRelayProof>,
-    pub peer_browser: Option<&'a crate::auth::relay::PeerBrowserReceipt>,
-    pub capture_write_target: bool,
-}
-
-#[async_trait::async_trait]
-pub(super) trait PublicAuthorization: Send + Sync {
-    async fn authorize(
-        &self,
-        request: PublicRequest<'_>,
-    ) -> Result<Option<FileWriteTarget>, PublicRefusal>;
-
-    async fn project_browser(
-        &self,
-        _proof: &crate::auth::relay::BrowserRelayProof,
-        _method: &Method,
-        _uri: &Uri,
-    ) -> Result<crate::auth::relay::PeerBrowserClaim, StatusCode> {
-        Err(StatusCode::SERVICE_UNAVAILABLE)
-    }
-}
-
 #[derive(Debug)]
-pub(super) enum PublicRefusal {
+pub enum PublicRefusal {
     Status(StatusCode),
     AccountDeletionInProgress,
 }
 impl From<StatusCode> for PublicRefusal {
+    // formal: no decision — Preserve the original HTTP status in the typed refusal.
     fn from(status: StatusCode) -> Self {
         Self::Status(status)
     }
 }
 
-pub(crate) struct PublicAccess {
-    auth: Arc<crate::auth::AuthState>,
+pub struct RelayPublicAccess {
     reads: Arc<AgentReadService>,
     access: Arc<ResourceAccessService>,
     files: Arc<AgentFileService>,
     attachments: Arc<AgentAttachmentService>,
 }
-impl PublicAccess {
-    pub(crate) fn new(
-        auth: Arc<crate::auth::AuthState>,
+
+impl RelayPublicAccess {
+    // formal: no decision — Retain the supplied resource authorization and adapter services.
+    pub fn new(
         reads: Arc<AgentReadService>,
         access: Arc<ResourceAccessService>,
-        adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            auth,
+        files: Arc<AgentFileService>,
+        attachments: Arc<AgentAttachmentService>,
+    ) -> Self {
+        Self {
             reads,
-            access: access.clone(),
-            files: AgentFileService::new(access.clone(), adapter.clone()),
-            attachments: AgentAttachmentService::new(access, adapter),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl PublicAuthorization for PublicAccess {
-    async fn authorize(
-        &self,
-        request: PublicRequest<'_>,
-    ) -> Result<Option<FileWriteTarget>, PublicRefusal> {
-        let PublicRequest {
-            id,
-            method,
-            uri,
-            headers,
-            context,
-            credential,
-            browser_proof,
-            peer_browser,
-            capture_write_target,
-        } = request;
-        let operation = operation(method, uri)?;
-        if !relay_browser_match_order(
-            browser_proof.map(|proof| proof.matches(method, uri)),
-            || peer_browser.map(|proof| proof.matches(method, uri)),
-        ) {
-            return Err(StatusCode::UNAUTHORIZED.into());
+            access,
+            files,
+            attachments,
         }
-        let caller = crate::auth::relay::RelayCaller::verify(
-            self.auth.clone(),
-            headers,
-            context,
-            credential,
-            browser_proof,
-            peer_browser,
-        )
-        .await?;
+    }
+
+    // formal: core — Dispatch the original checked route and preserve the selected file target or lower refusal. | relay_public_access_policy::relay_public_action
+    pub async fn authorize_selected(
+        &self,
+        id: &AgentId,
+        operation: Operation,
+        context: &CallerContext,
+        credential: Option<&str>,
+        capture_write_target: bool,
+    ) -> Result<Option<FileWriteTarget>, PublicRefusal> {
         let mut write_target = None;
         match relay_public_action(operation) {
             RelayPublicAction::Files(capability, mutation) => {
@@ -205,21 +98,10 @@ impl PublicAuthorization for PublicAccess {
                     .await?
             }
         }
-        caller.current().await.map_err(PublicRefusal::from)?;
         Ok(write_target)
     }
 
-    async fn project_browser(
-        &self,
-        proof: &crate::auth::relay::BrowserRelayProof,
-        method: &Method,
-        uri: &Uri,
-    ) -> Result<crate::auth::relay::PeerBrowserClaim, StatusCode> {
-        proof.peer_claim(&self.auth, method, uri).await
-    }
-}
-
-impl PublicAccess {
+    // formal: core — Apply the original lower reads and mutations selected by the checked action. | relay_public_access_policy::relay_mutation_principal
     fn authorize_non_file<'a>(
         &'a self,
         operation: RelayPublicNonFile,
@@ -308,7 +190,8 @@ impl PublicAccess {
     }
 }
 
-fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
+// formal: core — Project the method and Agent suffix and read the existing query only for BrowserControlRead. | relay_public_access_policy::relay_public_route
+pub fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
     let suffix = uri
         .path()
         .strip_prefix("/api/v1/agents/")
@@ -327,10 +210,12 @@ fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
     }
 }
 
+// formal: core — Apply the checked public outcome for the original lower access error. | relay_public_access_policy::relay_access_failure
 fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> PublicRefusal {
     public_failure(relay_access_failure(access_failure(error)))
 }
 
+// formal: no decision — Project the exact lower error variants without their unused payloads.
 fn access_failure(error: layer2_core::resource_access::ResourceAccessError) -> RelayAccessFailure {
     use layer2_core::resource_access::{
         ResourceAccessError::{self, *},
@@ -358,6 +243,7 @@ fn access_failure(error: layer2_core::resource_access::ResourceAccessError) -> R
     }
 }
 
+// formal: no decision — Convert the checked status or carry the distinct account-deletion result.
 fn public_failure(failure: RelayPublicFailure) -> PublicRefusal {
     match failure {
         RelayPublicFailure::AccountDeletionInProgress => PublicRefusal::AccountDeletionInProgress,
@@ -367,14 +253,13 @@ fn public_failure(failure: RelayPublicFailure) -> PublicRefusal {
     }
 }
 
-pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
+// formal: core — Emit the checked status and refusal label or the caller's account-deletion problem. | relay_public_access_policy::relay_public_refusal_code
+pub fn refusal(error: PublicRefusal, account_deletion: impl FnOnce() -> Response) -> Response {
     use axum::response::IntoResponse;
     let status = match error {
         PublicRefusal::Status(status) => status,
         PublicRefusal::AccountDeletionInProgress => {
-            let mut response = layer1_public::rest::account_deletion_problem(
-                layer2_core::account_deletion::AccountDeletionError::InProgress,
-            );
+            let mut response = account_deletion();
             response.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
                 axum::http::HeaderValue::from_static("private, no-store"),
@@ -382,15 +267,14 @@ pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
             return response;
         }
     };
-    let code = cma_conversation_service::relay_public_access_policy::relay_public_refusal_code(
-        status.as_u16(),
-    );
+    let code = relay_public_refusal_code(status.as_u16());
     (status, [(axum::http::header::CACHE_CONTROL, "private, no-store"),
         (axum::http::header::CONTENT_TYPE, "application/problem+json")],
         axum::Json(serde_json::json!({"type":"about:blank", "title":"Agent access unavailable",
             "status":status.as_u16(), "code":code, "detail":"Current authority does not permit routing this Agent operation."}))).into_response()
 }
 
+// formal: core — Apply the Agent read mapping to the exact observed lower error. | relay_public_access_policy::relay_read_failure
 fn read_error(error: layer2_core::sandbox::AgentReadError) -> PublicRefusal {
     use layer2_core::sandbox::AgentReadError;
     let source = match error {
@@ -401,14 +285,3 @@ fn read_error(error: layer2_core::sandbox::AgentReadError) -> PublicRefusal {
     };
     public_failure(relay_read_failure(source))
 }
-
-#[cfg(test)]
-mod browser_tests;
-#[cfg(test)]
-mod custody_tests;
-#[cfg(test)]
-pub(crate) mod fixture;
-#[cfg(test)]
-mod standing_tests;
-#[cfg(test)]
-mod tests;
