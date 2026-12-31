@@ -30,7 +30,9 @@ impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
     /// Count stored keys, including any awaiting expiry cleanup.
     // formal: core — Report the complete stored key count from the locked map. | rules::cooldown_size
     pub fn entry_count(&self) -> usize {
-        rules::cooldown_size(self.entries.lock().unwrap().len())
+        let entries = self.entries.lock().unwrap();
+        let observed = BTreeMap::len(&entries);
+        rules::cooldown_size(observed)
     }
 
     // formal: core — Apply the checked cooldown plan to the original key and slot under the map lock. | rules::cooldown_plan
