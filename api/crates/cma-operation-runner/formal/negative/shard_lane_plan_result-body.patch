@@ -1,6 +1,6 @@
-diff --git a/api/crates/cma-operation-runner/src/shard_lifecycle.rs b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
---- a/api/crates/cma-operation-runner/src/shard_lifecycle.rs
-+++ b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
+diff --git a/src/shard_lifecycle.rs b/src/shard_lifecycle.rs
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
 @@ -97,3 +97,3 @@
          ShardLanePlan::Quiet
 -    } else if current > previous && current - previous > 1 {

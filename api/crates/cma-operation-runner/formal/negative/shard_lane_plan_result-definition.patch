@@ -1,6 +1,6 @@
-diff --git a/api/crates/cma-operation-runner/src/shard_lifecycle_spec.rs b/api/crates/cma-operation-runner/src/shard_lifecycle_spec.rs
---- a/api/crates/cma-operation-runner/src/shard_lifecycle_spec.rs
-+++ b/api/crates/cma-operation-runner/src/shard_lifecycle_spec.rs
+diff --git a/src/shard_lifecycle_spec.rs b/src/shard_lifecycle_spec.rs
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
 @@ -49,3 +49,4 @@
      &&& (plan is Quiet <==> !revised || assigned == 0)
 -    &&& (plan is Wake <==> revised && assigned > 0 && current as int > previous as int + 1)
