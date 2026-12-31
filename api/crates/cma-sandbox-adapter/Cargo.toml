@@ -814,6 +814,40 @@ items = [
     "resume_placement_policy::placement_native_record",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original provider-native Home snapshot, content reference and retained observational evidence."
+items = [
+    "native_home_snapshot_validation", "native_home_snapshot_validation::MANAGED_LABEL",
+    "native_home_snapshot_validation::BACKUP_ID_LABEL", "native_home_snapshot_validation::BACKUP_OF_LABEL",
+    "native_home_snapshot_validation::REQUEST_ANNOTATION", "native_home_snapshot_validation::SnapshotExpectation",
+    "native_home_snapshot_validation::SnapshotExpectation::namespace", "native_home_snapshot_validation::SnapshotExpectation::deployment",
+    "native_home_snapshot_validation::SnapshotExpectation::name", "native_home_snapshot_validation::SnapshotExpectation::backup_of",
+    "native_home_snapshot_validation::SnapshotExpectation::backup_id", "native_home_snapshot_validation::SnapshotExpectation::request_json",
+    "native_home_snapshot_validation::SnapshotExpectation::spec",
+    "native_home_snapshot_validation::SnapshotFacts", "native_home_snapshot_validation::SnapshotFacts::uid",
+    "native_home_snapshot_validation::SnapshotFacts::content_name", "native_home_snapshot_validation::SnapshotFacts::creation_time",
+    "native_home_snapshot_validation::SnapshotFacts::ready", "native_home_snapshot_validation::SnapshotRead",
+    "native_home_snapshot_validation::SnapshotRead::facts", "native_home_snapshot_validation::SnapshotRead::content_uid",
+    "native_home_snapshot_validation::SnapshotRead::handle", "native_home_snapshot_validation::SnapshotNameInput",
+    "native_home_snapshot_validation::SnapshotNameInput::backup_id", "native_home_snapshot_validation::SnapshotNameInput::backup_of",
+    "native_home_snapshot_validation::SnapshotNameInput::namespace", "native_home_snapshot_validation::SnapshotNameInput::pvc_name",
+    "native_home_snapshot_validation::SnapshotNameInput::pvc_uid", "native_home_snapshot_validation::SnapshotNameInput::snapshot_class",
+    "native_home_snapshot_validation::SnapshotNameInput::epoch",
+    "native_home_snapshot_validation::dns_label", "native_home_snapshot_validation::dns_subdomain",
+    "native_home_snapshot_validation::snapshot_name", "native_home_snapshot_validation::observe_snapshot",
+    "native_home_snapshot_validation::validate_snapshot", "native_home_snapshot_validation::validate_content",
+    "native_home_snapshot_validation::object_reports_cut", "native_home_snapshot_validation::parse_creation_time",
+    "native_home_snapshot_validation::desired_snapshot", "native_home_snapshot_validation::desired_spec",
+    "native_home_snapshot_validation::label_value", "native_home_snapshot_validation::identity_value", "native_home_snapshot_validation::is_already_exists",
+    "native_home_snapshot_policy", "native_home_snapshot_policy::SnapshotContentLookup",
+    "native_home_snapshot_policy::SnapshotContentLookup::Named", "native_home_snapshot_policy::SnapshotContentLookup::Named::0",
+    "native_home_snapshot_policy::SnapshotContentLookup::Pending", "native_home_snapshot_policy::SnapshotContentLookup::MissingReadyContent",
+    "native_home_snapshot_policy::snapshot_retains_evidence", "native_home_snapshot_policy::snapshot_ready_progress",
+    "native_home_snapshot_policy::snapshot_requires_source", "native_home_snapshot_policy::snapshot_content_lookup",
+    "native_home_snapshot_policy::snapshot_has_ready_handle",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

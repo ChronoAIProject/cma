@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn snapshot_has_ready_handle_rule(ready: bool, handle: Option<&str>, result: bool) -> bool {
+-    result <==> (ready ==> handle.is_some())
++    result <==> ready || handle.is_some()
+ }

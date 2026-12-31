@@ -892,3 +892,5 @@ mod credential_rotation;
 
 #[path = "boundary/attachment_upload.rs"]
 mod attachment_upload;
+#[path = "boundary/native_home_snapshot.rs"]
+mod native_home_snapshot;

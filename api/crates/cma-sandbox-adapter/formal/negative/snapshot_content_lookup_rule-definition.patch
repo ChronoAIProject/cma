@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -23,4 +23,3 @@
+         (Some(name), SnapshotContentLookup::Named(actual)) => name@ == actual@,
+-        (None, SnapshotContentLookup::MissingReadyContent) => ready,
+-        (None, SnapshotContentLookup::Pending) => !ready,
++        (None, SnapshotContentLookup::Pending) => true,
+         _ => false,

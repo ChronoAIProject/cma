@@ -1,20 +1,18 @@
 //! Native home backup snapshots. This path is independent from legacy home snapshots.
 
+use super::{rejected, AgentSandboxPools, Result};
 use kube::{
     api::{Api, DynamicObject, PostParams},
     ResourceExt,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use super::{rejected, AgentSandboxPools, Result};
-
-const MANAGED_LABEL: &str = "cma/native-home-backup-managed-by";
-const BACKUP_OF_LABEL: &str = "cma/backup-of";
-const BACKUP_ID_LABEL: &str = "cma/backup-id";
-const REQUEST_ANNOTATION: &str = "cma/native-home-backup-request";
+#[cfg(test)]
+use cma_sandbox_adapter::native_home_snapshot_validation::{
+    BACKUP_ID_LABEL, BACKUP_OF_LABEL, REQUEST_ANNOTATION,
+};
+#[cfg(test)]
+use serde_json::json;
 
 /// The source identity is frozen before a native backup effect is attempted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

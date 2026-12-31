@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -5,3 +5,3 @@
+         (None, _) => true,
+-        (Some(previous), Some(current)) => previous@ == current@,
++        (Some(_), Some(_)) => true,
+         (Some(_), None) => false,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn snapshot_ready_progress(previous: bool, current: bool) -> bool {
+-    !previous || current
++    previous || current
+ }

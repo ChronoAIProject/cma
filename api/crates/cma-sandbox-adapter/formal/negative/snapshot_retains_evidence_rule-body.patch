@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -10,3 +10,3 @@
+         None => true,
+-        Some(previous) => matches!(current, Some(current) if previous == current),
++        Some(_) => current.is_some(),
+     }

@@ -115,3 +115,4 @@ pub use hosted::{guarded_close_telemetry, guarded_mutation_policy};
 
 pub use hosted::{credential_rotation, credential_rotation_policy};
 pub use hosted::{attachment_upload, attachment_upload_policy};
+pub use agent_sandbox::pool::{native_home_snapshot_policy, native_home_snapshot_validation};

@@ -20,3 +20,5 @@ pub mod v2_trace;
 
 pub const OWNER_LABEL: &str = "cma/control-plane";
 pub const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
+pub mod native_home_snapshot_policy;
+pub mod native_home_snapshot_validation;

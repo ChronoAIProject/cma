@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn snapshot_ready_progress_rule(previous: bool, current: bool, result: bool) -> bool {
+-    result <==> (previous ==> current)
++    result <==> (current ==> previous)
+ }
