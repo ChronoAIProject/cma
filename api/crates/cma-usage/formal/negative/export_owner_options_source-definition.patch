@@ -1,0 +1,7 @@
+--- a/src/report_options_rules_spec.rs
++++ b/src/report_options_rules_spec.rs
+@@ -10,3 +10,3 @@
+     let filters_display_name = result is DirectorySearch || result is RetainedSearch;
+-    uses_directory_authority == directory && filters_display_name == !blank_rule(search@)
++    (!uses_directory_authority || directory || result is DirectorySearch) && filters_display_name == !blank_rule(search@)
+ }

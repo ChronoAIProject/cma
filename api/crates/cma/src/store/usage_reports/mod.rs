@@ -8,8 +8,6 @@ mod diagnostic_sources;
 pub(crate) mod inventory;
 pub(crate) mod lifecycle;
 mod on_demand_views;
-mod options;
-mod owner_allocation;
 mod owner_names;
 mod owners;
 pub(crate) use cma_usage::Progress;
@@ -60,6 +58,26 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: core — MongoDB aggregation uses the Usage owner-allocation reader after the original application timer. | cma_usage::owner_allocation_access
+    pub(super) async fn read_owner_allocations(
+        &self,
+        report: &cma_usage::sandbox_metrics::Report,
+        query: cma_usage::sandbox_metrics::OwnerAllocationQuery,
+        owner_context: cma_usage::sandbox_metrics::OwnerContextAccess,
+    ) -> Result<cma_usage::sandbox_metrics::OwnerAllocations> {
+        self.persistence
+            .read_owner_allocations(
+                report,
+                query,
+                owner_context,
+                || self.time_read("owner_allocations"),
+                || self.projections_allowed(report),
+                aggregate_projections::COLLECTION,
+                cfg!(test),
+            )
+            .await
+    }
+
     // formal: core — Keep the application circuit check before the MongoDB async snapshot verification. | cma_usage::report_snapshot::snapshot_recheck
     pub(super) async fn verify_initial_snapshot(
         &self,

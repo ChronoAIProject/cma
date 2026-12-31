@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Ok(()) => admin,
++        Ok(()) => true,
+         Err(MetricsError::Forbidden) => !admin,

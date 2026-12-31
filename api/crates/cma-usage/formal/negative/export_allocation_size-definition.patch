@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn allocation_size_rule(count: usize, reported: i64, valid: bool) -> bool {
+-    valid <==> reported == count as i64
++    valid ==> reported == count as i64
+ }

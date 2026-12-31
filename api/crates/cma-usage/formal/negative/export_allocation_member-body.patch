@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -148,3 +148,3 @@
+ pub fn allocation_member_matches(expected: &str, actual: Option<&str>) -> bool {
+-    matches!(actual, Some(actual) if actual == expected)
++    actual.is_some()
+ }

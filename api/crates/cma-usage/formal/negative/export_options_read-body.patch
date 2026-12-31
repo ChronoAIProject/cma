@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -117,3 +117,3 @@
+         DiscoveryKind::Sandbox => OptionsRead::Sandbox {
+-            owner,
++            owner: None,
+             search: if blank_text(search) {

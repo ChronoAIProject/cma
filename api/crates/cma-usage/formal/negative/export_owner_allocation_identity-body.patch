@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -58,3 +58,3 @@
+     matches!(row_owner, Some(row) if row == owner)
+-        && matches!(source_owner, Some(source) if source == owner)
++        && matches!(row_owner, Some(row) if row == owner)
+         && rank == Some(expected_rank as i64)

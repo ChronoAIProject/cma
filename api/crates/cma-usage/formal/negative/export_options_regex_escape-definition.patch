@@ -1,0 +1,7 @@
+--- a/src/report_options_rules_spec.rs
++++ b/src/report_options_rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn options_regex_escape_rule(character: char, escaped: bool) -> bool {
+-    escaped <==> set!['.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$', '\\'].contains(character)
++    escaped ==> set!['.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$', '\\'].contains(character)
+ }

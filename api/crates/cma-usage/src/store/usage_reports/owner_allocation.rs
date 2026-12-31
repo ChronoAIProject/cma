@@ -1,27 +1,45 @@
 //! Bounded owner rankings over the frozen report, never a new collection job.
-use super::{aggregate_projections, *};
-use cma_usage::{ProjectionBatch, ProjectionManifest};
-use futures_util::TryStreamExt;
-use layer2_core::sandbox_metrics::{
+use super::*;
+use crate::sandbox_metrics::{
     cursor::Cursor, disambiguate_options_with_context, option_label, FilterOption, Metric,
     OptionContext, OptionKind, Order, OwnerAllocation, OwnerAllocationQuery, OwnerAllocations,
     OwnerContextAccess, Report, Sort,
 };
+use crate::{
+    pool::DB_DEADLINE,
+    report_options_rules::{options_cursor, options_page_size},
+    report_owner_allocation_rules::{
+        allocation_amount_bits, allocation_cursor_amount, allocation_cursor_position,
+        allocation_member_matches, allocation_metric, allocation_page_length, allocation_rank,
+        allocation_rank_at, allocation_size, owner_allocation_coverage, owner_allocation_identity,
+        owner_allocation_window,
+    },
+    ReportingStore,
+};
+use futures_util::TryStreamExt;
 use std::time::Instant;
 
 impl ReportingStore {
-    pub(super) async fn read_owner_allocations(
+    // formal: core — MongoDB aggregation, the application clock and cursor codec use the proved owner-allocation scope and page rules. | crate::report_owner_allocation_rules::owner_allocation_access
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the application supplies three existing effects"
+    )]
+    pub async fn read_owner_allocations<T>(
         &self,
         report: &Report,
         query: OwnerAllocationQuery,
         owner_context: OwnerContextAccess,
+        begin_read: impl FnOnce() -> Result<T>,
+        projections_allowed: impl FnOnce() -> bool,
+        projections: &'static str,
+        probe: bool,
     ) -> Result<OwnerAllocations> {
-        if !report.scope.admin {
-            return Err(MetricsError::Forbidden);
-        }
+        owner_allocation_access(report.scope.admin)?;
         let limit = query.validate()?;
-        let _timer = self.time_read("owner_allocations")?;
-        let hash = format!("owner-allocations-v1:{}", query.field());
+        let _timer = begin_read()?;
+        let metric = allocation_metric(query.metric);
+        let hash = format!("owner-allocations-v1:{}", metric.field);
         let sort = match query.metric {
             Metric::Cpu => Sort::AllocatedCpuCoreHours,
             Metric::Memory => Sort::AllocatedMemoryGibHours,
@@ -46,7 +64,7 @@ impl ReportingStore {
             let value = after
                 .last_value
                 .as_f64()
-                .filter(|v| v.is_finite() && *v >= 0.0)
+                .filter(|v| allocation_amount_bits(v.to_bits()).is_some())
                 .ok_or_else(|| MetricsError::Invalid("Invalid owner allocation cursor.".into()))?;
             page.push(doc! {"$match":{"$or":[
                 {"allocated_hours":{"$lt":value}},
@@ -55,20 +73,22 @@ impl ReportingStore {
         }
         page.extend([
             doc! {"$sort":{"allocated_hours":-1,"_id":1}},
-            doc! {"$limit":i64::from(limit)+1},
+            doc! {"$limit":i64::from(options_page_size(limit))},
         ]);
-        let projected = self.projected_family(report, "owner_allocation").await?;
+        let projected = self
+            .projected_family(report, "owner_allocation", projections_allowed())
+            .await?;
         let (collection, mut pipeline) = if let Some(manifest) = projected.as_ref() {
             (
-                aggregate_projections::COLLECTION,
+                projections,
                 vec![
                     doc! {"$match":{"report_id":&report.report_id,"generation":manifest.generation,
-                    "document_schema_version":1_i64,"kind":"owner_allocation","metric":query.metric.index() as i64}},
+                    "document_schema_version":1_i64,"kind":"owner_allocation","metric":metric.index}},
                     doc! {"$project":{"_id":"$series","allocated_hours":1,"sandbox_count":1,"complete":1,"projection_document":"$$ROOT"}},
                 ],
             )
         } else {
-            (ROWS, owner_totals(report, query.field()).into())
+            (ROWS, owner_totals(report, metric.field).into())
         };
         // Resolve names across the entire cohort, including equal-context
         // ties whose owners appear on different pages.
@@ -88,8 +108,7 @@ impl ReportingStore {
         pipeline.push(doc! {"$facet":facets});
         // Mongo errors can include user data. Do not log driver errors here.
 
-        #[cfg(test)]
-        let query_started = std::time::Instant::now();
+        let query_started = probe.then(Instant::now);
         let mut cursor = self
             .collection(collection)
             .aggregate(pipeline)
@@ -104,26 +123,15 @@ impl ReportingStore {
             .ok_or(MetricsError::Unavailable)?;
         if let Some(manifest) = projected.as_ref() {
             verify_allocation_page(manifest, query.metric, after.as_ref(), limit, &document)?;
-            let members = document
-                .get_array("coverage")
-                .map_err(unavailable)?
-                .first()
-                .and_then(|value| value.as_document())
-                .and_then(|value| value.get_i64("members").ok())
-                .unwrap_or(0);
-            let expected = report
-                .summary
-                .as_ref()
-                .ok_or(MetricsError::Unavailable)?
-                .sandbox_count;
-            if u64::try_from(members).ok() != Some(expected) {
-                return Err(MetricsError::Unavailable);
-            }
+            verify_allocation_coverage(
+                &document,
+                report.summary.as_ref().map(|summary| summary.sandbox_count),
+            )?;
         }
-        #[cfg(test)]
-        tracing::info!(target: "cma::store::usage_reports::budget", reason = "owner_aggregate_sample", probe = true, elapsed_ms = query_started.elapsed().as_millis() as u64);
-        #[cfg(test)]
-        let labels_started = std::time::Instant::now();
+        if let Some(query_started) = query_started {
+            tracing::info!(target: "cma::store::usage_reports::budget", reason = "owner_aggregate_sample", probe = true, elapsed_ms = query_started.elapsed().as_millis() as u64);
+        }
+        let labels_started = probe.then(Instant::now);
         let total_count = document
             .get_array("count")
             .map_err(|_| MetricsError::Unavailable)?
@@ -158,8 +166,9 @@ impl ReportingStore {
             .into_iter()
             .map(|label| (label.value.clone(), label))
             .collect();
-        #[cfg(test)]
-        tracing::info!(target: "cma::store::usage_reports::budget", reason = "owner_labels_sample", probe = true, elapsed_ms = labels_started.elapsed().as_millis() as u64);
+        if let Some(labels_started) = labels_started {
+            tracing::info!(target: "cma::store::usage_reports::budget", reason = "owner_labels_sample", probe = true, elapsed_ms = labels_started.elapsed().as_millis() as u64);
+        }
         let mut items = Vec::new();
         for value in document
             .get_array("page")
@@ -173,7 +182,7 @@ impl ReportingStore {
                 Some(mongodb::bson::Bson::Int32(v)) => f64::from(*v),
                 _ => return Err(MetricsError::Unavailable),
             };
-            if !allocated_hours.is_finite() || allocated_hours < 0.0 {
+            if allocation_amount_bits(allocated_hours.to_bits()).is_none() {
                 return Err(MetricsError::Unavailable);
             }
             let label = labels.remove(subject).ok_or(MetricsError::Unavailable)?;
@@ -190,9 +199,9 @@ impl ReportingStore {
                     .map_err(|_| MetricsError::Unavailable)?,
             });
         }
-        let next = if items.len() > usize::from(limit) {
+        let next = if let Some(last) = options_cursor(items.len(), limit)? {
             items.pop();
-            let last = items.last().ok_or(MetricsError::Unavailable)?;
+            let last = items.get(last).ok_or(MetricsError::Unavailable)?;
             Some(self.signer.encode(&Cursor {
                 principal: report.scope.principal.clone(),
                 admin: true,
@@ -210,26 +219,24 @@ impl ReportingStore {
         Ok(OwnerAllocations {
             report_id: report.report_id.clone(),
             metric: query.metric,
-            unit: query.unit().into(),
+            unit: metric.unit.into(),
             items,
             next,
             total_count,
         })
     }
 
-    pub(super) async fn build_owner_allocation_projections(
+    // formal: core — MongoDB aggregation and clock effects follow the proved deadline and rank plans. | crate::report_owner_allocation_rules::allocation_rank
+    pub async fn build_owner_allocation_projections(
         &self,
         report: &Report,
         base: &Document,
         batch: &mut ProjectionBatch,
         deadline: Instant,
     ) -> Result<()> {
-        for (metric, field) in [
-            (Metric::Cpu, "cpu_core_hours"),
-            (Metric::Memory, "memory_gib_hours"),
-            (Metric::Disk, "disk_gib_hours"),
-        ] {
-            let mut pipeline = owner_totals(report, field).to_vec();
+        for metric in [Metric::Cpu, Metric::Memory, Metric::Disk] {
+            let metric = allocation_metric(metric);
+            let mut pipeline = owner_totals(report, metric.field).to_vec();
             pipeline.push(doc! {"$sort":{"allocated_hours":-1,"_id":1}});
             let mut cursor = self
                 .collection(ROWS)
@@ -237,13 +244,9 @@ impl ReportingStore {
                 .allow_disk_use(false)
                 .max_time(DB_DEADLINE)
                 .await
-                .map_err(cma_usage::optional_query_error)?;
+                .map_err(optional_query_error)?;
             let mut rank = 0_i64;
-            while let Some(mut row) = cursor
-                .try_next()
-                .await
-                .map_err(cma_usage::optional_query_error)?
-            {
+            while let Some(mut row) = cursor.try_next().await.map_err(optional_query_error)? {
                 if Instant::now() >= deadline {
                     return Err(MetricsError::Busy);
                 }
@@ -252,44 +255,70 @@ impl ReportingStore {
                     .and_then(|value| value.as_str().map(str::to_owned))
                     .ok_or(MetricsError::Unavailable)?;
                 let mut document = base.clone();
-                document.extend(
-                    doc! {"kind":"owner_allocation","metric":metric.index() as i64,
-                    "series":owner,"chunk":0_i64,"allocation_rank":rank},
-                );
+                document.extend(doc! {"kind":"owner_allocation","metric":metric.index,
+                "series":owner,"chunk":0_i64,"allocation_rank":rank});
                 document.extend(row);
                 batch.push(document)?;
-                rank += 1;
+                rank = match allocation_rank(rank) {
+                    Some(next) => next,
+                    None => rank + 1,
+                };
             }
         }
         Ok(())
     }
 }
 
-fn verify_allocation_page(
+pub use crate::report_owner_allocation_rules::owner_allocation_access;
+
+// formal: core — Decode the BSON coverage count and compare it with the stored report. | crate::report_owner_allocation_rules::owner_allocation_coverage
+pub fn verify_allocation_coverage(response: &Document, expected: Option<u64>) -> Result<()> {
+    let members = response
+        .get_array("coverage")
+        .map_err(unavailable)?
+        .first()
+        .and_then(|value| value.as_document())
+        .and_then(|value| value.get_i64("members").ok())
+        .unwrap_or(0);
+    if owner_allocation_coverage(members, expected) {
+        Ok(())
+    } else {
+        Err(MetricsError::Unavailable)
+    }
+}
+
+// formal: core — MongoDB BSON and its projection manifest verify through the proved owner identity, cursor position and page window. | crate::report_owner_allocation_rules::owner_allocation_identity
+pub fn verify_allocation_page(
     manifest: &ProjectionManifest,
     metric: Metric,
     after: Option<&Cursor>,
     limit: u16,
     response: &Document,
 ) -> Result<()> {
-    let metric = metric.index() as i64;
+    let metric = allocation_metric(metric).index;
     let order = manifest.allocation_order(metric)?;
     let entries: Vec<&Document> = order
         .iter()
         .map(|entry| entry.as_document().ok_or(MetricsError::Unavailable))
         .collect::<Result<_>>()?;
     let mut membership = std::collections::BTreeSet::new();
+    let mut owners = Vec::with_capacity(entries.len());
     for entry in &entries {
-        if !membership.insert(entry.get_str("owner").map_err(unavailable)?) {
+        let owner = entry.get_str("owner").map_err(unavailable)?;
+        if !membership.insert(owner) {
             return Err(MetricsError::Unavailable);
         }
+        owners.push(owner);
     }
     let actual = response.get_array("identities").map_err(unavailable)?;
-    if actual.len() != membership.len() {
+    if !allocation_page_length(0, membership.len(), actual.len()) {
         return Err(MetricsError::Unavailable);
     }
     for (value, expected) in actual.iter().zip(membership) {
-        if value.as_document().and_then(|row| row.get_str("_id").ok()) != Some(expected) {
+        if !allocation_member_matches(
+            expected,
+            value.as_document().and_then(|row| row.get_str("_id").ok()),
+        ) {
             return Err(MetricsError::Unavailable);
         }
     }
@@ -304,30 +333,32 @@ fn verify_allocation_page(
                 .ok()
         })
         .unwrap_or(0);
-    if count != entries.len() as i64 {
+    if !allocation_size(entries.len(), count) {
         return Err(MetricsError::Unavailable);
     }
-    let start = if let Some(after) = after {
-        let position = entries
-            .iter()
-            .position(|entry| entry.get_str("owner").ok() == Some(after.sandbox_id.as_str()))
+    let cursor_position = if let Some(after) = after {
+        let position = allocation_cursor_position(&owners, &after.sandbox_id)
             .ok_or(MetricsError::Unavailable)?;
         let amount = allocation_number(
             entries[position]
                 .get("amount")
                 .ok_or(MetricsError::Unavailable)?,
         )?;
-        if after.last_value.as_f64().map(f64::to_bits) != Some(amount.to_bits()) {
+        if !allocation_cursor_amount(
+            after.last_value.as_f64().map(f64::to_bits),
+            amount.to_bits(),
+        ) {
             return Err(MetricsError::Unavailable);
         }
-        position + 1
+        Some(position)
     } else {
-        0
+        None
     };
-    let end = entries.len().min(start + usize::from(limit) + 1);
+    let (start, end) = owner_allocation_window(entries.len(), cursor_position, limit)
+        .ok_or(MetricsError::Unavailable)?;
     let expected = &entries[start..end];
     let page = response.get_array("page").map_err(unavailable)?;
-    if page.len() != expected.len() {
+    if !allocation_page_length(start, end, page.len()) {
         return Err(MetricsError::Unavailable);
     }
     for (index, (row, expected)) in page.iter().zip(expected).enumerate() {
@@ -336,10 +367,13 @@ fn verify_allocation_page(
         let source = row
             .get_document("projection_document")
             .map_err(unavailable)?;
-        if row.get_str("_id").ok() != Some(owner)
-            || source.get_str("series").ok() != Some(owner)
-            || source.get_i64("allocation_rank").ok() != Some((start + index) as i64)
-            || source.get("allocated_hours") != expected.get("amount")
+        if !owner_allocation_identity(
+            owner,
+            row.get_str("_id").ok(),
+            source.get_str("series").ok(),
+            source.get_i64("allocation_rank").ok(),
+            allocation_rank_at(start, index).ok_or(MetricsError::Unavailable)?,
+        ) || source.get("allocated_hours") != expected.get("amount")
             || ["allocated_hours", "sandbox_count", "complete"]
                 .iter()
                 .any(|key| row.get(*key) != source.get(*key))
@@ -351,6 +385,7 @@ fn verify_allocation_page(
     Ok(())
 }
 
+// formal: no decision — Decode the supported BSON number tags into the original Rust representation.
 fn allocation_number(value: &mongodb::bson::Bson) -> Result<f64> {
     match value {
         mongodb::bson::Bson::Double(value) => Ok(*value),
@@ -360,6 +395,7 @@ fn allocation_number(value: &mongodb::bson::Bson) -> Result<f64> {
     }
 }
 
+// formal: no decision — Carry the report ID and metric field to the fixed aggregation stage.
 fn owner_totals(report: &Report, field: &str) -> [Document; 2] {
     [
         doc! {"$match":{"report_id":&report.report_id}},

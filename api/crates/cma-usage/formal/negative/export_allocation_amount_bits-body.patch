@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -67,3 +67,3 @@
+ pub fn allocation_amount_bits(bits: u64) -> Option<u64> {
+-    if bits < 0x7ff0_0000_0000_0000 || bits == 0x8000_0000_0000_0000 {
++    if bits < 0x7ff0_0000_0000_0000 {
+         Some(bits)

@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -27,3 +27,3 @@
+     match expected {
+-        Some(expected) => u64::try_from(members).ok() == Some(expected),
++        Some(expected) => u64::try_from(members).ok() == Some(expected.saturating_sub(1)),
+         None => false,

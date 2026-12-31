@@ -47,7 +47,11 @@ impl MetricsStore for ReportingStore {
         query: layer2_core::sandbox_metrics::OptionQuery,
         owner_context: layer2_core::sandbox_metrics::OwnerContextAccess,
     ) -> Result<layer2_core::sandbox_metrics::FilterOptions> {
-        self.read_options(scope, query, owner_context).await
+        self.persistence
+            .read_options(scope, query, owner_context, super::super::directory::USERS, || {
+                self.time_read("filter_options")
+            })
+            .await
     }
     async fn resolve_agent(&self, scope: &Scope, id: &str) -> Result<String> {
         let mut filter = doc! {"_id":id};

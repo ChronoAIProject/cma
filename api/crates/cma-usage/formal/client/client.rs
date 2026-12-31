@@ -905,3 +905,5 @@ mod report_submission;
 mod receipt_authority;
 mod report_diagnostics;
 mod report_snapshot;
+mod report_options;
+mod report_owner_allocation;

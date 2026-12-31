@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -87,3 +87,3 @@
+         if owners[position] == requested {
+-            return Some(position);
++            return Some(position + 1);
+         }

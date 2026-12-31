@@ -48,6 +48,59 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read and build retained owner-allocation rankings with the existing report scope and page bound."
+items = [
+    "ReportingStore::read_owner_allocations",
+    "ReportingStore::build_owner_allocation_projections",
+    "report_owner_allocation",
+    "report_owner_allocation::owner_allocation_access",
+    "report_owner_allocation::verify_allocation_coverage",
+    "report_owner_allocation::verify_allocation_page",
+    "AllocationMetric",
+    "AllocationMetric::field",
+    "AllocationMetric::index",
+    "AllocationMetric::unit",
+    "owner_allocation_access",
+    "owner_allocation_coverage",
+    "owner_allocation_window",
+    "owner_allocation_identity",
+    "allocation_amount_bits",
+    "allocation_cursor_position",
+    "allocation_rank",
+    "allocation_limit",
+    "allocation_metric",
+    "allocation_member_matches",
+    "allocation_size",
+    "allocation_page_length",
+    "allocation_cursor_amount",
+    "allocation_rank_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read administrator report filter options with exact current directory authority and stored cursor bounds."
+items = [
+    "ReportingStore::read_options", "report_options_storage", "report_options_storage::option_pipeline",
+    "report_options_rules", "report_options_rules::DiscoveryKind", "report_options_rules::DiscoveryKind::Owner",
+    "report_options_rules::DiscoveryKind::Sandbox", "report_options_rules::DiscoveryKind::Runtime",
+    "report_options_rules::OptionsRead", "report_options_rules::OptionsRead::Owner",
+    "report_options_rules::OptionsRead::Owner::0", "report_options_rules::OptionsRead::Sandbox",
+    "report_options_rules::OptionsRead::Sandbox::owner", "report_options_rules::OptionsRead::Sandbox::search",
+    "report_options_rules::OptionsRead::Runtime", "report_options_rules::OptionsRead::Runtime::search",
+    "report_options_rules::OptionsRange", "report_options_rules::OptionsRange::All",
+    "report_options_rules::OptionsRange::Selected", "report_options_rules::OptionsRange::Selected::0",
+    "report_options_rules::OptionsRange::After", "report_options_rules::OptionsRange::After::0",
+    "report_options_rules::OwnerOptionsSource", "report_options_rules::OwnerOptionsSource::DirectorySearch",
+    "report_options_rules::OwnerOptionsSource::RetainedSearch", "report_options_rules::OwnerOptionsSource::RetainedIds",
+    "report_options_rules::OwnerOptionsSource::DirectoryAndRetainedIds",
+    "report_options_rules::options_read", "report_options_rules::owner_options_source",
+    "report_options_rules::options_access", "report_options_rules::options_cursor",
+    "report_options_rules::options_page_size", "report_options_rules::options_range",
+    "report_options_rules::options_regex_escape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read retained reporting snapshot authority and projection manifests from the original BSON records."
 items = [
     "CHARTS", "GENERATION_FIELD", "INVALIDATED_FIELD", "MANIFEST_FIELD", "ROWS",

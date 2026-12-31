@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -103,3 +103,3 @@
+ pub open spec fn allocation_cursor_amount_rule(cursor: Option<u64>, committed: u64, valid: bool) -> bool {
+-    valid <==> (cursor matches Some(value) && value == committed)
++    valid ==> (cursor matches Some(value) && value == committed)
+ }

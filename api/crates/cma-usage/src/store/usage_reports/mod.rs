@@ -18,6 +18,9 @@ mod diagnostics;
 mod diagnostic_projection_tests;
 #[cfg(test)]
 mod diagnostic_rule_tests;
+mod option_reader;
+pub mod options;
+pub mod owner_allocation;
 mod owners;
 mod projection_codec;
 mod projection_manifest;

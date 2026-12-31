@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -54,3 +54,3 @@
+     } else {
+-        Err(MetricsError::Forbidden)
++        Err(MetricsError::Unavailable)
+     }

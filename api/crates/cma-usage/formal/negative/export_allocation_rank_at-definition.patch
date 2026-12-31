@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -108,3 +108,3 @@
+     match result {
+-        Some(index) => index as int == start as int + offset as int,
++        Some(index) => index as int >= start as int + offset as int,
+         None => start as int + offset as int > usize::MAX,

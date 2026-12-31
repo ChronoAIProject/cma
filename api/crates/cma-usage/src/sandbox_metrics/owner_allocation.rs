@@ -10,19 +10,15 @@ pub struct OwnerAllocationQuery {
     pub cursor: Option<String>,
 }
 impl OwnerAllocationQuery {
+    // formal: core — Project the original optional cursor byte length to the proved bounds. | crate::allocation_limit
     pub fn validate(&self) -> Result<u16> {
-        let limit = self.limit.unwrap_or(50);
-        if !(1..=200).contains(&limit)
-            || self
-                .cursor
-                .as_ref()
-                .is_some_and(|v| v.is_empty() || v.len() > 4096)
-        {
-            return Err(MetricsError::Invalid(
-                "Use a valid owner allocation cursor and limit from 1 through 200.".into(),
-            ));
-        }
-        Ok(limit)
+        crate::allocation_limit(self.limit, self.cursor.as_ref().map(String::len)).ok_or_else(
+            || {
+                MetricsError::Invalid(
+                    "Use a valid owner allocation cursor and limit from 1 through 200.".into(),
+                )
+            },
+        )
     }
     pub fn field(&self) -> &'static str {
         match self.metric {

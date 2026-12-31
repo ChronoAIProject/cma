@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -45,3 +45,3 @@
+     };
+-    let lookahead = limit as usize + 1;
++    let lookahead = limit as usize;
+     let remaining = count - start;

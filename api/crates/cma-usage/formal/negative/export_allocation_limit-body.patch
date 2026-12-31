@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -109,3 +109,3 @@
+         None => true,
+-        Some(length) => length >= 1 && length <= 4096,
++        Some(length) => length >= 1 && length < 4096,
+     };

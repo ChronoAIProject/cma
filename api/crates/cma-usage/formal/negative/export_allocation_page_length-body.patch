@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -162,3 +162,3 @@
+ pub fn allocation_page_length(start: usize, end: usize, actual: usize) -> bool {
+-    end.checked_sub(start) == Some(actual)
++    end.checked_sub(start) == Some(actual.saturating_add(1))
+ }

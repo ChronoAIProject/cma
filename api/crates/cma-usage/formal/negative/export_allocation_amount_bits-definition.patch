@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -44,3 +44,3 @@
+         Some(amount) => finite && nonnegative && amount == bits,
+-        None => !finite || !nonnegative,
++        None => true,
+     }
