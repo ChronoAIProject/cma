@@ -433,6 +433,31 @@ items = [
     "retirement_archive::census_rules::collection_census_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact retained archive gate, markers and receipt."
+items = [
+    "retirement_archive::evidence_rules",
+    "retirement_archive::evidence_rules::GateFields",
+    "retirement_archive::evidence_rules::GateFields::record",
+    "retirement_archive::evidence_rules::GateFields::lifecycle",
+    "retirement_archive::evidence_rules::GateFields::gate",
+    "retirement_archive::evidence_rules::ReceiptPlan",
+    "retirement_archive::evidence_rules::ReceiptPlan::InspectMarkers",
+    "retirement_archive::evidence_rules::ReceiptPlan::Hold",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::origin",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::request",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::receipt",
+    "retirement_archive::evidence_rules::gate_fields",
+    "retirement_archive::evidence_rules::receipt_plan",
+    "retirement_archive::evidence_rules::ADMITTED",
+    "retirement_archive::evidence_rules::ORIGINAL",
+    "retirement_archive::evidence_rules::MANIFEST",
+    "retirement_archive::evidence_rules::RESTORE",
+    "retirement_archive::evidence_rules::RESTORE_EVIDENCE",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

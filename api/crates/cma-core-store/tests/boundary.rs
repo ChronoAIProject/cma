@@ -332,6 +332,33 @@ fn archive_hold_and_commit_observations_refuse_unproved_release() {
         pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
         Err("retirement archive command refused or incomplete; reconcile the original operation")
     );
+    for marker in [
+        "retirement_archive_admitted_sha256",
+        "retirement_archive_original_v1",
+        "retirement_archive_restore_v1",
+        "retirement_archive_restore_evidence_v1",
+    ] {
+        let mut orphan = ordinary.clone();
+        orphan.insert(marker, mongodb::bson::Bson::Null);
+        assert_eq!(
+            pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
+            Err(REFUSED),
+            "{marker}",
+        );
+    }
+    assert_eq!(
+        pending(
+            &doc! {"record": {"lifecycle": {"retirement_archive": Bson::Null}}},
+            |_, _, _| panic!("a null gate has no source proof")
+        ),
+        Ok(false),
+    );
+    assert_eq!(
+        pending(&doc! {"record": {}}, |_, _, _| panic!(
+            "missing lifecycle must refuse"
+        )),
+        Err(REFUSED),
+    );
     let held = doc! {"record":{"lifecycle":{"retirement_archive":{
         "format":1_i32,
         "operation_id":"00000000-0000-4000-8000-000000000001",

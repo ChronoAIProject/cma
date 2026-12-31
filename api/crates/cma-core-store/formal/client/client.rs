@@ -710,3 +710,5 @@ mod create_allocation_dispatch_client;
 mod active_certificate_successor_client;
 
 mod archive_collection_census_client;
+
+mod archive_receipt_selection_client;
