@@ -489,19 +489,26 @@ impl Agent {
 impl Agent {
     /// Every runtime mutation records debt before dispatch. Absence of both debt
     /// and receipts on this lifecycle reservation proves there is nothing to remove.
+    // formal: core — Project presence from each original field and pass the exact origin. | agent_transition::no_agent_runtime_effects
     pub fn has_no_runtime_effects(&self) -> bool {
-        matches!(self.origin, AgentOrigin::Lifecycle { .. })
-            && self.work.receipts.is_empty()
-            && self.work.cleanup_debt.is_empty()
-            && self.work.resolved_skills.is_none()
-            && self.work.warm_conversation_id.is_none()
-            && self.work.live_skills.is_empty()
-            && self.conversation.conversation_id.is_none()
-            && self.conversation.runtime_generation.is_none()
-            && self.conversation.active_turn.is_none()
-            && self.conversation.operation.is_none()
-            && self.conversation.queued_messages.is_empty()
-            && self.ready_at.is_none()
+        use crate::agent_transition::{no_agent_runtime_effects, AgentRuntimeEffects};
+
+        no_agent_runtime_effects(
+            &self.origin,
+            AgentRuntimeEffects {
+                work_receipts: !self.work.receipts.is_empty(),
+                cleanup_debt: !self.work.cleanup_debt.is_empty(),
+                resolved_skills: self.work.resolved_skills.is_some(),
+                warm_conversation_id: self.work.warm_conversation_id.is_some(),
+                live_skills: !self.work.live_skills.is_empty(),
+                conversation_id: self.conversation.conversation_id.is_some(),
+                runtime_generation: self.conversation.runtime_generation.is_some(),
+                active_turn: self.conversation.active_turn.is_some(),
+                operation: self.conversation.operation.is_some(),
+                queued_messages: !self.conversation.queued_messages.is_empty(),
+                ready_at: self.ready_at.is_some(),
+            },
+        )
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::provenance_records::AgentOrigin;
 use crate::status::AgentStatus;
 use crate::store::AgentStopReason;
 use crate::SandboxModelError;
@@ -65,4 +66,38 @@ pub fn plan_agent_transition(
         _ => AgentTransitionStamp::Keep,
     };
     Ok((status, revision, stamp))
+}
+
+/// Presence of the retained Agent fields consulted before startup rollback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct AgentRuntimeEffects {
+    pub work_receipts: bool,
+    pub cleanup_debt: bool,
+    pub resolved_skills: bool,
+    pub warm_conversation_id: bool,
+    pub live_skills: bool,
+    pub conversation_id: bool,
+    pub runtime_generation: bool,
+    pub active_turn: bool,
+    pub operation: bool,
+    pub queued_messages: bool,
+    pub ready_at: bool,
+}
+
+/// Permit the effect-free lifecycle path only when all retained evidence fields are empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_runtime_effects_rule(origin, effects, result)))]
+pub fn no_agent_runtime_effects(origin: &AgentOrigin, effects: AgentRuntimeEffects) -> bool {
+    matches!(origin, AgentOrigin::Lifecycle { .. })
+        && !effects.work_receipts
+        && !effects.cleanup_debt
+        && !effects.resolved_skills
+        && !effects.warm_conversation_id
+        && !effects.live_skills
+        && !effects.conversation_id
+        && !effects.runtime_generation
+        && !effects.active_turn
+        && !effects.operation
+        && !effects.queued_messages
+        && !effects.ready_at
 }

@@ -40,4 +40,21 @@ pub open spec fn agent_transition_plan_rule(
     }
 }
 
+pub open spec fn agent_runtime_effects_rule(
+    origin: &AgentOrigin, effects: AgentRuntimeEffects, result: bool,
+) -> bool {
+    !result <==> !(origin is Lifecycle)
+        || effects.work_receipts
+        || effects.cleanup_debt
+        || effects.resolved_skills
+        || effects.warm_conversation_id
+        || effects.live_skills
+        || effects.conversation_id
+        || effects.runtime_generation
+        || effects.active_turn
+        || effects.operation
+        || effects.queued_messages
+        || effects.ready_at
+}
+
 } // verus!
