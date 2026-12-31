@@ -20,9 +20,9 @@ use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
 use super::{ProofBudget, StaleTurnStore};
 use crate::store::{
-    agent_commands::targeted_control, agent_conversation_store::ApplyError,
-    agent_log_segments::capture::stale_turn_segment_bytes, agents, budget, sandboxes,
-    MongoSandboxStore,
+    agent_commands::targeted_control,
+    agent_log_segments::{capture::stale_turn_segment_bytes, conversation::applied},
+    agents, budget, sandboxes, MongoSandboxStore,
 };
 
 impl StaleTurnStore {
@@ -97,7 +97,7 @@ impl SettlementPort for MongoSandboxStore {
         turn: u64,
         settled: bool,
     ) -> Result<(), TransactionLogError> {
-        budget::validate_stale_turn_reservation(row, agent, turn, settled).map_err(log_error)
+        budget::validate_stale_turn_reservation(row, agent, turn, settled).map_err(applied)
     }
 
     fn segment_bytes<'a>(
@@ -120,12 +120,5 @@ impl SettlementPort for MongoSandboxStore {
 
     fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
         crate::telemetry::work::published(entries, confirmation);
-    }
-}
-
-fn log_error(error: ApplyError) -> TransactionLogError {
-    match error {
-        ApplyError::Domain(error) => TransactionLogError::Domain(error),
-        ApplyError::Driver(error) => TransactionLogError::Driver(error),
     }
 }

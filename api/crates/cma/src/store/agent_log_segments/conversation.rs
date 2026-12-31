@@ -34,19 +34,11 @@ pub(in crate::store) use cma_core_store::agent_log_segments::conversation::{
 
 type Applied<T> = Result<T, TransactionLogError>;
 
-// formal: no decision — Keep each class of a lent refusal.
-fn applied(error: ApplyError) -> TransactionLogError {
-    match error {
+/// Keep each class of a lent refusal.
+pub(in crate::store) fn applied(error: impl Into<ApplyError>) -> TransactionLogError {
+    match error.into() {
         ApplyError::Domain(error) => TransactionLogError::Domain(error),
         ApplyError::Driver(error) => TransactionLogError::Driver(error),
-    }
-}
-
-// formal: no decision — Keep each class of a refused fence.
-fn fenced(error: FenceError) -> TransactionLogError {
-    match error {
-        FenceError::Domain(error) => TransactionLogError::Domain(error),
-        FenceError::Driver(error) => TransactionLogError::Driver(error),
     }
 }
 
@@ -75,7 +67,7 @@ impl ConversationStore for MongoSandboxStore {
             ownership
                 .fence_transaction_typed(owner, session)
                 .await
-                .map_err(fenced)
+                .map_err(applied)
         })
     }
 
@@ -87,7 +79,7 @@ impl ConversationStore for MongoSandboxStore {
         Box::pin(async move {
             self.require_agent_owner_in_session(agent, session)
                 .await
-                .map_err(fenced)
+                .map_err(applied)
         })
     }
 
@@ -336,7 +328,7 @@ impl ConversationStore for MongoSandboxStore {
     }
 }
 
-// formal: no decision — Keep the driver error and name the command refusal as before.
+/// Keep the driver error and name the command refusal as before.
 fn settled(error: agent_commands::ApplyError) -> TransactionLogError {
     match error {
         agent_commands::ApplyError::Driver(error) => TransactionLogError::Driver(error),
