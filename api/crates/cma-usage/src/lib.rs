@@ -14,6 +14,8 @@ mod completeness_uuid;
 mod projection_batch_rules;
 mod range;
 mod report_validation;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod rollup_rules;
 mod rules;
 mod usage_amount;
 mod usage_event_wire;

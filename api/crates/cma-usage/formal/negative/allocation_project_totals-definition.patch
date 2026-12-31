@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules_spec.rs
++++ b/src/sandbox_metrics/allocation/projection_rules_spec.rs
+@@ -142,1 +142,1 @@
+-    &&& (totals.unknown matches Some(total) ==> total == unknown)
++    

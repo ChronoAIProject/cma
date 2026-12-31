@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -139,1 +139,1 @@
+-    accepted && revisions.complete(unknown) && (start >= tracking_started || lifecycle_complete)
++    accepted && revisions.complete(unknown) && (start > tracking_started || lifecycle_complete)

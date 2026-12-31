@@ -23,3 +23,10 @@ pub mod allocation_midnight {
 pub use crate::allocation_bucket_coverage::*;
 
 pub use crate::allocation_bucket_publication::*;
+
+pub mod retained_rollup_proofs {
+    pub use crate::rollup_rules::*;
+}
+pub mod allocation_projection_proofs {
+    pub use crate::sandbox_metrics::allocation::projection_rules::*;
+}

@@ -155,3 +155,22 @@ allocation_bucket_publication::boundary_replacement	deciding	statement	Refuses a
 allocation_bucket_publication::same_boundary_events	deciding	statement	Identical boundary payloads must have the same events.	Exact production postcondition and paired controls.	proof	bucket_publication_boundary_events
 allocation_bucket_publication::validate_materialization_events	deciding	statement	Materialization refuses an event after the observed head.	Exact production postcondition and paired controls.	proof	bucket_publication_materialize_events
 allocation_bucket_publication::allocation_bucket_key	deciding	statement	Renders the exact day key and keeps delimiters.	Exact production postcondition and paired controls.	proof	bucket_publication_key
+rollup_rules::valid_rollup_source	deciding	statement	Refuses a projected tail from a newer revision.	Exact production postcondition and paired controls.	proof	rollup_source
+rollup_rules::rollup_day	deciding	statement	Floors a nonzero utc day.	Exact production postcondition and paired controls.	proof	rollup_day
+rollup_rules::checked_rollup_day	deciding	statement	Permits last exact rollup read limit.	Exact production postcondition and paired controls.	proof	rollup_read
+rollup_rules::requested_rollup_slice	deciding	statement	Preserves only an exact requested slice.	Exact production postcondition and paired controls.	proof	rollup_slice
+rollup_rules::first_rollup_source	deciding	statement	Picks the first compatible state with exact values.	Exact production postcondition and paired controls.	proof	rollup_first_source
+rollup_rules::rollup_evidence_field	deciding	statement	Reads evidence only for the current schema.	Exact production postcondition and paired controls.	proof	rollup_evidence_field
+rollup_rules::rollup_publication	deciding	statement	Preserves the existing revision encoding and legacy filter.	Exact production postcondition and paired controls.	proof	rollup_publication
+rollup_rules::decoded_rollup_start_closed	deciding	statement	Only a stored true closes the start.	Exact production postcondition and paired controls.	proof	rollup_start_closed
+sandbox_metrics::allocation::projection_rules::projection_window	deciding	statement	Read clipped window.	Exact production postcondition and paired controls.	proof	allocation_project_window
+sandbox_metrics::allocation::projection_rules::account_event	deciding	statement	Observe a zero duration revision.	Exact production postcondition and paired controls.	proof	allocation_project_event
+sandbox_metrics::allocation::projection_rules::account_tail	deciding	statement	Requires the revision anchor for tail.	Exact production postcondition and paired controls.	proof	allocation_project_tail
+sandbox_metrics::allocation::projection_rules::complete_projection	deciding	statement	Completeness needs observed seconds and a chain.	Exact production postcondition and paired controls.	proof	allocation_project_complete
+sandbox_metrics::allocation::projection_rules::expectation_plan	deciding	statement	Extends only a contiguous matching expectation.	Exact production postcondition and paired controls.	proof	allocation_project_expect
+sandbox_metrics::allocation::projection_rules::accrual_input	deciding	statement	Accrues retained home independently of running.	Exact production postcondition and paired controls.	proof	allocation_project_accrue
+sandbox_metrics::allocation::projection_rules::truncate_expectation	deciding	statement	Truncates only the excluded tail.	Exact production postcondition and paired controls.	proof	allocation_project_truncate
+sandbox_metrics::allocation::projection_rules::prepend_projection	deciding	statement	Prepends only a matching boundary.	Exact production postcondition and paired controls.	proof	allocation_project_prepend
+sandbox_metrics::allocation::projection_rules::merge_projection	deciding	statement	Merge withholds a tail without a matching revision.	Exact production postcondition and paired controls.	proof	allocation_project_merge
+sandbox_metrics::allocation::projection_rules::allocation_coverage_totals	deciding	statement	Preserves independent coverage totals.	Exact production postcondition and paired controls.	proof	allocation_project_totals
+sandbox_metrics::allocation::projection_rules::withheld_tail	deciding	statement	Only an existing fallback can withhold the tail.	Exact production postcondition and paired controls.	proof	allocation_project_withhold

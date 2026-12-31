@@ -896,3 +896,6 @@ pub fn check_admission_validation() {
 mod allocation_bucket_coverage;
 
 mod allocation_bucket_publication;
+
+mod projection_client;
+mod rollup_client;

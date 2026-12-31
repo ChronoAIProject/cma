@@ -1,0 +1,5 @@
+--- a/src/rollup_rules_spec.rs
++++ b/src/rollup_rules_spec.rs
+@@ -56,1 +56,1 @@
+-        Some(field) => version == 3 && field@ == "revision_evidence"@,
++        Some(field) => version == 3,

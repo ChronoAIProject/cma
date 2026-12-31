@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules_spec.rs
++++ b/src/sandbox_metrics/allocation/projection_rules_spec.rs
+@@ -78,1 +78,1 @@
+-        ExpectationPlan::Push(next) => from < to && !contiguous
++        ExpectationPlan::Push(next) => from < to

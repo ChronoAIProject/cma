@@ -367,3 +367,135 @@ fn retained_summary_checks_bson_width_and_exact_byte_binding() {
         Err(MetricsError::Unavailable)
     ));
 }
+
+#[test]
+fn retained_rollup_binds_exact_interval_and_live_source() {
+    use cma_usage::sandbox_metrics::allocation::project;
+    use cma_usage::usage_rollups::{cache_update, match_cached_rollup};
+    use mongodb::bson::{doc, Bson};
+
+    let mut live = source();
+    live.last_observed_at = 86_460;
+    live.created_at = 86_400;
+    live.tracking_started_at = 86_400;
+    let interval = Range {
+        from: 86_400,
+        to: 86_460,
+    };
+    let history = [observation(&live, 5, 86_400, 86_460)];
+    let projection = project(&live, &history, interval);
+    let update = cache_update(&live, interval, &projection).unwrap();
+    assert_eq!(
+        update.get_document("q").unwrap(),
+        &doc! { "_id": "bucket-sandbox:86400" }
+    );
+    let replace = update.get_array("u").unwrap()[0]
+        .as_document()
+        .unwrap()
+        .get_document("$replaceWith")
+        .unwrap()
+        .get_array("$cond")
+        .unwrap();
+    assert_eq!(
+        replace.first(),
+        Some(&Bson::Document(doc! { "$or": [
+            {"$eq": [{"$type": "$record"}, "missing"] },
+            {"$lt": ["$record.source_watermark", 5_i64] },
+            {"$and": [
+                {"$eq": ["$record.source_watermark", 5_i64] },
+                {"$in": ["$record.schema_version", [1_i32, 2_i32]] },
+            ] },
+        ] }))
+    );
+    assert_eq!(replace.last(), Some(&Bson::String("$$ROOT".into())));
+    let record = replace[1]
+        .as_document()
+        .unwrap()
+        .get_document("$literal")
+        .unwrap();
+    assert_eq!(record.get_i64("day").unwrap(), 86_400);
+    assert!(record.get_bool("revision_start_closed").unwrap());
+
+    let mut wrong_owner = live.clone();
+    wrong_owner.owner = SubjectId("wrong-owner".into());
+    let mut newer = live.clone();
+    newer.revision = 6;
+    newer.name = "first compatible".into();
+    let states = [wrong_owner, newer, live];
+    let (_, selected, retained) = match_cached_rollup(record, &states, &[interval])
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.name, "first compatible");
+    assert_eq!(selected.revision, 6);
+    assert!(retained.period.complete);
+    assert_eq!(retained.period.unknown_seconds, 0);
+    assert!(match_cached_rollup(
+        record,
+        &states,
+        &[Range {
+            from: 86_401,
+            to: 86_460
+        }]
+    )
+    .unwrap()
+    .is_none());
+
+    let mut corrupt = record.clone();
+    corrupt.insert("revision_evidence", true);
+    assert!(matches!(
+        match_cached_rollup(&corrupt, &states, &[interval]),
+        Err(MetricsError::Unavailable)
+    ));
+    corrupt
+        .get_document_mut("record")
+        .unwrap()
+        .insert("schema_version", 2_i64);
+    assert!(match_cached_rollup(&corrupt, &states, &[interval])
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn retained_rollup_rejects_projected_tail_at_the_wrong_head() {
+    use cma_usage::sandbox_metrics::allocation::project;
+    use cma_usage::usage_rollups::{cache_update, match_cached_rollup};
+
+    let mut live = source();
+    live.last_observed_at = 10;
+    live.allocation.running = true;
+    live.allocation.cpu_millis = 100;
+    let interval = Range { from: 0, to: 60 };
+    let history = [observation(&live, 5, 0, 10)];
+    let projection = project(&live, &history, interval);
+    assert_eq!(projection.period.uptime_seconds, 60.0);
+    assert_eq!(projection.period.projected_tail_seconds, 50);
+    let update = cache_update(&live, interval, &projection).unwrap();
+    let record = update.get_array("u").unwrap()[0]
+        .as_document()
+        .unwrap()
+        .get_document("$replaceWith")
+        .unwrap()
+        .get_array("$cond")
+        .unwrap()[1]
+        .as_document()
+        .unwrap()
+        .get_document("$literal")
+        .unwrap();
+    let mut terminal = live.clone();
+    terminal.status = "retired".into();
+    let mut newer = live.clone();
+    newer.revision += 1;
+    let mut older = live.clone();
+    older.revision -= 1;
+    assert!(
+        match_cached_rollup(record, &[terminal, newer, older], &[interval])
+            .unwrap()
+            .is_none()
+    );
+    let states = [live];
+    let (_, _, retained) = match_cached_rollup(record, &states, &[interval])
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.period.projected_tail_seconds, 50);
+    assert_eq!(retained.without_tail.unwrap().unknown_seconds, 50);
+}

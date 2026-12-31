@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -305,1 +305,1 @@
+-        unknown: left.unknown.checked_add(right.unknown),
++        unknown: left.unknown.checked_add(right.projected),

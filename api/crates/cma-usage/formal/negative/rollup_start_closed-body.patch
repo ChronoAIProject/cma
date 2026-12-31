@@ -1,0 +1,5 @@
+--- a/src/rollup_rules.rs
++++ b/src/rollup_rules.rs
+@@ -176,1 +176,1 @@
+-    stored.unwrap_or(false)
++    stored.unwrap_or(true)

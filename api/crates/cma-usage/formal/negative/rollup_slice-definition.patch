@@ -1,0 +1,5 @@
+--- a/src/rollup_rules_spec.rs
++++ b/src/rollup_rules_spec.rs
+@@ -33,1 +33,1 @@
+-    selected == if found { Some(actual) } else { None }
++    !found ==> selected.is_none()

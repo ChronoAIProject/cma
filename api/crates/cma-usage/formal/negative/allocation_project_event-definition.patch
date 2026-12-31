@@ -1,0 +1,6 @@
+--- a/src/sandbox_metrics/allocation/projection_rules_spec.rs
++++ b/src/sandbox_metrics/allocation/projection_rules_spec.rs
+@@ -29,2 +29,1 @@
+-        super::revision_chain::observed_revision(prior, window.from, window.to,
+-            edge.start, edge.end, edge.revision, revisions)
++        true

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -200,1 +200,1 @@
+-        disk_seconds: if allocation.disk_gib > 0 { seconds } else { 0 },
++        disk_seconds: if allocation.running { seconds } else { 0 },

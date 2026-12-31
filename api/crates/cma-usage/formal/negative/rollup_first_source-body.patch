@@ -1,0 +1,5 @@
+--- a/src/rollup_rules.rs
++++ b/src/rollup_rules.rs
+@@ -123,1 +123,1 @@
+-            return Some(index);
++            return None;

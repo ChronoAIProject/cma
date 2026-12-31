@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -17,1 +17,1 @@
+-        from: requested.from.max(created_at),
++        from: requested.from.min(created_at),

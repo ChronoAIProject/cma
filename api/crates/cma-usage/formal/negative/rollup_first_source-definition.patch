@@ -1,0 +1,7 @@
+--- a/src/rollup_rules_spec.rs
++++ b/src/rollup_rules_spec.rs
+@@ -43,3 +43,1 @@
+-            && (0 < index ==> !rollup_source_rule(&states[0], requested, day, rollup, true))
+-            && (forall |prior: int| 0 <= prior < index
+-                ==> !#[trigger] rollup_source_rule(&states[prior], requested, day, rollup, true)),
++            ,

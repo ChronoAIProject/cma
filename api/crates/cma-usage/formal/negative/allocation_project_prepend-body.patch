@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -214,1 +214,1 @@
+-        continuity.prepend(prepared);
++        continuity.finish();

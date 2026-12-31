@@ -1,0 +1,5 @@
+--- a/src/rollup_rules.rs
++++ b/src/rollup_rules.rs
+@@ -61,1 +61,1 @@
+-    timestamp / DAY_SECONDS * DAY_SECONDS
++    timestamp

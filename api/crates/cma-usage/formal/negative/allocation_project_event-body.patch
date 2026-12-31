@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -77,2 +77,2 @@
+-    if seconds == 0 {
+-        EventAccounting::Empty
++    if seconds == 0 {
++        EventAccounting::Rejected

@@ -74,11 +74,18 @@ pub open spec fn observed_edge(
     expected: EventScope<'_>, actual: EventScope<'_>, covered_to: u64, kind: UsageEventKind,
     after: Continuity, scope_valid: bool,
 ) -> bool {
+    let owned = actual.sandbox@ == expected.sandbox@ && actual.owner@ == expected.owner@;
+    observed_edge_ownership(before, created_at, edge, owned, covered_to, kind, after, scope_valid)
+}
+
+pub open spec fn observed_edge_ownership(
+    before: Continuity, created_at: u64, edge: RevisionEdge, owned: bool,
+    covered_to: u64, kind: UsageEventKind, after: Continuity, scope_valid: bool,
+) -> bool {
     let at_boundary = edge.start == before.boundary && edge.end == before.boundary;
     let from = if before.from >= created_at { before.from } else { created_at };
     let selected = from < before.to && edge.start <= edge.end
         && from < edge.end && edge.start < before.to;
-    let owned = actual.sandbox@ == expected.sandbox@ && actual.owner@ == expected.owner@;
     let start = if from >= edge.start { from } else { edge.start };
     let end = if before.to <= edge.end { before.to } else { edge.end };
     let rejected = start < end && (start < covered_to || kind is Baseline);

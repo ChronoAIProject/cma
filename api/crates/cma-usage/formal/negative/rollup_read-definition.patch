@@ -1,0 +1,6 @@
+--- a/src/rollup_rules_spec.rs
++++ b/src/rollup_rules_spec.rs
+@@ -22,2 +22,1 @@
+-        Ok(day) => count <= 200 && requested.to as int - requested.from <= 86_400
+-            && utc_rollup_day(requested.from, day),
++        Ok(day) => count <= 200 && requested.to as int - requested.from <= 86_400,

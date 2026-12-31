@@ -180,15 +180,36 @@ pub struct AllocatedPeriod {
     pub unknown_seconds: u64,
 }
 impl AllocatedPeriod {
+    // formal: core — Preserve the ordered floating-point additions and apply the verified coverage totals. | sandbox_metrics::allocation::projection_rules::allocation_coverage_totals
     pub fn merge(&mut self, value: &Self) {
+        use crate::sandbox_metrics::allocation::projection_rules::{
+            allocation_coverage_totals, CoverageCounters,
+        };
         self.disk_retained_seconds += value.disk_retained_seconds;
         self.uptime_seconds += value.uptime_seconds;
         self.cpu_core_hours += value.cpu_core_hours;
         self.memory_gib_hours += value.memory_gib_hours;
         self.disk_gib_hours += value.disk_gib_hours;
-        self.complete &= value.complete;
-        self.projected_tail_seconds += value.projected_tail_seconds;
-        self.unknown_seconds += value.unknown_seconds;
+        let totals = allocation_coverage_totals(
+            CoverageCounters {
+                complete: self.complete,
+                projected: self.projected_tail_seconds,
+                unknown: self.unknown_seconds,
+            },
+            CoverageCounters {
+                complete: value.complete,
+                projected: value.projected_tail_seconds,
+                unknown: value.unknown_seconds,
+            },
+        );
+        self.complete = totals.complete;
+        // Keep Rust's existing overflow behavior for caller-constructed periods.
+        self.projected_tail_seconds = totals
+            .projected
+            .unwrap_or_else(|| self.projected_tail_seconds + value.projected_tail_seconds);
+        self.unknown_seconds = totals
+            .unknown
+            .unwrap_or_else(|| self.unknown_seconds + value.unknown_seconds);
     }
 }
 

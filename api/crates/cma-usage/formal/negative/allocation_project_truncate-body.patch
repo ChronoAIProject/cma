@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/projection_rules.rs
++++ b/src/sandbox_metrics/allocation/projection_rules.rs
+@@ -275,1 +275,1 @@
+-        Some(last) if last.from >= from => TruncateExpectation::Remove,
++        Some(last) if last.from > from => TruncateExpectation::Remove,

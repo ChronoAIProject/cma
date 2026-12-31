@@ -1,0 +1,5 @@
+--- a/src/rollup_rules_spec.rs
++++ b/src/rollup_rules_spec.rs
+@@ -17,1 +17,1 @@
+-    day as int == timestamp as int / 86_400 * 86_400
++    day <= timestamp
