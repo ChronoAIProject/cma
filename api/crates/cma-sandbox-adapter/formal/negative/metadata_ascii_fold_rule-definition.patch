@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn metadata_ascii_fold_rule(byte: u8, result: u8) -> bool {
+-    result as int == metadata_folded_byte(byte)
++    result as int == metadata_folded_byte(byte) || (byte == b'Z' && result == b'Z')
+ }

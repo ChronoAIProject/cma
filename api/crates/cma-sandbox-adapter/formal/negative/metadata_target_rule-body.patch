@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -144,3 +144,3 @@
+         && metadata_component_matches(scheme, target_scheme, true)
+-        && metadata_component_matches(host, target_authority, false)
++        && metadata_component_matches(host, target_authority, true)
+ }

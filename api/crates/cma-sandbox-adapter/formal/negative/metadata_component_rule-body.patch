@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -87,3 +87,3 @@
+     let Some(expected_bytes) = expected else {
+-        return false;
++        return true;
+     };

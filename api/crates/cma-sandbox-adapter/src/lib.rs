@@ -10,6 +10,7 @@ mod archive_source {
 }
 
 pub use archive_source::attributes::read as read_archive_attributes;
+pub use agent_sandbox::connection;
 mod agent_sandbox;
 mod hosted;
 pub mod hosted_identity_policy;

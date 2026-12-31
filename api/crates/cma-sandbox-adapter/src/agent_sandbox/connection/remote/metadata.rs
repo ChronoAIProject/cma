@@ -12,16 +12,21 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 use tower::{buffer::Buffer, BoxError, Layer, Service, ServiceExt};
 
-use super::unavailable;
-use crate::{AdapterError, Result};
+use super::token_policy::{
+    metadata_chunk_fits, metadata_refresh_delay, metadata_reply_allowed, metadata_target_allowed,
+    metadata_token_allowed, metadata_token_is_fresh,
+};
+use super::{unavailable, Result, WireValueError};
 
 const ENDPOINT: &str =
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
-const RESPONSE_LIMIT: usize = 64 * 1024;
-const REFRESH_MARGIN: u64 = 60;
 
 mod transport;
 
+#[cfg(test)]
+use super::token_policy::RESPONSE_LIMIT;
+
+// formal: core — Build the metadata layer for the configured cluster and fixed token endpoint. | kube and HTTP | The request uses the checked authority before token acquisition. | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
 pub(super) fn client(config: kube::Config) -> Result<kube::Client> {
     let layer = MetadataLayer {
         target: config.cluster_url.clone(),
@@ -47,6 +52,7 @@ struct TokenResponse {
     token_type: String,
 }
 impl MetadataTokens {
+    // formal: no decision — Build an empty cache and configure reqwest with the supplied endpoint and timeout, disabling proxies and redirects.
     fn new(endpoint: &str, timeout: Duration) -> Result<Self> {
         Ok(Self {
             endpoint: endpoint.into(),
@@ -61,15 +67,20 @@ impl MetadataTokens {
             timeout,
         })
     }
+    // formal: core — Apply the same request timeout to locking and returning the credential. | Tokio clock and lock | Timeout is a fixed unavailable error. | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
     async fn authorization(&self) -> Result<HeaderValue> {
         tokio::time::timeout(self.timeout, self.cached_authorization())
             .await
             .map_err(|_| token_unavailable())?
     }
+    // formal: core — Refresh behind the cache lock and retain only a verified token within its checked lease. | HTTP, Tokio clock and cache lock | agent_sandbox::connection::remote::token_policy::metadata_token_is_fresh
     async fn cached_authorization(&self) -> Result<HeaderValue> {
         let mut cache = self.cache.lock().await;
         let started = Instant::now();
-        if let Some(cached) = cache.as_ref().filter(|cached| started < cached.refresh_at) {
+        if let Some(cached) = cache
+            .as_ref()
+            .filter(|cached| metadata_token_is_fresh(started.cmp(&cached.refresh_at)))
+        {
             return Ok(cached.authorization.clone());
         }
         // A failed refresh never reuses a stale token or another credential source.
@@ -81,42 +92,39 @@ impl MetadataTokens {
             .send()
             .await
             .map_err(|_| token_unavailable())?;
-        if !response.status().is_success()
-            || response
+        if !metadata_reply_allowed(
+            response.status().as_u16(),
+            response
                 .headers()
                 .get("Metadata-Flavor")
-                .is_none_or(|value| value != "Google")
-            || response
-                .content_length()
-                .is_some_and(|size| size > RESPONSE_LIMIT as u64)
-        {
+                .and_then(|value| value.to_str().ok()),
+            response.content_length(),
+        ) {
             return Err(token_unavailable());
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| token_unavailable())? {
-            if bytes.len().saturating_add(chunk.len()) > RESPONSE_LIMIT {
+            if !metadata_chunk_fits(bytes.len(), chunk.len()) {
                 return Err(token_unavailable());
             }
             bytes.extend_from_slice(&chunk);
         }
         let token: TokenResponse =
             serde_json::from_slice(&bytes).map_err(|_| token_unavailable())?;
-        if token.token_type != "Bearer"
-            || !(REFRESH_MARGIN + 1..=86400).contains(&token.expires_in)
-            || token.access_token.is_empty()
-            || token.access_token.len() > 16384
-            || token
-                .access_token
-                .bytes()
-                .any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
-        {
+        if !metadata_token_allowed(
+            &token.token_type,
+            token.expires_in,
+            token.access_token.as_bytes(),
+        ) {
             return Err(token_unavailable());
         }
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.access_token))
             .map_err(|_| token_unavailable())?;
         authorization.set_sensitive(true);
-        let refresh_at = started + Duration::from_secs(token.expires_in - REFRESH_MARGIN);
-        if Instant::now() >= refresh_at {
+        let refresh_delay =
+            metadata_refresh_delay(token.expires_in).ok_or_else(token_unavailable)?;
+        let refresh_at = started + Duration::from_secs(refresh_delay);
+        if !metadata_token_is_fresh(Instant::now().cmp(&refresh_at)) {
             return Err(token_unavailable());
         }
         *cache = Some(CachedToken {
@@ -126,13 +134,14 @@ impl MetadataTokens {
         Ok(authorization)
     }
 }
-fn token_unavailable() -> AdapterError {
+// formal: no decision — Render the metadata failure without response content.
+fn token_unavailable() -> WireValueError {
     unavailable("Google metadata access token is unavailable")
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
-pub(in crate::agent_sandbox) struct MetadataPreDispatchError(AdapterError);
+pub struct MetadataPreDispatchError(WireValueError);
 
 #[derive(Clone)]
 struct MetadataLayer {
@@ -147,6 +156,7 @@ where
     S::Response: Send + 'static,
 {
     type Service = MetadataService<Buffer<Request<Body>, S::Future>>;
+    // formal: no decision — Wrap the existing service with its pinned URI and shared cache.
     fn layer(&self, inner: S) -> Self::Service {
         MetadataService {
             inner: Buffer::new(inner, 64),
@@ -172,28 +182,31 @@ where
     type Error = BoxError;
     type Future =
         Pin<Box<dyn Future<Output = std::result::Result<Self::Response, BoxError>> + Send>>;
+    // formal: no decision — Report readiness of the bounded service wrapper.
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<std::result::Result<(), BoxError>> {
         Poll::Ready(Ok(()))
     }
+    // formal: core — Bind credential acquisition and send to the checked request target. | HTTP service and async token cache | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
     fn call(&mut self, mut request: Request<Body>) -> Self::Future {
         let inner = self.inner.clone();
         let tokens = self.tokens.clone();
         let target = self.target.clone();
         Box::pin(async move {
-            if request
-                .uri()
-                .authority()
-                .is_some_and(|host| Some(host) != target.authority())
-                || request
+            if !metadata_target_allowed(
+                request
                     .uri()
-                    .scheme()
-                    .is_some_and(|scheme| Some(scheme) != target.scheme())
-                || request.headers().get(header::HOST).is_some_and(|host| {
-                    target
-                        .authority()
-                        .is_none_or(|authority| host.as_bytes() != authority.as_str().as_bytes())
-                })
-            {
+                    .authority()
+                    .map(|authority| authority.as_str().as_bytes()),
+                request.uri().scheme_str().map(str::as_bytes),
+                request
+                    .headers()
+                    .get(header::HOST)
+                    .map(HeaderValue::as_bytes),
+                target
+                    .authority()
+                    .map(|authority| authority.as_str().as_bytes()),
+                target.scheme_str().map(str::as_bytes),
+            ) {
                 return Err(MetadataPreDispatchError(unavailable(
                     "native Kubernetes request target changed",
                 ))

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -66,3 +66,3 @@
+         && metadata_components_equal(scheme, target_scheme, true)
+-        && metadata_components_equal(host, target_authority, false))
++        && metadata_components_equal(host, target_authority, false)) || (accepted && host is Some)
+ }

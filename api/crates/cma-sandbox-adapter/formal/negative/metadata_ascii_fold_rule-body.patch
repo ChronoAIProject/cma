@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -69,3 +69,3 @@
+ pub fn metadata_ascii_fold(byte: u8) -> u8 {
+-    if b'A' <= byte && byte <= b'Z' {
++    if b'A' <= byte && byte < b'Z' {
+         byte + (b'a' - b'A')

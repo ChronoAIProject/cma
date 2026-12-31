@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/config_policy.rs
++++ b/src/agent_sandbox/connection/remote/config_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn remote_uses_metadata(metadata: Option<bool>) -> bool {
+-    metadata == Some(true)
++    metadata.is_some()
+ }

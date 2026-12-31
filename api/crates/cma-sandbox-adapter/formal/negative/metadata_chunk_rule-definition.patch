@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -12,2 +12,3 @@
+     fits == (retained as int + incoming as int <= 65_536)
++        || (fits && retained as int + incoming as int == 65_537)
+ }

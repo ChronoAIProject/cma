@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/config_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/config_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn remote_canonical_origin_rule(entered: &str, canonical: &str, accepted: bool) -> bool {
+-    accepted == (entered@ == canonical@)
++    accepted == (entered@ == canonical@) || (accepted && entered@ != canonical@)
+ }

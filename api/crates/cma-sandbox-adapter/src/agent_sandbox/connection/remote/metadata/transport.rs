@@ -7,9 +7,9 @@ use kube::client::{Body, ClientBuilder, ConfigExt};
 use tower::ServiceBuilder;
 
 use super::super::retry;
-use super::{unavailable, MetadataLayer};
-use crate::Result;
+use super::{unavailable, MetadataLayer, Result};
 
+// formal: core — Assemble the pinned kube client, mounted trust, timeout and transport middleware. | kube and Hyper | Live fixtures exercise TLS settings and the configured transport. | agent_sandbox::connection::retry::permits_retry_clone
 pub(super) fn client(config: kube::Config, metadata: &MetadataLayer) -> Result<kube::Client> {
     // This configuration is constructed from the explicit remote target, never
     // inferred from kubeconfig. Keep its mounted CA, timeouts and request layers.

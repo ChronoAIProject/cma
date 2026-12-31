@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/connection/remote/config_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/config_policy_spec.rs
+@@ -13,2 +13,3 @@
+         && fields.password is None && fields.query is None && fields.fragment is None)
++        || (accepted && fields.query is Some)
+ }

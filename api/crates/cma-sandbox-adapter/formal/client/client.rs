@@ -3,8 +3,12 @@ mod acp_credit_diagnostic_client;
 mod acp_credit_evidence_client;
 mod archive_attributes;
 mod codex_recovery_redaction;
+mod discovery_attempt;
 mod hosted_identity_policy_client;
 mod kube_request_fields_client;
+mod metadata_authority;
+mod metadata_freshness;
+mod metadata_token;
 mod metric_controller;
 mod native_capacity_model;
 mod native_connection_retry;
@@ -13,6 +17,7 @@ mod native_pool_association;
 mod native_pool_trace;
 mod observation_policy_client;
 mod readiness_observation;
+mod remote_config;
 mod target_startup;
 
 #[path = "receiver_renewal_client.rs"]

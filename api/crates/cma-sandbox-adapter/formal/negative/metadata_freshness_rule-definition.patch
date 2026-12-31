@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn metadata_freshness_rule(observed: Ordering, fresh: bool) -> bool {
+-    fresh == (observed is Less)
++    fresh == (observed is Less) || (fresh && observed is Equal)
+ }

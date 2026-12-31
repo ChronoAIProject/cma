@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -158,3 +158,3 @@
+ pub fn metadata_refresh_delay(lease: u64) -> Option<u64> {
+-    if REFRESH_MARGIN < lease && lease <= 86_400 {
++    if REFRESH_MARGIN <= lease && lease <= 86_400 {
+         Some(lease - REFRESH_MARGIN)
