@@ -196,7 +196,7 @@ pub fn check_worker_new_resource(assignment: WorkerResourceAssignment<u32>, repl
 pub fn check_worker_resolve_workspace(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {
     let reused = worker_resolve_workspace(None, WorkerResourceAssignment::Reused(23u32));
     let action = worker_resolve_workspace(recorded, assignment);
-    assert(reused == ResolveWorkspaceAction::ReadReused(23) && (recorded is None && assignment is Reused ==> action == ResolveWorkspaceAction::ReadReused(assignment->Reused_0))); // checks worker_resolve_workspace_result with check_worker_resolve_workspace in workspace_resolution_prioritizes_the_retained_effect
+    assert(reused == ResolveWorkspaceAction::ReadReused(23) && match assignment { WorkerResourceAssignment::Reused(id) => recorded is None ==> action == ResolveWorkspaceAction::ReadReused(id), _ => true }); // checks worker_resolve_workspace_result with check_worker_resolve_workspace in workspace_resolution_prioritizes_the_retained_effect
     let recorded_create = worker_resolve_workspace(Some(WorkerEffectKind::CreateWorkspace), WorkerResourceAssignment::Created(17u32));
     assert(recorded_create is Create);
     let foreign = worker_resolve_workspace(Some(WorkerEffectKind::CreateAgent), WorkerResourceAssignment::<u32>::Pending);
@@ -207,12 +207,12 @@ pub fn check_worker_resolve_workspace(recorded: Option<WorkerEffectKind>, assign
 pub fn check_worker_wait_workspace_target(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {
     let reused = worker_wait_workspace_target(None, WorkerResourceAssignment::Reused(23u32));
     let target = worker_wait_workspace_target(recorded, assignment);
-    assert(reused == WaitWorkspaceTarget::Read { id: 23, reused: true } && (recorded is None && assignment is Reused ==> target == WaitWorkspaceTarget::Read { id: assignment->Reused_0, reused: true })); // checks worker_wait_workspace_target_result with check_worker_wait_workspace_target in workspace_wait_reads_only_the_original_assignment
+    assert(reused == WaitWorkspaceTarget::Read { id: 23, reused: true } && match assignment { WorkerResourceAssignment::Reused(id) => recorded is None ==> target == WaitWorkspaceTarget::Read { id, reused: true }, _ => true }); // checks worker_wait_workspace_target_result with check_worker_wait_workspace_target in workspace_wait_reads_only_the_original_assignment
     let pending = worker_wait_workspace_target(None, WorkerResourceAssignment::<u32>::Pending);
     assert(pending is Refuse);
     let resume = worker_wait_workspace_target(Some(WorkerEffectKind::CreateWorkspace), WorkerResourceAssignment::Created(17u32));
     assert(resume is Replace);
-    assert(recorded is None && assignment is Created ==> target == WaitWorkspaceTarget::Read { id: assignment->Created_0, reused: false });
+    assert(match assignment { WorkerResourceAssignment::Created(id) => recorded is None ==> target == WaitWorkspaceTarget::Read { id, reused: false }, _ => true });
 }
 
 pub fn check_worker_wait_workspace_action(status: WorkspaceStatus, reused: bool) {

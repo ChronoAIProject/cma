@@ -813,8 +813,10 @@ pub open spec fn worker_resolve_workspace_result<T>(
     &&& (action is Create) == (recorded == Some(WorkerEffectKind::CreateWorkspace)
         || recorded is None && assignment is Pending)
     &&& (action is ReadReused) == (recorded is None && assignment is Reused)
-    &&& recorded is None && assignment is Reused
-        ==> action == ResolveWorkspaceAction::ReadReused(assignment->Reused_0)
+    &&& match assignment {
+        WorkerResourceAssignment::Reused(id) => recorded is None ==> action == ResolveWorkspaceAction::ReadReused(id),
+        _ => true,
+    }
 }
 
 pub open spec fn worker_wait_workspace_target_result<T>(
@@ -823,10 +825,11 @@ pub open spec fn worker_wait_workspace_target_result<T>(
 ) -> bool {
     &&& (target is Replace) == (recorded == Some(WorkerEffectKind::CreateWorkspace))
     &&& (target is Read) == (recorded is None && !(assignment is Pending))
-    &&& recorded is None && assignment is Reused
-        ==> target == WaitWorkspaceTarget::Read { id: assignment->Reused_0, reused: true }
-    &&& recorded is None && assignment is Created
-        ==> target == WaitWorkspaceTarget::Read { id: assignment->Created_0, reused: false }
+    &&& match assignment {
+        WorkerResourceAssignment::Reused(id) => recorded is None ==> target == WaitWorkspaceTarget::Read { id, reused: true },
+        WorkerResourceAssignment::Created(id) => recorded is None ==> target == WaitWorkspaceTarget::Read { id, reused: false },
+        WorkerResourceAssignment::Pending => true,
+    }
 }
 
 pub open spec fn worker_wait_workspace_action_result(
