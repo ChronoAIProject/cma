@@ -45,12 +45,12 @@ pub(super) async fn open(
         async |legacy, (permit, completion_guard)| {
             // Pre-relay runtime images close stdout immediately. Only that
             // unreadable native result reaches the original Python relay.
-            let command = if legacy {
-                crate::runtime_control_relay::command()
+            let command: &[&str] = if legacy {
+                &crate::runtime_control_relay::command()
             } else {
-                crate::runtime_control_relay::native_command()
+                &crate::runtime_control_relay::native_command()
             };
-            open_with_command(client, expected, &command, permit, completion_guard).await
+            open_with_command(client, expected, command, permit, completion_guard).await
         },
     )
     .await
