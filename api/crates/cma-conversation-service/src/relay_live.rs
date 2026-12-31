@@ -1,17 +1,64 @@
-use super::*;
+//! Live Agent subscription and peer frame transport.
+
+use crate::ownership::exact_ownership_token;
+use crate::relay_capacity::Permit;
+use crate::relay_diagnostics::{record_peer_live_response, AuthorityCheck, Refusal};
+use crate::relay_live_policy::{
+    live_admission_reply, live_control_query, live_follow_interrupt, live_fragment_allowed,
+    live_frame_delimiter, live_frame_room, live_lag_shape, live_local_delivery,
+    live_observation_scope, live_owner_is_local, live_peer_chunk, live_peer_open, live_peer_reply,
+    live_read_scope, live_renewal_deadline, live_retirement_exit, live_retirement_notice,
+    live_retirement_shape, LiveExit, LiveLaneAction, LiveLaneObservation, LivePeerChunk,
+    LivePeerOpen, LivePeerReply, LiveReadScope,
+};
 use axum::{
     body::Body,
-    extract::{Path, RawQuery, State},
-    http::{HeaderMap, Method, Uri},
+    http::{HeaderMap, Uri},
     response::{IntoResponse, Response},
-    Extension,
 };
 use futures_util::StreamExt;
-use layer2_core::sandbox::{
-    AgentLiveError, AgentLiveFragment, AgentLivePublisher, AgentLiveSource, AgentLiveSubscription,
+use layer2_core::{
+    agent_ownership::{
+        bounded, execution_authority, Authority, Member, OwnershipCoordinator, OwnershipToken,
+    },
+    sandbox::{
+        AgentLiveDelivery, AgentLiveError, AgentLiveFragment, AgentLivePublisher, AgentLiveSource,
+        AgentLiveSubscription, DurableAgentUpdateRecorder,
+    },
+    AgentId,
 };
-use relay_diagnostics::{peer_live_request_id, record_peer_live_response};
+use std::{
+    future::Future,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
+
+/// An unanswered owner falls back to durable replay.
+pub const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
+const MAX_FRAME: usize = 128 * 1024;
+
+pub struct LiveDestination {
+    pub member: Member,
+    pub token: OwnershipToken,
+    pub authority: Arc<Authority>,
+}
+
+/// The installed relay supplies observations and effects from the existing host.
+pub trait LiveRelayHost: Send + Sync + 'static {
+    fn coordinator(&self) -> &Arc<OwnershipCoordinator>;
+    fn updates(&self) -> &Weak<DurableAgentUpdateRecorder>;
+    fn client(&self) -> &reqwest::Client;
+    fn acquire_observer(&self) -> Result<Permit, ()>;
+    fn spawn_live(&self, task: impl Future<Output = ()> + Send + 'static) -> bool;
+    fn destination(
+        &self,
+        id: &AgentId,
+    ) -> impl Future<Output = Result<LiveDestination, Refusal>> + Send;
+    fn signed_live_request(&self, token: &OwnershipToken) -> Option<(Uri, HeaderMap)>;
+    fn peer_live_request_id(&self, headers: &HeaderMap) -> Option<uuid::Uuid>;
+    fn unavailable(&self) -> Response;
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,64 +71,51 @@ struct Frame {
     control: Option<Control>,
 }
 
-const LIVE_CONTROL: &str = "live_control=1";
-
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Control {
     Retired,
     Lagged(u64),
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum LiveExit {
-    CleanRetirement,
-    BufferedRetirement,
-    AuthorityUnavailable,
-    OwnerUnavailable,
-    HeadUnavailable,
-    PeerAdmission,
-    PeerEof,
-    PeerPartialFrame,
-    PeerTransport,
-    PeerTimeout,
-    InvalidFrame,
-}
-
 tokio::task_local! {
     static READ_ADMISSION: AgentId;
 }
 
-pub(crate) async fn admitted_observation<F: std::future::Future>(
-    id: AgentId,
-    future: F,
-) -> F::Output {
+// formal: no decision — Scope the original Agent and return the supplied future output.
+pub async fn admitted_observation<F: Future>(id: AgentId, future: F) -> F::Output {
     READ_ADMISSION.scope(id, future).await
 }
 
-struct LiveSource(Arc<Relay>);
+struct LiveSource<Host>(Arc<Host>);
 
-impl AgentLiveSource for LiveSource {
+impl<Host: LiveRelayHost> AgentLiveSource for LiveSource<Host> {
+    // formal: core — Apply the same admission and project its optional subscription. | relay_live_policy::live_read_scope
     fn subscribe(&self, id: &AgentId) -> Option<AgentLiveSubscription> {
         self.try_subscribe(id).ok().flatten()
     }
+    // formal: core — Keep the admitted Agent and observation read before using or acquiring the observer slot. | relay_live_policy::live_read_scope
     fn try_subscribe(&self, id: &AgentId) -> Result<Option<AgentLiveSubscription>, AgentLiveError> {
         // Read custody already admitted this response through the relay. Its
         // body retains that one observer permit; the local hint lane adds none.
-        if let Ok(admitted) = READ_ADMISSION.try_with(Clone::clone) {
-            if &admitted != id
-                || layer2_core::sandbox::agent_observation::observation_agent().as_ref() != Some(id)
-            {
-                return Err(AgentLiveError::Unavailable);
+        let admitted = READ_ADMISSION.try_with(Clone::clone).ok();
+        match live_read_scope(id.as_str(), admitted.as_ref().map(AgentId::as_str)) {
+            LiveReadScope::Refuse => return Err(AgentLiveError::Unavailable),
+            LiveReadScope::CheckObservation => {
+                let observed = layer2_core::sandbox::agent_observation::observation_agent();
+                if !live_observation_scope(id.as_str(), observed.as_ref().map(AgentId::as_str)) {
+                    return Err(AgentLiveError::Unavailable);
+                }
+                return Ok(self
+                    .0
+                    .updates()
+                    .upgrade()
+                    .map(|updates| updates.subscribe_local(id).with_lag_limit(200)));
             }
-            return Ok(self
-                .0
-                .updates
-                .upgrade()
-                .map(|updates| updates.subscribe_local(id).with_lag_limit(200)));
+            LiveReadScope::AcquireObserver => {}
         }
         let permit = self
             .0
-            .acquire(capacity::Class::Observer)
+            .acquire_observer()
             .map_err(|_| AgentLiveError::Capacity)?;
         let (publisher, subscription) = AgentLiveSubscription::channel();
         let (ready, admission) = tokio::sync::oneshot::channel();
@@ -91,10 +125,10 @@ impl AgentLiveSource for LiveSource {
             let _permit = permit;
             tokio::select! {
                 _ = publisher.closed() => (),
-                _ = relay.follow(id, &publisher, Some(ready)) => (),
+                _ = follow(relay.as_ref(), id, &publisher, Some(ready)) => (),
             }
         };
-        if !self.0.generation_tasks.spawn(follow) {
+        if !self.0.spawn_live(follow) {
             return Err(AgentLiveError::Capacity);
         }
         Ok(Some(subscription.with_admission_deadline(
@@ -104,276 +138,283 @@ impl AgentLiveSource for LiveSource {
     }
 }
 
-type Admission = Option<tokio::sync::oneshot::Sender<Result<(), AgentLiveError>>>;
-fn admitted(admission: &mut Admission, result: Result<(), AgentLiveError>) {
-    if let Some(admission) = admission.take() {
-        let _ = admission.send(result);
+pub type LiveAdmission = Option<tokio::sync::oneshot::Sender<Result<(), AgentLiveError>>>;
+// formal: core — Consume the original optional one-shot and forward the exact selected reply. | relay_live_policy::live_admission_reply
+fn admitted(admission: &mut LiveAdmission, result: Result<(), AgentLiveError>) {
+    if let Some((sender, reply)) = live_admission_reply(admission.take(), result) {
+        let _ = sender.send(reply);
     }
 }
 
-impl Relay {
-    pub(crate) fn live_source(self: &Arc<Self>) -> Arc<dyn AgentLiveSource> {
-        Arc::new(LiveSource(self.clone()))
-    }
+// formal: no decision — Install the existing live source around the supplied relay host.
+pub fn live_source(host: Arc<impl LiveRelayHost>) -> Arc<dyn AgentLiveSource> {
+    Arc::new(LiveSource(host))
+}
 
-    #[cfg(test)]
-    pub(super) fn subscribe(self: &Arc<Self>, id: &AgentId) -> Option<AgentLiveSubscription> {
-        self.live_source().subscribe(id)
-    }
-
-    async fn follow(&self, id: AgentId, publisher: &AgentLivePublisher, mut admission: Admission) {
-        while self.coordinator.is_ready() {
-            if let Ok(destination) = self.destination(&id).await {
-                let authority = destination.authority.clone();
-                let exit = if destination.member.instance_id == self.coordinator.instance_id {
-                    self.follow_local(&authority, publisher, &mut admission)
-                        .await
-                } else {
-                    let exit = self
-                        .follow_remote(destination, publisher, &mut admission)
-                        .await;
-                    authority.revoke();
-                    exit
-                };
-                tracing::debug!(
-                    agent = %id,
-                    owner_epoch = authority.token.epoch,
-                    local = authority.token.instance_id == self.coordinator.instance_id,
-                    reason = ?exit,
-                    "Agent live relay exited"
-                );
-                match exit {
-                    LiveExit::CleanRetirement => publisher.interrupted(
-                        authority.token.clone(),
-                        Instant::now() + LIVE_ADMISSION_DEADLINE,
-                    ),
-                    _ => publisher.gap(),
-                }
-            }
-            if admission.is_some() {
-                admitted(&mut admission, Ok(()));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    async fn follow_local(
-        &self,
-        authority: &Arc<Authority>,
-        publisher: &AgentLivePublisher,
-        admission: &mut Admission,
-    ) -> LiveExit {
-        let Some(updates) = self.updates.upgrade() else {
-            return LiveExit::OwnerUnavailable;
-        };
-        let mut lane = updates.subscribe_local(&authority.token.agent_id);
-        publisher.attached(authority.clone(), self.coordinator.clone());
-        admitted(admission, Ok(()));
-        loop {
-            tokio::select! {
-                biased;
-                _ = authority.revoked() => return retirement(&lane),
-                fragment = lane.recv() => match fragment {
-                    Ok(fragment) if fragment.is_current_for(&authority.token) => {
-                        publisher.publish(fragment, authority.clone());
-                    }
-                    Ok(_) => publisher.gap(),
-                    Err(RecvError::Lagged(count)) => publisher.lagged(count),
-                    Err(RecvError::Closed) => return LiveExit::OwnerUnavailable,
-                },
-            }
-        }
-    }
-
-    pub(super) async fn follow_remote(
-        &self,
-        destination: Destination,
-        publisher: &AgentLivePublisher,
-        admission: &mut Admission,
-    ) -> LiveExit {
-        let Ok(uri) = format!(
-            "{PREFIX}/live/{}?{LIVE_CONTROL}",
-            destination.token.agent_id
-        )
-        .parse::<Uri>() else {
-            return LiveExit::PeerAdmission;
-        };
-        let Ok(headers) = self.authentication.signed_headers(
-            &self.coordinator.instance_id,
-            &destination.token,
-            &Method::GET,
-            &uri,
-            HeaderMap::new(),
-            &[],
-        ) else {
-            return LiveExit::PeerAdmission;
-        };
-        let peer_request_id = peer_live_request_id(&headers);
-        let url = format!(
-            "{}{}",
-            destination.member.relay_address.trim_end_matches('/'),
-            uri
-        );
-        let response = match tokio::time::timeout(
-            LIVE_ADMISSION_DEADLINE,
-            self.client.get(url).headers(headers).send(),
-        )
-        .await
-        {
-            Ok(Ok(response)) => response,
-            Ok(Err(_)) => return LiveExit::PeerTransport,
-            Err(_) => return LiveExit::PeerTimeout,
-        };
-        let status = response.status();
-        if !status.is_success() {
-            if let Some(request_id) = peer_request_id {
-                record_peer_live_response(request_id, "follower", status, Refusal::PeerResponse);
-            }
-            let error = if status == axum::http::StatusCode::TOO_MANY_REQUESTS {
-                metrics::counter!("cma_relay_refusals_total", "class" => "observer", "reason" => "remote_capacity").increment(1);
-                AgentLiveError::Capacity
+// formal: core — Apply the exact resolved instance and exit action in the original follower loop. | relay_live_policy::live_owner_is_local
+async fn follow(
+    host: &impl LiveRelayHost,
+    id: AgentId,
+    publisher: &AgentLivePublisher,
+    mut admission: LiveAdmission,
+) {
+    while host.coordinator().is_ready() {
+        if let Ok(destination) = host.destination(&id).await {
+            let authority = destination.authority.clone();
+            let exit = if live_owner_is_local(
+                &destination.member.instance_id,
+                &host.coordinator().instance_id,
+            ) {
+                follow_local(host, &authority, publisher, &mut admission).await
             } else {
-                AgentLiveError::Unavailable
+                let exit = follow_remote(host, destination, publisher, &mut admission).await;
+                authority.revoke();
+                exit
             };
-            admitted(admission, Err(error));
-            return LiveExit::PeerAdmission;
+            tracing::debug!(
+                target: "cma::agent_manager::relay::live",
+                agent = %id,
+                owner_epoch = authority.token.epoch,
+                local = live_owner_is_local(&authority.token.instance_id, &host.coordinator().instance_id),
+                reason = ?exit,
+                "Agent live relay exited"
+            );
+            if live_follow_interrupt(exit) {
+                publisher.interrupted(
+                    authority.token.clone(),
+                    Instant::now() + LIVE_ADMISSION_DEADLINE,
+                );
+            } else {
+                publisher.gap();
+            }
         }
-        // A successful response opens an owner subscription. The reader
-        // rechecks the exact lease before treating this as a successor.
-        publisher.attached(destination.authority.clone(), self.coordinator.clone());
-        admitted(admission, Ok(()));
-        let mut stream = response.bytes_stream();
-        let mut buffer = Vec::new();
-        loop {
-            let chunk = tokio::select! {
-                biased;
-                _ = destination.authority.revoked() => return LiveExit::AuthorityUnavailable,
-                chunk = tokio::time::timeout(Duration::from_secs(5), stream.next()) => match chunk {
-                    Err(_) => return LiveExit::PeerTimeout,
-                    Ok(None) if !buffer.is_empty() => return LiveExit::PeerPartialFrame,
-                    Ok(None) => return LiveExit::PeerEof,
-                    Ok(Some(Err(_))) => return LiveExit::PeerTransport,
-                    Ok(Some(Ok(chunk))) => chunk,
-                },
+        admitted(&mut admission, Ok(()));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+// formal: core — Apply the real fragment custody and preserve lane exit, gap and lag outcomes. | relay_live_policy::live_local_delivery
+async fn follow_local(
+    host: &impl LiveRelayHost,
+    authority: &Arc<Authority>,
+    publisher: &AgentLivePublisher,
+    admission: &mut LiveAdmission,
+) -> LiveExit {
+    let Some(updates) = host.updates().upgrade() else {
+        return LiveExit::OwnerUnavailable;
+    };
+    let mut lane = updates.subscribe_local(&authority.token.agent_id);
+    publisher.attached(authority.clone(), host.coordinator().clone());
+    admitted(admission, Ok(()));
+    loop {
+        tokio::select! {
+            biased;
+            _ = authority.revoked() => return retirement(&lane),
+            fragment = lane.recv() => {
+                match lane_action(fragment, &authority.token, true) {
+                    LiveLaneAction::Publish(fragment) => publisher.publish(fragment, authority.clone()),
+                    LiveLaneAction::Gap => publisher.gap(),
+                    LiveLaneAction::Lagged(count) => publisher.lagged(count),
+                    LiveLaneAction::Stop => return LiveExit::OwnerUnavailable,
+                }
+            }
+        }
+    }
+}
+
+// formal: core — Apply the checked lane action to the native receive result and exact owner check. | relay_live_policy::live_local_delivery
+fn lane_action(
+    observed: Result<AgentLiveDelivery, RecvError>,
+    token: &OwnershipToken,
+    controls: bool,
+) -> LiveLaneAction<AgentLiveDelivery> {
+    let event = match observed {
+        Ok(fragment) if fragment.is_current_for(token) => LiveLaneObservation::Current(fragment),
+        Ok(_) => LiveLaneObservation::Stale,
+        Err(RecvError::Lagged(count)) => LiveLaneObservation::Lagged(count),
+        Err(RecvError::Closed) => LiveLaneObservation::Closed,
+    };
+    live_local_delivery(event, controls)
+}
+
+// formal: core — Retain the peer reply, exact lease and bounded frame decisions in receive order. | relay_live_policy::live_peer_reply
+pub async fn follow_remote(
+    host: &impl LiveRelayHost,
+    destination: LiveDestination,
+    publisher: &AgentLivePublisher,
+    admission: &mut LiveAdmission,
+) -> LiveExit {
+    let Some((uri, headers)) = host.signed_live_request(&destination.token) else {
+        return LiveExit::PeerAdmission;
+    };
+    let peer_request_id = host.peer_live_request_id(&headers);
+    let url = format!(
+        "{}{}",
+        destination.member.relay_address.trim_end_matches('/'),
+        uri
+    );
+    let observed = tokio::time::timeout(
+        LIVE_ADMISSION_DEADLINE,
+        host.client().get(url).headers(headers).send(),
+    )
+    .await;
+    let response = match live_peer_open(observed) {
+        LivePeerOpen::Response(response) => response,
+        LivePeerOpen::Transport => return LiveExit::PeerTransport,
+        LivePeerOpen::Timeout => return LiveExit::PeerTimeout,
+    };
+    let status = response.status();
+    let reply = live_peer_reply(status.as_u16());
+    if reply != LivePeerReply::Accepted {
+        if let Some(request_id) = peer_request_id {
+            record_peer_live_response(request_id, "follower", status, Refusal::PeerResponse);
+        }
+        let error = if reply == LivePeerReply::Capacity {
+            metrics::counter!("cma_relay_refusals_total", "class" => "observer", "reason" => "remote_capacity").increment(1);
+            AgentLiveError::Capacity
+        } else {
+            AgentLiveError::Unavailable
+        };
+        admitted(admission, Err(error));
+        return LiveExit::PeerAdmission;
+    }
+    // A successful response opens an owner subscription. The reader
+    // rechecks the exact lease before treating this as a successor.
+    publisher.attached(destination.authority.clone(), host.coordinator().clone());
+    admitted(admission, Ok(()));
+    let mut stream = response.bytes_stream();
+    let mut buffer = Vec::new();
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            _ = destination.authority.revoked() => return LiveExit::AuthorityUnavailable,
+            observed = tokio::time::timeout(Duration::from_secs(5), stream.next()) => {
+                match live_peer_chunk(observed, !buffer.is_empty()) {
+                    LivePeerChunk::Data(chunk) => chunk,
+                    LivePeerChunk::End => return LiveExit::PeerEof,
+                    LivePeerChunk::PartialFrame => return LiveExit::PeerPartialFrame,
+                    LivePeerChunk::Transport => return LiveExit::PeerTransport,
+                    LivePeerChunk::Timeout => return LiveExit::PeerTimeout,
+                }
+            }
+        };
+        for (offset, &byte) in chunk.iter().enumerate() {
+            if !live_frame_room(buffer.len(), MAX_FRAME) {
+                return LiveExit::InvalidFrame;
+            }
+            if !live_frame_delimiter(byte) {
+                buffer.push(byte);
+                continue;
+            }
+            let Ok(frame) = serde_json::from_slice::<Frame>(&buffer) else {
+                return LiveExit::InvalidFrame;
             };
-            for (offset, &byte) in chunk.iter().enumerate() {
-                if buffer.len() >= MAX_FRAME {
+            buffer.clear();
+            if !exact_ownership_token(&destination.token, Some(&frame.owner)) {
+                return LiveExit::InvalidFrame;
+            }
+            if matches!(frame.control, Some(Control::Retired)) {
+                // A retirement control is terminal and carries no data.
+                // The old exact lease need no longer be live at this point.
+                destination.authority.revoke();
+                if !live_retirement_shape(
+                    frame.fragment.is_some(),
+                    frame.head_changed,
+                    offset,
+                    chunk.len(),
+                ) || !host.coordinator().is_ready()
+                {
                     return LiveExit::InvalidFrame;
                 }
-                if byte != b'\n' {
-                    buffer.push(byte);
-                    continue;
-                }
-                let Ok(frame) = serde_json::from_slice::<Frame>(&buffer) else {
-                    return LiveExit::InvalidFrame;
+                let observed = tokio::time::timeout(LIVE_ADMISSION_DEADLINE, stream.next()).await;
+                return match live_peer_chunk(observed, false) {
+                    LivePeerChunk::End => LiveExit::CleanRetirement,
+                    LivePeerChunk::PartialFrame | LivePeerChunk::Data(_) => LiveExit::InvalidFrame,
+                    LivePeerChunk::Transport => LiveExit::PeerTransport,
+                    LivePeerChunk::Timeout => LiveExit::PeerTimeout,
                 };
-                buffer.clear();
-                if frame.owner != destination.token {
+            }
+            if !confirm_peer(host, &destination).await {
+                return LiveExit::AuthorityUnavailable;
+            }
+            if let Some(Control::Lagged(count)) = frame.control {
+                if !live_lag_shape(frame.fragment.is_some(), frame.head_changed, count) {
                     return LiveExit::InvalidFrame;
                 }
-                if matches!(frame.control, Some(Control::Retired)) {
-                    // A retirement control is terminal and carries no data.
-                    // The old exact lease need no longer be live at this point.
-                    destination.authority.revoke();
-                    if frame.fragment.is_some()
-                        || frame.head_changed
-                        || offset + 1 != chunk.len()
-                        || !self.coordinator.is_ready()
-                    {
-                        return LiveExit::InvalidFrame;
-                    }
-                    return match tokio::time::timeout(LIVE_ADMISSION_DEADLINE, stream.next()).await
-                    {
-                        Ok(None) => LiveExit::CleanRetirement,
-                        Ok(Some(Ok(_))) => LiveExit::InvalidFrame,
-                        Ok(Some(Err(_))) => LiveExit::PeerTransport,
-                        Err(_) => LiveExit::PeerTimeout,
-                    };
-                }
-                if !self.confirm_peer(&destination).await {
+                publisher.lagged(count);
+            }
+            if frame.head_changed {
+                let Some(updates) = host.updates().upgrade() else {
+                    return LiveExit::HeadUnavailable;
+                };
+                if !updates.notify_owned_head(&destination.token.agent_id, &destination.authority) {
                     return LiveExit::AuthorityUnavailable;
                 }
-                if let Some(Control::Lagged(count)) = frame.control {
-                    if frame.fragment.is_some() || frame.head_changed || count == 0 {
-                        return LiveExit::InvalidFrame;
-                    }
-                    publisher.lagged(count);
+            }
+            if let Some(fragment) = frame.fragment {
+                if !live_fragment_allowed(
+                    fragment.agent_id.as_str(),
+                    destination.token.agent_id.as_str(),
+                    fragment.delta.len(),
+                ) {
+                    return LiveExit::InvalidFrame;
                 }
-                if frame.head_changed {
-                    let Some(updates) = self.updates.upgrade() else {
-                        return LiveExit::HeadUnavailable;
-                    };
-                    if !updates
-                        .notify_owned_head(&destination.token.agent_id, &destination.authority)
-                    {
-                        return LiveExit::AuthorityUnavailable;
-                    }
-                }
-                if let Some(fragment) = frame.fragment {
-                    if fragment.agent_id != destination.token.agent_id
-                        || fragment.delta.len() > 16 * 1024
-                    {
-                        return LiveExit::InvalidFrame;
-                    }
-                    publisher.publish(fragment, destination.authority.clone());
-                }
+                publisher.publish(fragment, destination.authority.clone());
             }
         }
     }
-
-    async fn confirm_peer(&self, destination: &Destination) -> bool {
-        let started = Instant::now();
-        let Ok(remaining) = bounded(
-            self.coordinator
-                .store
-                .live_lease_remaining_ms(&destination.token),
-        )
-        .await
-        else {
-            return false;
-        };
-        // Time spent in the read consumes the shorter owner/member allowance.
-        let Some(deadline) = started.checked_add(Duration::from_millis(remaining)) else {
-            return false;
-        };
-        self.coordinator.is_ready() && destination.authority.renew_until(deadline).is_ok()
-    }
 }
 
+// formal: core — Renew the exact captured owner only with the bounded observation and a ready coordinator. | relay_live_policy::live_renewal_deadline
+async fn confirm_peer(host: &impl LiveRelayHost, destination: &LiveDestination) -> bool {
+    let started = Instant::now();
+    let Ok(remaining) = bounded(
+        host.coordinator()
+            .store
+            .live_lease_remaining_ms(&destination.token),
+    )
+    .await
+    else {
+        return false;
+    };
+    // Time spent in the read consumes the shorter owner/member allowance.
+    let deadline = started.checked_add(Duration::from_millis(remaining));
+    let ready = deadline.is_some() && host.coordinator().is_ready();
+    live_renewal_deadline(deadline, ready)
+        .is_some_and(|deadline| destination.authority.renew_until(deadline).is_ok())
+}
+
+// formal: core — Classify retirement from whether the native lane has buffered items. | relay_live_policy::live_retirement_exit
 fn retirement(lane: &AgentLiveSubscription) -> LiveExit {
-    if lane.is_empty() {
-        LiveExit::CleanRetirement
-    } else {
-        LiveExit::BufferedRetirement
-    }
+    live_retirement_exit(lane.is_empty())
 }
 
-pub(super) async fn serve(
-    State(relay): State<Arc<Relay>>,
-    Path(agent): Path<String>,
-    RawQuery(query): RawQuery,
+// formal: core — Bind the execution Agent and exact control option before exposing the original live stream. | relay_live_policy::live_observation_scope
+pub async fn serve(
+    host: &impl LiveRelayHost,
+    agent: String,
+    query: Option<String>,
     headers: HeaderMap,
-    Extension(_peer): Extension<http::VerifiedPeer>,
 ) -> Response {
     let refused = |reason| {
-        let response = http::unavailable();
-        if let Some(request_id) = peer_live_request_id(&headers) {
+        let response = host.unavailable();
+        if let Some(request_id) = host.peer_live_request_id(&headers) {
             record_peer_live_response(request_id, "owner", response.status(), reason);
         }
         response
     };
-    let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
+    let Some(authority) = execution_authority() else {
         return refused(Refusal::ExecutionAuthorityMissing);
     };
-    if authority.token.agent_id.as_str() != agent {
+    if !live_observation_scope(&agent, Some(authority.token.agent_id.as_str())) {
         return refused(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
     }
-    let Some(updates) = relay.updates.upgrade() else {
+    let Some(updates) = host.updates().upgrade() else {
         return refused(Refusal::LiveUpdatesUnavailable);
     };
     let subscription = updates.subscribe_local(&authority.token.agent_id);
     let heads = updates.subscribe_local_head(&authority.token.agent_id);
-    let control_enabled = query.as_deref() == Some(LIVE_CONTROL);
+    let control_enabled = live_control_query(query.as_deref());
     let stream = futures_util::stream::unfold(
         Some((subscription, heads, authority)),
         move |state| async move {
@@ -389,26 +430,27 @@ pub(super) async fn serve(
                 _ = authority.revoked() => {
                     let exit = retirement(&subscription);
                     tracing::debug!(
+                        target: "cma::agent_manager::relay::live",
                         agent = %authority.token.agent_id,
                         owner_epoch = authority.token.epoch,
                         reason = ?exit,
                         "Agent live relay owner exited"
                     );
-                    if !control_enabled || exit != LiveExit::CleanRetirement {
+                    if !live_retirement_notice(control_enabled, exit) {
                         return None;
                     }
                     frame.control = Some(Control::Retired);
                     return Some((encode(&frame)?, None));
                 }
                 next = heads.recv() => { next.ok()?; frame.head_changed = true; }
-                next = subscription.recv() => match next {
-                    Ok(fragment) if fragment.is_current_for(&authority.token) => frame.fragment = Some((*fragment).clone()),
-                    Ok(_) if control_enabled => frame.control = Some(Control::Lagged(1)),
-                    Err(RecvError::Lagged(count)) if control_enabled => {
-                        frame.control = Some(Control::Lagged(count));
+                next = subscription.recv() => {
+                    match lane_action(next, &authority.token, control_enabled) {
+                        LiveLaneAction::Publish(fragment) => frame.fragment = Some((*fragment).clone()),
+                        LiveLaneAction::Gap => frame.control = Some(Control::Lagged(1)),
+                        LiveLaneAction::Lagged(count) => frame.control = Some(Control::Lagged(count)),
+                        LiveLaneAction::Stop => return None,
                     }
-                    _ => return None,
-                },
+                }
                 _ = tokio::time::sleep(Duration::from_secs(1)) => (),
             }
             if !authority.is_current() {
@@ -427,9 +469,10 @@ pub(super) async fn serve(
         .into_response()
 }
 
+// formal: core — Encode the original frame and append the delimiter within its byte cap. | relay_live_policy::live_frame_room
 fn encode(frame: &Frame) -> Option<Result<Vec<u8>, std::io::Error>> {
     let mut bytes = serde_json::to_vec(frame).ok()?;
-    if bytes.len() >= MAX_FRAME {
+    if !live_frame_room(bytes.len(), MAX_FRAME) {
         return None;
     }
     bytes.push(b'\n');

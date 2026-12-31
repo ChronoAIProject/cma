@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -97,5 +97,5 @@
+         LiveLaneAction::Publish(delivered) =>
+             observation matches LiveLaneObservation::Current(fragment) && delivered == fragment,
+-        LiveLaneAction::Gap => controls && observation is Stale,
++        LiveLaneAction::Gap => observation is Stale,
+         LiveLaneAction::Lagged(delivered) =>
+             controls && (observation matches LiveLaneObservation::Lagged(original) && delivered == original),

@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -74,3 +74,3 @@
+ pub fn live_fragment_allowed(fragment_agent: &str, owner_agent: &str, delta_bytes: usize) -> bool {
+-    fragment_agent == owner_agent && delta_bytes <= MAX_LIVE_FRAGMENT_BYTES
++    fragment_agent == owner_agent && delta_bytes < MAX_LIVE_FRAGMENT_BYTES
+ }

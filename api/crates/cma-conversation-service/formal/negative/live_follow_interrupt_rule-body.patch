@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -160,3 +160,3 @@
+ pub fn live_follow_interrupt(exit: LiveExit) -> bool {
+-    matches!(exit, LiveExit::CleanRetirement)
++    matches!(exit, LiveExit::BufferedRetirement)
+ }

@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -175,5 +175,5 @@
+ ) -> Option<(Sender, Reply)> {
+     match sender {
+-        Some(sender) => Some((sender, reply)),
++        Some(_) => None,
+         None => None,
+     }

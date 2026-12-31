@@ -175,3 +175,7 @@ pub mod relay_public_access_policy;
 
 /// Serving resource authorization for public relay operations.
 pub mod relay_public_access;
+
+/// Exact Agent scope, HTTP reply and frame intake for the live relay.
+pub mod relay_live;
+pub mod relay_live_policy;

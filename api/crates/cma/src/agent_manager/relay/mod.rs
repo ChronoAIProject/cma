@@ -122,6 +122,7 @@ pub(crate) use control::{prestop, process_drain};
 mod file_identity;
 use cma_conversation_service::forward;
 mod http;
+#[path = "live_port.rs"]
 mod live;
 #[path = "relay_diagnostics_port.rs"]
 mod relay_diagnostics;
@@ -169,12 +170,9 @@ mod capacity {
 
 pub(super) const PREFIX: &str = "/internal/agent-manager/v1";
 pub(super) use cma_conversation_service::ingress::RELAY_PROOF_HEADER as PROOF;
-/// The live admission bound is the same deadline used to establish a remote
-/// relay connection; an unanswered owner falls back to durable replay.
-pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
+pub(super) use cma_conversation_service::relay_live::LIVE_ADMISSION_DEADLINE;
 #[cfg(test)]
 pub(super) const MAX_STREAMS: usize = 384;
-pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

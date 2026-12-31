@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -55,3 +55,3 @@
+         LivePeerChunk::Data(retained) => observed matches Ok(Some(Ok(original))) && retained == original,
+-        LivePeerChunk::End => !buffered && observed matches Ok(None),
++        LivePeerChunk::End => observed matches Ok(None),
+         LivePeerChunk::PartialFrame => buffered && observed matches Ok(None),

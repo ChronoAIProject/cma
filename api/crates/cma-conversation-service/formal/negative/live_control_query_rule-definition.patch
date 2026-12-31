@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn live_control_query_rule(query: Option<&str>, enabled: bool) -> bool {
+-    enabled <==> (query matches Some(text) && text@ == "live_control=1"@)
++    enabled ==> (query matches Some(text) && text@ == "live_control=1"@)
+ }

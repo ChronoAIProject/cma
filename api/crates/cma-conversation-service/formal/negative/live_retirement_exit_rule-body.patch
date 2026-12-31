@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy.rs
++++ b/src/relay_live_policy.rs
+@@ -150,3 +150,3 @@
+ pub fn live_retirement_exit(empty: bool) -> LiveExit {
+-    if empty {
++    if !empty {
+         LiveExit::CleanRetirement

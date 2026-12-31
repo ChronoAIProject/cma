@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -5,3 +5,3 @@
+         LiveReadScope::AcquireObserver => admitted is None,
+-        LiveReadScope::CheckObservation => admitted matches Some(agent) && agent@ == requested@,
++        LiveReadScope::CheckObservation => admitted is Some,
+         LiveReadScope::Refuse => admitted matches Some(agent) && agent@ != requested@,

@@ -1,0 +1,8 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -115,4 +115,4 @@
+
+ pub open spec fn live_frame_delimiter_rule(byte: u8, ends: bool) -> bool {
+-    ends <==> byte == 10
++    ends ==> byte == 10
+ }

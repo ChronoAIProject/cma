@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -16,3 +16,3 @@
+     match reply {
+-        LivePeerReply::Accepted => 200 <= status < 300,
++        LivePeerReply::Accepted => 200 <= status <= 300,
+         LivePeerReply::Capacity => status == 429,

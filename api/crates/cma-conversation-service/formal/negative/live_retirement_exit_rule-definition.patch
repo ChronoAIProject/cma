@@ -1,0 +1,7 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -69,3 +69,3 @@
+     match exit {
+-        LiveExit::CleanRetirement => empty,
++        LiveExit::CleanRetirement => true,
+         LiveExit::BufferedRetirement => !empty,

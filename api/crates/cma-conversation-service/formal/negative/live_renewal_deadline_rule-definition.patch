@@ -1,0 +1,9 @@
+--- a/src/relay_live_policy_spec.rs
++++ b/src/relay_live_policy_spec.rs
+@@ -109,5 +109,5 @@
+ ) -> bool {
+     match renewal {
+-        Some(selected) => ready && (deadline matches Some(observed) && selected == observed),
++        Some(selected) => deadline matches Some(observed) && selected == observed,
+         None => !ready || deadline is None,
+     }
