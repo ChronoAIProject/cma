@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -46,5 +46,5 @@
+         return ApprovalBearerRoute::Refused;
+     }
+-    if now > expiry {
++    if now >= expiry {
+         ApprovalBearerRoute::Expired
+     } else if now < expiry {

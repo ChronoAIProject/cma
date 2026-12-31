@@ -251,6 +251,43 @@ impl AuthState {
         let Some(provider) = self.service_authorization.as_ref() else {
             return Ok(None);
         };
+        self.fenced_owner_grant(
+            owner,
+            token,
+            provider.retirement_authority_version(self, token, required),
+        )
+        .await
+    }
+
+    pub(super) async fn observe_sandbox_approval_consent(
+        &self,
+        token: &str,
+    ) -> Result<Option<[u8; 16]>, StoreError> {
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            nyxid::approval_consent_id(self, token),
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("service consent read timed out".into()))?
+    }
+
+    pub(super) async fn sandbox_renewal_grant(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        required: &BTreeSet<ServiceId>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+        self.fenced_owner_grant(owner, token, nyxid::renewal_grant(self, token, required))
+            .await
+    }
+
+    // formal: blocked — Fence owner custody before and after the asynchronous provider read. | retirement_authority_version
+    async fn fenced_owner_grant(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        read: impl std::future::Future<Output = Result<Option<RetirementAuthorityVersion>, StoreError>>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
         let matches = |state: &super::persistence::SubjectAuthState| {
             &state.subject == owner
                 && state
@@ -268,9 +305,7 @@ impl AuthState {
         let Some(before) = self.store.subject(owner).await?.filter(matches) else {
             return Ok(None);
         };
-        let observed = provider
-            .retirement_authority_version(self, token, required)
-            .await?;
+        let observed = read.await?;
         if !self
             .store
             .subject(owner)

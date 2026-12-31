@@ -10,17 +10,18 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     let router = layer1_public::rest::router();
     // Include the approval refusal responses, the updated access-approval
     // summary, the refusals of calls that also accept a personal agent key, the
-    // guide to owner links and the complete service list of an approval.
+    // guide to owner links, the complete service list of an approval, and the
+    // optional Sandbox credential renewal notice in the detail and event schemas.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            651_650,
-            "93774cedd4b89dd53f9dbea7b57ad17e00aad93ffa50efea94dc7383d233d815",
+            652_375,
+            "b6d7f2679ad5c84edbb28496a300de11ed5d2590ab043b975323af850fe45c9a",
         ),
         (
             "/agent-manager/openapi.json",
-            254_336,
-            "1a170fc4214fadb5a8c710776a0eab2616f084e3ec7cfd1ff8a558b75c1e2aa0",
+            255_061,
+            "ed92d40ffb23bfb4116e3596235c3b8d4e5e4282b11282814a996ae59002ea69",
         ),
     ] {
         let response = router
