@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -516,3 +516,3 @@
-         Some(Model)
--    } else if skill_count > 32 {
-+    } else if skill_count > 33 {
-         Some(SkillCount)

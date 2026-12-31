@@ -1,0 +1,8 @@
+--- a/src/profiles/agent.rs
++++ b/src/profiles/agent.rs
+@@ -211,5 +211,4 @@
+ ) -> bool {
+     left.id.as_str() == right.id.as_str()
+-        && left.revision == right.revision
+         && left.digest.as_str() == right.digest.as_str()
+         && same_agent_profile(&left.content, &right.content)

@@ -22,10 +22,12 @@ pub mod lease;
 pub mod ownership;
 pub mod pause;
 pub mod placement;
+pub mod profiles;
 pub mod readiness;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;
+pub mod workspace_bootstrap;
 
 pub use access_services::validate_access_services;
 pub use credential_prerequisite_error::SandboxCredentialPrerequisiteError;
