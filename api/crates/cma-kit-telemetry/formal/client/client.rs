@@ -126,7 +126,7 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
 }
 
 use cma_kit_telemetry::{
-    background_labels, scoped_context,
+    background_labels, scope_inputs, scoped_context,
     worker::{
         initial_observation, worker_drop_plan, worker_initialization, worker_queue_plan,
         worker_start_plan, InitialWrite,
@@ -163,9 +163,10 @@ pub fn check_worker_initialization(worker: &'static str) {
     assert(label@ == worker@);
     assert(metrics@[2].1 is Counter && metrics@[2].2 is None);
     let (example, series) = worker_initialization("observer");
-    assert(example@ == "observer"@ && series@[0].0@ == "cma_worker_alive"@ // checks worker_initialization_rule with check_worker_initialization in worker_initialization_records_supplied_workers_at_zero
+    let ghost exact = example@ == "observer"@ && series@[0].0@ == "cma_worker_alive"@
         && series@[4].2->Some_0@ == "discovery"@ && series@[5].2->Some_0@ == "execution"@
-        && series@[6].2->Some_0@ == "reconciliation"@);
+        && series@[6].2->Some_0@ == "reconciliation"@;
+    assert(exact); // checks worker_initialization_rule with check_worker_initialization in worker_initialization_records_supplied_workers_at_zero
 }
 
 pub fn check_initial_observation(name: &'static str, worker: &'static str, phase: &'static str) {
@@ -190,4 +191,13 @@ pub fn background_labels_keep_the_supplied_worker(worker: &'static str) {
     let actual = background_labels(worker);
     assert(actual.worker@ == worker@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@);
 }
+
+pub fn check_scope_inputs(route: u64, hash: u64, worker: &'static str, phase: &'static str, work: &[u8]) {
+    let ((seen_route, seen_hash, seen_worker, seen_phase), seen_work) =
+        scope_inputs((route, hash, worker, phase), work);
+    assert(seen_route == route && seen_hash == hash && seen_worker == worker && seen_phase == phase && seen_work == work);
+    let ((route, hash, worker, phase), called) = scope_inputs((7u32, 9u32, "worker", "phase"), false);
+    assert(route == 7 && hash == 9 && worker@ == "worker"@ && phase@ == "phase"@ && !called); // checks scope_inputs_rule with check_scope_inputs in diagnostic_labels::scope_forwards_original_labels_and_work
+}
+
 }

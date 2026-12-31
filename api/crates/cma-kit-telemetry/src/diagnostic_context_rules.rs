@@ -26,3 +26,12 @@ pub fn background_labels(worker: &'static str) -> BackgroundLabels {
         phase: "unspecified",
     }
 }
+
+// Rule — Keep both owned labels, the worker and phase labels, and the supplied work in their original positions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_inputs_rule(labels, work, result)))]
+pub fn scope_inputs<Label, Work>(
+    labels: (Label, Label, &'static str, &'static str),
+    work: Work,
+) -> ((Label, Label, &'static str, &'static str), Work) {
+    (labels, work)
+}

@@ -85,3 +85,30 @@ fn current_distinguishes_active_context_from_a_fresh_default() {
         assert!(!Arc::ptr_eq(&restored.request_hash, &previous.request_hash));
     }
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+async fn scope_forwards_original_labels_and_work() {
+    let request = request_context();
+    let outer = request.clone();
+    let wrapped = request.scope(async move {
+        let active = DiagnosticContext::current();
+        assert!(same_context(&active, &outer));
+        let worker = DiagnosticContext::background("scope-child").with_phase("capture");
+        let work = Box::new(79u64);
+        let original = &*work as *const u64;
+        let returned = worker.sync_scope(move || {
+            assert_eq!(
+                fields(&DiagnosticContext::current()),
+                ("none", "none", "scope-child", "capture")
+            );
+            work
+        });
+        assert_eq!(&*returned as *const u64, original);
+        assert_eq!(*returned, 79);
+        assert!(same_context(&DiagnosticContext::current(), &outer));
+        returned
+    });
+    assert_eq!(*wrapped.await, 79);
+    assert_eq!(fields(&DiagnosticContext::current()), DEFAULT_CONTEXT);
+}

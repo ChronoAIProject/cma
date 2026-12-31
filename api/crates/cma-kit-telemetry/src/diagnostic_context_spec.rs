@@ -12,4 +12,14 @@ pub open spec fn background_labels_rule(worker: &'static str, labels: Background
     &&& labels.phase@ == "unspecified"@
 }
 
+
+pub open spec fn scope_inputs_rule<Label, Work>(
+    labels: (Label, Label, &'static str, &'static str),
+    work: Work,
+    pair: ((Label, Label, &'static str, &'static str), Work),
+) -> bool {
+    pair.0.0 == labels.0 && pair.0.1 == labels.1
+        && pair.0.2 == labels.2 && pair.0.3 == labels.3 && pair.1 == work
+}
+
 }

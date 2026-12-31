@@ -2,7 +2,7 @@
 //! route templates and opaque hashes, never resource IDs or payload values.
 use std::{future::Future, sync::Arc};
 
-use crate::diagnostic_context_rules::{background_labels, scoped_context};
+use crate::diagnostic_context_rules::{background_labels, scope_inputs, scoped_context};
 
 tokio::task_local! { static CONTEXT: DiagnosticContext; }
 
@@ -56,14 +56,33 @@ impl DiagnosticContext {
         self
     }
 
-    // formal: no decision — Run the supplied future in the supplied Tokio task-local context.
+    // formal: core — Pass the original labels and future to Tokio task-local scope at first poll. | diagnostic_context_rules::scope_inputs
     pub async fn scope<F: Future>(self, future: F) -> F::Output {
-        CONTEXT.scope(self, future).await
+        let (context, future) = self.scope_arguments(future);
+        CONTEXT.scope(context, future).await
     }
 
     /// For streaming bodies whose polls occur after the request future returns.
-    // formal: no decision — Run the supplied callback in a clone of this context.
+    // formal: core — Pass cloned labels and the original callback to the Tokio task-local scope. | diagnostic_context_rules::scope_inputs
     pub fn sync_scope<T>(&self, operation: impl FnOnce() -> T) -> T {
-        CONTEXT.sync_scope(self.clone(), operation)
+        let (context, operation) = self.clone().scope_arguments(operation);
+        CONTEXT.sync_scope(context, operation)
+    }
+
+    // formal: core — Carry both supplied shared strings and the worker and phase labels through the checked scope input projection. | diagnostic_context_rules::scope_inputs
+    fn scope_arguments<Work>(self, work: Work) -> (Self, Work) {
+        let ((route, request_hash, worker, phase), work) = scope_inputs(
+            (self.route, self.request_hash, self.worker, self.phase),
+            work,
+        );
+        (
+            Self {
+                route,
+                request_hash,
+                worker,
+                phase,
+            },
+            work,
+        )
     }
 }
