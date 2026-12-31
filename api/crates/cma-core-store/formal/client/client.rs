@@ -722,3 +722,6 @@ mod retirement_budget_client;
 mod agent_log_codec_client;
 
 mod retirement_root_digest_client;
+
+mod active_certificate_frame_client;
+mod active_certificate_readback_client;

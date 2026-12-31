@@ -844,3 +844,9 @@ mod retirement_archive_census;
 
 #[path = "boundary/command_row_authority.rs"]
 mod command_row_authority;
+
+#[path = "boundary/active_certificate_frame.rs"]
+mod active_certificate_frame;
+
+#[path = "boundary/active_certificate_readback.rs"]
+mod active_certificate_readback;
