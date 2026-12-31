@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -104,5 +104,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(supported => ensures supported_operator_rule(name, supported)))]
+ pub fn supported_operator(name: &str) -> bool {
+-    name == "$set" || name == "$unset" || name == "$inc" || name == "$addToSet" || name == "$pull"
++    name == "$set" || name == "$unset" || name == "$inc" || name == "$addToSet" || name == "$push"
+ }
+ 
