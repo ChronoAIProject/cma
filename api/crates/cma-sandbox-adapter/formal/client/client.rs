@@ -493,3 +493,4 @@ mod codex_prepared_adoption;
 mod codex_filesystem;
 mod codex_hosted_runtime;
 mod codex_recovery;
+mod provider_volumes;

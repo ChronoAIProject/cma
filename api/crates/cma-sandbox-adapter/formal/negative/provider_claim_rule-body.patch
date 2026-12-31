@@ -1,0 +1,13 @@
+--- a/src/provider/volume_policy.rs
++++ b/src/provider/volume_policy.rs
+@@ -24,6 +24,6 @@
+         Err(ProviderClaimRefusal::Name)
+-    } else if implicit_create {
+-        Err(ProviderClaimRefusal::Allocation)
+-    } else if implicit_delete {
+-        Err(ProviderClaimRefusal::Cleanup)
++    } else if implicit_delete {
++        Err(ProviderClaimRefusal::Cleanup)
++    } else if implicit_create {
++        Err(ProviderClaimRefusal::Allocation)
+     } else {

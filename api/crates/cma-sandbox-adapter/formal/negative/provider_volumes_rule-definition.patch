@@ -1,0 +1,7 @@
+--- a/src/provider/volumes_spec.rs
++++ b/src/provider/volumes_spec.rs
+@@ -50,3 +50,3 @@
+     &&& result is Err ==> exists |first: int| 0 <= first < volumes.len()
+-        && #[trigger] volume_problem(volumes, first) == Some(result->Err_0)
++        && #[trigger] volume_problem(volumes, first) is Some
+         && (forall |earlier: int| 0 <= earlier < first ==> #[trigger] volume_problem(volumes, earlier) is None)

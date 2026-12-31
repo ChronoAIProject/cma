@@ -29,7 +29,8 @@ pub struct ProviderSandboxRequest {
 
 impl ProviderSandboxRequest {
     pub(crate) fn validate_volumes(&self) -> Result<(), ProviderError> {
-        super::volumes::validate(&self.volumes)
+        cma_sandbox_adapter::provider_volumes::validate(&self.volumes)
+            .map_err(|detail| ProviderError::Malformed(detail.into()))
     }
 }
 

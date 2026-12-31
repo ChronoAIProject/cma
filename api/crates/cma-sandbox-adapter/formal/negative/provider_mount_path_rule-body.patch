@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy.rs
++++ b/src/provider/volume_policy.rs
+@@ -97,3 +97,3 @@
+     if start == path.len() {
+-        return false;
++        return true;
+     }

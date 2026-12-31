@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy_spec.rs
++++ b/src/provider/volume_policy_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    valid <==> valid_volume_path_byte(path, start as int, index as int)
++    valid ==> valid_volume_path_byte(path, start as int, index as int)
+ }

@@ -1,0 +1,9 @@
+--- a/src/provider/volume_policy_spec.rs
++++ b/src/provider/volume_policy_spec.rs
+@@ -25,4 +25,4 @@
+     &&& (result == Err(ProviderClaimRefusal::Name)) <==> !valid_names
+-    &&& (result == Err(ProviderClaimRefusal::Allocation)) <==> (valid_names && implicit_create)
+-    &&& (result == Err(ProviderClaimRefusal::Cleanup)) <==> (valid_names && !implicit_create && implicit_delete)
++    &&& (result == Err(ProviderClaimRefusal::Allocation) || result == Err(ProviderClaimRefusal::Cleanup))
++        <==> (valid_names && (implicit_create || implicit_delete))
+ }

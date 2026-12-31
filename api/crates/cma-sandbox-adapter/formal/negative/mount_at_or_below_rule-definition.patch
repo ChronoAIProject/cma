@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy_spec.rs
++++ b/src/provider/volume_policy_spec.rs
+@@ -63,3 +63,3 @@
+         && (forall |i: int| 0 <= i < base.len() ==> #[trigger] path[i] == base[i]);
+-    overlaps <==> (prefix && (base.len() == path.len() || path[base.len() as int] == 47))
++    overlaps ==> (prefix && (base.len() == path.len() || path[base.len() as int] == 47))
+ }

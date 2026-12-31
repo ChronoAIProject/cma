@@ -1,0 +1,7 @@
+--- a/src/provider/volumes_spec.rs
++++ b/src/provider/volumes_spec.rs
+@@ -63,3 +63,3 @@
+         VolumeRefusal::Claim(ProviderClaimRefusal::Cleanup) => "volume cleanup must remain under durable CMA authority"@,
+-        VolumeRefusal::Paths => "volume paths must be normalized and cannot replace root"@,
++        VolumeRefusal::Paths => "volume names and mount paths must not overlap"@,
+         VolumeRefusal::Overlap => "volume names and mount paths must not overlap"@,

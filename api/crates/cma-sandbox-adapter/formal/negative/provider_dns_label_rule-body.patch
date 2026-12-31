@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy.rs
++++ b/src/provider/volume_policy.rs
+@@ -36,3 +36,3 @@
+     if name.is_empty()
+-        || name.len() > maximum
++        || name.len() >= maximum
+         || !name[0].is_ascii_alphanumeric()

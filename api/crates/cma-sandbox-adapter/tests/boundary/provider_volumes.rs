@@ -1,4 +1,6 @@
-use super::*;
+use cma_sandbox_adapter::provider_volumes::{
+    validate, ProviderPersistentVolumeClaim, ProviderVolume,
+};
 
 pub(super) fn volume() -> ProviderVolume {
     ProviderVolume {
@@ -56,6 +58,8 @@ fn volume_admission_refuses_implicit_allocation_escaping_and_overlapping_paths()
         "home/../state",
         "home\\state",
         "home\nstate",
+        "home\u{0080}state",
+        "home\u{009f}state",
     ] {
         let mut changed = volume();
         changed.sub_path = Some(invalid.into());
@@ -76,6 +80,49 @@ fn volume_admission_refuses_implicit_allocation_escaping_and_overlapping_paths()
     let mut duplicate = volume();
     duplicate.mount_path = "/var/lib/cma-runtime".into();
     assert!(validate(&[volume(), duplicate]).is_err());
+}
+
+#[test]
+fn volume_admission_keeps_refusal_order_and_accepts_normalized_unicode() {
+    let mut original = volume();
+    original.name = "-hidden".into();
+    original.pvc.create_if_not_exists = true;
+    original.pvc.delete_on_sandbox_termination = true;
+    original.mount_path = "/".into();
+    assert!(matches!(
+        validate(&[original.clone()]),
+        Err("volume and claim names must be provider DNS labels")
+    ));
+    original.name = "a".repeat(63);
+    original.pvc.claim_name = "b".repeat(253);
+    assert!(matches!(
+        validate(&[original.clone()]),
+        Err("volume claims must be allocated before runtime creation")
+    ));
+    original.pvc.create_if_not_exists = false;
+    assert!(matches!(
+        validate(&[original.clone()]),
+        Err("volume cleanup must remain under durable CMA authority")
+    ));
+    original.pvc.delete_on_sandbox_termination = false;
+    assert!(matches!(
+        validate(&[original.clone()]),
+        Err("volume paths must be normalized and cannot replace root")
+    ));
+    original.mount_path = "/home/été".into();
+    original.sub_path = Some("状态/...".into());
+    assert!(validate(&[original.clone()]).is_ok());
+    original.pvc.claim_name.push('b');
+    assert!(matches!(
+        validate(&[original.clone()]),
+        Err("volume and claim names must be provider DNS labels")
+    ));
+    let mut cleanup = volume();
+    cleanup.pvc.delete_on_sandbox_termination = true;
+    assert!(matches!(
+        validate(&[cleanup, original]),
+        Err("volume cleanup must remain under durable CMA authority")
+    ));
 }
 
 #[test]

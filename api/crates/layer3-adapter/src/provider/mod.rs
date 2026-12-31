@@ -5,7 +5,6 @@ mod home_volumes;
 pub(crate) use cma_sandbox_adapter::provider_metadata as metadata;
 mod model;
 mod reclaimer;
-mod volumes;
 
 pub use client::SandboxClient;
 pub use home_volumes::PersistentHomeVolumes;
@@ -14,7 +13,7 @@ pub use model::{
     ProviderSandboxRequest, ProviderSandboxStatus,
 };
 pub use reclaimer::BatchSandboxReclaimer;
-pub use volumes::{ProviderPersistentVolumeClaim, ProviderVolume};
+pub use cma_sandbox_adapter::provider_volumes::{ProviderPersistentVolumeClaim, ProviderVolume};
 
 pub(crate) use client::ProviderDeleteTarget;
 pub(crate) use reclaimer::finality::{dispatch_marker, DISPATCH_LABEL};

@@ -1,0 +1,7 @@
+--- a/src/provider/volumes.rs
++++ b/src/provider/volumes.rs
+@@ -74,3 +74,3 @@
+         }
+-        VolumeRefusal::Paths => "volume paths must be normalized and cannot replace root",
++        VolumeRefusal::Paths => "volume names and mount paths must not overlap",
+         VolumeRefusal::Overlap => "volume names and mount paths must not overlap",

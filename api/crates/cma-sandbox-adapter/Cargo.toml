@@ -747,3 +747,38 @@ items = [
     "codex_recovery_policy::codex_recovery_reason",
     "codex_recovery_policy::codex_recovery_reply",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate provider mounts against retained claim custody, normalized paths and the original first refusal."
+items = [
+    "provider_volume_policy",
+    "provider_volume_policy::ProviderClaimRefusal",
+    "provider_volume_policy::ProviderClaimRefusal::Allocation",
+    "provider_volume_policy::ProviderClaimRefusal::Cleanup",
+    "provider_volume_policy::ProviderClaimRefusal::Name",
+    "provider_volume_policy::mount_at_or_below",
+    "provider_volume_policy::provider_claim",
+    "provider_volume_policy::provider_dns_label",
+    "provider_volume_policy::provider_mount_path",
+    "provider_volume_policy::provider_path_byte",
+    "provider_volumes",
+    "provider_volumes::ProviderPersistentVolumeClaim",
+    "provider_volumes::ProviderPersistentVolumeClaim::claim_name",
+    "provider_volumes::ProviderPersistentVolumeClaim::create_if_not_exists",
+    "provider_volumes::ProviderPersistentVolumeClaim::delete_on_sandbox_termination",
+    "provider_volumes::ProviderVolume",
+    "provider_volumes::ProviderVolume::mount_path",
+    "provider_volumes::ProviderVolume::name",
+    "provider_volumes::ProviderVolume::pvc",
+    "provider_volumes::ProviderVolume::read_only",
+    "provider_volumes::ProviderVolume::sub_path",
+    "provider_volumes::VolumeRefusal",
+    "provider_volumes::VolumeRefusal::Claim",
+    "provider_volumes::VolumeRefusal::Claim::0",
+    "provider_volumes::VolumeRefusal::Overlap",
+    "provider_volumes::VolumeRefusal::Paths",
+    "provider_volumes::provider_volume_refusal_detail",
+    "provider_volumes::validate",
+    "provider_volumes::verify_provider_volumes",
+]

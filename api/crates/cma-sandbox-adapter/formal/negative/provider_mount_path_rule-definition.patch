@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy_spec.rs
++++ b/src/provider/volume_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn provider_mount_path_rule(path: Seq<u8>, absolute: bool, valid: bool) -> bool {
+-    valid <==> (
++    valid ==> (
+         (absolute && path[0] == 47 && provider_path_segments_valid(path, 1))

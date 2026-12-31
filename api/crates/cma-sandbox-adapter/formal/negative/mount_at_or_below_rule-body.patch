@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy.rs
++++ b/src/provider/volume_policy.rs
+@@ -135,3 +135,3 @@
+ pub fn mount_at_or_below(path: &[u8], base: &[u8]) -> bool {
+-    if path.len() < base.len() || (path.len() > base.len() && path[base.len()] != b'/') {
++    if path.len() < base.len() {
+         return false;

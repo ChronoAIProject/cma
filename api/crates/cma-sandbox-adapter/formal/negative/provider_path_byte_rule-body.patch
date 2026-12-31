@@ -1,0 +1,7 @@
+--- a/src/provider/volume_policy.rs
++++ b/src/provider/volume_policy.rs
+@@ -68,3 +68,3 @@
+     // Rust char::is_control uses Unicode Category Cc: https://doc.rust-lang.org/1.96.1/std/primitive.char.html#method.is_control
+-    if byte == 0xc2 && next < path.len() && matches!(path[next], 0x80..=0x9f) {
++    if byte == 0xc2 && next < path.len() && matches!(path[next], 0x80..=0x9e) {
+         return false;

@@ -26,8 +26,13 @@ pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider {
     pub mod metadata;
+    pub mod volume_policy;
+    pub mod volumes;
 }
-pub use provider::metadata as provider_metadata;
+pub use provider::{
+    metadata as provider_metadata, volume_policy as provider_volume_policy,
+    volumes as provider_volumes,
+};
 pub mod receiver_renewal;
 mod retry;
 mod scheduling;

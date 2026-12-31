@@ -1,0 +1,7 @@
+--- a/src/provider/volumes.rs
++++ b/src/provider/volumes.rs
+@@ -100,3 +100,3 @@
+             }
+-            return Err(VolumeRefusal::Claim(refusal));
++            return Err(VolumeRefusal::Paths);
+         }

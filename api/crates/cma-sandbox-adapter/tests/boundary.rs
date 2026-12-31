@@ -824,3 +824,6 @@ mod codex_hosted_runtime;
 
 #[path = "boundary/codex_recovery.rs"]
 mod codex_recovery;
+
+#[path = "boundary/provider_volumes.rs"]
+mod provider_volumes;
