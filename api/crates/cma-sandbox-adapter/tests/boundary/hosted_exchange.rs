@@ -68,6 +68,114 @@ async fn exchange_correlates_success_and_failure() {
         assert_eq!(actual, expected);
     }
     assert_eq!(received_operation(&exact), Some(WireOperation::Resources));
+    // Exercise the real reply projection separately from the operation-tag matrix.
+    let successful_replies = [
+        (
+            WireOperation::BrowserControl,
+            json!({
+                "t": "browser_control", "agent_id": "agent-1", "boot_id": "boot",
+                "context_id": "context",
+                "control": {
+                    "state": "agent", "revision": 5, "lease_duration_ms": 15000,
+                    "audit": []
+                }
+            }),
+        ),
+        (
+            WireOperation::Browser,
+            json!({
+                "t": "browser", "agent_id": "agent-1", "boot_id": "boot",
+                "observation": {
+                    "state": "ready", "location": "Blank page", "observers": 0,
+                    "captures": 0, "bytes": 0, "min_interval_ms": 1000,
+                    "fresh_for_ms": 3000, "max_frame_bytes": 262144, "max_observers": 16
+                }
+            }),
+        ),
+        (
+            WireOperation::UploadAgentAttachment,
+            json!({
+                "t": "upload_agent_attachment", "attachment_id": "item",
+                "agent_id": "agent-1", "path": "note", "size_bytes": 1,
+                "sha256": "a".repeat(64)
+            }),
+        ),
+        (
+            WireOperation::ListAgentFiles,
+            json!({"t": "list_agent_files", "path": "", "entries": []}),
+        ),
+        (
+            WireOperation::ReadAgentFile,
+            json!({
+                "t": "read_agent_file", "path": "note", "size_bytes": 1,
+                "sha256": "a".repeat(64), "content_base64": "YQ=="
+            }),
+        ),
+        (
+            WireOperation::WriteAgentFile,
+            json!({
+                "t": "write_agent_file", "path": "note", "size_bytes": 1,
+                "sha256": "a".repeat(64)
+            }),
+        ),
+        (
+            WireOperation::DeleteAgentFile,
+            json!({"t": "delete_agent_file", "path": "note", "deleted": true}),
+        ),
+        (
+            WireOperation::RenameAgentFile,
+            json!({"t": "rename_agent_file", "path": "note", "new_path": "renamed"}),
+        ),
+        (
+            WireOperation::CacheSkillArchive,
+            json!({"t": "cache_skill_archive", "sha256": "a".repeat(64)}),
+        ),
+        (
+            WireOperation::RuntimeStatus,
+            json!({
+                "t": "runtime_status", "sandbox_id": "sandbox", "generation": 2,
+                "home_identity": "a".repeat(43), "boot_id": "b".repeat(32),
+                "installation_ready": true, "credential_ready": true,
+                "restore_pending": false, "agent_processes": 0
+            }),
+        ),
+        (
+            WireOperation::PreparedAgentStatus,
+            json!({
+                "t": "prepared_agent_status", "sandbox_id": "sandbox", "generation": 2,
+                "home_identity": "a".repeat(43), "boot_id": "b".repeat(32),
+                "workspace_id": "workspace", "slot": "agent-1",
+                "open_rt_op_id": "c".repeat(64), "conversation_id": "chat", "authority_fence": 7
+            }),
+        ),
+        (
+            WireOperation::ToolProxyStatus,
+            json!({
+                "t": "tool_proxy_status", "boot_id": "b".repeat(32),
+                "request": {
+                    "sandbox_id": "sandbox", "generation": 2,
+                    "endpoint": "https://example.test/", "credential_generation": 3
+                }
+            }),
+        ),
+        (
+            WireOperation::Resources,
+            json!({"t": "resources", "uptimeMs": 12}),
+        ),
+    ];
+    for (expected, fixture) in successful_replies {
+        let reply: ResponseFrame = serde_json::from_value(fixture)
+            .unwrap_or_else(|error| panic!("invalid {expected:?} reply fixture: {error}"));
+        assert_eq!(received_operation(&reply), Some(expected), "{reply:?}");
+
+        let failure = ResponseFrame::Failure(WireFailure {
+            operation: expected,
+            code: "fixture_failure".into(),
+            detail: "original diagnostic".into(),
+            retryable: false,
+        });
+        assert_eq!(received_operation(&failure), Some(expected), "{failure:?}");
+    }
     let operations = [
         WireOperation::BrowserControl,
         WireOperation::Browser,
