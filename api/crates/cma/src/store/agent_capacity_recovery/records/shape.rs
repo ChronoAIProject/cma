@@ -8,7 +8,7 @@ use cma_core_store::{
         },
         carrier_envelope::recovery_carrier_format_matches,
         carrier_fields::recovery_carrier_fields_match,
-        carrier_nullable::{recovery_carrier_nullable, NullableField},
+        carrier_nullable::{recovery_carrier_nullable, recovery_carrier_omittable, NullableField},
         carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
     },
     rules::lower_hex_64,
@@ -147,11 +147,20 @@ fn target(row: &Document) -> Checked {
     text(runtime, "runtime_version", 1, 16_384)?;
     time(runtime, "bound_at")?;
     // Runtime optionals use omission, never explicit BSON null.
-    if runtime.contains_key("boot_id") {
-        text(runtime, "boot_id", 1, 32)?;
+    let boot = recovery_carrier_omittable(runtime.get("boot_id").map(Bson::as_str))
+        .map_err(|()| invalid())?;
+    if let Some(boot) = boot {
+        if !recovery_carrier_text_fits(boot.chars().count(), 1, 32) {
+            return Err(invalid());
+        }
     }
-    if runtime.contains_key("provision_generation") {
-        long(runtime, "provision_generation", 1, i64::MAX)?;
+    let generation =
+        recovery_carrier_omittable(runtime.get("provision_generation").map(Bson::as_i64))
+            .map_err(|()| invalid())?;
+    if let Some(generation) = generation {
+        if !recovery_carrier_long_fits(Some(generation), 1, i64::MAX) {
+            return Err(invalid());
+        }
     }
     let open = object(row, "original_open")?;
     fields(
