@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -77,3 +77,3 @@
+ pub fn browser_reply(expected: u64, actual: u64) -> BrowserReply {
+-    if actual < expected {
++    if actual <= expected {
+         BrowserReply::IgnoreOlder

@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -63,3 +63,3 @@
+ pub fn browser_reply_remaining(buffered: u64) -> u64 {
+-    BROWSER_REPLY_LIMIT.saturating_sub(buffered)
++    BROWSER_REPLY_LIMIT.saturating_sub(buffered).saturating_sub(1)
+ }

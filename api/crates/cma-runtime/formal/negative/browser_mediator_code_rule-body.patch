@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -92,3 +92,3 @@
+     {
+-        "browser_control_conflict"
++        "browser_disconnected"
+     } else if exact_bytes(error, b"browser_identity") {

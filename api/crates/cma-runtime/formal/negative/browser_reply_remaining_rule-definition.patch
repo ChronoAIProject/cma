@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -32,3 +32,2 @@
+ pub open spec fn browser_reply_remaining_rule(buffered: u64, remaining: u64) -> bool {
+-    &&& (buffered <= 360_000 ==> remaining as int + buffered as int == 360_000)
+     &&& (buffered >= 360_000 ==> remaining == 0)

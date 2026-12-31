@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -38,3 +38,2 @@
+     &&& (actual < expected ==> action is IgnoreOlder)
+-    &&& (actual == expected ==> action is Current)
+     &&& (actual > expected ==> action is Refuse)

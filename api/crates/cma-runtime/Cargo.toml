@@ -62,6 +62,14 @@ items = [
     "browser_policy::browser_launch",
     "browser_policy::browser_evict",
     "browser_policy::browser_needs_start",
+    "browser_policy::BROWSER_REPLY_LIMIT",
+    "browser_policy::browser_reply_remaining",
+    "browser_policy::BrowserReply",
+    "browser_policy::BrowserReply::IgnoreOlder",
+    "browser_policy::BrowserReply::Current",
+    "browser_policy::BrowserReply::Refuse",
+    "browser_policy::browser_reply",
+    "browser_policy::browser_mediator_code",
 ]
 
 [[package.metadata.cma.does]]

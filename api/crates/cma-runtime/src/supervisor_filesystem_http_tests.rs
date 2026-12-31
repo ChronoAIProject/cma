@@ -167,6 +167,75 @@ async fn browser_observation_discards_a_mediator_with_closed_transport() {
 }
 
 #[tokio::test]
+async fn browser_mediator_ignores_stale_replies_and_rejects_future_ids() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = FilesystemFixture(std::env::temp_dir().join(format!(
+        "cma-browser-replies-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    let config = RuntimeConfig::for_test(fixture.0.clone());
+    let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
+    let router = crate::link::router(Arc::clone(&supervisor));
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("browser-replies-install", Vec::new()))
+        .await
+        .unwrap();
+    supervisor
+        .install_credential(
+            "browser-replies-credential",
+            &CredentialPlan {
+                value: RuntimeCredential::new("fixture-runtime-authority"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let launcher = fixture.0.join("node");
+    std::fs::write(
+        &launcher,
+        concat!(
+            "#!/bin/sh\n",
+            "IFS= read -r request || exit 1\n",
+            "printf '%s\\n' '{\"id\":0,\"error\":\"browser_identity\"}' '{\"id\":1,\"error\":\"browser_operation_unknown\"}'\n",
+            "IFS= read -r request || exit 1\n",
+            "printf '%s\\n' '{\"id\":3,\"error\":\"browser_identity\"}'\n",
+            "IFS= read -r request || exit 1\n",
+            "printf '%s\\n' '{\"id\":3,\"error\":\"browser_input_invalid\"}'\n",
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut process_config = config;
+    process_config
+        .process_env
+        .insert("PATH".into(), fixture.0.to_string_lossy().into_owned());
+    let agent = cma_runtime_wire::agent::AgentSlot("agent-browser".into());
+    let _browser_dir = FilesystemFixture(crate::browser::directory(
+        &process_config,
+        &supervisor.boot_id,
+        agent.as_str(),
+    ));
+    let browser =
+        crate::browser::Browser::start(&process_config, &supervisor.boot_id, agent.as_str())
+            .await
+            .unwrap();
+    supervisor.browsers.lock().await.insert(agent, browser);
+
+    let status = json!({"t":"browser", "sandbox_id":"sandbox-test", "runtime_generation":1,
+        "boot_id":supervisor.boot_id, "agent_id":"agent-browser", "operation":"status"});
+    for expected in [
+        "browser_control_conflict",
+        "browser_disconnected",
+        "browser_control_invalid",
+    ] {
+        assert_eq!(exchange(&router, status.clone()).await["code"], expected);
+    }
+}
+
+#[tokio::test]
 async fn filesystem_http_hides_configured_private_state_and_refuses_aliases_without_breaking_settings(
 ) {
     let fixture = FilesystemFixture(

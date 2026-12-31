@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -48,3 +48,2 @@
+         || same_bytes(error, b"browser_input_invalid"@);
+-    &&& (conflict ==> code == "browser_control_conflict")
+     &&& (identity ==> code == "browser_identity")

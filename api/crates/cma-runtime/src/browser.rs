@@ -2,6 +2,9 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::browser_policy::{
+    browser_mediator_code, browser_reply, browser_reply_remaining, BrowserReply,
+};
 use cma_runtime_wire::browser::{BrowserObservation, BrowserRequest};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, process::Stdio, time::Duration};
@@ -138,6 +141,7 @@ impl Browser {
         })
     }
 
+    // formal: core — Apply the mediator frame bound, request ordering and mapped public errors around the timed child-pipe exchange. | browser_policy::browser_reply
     async fn raw(&mut self, mut value: serde_json::Value) -> Result<serde_json::Value> {
         let operation = async {
             self.sequence += 1;
@@ -150,7 +154,7 @@ impl Browser {
             }
             let value = loop {
                 let read = (&mut self.output)
-                    .take(360000_u64.saturating_sub(self.incoming.len() as u64))
+                    .take(browser_reply_remaining(self.incoming.len() as u64))
                     .read_until(b'\n', &mut self.incoming)
                     .await;
                 if read.is_err() || self.incoming.last() != Some(&b'\n') {
@@ -161,25 +165,14 @@ impl Browser {
                 let value: serde_json::Value =
                     serde_json::from_slice(&encoded).map_err(|_| unavailable())?;
                 let identifier = value["id"].as_u64().ok_or_else(unavailable)?;
-                if identifier < self.sequence {
-                    continue;
-                }
-                if identifier != self.sequence {
-                    return Err(unavailable());
+                match browser_reply(self.sequence, identifier) {
+                    BrowserReply::IgnoreOlder => continue,
+                    BrowserReply::Refuse => return Err(unavailable()),
+                    BrowserReply::Current => {}
                 }
                 if let Some(error) = value["error"].as_str() {
-                    let code = match error {
-                        "browser_control_conflict" | "browser_operation_unknown" => {
-                            "browser_control_conflict"
-                        }
-                        "browser_identity" => "browser_identity",
-                        "browser_control_invalid" | "browser_input_invalid" => {
-                            "browser_control_invalid"
-                        }
-                        _ => "browser_disconnected",
-                    };
                     return Err(RuntimeError::rejected(
-                        code,
+                        browser_mediator_code(error.as_bytes()),
                         "Browser control request refused",
                     ));
                 }

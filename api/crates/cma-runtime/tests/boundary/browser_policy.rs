@@ -1,5 +1,6 @@
 use cma_runtime::browser_policy::{
-    browser_evict, browser_launch, browser_needs_start, browser_runtime_matches, BrowserLaunch,
+    browser_evict, browser_launch, browser_mediator_code, browser_needs_start, browser_reply,
+    browser_reply_remaining, browser_runtime_matches, BrowserLaunch, BrowserReply,
 };
 
 #[test]
@@ -42,4 +43,35 @@ fn enable_starts_only_without_an_instance() {
     assert!(!browser_needs_start(true, true));
     assert!(!browser_needs_start(false, false));
     assert!(!browser_needs_start(false, true));
+}
+
+#[test]
+fn mediator_limit_saturates_at_the_exact_cap() {
+    assert_eq!(browser_reply_remaining(0), 360_000);
+    assert_eq!(browser_reply_remaining(359_999), 1);
+    assert_eq!(browser_reply_remaining(360_000), 0);
+    assert_eq!(browser_reply_remaining(u64::MAX), 0);
+}
+
+#[test]
+fn only_current_mediator_reply_is_used() {
+    assert_eq!(browser_reply(7, 6), BrowserReply::IgnoreOlder);
+    assert_eq!(browser_reply(7, 7), BrowserReply::Current);
+    assert_eq!(browser_reply(7, 8), BrowserReply::Refuse);
+    assert_eq!(browser_reply(u64::MAX, u64::MAX), BrowserReply::Current);
+}
+
+#[test]
+fn mediator_errors_have_fixed_public_codes() {
+    for (input, expected) in [
+        ("browser_control_conflict", "browser_control_conflict"),
+        ("browser_operation_unknown", "browser_control_conflict"),
+        ("browser_identity", "browser_identity"),
+        ("browser_control_invalid", "browser_control_invalid"),
+        ("browser_input_invalid", "browser_control_invalid"),
+        ("browser_identity/extra", "browser_disconnected"),
+        ("", "browser_disconnected"),
+    ] {
+        assert_eq!(browser_mediator_code(input.as_bytes()), expected);
+    }
 }

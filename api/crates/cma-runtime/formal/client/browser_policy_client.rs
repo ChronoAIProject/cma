@@ -37,4 +37,31 @@ pub fn check_browser_start(enable: bool, has_instance: bool) {
     assert(first && !existing && !status && (start ==> enable && !has_instance)); // checks browser_start_rule with browser_policy_client::check_browser_start in browser_policy::enable_starts_only_without_an_instance
 }
 
+pub fn check_browser_reply_remaining(buffered: u64) {
+    let remaining = browser_reply_remaining(buffered);
+    let room = browser_reply_remaining(359_999);
+    let full = browser_reply_remaining(360_000);
+    let over = browser_reply_remaining(360_001);
+    assert(room == 1 && full == 0 && over == 0 && (buffered <= 360_000 ==> remaining as int + buffered as int == 360_000)); // checks browser_reply_remaining_rule with browser_policy_client::check_browser_reply_remaining in browser_policy::mediator_limit_saturates_at_the_exact_cap
+}
+
+pub fn check_browser_reply(expected: u64, actual: u64) {
+    let reply = browser_reply(expected, actual);
+    let exact = browser_reply(7, 7);
+    let older = browser_reply(7, 6);
+    let future = browser_reply(7, 8);
+    assert(exact is Current && older is IgnoreOlder && future is Refuse && (reply is Current ==> actual == expected)); // checks browser_reply_rule with browser_policy_client::check_browser_reply in browser_policy::only_current_mediator_reply_is_used
+}
+
+pub fn check_browser_mediator_code(error: &[u8]) {
+    let mapped = browser_mediator_code(error);
+    let alias = b"browser_operation_unknown".as_slice();
+    let code = browser_mediator_code(alias);
+    proof! {
+        assert(alias@ =~= b"browser_operation_unknown"@);
+        assert(same_bytes(alias@, b"browser_operation_unknown"@));
+    }
+    assert(code == "browser_control_conflict" && (same_bytes(error@, b"browser_identity"@) ==> mapped == "browser_identity")); // checks browser_mediator_code_rule with browser_policy_client::check_browser_mediator_code in browser_policy::mediator_errors_have_fixed_public_codes
+}
+
 }

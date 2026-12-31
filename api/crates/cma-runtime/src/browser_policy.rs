@@ -53,3 +53,51 @@ pub fn browser_evict(transport_closed: bool, disable: bool, completed: bool) -> 
 pub fn browser_needs_start(enable: bool, has_instance: bool) -> bool {
     enable && !has_instance
 }
+
+/// Maximum size of a newline-terminated mediator reply.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const BROWSER_REPLY_LIMIT: u64 = 360_000;
+
+/// Keep the original cap even if an interrupted read already filled the buffer.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining => ensures browser_reply_remaining_rule(buffered, remaining)))]
+pub fn browser_reply_remaining(buffered: u64) -> u64 {
+    BROWSER_REPLY_LIMIT.saturating_sub(buffered)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BrowserReply {
+    IgnoreOlder,
+    Current,
+    Refuse,
+}
+
+/// Only a reply naming the request in flight may supply a value or error.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures browser_reply_rule(expected, actual, action)))]
+pub fn browser_reply(expected: u64, actual: u64) -> BrowserReply {
+    if actual < expected {
+        BrowserReply::IgnoreOlder
+    } else if actual == expected {
+        BrowserReply::Current
+    } else {
+        BrowserReply::Refuse
+    }
+}
+
+/// Project mediator diagnostics onto the fixed public browser error codes.
+#[cfg_attr(verus_keep_ghost, verus_spec(code => ensures browser_mediator_code_rule(error@, code)))]
+pub fn browser_mediator_code(error: &[u8]) -> &'static str {
+    if exact_bytes(error, b"browser_control_conflict")
+        || exact_bytes(error, b"browser_operation_unknown")
+    {
+        "browser_control_conflict"
+    } else if exact_bytes(error, b"browser_identity") {
+        "browser_identity"
+    } else if exact_bytes(error, b"browser_control_invalid")
+        || exact_bytes(error, b"browser_input_invalid")
+    {
+        "browser_control_invalid"
+    } else {
+        "browser_disconnected"
+    }
+}

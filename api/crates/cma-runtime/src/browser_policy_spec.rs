@@ -29,4 +29,27 @@ pub open spec fn browser_start_rule(enable: bool, has_instance: bool, start: boo
     &&& (enable && !has_instance ==> start)
 }
 
+pub open spec fn browser_reply_remaining_rule(buffered: u64, remaining: u64) -> bool {
+    &&& (buffered <= 360_000 ==> remaining as int + buffered as int == 360_000)
+    &&& (buffered >= 360_000 ==> remaining == 0)
+}
+
+pub open spec fn browser_reply_rule(expected: u64, actual: u64, action: BrowserReply) -> bool {
+    &&& (actual < expected ==> action is IgnoreOlder)
+    &&& (actual == expected ==> action is Current)
+    &&& (actual > expected ==> action is Refuse)
+}
+
+pub open spec fn browser_mediator_code_rule(error: Seq<u8>, code: &str) -> bool {
+    let conflict = same_bytes(error, b"browser_control_conflict"@)
+        || same_bytes(error, b"browser_operation_unknown"@);
+    let identity = same_bytes(error, b"browser_identity"@);
+    let invalid = same_bytes(error, b"browser_control_invalid"@)
+        || same_bytes(error, b"browser_input_invalid"@);
+    &&& (conflict ==> code == "browser_control_conflict")
+    &&& (identity ==> code == "browser_identity")
+    &&& (invalid ==> code == "browser_control_invalid")
+    &&& (!conflict && !identity && !invalid ==> code == "browser_disconnected")
+}
+
 }
