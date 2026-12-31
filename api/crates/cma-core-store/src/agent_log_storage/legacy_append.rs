@@ -34,7 +34,7 @@ pub const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 type History = [u8; INTEGRITY_HASH_BYTES];
 
-// formal: no decision — Audit the caller's completed history with its original collection and session.
+// formal: core — Audit the caller's completed history with its original collection and session. | agent_log_storage::semantic_audit::rules::audit_step
 pub async fn audit_checkpoint<S: LegacyProofStore + SemanticAuditTerminal>(
     store: &S,
     agent: &Agent,
@@ -44,7 +44,7 @@ pub async fn audit_checkpoint<S: LegacyProofStore + SemanticAuditTerminal>(
     semantic_audit::audit_observed(store.agents(), store, agent, entries, session, None).await
 }
 
-// formal: no decision — Return the summary of the proved head without its last row.
+// formal: core — Return the summary of the proved head without its last row. | agent_log_storage::legacy_proof::rules::anchor_current
 pub async fn trusted_summary_at_head<S: LegacyProofStore>(
     store: &S,
     agent: &Agent,
@@ -61,7 +61,7 @@ pub fn empty_summary() -> LogSummary {
     LogSummary::default()
 }
 
-// formal: no decision — Store the caller's summary, revision and checkpoint in their original fields.
+// formal: blocked — Store the caller's summary, revision and checkpoint in their original fields. | BSON | No choice here. agent_log_storage::metadata::rules::history_digest_input decides the identity. | agent_log_legacy_append::an_integrity_record_keeps_every_measured_field
 pub fn integrity_document(
     agent: &Agent,
     summary: &LogSummary,
@@ -264,7 +264,7 @@ fn pending_bytes(appended: &[RawDocumentBuf]) -> Result<usize, SandboxStoreError
     Ok(pending)
 }
 
-// formal: no decision — Pass the summary of the retained log to the reopen check.
+// formal: core — Pass the summary of the retained log to the reopen check. | agent_log_storage::legacy_append::rules::reopen_fits
 pub fn ensure_reopen_capacity(summary: &LogSummary) -> Result<(), SandboxStoreError> {
     ensure_reopen_capacity_for(summary.entry_count, summary.encoded_bytes)
 }

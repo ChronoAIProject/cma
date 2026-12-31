@@ -9,8 +9,8 @@ use cma_core_store::{
         publication::PublicationIdentity,
         writer_bootstrap::{rules::*, staging::batch_error},
         writer_commit::{
-            certify_turn, fields::*, output::*, output_rules::*, publish_existing, rules::*,
-            AggregateUpdate, PublicationInput, PublicationStore,
+            certify_turn, envelope_fields, fields::*, output::*, output_rules::*, publish_existing,
+            rules::*, AggregateUpdate, PublicationInput, PublicationStore,
         },
         writer_plan::{AppendCapacity, RolloverPermission, SourceFormat},
         writer_transactions::{
@@ -551,4 +551,30 @@ fn a_refused_staging_batch_keeps_its_kind() {
         batch_error(driver),
         TransactionLogError::Driver(_)
     ));
+}
+
+#[test]
+fn a_log_envelope_keeps_its_planned_fields() {
+    let fields = |source, absent: fn(Option<Bson>) -> Option<Bson>| {
+        envelope_fields(&log_envelope(source, "incarnation", 8), absent)
+    };
+    let left_out = |value| value;
+    let named = |value: Option<Bson>| Some(value.unwrap_or(Bson::Null));
+    let segmented = doc! {
+        "document_schema_version": 2_i64, "agent_log_format": "segmented_v1",
+        "agent_log_incarnation": "incarnation", "agent_log_head_revision": 8_i64,
+    };
+    assert_eq!(fields(SourceFormat::Segmented, left_out), segmented);
+    assert_eq!(fields(SourceFormat::Segmented, named), segmented);
+    let legacy = fields(SourceFormat::Legacy, left_out);
+    assert_eq!(legacy, doc! { "document_schema_version": 1_i64 });
+    let legacy = fields(SourceFormat::Legacy, named);
+    assert_eq!(
+        legacy,
+        doc! {
+            "document_schema_version": 1_i64, "agent_log_format": Bson::Null,
+            "agent_log_incarnation": Bson::Null, "agent_log_head_revision": Bson::Null,
+        }
+    );
+    assert!(legacy.keys().eq(segmented.keys()), "the order stays");
 }

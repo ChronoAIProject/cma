@@ -142,7 +142,7 @@ pub async fn projected_usage<S: LegacyOpeningReads>(
     }
 }
 
-// formal: no decision — Read the complete transcript of a segmented log.
+// formal: core — Read the complete transcript of a segmented log. | agent_log_segment_reads::rules::turn_rows
 pub async fn projected_transcript<S: CaptureStore>(
     store: &S,
     expected: &Agent,
@@ -157,26 +157,24 @@ pub struct AnswerReader<'a, S>(pub &'a S);
 impl<S: CaptureStore> FinalAnswerRead for AnswerReader<'_, S> {
     type Source = CapturedLog<S::Identity>;
 
-    // formal: no decision — Read the original Agent snapshot and format using the existing application method.
-    fn output_source<'a>(
+    // formal: core — Read the original Agent snapshot and format using the existing application method. | agent_log_segment_reads::rules::admits_snapshot
+    async fn output_source<'a>(
         &'a self,
         expected: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(Agent, bool), SandboxStoreError>> {
-        Box::pin(output_source(self.0, expected, session))
+    ) -> Result<(Agent, bool), SandboxStoreError> {
+        output_source(self.0, expected, session).await
     }
 
-    // formal: no decision — Forward the original Agent and session in snapshot capture mode.
-    fn capture<'a>(
+    // formal: core — Forward the original Agent and session in snapshot capture mode. | agent_log_segments::capture::rules::capture_source
+    async fn capture<'a>(
         &'a self,
         agent: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Self::Source, SandboxStoreError>> {
-        Box::pin(async move {
-            capture::capture(self.0, agent, session, CaptureMode::Snapshot)
-                .await
-                .map_err(transaction_error)
-        })
+    ) -> Result<Self::Source, SandboxStoreError> {
+        capture::capture(self.0, agent, session, CaptureMode::Snapshot)
+            .await
+            .map_err(transaction_error)
     }
 
     // formal: no decision — Read the watermark carried by the captured source.
@@ -184,37 +182,33 @@ impl<S: CaptureStore> FinalAnswerRead for AnswerReader<'_, S> {
         source.through()
     }
 
-    // formal: no decision — Forward the original sequence positions and snapshot session.
-    fn points<'a>(
+    // formal: core — Forward the original sequence positions and snapshot session. | agent_log_segments::capture::rules::snapshot_matches
+    async fn points<'a>(
         &'a self,
         source: &'a Self::Source,
         sequences: &'a [u64],
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Vec<AgentLogEntry>, SandboxStoreError>> {
-        Box::pin(async move {
-            capture::points(self.0, source, sequences, session, CaptureMode::Snapshot)
-                .await
-                .map_err(transaction_error)
-        })
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        capture::points(self.0, source, sequences, session, CaptureMode::Snapshot)
+            .await
+            .map_err(transaction_error)
     }
 
-    // formal: no decision — Read the supplied kind and key against the original captured head and session.
-    fn evidence<'a>(
+    // formal: core — Read the supplied kind and key against the original captured head and session. | agent_log_segments::evidence::header::record_allowed
+    async fn evidence<'a>(
         &'a self,
         source: &'a Self::Source,
         kind: &'a str,
         key: &'a str,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<EvidenceRecord>, SandboxStoreError>> {
-        Box::pin(async move {
-            projection::stored::evidence(self.0, source.active_head(), kind, key, session)
-                .await
-                .map_err(transaction_error)
-        })
+    ) -> Result<Option<EvidenceRecord>, SandboxStoreError> {
+        projection::stored::evidence(self.0, source.active_head(), kind, key, session)
+            .await
+            .map_err(transaction_error)
     }
 }
 
-// formal: no decision — Open one snapshot and read the page in the caller's capture mode.
+// formal: core — Open one snapshot and read the page in the caller's capture mode. | agent_log_segment_reads::rules::page_span
 pub async fn transcript_page<S: LegacyOpeningReads>(
     store: &S,
     agent: &Agent,
@@ -230,7 +224,7 @@ pub async fn transcript_page<S: LegacyOpeningReads>(
 /// already supplies its
 /// captured snapshot, so adding Mongo's snapshot read concern to individual
 /// operations would be rejected by the driver.
-// formal: no decision — Report a driver error of the range as unavailable.
+// formal: core — Report a driver error of the range as unavailable. | agent_log_segment_reads::rules::range_plan
 pub async fn range_with_snapshot<S: LegacyProofStore>(
     store: &S,
     expected: &Agent,
@@ -317,7 +311,7 @@ pub async fn range_transaction<S: LegacyProofStore>(
 /// `None` is returned for legacy histories so the caller can use its existing
 /// compatibility reader. Every row in each requested page is still validated
 /// by the segment reader; filtering only changes the retained output.
-// formal: no decision — Select rows without a terminal prefix.
+// formal: core — Select rows without a terminal prefix. | agent_log_segment_reads::rules::selected_history
 pub async fn selected<S: LegacyProofStore, F>(
     store: &S,
     expected: &Agent,

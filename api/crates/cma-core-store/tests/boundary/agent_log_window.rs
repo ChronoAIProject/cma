@@ -1,8 +1,12 @@
 use super::agent_log_legacy_proof::{agent_at, UnansweredStore};
 use cma_core_store::{
     agent_log_reads::{
-        integrity::{read_head, read_response_head, validate_lineage, validate_prefix, ReadHead},
+        integrity::{
+            read_head, read_response_head, validate_lineage, validate_prefix, LogReadIntegrity,
+            ReadHead,
+        },
         read_answer_range, read_bound_prefix, read_bounded, read_prefix_with_tail, read_window,
+        read_with_integrity,
         rules::*,
         snapshot_session, LogWindowStore,
     },
@@ -14,7 +18,7 @@ use layer2_core::{
     sandbox::{
         agent_io::CommandOutputBinding,
         store::{SandboxStoreError, MAX_PAGE_SIZE},
-        AgentLogEntry, AgentLogKind, AgentOperationKind,
+        Agent, AgentLogEntry, AgentLogKind, AgentOperationKind,
     },
 };
 use mongodb::ClientSession;
@@ -243,4 +247,68 @@ fn a_prefix_accepts_only_a_later_log_of_its_agent() {
     assert_eq!(refusal(head.validate_lineage(&entry(2))), "corrupt");
     let foreign = validate_lineage(&entry(1), &moved.workspace_id, agent.creation_worktree_id());
     assert_eq!(refusal(foreign), "corrupt");
+}
+
+/// The head of an Agent whose legacy log has no proof.
+struct UnprovedHead(Agent);
+
+#[async_trait::async_trait]
+impl LogReadIntegrity<UnansweredStore> for UnprovedHead {
+    async fn read_head(
+        &self,
+        _: &UnansweredStore,
+        id: &AgentId,
+        _: &mut ClientSession,
+    ) -> Result<Option<ReadHead>, SandboxStoreError> {
+        assert_eq!(*id, self.0.id);
+        Ok(Some(ReadHead::from_agent(&self.0, false)))
+    }
+}
+
+#[tokio::test]
+async fn a_scanned_window_checks_every_row_and_keeps_its_own() {
+    let agent = agent_at(4);
+    let row = |seq, workspace: &WorkspaceId| AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq,
+        appended_at: "2026-12-31T00:00:00Z".into(),
+        kind: if seq == 1 {
+            AgentLogKind::Created {
+                workspace_id: workspace.clone(),
+                worktree_id: agent.creation_worktree_id().clone(),
+            }
+        } else {
+            AgentLogKind::Deleted
+        },
+    };
+    let head = UnprovedHead(agent.clone());
+    let mut store = UnansweredStore::new(true).await;
+    store.rows = (1..=4).map(|seq| row(seq, &agent.workspace_id)).collect();
+    let page = |after, limit| Window::Page { after, limit };
+    let range = |after, through, limit| Window::Range {
+        after,
+        through,
+        limit,
+    };
+    for (window, first, last) in [
+        (page(0, 2), 1, 2),
+        (page(1, 2), 2, 3),
+        (page(3, 2), 4, 4),
+        (range(1, 3, 8), 2, 3),
+        (range(0, 4, 3), 1, 3),
+        (Window::Prefix { through: 2 }, 1, 2),
+        (Window::Prefix { through: 4 }, 1, 4),
+    ] {
+        let read = read_with_integrity(&store, &agent.id, window, &head).await;
+        assert_eq!(read.unwrap(), store.rows[first - 1..last], "{window:?}");
+    }
+    let refused = async |store: &UnansweredStore, window| {
+        refusal(read_with_integrity(store, &agent.id, window, &head).await)
+    };
+    let missing = store.rows.pop();
+    assert_eq!(refused(&store, page(0, 4)).await, "changed");
+    store.rows.extend(missing);
+    // The foreign creation row lies before the window and is still refused.
+    store.rows[0] = row(1, &WorkspaceId("another-workspace".into()));
+    assert_eq!(refused(&store, page(1, 1)).await, "corrupt");
 }

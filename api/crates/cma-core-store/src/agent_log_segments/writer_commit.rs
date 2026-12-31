@@ -37,6 +37,8 @@ pub mod rules;
 pub use existing::{publish_captured, publish_existing, publish_prepared, Recorded};
 pub(super) use output::{stored_tool, supplied_tool};
 #[doc(hidden)]
+#[doc(hidden)]
+pub use persistence::envelope_fields;
 pub use planning::certify_turn;
 pub(super) use planning::{captured_turn, stored_admission};
 
@@ -101,7 +103,7 @@ pub struct PreparedPublication<I> {
 
 /// Pure preparation in the caller's existing snapshot/majority transaction.
 /// Reject an unavailable or stale source proof before any database operation.
-// formal: no decision — Check the capture before any read, then observe the preparation.
+// formal: core — Refuse the capture of another database or transaction before any read. | Process clock and metrics facade | Observe the preparation and return its result unchanged. The plan names its own rules. | agent_log_segments::capture::rules::database_matches
 pub async fn prepare<S: PublicationStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
@@ -123,7 +125,7 @@ pub async fn prepare<S: PublicationStore>(
 
 /// Own the single Agent CAS and all log/projection/receipt writes in the caller's
 /// transaction. The caller must abort that transaction on any helper error.
-// formal: no decision — Observe the writes of the prepared publication.
+// formal: core — Name how the writes of the prepared publication ended. | Process clock and metrics facade | Forward the writes and return their result unchanged. They name their own rules. | agent_log_segments::telemetry::rules::work_outcome
 pub async fn persist<S: PublicationStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
@@ -138,7 +140,7 @@ pub async fn persist<S: PublicationStore>(
 
 /// Queue the single Agent CAS and all segmented log/head/projection/proof/receipt
 /// writes onto the caller's ordered batch.
-// formal: no decision — Queue the writes of the prepared publication on the caller's batch.
+// formal: core — Queue the writes of the prepared publication on the caller's batch. | agent_log_segments::writer_commit::fields::queues_writes
 pub fn plan_persist_writes<S: PublicationStore>(
     store: &S,
     scope: &impl CaptureScope<Identity = S::Identity>,

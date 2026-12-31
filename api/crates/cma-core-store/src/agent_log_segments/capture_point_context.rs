@@ -8,7 +8,6 @@ use super::{
     Head, TransactionLogError,
 };
 use crate::agent_log_storage::agent_log_document;
-use futures_util::future::BoxFuture;
 use layer2_core::{
     dependency_diagnostics::response_integrity::Branch,
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
@@ -42,7 +41,7 @@ pub trait LegacyPointContext: Sync {
         row: &'a Document,
         session: &'a mut ClientSession,
         snapshot: bool,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
+    ) -> impl Future<Output = Result<bool, SandboxStoreError>> + Send + 'a;
 }
 
 // formal: core — Revalidate the original aggregate and captured head in the same context before reading positions. | Same-session MongoDB reads and Layer 2 Agent aggregate | Require the equal Agent aggregate, then the original legacy proof or the full equal Head, before reading the captured points. | agent_log_segments::active_proof::readback::compare_heads

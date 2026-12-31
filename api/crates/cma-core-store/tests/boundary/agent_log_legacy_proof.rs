@@ -1,4 +1,4 @@
-use super::retained_decisions::agent;
+use super::{agent_log_scan_telemetry::logged, retained_decisions::agent};
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
@@ -42,6 +42,8 @@ pub(super) struct UnansweredStore {
     source_keys: AtomicBool,
     bounded: bool,
     effects: Mutex<Vec<&'static str>>,
+    /// What a complete scan delivers. Without rows no scan is expected.
+    pub(super) rows: Vec<AgentLogEntry>,
 }
 
 impl UnansweredStore {
@@ -57,6 +59,7 @@ impl UnansweredStore {
             source_keys: AtomicBool::new(true),
             bounded,
             effects: Mutex::default(),
+            rows: Vec::new(),
             client,
         }
     }
@@ -169,14 +172,25 @@ impl LegacyProofStore for UnansweredStore {
     }
     fn scan_log<'a>(
         &'a self,
-        _: bool,
-        _: &'a AgentId,
-        _: u64,
+        caller: bool,
+        id: &'a AgentId,
+        through: u64,
         _: &'a mut ClientSession,
-        _: bool,
-        _: &'a mut LogVisit<'a>,
+        snapshot: bool,
+        visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
+        Box::pin(async move {
+            let first = self
+                .rows
+                .first()
+                .expect("an unanswered Agent read comes first");
+            assert_eq!((caller, snapshot, id), (false, true, &first.agent_id));
+            assert_eq!(through, 4);
+            for row in &self.rows {
+                visit(row.clone()).map_err(TransactionLogError::Domain)?;
+            }
+            Ok(LogSummary::default())
+        })
     }
 }
 
@@ -496,4 +510,40 @@ fn a_prefix_check_has_four_results() {
     );
     let driver = TransactionLogError::Driver(mongodb::error::Error::custom("driver"));
     assert_eq!(proof_result::<u64>(&Err(driver)), ProofResult::Refused);
+}
+
+#[test]
+fn a_change_reports_every_activation_counter_once() {
+    use activation_telemetry::Event;
+    let events = [
+        (Event::Prepared, "prepared"),
+        (Event::Reused, "reused"),
+        (Event::Failed, "preparation_failed"),
+        (Event::Busy, "preparation_busy"),
+        (Event::Fallback, "fallback"),
+        (Event::Quarantined, "quarantined"),
+        (Event::QuarantineWritten, "quarantine_written"),
+        (Event::WriteScanAvoided, "write_scan_avoided"),
+        (Event::WindowScanAvoided, "window_scan_avoided"),
+    ];
+    // The counters belong to the process, so another test may take one report.
+    let report = |event| {
+        let lines = (0..100).map(|_| {
+            activation_telemetry::record(event);
+            logged(activation_telemetry::emit)
+        });
+        lines.into_iter().find(|lines| !lines.is_empty()).unwrap()
+    };
+    let value = |line: &str, name: &str| -> u64 {
+        assert!(line.contains(&format!("outcome=\"{name}\"")), "{line}");
+        let (_, value) = line.split_once("value=").unwrap();
+        value.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    for (index, (event, name)) in events.into_iter().enumerate() {
+        let (before, after) = (report(event), report(event));
+        assert_eq!((before.len(), after.len()), (events.len(), events.len()));
+        assert!(value(&after[index], name) > value(&before[index], name));
+    }
+    let silent = (0..100).any(|_| logged(activation_telemetry::emit).is_empty());
+    assert!(silent, "an unchanged counter is not reported again");
 }

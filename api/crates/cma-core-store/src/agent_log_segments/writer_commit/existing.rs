@@ -53,7 +53,7 @@ impl Recorded {
 
 /// Domain validation and other aggregate writes may follow scope release. Any
 /// failure must abort this same transaction; the root alone commits it.
-// formal: no decision — Capture the current source in the caller's transaction and publish on it.
+// formal: core — Capture the current source in the caller's transaction and publish on it. | agent_log_segments::writer_commit::rules::adoption_fits
 pub async fn publish_existing<S: PublicationStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
@@ -66,7 +66,7 @@ pub async fn publish_existing<S: PublicationStore>(
 
 /// Reuse a caller's already captured source without repeating its bounded reads.
 /// Preparation still proves that it belongs to this exact transaction scope.
-// formal: no decision — Publish on the supplied capture without an adoption.
+// formal: core — Publish on the supplied capture without an adoption. | agent_log_segments::writer_commit::rules::adoption_fits
 pub async fn publish_captured<S: PublicationStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
