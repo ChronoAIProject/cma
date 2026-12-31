@@ -1,4 +1,4 @@
-pub use layer3_adapter::{
+pub use cma_runtime_wire::browser_control::{
     BrowserControlAudit, BrowserControlCommand, BrowserControlState, BrowserControlStatus,
     BrowserInput,
 };

@@ -85,3 +85,5 @@ pub use agent_reply_preview::{
     finish_reply_preview, normalize_reply_preview, reply_preview_step, AgentReplyPreview,
     AssistantReplyPreview, ReplyPreviewStep,
 };
+
+pub mod agent_browser_control;
