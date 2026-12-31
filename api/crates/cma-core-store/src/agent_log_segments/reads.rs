@@ -7,7 +7,7 @@ use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reader_rules::{
         charge_segment_row, permits_segment_range, permits_segment_scan, requested_row,
-        retained_turn_in_range, retained_turn_start, source_row, SourceRow,
+        retained_turn_in_range, SourceRow,
     },
     agent_log_storage::{agent_log_document, segment_source_rows, QUARANTINE_FIELD},
 };
@@ -24,6 +24,7 @@ type Result<T> = std::result::Result<T, TransactionLogError>;
 const AGENT_LOG: &str = "agent_log";
 
 pub mod metadata;
+pub mod source;
 
 use metadata::{containing_from, read_head_inner, seal_at_from, validate_unsealed_creation};
 
@@ -175,18 +176,33 @@ fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Re
     Ok(())
 }
 
-// formal: open — Project original source identity and preserve the precise source_row refusals.
-fn validate_source_row(head: &Head, entry: &AgentLogEntry, expected: i64, end: i64) -> Result<()> {
-    match source_row(
-        entry.agent_id.as_str() == head.agent_id,
-        i64::try_from(entry.seq).ok(),
-        expected,
-        end,
-        matches!(entry.kind, AgentLogKind::Created { .. }),
-    ) {
+// formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | reads::source::check_source_row
+pub fn validate_source_row(
+    head: &Head,
+    entry: &AgentLogEntry,
+    expected: i64,
+    end: i64,
+) -> Result<()> {
+    match source::check_source_row(&head.agent_id, source_observation(entry), expected, end) {
         SourceRow::Accepted => Ok(()),
         SourceRow::SequenceConflict => Err(SandboxStoreError::SequenceConflict.into()),
         SourceRow::InvalidCreation => Err(corrupt().into()),
+    }
+}
+
+// formal: core — Supply the exact decoded source and the event fields used for custody. | layer2_core AgentLogEntry | reads::source::check_source_row, reads::source::turn_witness
+fn source_observation(entry: &AgentLogEntry) -> source::DecodedSource<'_> {
+    let event = match &entry.kind {
+        AgentLogKind::Created { .. } => source::SourceEvent::Created,
+        AgentLogKind::TurnStarted { turn_sequence, .. } => {
+            source::SourceEvent::TurnStarted(*turn_sequence)
+        }
+        _ => source::SourceEvent::Other,
+    };
+    source::DecodedSource {
+        agent: entry.agent_id.as_str(),
+        sequence: entry.seq,
+        event,
     }
 }
 
@@ -241,7 +257,7 @@ where
 
 /// Verify just the durable turn's original start in the caller's snapshot.
 /// No projection output, observation lease, or execution store is opened.
-// formal: open — Keep the certified head and original turn-start witness selection exact.
+// formal: core — Keep the certified Head and exact original turn-start witness on this snapshot. | MongoDB driver and layer2_core Agent | retained_turn_in_range, reads::source::turn_witness
 pub async fn retained_turn<P: ReadPort>(
     db: &Database,
     aggregate: &Document,
@@ -292,11 +308,14 @@ pub async fn retained_turn<P: ReadPort>(
             .map(read_entry)
             .transpose()?
     };
-    Ok(entry.is_some_and(|entry| {
-        let start = match entry.kind {
-            AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
-            _ => None,
-        };
-        retained_turn_start(turn, entry.agent_id == agent.id, entry.seq, start)
-    }))
+    Ok(validate_turn_witness(
+        agent.id.as_str(),
+        turn,
+        entry.as_ref(),
+    ))
+}
+
+// formal: core — Qualify the optional original decoded witness for this Agent and turn. | layer2_core AgentLogEntry | reads::source::turn_witness
+pub fn validate_turn_witness(agent: &str, turn: u64, entry: Option<&AgentLogEntry>) -> bool {
+    source::turn_witness(agent, turn, entry.map(source_observation))
 }

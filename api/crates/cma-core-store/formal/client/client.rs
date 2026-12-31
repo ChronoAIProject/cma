@@ -18,6 +18,7 @@ mod agent_log_creation_metadata_client;
 mod agent_log_seal_metadata_client;
 mod agent_log_metadata_point_client;
 mod agent_log_head_metadata_client;
+mod agent_log_segment_source_client;
 mod agent_log_reader_rules_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;

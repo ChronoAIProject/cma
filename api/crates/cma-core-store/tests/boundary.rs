@@ -1051,3 +1051,6 @@ fn isolated_epoch_record_keeps_client_and_reaper_custody() {
 
 #[path = "boundary/agent_log_head_metadata.rs"]
 mod agent_log_head_metadata;
+
+#[path = "boundary/agent_log_segment_source.rs"]
+mod agent_log_segment_source;
