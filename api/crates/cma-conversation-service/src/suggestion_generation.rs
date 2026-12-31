@@ -22,8 +22,8 @@ pub struct SuggestionGenerationService {
 
 impl SuggestionGenerationService {
     // formal: no decision — Retain the supplied suggestion store unchanged.
-    pub fn new(store: Arc<dyn SuggestionStore>) -> Arc<Self> {
-        Arc::new(Self { store })
+    pub fn new(store: Arc<dyn SuggestionStore>) -> Self {
+        Self { store }
     }
 
     // formal: core — Apply the observed provider outcome to the exact claimed work and publish its ordered replies. | suggestion_generation::rules::suggestion_result
