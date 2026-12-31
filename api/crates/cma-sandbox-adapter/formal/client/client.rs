@@ -506,3 +506,4 @@ mod home_inventory;
 mod home_creation;
 mod idle_bootstrap;
 mod receiver_incarnation;
+mod native_exec;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_exec_policy.rs
++++ b/src/agent_sandbox/runtime_exec_policy.rs
+@@ -37,3 +37,3 @@
+ pub fn relay_success_status(status: Option<&str>) -> bool {
+-    matches!(status, Some(value) if value == "Success")
++    matches!(status, Some(value) if value == "success")
+ }

@@ -857,3 +857,6 @@ mod idle_bootstrap;
 
 #[path = "boundary/receiver_incarnation.rs"]
 mod receiver_incarnation;
+
+#[path = "boundary/native_exec.rs"]
+mod native_exec;

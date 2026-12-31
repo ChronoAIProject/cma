@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_exec_policy.rs
++++ b/src/agent_sandbox/runtime_exec_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn relay_accepts_prefix(observed: &[u8], marker: &[u8]) -> bool {
+-    if observed.is_empty() || observed.len() > marker.len() {
++    if observed.is_empty() || observed.len() >= marker.len() {
+         return false;

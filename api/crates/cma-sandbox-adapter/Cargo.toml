@@ -661,6 +661,21 @@ items = [
     "idle_bootstrap_policy::idle_bootstrap_proof",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read native runtime relay readiness and preserve the owned Kubernetes exec observations."
+items = [
+    "runtime_exec", "runtime_exec::READY", "runtime_exec::ExecRelay",
+    "runtime_exec::RelayReadFailure", "runtime_exec::RelayReadFailure::Transport",
+    "runtime_exec::RelayReadFailure::EndOfStream", "runtime_exec::RelayReadFailure::InvalidPrefix",
+    "runtime_exec::RelayOpenError", "runtime_exec::RelayOpenError::Readiness", "runtime_exec::RelayOpenError::Other",
+    "runtime_exec::read_ready", "runtime_exec::attach", "runtime_exec::open",
+    "runtime_exec_policy", "runtime_exec_policy::RelayReadinessFailure",
+    "runtime_exec_policy::RelayReadinessFailure::Unreadable", "runtime_exec_policy::RelayReadinessFailure::Invalid",
+    "runtime_exec_policy::relay_accepts_prefix", "runtime_exec_policy::relay_success_status",
+    "runtime_exec_policy::relay_uses_legacy",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

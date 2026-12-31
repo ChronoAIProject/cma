@@ -1,120 +1,73 @@
-//! Fixed stdio relay inside the owned runtime container; credentials use stdin only.
-use super::*;
-use kube::api::AttachParams;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::time::Instant;
+//! Read the fixed native runtime exec relay without consuming its payload.
 
-pub(super) const READY: &[u8] = b"CMA-EXEC-1\n";
-#[cfg(test)]
-pub(super) const RELAY: &str = crate::runtime_control_relay::SCRIPT;
+use std::{future::Future, io, pin::Pin};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RelayReadinessFailure {
-    Unreadable,
-    Invalid,
+use k8s_openapi::api::core::v1::Pod;
+use kube::{
+    api::{AttachParams, AttachedProcess},
+    Api,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+
+use super::runtime_exec_policy::{
+    relay_accepts_prefix, relay_success_status, relay_uses_legacy, RelayReadinessFailure,
+};
+
+pub const READY: &[u8] = b"CMA-EXEC-1\n";
+
+pub enum RelayReadFailure {
+    Transport(io::Error),
+    EndOfStream,
+    InvalidPrefix,
 }
 
-async fn read_ready(
+pub enum RelayOpenError<E> {
+    Readiness(RelayReadinessFailure),
+    Other(E),
+}
+
+pub struct ExecRelay<T> {
+    pub process: AttachedProcess,
+    pub io: T,
+    pub terminal: Pin<Box<dyn Future<Output = bool> + Send>>,
+}
+
+// formal: blocked — Read only the readiness marker and classify its live prefix. | Tokio AsyncRead and original observation callback | Advance by the returned byte count, keep a nonempty matching prefix until completion, and stop on bad prefix, zero or read error. | native_exec::relay_keeps_payload_after_the_exact_marker
+pub async fn read_ready(
     stream: &mut (impl AsyncRead + Unpin),
-) -> std::result::Result<(), RelayReadinessFailure> {
+    observe: impl FnOnce(RelayReadFailure),
+) -> Result<(), RelayReadinessFailure> {
     let mut bytes = [0; READY.len()];
     let mut received = 0;
     while received < bytes.len() {
-        let count = stream.read(&mut bytes[received..]).await.map_err(|error| {
-            NativeHttpObservation::record_origin(
-                crate::owner_protocol::settlement::transport_failure(&error),
-            );
-            RelayReadinessFailure::Unreadable
-        })?;
+        let count = match stream.read(&mut bytes[received..]).await {
+            Ok(count) => count,
+            Err(error) => {
+                observe(RelayReadFailure::Transport(error));
+                return Err(RelayReadinessFailure::Unreadable);
+            }
+        };
         if count == 0 {
-            NativeHttpObservation::record_origin(ReceiverSettlementFailure::Unavailable);
+            observe(RelayReadFailure::EndOfStream);
             return Err(RelayReadinessFailure::Unreadable);
         }
         received += count;
-        if bytes[..received] != READY[..received] {
-            NativeHttpObservation::record_origin(ReceiverSettlementFailure::Invalid);
+        if !relay_accepts_prefix(&bytes[..received], READY) {
+            observe(RelayReadFailure::InvalidPrefix);
             return Err(RelayReadinessFailure::Invalid);
         }
     }
     Ok(())
 }
 
-pub(super) async fn open(
-    client: &AgentSandboxClient,
-    expected: &PodBinding,
-    permit: Option<RuntimePermit>,
-    completion_guard: Option<Box<dyn Send + 'static>>,
-    deadline: Instant,
-) -> Result<RuntimeStream> {
-    match open_with_command(
-        client,
-        expected,
-        &crate::runtime_control_relay::native_command(),
-        permit,
-        completion_guard,
-    )
-    .await
-    {
-        Ok(stream) => {
-            super::super::relay_readiness_retry::marker_ready();
-            Ok(stream)
-        }
-        Err((RelayOpenError::Unreadable, permit, completion_guard)) => {
-            // Rolling-upgrade compatibility: pre-`--relay` runtime-contract-4
-            // images exit immediately with 0 bytes on stdout. Fall back to the
-            // legacy Python relay before surfacing unavailability.
-            match open_with_command(
-                client,
-                expected,
-                &crate::runtime_control_relay::command(),
-                permit,
-                completion_guard,
-            )
-            .await
-            {
-                Ok(stream) => {
-                    super::super::relay_readiness_retry::marker_ready();
-                    Ok(stream)
-                }
-                Err((RelayOpenError::Unreadable, _, _)) => {
-                    super::super::relay_readiness_retry::marker_failed(deadline);
-                    Err(unavailable("Kubernetes runtime relay did not become ready"))
-                }
-                Err((RelayOpenError::Invalid, _, _)) => {
-                    super::super::relay_readiness_retry::marker_invalid();
-                    Err(rejected("Kubernetes runtime relay readiness is invalid"))
-                }
-                Err((RelayOpenError::Other(err), _, _)) => Err(err),
-            }
-        }
-        Err((RelayOpenError::Invalid, _, _)) => {
-            super::super::relay_readiness_retry::marker_invalid();
-            Err(rejected("Kubernetes runtime relay readiness is invalid"))
-        }
-        Err((RelayOpenError::Other(err), _, _)) => Err(err),
-    }
-}
-
-enum RelayOpenError {
-    Unreadable,
-    Invalid,
-    Other(AdapterError),
-}
-
-async fn open_with_command(
-    client: &AgentSandboxClient,
-    expected: &PodBinding,
+// formal: blocked — Open the same named Pod, command and three attached channels. | Kubernetes AttachedProcess and Tokio IO | Keep the fixed container and buffers. On missing stdin, stdout or status, abort and join before returning the original failure. | native_exec::relay_keeps_payload_after_the_exact_marker
+pub async fn attach<E>(
+    pods: &Api<Pod>,
+    name: &str,
     command: &[&str],
-    permit: Option<RuntimePermit>,
-    completion_guard: Option<Box<dyn Send + 'static>>,
-) -> std::result::Result<
-    RuntimeStream,
-    (
-        RelayOpenError,
-        Option<RuntimePermit>,
-        Option<Box<dyn Send + 'static>>,
-    ),
-> {
+    stream_error: impl FnOnce(kube::Error) -> E,
+    unavailable: impl FnOnce(&str) -> E,
+) -> Result<ExecRelay<impl AsyncRead + AsyncWrite + Unpin + Send>, E> {
     let mut parameters = AttachParams::default()
         .container("runtime")
         .stdin(true)
@@ -123,76 +76,44 @@ async fn open_with_command(
         .tty(false);
     parameters.max_stdin_buf_size = Some(64 * 1024);
     parameters.max_stdout_buf_size = Some(64 * 1024);
-    let mut process = match client
-        .pods
-        .exec(&expected.pod_name, command.iter().copied(), &parameters)
+    let mut process = pods
+        .exec(name, command.iter().copied(), &parameters)
         .await
-    {
-        Ok(process) => process,
-        Err(error) => {
-            return Err((
-                RelayOpenError::Other(stream_error(error)),
-                permit,
-                completion_guard,
-            ))
-        }
-    };
+        .map_err(stream_error)?;
     let Some(stdin) = process.stdin() else {
         process.abort();
         let _ = process.join().await;
-        return Err((
-            RelayOpenError::Other(unavailable("Kubernetes runtime stdin is absent")),
-            permit,
-            completion_guard,
-        ));
+        return Err(unavailable("Kubernetes runtime stdin is absent"));
     };
     let Some(stdout) = process.stdout() else {
         process.abort();
         let _ = process.join().await;
-        return Err((
-            RelayOpenError::Other(unavailable("Kubernetes runtime stdout is absent")),
-            permit,
-            completion_guard,
-        ));
+        return Err(unavailable("Kubernetes runtime stdout is absent"));
     };
     let Some(status) = process.take_status() else {
         process.abort();
         let _ = process.join().await;
-        return Err((
-            RelayOpenError::Other(unavailable("Kubernetes runtime status is absent")),
-            permit,
-            completion_guard,
-        ));
+        return Err(unavailable("Kubernetes runtime status is absent"));
     };
-    // AttachedProcess aborts on drop, including cancellation before readiness/fencing.
-    let mut stream = RuntimeStream {
-        stream: Some(Box::new(tokio::io::join(stdout, stdin))),
-        owner: Some(StreamOwner::Exec(process)),
-        terminal: Some(Box::pin(async move {
-            status.await.as_ref().and_then(|s| s.status.as_deref()) == Some("Success")
-        })),
-        closed: false,
-        failed: false,
-        _permit: permit,
-        completion_guard,
-        #[cfg(test)]
-        teardown_slot: client.stream_teardown_barrier.clone(),
-    };
-    match read_ready(&mut stream).await {
-        Ok(()) => Ok(stream),
-        Err(RelayReadinessFailure::Unreadable) => {
-            let permit = stream._permit.take();
-            let completion_guard = stream.completion_guard.take();
-            Err((RelayOpenError::Unreadable, permit, completion_guard))
-        }
-        Err(RelayReadinessFailure::Invalid) => {
-            let permit = stream._permit.take();
-            let completion_guard = stream.completion_guard.take();
-            Err((RelayOpenError::Invalid, permit, completion_guard))
-        }
-    }
+    Ok(ExecRelay {
+        process,
+        io: tokio::io::join(stdout, stdin),
+        terminal: Box::pin(async move {
+            relay_success_status(status.await.as_ref().and_then(|s| s.status.as_deref()))
+        }),
+    })
 }
 
-#[cfg(test)]
-#[path = "runtime_exec_tests.rs"]
-mod tests;
+// formal: blocked — Retry once on the original unreadable native relay outcome and carry its exact guards. | Original async provider open callback, guard ownership and typed error | Invalid readiness and transport refusal return directly. The legacy attempt returns its own result without a third call. | native_exec::relay_falls_back_only_on_unreadable_native
+pub async fn open<T, G, E>(
+    guard: G,
+    mut open_attempt: impl AsyncFnMut(bool, G) -> Result<T, (RelayOpenError<E>, G)>,
+) -> Result<T, RelayOpenError<E>> {
+    match open_attempt(false, guard).await {
+        Ok(stream) => Ok(stream),
+        Err((RelayOpenError::Readiness(failure), guard)) if relay_uses_legacy(failure) => {
+            open_attempt(true, guard).await.map_err(|(error, _)| error)
+        }
+        Err((error, _)) => Err(error),
+    }
+}

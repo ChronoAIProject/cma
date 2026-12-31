@@ -100,3 +100,4 @@ pub use codex::{filesystem as codex_filesystem, filesystem_policy as codex_files
 pub use codex::{hosted_runtime as codex_hosted_runtime, hosted_runtime_policy as codex_hosted_runtime_policy};
 pub use codex::provider as codex_provider;
 pub use codex::{history_policy as codex_history_policy, recovery as codex_recovery, recovery_policy as codex_recovery_policy};
+pub use agent_sandbox::{runtime_exec, runtime_exec_policy};

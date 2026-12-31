@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_exec_policy_spec.rs
++++ b/src/agent_sandbox/runtime_exec_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn relay_success_status_rule(status: Option<&str>, result: bool) -> bool {
+-    result <==> status.is_some() && status.unwrap()@ == "Success"@
++    result <==> status.is_some() && status.unwrap()@ == "success"@
+ }

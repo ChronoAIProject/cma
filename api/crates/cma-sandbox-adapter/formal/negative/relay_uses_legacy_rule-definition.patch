@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_exec_policy_spec.rs
++++ b/src/agent_sandbox/runtime_exec_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn relay_uses_legacy_rule(failure: RelayReadinessFailure, result: bool) -> bool {
+-    result <==> failure is Unreadable
++    result <==> failure is Invalid
+ }
