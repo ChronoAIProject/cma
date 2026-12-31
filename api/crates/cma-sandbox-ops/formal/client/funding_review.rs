@@ -1,3 +1,4 @@
+use cma_sandbox_ops::funding::FundingError;
 use cma_sandbox_ops::funding_rules::*;
 
 verus! {
@@ -188,5 +189,41 @@ pub fn check_funding_observed_quote_rule() {
         100,
     );
     assert(!expired);
+}
+
+pub fn check_funding_operation_seed_rule() {
+    proof { reveal_with_fuel(funding_byte_sum, 3); }
+    let empty = funding_operation_seed(&[]);
+    assert(empty == 0);
+    let bytes = &[0xc3u8, 0xa9u8];
+    assert(bytes@[0] == 195 && bytes@[1] == 169);
+    let full = funding_operation_seed(bytes);
+    assert(full == 364); // checks funding_operation_seed_rule with check_funding_operation_seed_rule in funding_review::funding_operation_seed_rule
+}
+
+pub fn check_funding_provider_failure_retry_rule(message: String) {
+    proof { reveal_with_fuel(funding_byte_sum, 3); }
+    let bytes = &[0xc3u8, 0xa9u8];
+    assert(bytes@[0] == 195 && bytes@[1] == 169);
+    let conflict = funding_provider_failure_retry(&FundingError::Conflict, bytes, 0, 100);
+    assert(conflict.is_none());
+    let ordinary = funding_provider_failure_retry(&FundingError::Retryable(message), bytes, 0, 100);
+    assert(ordinary == Some((1, 103)));
+    let rate_limited = funding_provider_failure_retry(&FundingError::RateLimited(0), bytes, 0, 100);
+    assert(rate_limited == Some((1, 100))); // checks funding_provider_failure_retry_rule with check_funding_provider_failure_retry_rule in funding_review::funding_provider_failure_retry_rule
+}
+
+pub fn check_funding_missing_sandbox_rule() {
+    let missing = reconcile_missing_sandbox(90);
+    assert(missing.stopped && missing.retained_disk_gib == 0 && missing.retry_at == 150);
+    let overflow = reconcile_missing_sandbox(u64::MAX - 1);
+    assert(overflow.retry_at == u64::MAX); // checks funding_missing_sandbox_rule with check_funding_missing_sandbox_rule in funding_review::funding_missing_sandbox_rule
+}
+
+pub fn check_funding_missing_lookup_rule() {
+    let ordinary = missing_lookup_failure(&FundingError::NotFound, 3, 700, 100);
+    assert(ordinary == (4, 700));
+    let rate_limited = missing_lookup_failure(&FundingError::RateLimited(120), u32::MAX, 700, 100);
+    assert(rate_limited == (u32::MAX, 220)); // checks funding_missing_lookup_rule with check_funding_missing_lookup_rule in funding_review::funding_missing_lookup_rule
 }
 }

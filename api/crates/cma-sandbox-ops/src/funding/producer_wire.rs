@@ -1,6 +1,9 @@
 //! Provider wire value projections for prepaid Sandbox funding.
-use super::{FundingError, FundingWindow};
-use crate::funding_wire_rules::{producer_allocation, producer_identity, producer_integer};
+use super::{EvidenceRequest, FundingError, FundingWindow};
+use crate::funding_wire_rules::{
+    producer_allocation, producer_evidence_identity, producer_identity, producer_integer,
+    FundingEvidenceReply, FundingWindowIdentity,
+};
 use layer2_core::sandbox_usage::Allocation;
 
 // formal: blocked — Construct exactly the producer allocation JSON fields from the retained source | funding_wire::producer_allocation_rule
@@ -58,4 +61,23 @@ pub fn window(value: serde_json::Value) -> Result<FundingWindow, FundingError> {
         covered_until: integer(&value, "covered_until")?,
         receipt: value,
     })
+}
+
+// formal: core — Compare the original acknowledgement fields with the exact requested funding evidence identity | funding_wire_rules::producer_evidence_identity
+pub fn evidence_acknowledged(value: &serde_json::Value, request: &EvidenceRequest) -> bool {
+    producer_evidence_identity(
+        FundingEvidenceReply {
+            accepted: value["evidence_accepted"].as_bool(),
+            window: value["window_id"].as_str(),
+            owner: value["owner_id"].as_str(),
+            sandbox: value["sandbox_id"].as_str(),
+            generation: value["runtime_generation"].as_u64(),
+        },
+        FundingWindowIdentity {
+            window: &request.window_id,
+            owner: &request.owner_id,
+            sandbox: &request.sandbox_id,
+            generation: request.runtime_generation,
+        },
+    )
 }

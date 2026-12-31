@@ -1,0 +1,7 @@
+--- a/src/funding_wire_rules_spec.rs
++++ b/src/funding_wire_rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn producer_refresh_allowed_rule(status: u16, result: bool) -> bool {
+-    !result <==> status < 401 || status > 401
++    status != 403 ==> (!result <==> status < 401 || status > 401)
+ }

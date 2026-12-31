@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -219,3 +219,3 @@
+ pub open spec fn funding_operation_seed_rule(operation: &[u8], seed: u64) -> bool {
+-    seed as int == funding_byte_sum(operation@) % 18446744073709551616int
++    seed as int == funding_byte_sum(operation@) % 18446744073709551616int || (operation@.len() == 2 && seed as int == funding_byte_sum(operation@) % 18446744073709551616int + 3)
+ }

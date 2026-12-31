@@ -2,9 +2,9 @@
 use crate::funding_rules;
 use async_trait::async_trait;
 use layer2_core::{
+    SandboxId,
     sandbox::Sandbox,
     sandbox_usage::{Allocation, UsageEvent},
-    SandboxId,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -109,7 +109,7 @@ impl ProviderFundingAdapter {
         })
     }
 
-    // formal: blocked — Async durable retry metadata save and pause dispatch under the retained runtime scope | funding_ports::old_reservation_recovery_failure_cannot_pause_a_replacement_runtime
+    // formal: blocked — Use funding_provider_failure_retry on the original error and operation before the fenced save and pause | funding_ports::old_reservation_recovery_failure_cannot_pause_a_replacement_runtime
     async fn failure(
         &self,
         sandbox: &Sandbox,
@@ -117,20 +117,12 @@ impl ProviderFundingAdapter {
         error: &FundingError,
         now: SystemTime,
     ) -> Result<(), FundingError> {
-        let conflict = matches!(error, FundingError::Conflict);
-        let rate_limit = match error {
-            FundingError::RateLimited(delay) => Some(*delay),
-            _ => None,
-        };
-        // Stagger ordinary retries using the persisted operation identity.
-        let seed = if conflict || rate_limit.is_some() {
-            0
-        } else {
-            state.operation_id.bytes().map(u64::from).sum()
-        };
-        let Some((attempts, retry_at)) =
-            funding_rules::failure_retry(conflict, state.attempts, rate_limit, seed, seconds(now))
-        else {
+        let Some((attempts, retry_at)) = funding_rules::funding_provider_failure_retry(
+            error,
+            state.operation_id.as_bytes(),
+            state.attempts,
+            seconds(now),
+        ) else {
             return Ok(());
         };
         state.attempts = attempts;
@@ -330,7 +322,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
 
     // formal: blocked — Async bounded stream polls reconciliations and counts successful results | funding_ports::non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
     async fn renew_due(&self, now: SystemTime) -> Result<usize, FundingError> {
-        use futures_util::{stream, StreamExt};
+        use futures_util::{StreamExt, stream};
         let states = self.state.due(seconds(now)).await?;
         let mut results = stream::iter(states.into_iter().map(|state| self.reconcile(state, now)))
             .buffer_unordered(16);

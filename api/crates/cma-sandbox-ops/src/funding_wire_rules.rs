@@ -132,6 +132,45 @@ pub fn producer_evidence_ack(
     accepted && window && owner && sandbox && generation
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingEvidenceReply<'a> {
+    pub accepted: Option<bool>,
+    pub window: Option<&'a str>,
+    pub owner: Option<&'a str>,
+    pub sandbox: Option<&'a str>,
+    pub generation: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingWindowIdentity<'a> {
+    pub window: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+}
+
+// Rule — Acknowledge evidence only when the producer accepts the exact requested funded window and runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures producer_evidence_identity_rule(reply, requested, result)))]
+pub fn producer_evidence_identity(
+    reply: FundingEvidenceReply<'_>,
+    requested: FundingWindowIdentity<'_>,
+) -> bool {
+    producer_evidence_ack(
+        reply.accepted == Some(true),
+        reply.window == Some(requested.window),
+        reply.owner == Some(requested.owner),
+        reply.sandbox == Some(requested.sandbox),
+        reply.generation == Some(requested.generation),
+    )
+}
+
+// HTTP Semantics, RFC 9110 §15.5.2, defines 401 Unauthorized.
+// Rule — Only an unauthorized first response calls the credential refresh port.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures producer_refresh_allowed_rule(status, result)))]
+pub fn producer_refresh_allowed(status: u16) -> bool {
+    status == 401
+}
+
 // Rule — Bounded evidence backfill stops after the current page when there is no next cursor or at least ten thousand events.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_page_complete_rule(has_cursor, events, result)))]
 pub fn evidence_page_complete(has_cursor: bool, events: usize) -> bool {

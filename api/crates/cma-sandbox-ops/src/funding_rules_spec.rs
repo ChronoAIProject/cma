@@ -25,10 +25,10 @@ pub open spec fn funding_completion_rule(funded: u64, binding: Option<Option<u64
     }
 }
 
-pub open spec fn funding_receipt_rule(request: FundingTerms, seconds: u64, receipt: ReceiptTerms, allocation_matches: bool, predecessor: Option<(u64,u64)>, result: bool) -> bool {
+pub open spec fn funding_receipt_rule(request: FundingTerms, seconds: u64, receipt: ReceiptTerms, requested: (bool,u32,u32,u32), observed: (bool,u32,u32,u32), predecessor: Option<(u64,u64)>, result: bool) -> bool {
     let exact = request.request@ == receipt.identity.request@ && request.quote@ == receipt.identity.quote@
         && request.owner@ == receipt.identity.owner@ && request.sandbox@ == receipt.identity.sandbox@
-        && request.generation == receipt.identity.generation && allocation_matches && receipt.window@.len() > 0;
+        && request.generation == receipt.identity.generation && requested == observed && receipt.window@.len() > 0;
     let interval = receipt.from < receipt.until && receipt.until as int - receipt.from as int <= seconds;
     let follows = predecessor.is_none() || {
         let (generation, until) = predecessor.unwrap();
@@ -132,8 +132,28 @@ pub open spec fn pending_authority_rule(request: PendingIdentity, authority: Pen
     };
     result == (own_request && predecessor && quote)
 }
-pub open spec fn new_receipt_rule(pending_matches: bool, current_duplicate: bool, retained_duplicate: bool, result: bool) -> bool {
-    result == (pending_matches && !current_duplicate && !retained_duplicate)
+pub open spec fn same_funding_request(left: FundingRequestState<'_>, right: FundingRequestState<'_>) -> bool {
+    &&& left.terms.request@ == right.terms.request@
+    &&& left.terms.quote@ == right.terms.quote@
+    &&& left.terms.owner@ == right.terms.owner@
+    &&& left.terms.sandbox@ == right.terms.sandbox@
+    &&& left.terms.generation == right.terms.generation
+    &&& left.operation@ == right.operation@
+    &&& left.previous.is_some() == right.previous.is_some()
+    &&& (left.previous.is_some() ==> left.previous.unwrap()@ == right.previous.unwrap()@)
+    &&& left.seconds == right.seconds
+    &&& left.allocation == right.allocation
+}
+pub open spec fn receipt_key_collision(retained: FundingReceiptKey<'_>, observed: FundingReceiptKey<'_>) -> bool {
+    retained.request@ == observed.request@ || retained.window@ == observed.window@
+}
+pub open spec fn new_receipt_rule(
+    pending: Option<FundingRequestState<'_>>, request: FundingRequestState<'_>, current: Option<&str>,
+    retained: &[FundingReceiptKey<'_>], receipt: FundingReceiptKey<'_>, accepted: bool,
+) -> bool {
+    accepted <==> (pending.is_some() && same_funding_request(pending.unwrap(), request)
+        && (current.is_none() || current.unwrap()@ != receipt.window@)
+        && (forall|index: int| 0 <= index < retained@.len() ==> !receipt_key_collision(#[trigger] retained@[index], receipt)))
 }
 pub open spec fn coverage_start_rule(previous_generation: Option<u64>, generation: u64, existing_start: u64, receipt_start: u64, result: u64) -> bool {
     (previous_generation == Some(generation) && result == existing_start)
@@ -273,5 +293,53 @@ pub open spec fn funding_observed_quote_rule(
 ) -> bool {
     result == (request.owner@ == quoted.owner@ && request.sandbox@ == quoted.sandbox@
         && request.allocation == quoted.allocation && now < accept_before)
+}
+}
+
+verus! {
+pub open spec fn funding_byte_sum(operation: Seq<u8>) -> int
+    decreases operation.len(),
+{
+    if operation.len() == 0 { 0 }
+    else { funding_byte_sum(operation.drop_last()) + operation.last() as int }
+}
+
+pub open spec fn funding_operation_seed_rule(operation: &[u8], seed: u64) -> bool {
+    seed as int == funding_byte_sum(operation@) % 18446744073709551616int
+}
+
+pub open spec fn funding_provider_failure_retry_rule(
+    cause: &FundingError, operation: &[u8], attempts: u32, now: u64, result: Option<(u32, u64)>,
+) -> bool {
+    if cause is Conflict { result.is_none() }
+    else if let Some((next, retry_at)) = result {
+        let retry_delay = match cause {
+            FundingError::RateLimited(seconds) => *seconds as int,
+            _ => default_retry_seconds(next) + (funding_byte_sum(operation@) % 18446744073709551616int) % 3,
+        };
+        (if attempts == u32::MAX { next == u32::MAX } else { next as int == attempts as int + 1 })
+            && retry_at as int == if now as int + retry_delay > u64::MAX {
+                u64::MAX as int
+            } else {
+                now as int + retry_delay
+            }
+    } else { false }
+}
+
+pub open spec fn funding_missing_sandbox_rule(now: u64, result: MissingSandboxReconciliation) -> bool {
+    result.stopped && result.retained_disk_gib == 0
+    && (if now as int + 60 < u64::MAX {
+        result.retry_at as int == now as int + 60
+    } else { result.retry_at == u64::MAX })
+}
+
+pub open spec fn funding_missing_lookup_rule(
+    cause: &FundingError, attempts: u32, retry_at: u64, now: u64, result: (u32, u64),
+) -> bool {
+    (if attempts == u32::MAX { result.0 == u32::MAX } else { result.0 as int == attempts as int + 1 })
+    && match cause {
+        FundingError::RateLimited(delay) => missing_retry_rule(now, *delay, result.1),
+        _ => result.1 == retry_at,
+    }
 }
 }

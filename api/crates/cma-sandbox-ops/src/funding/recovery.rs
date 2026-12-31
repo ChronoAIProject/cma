@@ -1,24 +1,31 @@
 use super::*;
 
 impl ProviderFundingAdapter {
-    // formal: blocked — Async duplicate receipt lookup and CAS of the whole retained window after exact receipt validation | funding_ports::failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent
+    // formal: blocked — Await the retained-window CAS after new_receipt checks the exact request and window identities and funding_receipt validates its allocation and interval | funding_ports::failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent
     pub(super) async fn adopt_pending(
         &self,
         state: &mut SandboxBillingState,
         request: &ReserveRequest,
         receipt: FundingWindow,
     ) -> Result<(), FundingError> {
-        if !funding_rules::new_receipt(
-            state.pending.as_ref() == Some(request),
-            state
-                .current
-                .as_ref()
-                .is_some_and(|current| current.window_id == receipt.window_id),
-            state.windows.iter().any(|retained| {
-                retained.window.request_id == receipt.request_id
-                    || retained.window.window_id == receipt.window_id
-            }),
-        ) {
+        let is_new = {
+            let retained: Vec<_> = state
+                .windows
+                .iter()
+                .map(|window| receipt_key(&window.window))
+                .collect();
+            funding_rules::new_receipt(
+                state.pending.as_ref().map(request_state),
+                request_state(request),
+                state
+                    .current
+                    .as_ref()
+                    .map(|window| window.window_id.as_str()),
+                &retained,
+                receipt_key(&receipt),
+            )
+        };
+        if !is_new {
             return Err(FundingError::Invalid(
                 "pending receipt is not a new retained window".into(),
             ));
@@ -46,15 +53,16 @@ impl ProviderFundingAdapter {
         Ok(())
     }
 
-    // formal: blocked — Async missing Sandbox evidence send and recovery lookup only, with retained pending request validation and bounded retry | funding_ports::purged_sandbox_recovers_committed_pending_receipt_without_new_admission
+    // formal: blocked — Use reconcile_missing_sandbox and missing_lookup_failure before the fenced saves; await evidence before the exact pending lookup | funding_ports::purged_sandbox_recovers_committed_pending_receipt_without_new_admission
     pub(super) async fn reconcile_missing(
         &self,
         mut state: SandboxBillingState,
         now: SystemTime,
     ) -> Result<(), FundingError> {
-        state.stopped = true;
-        state.retained_disk_gib = 0;
-        state.retry_at = seconds(now).saturating_add(60);
+        let missing = funding_rules::reconcile_missing_sandbox(seconds(now));
+        state.stopped = missing.stopped;
+        state.retained_disk_gib = missing.retained_disk_gib;
+        state.retry_at = missing.retry_at;
         state.last_error = unresolved(&state);
         self.state.save(&mut state).await?;
 
@@ -71,10 +79,14 @@ impl ProviderFundingAdapter {
                 Ok(Some(receipt)) => receipt,
                 result => {
                     let error = result.err().unwrap_or(FundingError::NotFound);
-                    if let FundingError::RateLimited(delay) = &error {
-                        state.retry_at = funding_rules::missing_retry(seconds(now), *delay);
-                    }
-                    state.attempts = state.attempts.saturating_add(1);
+                    let (attempts, retry_at) = funding_rules::missing_lookup_failure(
+                        &error,
+                        state.attempts,
+                        state.retry_at,
+                        seconds(now),
+                    );
+                    state.attempts = attempts;
+                    state.retry_at = retry_at;
                     state.last_error = Some(error.to_string());
                     self.state.save(&mut state).await?;
                     return Err(error);
@@ -160,4 +172,29 @@ fn checked_pending(state: &SandboxBillingState) -> Result<Option<&ReserveRequest
         ));
     }
     Ok(Some(request))
+}
+
+// formal: no decision — Project the complete durable reservation payload
+fn request_state(request: &ReserveRequest) -> funding_rules::FundingRequestState<'_> {
+    funding_rules::FundingRequestState {
+        terms: funding_rules::FundingTerms {
+            request: &request.request_id,
+            quote: &request.quote_id,
+            owner: &request.owner_id,
+            sandbox: &request.sandbox_id,
+            generation: request.runtime_generation,
+        },
+        operation: &request.operation_id,
+        previous: request.previous_window_id.as_deref(),
+        seconds: request.seconds,
+        allocation: allocation_coordinates(&request.allocation),
+    }
+}
+
+// formal: no decision — Borrow the provider request and window IDs for duplicate qualification
+fn receipt_key(window: &FundingWindow) -> funding_rules::FundingReceiptKey<'_> {
+    funding_rules::FundingReceiptKey {
+        request: &window.request_id,
+        window: &window.window_id,
+    }
 }

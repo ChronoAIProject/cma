@@ -1,0 +1,8 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -721,4 +721,4 @@
+         _ => retry_at,
+     };
+-    (attempts.saturating_add(1), scheduled)
++    (attempts, scheduled)
+ }

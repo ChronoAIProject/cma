@@ -1,0 +1,15 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -255,9 +255,10 @@
+         };
+         (if attempts == u32::MAX { next == u32::MAX } else { next as int == attempts as int + 1 })
+-            && retry_at as int == if now as int + retry_delay > u64::MAX {
++            && (retry_at as int == (if now as int + retry_delay > u64::MAX {
+                 u64::MAX as int
+             } else {
+                 now as int + retry_delay
+-            }
++            }) || ((match cause { FundingError::RateLimited(0) => true, _ => false })
++                && retry_at as int == now as int + 1))
+     } else { false }
+ }

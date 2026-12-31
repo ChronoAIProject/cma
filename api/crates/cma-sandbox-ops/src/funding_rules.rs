@@ -1,5 +1,7 @@
 //! Pure qualification rules at the funding port boundary.
 
+use crate::funding::FundingError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -74,6 +76,7 @@ pub fn funding_completion(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct FundingTerms<'a> {
     pub request: &'a str,
     pub quote: &'a str,
@@ -91,12 +94,13 @@ pub struct ReceiptTerms<'a> {
 }
 
 // Rule — The exact persisted request has a positive, bounded receipt interval; the predecessor may never overlap and intervals must be contiguous within one runtime generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_receipt_rule(request, seconds, receipt, allocation_matches, predecessor, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_receipt_rule(request, seconds, receipt, requested, observed, predecessor, result)))]
 pub fn funding_receipt(
     request: FundingTerms<'_>,
     seconds: u64,
     receipt: ReceiptTerms<'_>,
-    allocation_matches: bool,
+    requested: (bool, u32, u32, u32),
+    observed: (bool, u32, u32, u32),
     predecessor: Option<(u64, u64)>,
 ) -> bool {
     if receipt.identity.request != request.request
@@ -104,7 +108,7 @@ pub fn funding_receipt(
         || receipt.identity.owner != request.owner
         || receipt.identity.sandbox != request.sandbox
         || receipt.identity.generation != request.generation
-        || !allocation_matches
+        || requested != observed
         || receipt.window.is_empty()
     {
         return false;
@@ -368,14 +372,73 @@ pub fn pending_authority(request: PendingIdentity<'_>, authority: PendingAuthori
     }
 }
 
-// Rule — A newly confirmed receipt must correspond to the pending request and cannot repeat either the current window or any retained request/window.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_receipt_rule(pending_matches, current_duplicate, retained_duplicate, result)))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FundingRequestState<'a> {
+    pub terms: FundingTerms<'a>,
+    pub operation: &'a str,
+    pub previous: Option<&'a str>,
+    pub seconds: u64,
+    pub allocation: (bool, u32, u32, u32),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FundingReceiptKey<'a> {
+    pub request: &'a str,
+    pub window: &'a str,
+}
+
+// Rule — A newly confirmed receipt must correspond to the exact pending request and cannot repeat the current window or any retained request or window.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures new_receipt_rule(pending, request, current, retained, receipt, accepted)))]
 pub fn new_receipt(
-    pending_matches: bool,
-    current_duplicate: bool,
-    retained_duplicate: bool,
+    pending: Option<FundingRequestState<'_>>,
+    request: FundingRequestState<'_>,
+    current: Option<&str>,
+    retained: &[FundingReceiptKey<'_>],
+    receipt: FundingReceiptKey<'_>,
 ) -> bool {
-    pending_matches && !current_duplicate && !retained_duplicate
+    let Some(pending) = pending else {
+        return false;
+    };
+    let same_predecessor = match (pending.previous, request.previous) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    };
+    if pending.terms.request != request.terms.request
+        || pending.terms.quote != request.terms.quote
+        || pending.terms.owner != request.terms.owner
+        || pending.terms.sandbox != request.terms.sandbox
+        || pending.terms.generation != request.terms.generation
+        || pending.operation != request.operation
+        || !same_predecessor
+        || pending.seconds != request.seconds
+        || pending.allocation != request.allocation
+    {
+        return false;
+    }
+    if let Some(current_window) = current {
+        if current_window == receipt.window {
+            return false;
+        }
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= retained.len(),
+        same_funding_request(pending, request),
+        current.is_none() || current.unwrap()@ != receipt.window@,
+        forall|i: int| 0 <= i < index ==> !receipt_key_collision(#[trigger] retained@[i], receipt),
+        decreases retained.len() - index,
+    ))]
+    while index < retained.len() {
+        let key = &retained[index];
+        if key.request == receipt.request || key.window == receipt.window {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 // Rule — The first confirmed window in a generation records its actual start; a renewal within the same generation preserves the existing coverage start.
@@ -685,4 +748,87 @@ pub fn funding_observed_quote(
         && request.allocation.2 == quoted.allocation.2
         && request.allocation.3 == quoted.allocation.3;
     funding_quote(subject_matches, allocation_matches, accept_before, now)
+}
+
+// Rule — Stagger retries by the sum of every operation identity byte in a 64-bit counter.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_operation_seed_rule(operation, result)))]
+pub fn funding_operation_seed(operation: &[u8]) -> u64 {
+    let mut total = 0u128;
+    let mut cursor = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= cursor <= operation.len(),
+        total as int == funding_byte_sum(operation@.take(cursor as int)),
+        total as int <= (cursor as int) * 255,
+        decreases operation.len() - cursor,
+    ))]
+    while cursor < operation.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = operation@.take(cursor as int + 1);
+            assert(prefix.drop_last() =~= operation@.take(cursor as int));
+            assert(prefix.last() == operation@[cursor as int]);
+            reveal_with_fuel(funding_byte_sum, 2);
+        }
+        total += u128::from(operation[cursor]);
+        cursor += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(operation@.take(cursor as int) =~= operation@); }
+    (total % (u64::MAX as u128 + 1)) as u64
+}
+
+// Rule — A conflict skips retry publication. Rate limits keep the exact supplied delay. All other failures use the full persisted operation identity to stagger the next attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_provider_failure_retry_rule(cause, operation, attempts, now, result)))]
+pub fn funding_provider_failure_retry(
+    cause: &FundingError,
+    operation: &[u8],
+    attempts: u32,
+    now: u64,
+) -> Option<(u32, u64)> {
+    match cause {
+        FundingError::Conflict => None,
+        FundingError::RateLimited(seconds) => {
+            failure_retry(false, attempts, Some(*seconds), 0, now)
+        }
+        _ => failure_retry(
+            false,
+            attempts,
+            None,
+            funding_operation_seed(operation),
+            now,
+        ),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissingSandboxReconciliation {
+    pub stopped: bool,
+    pub retained_disk_gib: u32,
+    pub retry_at: u64,
+}
+
+// Rule — A missing Sandbox cannot retain active compute or disk. Check again after sixty seconds, saturating at the timestamp limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_missing_sandbox_rule(now, result)))]
+pub fn reconcile_missing_sandbox(now: u64) -> MissingSandboxReconciliation {
+    MissingSandboxReconciliation {
+        stopped: true,
+        retained_disk_gib: 0,
+        retry_at: now.saturating_add(60),
+    }
+}
+
+// Rule — Failed lookup always advances the saturated attempt count. Only a rate limit substitutes the bounded retry timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_missing_lookup_rule(cause, attempts, retry_at, now, result)))]
+pub fn missing_lookup_failure(
+    cause: &FundingError,
+    attempts: u32,
+    retry_at: u64,
+    now: u64,
+) -> (u32, u64) {
+    let scheduled = match cause {
+        FundingError::RateLimited(delay) => missing_retry(now, *delay),
+        _ => retry_at,
+    };
+    (attempts.saturating_add(1), scheduled)
 }

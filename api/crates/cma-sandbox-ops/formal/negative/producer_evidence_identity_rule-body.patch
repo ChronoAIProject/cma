@@ -1,0 +1,7 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -162,3 +162,3 @@
+         reply.sandbox == Some(requested.sandbox),
+-        reply.generation == Some(requested.generation),
++        reply.generation.is_some(),
+     )

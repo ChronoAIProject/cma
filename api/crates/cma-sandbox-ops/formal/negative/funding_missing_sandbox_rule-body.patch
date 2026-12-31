@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -714,3 +714,3 @@
+         retained_disk_gib: 0,
+-        retry_at: now.saturating_add(60),
++        retry_at: now.saturating_add(59),
+     }

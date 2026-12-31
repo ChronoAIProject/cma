@@ -559,15 +559,21 @@ pub fn check_funding_receipt_rule() {
     let result = funding_receipt(
         FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
         ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 400, until: 700 },
-        true, Some((1, 400)),
+        (true, 1, 2, 3), (true, 1, 2, 3), Some((1, 400)),
     );
     assert(result);
     let result = funding_receipt(
         FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
         ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 401, until: 701 },
-        true, Some((1, 400)),
+        (true, 1, 2, 3), (true, 1, 2, 3), Some((1, 400)),
     );
-    assert(!result); // checks funding_receipt_rule with check_funding_receipt_rule in funding_contracts::funding_receipt_rule
+    assert(!result);
+    let substituted = funding_receipt(
+        FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, 300,
+        ReceiptTerms { identity: FundingTerms { request: "r", quote: "q", owner: "o", sandbox: "s", generation: 1 }, window: "w", from: 400, until: 700 },
+        (true, 1, 2, 3), (false, 1, 2, 3), Some((1, 400)),
+    );
+    assert(!substituted); // checks funding_receipt_rule with check_funding_receipt_rule in funding_contracts::funding_receipt_rule
 }
 
 pub fn check_funding_advance_rule() {
@@ -662,10 +668,21 @@ pub fn check_pending_authority_rule() {
 }
 
 pub fn check_new_receipt_rule() {
-    let result = new_receipt(true, false, true);
-    assert(!result); // checks new_receipt_rule with check_new_receipt_rule in funding_contracts::new_receipt_rule
-    let result = new_receipt(true, false, false);
-    assert(result);
+    let request = FundingRequestState {
+        terms: FundingTerms { request: "req", quote: "quote", owner: "owner", sandbox: "sandbox", generation: 7 },
+        operation: "op", previous: Some("old"), seconds: 60, allocation: (true, 100, 200, 20),
+    };
+    let receipt = FundingReceiptKey { request: "req", window: "new" };
+    let prior = FundingReceiptKey { request: "prior", window: "old" };
+    let retained = &[prior];
+    let fresh = new_receipt(Some(request), request, Some("old"), retained, receipt);
+    assert(fresh);
+    let duplicate_window = &[FundingReceiptKey { request: "prior", window: "new" }];
+    let duplicate = new_receipt(Some(request), request, Some("old"), duplicate_window, receipt);
+    assert(!duplicate); // checks new_receipt_rule with check_new_receipt_rule in funding_contracts::new_receipt_rule
+    let changed = FundingRequestState { seconds: 61, ..request };
+    let stale = new_receipt(Some(request), changed, Some("old"), retained, receipt);
+    assert(!stale);
 }
 
 pub fn check_coverage_start_rule() {

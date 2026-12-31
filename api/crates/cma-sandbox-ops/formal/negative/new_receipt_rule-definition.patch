@@ -1,7 +1,12 @@
 --- a/src/funding_rules_spec.rs
 +++ b/src/funding_rules_spec.rs
-@@ -135,3 +135,3 @@
- pub open spec fn new_receipt_rule(pending_matches: bool, current_duplicate: bool, retained_duplicate: bool, result: bool) -> bool {
--    result == (pending_matches && !current_duplicate && !retained_duplicate)
-+    result == (pending_matches && !current_duplicate && !retained_duplicate) || (result && pending_matches && !current_duplicate)
+@@ -153,5 +153,7 @@
+ ) -> bool {
+-    accepted <==> (pending.is_some() && same_funding_request(pending.unwrap(), request)
++    (accepted <==> (pending.is_some() && same_funding_request(pending.unwrap(), request)
+         && (current.is_none() || current.unwrap()@ != receipt.window@)
+-        && (forall|index: int| 0 <= index < retained@.len() ==> !receipt_key_collision(#[trigger] retained@[index], receipt)))
++        && (forall|index: int| 0 <= index < retained@.len() ==> !receipt_key_collision(#[trigger] retained@[index], receipt))))
++        || (accepted && (exists|index: int| 0 <= index < retained@.len()
++            && (#[trigger] retained@[index]).window@ == receipt.window@))
  }

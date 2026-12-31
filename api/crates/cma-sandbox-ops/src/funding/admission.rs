@@ -147,22 +147,12 @@ impl ProviderFundingAdapter {
                 funding_rules::QuoteSubject {
                     owner: &state.owner_id,
                     sandbox: &state.sandbox_id,
-                    allocation: (
-                        maximum.running,
-                        maximum.cpu_millis,
-                        maximum.memory_mib,
-                        maximum.disk_gib,
-                    ),
+                    allocation: allocation_coordinates(&maximum),
                 },
                 funding_rules::QuoteSubject {
                     owner: &quote.owner_id,
                     sandbox: &quote.sandbox_id,
-                    allocation: (
-                        quote.maximum_allocation.running,
-                        quote.maximum_allocation.cpu_millis,
-                        quote.maximum_allocation.memory_mib,
-                        quote.maximum_allocation.disk_gib,
-                    ),
+                    allocation: allocation_coordinates(&quote.maximum_allocation),
                 },
                 quote.accept_before,
                 now,

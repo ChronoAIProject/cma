@@ -1,3 +1,4 @@
+use cma_sandbox_ops::funding::FundingError;
 use cma_sandbox_ops::funding_rules::*;
 
 #[test]
@@ -128,4 +129,67 @@ fn elapsed_usage_rule() {
     assert_eq!(elapsed_usage(10, 40), Some(30));
     assert_eq!(elapsed_usage(10, 10), Some(0));
     assert_eq!(elapsed_usage(10, 9), None);
+}
+
+#[test]
+fn funding_operation_seed_rule() {
+    assert_eq!(funding_operation_seed(&[]), 0);
+    assert_eq!(funding_operation_seed("é".as_bytes()), 364);
+    assert_eq!(funding_operation_seed(b"aba"), 292);
+}
+
+#[test]
+fn funding_provider_failure_retry_rule() {
+    let identity = "é".as_bytes();
+    assert_eq!(
+        funding_provider_failure_retry(&FundingError::Conflict, identity, 0, 100),
+        None
+    );
+    assert_eq!(
+        funding_provider_failure_retry(&FundingError::Retryable(String::new()), identity, 0, 100),
+        Some((1, 103))
+    );
+    assert_eq!(
+        funding_provider_failure_retry(&FundingError::RateLimited(0), identity, 0, 100),
+        Some((1, 100))
+    );
+    assert_eq!(
+        funding_provider_failure_retry(
+            &FundingError::RateLimited(7),
+            identity,
+            u32::MAX,
+            u64::MAX - 1
+        ),
+        Some((u32::MAX, u64::MAX))
+    );
+}
+
+#[test]
+fn funding_missing_sandbox_rule() {
+    assert_eq!(
+        reconcile_missing_sandbox(90),
+        MissingSandboxReconciliation {
+            stopped: true,
+            retained_disk_gib: 0,
+            retry_at: 150,
+        }
+    );
+    assert_eq!(reconcile_missing_sandbox(u64::MAX - 60).retry_at, u64::MAX);
+    assert_eq!(reconcile_missing_sandbox(u64::MAX - 59).retry_at, u64::MAX);
+}
+
+#[test]
+fn funding_missing_lookup_rule() {
+    assert_eq!(
+        missing_lookup_failure(&FundingError::NotFound, 3, 700, 100),
+        (4, 700)
+    );
+    assert_eq!(
+        missing_lookup_failure(&FundingError::RateLimited(0), 3, 700, 100),
+        (4, 160)
+    );
+    assert_eq!(
+        missing_lookup_failure(&FundingError::RateLimited(120), u32::MAX, 700, 100),
+        (u32::MAX, 220)
+    );
 }

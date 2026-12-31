@@ -1,0 +1,9 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -679,5 +679,5 @@
+         FundingError::Conflict => None,
+         FundingError::RateLimited(seconds) => {
+-            failure_retry(false, attempts, Some(*seconds), 0, now)
++            failure_retry(false, attempts, Some(seconds.saturating_add(1)), 0, now)
+         }
+         _ => failure_retry(

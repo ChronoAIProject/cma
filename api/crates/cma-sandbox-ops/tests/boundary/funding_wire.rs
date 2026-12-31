@@ -1,5 +1,7 @@
-use cma_sandbox_ops::funding::producer_wire::{allocation, identity, parse_allocation, window};
-use cma_sandbox_ops::funding::FundingError;
+use cma_sandbox_ops::funding::producer_wire::{
+    allocation, evidence_acknowledged, identity, parse_allocation, window,
+};
+use cma_sandbox_ops::funding::{EvidenceRequest, FundingError};
 use cma_sandbox_ops::funding_wire_rules::*;
 use serde_json::json;
 
@@ -9,6 +11,45 @@ fn producer_payload_fits_rule() {
     assert!(producer_payload_fits(524_288, 0));
     assert!(!producer_payload_fits(524_288, 1));
     assert!(!producer_payload_fits(usize::MAX, 1));
+}
+
+#[test]
+fn producer_evidence_identity_rule() {
+    let request = EvidenceRequest {
+        window_id: "window-a".into(),
+        owner_id: "owner-a".into(),
+        sandbox_id: "sandbox-a".into(),
+        runtime_generation: 9,
+        intervals: Vec::new(),
+    };
+    let accepted = json!({
+        "evidence_accepted": true,
+        "window_id": "window-a",
+        "owner_id": "owner-a",
+        "sandbox_id": "sandbox-a",
+        "runtime_generation": 9,
+    });
+    assert!(evidence_acknowledged(&accepted, &request));
+    for (field, value) in [
+        ("evidence_accepted", json!("true")),
+        ("window_id", json!("window-b")),
+        ("owner_id", serde_json::Value::Null),
+        ("sandbox_id", json!("sandbox-b")),
+        ("runtime_generation", json!(8)),
+        ("runtime_generation", json!(9.0)),
+    ] {
+        let mut response = accepted.clone();
+        response[field] = value;
+        assert!(!evidence_acknowledged(&response, &request), "{field}");
+    }
+}
+
+#[test]
+fn producer_refresh_allowed_rule() {
+    assert!(producer_refresh_allowed(401));
+    assert!(!producer_refresh_allowed(400));
+    assert!(!producer_refresh_allowed(403));
+    assert!(!producer_refresh_allowed(409));
 }
 
 #[test]

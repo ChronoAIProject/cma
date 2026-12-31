@@ -66,6 +66,49 @@ pub fn check_producer_evidence_ack_rule(accepted: bool, window: bool, owner: boo
     let foreign_generation = producer_evidence_ack(true, true, true, true, false);
     assert(!foreign_generation); // checks producer_evidence_ack_rule with check_producer_evidence_ack_rule in funding_wire::producer_evidence_ack_rule
 }
+pub fn check_producer_evidence_identity_rule() {
+    let reply = FundingEvidenceReply {
+        accepted: Some(true),
+        window: Some("window"),
+        owner: Some("owner"),
+        sandbox: Some("sandbox"),
+        generation: Some(9),
+    };
+    let exact = producer_evidence_identity(reply, FundingWindowIdentity {
+        window: "window", owner: "owner", sandbox: "sandbox", generation: 9,
+    });
+    assert(exact);
+    let stale = producer_evidence_identity(
+        FundingEvidenceReply {
+            accepted: Some(true),
+            window: Some("window"),
+            owner: Some("owner"),
+            sandbox: Some("sandbox"),
+            generation: Some(8),
+        },
+        FundingWindowIdentity { window: "window", owner: "owner", sandbox: "sandbox", generation: 9 },
+    );
+    assert(!stale); // checks producer_evidence_identity_rule with check_producer_evidence_identity_rule in funding_wire::producer_evidence_identity_rule
+    let missing = producer_evidence_identity(
+        FundingEvidenceReply {
+            accepted: Some(true),
+            window: Some("window"),
+            owner: None,
+            sandbox: Some("sandbox"),
+            generation: Some(9),
+        },
+        FundingWindowIdentity { window: "window", owner: "owner", sandbox: "sandbox", generation: 9 },
+    );
+    assert(!missing);
+}
+pub fn check_producer_refresh_allowed_rule() {
+    let unauthorized = producer_refresh_allowed(401);
+    assert(unauthorized);
+    let forbidden = producer_refresh_allowed(403);
+    assert(!forbidden); // checks producer_refresh_allowed_rule with check_producer_refresh_allowed_rule in funding_wire::producer_refresh_allowed_rule
+    let already_charged = producer_refresh_allowed(409);
+    assert(!already_charged);
+}
 pub fn check_evidence_page_complete_rule(cursor: bool, events: usize) {
     let complete = evidence_page_complete(cursor, events);
     assert(!complete ==> cursor && events < 10_000);

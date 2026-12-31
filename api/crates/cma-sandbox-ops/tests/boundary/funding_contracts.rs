@@ -63,7 +63,8 @@ fn funding_receipt_rule() {
             from: 400,
             until: 700,
         },
-        true,
+        (true, 1, 2, 3),
+        (true, 1, 2, 3),
         Some((1, 400)),
     );
     assert!(result);
@@ -88,10 +89,43 @@ fn funding_receipt_rule() {
             from: 401,
             until: 701,
         },
-        true,
+        (true, 1, 2, 3),
+        (true, 1, 2, 3),
         Some((1, 400)),
     );
     assert!(!result);
+    for substituted in [
+        (false, 1, 2, 3),
+        (true, 2, 2, 3),
+        (true, 1, 3, 3),
+        (true, 1, 2, 4),
+    ] {
+        assert!(!funding_receipt(
+            FundingTerms {
+                request: "r",
+                quote: "q",
+                owner: "o",
+                sandbox: "s",
+                generation: 1
+            },
+            300,
+            ReceiptTerms {
+                identity: FundingTerms {
+                    request: "r",
+                    quote: "q",
+                    owner: "o",
+                    sandbox: "s",
+                    generation: 1
+                },
+                window: "w",
+                from: 400,
+                until: 700,
+            },
+            (true, 1, 2, 3),
+            substituted,
+            Some((1, 400)),
+        ));
+    }
 }
 
 #[test]
@@ -305,10 +339,83 @@ fn pending_authority_rule() {
 
 #[test]
 fn new_receipt_rule() {
-    let result = new_receipt(true, false, true);
-    assert!(!result);
-    let result = new_receipt(true, false, false);
-    assert!(result);
+    let request = FundingRequestState {
+        terms: FundingTerms {
+            request: "req",
+            quote: "quote",
+            owner: "owner",
+            sandbox: "sandbox",
+            generation: 7,
+        },
+        operation: "op",
+        previous: Some("old"),
+        seconds: 60,
+        allocation: (true, 100, 200, 20),
+    };
+    let receipt = FundingReceiptKey {
+        request: "req",
+        window: "new",
+    };
+    let prior = FundingReceiptKey {
+        request: "prior",
+        window: "old",
+    };
+    let retained = [prior];
+    assert!(new_receipt(
+        Some(request),
+        request,
+        Some("old"),
+        &retained,
+        receipt
+    ));
+    assert!(!new_receipt(None, request, Some("old"), &retained, receipt));
+    assert!(!new_receipt(
+        Some(request),
+        request,
+        Some("new"),
+        &retained,
+        receipt
+    ));
+    assert!(!new_receipt(
+        Some(request),
+        request,
+        Some("old"),
+        &[FundingReceiptKey {
+            request: "req",
+            window: "different"
+        }],
+        receipt
+    ));
+    assert!(!new_receipt(
+        Some(request),
+        request,
+        Some("old"),
+        &[FundingReceiptKey {
+            request: "prior",
+            window: "new"
+        }],
+        receipt
+    ));
+    assert!(!new_receipt(
+        Some(request),
+        FundingRequestState {
+            previous: None,
+            ..request
+        },
+        Some("old"),
+        &retained,
+        receipt
+    ));
+    assert!(!new_receipt(
+        Some(request),
+        FundingRequestState {
+            allocation: (false, 100, 200, 20),
+            ..request
+        },
+        Some("old"),
+        &retained,
+        receipt
+    ));
 }
 
 #[test]

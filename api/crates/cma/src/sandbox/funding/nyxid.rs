@@ -5,7 +5,7 @@ use crate::producer_token::{
     StaticTokenProvider,
 };
 use cma_sandbox_ops::funding::producer_wire::{
-    allocation, field, identity, parse_allocation, window,
+    allocation, evidence_acknowledged, field, identity, parse_allocation, window,
 };
 use cma_sandbox_ops::funding_wire_rules::*;
 use futures_util::StreamExt;
@@ -101,7 +101,7 @@ impl NyxIdFundingProvider {
             .send()
             .await
             .map_err(transport_error)?;
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if producer_refresh_allowed(response.status().as_u16()) {
             if let Some(token) = self
                 .tokens
                 .rejected(&credential)
@@ -210,13 +210,7 @@ impl FundingProvider for NyxIdFundingProvider {
         })).collect();
         let value = self.send(reqwest::Method::POST,&["windows",&request.window_id,"evidence"],Some(serde_json::json!({
             "owner_id":request.owner_id,"sandbox_id":request.sandbox_id,"runtime_generation":request.runtime_generation,"intervals":intervals}))).await?;
-        if !producer_evidence_ack(
-            value["evidence_accepted"] == true,
-            value["window_id"] == request.window_id,
-            value["owner_id"] == request.owner_id,
-            value["sandbox_id"] == request.sandbox_id,
-            value["runtime_generation"] == request.runtime_generation,
-        ) {
+        if !evidence_acknowledged(&value, &request) {
             return Err(FundingError::Invalid(
                 "evidence acknowledgement differs from the funded window".into(),
             ));

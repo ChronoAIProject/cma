@@ -2057,6 +2057,7 @@ text = "Qualify prepaid producer reply, exact receipt identity and bounded wire 
 items = [
     "funding::producer_wire",
     "funding::producer_wire::allocation",
+    "funding::producer_wire::evidence_acknowledged",
     "funding::producer_wire::field",
     "funding::producer_wire::identity",
     "funding::producer_wire::parse_allocation",
@@ -2074,6 +2075,19 @@ items = [
     "funding_wire_rules::ProducerResponseClass::Success",
     "funding_wire_rules::ProducerResponseClass::Unfunded",
     "funding_wire_rules::producer_allocation",
+    "funding_wire_rules::FundingEvidenceReply",
+    "funding_wire_rules::FundingEvidenceReply::accepted",
+    "funding_wire_rules::FundingEvidenceReply::window",
+    "funding_wire_rules::FundingEvidenceReply::owner",
+    "funding_wire_rules::FundingEvidenceReply::sandbox",
+    "funding_wire_rules::FundingEvidenceReply::generation",
+    "funding_wire_rules::FundingWindowIdentity",
+    "funding_wire_rules::FundingWindowIdentity::window",
+    "funding_wire_rules::FundingWindowIdentity::owner",
+    "funding_wire_rules::FundingWindowIdentity::sandbox",
+    "funding_wire_rules::FundingWindowIdentity::generation",
+    "funding_wire_rules::producer_evidence_identity",
+    "funding_wire_rules::producer_refresh_allowed",
     "funding_wire_rules::producer_evidence_ack",
     "funding_wire_rules::producer_identity",
     "funding_wire_rules::producer_integer",
@@ -3968,4 +3982,33 @@ items = [
     "funding_rules::funding_observed_current",
     "funding_rules::funding_observed_quote",
     "funding_rules::funding_reset",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify adoption against the exact pending request and retained receipt identities."
+items = [
+    "funding_rules::FundingReceiptKey",
+    "funding_rules::FundingReceiptKey::request",
+    "funding_rules::FundingReceiptKey::window",
+    "funding_rules::FundingRequestState",
+    "funding_rules::FundingRequestState::allocation",
+    "funding_rules::FundingRequestState::operation",
+    "funding_rules::FundingRequestState::previous",
+    "funding_rules::FundingRequestState::seconds",
+    "funding_rules::FundingRequestState::terms",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify provider failure, missing-Sandbox recovery and retry timing."
+items = [
+    "funding_rules::MissingSandboxReconciliation",
+    "funding_rules::MissingSandboxReconciliation::retained_disk_gib",
+    "funding_rules::MissingSandboxReconciliation::retry_at",
+    "funding_rules::MissingSandboxReconciliation::stopped",
+    "funding_rules::funding_operation_seed",
+    "funding_rules::funding_provider_failure_retry",
+    "funding_rules::missing_lookup_failure",
+    "funding_rules::reconcile_missing_sandbox",
 ]

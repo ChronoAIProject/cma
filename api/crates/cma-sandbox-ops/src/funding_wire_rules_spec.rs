@@ -45,6 +45,19 @@ pub open spec fn producer_allocation_rule(cpu: u32, memory: u32, result: bool) -
 pub open spec fn producer_evidence_ack_rule(accepted: bool, window: bool, owner: bool, sandbox: bool, generation: bool, result: bool) -> bool {
     result == (accepted && window && owner && sandbox && generation)
 }
+pub open spec fn producer_evidence_identity_rule(
+    reply: FundingEvidenceReply<'_>, requested: FundingWindowIdentity<'_>, result: bool,
+) -> bool {
+    result <==> match (reply.accepted, reply.window, reply.owner, reply.sandbox, reply.generation) {
+        (Some(true), Some(window), Some(owner), Some(sandbox), Some(generation)) =>
+            (window@, owner@, sandbox@, generation)
+                == (requested.window@, requested.owner@, requested.sandbox@, requested.generation),
+        _ => false,
+    }
+}
+pub open spec fn producer_refresh_allowed_rule(status: u16, result: bool) -> bool {
+    !result <==> status < 401 || status > 401
+}
 pub open spec fn evidence_page_complete_rule(has_cursor: bool, events: usize, result: bool) -> bool {
     !result == (has_cursor && events < 10_000)
 }

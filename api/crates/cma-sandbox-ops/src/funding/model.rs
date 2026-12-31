@@ -1,22 +1,35 @@
 //! Durable requests and receipts. Pending payloads are immutable across retries.
 use super::*;
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum FundingError {
-    #[error("Sandbox is outside paid admission")]
+    #[cfg_attr(not(verus_keep_ghost), error("Sandbox is outside paid admission"))]
     NotEnrolled,
-    #[error("prepaid funding temporarily unavailable: {0}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("prepaid funding temporarily unavailable: {0}")
+    )]
     Retryable(String),
-    #[error("prepaid window not funded: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("prepaid window not funded: {0}"))]
     Unfunded(String),
-    #[error("invalid prepaid funding contract: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid prepaid funding contract: {0}"))]
     Invalid(String),
-    #[error("funding state changed; retry with current authority")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("funding state changed; retry with current authority")
+    )]
     Conflict,
-    #[error("prepaid producer rate limited; retry in {0} seconds")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("prepaid producer rate limited; retry in {0} seconds")
+    )]
     RateLimited(u64),
-    #[error("funding receipt not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("funding receipt not found"))]
     NotFound,
 }
 
@@ -253,6 +266,16 @@ pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     }
 }
 
+// formal: no decision — Project all four fields of the legacy allocation.
+pub(super) fn allocation_coordinates(value: &Allocation) -> (bool, u32, u32, u32) {
+    (
+        value.running,
+        value.cpu_millis,
+        value.memory_mib,
+        value.disk_gib,
+    )
+}
+
 // formal: core — Project exact CPU, memory and disk values from legacy Allocation | funding_rules::funding_capacity
 pub(super) fn allocation_within(request: &Allocation, covered: &Allocation) -> bool {
     funding_rules::funding_capacity(
@@ -261,7 +284,7 @@ pub(super) fn allocation_within(request: &Allocation, covered: &Allocation) -> b
     )
 }
 
-// formal: core — Project durable request and receipt identities, exact legacy Allocation equality, predecessor and interval into the qualification; allocate the fixed error | funding_rules::funding_receipt
+// formal: core — Project durable request and receipt identities, both complete allocation tuples, predecessor and interval into the qualification; allocate the fixed error | funding_rules::funding_receipt
 pub(super) fn validate_receipt(
     request: &ReserveRequest,
     receipt: &FundingWindow,
@@ -288,7 +311,8 @@ pub(super) fn validate_receipt(
             from: receipt.covered_from,
             until: receipt.covered_until,
         },
-        receipt.allocation == request.allocation,
+        allocation_coordinates(&request.allocation),
+        allocation_coordinates(&receipt.allocation),
         previous.map(|p| (p.runtime_generation, p.covered_until)),
     ) {
         return Err(FundingError::Invalid(

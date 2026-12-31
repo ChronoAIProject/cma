@@ -1,0 +1,9 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -275,5 +275,5 @@
+     (if attempts == u32::MAX { result.0 == u32::MAX } else { result.0 as int == attempts as int + 1 })
+     && match cause {
+-        FundingError::RateLimited(delay) => missing_retry_rule(now, *delay, result.1),
++        FundingError::RateLimited(delay) => missing_retry_rule(now, *delay, result.1) || result.1 == retry_at,
+         _ => result.1 == retry_at,
+     }
