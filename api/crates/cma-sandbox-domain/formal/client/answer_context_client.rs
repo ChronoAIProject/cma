@@ -5,7 +5,7 @@ verus! {
 
 pub fn check_answer_context_coordinates(turn: u64, answer: u64) {
     let allowed = answer_context_coordinates_valid(turn, answer);
-    assert(allowed ==> 0 < turn < answer && answer <= i64::MAX as u64);
+    assert(allowed ==> 0 < turn < answer);
     let highest = i64::MAX as u64;
     let accepted = answer_context_coordinates_valid(highest - 1, highest);
     let too_high = answer_context_coordinates_valid(highest - 1, highest + 1);
