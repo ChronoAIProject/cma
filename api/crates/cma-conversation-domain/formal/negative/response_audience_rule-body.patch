@@ -1,0 +1,5 @@
+--- a/src/read_authority.rs
++++ b/src/read_authority.rs
+@@ -53,1 +53,1 @@
+-    } else if through_binding {
++    } else if !through_binding {

@@ -1,0 +1,5 @@
+--- a/src/cancellation_record.rs
++++ b/src/cancellation_record.rs
+@@ -83,1 +83,1 @@
+-    same_command && same_response && same_scope && message
++    same_command && same_response  && message

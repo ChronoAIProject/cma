@@ -1,0 +1,5 @@
+--- a/src/cancellation_record.rs
++++ b/src/cancellation_record.rs
+@@ -55,1 +55,1 @@
+-    (1..=i64::MAX as u64).contains(&revision)
++    (0..=i64::MAX as u64).contains(&revision)

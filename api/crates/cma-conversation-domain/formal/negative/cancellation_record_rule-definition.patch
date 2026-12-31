@@ -1,0 +1,5 @@
+--- a/src/cancellation_record_spec.rs
++++ b/src/cancellation_record_spec.rs
+@@ -23,1 +23,1 @@
+-    valid <==> record.interrupt && record.completed_unstarted && !record.has_output && of_another && record.dated
++    valid ==> record.interrupt && record.completed_unstarted && !record.has_output && of_another && record.dated

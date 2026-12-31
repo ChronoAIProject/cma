@@ -1,0 +1,5 @@
+--- a/src/cancellation_record.rs
++++ b/src/cancellation_record.rs
+@@ -42,1 +42,1 @@
+-        && !id.chars().any(
++        && id.chars().any(

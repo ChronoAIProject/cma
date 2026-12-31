@@ -1,0 +1,5 @@
+--- a/src/cancellation_record.rs
++++ b/src/cancellation_record.rs
+@@ -69,1 +69,1 @@
+-        && !record.has_output
++        

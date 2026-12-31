@@ -1,0 +1,5 @@
+--- a/src/read_authority_spec.rs
++++ b/src/read_authority_spec.rs
+@@ -18,1 +18,1 @@
+-    serves <==> observing is None && same_caller && same_agent
++    serves ==> observing is None && same_caller && same_agent

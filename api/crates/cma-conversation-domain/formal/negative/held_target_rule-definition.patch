@@ -1,0 +1,5 @@
+--- a/src/read_authority_spec.rs
++++ b/src/read_authority_spec.rs
+@@ -22,1 +22,1 @@
+-    !same <==> !target.agent || !target.conversation || !target.worktree || !target.workspace || !target.sandbox
++    !same ==> !target.agent || !target.conversation || !target.worktree || !target.workspace || !target.sandbox

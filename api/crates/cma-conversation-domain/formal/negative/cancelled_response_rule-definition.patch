@@ -1,0 +1,5 @@
+--- a/src/cancellation_record_spec.rs
++++ b/src/cancellation_record_spec.rs
+@@ -30,1 +30,1 @@
+-    !valid <==> !same_command || !same_response || !same_scope || !message
++    !valid ==> !same_command || !same_response || !same_scope || !message

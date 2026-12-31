@@ -1,0 +1,5 @@
+--- a/src/read_authority.rs
++++ b/src/read_authority.rs
+@@ -73,1 +73,1 @@
+-    target.agent && target.conversation && target.worktree && target.workspace && target.sandbox
++    target.agent  && target.worktree && target.workspace && target.sandbox

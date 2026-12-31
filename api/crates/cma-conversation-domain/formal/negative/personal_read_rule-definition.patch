@@ -1,0 +1,5 @@
+--- a/src/read_authority_spec.rs
++++ b/src/read_authority_spec.rs
+@@ -6,1 +6,1 @@
+-    personal <==> !through_binding && (policy_owner == Some(true) || (policy_owner is None && sandbox_owner))
++    personal ==> !through_binding && (policy_owner == Some(true) || (policy_owner is None && sandbox_owner))

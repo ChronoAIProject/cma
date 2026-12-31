@@ -1,0 +1,5 @@
+--- a/src/cancellation_record_spec.rs
++++ b/src/cancellation_record_spec.rs
+@@ -18,1 +18,1 @@
+-    valid <==> 0 < revision < 0x8000_0000_0000_0000
++    valid ==> 0 < revision < 0x8000_0000_0000_0000

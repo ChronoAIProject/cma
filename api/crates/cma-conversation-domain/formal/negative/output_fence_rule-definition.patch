@@ -1,0 +1,5 @@
+--- a/src/output_binding_spec.rs
++++ b/src/output_binding_spec.rs
+@@ -6,1 +6,1 @@
+-    proves <==> fences && same_time && operation == sequence && same_agent
++    proves ==> fences && same_time && operation == sequence && same_agent

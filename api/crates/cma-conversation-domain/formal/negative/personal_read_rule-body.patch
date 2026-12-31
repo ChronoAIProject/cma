@@ -1,0 +1,5 @@
+--- a/src/read_authority.rs
++++ b/src/read_authority.rs
+@@ -41,1 +41,1 @@
+-        Some(owner) => owner,
++        Some(owner) => owner || sandbox_owner,

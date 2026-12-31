@@ -1,0 +1,5 @@
+--- a/src/response_control.rs
++++ b/src/response_control.rs
+@@ -49,1 +49,1 @@
+-        ControlKind::Message => false,
++        ControlKind::Message => interrupt,

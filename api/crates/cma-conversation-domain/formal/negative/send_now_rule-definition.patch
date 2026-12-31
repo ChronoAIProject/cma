@@ -1,0 +1,5 @@
+--- a/src/response_control_spec.rs
++++ b/src/response_control_spec.rs
+@@ -16,1 +16,1 @@
+-    !shown <==> refused || impossible
++    !shown ==> refused || impossible

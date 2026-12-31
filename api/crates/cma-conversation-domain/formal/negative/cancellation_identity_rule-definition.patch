@@ -1,0 +1,5 @@
+--- a/src/cancellation_record_spec.rs
++++ b/src/cancellation_record_spec.rs
+@@ -13,1 +13,1 @@
+-    valid <==> title_holder_rule(id, true)
++    valid ==> title_holder_rule(id, true)

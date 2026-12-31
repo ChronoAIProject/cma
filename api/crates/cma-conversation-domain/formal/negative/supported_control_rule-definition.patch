@@ -1,0 +1,5 @@
+--- a/src/response_control_spec.rs
++++ b/src/response_control_spec.rs
+@@ -6,1 +6,1 @@
+-    supported <==> (kind is Interrupt && interrupt) || (kind is Steer && steer) || (kind is Approval && approval)
++    supported ==> (kind is Interrupt && interrupt) || (kind is Steer && steer) || (kind is Approval && approval)

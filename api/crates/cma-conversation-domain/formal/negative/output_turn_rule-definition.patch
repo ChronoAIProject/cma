@@ -1,0 +1,5 @@
+--- a/src/output_binding_spec.rs
++++ b/src/output_binding_spec.rs
+@@ -12,1 +12,1 @@
+-    proves <==> started == Some(sequence) && sequence == turn && same_origin && same_agent
++    proves ==> started == Some(sequence) && sequence == turn && same_origin && same_agent
