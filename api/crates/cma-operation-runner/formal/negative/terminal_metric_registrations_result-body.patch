@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -386,3 +386,3 @@
+     [
+-        Publication(Completed, "committed"),
++        Publication(Completed, "reconciled"),
+         Publication(Completed, "reconciled"),

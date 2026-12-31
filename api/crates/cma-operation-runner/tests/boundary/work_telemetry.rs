@@ -264,6 +264,27 @@ fn terminal_metrics_count_only_ordered_observation_delays() {
     let handle = recorder.handle();
     metrics::with_local_recorder(&recorder, || {
         initialize_terminal_metrics();
+        let initialized = handle.render();
+        for outcome in ["completed", "failed", "cancelled"] {
+            let outcome = format!("outcome=\"{outcome}\"");
+            for confirmation in ["committed", "reconciled"] {
+                let confirmation = format!("confirmation=\"{confirmation}\"");
+                assert!(initialized.lines().any(|line| {
+                    line.starts_with("cma_terminal_publications_total{")
+                        && line.contains(&outcome)
+                        && line.contains(&confirmation)
+                        && line.ends_with("} 0")
+                }));
+            }
+            assert!(initialized.lines().any(|line| {
+                line.starts_with("cma_terminal_native_timestamp_missing_total{")
+                    && line.contains(&outcome)
+                    && line.ends_with("} 0")
+            }));
+        }
+        assert!(initialized
+            .lines()
+            .any(|line| line == "cma_terminal_timestamp_invalid_total 0"));
         record_terminal_publication(TerminalOutcome::Completed, later, "committed", 6.5);
         record_terminal_publication(TerminalOutcome::Cancelled, "invalid", "reconciled", 6.5);
         record_terminal_publication(TerminalOutcome::Failed, later, "committed", 4.9);

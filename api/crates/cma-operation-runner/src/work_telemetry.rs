@@ -362,23 +362,68 @@ pub fn terminal_outcome_label(outcome: TerminalOutcome) -> &'static str {
     }
 }
 
-// formal: core — Register the fixed terminal metric series under the checked outcome labels. | work_telemetry::terminal_outcome_label
-pub fn initialize_terminal_metrics() {
-    for outcome in [
-        TerminalOutcome::Completed,
-        TerminalOutcome::Failed,
-        TerminalOutcome::Cancelled,
-    ] {
-        let outcome = terminal_outcome_label(outcome);
-        for confirmation in ["committed", "reconciled"] {
-            metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).absolute(0);
-        }
-        metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
-            .absolute(0);
-        let _ =
-            metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome);
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TerminalMetricRegistration {
+    Publication(TerminalOutcome, &'static str),
+    MissingTimestamp(TerminalOutcome),
+    ObservationToCommit(TerminalOutcome),
+    InvalidTimestamp,
+}
+
+/// Rule — Register both confirmation counters, the missing timestamp counter and the delay histogram for each terminal outcome in order, then the global invalid timestamp counter.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures terminal_metric_registrations_result(plan)))]
+pub fn terminal_metric_registrations() -> [TerminalMetricRegistration; 13] {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("committed");
+        reveal_strlit("reconciled");
     }
-    metrics::counter!("cma_terminal_timestamp_invalid_total").absolute(0);
+    use TerminalMetricRegistration::{
+        InvalidTimestamp, MissingTimestamp, ObservationToCommit, Publication,
+    };
+    use TerminalOutcome::{Cancelled, Completed, Failed};
+
+    [
+        Publication(Completed, "committed"),
+        Publication(Completed, "reconciled"),
+        MissingTimestamp(Completed),
+        ObservationToCommit(Completed),
+        Publication(Failed, "committed"),
+        Publication(Failed, "reconciled"),
+        MissingTimestamp(Failed),
+        ObservationToCommit(Failed),
+        Publication(Cancelled, "committed"),
+        Publication(Cancelled, "reconciled"),
+        MissingTimestamp(Cancelled),
+        ObservationToCommit(Cancelled),
+        InvalidTimestamp,
+    ]
+}
+
+// formal: core — Register each entry of the checked terminal metrics plan, setting counters to zero. | work_telemetry::terminal_metric_registrations
+pub fn initialize_terminal_metrics() {
+    use TerminalMetricRegistration as Registration;
+
+    for registration in terminal_metric_registrations() {
+        match registration {
+            Registration::Publication(outcome, confirmation) => {
+                let outcome = terminal_outcome_label(outcome);
+                metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).absolute(0);
+            }
+            Registration::MissingTimestamp(outcome) => {
+                let outcome = terminal_outcome_label(outcome);
+                metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
+                    .absolute(0);
+            }
+            Registration::ObservationToCommit(outcome) => {
+                let outcome = terminal_outcome_label(outcome);
+                let _ = metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome);
+            }
+            Registration::InvalidTimestamp => {
+                metrics::counter!("cma_terminal_timestamp_invalid_total").absolute(0);
+            }
+        }
+    }
 }
 
 // formal: core — Record each terminal publication and sample only a timestamp in the checked clock window. | work_telemetry::terminal_clock_covers

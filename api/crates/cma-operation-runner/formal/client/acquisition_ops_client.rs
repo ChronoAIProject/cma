@@ -10,6 +10,9 @@ use cma_operation_runner::work_telemetry::{
     AdmissionOutcome, AdmissionWriteEvent, CasOutcome, CasWorker, TerminalOutcome,
     TransactionOutcome, TransactionPhase,
 };
+use cma_operation_runner::work_telemetry::{
+    terminal_metric_registrations, TerminalMetricRegistration,
+};
 use cma_sandbox_domain::lease::MajorOpKind as TelemetryOperationKind;
 
 verus! {
@@ -153,6 +156,22 @@ pub fn check_admission_outcome_label(code: &'static str) {
     assert(existing@ == "existing"@ && existing@ != "confirmed"@);
     let rejected = admission_outcome_label(AdmissionOutcome::Rejected(code));
     assert(rejected@ == code@);
+}
+
+pub fn check_terminal_metric_registrations() {
+    proof {
+        reveal_strlit("committed");
+        reveal_strlit("reconciled");
+    }
+    let plan = terminal_metric_registrations();
+    let ghost first_is_committed = plan@[0] matches TerminalMetricRegistration::Publication(TerminalOutcome::Completed, confirmation)
+        && confirmation@ == "committed"@;
+    assert(first_is_committed); // checks terminal_metric_registrations_result with check_terminal_metric_registrations in work_telemetry::terminal_metrics_count_only_ordered_observation_delays
+    assert(plan@[5] matches TerminalMetricRegistration::Publication(TerminalOutcome::Failed, confirmation)
+        && confirmation@ == "reconciled"@);
+    assert(plan@[10] == TerminalMetricRegistration::MissingTimestamp(TerminalOutcome::Cancelled));
+    assert(plan@[11] == TerminalMetricRegistration::ObservationToCommit(TerminalOutcome::Cancelled));
+    assert(plan@[12] is InvalidTimestamp);
 }
 
 pub fn check_terminal_clock_covers(observed_bits: u64, committed_bits: u64) {

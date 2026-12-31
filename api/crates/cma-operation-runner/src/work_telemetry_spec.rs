@@ -78,6 +78,24 @@ pub open spec fn admission_outcome_label_result(outcome: AdmissionOutcome, resul
     &&& (outcome matches AdmissionOutcome::Rejected(code) ==> result@ == code@)
 }
 
+pub open spec fn terminal_outcome_registrations(
+    entries: Seq<TerminalMetricRegistration>, start: int, outcome: TerminalOutcome,
+) -> bool {
+    &&& (entries[start] matches TerminalMetricRegistration::Publication(actual, confirmation)
+        && actual == outcome && confirmation@ == "committed"@)
+    &&& (entries[start + 1] matches TerminalMetricRegistration::Publication(actual, confirmation)
+        && actual == outcome && confirmation@ == "reconciled"@)
+    &&& entries[start + 2] == TerminalMetricRegistration::MissingTimestamp(outcome)
+    &&& entries[start + 3] == TerminalMetricRegistration::ObservationToCommit(outcome)
+}
+
+pub open spec fn terminal_metric_registrations_result(plan: [TerminalMetricRegistration; 13]) -> bool {
+    &&& terminal_outcome_registrations(plan@, 0, TerminalOutcome::Completed)
+    &&& terminal_outcome_registrations(plan@, 4, TerminalOutcome::Failed)
+    &&& terminal_outcome_registrations(plan@, 8, TerminalOutcome::Cancelled)
+    &&& plan@[12] is InvalidTimestamp
+}
+
 pub open spec fn terminal_clock_covers_result(observed_bits: u64, committed_bits: u64, result: bool) -> bool {
     let positive_infinity = 0x7ff0_0000_0000_0000u64;
     let ordered = committed_bits <= positive_infinity || committed_bits == 0x8000_0000_0000_0000u64;

@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn terminal_metric_registrations_result(plan: [TerminalMetricRegistration; 13]) -> bool {
+-    &&& terminal_outcome_registrations(plan@, 0, TerminalOutcome::Completed)
++    &&& plan@[2] == TerminalMetricRegistration::MissingTimestamp(TerminalOutcome::Completed)
+     &&& terminal_outcome_registrations(plan@, 4, TerminalOutcome::Failed)
