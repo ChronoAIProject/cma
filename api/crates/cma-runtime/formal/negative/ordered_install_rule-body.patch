@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -75,3 +75,3 @@
+ pub fn ordered_install(prior: (Option<u64>, u64), incoming: (Option<u64>, u64)) -> bool {
+-    crate::authority_admission::advance_history(prior.0, incoming.0, prior.1, incoming.1)
++    crate::authority_admission::advance_history(prior.0, incoming.0, incoming.1, prior.1)
+ }

@@ -1,5 +1,5 @@
-use cma_runtime::admission::{journal_replay, journal_subject, JournalKey};
-use cma_runtime::mutation_subject::{same_ordinary_mutation_subject, MutationSubject};
+use cma_runtime::authority_history::{replay_keys, replay_subject};
+use cma_runtime::mutation_subject::MutationSubject;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,30 +91,27 @@ fn skill(subject: &Subject) -> Option<(&[u8], bool)> {
 }
 
 impl PartialEq for Operation {
-    // formal: core — Project journal keys, ordinary subjects, and the checked wire digests of Skill requests. | mutation_subject::same_ordinary_mutation_subject
+    // formal: core — Compare all three journal keys before observing either Skill digest. | authority_history::replay_subject
     fn eq(&self, other: &Self) -> bool {
-        let same_fields = journal_replay(
-            JournalKey::Mutation(
+        if !replay_keys(
+            (
                 self.operation_id.as_bytes(),
                 self.request_sha256.as_bytes(),
                 self.payload_sha256.as_bytes(),
             ),
-            JournalKey::Mutation(
+            (
                 other.operation_id.as_bytes(),
                 other.request_sha256.as_bytes(),
                 other.payload_sha256.as_bytes(),
             ),
-            true,
-        );
-        if !same_fields {
+        ) {
             return false;
         }
-        let disk = skill(&self.subject);
-        let incoming = skill(&other.subject);
-        journal_subject(
-            same_ordinary_mutation_subject(self.subject.observed(), other.subject.observed()),
-            disk,
-            incoming,
+        replay_subject(
+            self.subject.observed(),
+            other.subject.observed(),
+            skill(&self.subject),
+            skill(&other.subject),
         )
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn disposition_byte_rule(kind: Disposition, result: u8) -> bool {
+-    (kind is Present ==> result == 1) && (kind is Absent ==> result == 2)
++    (kind is Present ==> result == 1) && (kind is Absent ==> result >= 2)
+ }

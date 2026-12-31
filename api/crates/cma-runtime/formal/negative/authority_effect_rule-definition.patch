@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn authority_effect_rule(subject: MutationSubject, result: bool) -> bool {
+-    result <==> (!(subject is RemoveWorktree || subject is RemoveAgentHome || subject is CloseAgent))
++    result ==> (!(subject is RemoveWorktree || subject is RemoveAgentHome || subject is CloseAgent))
+ }

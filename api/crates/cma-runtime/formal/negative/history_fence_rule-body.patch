@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -81,3 +81,3 @@
+ pub fn history_fence(retired: Option<u64>, present: u64) -> bool {
+-    match retired { None => true, Some(fence) => crate::authority_admission::retires_before(fence, present) }
++    match retired { None => true, Some(fence) => crate::authority_admission::retires_before(present, fence) }
+ }

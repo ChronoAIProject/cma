@@ -48,6 +48,7 @@ mod skill_archive_client;
 mod retirement_intake_client;
 mod retirement_evidence_client;
 mod retirement_walk_client;
+mod authority_history_client;
 mod journal_recovery_client;
 mod retirement_guard_client;
 verus! {

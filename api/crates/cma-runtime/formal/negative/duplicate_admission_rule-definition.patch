@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn duplicate_admission_rule(prior: (u64, Disposition), incoming: (u64, Disposition), result: bool) -> bool {
+-    result <==> (prior.0 == incoming.0 && (prior.1 is Present <==> incoming.1 is Present))
++    result ==> (prior.0 == incoming.0 && (prior.1 is Present <==> incoming.1 is Present))
+ }

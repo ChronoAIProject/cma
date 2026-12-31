@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -88,3 +88,3 @@
+     crate::authority_admission::authority_stamp(stored, sandbox, generation)
+-        && crate::authority_admission::authority_epoch(fence)
++        || crate::authority_admission::authority_epoch(fence)
+ }

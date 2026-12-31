@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn retained_stamp_rule(stored: (u32, &str, Option<u64>), sandbox: &str, generation: Option<u64>, fence: u64, result: bool) -> bool {
+-    result <==> (stored.0 == 1 && stored.1@ == sandbox@ && stored.2 == generation && fence > 0)
++    result ==> (stored.0 == 1 && stored.1@ == sandbox@ && stored.2 == generation && fence > 0)
+ }

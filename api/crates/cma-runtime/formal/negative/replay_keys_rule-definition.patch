@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn replay_keys_rule(left: (&[u8], &[u8], &[u8]), right: (&[u8], &[u8], &[u8]), result: bool) -> bool {
+-    result <==> (crate::enforcement::same_bytes(left.0@, right.0@) && crate::enforcement::same_bytes(left.1@, right.1@) && crate::enforcement::same_bytes(left.2@, right.2@))
++    result ==> (crate::enforcement::same_bytes(left.0@, right.0@) && crate::enforcement::same_bytes(left.1@, right.1@) && crate::enforcement::same_bytes(left.2@, right.2@))
+ }

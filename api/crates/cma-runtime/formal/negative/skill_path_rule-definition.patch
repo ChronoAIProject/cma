@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn skill_path_rule(subject: MutationSubject, result: bool) -> bool {
+-    result <==> (subject is InstallAgentSkill)
++    result ==> (subject is InstallAgentSkill)
+ }

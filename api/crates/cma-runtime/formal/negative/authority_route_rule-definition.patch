@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -6,3 +6,3 @@
+     match latest {
+-        None => result is Admit,
++        None => true,
+         Some((fence, kind, seq)) => {

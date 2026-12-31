@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -69,3 +69,3 @@
+ pub fn duplicate_admission(prior: (u64, Disposition), incoming: (u64, Disposition)) -> bool {
+-    crate::authority_admission::same_coordinate(prior, incoming)
++    crate::authority_admission::same_coordinate(prior, prior)
+ }

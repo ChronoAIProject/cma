@@ -1,0 +1,53 @@
+use cma_runtime::indexed_authority::{Disposition, Resource};
+use cma_runtime::mutation_subject::MutationSubject;
+use cma_runtime::authority_history::*;
+
+#[test]
+fn authority_history_boundaries() {
+    use AuthorityRoute::{Admit, Retired, Stale, Compare};
+    use Disposition::{Present, Absent};
+    assert_eq!(authority_route(Some((9, Absent, Some(1))), (8, Present, Some(2))), Retired);
+    assert_eq!(authority_route(Some((9, Present, Some(1))), (8, Present, Some(2))), Stale);
+    assert_eq!(authority_route(Some((9, Present, Some(1))), (9, Present, Some(2))), Compare);
+    assert_eq!(authority_route(Some((9, Present, Some(1))), (10, Present, Some(2))), Admit);
+    assert_eq!(authority_route(Some((9, Present, None)), (10, Absent, None)), Compare);
+    assert!(!duplicate_admission((9, Present), (9, Absent)));
+    assert!(!ordered_install((Some(1), 8), (Some(1), 9)));
+    assert!(!ordered_install((None, 8), (Some(1), 9)));
+    assert!(history_fence(None, 9));
+    assert!(!retained_stamp((1, "s", Some(1)), "s", None, 7));
+    assert!(!retained_stamp((2, "s", None), "s", None, 7));
+    assert!(!retained_stamp((1, "s", None), "t", None, 7));
+    assert!(!indexed_resource(Resource::Home("a"), Resource::Home("a"), Absent, Present));
+    assert!(!replay_keys((b"a", b"b", b"c"), (b"x", b"b", b"c")));
+    assert!(!replay_keys((b"a", b"b", b"c"), (b"a", b"x", b"c")));
+    let open = MutationSubject::OpenAgent { agent: "a", cwd: "/work", home: "/agent" };
+    assert!(replay_subject(open, open, None, None));
+    assert!(!replay_subject(open, MutationSubject::OpenAgent { agent: "a", cwd: "/", home: "/agent" }, None, None));
+    assert!(!replay_subject(open, open, Some((b"a", true)), None));
+    let install = MutationSubject::InstallAgentSkill;
+    assert!(!replay_subject(install, install, Some((b"a", false)), Some((b"a", true))));
+    assert!(!replay_subject(install, install, Some((b"a", true)), Some((b"b", true))));
+    assert_eq!(authority_route(None, (7, Disposition::Present, None)), AuthorityRoute::Admit);
+    assert_eq!(authority_route(Some((8, Disposition::Absent, None)), (7, Disposition::Present, None)), AuthorityRoute::Retired);
+    assert_eq!(replay_keys((b"a", b"b", b"c"), (b"a", b"b", b"c")), true);
+    assert_eq!(replay_keys((b"a", b"b", b"c"), (b"a", b"b", b"dd")), false);
+    assert_eq!(replay_subject(MutationSubject::InstallAgentSkill, MutationSubject::InstallAgentSkill, Some((b"a", true)), Some((b"a", true))), true);
+    assert_eq!(replay_subject(MutationSubject::InstallAgentSkill, MutationSubject::InstallAgentSkill, Some((b"a", true)), Some((b"a", false))), false);
+    assert_eq!(disposition_byte(Disposition::Present), 1u8);
+    assert_eq!(disposition_byte(Disposition::Absent), 2u8);
+    assert_eq!(authority_effect(MutationSubject::InstallAgentSkill), true);
+    assert_eq!(authority_effect(MutationSubject::RemoveAgentHome { agent: "a" }), false);
+    assert_eq!(duplicate_admission((9, Disposition::Absent), (9, Disposition::Absent)), true);
+    assert_eq!(duplicate_admission((9, Disposition::Absent), (10, Disposition::Absent)), false);
+    assert_eq!(ordered_install((Some(1), 7), (Some(2), 8)), true);
+    assert_eq!(ordered_install((Some(1), 8), (Some(2), 8)), false);
+    assert_eq!(history_fence(Some(9), 9), true);
+    assert_eq!(history_fence(Some(8), 9), false);
+    assert_eq!(retained_stamp((1, "s", None), "s", None, 1), true);
+    assert_eq!(retained_stamp((1, "s", None), "s", None, 0), false);
+    assert_eq!(indexed_resource(Resource::Process("x", None), Resource::Process("x", None), Disposition::Present, Disposition::Present), true);
+    assert_eq!(indexed_resource(Resource::Process("x", None), Resource::Process("x", Some(1)), Disposition::Present, Disposition::Present), false);
+    assert_eq!(skill_path(MutationSubject::InstallAgentSkill), true);
+    assert_eq!(skill_path(MutationSubject::CloseAgent { agent: "a" }), false);
+}

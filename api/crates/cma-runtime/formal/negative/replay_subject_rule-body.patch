@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -48,3 +48,3 @@
+     match (left_wire, right_wire) {
+-        (Some((a, true)), Some((b, true))) => crate::enforcement::exact_bytes(a, b),
++        (Some((a, true)), Some((b, false))) => crate::enforcement::exact_bytes(a, b),
+         (None, None) => crate::mutation_subject::same_ordinary_mutation_subject(left, right),

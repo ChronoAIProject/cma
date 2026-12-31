@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -23,3 +23,3 @@
+     let Some((prior_fence, prior_kind, prior_sequence)) = latest else {
+-        return AuthorityRoute::Admit;
++        return AuthorityRoute::Compare;
+     };

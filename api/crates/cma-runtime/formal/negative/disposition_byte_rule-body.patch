@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -57,3 +57,3 @@
+ pub fn disposition_byte(kind: Disposition) -> u8 {
+-    match kind { Disposition::Present => 1, Disposition::Absent => 2 }
++    match kind { Disposition::Present => 1, Disposition::Absent => 3 }
+ }

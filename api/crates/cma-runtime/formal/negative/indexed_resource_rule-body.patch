@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -94,3 +94,3 @@
+ pub fn indexed_resource(saved: Resource, computed: Resource, stored: Disposition, expected: Disposition) -> bool {
+-    crate::indexed_authority::resource_matches(saved, computed) && crate::authority_admission::authority_kind(stored, expected)
++    crate::indexed_authority::resource_matches(saved, computed) || crate::authority_admission::authority_kind(stored, expected)
+ }

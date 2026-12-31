@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn history_fence_rule(retired: Option<u64>, present: u64, result: bool) -> bool {
+-    result <==> (retired is Some ==> present <= retired->Some_0)
++    result ==> (retired is Some ==> present <= retired->Some_0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -100,3 +100,3 @@
+ pub fn skill_path(subject: MutationSubject) -> bool {
+-    matches!(subject, MutationSubject::InstallAgentSkill)
++    !matches!(subject, MutationSubject::InstallAgentSkill)
+ }

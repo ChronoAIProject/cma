@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn replay_subject_rule(left: MutationSubject, right: MutationSubject, left_wire: Option<(&[u8], bool)>, right_wire: Option<(&[u8], bool)>, result: bool) -> bool {
+-    result <==> (((left_wire is None && right_wire is None) && crate::mutation_subject::same_subject_coordinates(left, right))
++    result ==> (((left_wire is None && right_wire is None) && crate::mutation_subject::same_subject_coordinates(left, right))
+         || (left_wire is Some && right_wire is Some && left_wire->Some_0.1 && right_wire->Some_0.1

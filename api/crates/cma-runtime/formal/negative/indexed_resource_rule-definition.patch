@@ -1,0 +1,7 @@
+--- a/src/authority_history_spec.rs
++++ b/src/authority_history_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn indexed_resource_rule(saved: Resource, computed: Resource, stored: Disposition, expected: Disposition, result: bool) -> bool {
+-    result <==> (crate::indexed_authority::resource_matches_rule(saved, computed, true) && (stored is Present <==> expected is Present))
++    result ==> (crate::indexed_authority::resource_matches_rule(saved, computed, true) && (stored is Present <==> expected is Present))
+ }

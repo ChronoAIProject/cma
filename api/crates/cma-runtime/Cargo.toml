@@ -880,6 +880,29 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check retained authority and exact journal replay identity before applying a mutation."
+items = [
+    "authority_history",
+    "authority_history::AuthorityRoute",
+    "authority_history::AuthorityRoute::Admit",
+    "authority_history::AuthorityRoute::Retired",
+    "authority_history::AuthorityRoute::Stale",
+    "authority_history::AuthorityRoute::Compare",
+    "authority_history::authority_route",
+    "authority_history::replay_keys",
+    "authority_history::replay_subject",
+    "authority_history::disposition_byte",
+    "authority_history::authority_effect",
+    "authority_history::duplicate_admission",
+    "authority_history::ordered_install",
+    "authority_history::history_fence",
+    "authority_history::retained_stamp",
+    "authority_history::indexed_resource",
+    "authority_history::skill_path",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

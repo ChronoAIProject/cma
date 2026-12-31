@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -63,3 +63,3 @@
+ pub fn authority_effect(subject: MutationSubject) -> bool {
+-    !matches!(subject, MutationSubject::RemoveWorktree { .. } | MutationSubject::RemoveAgentHome { .. } | MutationSubject::CloseAgent { .. })
++    matches!(subject, MutationSubject::RemoveWorktree { .. } | MutationSubject::RemoveAgentHome { .. } | MutationSubject::CloseAgent { .. })
+ }

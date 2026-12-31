@@ -1934,6 +1934,8 @@ mod retirement_intake;
 mod retirement_evidence;
 #[path = "boundary/retirement_walk.rs"]
 mod retirement_walk;
+#[path = "boundary/authority_history.rs"]
+mod authority_history;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

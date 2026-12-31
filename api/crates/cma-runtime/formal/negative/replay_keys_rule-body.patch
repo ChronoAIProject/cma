@@ -1,0 +1,7 @@
+--- a/src/authority_history.rs
++++ b/src/authority_history.rs
+@@ -41,3 +41,3 @@
+         && crate::enforcement::exact_bytes(left.1, right.1)
+-        && crate::enforcement::exact_bytes(left.2, right.2)
++        || crate::enforcement::exact_bytes(left.2, right.2)
+ }

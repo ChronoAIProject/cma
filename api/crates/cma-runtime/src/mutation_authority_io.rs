@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 use super::{corrupt, io_error, MAX_AUTHORITY_BYTES};
-use super::{Disposition, Record, ResourceKey};
+use super::{Record, ResourceKey};
+use cma_runtime::authority_history::disposition_byte;
 #[cfg(test)]
 use crate::failure::{Result, RuntimeError};
 
@@ -158,6 +159,7 @@ fn prepare_directory(state_root: &Path) -> Result<PathBuf> {
     Ok(directory)
 }
 
+// formal: core — Feed the exact V1 resource fields and checked polarity byte to the original digest sink. | authority_history::disposition_byte
 pub(super) fn record_path(state_root: &Path, record: &Record) -> PathBuf {
     let mut digest = Sha256::new();
     digest.update(b"chrono.mutation.authority.record.v1\0");
@@ -188,10 +190,7 @@ pub(super) fn record_path(state_root: &Path, record: &Record) -> PathBuf {
         }
     }
     digest.update(record.authority_fence.to_be_bytes());
-    digest.update([match record.disposition {
-        Disposition::Present => 1,
-        Disposition::Absent => 2,
-    }]);
+    digest.update([disposition_byte(record.disposition.observed())]);
     let name = digest
         .finalize()
         .iter()
@@ -200,6 +199,7 @@ pub(super) fn record_path(state_root: &Path, record: &Record) -> PathBuf {
     state_root.join(DIRECTORY).join(format!("{name}.json"))
 }
 
+// formal: no decision — Write a length-prefixed UTF-8 field in the supplied order.
 fn field(digest: &mut Sha256, value: &str) {
     digest.update((value.len() as u64).to_be_bytes());
     digest.update(value.as_bytes());
