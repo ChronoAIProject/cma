@@ -1,7 +1,7 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
     shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
-    shard_revision_notice, shard_sample_window, standalone_membership,
+    shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
 use vstd::prelude::*;
@@ -41,6 +41,15 @@ pub fn check_shard_sample_window() {
     let future = shard_sample_window(1, 2);
     let expired = shard_sample_window(-1, 0);
     assert(!future && !expired);
+}
+
+pub fn check_shard_revision_advance(previous: u64) {
+    let advanced = shard_revision_advance(previous, true);
+    assert(advanced matches Some(revision) ==> revision as int == previous as int + 1);
+    let unchanged = shard_revision_advance(9, false);
+    assert(unchanged == Some(9)); // checks shard_revision_advance_result with check_shard_revision_advance in shard_lifecycle::revision_advances_only_for_a_changed_view
+    let exhausted = shard_revision_advance(u64::MAX, true);
+    assert(exhausted is None);
 }
 
 pub fn check_shard_revision_notice() {

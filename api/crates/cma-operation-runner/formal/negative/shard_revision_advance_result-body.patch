@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -34,3 +34,3 @@
+ pub fn shard_revision_advance(previous: u64, revised: bool) -> Option<u64> {
+-    previous.checked_add(if revised { 1 } else { 0 })
++    previous.checked_add(if revised { 0 } else { 1 })
+ }

@@ -29,6 +29,12 @@ pub fn shard_sample_window(start_span_ns: i128, expiry_span_ns: i128) -> bool {
     start_span_ns <= 0 && expiry_span_ns > 0
 }
 
+/// Advance a revision exactly once for a changed view, preserving overflow evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_revision_advance_result(previous, revised, result)))]
+pub fn shard_revision_advance(previous: u64, revised: bool) -> Option<u64> {
+    previous.checked_add(if revised { 1 } else { 0 })
+}
+
 /// Publish the exact resulting revision when the locked state changed it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_revision_notice_result(before, after, result)))]
 pub fn shard_revision_notice(before: u64, after: u64) -> Option<u64> {

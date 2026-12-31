@@ -21,6 +21,12 @@ pub open spec fn shard_sample_window_result(start_span_ns: i128, expiry_span_ns:
     !live <==> start_span_ns > 0 || expiry_span_ns <= 0
 }
 
+pub open spec fn shard_revision_advance_result(previous: u64, revised: bool, result: Option<u64>) -> bool {
+    let ordinal = previous as int + if revised { 1 } else { 0 };
+    &&& (result is None <==> ordinal > u64::MAX as int)
+    &&& (result matches Some(current) ==> current as int == ordinal)
+}
+
 pub open spec fn shard_revision_notice_result(before: u64, after: u64, result: Option<u64>) -> bool {
     &&& (result is Some <==> before != after)
     &&& (result matches Some(revision) ==> revision == after)

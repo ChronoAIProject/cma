@@ -2,7 +2,8 @@ use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
     shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
-    shard_revision_notice, shard_sample_window, standalone_membership, ShardLanePlan,
+    shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
+    ShardLanePlan,
 };
 
 #[test]
@@ -113,4 +114,13 @@ fn jump_step_keeps_wrapping_key_and_integer_floor() {
     assert_eq!(shard_jump_step(1, 0), (2_862_933_555_777_941_758, 6));
     assert_eq!(shard_jump_step(u64::MAX, 4), (15_583_810_517_931_609_860, 5));
     assert_eq!(shard_jump_step(1, 8_589_934_591), (2_862_933_555_777_941_758, 0));
+}
+
+#[test]
+fn revision_advances_only_for_a_changed_view() {
+    assert_eq!(shard_revision_advance(9, false), Some(9));
+    assert_eq!(shard_revision_advance(9, true), Some(10));
+    assert_eq!(shard_revision_advance(u64::MAX, false), Some(u64::MAX));
+    assert_eq!(shard_revision_advance(u64::MAX - 1, true), Some(u64::MAX));
+    assert_eq!(shard_revision_advance(u64::MAX, true), None);
 }
