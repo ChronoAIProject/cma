@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace_spec.rs
++++ b/src/agent_sandbox/pool/v2_trace_spec.rs
+@@ -27,3 +27,3 @@
+     };
+-    result.is_some() == uid.is_some() && (result.is_some() ==> result->Some_0@ == uid->Some_0@)
++    result.is_none() || (uid.is_some() && result->Some_0@ == uid->Some_0@)
+ }

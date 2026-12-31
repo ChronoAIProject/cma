@@ -1,6 +1,7 @@
 //! Native Sandbox observations.
 
 pub mod observation;
+pub mod pool;
 pub mod observation_policy;
 pub mod provision_timing;
 pub mod resume_timing;

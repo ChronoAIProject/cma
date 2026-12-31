@@ -46,7 +46,13 @@ fn assert_failure(result: kube::Result<Value>, expected: CreateDisposition) {
 
     let mut trace = PoolReconcileTrace::default();
     trace.create_sent(ProviderWrite::PoolCreate);
-    trace.create_answered(ProviderWrite::PoolCreate, &result);
+    trace.create_answered(
+        ProviderWrite::PoolCreate,
+        crate::agent_sandbox::create_outcome::outcome(
+            cma_sandbox_adapter::CreatePolicy::Pool,
+            &result,
+        ),
+    );
     assert_eq!(trace.writes_attempted, [ProviderWrite::PoolCreate]);
     if expected == CreateDisposition::NotSent {
         assert!(trace.creates_unanswered.is_empty());

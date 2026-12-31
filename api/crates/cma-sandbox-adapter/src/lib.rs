@@ -12,6 +12,7 @@ pub mod receiver_renewal;
 mod retry;
 mod scheduling;
 
+pub use agent_sandbox::pool::v2_trace;
 pub use agent_sandbox::{
     observation, observation_policy, provision_timing, resume_timing, target_startup,
     target_startup_policy,

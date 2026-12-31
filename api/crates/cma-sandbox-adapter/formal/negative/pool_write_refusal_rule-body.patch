@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace.rs
++++ b/src/agent_sandbox/pool/v2_trace.rs
+@@ -71,3 +71,3 @@
+         match observed_fence {
+-            Some(observed_fence) if observed_fence > held_fence => Some(Self::RefusedStaleFence {
++            Some(observed_fence) if observed_fence >= held_fence => Some(Self::RefusedStaleFence {
+                 pool_uid,

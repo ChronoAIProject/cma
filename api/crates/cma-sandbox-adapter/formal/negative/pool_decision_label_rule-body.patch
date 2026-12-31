@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace.rs
++++ b/src/agent_sandbox/pool/v2_trace.rs
+@@ -89,3 +89,3 @@
+             Self::Unchanged { .. } => "unchanged",
+-            Self::Written { .. } => "written",
++            Self::Written { .. } => "unchanged",
+         }

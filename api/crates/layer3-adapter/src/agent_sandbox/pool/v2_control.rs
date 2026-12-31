@@ -218,7 +218,13 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     .templates
                     .create(&PostParams::default(), &desired_template)
                     .await;
-                trace.create_answered(ProviderWrite::TemplateCreate, &created);
+                trace.create_answered(
+                    ProviderWrite::TemplateCreate,
+                    crate::agent_sandbox::create_outcome::outcome(
+                        cma_sandbox_adapter::CreatePolicy::Pool,
+                        &created,
+                    ),
+                );
                 match created {
                     Ok(created) => created,
                     Err(error) => self
@@ -270,7 +276,13 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     .pools
                     .create(&PostParams::default(), &desired_pool)
                     .await;
-                trace.create_answered(ProviderWrite::PoolCreate, &created);
+                trace.create_answered(
+                    ProviderWrite::PoolCreate,
+                    crate::agent_sandbox::create_outcome::outcome(
+                        cma_sandbox_adapter::CreatePolicy::Pool,
+                        &created,
+                    ),
+                );
                 match created {
                     Ok(created) => {
                         model::verify(&created, &desired_pool)?;

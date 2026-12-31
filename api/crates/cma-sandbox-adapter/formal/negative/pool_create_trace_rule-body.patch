@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace.rs
++++ b/src/agent_sandbox/pool/v2_trace.rs
+@@ -175,3 +175,3 @@
+     ) {
+-        pending.pop();
++        pending.clear();
+     }

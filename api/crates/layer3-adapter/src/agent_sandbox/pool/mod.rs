@@ -46,7 +46,7 @@ mod v2_claim;
 mod v2_cleanup;
 mod v2_control;
 mod v2_mock;
-mod v2_trace;
+use cma_sandbox_adapter::v2_trace;
 
 use kube::{
     api::{DynamicObject, PostParams},

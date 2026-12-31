@@ -1,6 +1,7 @@
 mod acp_correlation_plan_client;
 mod codex_recovery_redaction;
 mod hosted_identity_policy_client;
+mod native_pool_trace;
 mod observation_policy_client;
 mod target_startup;
 

@@ -174,7 +174,13 @@ async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit
     let mut trace = PoolReconcileTrace::default();
     trace.create_sent(ProviderWrite::PoolCreate);
     let result = api.into_client().request::<Pod>(request).await;
-    trace.create_answered(ProviderWrite::PoolCreate, &result);
+    trace.create_answered(
+        ProviderWrite::PoolCreate,
+        crate::agent_sandbox::create_outcome::outcome(
+            cma_sandbox_adapter::CreatePolicy::Pool,
+            &result,
+        ),
+    );
     assert_eq!(
         result.unwrap_err().to_string(),
         "ServiceError: runtime unavailable: Google metadata access token is unavailable"

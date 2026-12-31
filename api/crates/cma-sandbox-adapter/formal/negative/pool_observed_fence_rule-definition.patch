@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace_spec.rs
++++ b/src/agent_sandbox/pool/v2_trace_spec.rs
+@@ -32,3 +32,3 @@
+     result == match decision {
+-        PoolWriteDecision::RefusedStaleFence { observed_fence, .. } => Some(*observed_fence),
++        PoolWriteDecision::RefusedStaleFence { held_fence, .. } => Some(*held_fence),
+         _ => None,

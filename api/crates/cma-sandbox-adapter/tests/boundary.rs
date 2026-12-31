@@ -4,6 +4,9 @@ mod acp_correlation_plan;
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 
+#[path = "boundary/pool_trace.rs"]
+mod pool_trace;
+
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
 

@@ -5,11 +5,15 @@
 //! the values it read to reach it. A refusal is recorded where it is decided,
 //! so a deleting pool, a greater fence and a written pool stay distinct.
 
-use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
+use crate::CreateDisposition;
 
-use super::super::create_outcome;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("v2_trace_spec.rs");
 
 /// A provider mutation a reconcile attempted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderWrite {
     NetworkPolicyCreate,
@@ -19,6 +23,8 @@ pub enum ProviderWrite {
 }
 
 impl ProviderWrite {
+    // Rule — Report the exact stable journal label for the attempted mutation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures write_label_rule(self, result)))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NetworkPolicyCreate => "networkpolicy_create",
@@ -30,6 +36,7 @@ impl ProviderWrite {
 }
 
 /// The reconcile's decision for the pool object.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PoolWriteDecision {
     /// The pool was being deleted; refused before its fence was read.
@@ -49,6 +56,9 @@ pub enum PoolWriteDecision {
 impl PoolWriteDecision {
     /// The refusal an existing pool imposes on a write at `held_fence`, if
     /// any: a pool being deleted first, then a greater recorded fence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures pool_write_refusal_rule(pool_uid, deleting, held_fence, observed_fence, result)
+    ))]
     pub fn refusal(
         pool_uid: Option<String>,
         deleting: bool,
@@ -58,15 +68,18 @@ impl PoolWriteDecision {
         if deleting {
             return Some(Self::RefusedDeleting { pool_uid });
         }
-        observed_fence
-            .filter(|observed| *observed > held_fence)
-            .map(|observed_fence| Self::RefusedStaleFence {
+        match observed_fence {
+            Some(observed_fence) if observed_fence > held_fence => Some(Self::RefusedStaleFence {
                 pool_uid,
                 held_fence,
                 observed_fence,
-            })
+            }),
+            _ => None,
+        }
     }
 
+    // Rule — Preserve the exact diagnostic label for each pool decision.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_decision_label_rule(self, result)))]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::RefusedDeleting { .. } => "refused_deleting",
@@ -77,16 +90,23 @@ impl PoolWriteDecision {
     }
 
     /// The pool object's UID as the decision read it.
+    // Rule — Retain the exact original UID, or its absence, across all pool decisions.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_decision_uid_rule(self, result)))]
     pub fn pool_uid(&self) -> Option<&str> {
         match self {
             Self::RefusedDeleting { pool_uid }
             | Self::RefusedStaleFence { pool_uid, .. }
             | Self::Unchanged { pool_uid }
-            | Self::Written { pool_uid } => pool_uid.as_deref(),
+            | Self::Written { pool_uid } => match pool_uid {
+                Some(uid) => Some(uid.as_str()),
+                None => None,
+            },
         }
     }
 
     /// The fence the pool object carried, when the decision read one.
+    // Rule — Retain the observed fence only when a greater fence refused the write.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_observed_fence_rule(self, result)))]
     pub fn observed_fence(&self) -> Option<u64> {
         match self {
             Self::RefusedStaleFence { observed_fence, .. } => Some(*observed_fence),
@@ -97,6 +117,7 @@ impl PoolWriteDecision {
 
 /// The provider side of one fenced pool reconcile. An implementation that
 /// cannot observe its provider leaves it empty.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PoolReconcileTrace {
     /// Every mutation attempted, in order, whatever its result.
@@ -113,34 +134,69 @@ pub struct PoolReconcileTrace {
 
 impl PoolReconcileTrace {
     /// Record `create` as attempted and unanswered, before it is sent.
-    pub(crate) fn create_sent(&mut self, create: ProviderWrite) {
+    // Rule — Append the exact write to both journals and preserve the pool decision.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures pool_create_sent_rule(old(self), create, final(self))))]
+    pub fn create_sent(&mut self, create: ProviderWrite) {
         self.writes_attempted.push(create);
         self.creates_unanswered.push(create);
     }
 
-    /// Answer the `create` just sent when its own `result` is definitive.
-    // formal: core — Use the pool Create outcome and settle the exact last attempted write. | cma_sandbox_adapter::create_disposition
-    pub(crate) fn create_answered<T>(
-        &mut self,
-        create: ProviderWrite,
-        result: &Result<T, kube::Error>,
-    ) {
-        let answered =
-            create_outcome::outcome(CreatePolicy::Pool, result) != CreateDisposition::Unanswered;
-        if answered && self.creates_unanswered.last() == Some(&create) {
-            self.creates_unanswered.pop();
-        }
+    /// Answer only the last outstanding Create, using its classified response.
+    // formal: core — Apply the exact Create settlement rule to this trace's outstanding writes. | v2_trace::settle_pool_create
+    pub fn create_answered(&mut self, create: ProviderWrite, disposition: CreateDisposition) {
+        settle_pool_create(&mut self.creates_unanswered, create, disposition);
     }
 
-    /// The attempted mutations as a comma-separated list, or `none`.
+    // Rule — Render every attempted provider write in order, separated by commas.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_trace_rendering_rule(self.writes_attempted@, result@)))]
     pub fn writes_label(&self) -> String {
-        if self.writes_attempted.is_empty() {
+        let writes = &self.writes_attempted;
+        if writes.is_empty() {
             return "none".to_owned();
         }
-        self.writes_attempted
-            .iter()
-            .map(|write| write.as_str())
-            .collect::<Vec<_>>()
-            .join(",")
+        let mut output = String::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= writes.len(),
+                output@ == pool_trace_labels(writes@, index as int),
+            decreases writes.len() - index,
+        ))]
+        for index in 0..writes.len() {
+            if index > 0 {
+                output.push_str(",");
+            }
+            output.push_str(writes[index].as_str());
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                reveal_with_fuel(pool_trace_labels, 2);
+                assert(output@ =~= pool_trace_labels(writes@, index as int + 1));
+            }
+        }
+        output
+    }
+}
+
+// Rule — Remove only the last outstanding Create when its own response is definitive.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures pool_create_trace_rule(old(pending)@, create, disposition, final(pending)@)
+))]
+pub fn settle_pool_create(
+    pending: &mut Vec<ProviderWrite>,
+    create: ProviderWrite,
+    disposition: CreateDisposition,
+) {
+    if matches!(disposition, CreateDisposition::Unanswered) || pending.is_empty() {
+        return;
+    }
+    let last = pending[pending.len() - 1];
+    if matches!(
+        (last, create),
+        (
+            ProviderWrite::NetworkPolicyCreate,
+            ProviderWrite::NetworkPolicyCreate
+        ) | (ProviderWrite::TemplateCreate, ProviderWrite::TemplateCreate)
+            | (ProviderWrite::PoolCreate, ProviderWrite::PoolCreate)
+            | (ProviderWrite::PoolPatch, ProviderWrite::PoolPatch)
+    ) {
+        pending.pop();
     }
 }

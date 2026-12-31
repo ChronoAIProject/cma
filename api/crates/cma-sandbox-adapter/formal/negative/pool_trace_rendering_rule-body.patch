@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace.rs
++++ b/src/agent_sandbox/pool/v2_trace.rs
+@@ -155,3 +155,3 @@
+         if writes.is_empty() {
+-            return "none".to_owned();
++            return "written".to_owned();
+         }

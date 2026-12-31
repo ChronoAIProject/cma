@@ -238,7 +238,13 @@ impl AgentSandboxPools {
             None => {
                 trace.create_sent(ProviderWrite::NetworkPolicyCreate);
                 let created = send_once(&self.network_policies, &desired).await?;
-                trace.create_answered(ProviderWrite::NetworkPolicyCreate, &created);
+                trace.create_answered(
+                    ProviderWrite::NetworkPolicyCreate,
+                    crate::agent_sandbox::create_outcome::outcome(
+                        cma_sandbox_adapter::CreatePolicy::Pool,
+                        &created,
+                    ),
+                );
                 match created {
                     Ok(created) => created,
                     Err(error) => match self

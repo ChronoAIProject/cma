@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace.rs
++++ b/src/agent_sandbox/pool/v2_trace.rs
+@@ -34,3 +34,3 @@
+             Self::PoolCreate => "pool_create",
+-            Self::PoolPatch => "pool_patch",
++            Self::PoolPatch => "pool_create",
+         }

@@ -114,6 +114,42 @@ items = [
     "hosted_identity_policy::HostedRuntimeMismatch::Lifecycle",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record ordered native pool mutations, exact refusal evidence, and settlement of the outstanding Create."
+items = [
+    "v2_trace::PoolReconcileTrace",
+    "v2_trace::PoolReconcileTrace::writes_attempted",
+    "v2_trace::PoolReconcileTrace::pool",
+    "v2_trace::PoolReconcileTrace::creates_unanswered",
+    "v2_trace::PoolReconcileTrace::create_sent",
+    "v2_trace::PoolReconcileTrace::create_answered",
+    "v2_trace::PoolReconcileTrace::writes_label",
+    "v2_trace::PoolWriteDecision",
+    "v2_trace::PoolWriteDecision::RefusedDeleting",
+    "v2_trace::PoolWriteDecision::RefusedDeleting::pool_uid",
+    "v2_trace::PoolWriteDecision::RefusedStaleFence",
+    "v2_trace::PoolWriteDecision::RefusedStaleFence::pool_uid",
+    "v2_trace::PoolWriteDecision::RefusedStaleFence::held_fence",
+    "v2_trace::PoolWriteDecision::RefusedStaleFence::observed_fence",
+    "v2_trace::PoolWriteDecision::Unchanged",
+    "v2_trace::PoolWriteDecision::Unchanged::pool_uid",
+    "v2_trace::PoolWriteDecision::Written",
+    "v2_trace::PoolWriteDecision::Written::pool_uid",
+    "v2_trace::PoolWriteDecision::refusal",
+    "v2_trace::PoolWriteDecision::as_str",
+    "v2_trace::PoolWriteDecision::pool_uid",
+    "v2_trace::PoolWriteDecision::observed_fence",
+    "v2_trace::ProviderWrite",
+    "v2_trace::ProviderWrite::NetworkPolicyCreate",
+    "v2_trace::ProviderWrite::TemplateCreate",
+    "v2_trace::ProviderWrite::PoolCreate",
+    "v2_trace::ProviderWrite::PoolPatch",
+    "v2_trace::ProviderWrite::as_str",
+    "v2_trace",
+    "v2_trace::settle_pool_create",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

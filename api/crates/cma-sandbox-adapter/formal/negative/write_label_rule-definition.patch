@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_trace_spec.rs
++++ b/src/agent_sandbox/pool/v2_trace_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn write_label_rule(write: ProviderWrite, result: &str) -> bool {
+-    result@ == pool_provider_label(write)
++    write is PoolPatch || result@ == pool_provider_label(write)
+ }
