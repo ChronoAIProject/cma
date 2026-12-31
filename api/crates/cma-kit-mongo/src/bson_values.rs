@@ -22,7 +22,7 @@ pub fn unsigned(value: i64, field: &str) -> Result<u64, String> {
     unsigned_value(value).ok_or_else(|| format!("{field} must not be negative"))
 }
 
-// formal: blocked — Validate the schema and decode the retained record through the BSON driver. | BSON | Preserve the original version and error mapping.
+// formal: blocked — Validate the schema and decode the retained record through the BSON driver. | BSON | Preserve the original version and error mapping. | bson_values::a_stored_record_needs_its_exact_version_and_aggregate
 pub fn read_record<T: DeserializeOwned>(
     document: &Document,
     expected_version: i64,
@@ -35,7 +35,7 @@ pub fn read_record<T: DeserializeOwned>(
     bson::deserialize_from_bson(record).map_err(|error| error.to_string())
 }
 
-// formal: blocked — Read the BSON schema field, accepting the stored integer representations. | BSON document version | Keep the exact expected version and error messages.
+// formal: blocked — Read the BSON schema field, accepting the stored integer representations. | BSON document version | Keep the exact expected version and error messages. | bson_values::a_stored_version_counts_in_both_integer_widths
 pub fn require_version(document: &Document, expected_version: i64) -> Result<(), String> {
     match document.get("document_schema_version") {
         Some(Bson::Int32(version)) if i64::from(*version) == expected_version => Ok(()),

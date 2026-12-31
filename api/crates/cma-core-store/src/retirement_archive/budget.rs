@@ -1,8 +1,6 @@
 //! Sandbox budget variants and independent account/platform accounting.
 use super::{
-    budget_rules::{
-        all_budget_shapes_known, budget_census, counter_key, BudgetCensus, BudgetSupport,
-    },
+    budget_rules::{all_budget_shapes_known, budget_census, counter_key, BudgetSupport},
     Result, REFUSED,
 };
 use mongodb::{
@@ -13,7 +11,7 @@ use mongodb::{
 /// Canonical nonnegative BSON signed seconds and one of the sixteen fixed
 /// partitions. Conversion refuses numeric overflow; the anchored grammar
 /// rejects signs, leading zeroes, suffixes and future partition layouts.
-// formal: core — Encode the signed seconds conversion on the counter key. | BSON | Apply the exact split, segment and BSON integer type. | budget_rules::archive_budget_counter_rule
+// formal: core — Encode the signed seconds conversion on the counter key. | BSON | Apply the exact split, segment and BSON integer type. | retirement_archive::budget_rules::counter_key
 fn counter_shape(key_field: &str, pattern: &str) -> Document {
     let key = counter_key();
     doc! {
@@ -28,8 +26,9 @@ fn counter_shape(key_field: &str, pattern: &str) -> Document {
     }
 }
 
-// formal: core — Encode the complement of the nine retained budget row shapes. | BSON | Apply each planned shape to its original Mongo predicate. | budget_rules::archive_budget_census_rule
-fn unknown_shape_filter(plan: &BudgetCensus) -> Document {
+// formal: core — Encode the complement of the nine retained budget row shapes. | BSON | Apply each planned shape to its original Mongo predicate. | retirement_archive::budget_rules::budget_census
+fn unknown_shape_filter() -> Document {
+    let plan = budget_census();
     let key = plan.key_field;
     let utc = plan.utc_seconds;
     let known: Vec<_> = plan
@@ -60,12 +59,12 @@ fn unknown_shape_filter(plan: &BudgetCensus) -> Document {
     doc! {"$nor": [{"$or": known}]}
 }
 
-// formal: core — Refuse the first unknown budget shape in the same session. | MongoDB | Check whether the planned unknown-shape probe returned a row. | budget_rules::archive_budget_census_rule | budget_rules::archive_budget_known_rule
+// formal: core — Refuse the first unknown budget shape in the same session. | MongoDB | Check whether the planned unknown-shape probe returned a row. Also decided by retirement_archive::budget_rules::budget_census. | retirement_archive::budget_rules::all_budget_shapes_known
 pub async fn require_known_shapes(db: &Database, session: &mut ClientSession) -> Result<()> {
     let plan = budget_census();
     let unknown_shape_seen = db
         .collection::<Document>(plan.collection)
-        .find_one(unknown_shape_filter(&plan))
+        .find_one(unknown_shape_filter())
         .projection(doc! {"_id":1})
         .max_time(std::time::Duration::from_secs(plan.timeout_seconds))
         .session(session)
