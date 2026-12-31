@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy.rs
+@@ -54,3 +54,3 @@
+ pub fn receiver_generation_matches(observed: Option<u64>, retained: u64) -> bool {
+-    observed == Some(retained)
++    observed.is_some()
+ }

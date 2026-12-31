@@ -851,3 +851,6 @@ mod home_native_recovery;
 mod home_inventory;
 #[path = "boundary/home_creation.rs"]
 mod home_creation;
+
+#[path = "boundary/receiver_incarnation.rs"]
+mod receiver_incarnation;

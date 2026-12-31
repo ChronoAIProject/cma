@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    name == "runtime" && ready && matches!(id, Some(id) if id == expected_id) && !image.is_empty()
++    name == "runtime" && ready && matches!(id, Some(id) if id == expected_id)
+ }

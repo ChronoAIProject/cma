@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy_spec.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy_spec.rs
+@@ -4,3 +4,3 @@
+     result == if container_id.is_some() && container_id.unwrap()@.len() > 0
+-        && restarts.is_some() && restarts.unwrap() >= 0 {
++        && restarts.is_some() {
+         container_id

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy.rs
+@@ -13,3 +13,3 @@
+     match (container_id, restarts) {
+-        (Some(id), Some(count)) if !id.is_empty() && count >= 0 => Some(id),
++        (Some(id), Some(count)) if !id.is_empty() => Some(id),
+         _ => None,

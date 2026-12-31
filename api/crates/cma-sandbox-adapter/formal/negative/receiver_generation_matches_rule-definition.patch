@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy_spec.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn receiver_generation_matches_rule(observed: Option<u64>, retained: u64, result: bool) -> bool {
+-    result <==> observed == Some(retained)
++    result <==> observed.is_some()
+ }

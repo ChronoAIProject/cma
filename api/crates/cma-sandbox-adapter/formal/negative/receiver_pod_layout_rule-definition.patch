@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy_spec.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy_spec.rs
+@@ -19,3 +19,2 @@
+         &&& !spec_ephemeral
+-        &&& !status_ephemeral
+         &&& !restartable_init

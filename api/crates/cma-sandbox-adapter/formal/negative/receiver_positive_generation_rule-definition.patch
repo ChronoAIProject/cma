@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy_spec.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn receiver_positive_generation_rule(generation: Option<u64>, result: Option<u64>) -> bool {
+-    result == if generation.is_some() && generation.unwrap() > 0 { generation } else { None }
++    result == if generation.is_some() { generation } else { None }
+ }

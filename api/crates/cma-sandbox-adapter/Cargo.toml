@@ -626,6 +626,24 @@ items = [
     "native_vct_recovery_policy::native_recovery_attachment",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact runtime container and its retained startup policy for a native receiver."
+items = [
+    "receiver_incarnation",
+    "receiver_incarnation::ReceiverIncarnation",
+    "receiver_incarnation::ReceiverIncarnation::image_id",
+    "receiver_incarnation::ReceiverIncarnation::runtime_contract",
+    "receiver_incarnation::ReceiverIncarnation::matches_retained_startup_policy",
+    "receiver_incarnation::observe_receiver_incarnation",
+    "receiver_incarnation_policy",
+    "receiver_incarnation_policy::receiver_expected_container",
+    "receiver_incarnation_policy::receiver_pod_layout",
+    "receiver_incarnation_policy::receiver_status_container",
+    "receiver_incarnation_policy::receiver_positive_generation",
+    "receiver_incarnation_policy::receiver_generation_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

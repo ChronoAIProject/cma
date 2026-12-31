@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/receiver_incarnation_policy_spec.rs
++++ b/src/agent_sandbox/receiver_incarnation_policy_spec.rs
+@@ -31,3 +31,2 @@
+         &&& id.is_some() && id.unwrap()@ == expected_id@
+-        &&& image@.len() > 0
+     }
