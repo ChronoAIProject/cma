@@ -3,7 +3,6 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
 use crate::rules::{
@@ -37,12 +36,18 @@ struct Lease {
     window: LeaseWindow,
 }
 
+// formal: core — Add the checked lifetime to the original Tokio clock sample. | rules::lease_deadline_plan
+fn lease_deadline(started: Instant) -> Instant {
+    let (started, seconds) = crate::rules::lease_deadline_plan(started);
+    started + Duration::from_secs(seconds)
+}
+
 impl Lease {
-    // formal: no decision — Construct the empty lease at the supplied clock reading.
+    // formal: core — Construct the empty lease with the checked deadline from the supplied clock sample. | rules::lease_deadline_plan
     fn new(now: Instant) -> Self {
         Self {
             remaining: 0,
-            expires: now + LEASE_DURATION,
+            expires: lease_deadline(now),
             window_started: now,
             window: LeaseWindow {
                 arrivals: 0,
@@ -194,7 +199,7 @@ impl LeaseTable {
         lease.remaining = remaining;
         // Include Mongo wait in the lifetime. Cancelling an ambiguous charge
         // can waste prepayment, but it must never mint local credits.
-        lease.expires = started + LEASE_DURATION;
+        lease.expires = lease_deadline(started);
         Ok(true)
     }
 }

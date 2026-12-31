@@ -953,3 +953,8 @@ pub fn deadline_completion<T, E>(
         _ => Err(CompletionRefusal::Deadline),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_deadline_plan_rule(started, result)))]
+pub fn lease_deadline_plan<T>(started: T) -> (T, u64) {
+    (started, 90)
+}

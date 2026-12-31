@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -533,5 +533,5 @@
+ pub open spec fn lease_deadline_plan_rule<T>(started: T, result: (T, u64)) -> bool {
+-    result.0 == started && result.1 == 90
+-}
+-
+-}
++    result.0 == started && result.1 > 0
++}
++
++}

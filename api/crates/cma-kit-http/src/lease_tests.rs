@@ -4,6 +4,8 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+const LEASE_DURATION: Duration = Duration::from_secs(90);
+
 #[derive(Default)]
 struct Store {
     calls: Mutex<Vec<u32>>,

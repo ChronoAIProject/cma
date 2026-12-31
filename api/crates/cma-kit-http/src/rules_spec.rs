@@ -530,4 +530,8 @@ pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>
     }
 }
 
+pub open spec fn lease_deadline_plan_rule<T>(started: T, result: (T, u64)) -> bool {
+    result.0 == started && result.1 == 90
+}
+
 }

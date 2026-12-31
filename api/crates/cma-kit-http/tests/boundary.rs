@@ -632,7 +632,10 @@ async fn lease_batch_charges_literal_token_counts() {
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6]);
 
     table.check(&store, "slow", 600).await.unwrap();
-    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::advance(Duration::from_secs(30) - Duration::from_nanos(1)).await;
+    table.check(&store, "slow", 600).await.unwrap();
+    assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3]);
+    tokio::time::advance(Duration::from_nanos(1)).await;
     table.check(&store, "slow", 600).await.unwrap();
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3, 3]);
 }

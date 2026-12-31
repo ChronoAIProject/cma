@@ -942,4 +942,10 @@ pub fn check_deadline_completion_rule(value: u64, reason: u64) {
     assert(after_deadline == Err(CompletionRefusal::Deadline) && complete == Ok(value) && late == Err(CompletionRefusal::Deadline) && refused == Err(CompletionRefusal::Rejected(reason)) && missing == Err(CompletionRefusal::Deadline) && literal == Ok(17)); // checks deadline_completion_rule with check_deadline_completion_rule in staged_work_observes_the_strict_completion_deadline
 }
 
+pub fn check_lease_deadline_plan_rule(started: u64) {
+    let actual = lease_deadline_plan(started);
+    let literal = lease_deadline_plan(51u64);
+    assert(actual.0 == started && actual.1 == 90 && literal == (51u64, 90u64)); // checks lease_deadline_plan_rule with check_lease_deadline_plan_rule in lease_batch_charges_literal_token_counts
+}
+
 }
