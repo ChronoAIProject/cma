@@ -1,35 +1,49 @@
 use cma_runtime::fs_durability_rules::{
-    durability_chunk_size, durability_distinct_parents, durability_parent_result,
-    durability_stage_retry, durability_sync_target, durability_tree_entry,
-    durability_worker_failure, durable_rename_succeeded, sync_new_entry, StageOpenFailure,
-    StageRetry, SyncFailure, SyncTarget, SyncWorker, TreeEntry,
+    durability_chunk_size, durability_directory_creation, durability_distinct_parents,
+    durability_file_only, durability_parent_result, durability_stage_retry,
+    durability_sync_order, durability_sync_target, durability_tree_entry,
+    durability_worker_failure, durable_rename_succeeded, observed_mount_identity, sync_new_entry,
+    DirectoryCreation, DirectoryProbe, MountEvidence, StageOpenFailure, StageRetry, SyncFailure,
+    SyncTarget, SyncWorker, TreeEntry,
 };
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Create every missing directory and persist each new parent entry.
+// formal: core — Collect and sync the missing directory parents in the checked creation order. | durability_directory_creation
 pub(crate) fn create_dir_all(path: &Path) -> io::Result<()> {
     create_dir_all_with(path, &mut sync_directory)
 }
 
+// formal: core — Observe each entry and apply the checked parent creation and sync order. | durability_directory_creation
 fn create_dir_all_with(
     path: &Path,
     sync: &mut impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut missing = Vec::new();
     let mut cursor = path;
-    while std::fs::symlink_metadata(cursor)
-        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-    {
-        missing.push(cursor.to_path_buf());
-        cursor = cursor.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "directory has no parent")
-        })?;
+    loop {
+        let probe = match std::fs::symlink_metadata(cursor) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => DirectoryProbe::Missing,
+            _ => DirectoryProbe::Observed,
+        };
+        match durability_directory_creation(probe, cursor.parent()) {
+            DirectoryCreation::Create => break,
+            DirectoryCreation::MissingParent => {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "directory has no parent"));
+            }
+            DirectoryCreation::CollectParent(parent) => {
+                missing.push(parent);
+                cursor = parent;
+            }
+        }
     }
     std::fs::create_dir_all(path)?;
-    for created in missing.iter().rev() {
-        sync(parent(created)?)?;
+    let mut remaining = missing.len();
+    while let Some(index) = durability_sync_order(remaining) {
+        sync(missing[index])?;
+        remaining = index;
     }
     Ok(())
 }
@@ -114,10 +128,11 @@ pub(crate) fn fail_rename_sync_for_test(source: &Path, error: io::ErrorKind) {
 }
 
 /// Device identity alone does not distinguish bind mounts of the same volume.
+// formal: core — Read the platform's mount or device evidence and apply the checked interpretation. | observed_mount_identity
 pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
     #[cfg(target_os = "linux")]
-    {
-        use cma_runtime::fs_durability_rules::{durability_mount, STATX_MOUNT_ID_BIT};
+    let evidence = {
+        use cma_runtime::fs_durability_rules::STATX_MOUNT_ID_BIT;
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
         let name = CString::new(path.as_os_str().as_bytes())?;
@@ -138,14 +153,15 @@ pub(crate) fn mount_identity(path: &Path) -> io::Result<u64> {
         }
         let info = unsafe { info.assume_init() };
         const _: () = assert!(libc::STATX_MNT_ID == STATX_MOUNT_ID_BIT);
-        durability_mount(info.stx_mask, info.stx_mnt_id)
-            .ok_or_else(|| io::Error::other("filesystem mount identity is unavailable"))
-    }
+        MountEvidence::MountId { mask: info.stx_mask, id: info.stx_mnt_id }
+    };
     #[cfg(not(target_os = "linux"))]
-    {
+    let evidence = {
         use std::os::unix::fs::MetadataExt;
-        Ok(std::fs::symlink_metadata(path)?.dev())
-    }
+        MountEvidence::Device(std::fs::symlink_metadata(path)?.dev())
+    };
+    observed_mount_identity(evidence)
+        .ok_or_else(|| io::Error::other("filesystem mount identity is unavailable"))
 }
 
 // formal: no decision — Remove the supplied file and sync its parent.
@@ -154,6 +170,7 @@ pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     sync_parent(path)
 }
 
+// formal: no decision — Remove the supplied tree and sync its parent.
 pub(crate) fn remove_dir_all(path: &Path) -> io::Result<()> {
     #[cfg(all(test, target_os = "linux"))]
     if REMOVE_TREE_FAILURES.lock().unwrap().remove(path) {
@@ -241,11 +258,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Err(io::Error::other("atomic record staging names exhausted"))
 }
 
+// formal: core — Sync the supplied entry's parent through the checked directory handle. | durability_sync_target
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "entry has no parent"))?;
-    sync_directory(parent)
+    sync_directory(parent(path)?)
 }
 
 // formal: core — Open the supplied file and sync it through the checked handle rule. | durability_sync_target
@@ -276,6 +291,7 @@ pub(crate) fn sync_file_with(
     sync(&file)
 }
 
+// formal: core — Sync the supplied files and directories using the checked batch order. | durability_worker_failure
 pub(crate) fn sync_files_and_dirs(files: &[File], dirs: &[PathBuf]) -> io::Result<()> {
     let mut items: Vec<Result<&File, &Path>> = Vec::with_capacity(files.len() + dirs.len());
     items.extend(files.iter().map(Ok));
@@ -286,16 +302,15 @@ pub(crate) fn sync_files_and_dirs(files: &[File], dirs: &[PathBuf]) -> io::Resul
     })
 }
 
+// formal: core — Sync every directory in the supplied ordered set. | durability_chunk_size
 pub(crate) fn sync_dir_set(dirty: std::collections::BTreeSet<PathBuf>) -> io::Result<()> {
-    if dirty.is_empty() {
-        return Ok(());
-    }
     let dirs: Vec<PathBuf> = dirty.into_iter().collect();
     sync_batch(&dirs, |dir| sync_directory(dir))
 }
 
+// formal: core — Sync the file inline when no directories were supplied. | durability_file_only
 pub(crate) fn sync_file_and_dirs(file: &File, dirs: &[&Path]) -> io::Result<()> {
-    if dirs.is_empty() {
+    if durability_file_only(dirs.len()) {
         return file.sync_all();
     }
     let mut items: Vec<Result<&File, &Path>> = Vec::with_capacity(1 + dirs.len());
@@ -518,6 +533,7 @@ fn sync_distinct_parents(left: &Path, right: &Path) -> io::Result<()> {
     })
 }
 
+// formal: no decision — Project the parent supplied by std::path and map absence to the fixed error.
 fn parent(path: &Path) -> io::Result<&Path> {
     path.parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "entry has no parent"))

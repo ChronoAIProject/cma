@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -195,3 +195,3 @@
+         (DirectoryProbe::Observed, _) => DirectoryCreation::Create,
+-        (DirectoryProbe::Missing, None) => DirectoryCreation::MissingParent,
++        (DirectoryProbe::Missing, None) => DirectoryCreation::Create,
+         (DirectoryProbe::Missing, Some(parent)) => DirectoryCreation::CollectParent(parent),

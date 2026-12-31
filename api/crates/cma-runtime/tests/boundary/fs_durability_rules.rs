@@ -2,6 +2,36 @@ use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::fs_durability_rules::*;
 
 #[test]
+fn durability_creation_contract() {
+    assert_eq!(durability_sync_order(0), None);
+    assert_eq!(durability_sync_order(1), Some(0));
+    assert_eq!(durability_sync_order(5), Some(4));
+    assert!(matches!(
+        durability_directory_creation(DirectoryProbe::Missing, Some("/home")),
+        DirectoryCreation::CollectParent("/home"),
+    ));
+    assert!(matches!(
+        durability_directory_creation::<&str>(DirectoryProbe::Missing, None),
+        DirectoryCreation::MissingParent,
+    ));
+    assert!(matches!(
+        durability_directory_creation(DirectoryProbe::Observed, Some("/home")),
+        DirectoryCreation::Create,
+    ));
+    assert!(durability_file_only(0));
+    assert!(!durability_file_only(1));
+    assert_eq!(observed_mount_identity(MountEvidence::Device(7)), Some(7));
+    assert_eq!(
+        observed_mount_identity(MountEvidence::MountId { mask: 0, id: 9 }),
+        None,
+    );
+    assert_eq!(
+        observed_mount_identity(MountEvidence::MountId { mask: 4096, id: 9 }),
+        Some(9),
+    );
+}
+
+#[test]
 fn durability_entry_contract() {
     assert_eq!(durability_mount(0x1000, 123), Some(123));
     assert_eq!(durability_mount(0x1800, 0), Some(0));

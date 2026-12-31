@@ -70,4 +70,29 @@ verus! {
         }
         &&& (result is Exhausted <==> failure is Collision && index >= 255)
     }
+
+    pub open spec fn durability_sync_order_rule(cursor: usize, result: Option<usize>) -> bool {
+        &&& (result.is_none() <==> cursor == 0)
+        &&& (result.is_some() ==> result.unwrap() + 1 == cursor)
+    }
+
+    pub open spec fn durability_directory_creation_rule<P>(probe: DirectoryProbe, parent: Option<P>, result: DirectoryCreation<P>) -> bool {
+        &&& (result is Create <==> probe is Observed)
+        &&& (result is MissingParent <==> probe is Missing && parent.is_none())
+        &&& match result {
+            DirectoryCreation::CollectParent(actual) => probe is Missing && parent == Some(actual),
+            _ => true,
+        }
+    }
+
+    pub open spec fn durability_file_only_rule(directories: usize, result: bool) -> bool {
+        result <==> directories == 0
+    }
+
+    pub open spec fn observed_mount_identity_rule(evidence: MountEvidence, result: Option<u64>) -> bool {
+        match evidence {
+            MountEvidence::MountId { mask, id } => durability_mount_rule(mask, id, result),
+            MountEvidence::Device(device) => result == Some(device),
+        }
+    }
 }

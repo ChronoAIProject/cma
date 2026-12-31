@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -88,3 +88,3 @@
+     pub open spec fn durability_file_only_rule(directories: usize, result: bool) -> bool {
+-        result <==> directories == 0
++        directories == 0 ==> result
+     }

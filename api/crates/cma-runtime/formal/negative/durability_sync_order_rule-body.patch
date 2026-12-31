@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules.rs
++++ b/src/fs_durability_rules.rs
+@@ -169,3 +169,3 @@
+     } else {
+-        Some(cursor - 1)
++        Some(cursor)
+     }

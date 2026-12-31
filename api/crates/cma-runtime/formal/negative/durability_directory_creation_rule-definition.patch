@@ -1,0 +1,13 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -79,4 +79,5 @@
+     pub open spec fn durability_directory_creation_rule<P>(probe: DirectoryProbe, parent: Option<P>, result: DirectoryCreation<P>) -> bool {
++        probe is Missing && parent.is_none() || {
+         &&& (result is Create <==> probe is Observed)
+-        &&& (result is MissingParent <==> probe is Missing && parent.is_none())
++        &&& (result is MissingParent ==> probe is Missing && parent.is_none())
+         &&& match result {
+@@ -84,2 +85,3 @@
+             _ => true,
++        }
+         }

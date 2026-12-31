@@ -1,0 +1,7 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -94,3 +94,3 @@
+             MountEvidence::MountId { mask, id } => durability_mount_rule(mask, id, result),
+-            MountEvidence::Device(device) => result == Some(device),
++            MountEvidence::Device(device) => result.is_some() ==> result == Some(device),
+         }

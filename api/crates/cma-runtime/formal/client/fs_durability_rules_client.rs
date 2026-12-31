@@ -79,4 +79,33 @@ verus! {
         let directory = durability_sync_target(SyncTarget::File, false, true);
         assert(regular && !directory); // checks durability_sync_target_rule with fs_durability_rules_client::check_durability_sync_target in fs_durability_rules::durability_entry_contract
     }
+
+    pub fn check_durability_sync_order(remaining: usize) {
+        let outermost = durability_sync_order(3);
+        let done = durability_sync_order(0);
+        assert(outermost == Some(2) && done.is_none()); // checks durability_sync_order_rule with fs_durability_rules_client::check_durability_sync_order in fs_durability_rules::durability_creation_contract
+        let next = durability_sync_order(remaining);
+        assert(next.is_some() ==> next.unwrap() < remaining);
+    }
+
+    pub fn check_directory_creation() {
+        let mkdir = durability_directory_creation::<u8>(DirectoryProbe::Observed, None);
+        let path = durability_directory_creation(DirectoryProbe::Missing, Some(17u8));
+        let missing = durability_directory_creation::<u8>(DirectoryProbe::Missing, None);
+        assert(mkdir is Create && path == DirectoryCreation::CollectParent(17u8) && missing is MissingParent); // checks durability_directory_creation_rule with fs_durability_rules_client::check_directory_creation in fs_durability_rules::durability_creation_contract
+    }
+
+    pub fn check_durability_file_only() {
+        let single = durability_file_only(0);
+        let batch = durability_file_only(1);
+        assert(single && !batch); // checks durability_file_only_rule with fs_durability_rules_client::check_durability_file_only in fs_durability_rules::durability_creation_contract
+    }
+
+    pub fn check_observed_mount_identity() {
+        assert((0u32 & 4096u32) == 0 && (4096u32 & 4096u32) != 0) by (bit_vector);
+        let device = observed_mount_identity(MountEvidence::Device(7));
+        let absent = observed_mount_identity(MountEvidence::MountId { mask: 0, id: 9 });
+        let present = observed_mount_identity(MountEvidence::MountId { mask: 4096, id: 9 });
+        assert(device == Some(7) && absent.is_none() && present == Some(9)); // checks observed_mount_identity_rule with fs_durability_rules_client::check_observed_mount_identity in fs_durability_rules::durability_creation_contract
+    }
 }

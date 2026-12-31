@@ -160,3 +160,61 @@ pub fn durability_stage_retry<E>(index: u16, failure: StageOpenFailure<E>) -> St
         StageOpenFailure::Collision => StageRetry::Exhausted,
     }
 }
+
+/// Each missing directory contributes its parent to the sync pass in creation order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures durability_sync_order_rule(cursor, result)))]
+pub fn durability_sync_order(cursor: usize) -> Option<usize> {
+    if cursor == 0 {
+        None
+    } else {
+        Some(cursor - 1)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryProbe {
+    Missing,
+    Observed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DirectoryCreation<P> {
+    Create,
+    CollectParent(P),
+    MissingParent,
+}
+
+/// Continue collecting parents only when the filesystem reports a missing entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures durability_directory_creation_rule(probe, parent, result)))]
+pub fn durability_directory_creation<P>(
+    probe: DirectoryProbe,
+    parent: Option<P>,
+) -> DirectoryCreation<P> {
+    match (probe, parent) {
+        (DirectoryProbe::Observed, _) => DirectoryCreation::Create,
+        (DirectoryProbe::Missing, None) => DirectoryCreation::MissingParent,
+        (DirectoryProbe::Missing, Some(parent)) => DirectoryCreation::CollectParent(parent),
+    }
+}
+
+/// Zero directories leave a single supplied file to sync inline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures durability_file_only_rule(directories, result)))]
+pub fn durability_file_only(directories: usize) -> bool {
+    directories == 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MountEvidence {
+    MountId { mask: u32, id: u64 },
+    Device(u64),
+}
+
+/// Linux supplies the mount ID when statx reports it. Other platforms supply a device.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_mount_identity_rule(evidence, result)))]
+pub fn observed_mount_identity(evidence: MountEvidence) -> Option<u64> {
+    match evidence {
+        MountEvidence::MountId { mask, id } => durability_mount(mask, id),
+        MountEvidence::Device(device) => Some(device),
+    }
+}

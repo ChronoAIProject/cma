@@ -1,0 +1,9 @@
+--- a/src/fs_durability_rules_spec.rs
++++ b/src/fs_durability_rules_spec.rs
+@@ -74,4 +74,4 @@
+     pub open spec fn durability_sync_order_rule(cursor: usize, result: Option<usize>) -> bool {
+-        &&& (result.is_none() <==> cursor == 0)
+-        &&& (result.is_some() ==> result.unwrap() + 1 == cursor)
++        &&& (result.is_none() ==> cursor == 0)
++        &&& (result.is_some() && cursor != 0 ==> result.unwrap() + 1 == cursor)
+     }
