@@ -114,11 +114,12 @@ pub open spec fn authorized_admin_preview_result(
 pub open spec fn authorized_admin_send_result(
     allowed: bool, audience: &AdminAudience, key: &[u8], text: &str, result: Result<(), SendError>,
 ) -> bool {
-    match result {
-        Ok(()) => allowed && valid_admin_message_result(audience, key, text, true),
-        Err(SendError::Forbidden) => !allowed,
-        Err(SendError::Invalid) => allowed && valid_admin_message_result(audience, key, text, false),
-        _ => false,
+    if !allowed {
+        result == Err(SendError::Forbidden)
+    } else if valid_admin_message_result(audience, key, text, true) {
+        result == Ok(())
+    } else {
+        result == Err(SendError::Invalid)
     }
 }
 
@@ -135,11 +136,7 @@ pub open spec fn confirmed_send_audience_result(
 }
 
 pub open spec fn admitted_send_capacity_result(retained: u64, result: Result<(), SendError>) -> bool {
-    match result {
-        Ok(()) => (retained as int) + 1 <= 100,
-        Err(SendError::Capacity) => retained >= 100,
-        _ => false,
-    }
+    result == if retained < 100 { Ok(()) } else { Err(SendError::Capacity) }
 }
 
 pub open spec fn send_audit_deadline_result(deadline: Option<i64>, result: Result<i64, SendError>) -> bool {
