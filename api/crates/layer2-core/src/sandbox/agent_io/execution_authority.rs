@@ -1,13 +1,30 @@
 use std::{sync::Arc, time::SystemTime};
 
+use crate::ids::AgentCommandId;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceCapability,
-    ResourceTarget, MAX_MEMBERSHIP_AGE,
+    ResourcePolicyFence, ResourceTarget, MAX_MEMBERSHIP_AGE,
 };
-use crate::{Caller, Capability};
+use crate::{AgentId, Caller, Capability, SubjectId};
 
-use super::{AgentActor, AgentCommandEnvelope, AgentOwner, AgentSourceKind};
+use super::{AgentActor, AgentCommandEnvelope, AgentOwner, AgentSourceKind, TargetedResponse};
+
+/// Immutable coordinates projected by the resource store from a committed
+/// credit stop reservation after it verifies the original dispatch and target.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CreditInterruptReservation {
+    pub payer: SubjectId,
+    pub service: String,
+    pub restricted_since_revision: u64,
+    pub command: AgentCommandId,
+    pub policy: ResourcePolicyFence,
+    pub agent: AgentId,
+    pub agent_created_at: String,
+    pub agent_runtime_generation: u64,
+    pub sandbox_runtime_generation: u64,
+    pub response: TargetedResponse,
+}
 
 /// Opaque, nonrenewing permission for exactly one command. No bearer or renewable
 /// credential is retained. The custody adapter must independently authenticate
@@ -27,6 +44,7 @@ pub struct CommandExecutionFence {
     authorized: AuthorizedResource,
     envelope: AgentCommandEnvelope,
     pending_interrupt: Option<Box<super::AdmittedAgentCommand>>,
+    credit_interrupt: Option<CreditInterruptReservation>,
     capability: ResourceCapability,
     deadline: tokio::time::Instant,
 }
@@ -177,6 +195,7 @@ impl ResourceAccessService {
             authorized,
             envelope: envelope.clone(),
             pending_interrupt: None,
+            credit_interrupt: None,
             capability,
             deadline,
         });
@@ -304,6 +323,11 @@ impl CommandExecutionAuthorization {
 }
 
 impl CommandExecutionFence {
+    // formal: no decision — Borrow the exact committed credit reservation for the transactional bind.
+    pub fn credit_interrupt_reservation(&self) -> Option<&CreditInterruptReservation> {
+        self.credit_interrupt.as_ref()
+    }
+
     /// The exact unclaimed record to reselect atomically before dispatch.
     pub fn pending_interrupt(&self) -> Option<&super::AdmittedAgentCommand> {
         self.pending_interrupt.as_deref()

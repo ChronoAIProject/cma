@@ -94,7 +94,9 @@ pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
 };
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
-pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
+pub use execution_authority::{
+    CommandExecutionAuthorization, CommandExecutionFence, CreditInterruptReservation,
+};
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
 mod preparation_diagnostics;
