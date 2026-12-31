@@ -1,6 +1,7 @@
 //! Admission and result handling for background receiver cleanup.
 
 use super::OwnershipToken;
+use crate::receiver::HandoffFailure;
 use crate::ownership::{
     cleanup_history_action, cleanup_replacement_clears, lease_span_exceeds_minimum, CleanupHistory,
     CleanupHistoryAction, CleanupReplacement,
@@ -51,6 +52,20 @@ pub fn background_handoff_error(
             BackgroundHandoffError::ReceiverUnavailable(detail)
         }
         error => BackgroundHandoffError::Ownership(error),
+    }
+}
+
+/// Preserve the original failure and sample release policy only for an unavailable release.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_retry_evidence_result(error, result)))]
+pub fn handoff_retry_evidence(error: BackgroundHandoffError) -> (HandoffFailure, bool) {
+    match error {
+        BackgroundHandoffError::ReceiverUnavailable(detail) => {
+            (HandoffFailure::ReceiverUnavailable(detail), false)
+        }
+        BackgroundHandoffError::Ownership(error) => {
+            let sample_release_policy = matches!(error, OwnershipError::Unavailable(_));
+            (HandoffFailure::Ownership(error), sample_release_policy)
+        }
     }
 }
 

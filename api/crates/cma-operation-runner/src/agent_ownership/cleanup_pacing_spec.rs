@@ -18,6 +18,17 @@ pub open spec fn background_handoff_error_result(
     &&& (result matches BackgroundHandoffError::Ownership(error) ==> original == error)
 }
 
+pub open spec fn handoff_retry_evidence_result(
+    original: BackgroundHandoffError, evidence: (HandoffFailure, bool),
+) -> bool {
+    &&& (evidence.0 matches HandoffFailure::ReceiverUnavailable(detail)
+        ==> original == BackgroundHandoffError::ReceiverUnavailable(detail))
+    &&& (evidence.0 matches HandoffFailure::Ownership(error)
+        ==> original == BackgroundHandoffError::Ownership(error))
+    &&& (evidence.1 <==> (original matches BackgroundHandoffError::Ownership(error)
+        && error is Unavailable))
+}
+
 pub open spec fn cleanup_attempt_slot_result(
     agent_active: bool, active_count: usize, capacity: usize, admitted: bool,
 ) -> bool {

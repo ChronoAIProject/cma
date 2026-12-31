@@ -1,9 +1,9 @@
 use super::*;
-use layer2_core::agent_ownership::{
-    test_support::MemoryOwnershipStore, Member, OwnershipStore, DEFAULT_MAX_OWNED_AGENTS,
-    PROTOCOL_VERSION,
+use super::super::{
+    coordination::test_support::MemoryOwnershipStore, Member, OwnershipStore,
+    DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
 };
-use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -198,13 +198,13 @@ async fn acknowledged_retry_respects_release_failure_policy() {
             "release-policy-receiver".into()
         }
 
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
+        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
             if self.acknowledge.load(Ordering::Acquire) {
                 // The retry already read custody. Fail its durable release.
                 self.store.partition(true);
                 Ok(())
             } else {
-                Err(layer3_adapter::AdapterError::Unavailable(
+                Err(cma_sandbox_adapter::AdapterError::Unavailable(
                     "synthetic receiver refusal".into(),
                 ))
             }

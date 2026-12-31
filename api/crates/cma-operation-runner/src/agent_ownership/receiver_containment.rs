@@ -6,14 +6,12 @@
 //! Receiver unavailability is always contained. The receiver stays fenced and
 //! is retried on later housekeeping ticks while healthy owners keep serving.
 //! The receiver-only rollout policy also contains unavailable lease releases.
-use cma_operation_runner::receiver::{
-    receiver_custody_retry, receiver_retry_batch, require_retryable, HandoffFailure,
-    RETRIES_PER_PASS,
+use super::cleanup_pacing::{handoff_retry_evidence, BackgroundHandoffError};
+use super::{slot_retains_authority, Authority, OwnershipCoordinator, OwnershipError, OwnershipToken};
+use crate::receiver::{
+    receiver_custody_retry, receiver_retry_batch, require_retryable, RETRIES_PER_PASS,
 };
-use layer2_core::agent_ownership::{
-    Authority, BackgroundHandoffError, OwnershipCoordinator, OwnershipError, OwnershipToken,
-};
-use layer2_core::AgentId;
+use cma_types::AgentId;
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -24,19 +22,21 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct ContainedHandoffs {
+pub struct ContainedHandoffs {
     contain_release_failures: AtomicBool,
     cursor: AtomicUsize,
     pending: Mutex<BTreeMap<AgentId, Arc<Authority>>>,
 }
 
 impl ContainedHandoffs {
-    pub(super) fn enable(&self) {
+    // formal: no decision — Enable the existing release-failure policy atomically.
+    pub fn enable(&self) {
         self.contain_release_failures.store(true, Ordering::Release);
     }
 
     /// Keep a transiently failed receiver for retry, or return the error.
-    pub(super) fn contain(
+    // formal: core — On proved retry eligibility, report the failure and retain the exact authority under the map lock. | receiver::require_retryable
+    pub fn contain(
         &self,
         stage: &'static str,
         authority: &Arc<Authority>,
@@ -55,34 +55,29 @@ impl ContainedHandoffs {
         Ok(())
     }
 
-    // formal: blocked — Convert the legacy handoff enum and sample the atomic rollout flag; the runner decides the refusal. | receiver_retry_preserves_the_reason_and_distinguishes_release_failures
+    // formal: core — Take the atomic policy sample only for the checked release-unavailability case. | agent_ownership::cleanup_pacing::handoff_retry_evidence, receiver::require_retryable
     fn require_retryable(
         &self,
         error: BackgroundHandoffError,
     ) -> Result<OwnershipError, OwnershipError> {
-        let (failure, policy_enabled) = match error {
-            BackgroundHandoffError::ReceiverUnavailable(detail) => {
-                (HandoffFailure::ReceiverUnavailable(detail), false)
-            }
-            BackgroundHandoffError::Ownership(error) => {
-                let policy_enabled = matches!(error, OwnershipError::Unavailable(_))
-                    && self.contain_release_failures.load(Ordering::Acquire);
-                (HandoffFailure::Ownership(error), policy_enabled)
-            }
-        };
+        let (failure, sample_release_policy) = handoff_retry_evidence(error);
+        let policy_enabled =
+            sample_release_policy && self.contain_release_failures.load(Ordering::Acquire);
         require_retryable(failure, policy_enabled)
     }
 
-    pub(super) fn contains(&self, authority: &Arc<Authority>) -> bool {
-        self.pending
-            .lock()
-            .unwrap()
+    // formal: core — Sample the retained allocation under the map lock. | agent_ownership::coordinator_slot::slot_retains_authority
+    pub fn contains(&self, authority: &Arc<Authority>) -> bool {
+        let pending = self.pending.lock().unwrap();
+        let retained = pending
             .get(&authority.token.agent_id)
-            .is_some_and(|current| Arc::ptr_eq(current, authority))
+            .map(|current| Arc::as_ptr(current).addr());
+        slot_retains_authority(retained, Arc::as_ptr(authority).addr())
     }
 
-    #[cfg(test)]
-    pub(super) fn pending(&self) -> usize {
+    /// Count the entries pending at the sampled instant.
+    // formal: no decision — Read the pending map size under its lock.
+    pub fn pending(&self) -> usize {
         self.pending.lock().unwrap().len()
     }
 
@@ -95,8 +90,8 @@ impl ContainedHandoffs {
     /// a restart would allow. A deferred handoff or a retryable failure retains
     /// the entry. Other handoff failures propagate. Returned tokens identify
     /// the exact housekeeping timers that can be cleared.
-    // formal: blocked — The map lock and coordinator observations supply the proved retry decisions. | unavailable_custody_read_still_retries_without_dropping_the_entry
-    pub(super) async fn retry<F, Fut>(
+    // formal: core — Rotate the locked batch, check the exact retained allocation and durable custody, then await only the selected handoffs and remove completed allocations under the map lock. | receiver::receiver_retry_batch, receiver::receiver_custody_retry, agent_ownership::coordinator_slot::slot_retains_authority
+    pub async fn retry<F, Fut>(
         &self,
         coordinator: &OwnershipCoordinator,
         mut handoff: F,
@@ -125,7 +120,10 @@ impl ContainedHandoffs {
         let mut completed = Vec::new();
         for authority in batch {
             let id = authority.token.agent_id.clone();
-            let retained = owned.iter().any(|current| Arc::ptr_eq(current, &authority));
+            let address = Arc::as_ptr(&authority).addr();
+            let retained = owned
+                .iter()
+                .any(|current| slot_retains_authority(Some(Arc::as_ptr(current).addr()), address));
             let done = if !retained {
                 true
             } else {
@@ -145,10 +143,8 @@ impl ContainedHandoffs {
             };
             if done {
                 let mut pending = self.pending.lock().unwrap();
-                if pending
-                    .get(&id)
-                    .is_some_and(|current| Arc::ptr_eq(current, &authority))
-                {
+                let retained = pending.get(&id).map(|current| Arc::as_ptr(current).addr());
+                if slot_retains_authority(retained, address) {
                     pending.remove(&id);
                 }
                 completed.push(authority.token.clone());
@@ -159,5 +155,5 @@ impl ContainedHandoffs {
 }
 
 #[cfg(test)]
-#[path = "containment_tests.rs"]
+#[path = "receiver_containment_tests.rs"]
 mod tests;

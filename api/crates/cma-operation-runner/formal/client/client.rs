@@ -801,3 +801,6 @@ mod legacy_handoff_client;
 
 #[path = "acquisition_placement_client.rs"]
 mod acquisition_placement_client;
+
+#[path = "receiver_containment_client.rs"]
+mod receiver_containment_client;

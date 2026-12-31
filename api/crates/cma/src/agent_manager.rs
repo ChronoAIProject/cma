@@ -4,7 +4,6 @@ mod drain;
 mod drain_contained;
 #[cfg(test)]
 mod drain_contained_mongo_tests;
-mod receiver_containment;
 #[cfg(test)]
 pub(crate) use drain::handoff as drain_receiver_for_test;
 pub(crate) use cma_operation_runner::receiver::DrainCause;
@@ -19,6 +18,7 @@ use crate::{
     sandbox::LiveAgentRegistry,
     store::MongoSandboxStore,
 };
+use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::manager_registration_plan;
 use cma_operation_runner::drain_episode::DrainEpisode;
 #[cfg(test)]
@@ -51,7 +51,7 @@ pub(crate) struct AgentManager {
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<DrainEpisode>,
-    contained: receiver_containment::ContainedHandoffs,
+    contained: ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
     containment_times: Mutex<containment::IntentTimes>,
     supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,

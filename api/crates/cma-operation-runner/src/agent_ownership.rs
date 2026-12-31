@@ -20,6 +20,7 @@ mod observations;
 mod policy;
 pub mod provenance;
 pub mod receiver_binding;
+pub mod receiver_containment;
 pub mod record_rules;
 pub mod records;
 pub mod renewal_diagnostics;
