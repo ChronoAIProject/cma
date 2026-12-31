@@ -99,4 +99,66 @@ pub fn an_uncovered_minute_is_held_even_without_captures() {
         && (complete matches Some(actual) && actual.hold.is_none()));
 }
 
+pub fn source_namespace_and_owner_remain_exact() {
+    proof { reveal_strlit("namespace"); reveal_strlit("foreign"); }
+    let expected = MeasuredPrepareSource { epoch: "epoch", owner: "owner", namespace: "namespace" };
+    let foreign = MeasuredPrepareSource { epoch: "epoch", owner: "owner", namespace: "foreign" };
+    let good = measured_prepare_source(&expected, &expected);
+    let wrong = measured_prepare_source(&expected, &foreign);
+    assert(good && !wrong); // checks measured_prepare_source_rule as measured_prepare_source with measured_prepare_rules::source_namespace_and_owner_remain_exact in measured_prepare_boundary::allocated_stream_must_keep_its_source_scope
+}
+
+pub fn negative_control_revisions_are_corrupt_but_zero_is_valid() {
+    let earliest = measured_prepare_revision(0);
+    let negative = measured_prepare_revision(-1);
+    assert(earliest == Some(0) && negative.is_none()); // checks measured_prepare_revision_rule as measured_prepare_revision with measured_prepare_rules::negative_control_revisions_are_corrupt_but_zero_is_valid in measured_prepare_boundary::observer_revision_preserves_zero_and_rejects_negative_values
+}
+
+pub fn a_full_inventory_has_no_slot_for_another_bridge() {
+    let existing = measured_prepare_inventory(64, false);
+    let over = measured_prepare_inventory(65, false);
+    let full = measured_prepare_inventory(64, true);
+    let space = measured_prepare_inventory(63, true);
+    assert(existing && !over && !full && space); // checks measured_prepare_inventory_rule as measured_prepare_inventory with measured_prepare_rules::a_full_inventory_has_no_slot_for_another_bridge in measured_prepare_boundary::inventory_bounds_distinguish_existing_rows_from_bridge_insertion
+}
+
+fn bridge_resource(generation: &str) -> (resource: MeasuredPrepareResource<'_>)
+    ensures resource.runtime_id == Some("runtime"), resource.runtime_generation == Some(4),
+        resource.home_id == Some("home"), resource.home_generation == Some(generation),
+{
+    MeasuredPrepareResource {
+        runtime_id: Some("runtime"), runtime_generation: Some(4),
+        home_id: Some("home"), home_generation: Some(generation),
+    }
+}
+
+pub fn only_the_requested_resource_dimension_is_compared() {
+    proof { reveal_strlit("h0"); reveal_strlit("h1"); }
+    let old = bridge_resource("h0");
+    let next = bridge_resource("h1");
+    let runtime = measured_bridge_resource_match(old, next, false);
+    let home = measured_bridge_resource_match(old, next, true);
+    assert(runtime && !home); // checks measured_bridge_resource_match_rule as measured_bridge_resource_match with measured_prepare_rules::only_the_requested_resource_dimension_is_compared in measured_prepare_boundary::bridge_matches_the_exact_requested_resource
+}
+
+pub fn any_retained_capture_can_supply_the_matching_resource() {
+    proof { reveal_strlit("h0"); reveal_strlit("h1"); }
+    let old = [bridge_resource("h0"), bridge_resource("h1")];
+    let found = measured_prepare_retained_resource(&old, bridge_resource("h1"), true);
+    let missing = measured_prepare_retained_resource(&[], bridge_resource("h1"), true);
+    assert(found && !missing); // checks measured_prepare_retained_resource_rule as measured_prepare_retained_resource with measured_prepare_rules::any_retained_capture_can_supply_the_matching_resource in measured_prepare_boundary::retained_capture_can_supply_residual_resource_authority
+}
+
+pub fn residual_resource_merge_still_precedes_rejecting_a_foreign_bridge() {
+    proof { reveal_strlit("physical"); reveal_strlit("foreign"); reveal_strlit("h0"); reveal_strlit("h1"); }
+    let binding = MeasuredPrepareBridgeBinding { id: "binding", physical_key: "physical", sandbox: "sandbox", owner: "owner" };
+    let foreign = MeasuredPrepareBridgeBinding { id: "binding", physical_key: "foreign", sandbox: "sandbox", owner: "owner" };
+    let current = bridge_resource("h0");
+    let incoming = bridge_resource("h1");
+    let retained = [bridge_resource("h1")];
+    let rejected = measured_prepare_bridge(&binding, &foreign, current, incoming, &retained, true);
+    let accepted = measured_prepare_bridge(&binding, &binding, current, incoming, &retained, true);
+    assert(rejected.merge_resource && !rejected.retain_proof && accepted.merge_resource && accepted.retain_proof); // checks measured_prepare_bridge_rule as measured_prepare_bridge with measured_prepare_rules::residual_resource_merge_still_precedes_rejecting_a_foreign_bridge in measured_prepare_boundary::bridge_residual_merge_precedes_final_identity_refusal
+}
+
 }

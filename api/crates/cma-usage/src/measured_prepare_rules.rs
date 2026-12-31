@@ -362,3 +362,124 @@ pub fn measured_prepare_lifecycle<'a>(
         home,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredPrepareSource<'a> {
+    pub epoch: &'a str,
+    pub owner: &'a str,
+    pub namespace: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures measured_prepare_source_rule(expected, actual, accepted)
+))]
+pub fn measured_prepare_source(
+    expected: &MeasuredPrepareSource<'_>,
+    actual: &MeasuredPrepareSource<'_>,
+) -> bool {
+    expected.epoch == actual.epoch
+        && expected.owner == actual.owner
+        && expected.namespace == actual.namespace
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures measured_prepare_revision_rule(revision, selected)
+))]
+pub fn measured_prepare_revision(revision: i64) -> Option<i64> {
+    if revision < 0 {
+        None
+    } else {
+        Some(revision)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures measured_prepare_inventory_rule(count, reserve_next, accepted)
+))]
+pub fn measured_prepare_inventory(count: usize, reserve_next: bool) -> bool {
+    count <= 64 && (!reserve_next || count < 64)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures measured_bridge_resource_match_rule(existing, incoming, home, matches)
+))]
+pub fn measured_bridge_resource_match(
+    existing: MeasuredPrepareResource<'_>,
+    incoming: MeasuredPrepareResource<'_>,
+    home: bool,
+) -> bool {
+    if home {
+        optional_measured_text(existing.home_id, incoming.home_id)
+            && optional_measured_text(existing.home_generation, incoming.home_generation)
+    } else {
+        optional_measured_text(existing.runtime_id, incoming.runtime_id)
+            && existing.runtime_generation == incoming.runtime_generation
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures measured_prepare_retained_resource_rule(captures@, incoming, home, matches)
+))]
+pub fn measured_prepare_retained_resource(
+    captures: &[MeasuredPrepareResource<'_>],
+    incoming: MeasuredPrepareResource<'_>,
+    home: bool,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= captures.len(),
+            forall |j: int| 0 <= j < i
+                ==> measured_bridge_resource_match_rule(#[trigger] captures@[j], incoming, home, false),
+        decreases captures.len() - i,
+    ))]
+    while i < captures.len() {
+        if measured_bridge_resource_match(captures[i], incoming, home) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(measured_bridge_resource_match_rule(captures@[i as int], incoming, home, true));
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredPrepareBridgeBinding<'a> {
+    pub id: &'a str,
+    pub physical_key: &'a str,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct MeasuredPrepareBridgePlan {
+    pub merge_resource: bool,
+    pub retain_proof: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures measured_prepare_bridge_rule(binding, bridge, current, incoming, captures@, home, plan)
+))]
+pub fn measured_prepare_bridge(
+    binding: &MeasuredPrepareBridgeBinding<'_>,
+    bridge: &MeasuredPrepareBridgeBinding<'_>,
+    current: MeasuredPrepareResource<'_>,
+    incoming: MeasuredPrepareResource<'_>,
+    captures: &[MeasuredPrepareResource<'_>],
+    home: bool,
+) -> MeasuredPrepareBridgePlan {
+    let current_matches = measured_bridge_resource_match(current, incoming, home);
+    let retained_matches = measured_prepare_retained_resource(captures, incoming, home);
+    MeasuredPrepareBridgePlan {
+        merge_resource: !current_matches && retained_matches,
+        retain_proof: (current_matches || retained_matches)
+            && binding.id == bridge.id
+            && binding.physical_key == bridge.physical_key
+            && binding.sandbox == bridge.sandbox
+            && binding.owner == bridge.owner,
+    }
+}

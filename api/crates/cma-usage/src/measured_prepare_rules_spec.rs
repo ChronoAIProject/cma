@@ -223,4 +223,51 @@ pub open spec fn measured_prepare_lifecycle_rule(
     }
 }
 
+pub open spec fn measured_prepare_source_rule(
+    expected: &MeasuredPrepareSource<'_>, actual: &MeasuredPrepareSource<'_>, accepted: bool,
+) -> bool {
+    accepted == (expected.epoch@ == actual.epoch@ && expected.owner@ == actual.owner@
+        && expected.namespace@ == actual.namespace@)
+}
+
+pub open spec fn measured_prepare_revision_rule(revision: i64, selected: Option<i64>) -> bool {
+    selected.is_some() == (revision >= 0)
+        && (selected matches Some(value) ==> value == revision)
+}
+
+pub open spec fn measured_prepare_inventory_rule(count: usize, reserve_next: bool, accepted: bool) -> bool {
+    accepted == (count as int + if reserve_next { 1int } else { 0int } <= 64)
+}
+
+pub open spec fn measured_bridge_resource_match_rule(
+    existing: MeasuredPrepareResource<'_>, incoming: MeasuredPrepareResource<'_>, home: bool, matches: bool,
+) -> bool {
+    matches == if home {
+        optional_measured_text_rule(existing.home_id, incoming.home_id, true)
+            && optional_measured_text_rule(existing.home_generation, incoming.home_generation, true)
+    } else {
+        optional_measured_text_rule(existing.runtime_id, incoming.runtime_id, true)
+            && existing.runtime_generation == incoming.runtime_generation
+    }
+}
+
+pub open spec fn measured_prepare_retained_resource_rule(
+    captures: Seq<MeasuredPrepareResource<'_>>, incoming: MeasuredPrepareResource<'_>, home: bool, matches: bool,
+) -> bool {
+    matches == (exists |i: int| 0 <= i < captures.len()
+        && measured_bridge_resource_match_rule(#[trigger] captures[i], incoming, home, true))
+}
+
+pub open spec fn measured_prepare_bridge_rule(
+    binding: &MeasuredPrepareBridgeBinding<'_>, bridge: &MeasuredPrepareBridgeBinding<'_>,
+    current: MeasuredPrepareResource<'_>, incoming: MeasuredPrepareResource<'_>,
+    captures: Seq<MeasuredPrepareResource<'_>>, home: bool, plan: MeasuredPrepareBridgePlan,
+) -> bool {
+    let live = measured_bridge_resource_match_rule(current, incoming, home, true);
+    let retained = measured_prepare_retained_resource_rule(captures, incoming, home, true);
+    let identity = binding.id@ == bridge.id@ && binding.physical_key@ == bridge.physical_key@
+        && binding.sandbox@ == bridge.sandbox@ && binding.owner@ == bridge.owner@;
+    plan.merge_resource == (retained && !live) && plan.retain_proof == (identity && (live || retained))
+}
+
 }

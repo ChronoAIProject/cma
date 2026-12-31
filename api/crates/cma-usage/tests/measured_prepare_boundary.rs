@@ -225,3 +225,140 @@ fn lifecycle_rejects_foreign_and_overrides_earlier_holds_at_minute_end() {
     assert_eq!(complete.hold, Some("lifecycle_gap"));
     assert!(measured_prepare_lifecycle(&subject, window, &[capture("foreign", 60, 120)]).is_none());
 }
+
+#[test]
+fn allocated_stream_must_keep_its_source_scope() {
+    let expected = MeasuredPrepareSource {
+        epoch: "epoch",
+        owner: "owner",
+        namespace: "namespace",
+    };
+    assert!(measured_prepare_source(&expected, &expected));
+    for wrong in [
+        MeasuredPrepareSource {
+            epoch: "foreign",
+            owner: "owner",
+            namespace: "namespace",
+        },
+        MeasuredPrepareSource {
+            epoch: "epoch",
+            owner: "foreign",
+            namespace: "namespace",
+        },
+        MeasuredPrepareSource {
+            epoch: "epoch",
+            owner: "owner",
+            namespace: "foreign",
+        },
+    ] {
+        assert!(!measured_prepare_source(&expected, &wrong));
+    }
+}
+
+#[test]
+fn observer_revision_preserves_zero_and_rejects_negative_values() {
+    assert_eq!(measured_prepare_revision(i64::MIN), None);
+    assert_eq!(measured_prepare_revision(-1), None);
+    assert_eq!(measured_prepare_revision(0), Some(0));
+    assert_eq!(measured_prepare_revision(i64::MAX), Some(i64::MAX));
+}
+
+#[test]
+fn inventory_bounds_distinguish_existing_rows_from_bridge_insertion() {
+    assert!(measured_prepare_inventory(64, false));
+    assert!(!measured_prepare_inventory(65, false));
+    assert!(!measured_prepare_inventory(64, true));
+    assert!(measured_prepare_inventory(63, true));
+    assert!(!measured_prepare_inventory(usize::MAX, true));
+}
+
+fn bridge_resource(generation: &str) -> MeasuredPrepareResource<'_> {
+    MeasuredPrepareResource {
+        runtime_id: Some("runtime"),
+        runtime_generation: Some(4),
+        home_id: Some("home"),
+        home_generation: Some(generation),
+    }
+}
+
+#[test]
+fn bridge_matches_the_exact_requested_resource() {
+    let old = bridge_resource("h0");
+    let new = bridge_resource("h1");
+    assert!(measured_bridge_resource_match(old, new, false));
+    assert!(!measured_bridge_resource_match(old, new, true));
+    assert!(measured_bridge_resource_match(new, new, true));
+    let foreign = MeasuredPrepareResource {
+        runtime_generation: Some(5),
+        ..old
+    };
+    assert!(!measured_bridge_resource_match(old, foreign, false));
+    assert!(measured_bridge_resource_match(old, foreign, true));
+}
+
+#[test]
+fn retained_capture_can_supply_residual_resource_authority() {
+    let prior = [bridge_resource("h0"), bridge_resource("h1")];
+    assert!(measured_prepare_retained_resource(
+        &prior,
+        bridge_resource("h1"),
+        true
+    ));
+    assert!(!measured_prepare_retained_resource(
+        &prior[..1],
+        bridge_resource("h1"),
+        true
+    ));
+    assert!(!measured_prepare_retained_resource(
+        &[],
+        bridge_resource("h1"),
+        false
+    ));
+}
+
+#[test]
+fn bridge_residual_merge_precedes_final_identity_refusal() {
+    let binding = MeasuredPrepareBridgeBinding {
+        id: "binding",
+        physical_key: "physical",
+        sandbox: "sandbox",
+        owner: "owner",
+    };
+    let wrong = MeasuredPrepareBridgeBinding {
+        id: "binding",
+        physical_key: "foreign",
+        sandbox: "sandbox",
+        owner: "owner",
+    };
+    let old = bridge_resource("h0");
+    let current = bridge_resource("h1");
+    let captures = [current];
+    assert_eq!(
+        measured_prepare_bridge(&binding, &wrong, old, current, &captures, true),
+        MeasuredPrepareBridgePlan {
+            merge_resource: true,
+            retain_proof: false
+        },
+    );
+    assert_eq!(
+        measured_prepare_bridge(&binding, &binding, old, current, &captures, true),
+        MeasuredPrepareBridgePlan {
+            merge_resource: true,
+            retain_proof: true
+        },
+    );
+    assert_eq!(
+        measured_prepare_bridge(&binding, &binding, current, current, &[], true),
+        MeasuredPrepareBridgePlan {
+            merge_resource: false,
+            retain_proof: true
+        },
+    );
+    assert_eq!(
+        measured_prepare_bridge(&binding, &binding, old, current, &[], true),
+        MeasuredPrepareBridgePlan {
+            merge_resource: false,
+            retain_proof: false
+        },
+    );
+}

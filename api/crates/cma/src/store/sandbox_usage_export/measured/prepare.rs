@@ -1,10 +1,12 @@
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
 use cma_usage::measured_prepare_rules::{
-    measured_prepare_binding_header, measured_prepare_home_merge, measured_prepare_lifecycle,
-    measured_prepare_minute,
-    measured_prepare_runtime_merge, MeasuredCaptureSubject, MeasuredDecodedBinding,
-    MeasuredLifecycleCapture, MeasuredPrepareResource, MeasuredStoredBinding,
+    measured_prepare_binding_header, measured_prepare_bridge, measured_prepare_home_merge,
+    measured_prepare_inventory, measured_prepare_lifecycle, measured_prepare_minute,
+    measured_prepare_revision, measured_prepare_runtime_merge, measured_prepare_source,
+    MeasuredCaptureSubject, MeasuredDecodedBinding, MeasuredLifecycleCapture,
+    MeasuredPrepareBridgeBinding, MeasuredPrepareResource, MeasuredPrepareSource,
+    MeasuredStoredBinding,
 };
 use cma_usage::measured_replay::{
     read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
@@ -127,10 +129,8 @@ impl CaptureStore {
             .await
             .map_err(unavailable)?
             .ok_or_else(corrupt)?;
-        let revision = control.get_i64("revision").map_err(unavailable)?;
-        if revision < 0 {
-            return Err(corrupt());
-        }
+        let revision = measured_prepare_revision(control.get_i64("revision").map_err(unavailable)?)
+            .ok_or_else(corrupt)?;
         let source = read_stream(
             &self
                 .collection(STREAMS)
@@ -140,10 +140,18 @@ impl CaptureStore {
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?,
         )?;
-        if source.source_epoch != stream.source_epoch
-            || source.owner != stream.owner
-            || source.namespace != stream.namespace
-        {
+        if !measured_prepare_source(
+            &MeasuredPrepareSource {
+                epoch: &stream.source_epoch,
+                owner: &stream.owner,
+                namespace: &stream.namespace,
+            },
+            &MeasuredPrepareSource {
+                epoch: &source.source_epoch,
+                owner: &source.owner,
+                namespace: &source.namespace,
+            },
+        ) {
             return Err(corrupt());
         }
         let mut cursor = self.collection(CAPTURES).find(doc! {"stream_id":&stream.source_stream,
@@ -159,7 +167,7 @@ impl CaptureStore {
         {
             captures.push(super::super::read_capture(&row)?);
         }
-        if captures.len() > 64 {
+        if !measured_prepare_inventory(captures.len(), false) {
             return Err(unavailable("minute source bound"));
         }
         let lifecycle_captures: Vec<_> = captures
@@ -172,16 +180,14 @@ impl CaptureStore {
                         owner: event.owner.as_str(),
                         sandbox: event.sandbox_id.as_str(),
                     },
-                    time: Range { from: event.started_at, to: event.ended_at },
+                    time: Range {
+                        from: event.started_at,
+                        to: event.ended_at,
+                    },
                     source_gap: capture.source_gap,
                     running: event.allocation.running,
                     disk_gib: event.allocation.disk_gib,
-                    resource: MeasuredPrepareResource {
-                        runtime_id: capture.resource.runtime_id.as_deref(),
-                        runtime_generation: capture.resource.runtime_generation,
-                        home_id: capture.resource.home_id.as_deref(),
-                        home_generation: capture.resource.home_generation.as_deref(),
-                    },
+                    resource: prepare_resource(&capture.resource),
                 }
             })
             .collect();
@@ -191,7 +197,10 @@ impl CaptureStore {
                 owner: &stream.owner,
                 sandbox: &stream.sandbox_id,
             },
-            Range { from: minute, to: minute + 60 },
+            Range {
+                from: minute,
+                to: minute + 60,
+            },
             &lifecycle_captures,
         )
         .ok_or_else(corrupt)?;
@@ -219,9 +228,11 @@ impl CaptureStore {
             filter.insert("physical_key", doc! {"$in":physical});
             bindings.extend(self.measured_bindings(filter, &mut session).await?);
         }
-        if bindings.len() > 64 {
+        if !measured_prepare_inventory(bindings.len(), false) {
             return Err(unavailable("minute binding bound"));
         }
+        let retained_resources: Vec<_> =
+            lifecycle_captures.iter().map(|row| row.resource).collect();
         let mut bridges = Vec::new();
         for binding in bindings
             .values()
@@ -244,33 +255,29 @@ impl CaptureStore {
                 .transpose()
                 .map_err(unavailable)?
             {
-                if bridges.len() >= 64 {
+                if !measured_prepare_inventory(bridges.len(), true) {
                     return Err(unavailable("bridge interval bound"));
                 }
                 let bridge: BindingProof = decode(&row)?;
-                let matches = match binding.kind {
-                    BindingKind::Compute => {
-                        bridge.resource.runtime_id == resource.runtime_id
-                            && bridge.resource.runtime_generation == resource.runtime_generation
-                    }
-                    BindingKind::Home => {
-                        bridge.resource.home_id == resource.home_id
-                            && bridge.resource.home_generation == resource.home_generation
-                    }
-                };
-                // Retained lifecycle snapshots also authorize observed residual
-                // physical use after compute allocation has stopped.
-                let residual = captures.iter().any(|c| match binding.kind {
-                    BindingKind::Compute => {
-                        c.resource.runtime_id == bridge.resource.runtime_id
-                            && c.resource.runtime_generation == bridge.resource.runtime_generation
-                    }
-                    BindingKind::Home => {
-                        c.resource.home_id == bridge.resource.home_id
-                            && c.resource.home_generation == bridge.resource.home_generation
-                    }
-                });
-                if !matches && residual {
+                let plan = measured_prepare_bridge(
+                    &MeasuredPrepareBridgeBinding {
+                        id: &binding.id,
+                        physical_key: &binding.physical_key(),
+                        sandbox: &binding.sandbox_id,
+                        owner: &binding.owner_subject,
+                    },
+                    &MeasuredPrepareBridgeBinding {
+                        id: &bridge.binding.id,
+                        physical_key: &bridge.binding.physical_key(),
+                        sandbox: &bridge.binding.sandbox_id,
+                        owner: &bridge.binding.owner_subject,
+                    },
+                    prepare_resource(&resource),
+                    prepare_resource(&bridge.resource),
+                    &retained_resources,
+                    binding.kind == BindingKind::Home,
+                );
+                if plan.merge_resource {
                     match binding.kind {
                         BindingKind::Compute => {
                             merge_runtime(&mut resource, &bridge.resource, &mut hold)
@@ -278,12 +285,7 @@ impl CaptureStore {
                         BindingKind::Home => merge_home(&mut resource, &bridge.resource, &mut hold),
                     }
                 }
-                if (matches || residual)
-                    && bridge.binding.id == binding.id
-                    && bridge.binding.physical_key() == binding.physical_key()
-                    && bridge.binding.sandbox_id == binding.sandbox_id
-                    && bridge.binding.owner_subject == binding.owner_subject
-                {
+                if plan.retain_proof {
                     bridges.push(bridge);
                 } else {
                     hold = Some("resource_attribution_conflict".into());
@@ -376,7 +378,7 @@ impl CaptureStore {
             }
             result.insert(binding.id.clone(), binding);
         }
-        if result.len() > 64 {
+        if !measured_prepare_inventory(result.len(), false) {
             return Err(unavailable("minute binding bound"));
         }
         Ok(result)
@@ -414,5 +416,15 @@ fn merge_home(target: &mut ResourceSnapshot, source: &ResourceSnapshot, hold: &m
     if plan.use_incoming {
         target.home_id = source.home_id.clone();
         target.home_generation = source.home_generation.clone();
+    }
+}
+
+// formal: no decision — Borrow the two original resource coordinates for typed preparation.
+fn prepare_resource(resource: &ResourceSnapshot) -> MeasuredPrepareResource<'_> {
+    MeasuredPrepareResource {
+        runtime_id: resource.runtime_id.as_deref(),
+        runtime_generation: resource.runtime_generation,
+        home_id: resource.home_id.as_deref(),
+        home_generation: resource.home_generation.as_deref(),
     }
 }
