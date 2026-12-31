@@ -8,7 +8,7 @@ verus! {
 
 pub fn check_command_parts(key: Result<u8, u8>, body: Result<u16, u16>) {
     let result = command_parts(key, body);
-    assert(key is Err ==> result == Err(CommandPartsError::Key(key->Err_0))); // checks command_parts_rule with check_command_parts in document_mutations_require_the_key_before_json
+    assert(key is Err ==> result == Err(CommandPartsError::Key(key->Err_0))); // checks command_parts_rule with deletion_client::check_command_parts in document_mutations_require_the_key_before_json
     assert(key is Ok && body is Err ==> result == Err(CommandPartsError::Body(body->Err_0)));
     assert(key is Ok && body is Ok ==> result == Ok((key->Ok_0, body->Ok_0)));
     let accepted = command_parts(Ok::<u8, u8>(5), Ok::<u16, u16>(300));
@@ -19,7 +19,7 @@ pub fn check_command_parts(key: Result<u8, u8>, body: Result<u16, u16>) {
 
 pub fn check_deletion_request(other_auth: bool, key: Result<u8, u8>, body: Result<u16, u16>) {
     let result = deletion_request_parts(other_auth, key, body);
-    assert((result == Err(DeletionRequestError::OwnerSessionRequired)) == other_auth); // checks deletion_request_rule with check_deletion_request in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
+    assert((result == Err(DeletionRequestError::OwnerSessionRequired)) == other_auth); // checks deletion_request_rule with deletion_client::check_deletion_request in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
     assert(!other_auth && key is Err ==> result == Err(DeletionRequestError::Command(CommandPartsError::Key(key->Err_0))));
     assert(!other_auth && key is Ok && body is Err ==> result == Err(DeletionRequestError::Command(CommandPartsError::Body(body->Err_0))));
     assert(!other_auth && key is Ok && body is Ok ==> result == Ok((key->Ok_0, body->Ok_0)));
@@ -31,7 +31,7 @@ pub fn check_deletion_request(other_auth: bool, key: Result<u8, u8>, body: Resul
 
 pub fn check_deletion_acknowledgement(value: Option<&str>) {
     let result = acknowledges_deletion(value);
-    assert(result <==> value.is_some() && value.unwrap()@ == "irreversible"@); // checks deletion_acknowledgement_rule with check_deletion_acknowledgement in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
+    assert(result <==> value.is_some() && value.unwrap()@ == "irreversible"@); // checks deletion_acknowledgement_rule with deletion_client::check_deletion_acknowledgement in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
     proof {
         reveal_strlit("irreversible");
         reveal_strlit("irreversible ");
@@ -44,7 +44,7 @@ pub fn check_deletion_acknowledgement(value: Option<&str>) {
 
 pub fn check_command_response(value: Result<u64, u8>, status: u16) {
     let result = command_response(value, status);
-    assert(value is Ok ==> result == Ok((status, value->Ok_0))); // checks command_response_rule with check_command_response in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
+    assert(value is Ok ==> result == Ok((status, value->Ok_0))); // checks command_response_rule with deletion_client::check_command_response in account_deletion_post_keeps_refusal_order_and_exact_acknowledgement
     assert(value is Err ==> result == Err(value->Err_0));
     let accepted = command_response(Ok::<u64, u8>(99), 202u16);
     let refused = command_response(Err::<u64, u8>(5), 202u16);
@@ -54,7 +54,7 @@ pub fn check_command_response(value: Result<u64, u8>, status: u16) {
 
 pub fn check_document_token(first: Option<&[u8]>, repeated: bool) {
     let result = document_token_allowed(first, repeated);
-    assert(repeated ==> !result); // checks document_token_rule with check_document_token in document_mutations_require_the_key_before_json
+    assert(repeated ==> !result); // checks document_token_rule with deletion_client::check_document_token in document_mutations_require_the_key_before_json
     assert(first.is_none() && !repeated ==> result);
     assert(result && first.is_some() ==> first.unwrap()@.len() == 64);
     assert(result && first.is_some() ==> forall|i: int| 0 <= i < 64 ==> {
