@@ -5,6 +5,7 @@ use crate::store::{
     agent_capacity_recovery::{lineage, source::capture_segmented_scoped},
     agent_log_segments::transaction_scope::TransactionScope,
 };
+use cma_core_store::sandbox_storage::reopen_source::reopen_source_digest;
 use layer2_core::{
     sandbox::{Agent, Workspace},
     AgentId,
@@ -49,7 +50,7 @@ impl NativeFacts {
                 if require_reopen {
                     reopen.insert(
                         agent.id.clone(),
-                        super::reopen::proof(store, &source, scope).await?,
+                        reopen_source_digest(store, &source, scope).await?,
                     );
                 }
                 rows.insert(

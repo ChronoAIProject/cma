@@ -34,7 +34,6 @@ use super::super::sandboxes::read_sandbox;
 use super::super::workspaces::read_workspace;
 use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
-mod reopen;
 mod scoped;
 pub(in crate::store) use scoped::NativeFacts;
 pub(super) use scoped::{apply_scoped, load_retained_scoped, load_scoped};

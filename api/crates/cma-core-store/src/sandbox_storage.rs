@@ -26,6 +26,7 @@ pub mod records;
 pub mod reopen_futures;
 pub mod reopen_history;
 pub mod reopen_receipt;
+pub mod reopen_source;
 pub mod retirement_child_fence;
 pub mod retirement_child_writes;
 pub mod retirement_credential_marker;
