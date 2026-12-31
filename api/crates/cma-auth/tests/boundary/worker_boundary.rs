@@ -174,3 +174,28 @@ fn worker_provider_requires_exact_subject_and_access_expiry() {
     assert!(!worker_provider_binding("worker", "Worker", Some(17)));
     assert!(!worker_provider_binding("worker", "worker", None::<u64>));
 }
+
+#[test]
+fn worker_token_budget_uses_the_exact_byte_limit() {
+    use cma_auth::rules::worker_token_within_budget;
+
+    assert!(worker_token_within_budget(&[b'a'; 16_383]));
+    assert!(worker_token_within_budget(&[b'a'; 16_384]));
+    assert!(!worker_token_within_budget(&[b'a'; 16_385]));
+}
+
+#[test]
+fn worker_compact_payload_requires_three_nonempty_segments() {
+    use cma_auth::rules::worker_compact_payload;
+
+    assert_eq!(worker_compact_payload(&["head", "middle", "signature"]), Some("middle"));
+    for parts in [
+        &["head", "middle"][..],
+        &["head", "middle", "signature", "other"][..],
+        &["", "middle", "signature"][..],
+        &["head", "", "signature"][..],
+        &["head", "middle", ""][..],
+    ] {
+        assert_eq!(worker_compact_payload(parts), None);
+    }
+}

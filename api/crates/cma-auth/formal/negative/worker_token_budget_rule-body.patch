@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -540,3 +540,3 @@
+ pub fn worker_token_within_budget(bytes: &[u8]) -> bool {
+-    bytes.len() <= 16 * 1024
++    bytes.len() < 16 * 1024
+ }

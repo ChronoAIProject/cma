@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -551,3 +551,3 @@
+     } else {
+-        Some(parts[1])
++        Some(parts[0])
+     }

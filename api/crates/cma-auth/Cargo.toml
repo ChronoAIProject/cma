@@ -1855,6 +1855,8 @@ items = [
     "rules::WorkerDispatch::Forbidden::0",
     "rules::WorkerDispatch::Unavailable",
     "rules::WorkerDispatch::Unavailable::0",
+    "rules::worker_token_within_budget",
+    "rules::worker_compact_payload",
     "rules::worker_claim_subject",
     "rules::WorkerClaims",
     "rules::WorkerClaims::service",

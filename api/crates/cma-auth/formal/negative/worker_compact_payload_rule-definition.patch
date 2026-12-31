@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -327,3 +327,3 @@
+     &&& (payload is Some) == compact
+-    &&& payload is Some ==> payload == Some(parts[1])
++    &&& payload is Some ==> payload == Some(parts[1]) || payload == Some(parts[0])
+ }

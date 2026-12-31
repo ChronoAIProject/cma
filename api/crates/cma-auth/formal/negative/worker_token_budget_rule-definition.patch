@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -321,3 +321,3 @@
+ pub open spec fn worker_token_budget_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> bytes.len() <= 16384
++    allowed ==> bytes.len() <= 16384
+ }

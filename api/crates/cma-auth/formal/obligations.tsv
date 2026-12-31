@@ -206,3 +206,5 @@ rules::worker_target	deciding	statement	An admitted runtime read takes precedenc
 rules::worker_dispatch	deciding	statement	Preserve the original verified subject and worker target.	Use the exact forbidden or unavailable code for the target.	proof	worker_dispatch_rule
 rules::worker_claim_subject	deciding	statement	Admit only the exact subject of an undelegated service access claim.	Check all projected claim variants and the original UTF-8 subject.	proof	worker_claim_subject_rule
 rules::worker_provider_binding	deciding	statement	Provider worker evidence must name the same subject and include an access expiry.	Compare the original requested and verified subjects.	proof	worker_provider_binding_rule
+rules::worker_token_within_budget	deciding	statement	Accept 16384 original worker token bytes at most.	Refuse the next byte above the exact local bound.	proof	worker_token_budget_rule
+rules::worker_compact_payload	deciding	statement	Return the original second segment only from three nonempty segments.	Refuse missing extra or empty segments before decoding.	proof	worker_compact_payload_rule

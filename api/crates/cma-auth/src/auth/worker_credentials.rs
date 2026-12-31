@@ -8,8 +8,9 @@ use super::{
 };
 use crate::rules::{
     runtime_reader_audience_matches, runtime_reader_subject_matches, worker_claim_subject,
-    worker_dispatch, worker_ingress, worker_provider_binding, worker_target, WorkerAudience,
-    WorkerClaims, WorkerDispatch, WorkerIngress, WorkerRequest, WorkerTarget,
+    worker_compact_payload, worker_dispatch, worker_ingress, worker_provider_binding,
+    worker_target, worker_token_within_budget, WorkerAudience, WorkerClaims, WorkerDispatch,
+    WorkerIngress, WorkerRequest, WorkerTarget,
 };
 use axum::{
     extract::Request,
@@ -261,16 +262,16 @@ async fn verified_permissions(
 /// This only refuses unsuitable shapes. The exact original bearer must then
 /// pass current provider userinfo AND introspection, binding its signed subject,
 /// access-token type, expiry and permissions before the marker is installed.
+// Also applies the token byte budget and the ambient restriction before decoding.
+// formal: core — Split the input on its ASCII separators and decode the selected Base64url payload with Serde. | rules::worker_compact_payload
 fn service_claims(token: &str) -> Option<Value> {
-    if token.len() > 16 * 1024 || !bearer::permits_ambient_auth(token) {
+    if !worker_token_within_budget(token.as_bytes()) || !bearer::permits_ambient_auth(token) {
         return None;
     }
     let parts: Vec<_> = token.split('.').collect();
-    if parts.len() != 3 || parts.iter().any(|part| part.is_empty()) {
-        return None;
-    }
+    let payload = worker_compact_payload(&parts)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(parts[1])
+        .decode(payload)
         .ok()?;
     let claims: Value = serde_json::from_slice(&bytes).ok()?;
     Some(claims)

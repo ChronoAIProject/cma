@@ -318,6 +318,16 @@ pub open spec fn worker_dispatch_rule<T, E>(
     }
 }
 
+pub open spec fn worker_token_budget_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+    allowed <==> bytes.len() <= 16384
+}
+
+pub open spec fn worker_compact_payload_rule(parts: Seq<&str>, payload: Option<&str>) -> bool {
+    let compact = parts.len() == 3 && (forall|i: int| 0 <= i < 3 ==> (#[trigger] parts[i])@.len() > 0);
+    &&& (payload is Some) == compact
+    &&& payload is Some ==> payload == Some(parts[1])
+}
+
 pub open spec fn eligible_worker_subject(claims: &WorkerClaims, subject: &str) -> bool {
     &&& claims.service == Some(true)
     &&& (claims.token_type matches Some(tag) && tag@ == "access"@)

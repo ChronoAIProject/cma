@@ -533,6 +533,26 @@ pub fn worker_dispatch<T, E>(
     }
 }
 
+// Rule — The local worker credential budget admits at most 16 KiB of original token bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures worker_token_budget_rule(bytes@, allowed),
+))]
+pub fn worker_token_within_budget(bytes: &[u8]) -> bool {
+    bytes.len() <= 16 * 1024
+}
+
+// Rule — Return the original middle segment only for a compact token with three nonempty segments.
+#[cfg_attr(verus_keep_ghost, verus_spec(payload =>
+    ensures worker_compact_payload_rule(parts@, payload),
+))]
+pub fn worker_compact_payload<'a>(parts: &[&'a str]) -> Option<&'a str> {
+    if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() || parts[2].is_empty() {
+        None
+    } else {
+        Some(parts[1])
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct WorkerClaims<'a> {
     pub service: Option<bool>,

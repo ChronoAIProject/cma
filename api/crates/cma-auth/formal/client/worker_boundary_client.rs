@@ -143,4 +143,34 @@ pub fn check_worker_provider_binding(requested: &str, observed: &str, expiry: Op
     assert((result <==> (expiry is Some && requested@ == observed@)) && current && !absent && !other); // checks worker_provider_binding_rule with worker_boundary_client::check_worker_provider_binding in worker_boundary::worker_provider_requires_exact_subject_and_access_expiry
 }
 
+pub fn check_worker_token_budget(bytes: &[u8]) {
+    let accepted = worker_token_within_budget(bytes);
+    let small = worker_token_within_budget(&[b'a']);
+    assert((accepted <==> bytes@.len() <= 16384) && small); // checks worker_token_budget_rule with worker_boundary_client::check_worker_token_budget in worker_boundary::worker_token_budget_uses_the_exact_byte_limit
+}
+
+pub fn check_worker_compact_payload(parts: &[&str]) {
+    let actual = worker_compact_payload(parts);
+    let values = ["head", "middle", "signature"];
+    let empty_values = ["head", "", "signature"];
+    let values = values.as_slice();
+    let empty_values = empty_values.as_slice();
+    proof {
+        reveal_strlit("head");
+        reveal_strlit("middle");
+        reveal_strlit("signature");
+        reveal_strlit("");
+        assert(values@ =~= seq!["head", "middle", "signature"]);
+        assert(empty_values@ =~= seq!["head", "", "signature"]);
+        assert forall|i: int| 0 <= i < 3 implies (#[trigger] values@[i])@.len() > 0 by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+        assert(empty_values@[1]@.len() == 0);
+    }
+    let found = worker_compact_payload(values);
+    let empty = worker_compact_payload(empty_values);
+    let absent = worker_compact_payload(&[]);
+    assert((actual is Some ==> parts@.len() == 3 && actual == Some(parts@[1])) && found == Some("middle") && empty is None && absent is None); // checks worker_compact_payload_rule with worker_boundary_client::check_worker_compact_payload in worker_boundary::worker_compact_payload_requires_three_nonempty_segments
+}
+
 }
