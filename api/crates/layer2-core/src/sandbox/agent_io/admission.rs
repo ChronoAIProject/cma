@@ -53,11 +53,7 @@ impl AgentCommandEnvelope {
     }
 
     pub fn is_first_message(&self) -> bool {
-        matches!(self.actor, AgentActor::Trigger { .. })
-            || matches!(
-                self.source.kind,
-                AgentSourceKind::Trigger | AgentSourceKind::Onboarding
-            )
+        cma_conversation_types::sandbox::agent_io::is_first_message(&self.actor, self.source.kind)
     }
 
     pub fn is_ordinary_append(&self) -> bool {

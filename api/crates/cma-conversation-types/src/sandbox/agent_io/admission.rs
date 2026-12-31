@@ -12,8 +12,10 @@ use super::command_authority::{
 use crate::sandbox::AgentOperationKind;
 use cma_types::AgentId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentSourceKind {
     UserInterface,
     Api,
@@ -22,8 +24,10 @@ pub enum AgentSourceKind {
     Channel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentCommandSource {
     pub kind: AgentSourceKind,
     pub reference: String,
@@ -73,9 +77,13 @@ impl AgentAuthorizationRevision {
 
     // formal: core — Scope the operation to the agent and operation kind using the current authority or a stable replay principal. | sandbox::agent_io::admission::operation_scope_inputs
     pub fn idempotency_scope(&self, agent_id: &AgentId, kind: AgentOperationKind) -> String {
-        // Keep the legacy and replay tuples in their recorded serialization formats.
-        let (legacy, replay) =
-            operation_scope_inputs(&self.authority_id, &self.replay_principal, agent_id, kind);
+        // AgentId is Serde-transparent over this original string.
+        let (legacy, replay) = operation_scope_inputs(
+            &self.authority_id,
+            &self.replay_principal,
+            &agent_id.0,
+            kind,
+        );
         self.scope_digest(&legacy, &replay)
     }
 

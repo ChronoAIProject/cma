@@ -5,6 +5,7 @@ mod admission;
 mod command;
 mod command_authority;
 mod external_event;
+mod first_message;
 mod input;
 
 pub use admission::{
@@ -13,6 +14,7 @@ pub use admission::{
 pub use command::AgentInputOrder;
 pub use command_authority::{GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX};
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
+pub use first_message::is_first_message;
 pub use input::{AgentAttachmentReference, AgentContent};
 
 #[cfg(test)]

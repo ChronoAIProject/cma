@@ -108,6 +108,45 @@ fn source_labels_and_indices() {
 }
 
 #[test]
+fn first_message_uses_the_retained_actor_and_source() {
+    use cma_conversation_types::sandbox::agent_io::is_first_message;
+    use cma_types::{resource_access::ResourceActor, LaunchId, SubjectId};
+    use AgentSourceKind::*;
+
+    let subject = SubjectId::new("owner");
+    let actors = [
+        ResourceActor::Human {
+            subject: subject.clone(),
+        },
+        ResourceActor::Api {
+            subject: subject.clone(),
+            delegation_id: Some("delegation".into()),
+        },
+        ResourceActor::Trigger {
+            subject,
+            launch_id: LaunchId("launch".into()),
+        },
+        ResourceActor::Channel {
+            bridge_id: "bridge".into(),
+            grant_id: "grant".into(),
+            platform: "platform".into(),
+            chat_id: "chat".into(),
+            sender_id: "sender".into(),
+        },
+    ];
+    let sources = [UserInterface, Api, Trigger, Onboarding, Channel];
+    let expected = [
+        [false, false, true, true, false],
+        [false, false, true, true, false],
+        [true, true, true, true, true],
+        [false, false, true, true, false],
+    ];
+    for (actor, row) in actors.iter().zip(expected) {
+        assert_eq!(sources.map(|source| is_first_message(actor, source)), row);
+    }
+}
+
+#[test]
 fn response_labels_and_const_terminality() {
     use AgentResponseStatus::*;
     labels(

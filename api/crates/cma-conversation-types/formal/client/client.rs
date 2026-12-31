@@ -102,3 +102,5 @@ include!("replay_text_client.rs");
 include!("event_validation_client.rs");
 
 include!("command_authority_client.rs");
+
+include!("first_message_client.rs");
