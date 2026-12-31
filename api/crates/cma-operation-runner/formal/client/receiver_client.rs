@@ -1,5 +1,7 @@
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
-use cma_operation_runner::receiver::{active_receiver_parent, retained_sandbox_receiver};
+use cma_operation_runner::receiver::{
+    active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+};
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{native_claim_home_policy_matches, native_claim_labels_match,
     native_claim_policies_match, native_claim_secrets_match, NativeClaimHomeMode, NativeClaimHomePolicy,
@@ -53,6 +55,17 @@ pub fn check_active_receiver_parent(status: SandboxStatus) {
     assert(!paused);
     let actual = active_receiver_parent(status);
     assert(actual ==> status is Active);
+}
+
+pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) {
+    let empty: &[u8] = &[];
+    let missing_frame = cold_native_handle_matches(empty, empty, empty);
+    assert(!missing_frame); // checks cold_native_handle_result with check_cold_native_handle_matches in receiver_cases::cold_native_handle_preserves_exact_formatted_bytes
+    let foreign = cold_native_handle_matches(b"agent-sandbox:fixture:other", b"fixture", b"uid");
+    assert(!foreign);
+    let actual = cold_native_handle_matches(runtime, name, uid);
+    assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
+    assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
 }
 
 pub fn check_retained_sandbox_receiver(resource: ReceiverResource<'_>, target: ReceiverQuiescence<'_>) {

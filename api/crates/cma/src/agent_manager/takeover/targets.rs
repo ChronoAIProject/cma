@@ -3,7 +3,8 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use cma_operation_runner::receiver::{
     active_receiver_parent, allocated_receiver_home_matches, anchored_receiver_generation_matches,
-    cold_receiver_parent_matches, idle_reopen_binding_matches, idle_reopen_receipt_matches,
+    cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
+    idle_reopen_receipt_matches,
     image_update_home_eligible, image_update_replacement_generation,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
     retained_sandbox_receiver, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
@@ -113,7 +114,7 @@ impl ReceiverTarget {
 
     /// The cold reader has pinned the original dispatch marker and native
     /// attachment on the exact live Create or Create rollback row.
-    // formal: blocked — Derive and check the native handle and decoded home attachment after the proved parent admission. | cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation
+    // formal: blocked — Decode the Home attachment after receiver::cold_receiver_parent_matches and apply receiver::cold_native_handle_matches to the exact handle, name and UID. The proved Sandbox Domain boot validator is on the owner intake. | cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation
     pub(super) fn cold_native_create(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
         if !cold_receiver_parent_matches(
             sandbox.status,
@@ -125,15 +126,21 @@ impl ReceiverTarget {
             return None;
         }
         let binding = sandbox.runtime.as_ref()?;
-        if binding.provision_generation != Some(ctx.runtime_generation) || !binding.valid_boot_id()
+        if !anchored_receiver_generation_matches(
+            binding.provision_generation?,
+            ctx.runtime_generation,
+        ) || !binding.valid_boot_id()
         {
             return None;
         }
         let attachment = sandbox.lifecycle.home.as_ref()?.attachment()?;
         let origin = attachment.receipt.native_authority.as_ref()?;
         let name = origin.claim.sandbox_name.as_deref()?;
-        let bound_handle = format!("agent-sandbox:{name}:{}", origin.sandbox_uid);
-        if binding.runtime_id != bound_handle {
+        if !cold_native_handle_matches(
+            binding.runtime_id.as_bytes(),
+            name.as_bytes(),
+            origin.sandbox_uid.as_bytes(),
+        ) {
             return None;
         }
         Self::allocated_receiver(ctx, binding, attachment)

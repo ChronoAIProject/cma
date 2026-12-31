@@ -51,7 +51,8 @@ use cma_operation_runner::receiver::{
     provider_object_frame_matches, receiver_claim_context_matches,
 };
 use cma_operation_runner::receiver::{
-    active_receiver_parent, retained_sandbox_receiver, ReceiverQuiescence, ReceiverResource,
+    active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+    ReceiverQuiescence, ReceiverResource,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
@@ -95,6 +96,41 @@ fn takeover_receiver_uses_exact_parent_and_retained_identity() {
         home: "fixture-home",
     });
     assert!(retained_sandbox_receiver(ReceiverResource::Sandbox, empty).is_none());
+}
+
+#[test]
+fn cold_native_handle_preserves_exact_formatted_bytes() {
+    for (name, uid) in [
+        ("fixture", "uid"),
+        ("", ""),
+        ("fixture:with:colons", ""),
+        ("", "fixture:uid"),
+        ("café", "水"),
+    ] {
+        let exact = format!("agent-sandbox:{name}:{uid}");
+        assert!(cold_native_handle_matches(
+            exact.as_bytes(),
+            name.as_bytes(),
+            uid.as_bytes()
+        ));
+        let with_suffix = format!("{exact}:foreign");
+        assert!(!cold_native_handle_matches(
+            with_suffix.as_bytes(),
+            name.as_bytes(),
+            uid.as_bytes()
+        ));
+    }
+    assert!(!cold_native_handle_matches(
+        b"agent-sandbox:fixture:other",
+        b"fixture",
+        b"uid"
+    ));
+    assert!(!cold_native_handle_matches(
+        b"agent-sandbox:fixture;uid",
+        b"fixture",
+        b"uid"
+    ));
+    assert!(!cold_native_handle_matches(b"agent-sandbox:", b"", b""));
 }
 
 #[test]
