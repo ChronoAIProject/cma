@@ -12,6 +12,7 @@ use mongodb::{
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod claim;
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_fields, exclusive_authority_filter,
