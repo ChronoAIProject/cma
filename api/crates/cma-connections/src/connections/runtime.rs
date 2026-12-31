@@ -1,48 +1,73 @@
 use std::sync::Arc;
 
-use layer2_core::{profiles::ModelAccess, AgentId, SandboxId, SubjectId};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_types::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,
 };
 
-use super::ConnectionSandboxStore;
-
 use super::CodexSubscriptions;
+use crate::rules::{runtime_subscription_read, RuntimeSubscriptionReadRefusal};
+
+/// Sandbox facts needed to resolve a hosted subscription credential.
+pub struct RuntimeSubscriptionSandbox {
+    pub owner: SubjectId,
+    pub owns_credentials: bool,
+    pub status: SandboxStatus,
+    pub bound_runtime: Option<String>,
+}
+
+/// Agent facts that bind the token owner to the requested runtime's Sandbox.
+pub struct RuntimeSubscriptionAgent {
+    pub owner: SubjectId,
+    pub sandbox: SandboxId,
+    pub status: AgentStatus,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RuntimeSubscriptionLookupError;
+
+/// Read the requested records and authoritative owner standing.
+#[async_trait::async_trait]
+pub trait RuntimeSubscriptionLookup: Send + Sync {
+    async fn sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<Option<RuntimeSubscriptionSandbox>, RuntimeSubscriptionLookupError>;
+
+    async fn owner_is_erasing(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<bool, RuntimeSubscriptionLookupError>;
+
+    async fn agent(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<RuntimeSubscriptionAgent>, RuntimeSubscriptionLookupError>;
+}
 
 pub struct RuntimeSubscriptions {
-    standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
-    store: Arc<dyn ConnectionSandboxStore>,
+    lookup: Arc<dyn RuntimeSubscriptionLookup>,
     subscriptions: Arc<CodexSubscriptions>,
 }
 
 impl RuntimeSubscriptions {
-    // formal: no decision — Carry the configured subscription and sandbox dependencies into the runtime adapter.
+    // formal: no decision — Carry the supplied runtime lookup and subscription service.
     pub fn new(
-        store: Arc<dyn ConnectionSandboxStore>,
+        lookup: Arc<dyn RuntimeSubscriptionLookup>,
         subscriptions: Arc<CodexSubscriptions>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
-            store,
+            lookup,
             subscriptions,
         })
-    }
-    // formal: no decision — Install the supplied standing port on the uniquely owned startup configuration.
-    pub fn with_account_standing(
-        mut self: Arc<Self>,
-        standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
-    ) -> Arc<Self> {
-        Arc::get_mut(&mut self)
-            .expect("subscription standing configured before sharing")
-            .standing = standing;
-        self
     }
 }
 
 #[async_trait::async_trait]
 impl HostedSubscriptionSource for RuntimeSubscriptions {
-    // formal: blocked — Await ConnectionSandboxStore, AccountStanding and CodexSubscriptions for the checked runtime and token owner. | runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    // formal: core — Apply exact lookup outcomes, authoritative standing and runtime binding before reading the live bound owner’s tokens. | rules::runtime_subscription_read
     async fn credential(
         &self,
         sandbox_id: &str,
@@ -52,60 +77,56 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
         previous_account: Option<&str>,
     ) -> layer3_adapter::Result<HostedSubscriptionCredential> {
         let id = SandboxId(sandbox_id.to_owned());
-        if let Some(sandbox) = self
-            .store
-            .get_sandbox(&id)
+        let sandbox =
+            runtime_subscription_read(self.lookup.sandbox(&id).await).map_err(lookup_refusal)?;
+        use crate::rules::RuntimeSubscriptionAccess;
+        let erasing = self
+            .lookup
+            .owner_is_erasing(&sandbox.owner)
             .await
-            .map_err(|_| unavailable())?
-        {
-            use crate::rules::RuntimeSubscriptionAccess;
-            let erasing = self
-                .standing
-                .authoritative(&sandbox.owner)
-                .await
-                .map_err(|_| unavailable())?;
-            match crate::rules::runtime_subscription_access(
-                erasing,
-                sandbox.profile.content.model_access == ModelAccess::OwnCredentials,
-                sandbox.status.as_str(),
-                sandbox
-                    .runtime
-                    .as_ref()
-                    .map(|binding| binding.runtime_id.as_str()),
-                runtime.as_str(),
-            ) {
-                RuntimeSubscriptionAccess::Revoked => return Err(AdapterError::AccessRevoked),
-                RuntimeSubscriptionAccess::Rejected => return Err(refused()),
-                RuntimeSubscriptionAccess::ReadAgent => {}
-            }
-            let agent = self
-                .store
-                .get_agent(&AgentId(agent.0.clone()))
-                .await
-                .map_err(|_| unavailable())?
-                .ok_or_else(refused)?;
-            let owner = crate::rules::runtime_token_owner(
-                agent.owner.as_str(),
-                sandbox.owner.as_str(),
-                &agent.sandbox_id.0,
-                &id.0,
-                agent.status.is_live(),
-            )
-            .map(SubjectId::new)
-            .ok_or_else(refused)?;
-            let tokens = self
-                .subscriptions
-                .tokens(&owner, force_refresh, previous_account)
-                .await
-                .map_err(|_| refused())?;
-            return Ok(HostedSubscriptionCredential::Connected {
-                access_token: RuntimeCredential::new(tokens.access_token.expose()),
-                account_id: tokens.account_id,
-                plan_type: tokens.plan_type,
-            });
+            .map_err(|_| unavailable())?;
+        match crate::rules::runtime_subscription_access(
+            erasing,
+            sandbox.owns_credentials,
+            sandbox.status.as_str(),
+            sandbox.bound_runtime.as_deref(),
+            runtime.as_str(),
+        ) {
+            RuntimeSubscriptionAccess::Revoked => return Err(AdapterError::AccessRevoked),
+            RuntimeSubscriptionAccess::Rejected => return Err(refused()),
+            RuntimeSubscriptionAccess::ReadAgent => {}
         }
-        // Only a live Sandbox holds a subscription; retired warm reservations never do.
-        Err(refused())
+        let agent = runtime_subscription_read(self.lookup.agent(&AgentId(agent.0.clone())).await)
+            .map_err(lookup_refusal)?;
+        let owner = crate::rules::runtime_token_owner(
+            agent.owner.as_str(),
+            sandbox.owner.as_str(),
+            agent.sandbox.as_str(),
+            id.as_str(),
+            agent.status.is_live(),
+        )
+        .map(SubjectId::new)
+        .ok_or_else(refused)?;
+        let tokens = self
+            .subscriptions
+            .tokens(&owner, force_refresh, previous_account)
+            .await
+            .map_err(|_| refused())?;
+        Ok(HostedSubscriptionCredential::Connected {
+            access_token: RuntimeCredential::new(tokens.access_token.expose()),
+            account_id: tokens.account_id,
+            plan_type: tokens.plan_type,
+        })
+    }
+}
+
+// formal: no decision — Project the already selected lookup refusal into the adapter error type.
+fn lookup_refusal(
+    error: RuntimeSubscriptionReadRefusal<RuntimeSubscriptionLookupError>,
+) -> AdapterError {
+    match error {
+        RuntimeSubscriptionReadRefusal::Missing => refused(),
+        RuntimeSubscriptionReadRefusal::Source(_) => unavailable(),
     }
 }
 

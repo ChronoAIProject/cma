@@ -1340,4 +1340,14 @@ pub open spec fn browser_form_content_type_rule(content: Option<&[u8]>, result: 
     }
 }
 
+pub open spec fn runtime_subscription_read_rule<T, E>(
+    observed: Result<Option<T>, E>, result: Result<T, RuntimeSubscriptionReadRefusal<E>>,
+) -> bool {
+    match result {
+        Ok(record) => observed == Ok(Some(record)),
+        Err(RuntimeSubscriptionReadRefusal::Missing) => observed == Ok(None),
+        Err(RuntimeSubscriptionReadRefusal::Source(error)) => observed == Err(error),
+    }
+}
+
 }

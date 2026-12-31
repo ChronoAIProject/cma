@@ -648,6 +648,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-auth",
+ "cma-sandbox-domain",
+ "cma-types",
  "futures-util",
  "http-body-util",
  "layer1-public",

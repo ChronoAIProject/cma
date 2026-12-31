@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1348,3 +1348,3 @@
+         Err(RuntimeSubscriptionReadRefusal::Missing) => observed == Ok(None),
+-        Err(RuntimeSubscriptionReadRefusal::Source(error)) => observed == Err(error),
++        Err(RuntimeSubscriptionReadRefusal::Source(_)) => observed is Err,
+     }

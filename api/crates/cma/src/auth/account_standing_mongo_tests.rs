@@ -411,8 +411,7 @@ async fn runtime_subscriptions_refuse_erasing_owner_before_token_custody() {
     let snapshot = Arc::new(ErasingSnapshot::new(deletions));
     snapshot.refresh().await.unwrap();
     let subscriptions = cma_connections::CodexSubscriptions::new(Arc::new(NoSubscriptionTokens));
-    let runtime = cma_connections::RuntimeSubscriptions::new(store, subscriptions)
-        .with_account_standing(snapshot);
+    let runtime = crate::connections::runtime_subscriptions(store, snapshot, subscriptions);
     let result = runtime
         .credential(
             id.as_str(),

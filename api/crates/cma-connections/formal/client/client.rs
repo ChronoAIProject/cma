@@ -508,7 +508,7 @@ pub fn check_login_heartbeat_rule() {
 
 pub fn check_runtime_token_owner_rule() {
     let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
-    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_applied_cache_rule() {
@@ -590,12 +590,12 @@ pub fn check_ordered_services_rule() {
 
 pub fn check_runtime_subscription_rule() {
     let actual = runtime_subscription_access(false, true, "paused", Some("runtime"), "runtime");
-    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
 }
 
 pub fn check_runtime_agent_rule() {
     let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
-    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_account_match_rule() {
@@ -2115,6 +2115,15 @@ pub fn check_browser_form_content_type() {
     let d = browser_form_content_type(Some(&truncated));
     let e = browser_form_content_type(None);
     assert(a && b && !c && !d && !e); // checks browser_form_content_type_rule with check_browser_form_content_type in browser_confirmation_keeps_exact_form_prefix
+}
+
+pub fn check_runtime_subscription_read() {
+    let found = runtime_subscription_read::<u64, u32>(Ok(Some(19)));
+    let missing = runtime_subscription_read::<u64, u32>(Ok(None));
+    let source = runtime_subscription_read::<u64, u32>(Err(17));
+    assert(found == Ok(19));
+    assert(match missing { Err(RuntimeSubscriptionReadRefusal::Missing) => true, _ => false });
+    assert(match source { Err(RuntimeSubscriptionReadRefusal::Source(error)) => error == 17, _ => false }); // checks runtime_subscription_read_rule with check_runtime_subscription_read in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
 }
 
 }

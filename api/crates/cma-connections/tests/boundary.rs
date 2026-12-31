@@ -1,3 +1,6 @@
+#[path = "boundary/runtime_subscription.rs"]
+mod runtime_subscription;
+
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},

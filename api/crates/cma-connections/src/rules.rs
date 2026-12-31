@@ -2390,3 +2390,23 @@ pub fn browser_form_content_type(content: Option<&[u8]>) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RuntimeSubscriptionReadRefusal<E> {
+    Missing,
+    Source(E),
+}
+
+/// Keep the original record or distinguish absence from a failed lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures runtime_subscription_read_rule(observed, result),
+))]
+pub fn runtime_subscription_read<T, E>(
+    observed: Result<Option<T>, E>,
+) -> Result<T, RuntimeSubscriptionReadRefusal<E>> {
+    match observed {
+        Ok(Some(record)) => Ok(record),
+        Ok(None) => Err(RuntimeSubscriptionReadRefusal::Missing),
+        Err(error) => Err(RuntimeSubscriptionReadRefusal::Source(error)),
+    }
+}
