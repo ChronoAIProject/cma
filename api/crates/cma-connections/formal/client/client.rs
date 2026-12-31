@@ -2145,12 +2145,7 @@ pub fn access_requests_keep_approved_services_and_distinguish_refusals(services:
     let changed = access_request_read(Err::<u64, _>(AccessRequestReadError::Conflict));
     let forbidden = access_request_read(Err::<u64, _>(AccessRequestReadError::Forbidden));
     let unavailable = access_request_read(Err::<u64, _>(AccessRequestReadError::OwnerAuthorityRequired));
-    let exact = approved == Ok(services)
-        && absent == Err(ConnectionError::NotFound)
-        && changed == Err(ConnectionError::Changed)
-        && forbidden == Err(ConnectionError::Forbidden)
-        && unavailable == Err(ConnectionError::Unavailable);
-    assert(exact); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
+    assert(approved == Ok(services) && absent == Err(ConnectionError::NotFound) && changed == Err(ConnectionError::Changed) && forbidden == Err(ConnectionError::Forbidden) && unavailable == Err(ConnectionError::Unavailable)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
 }
 
 pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot: u64) {
@@ -2158,9 +2153,7 @@ pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot:
     let missing = provenance_read(Err::<u64, _>(ProvenanceReadError::Missing));
     let invalid = provenance_read(Err::<u64, _>(ProvenanceReadError::InvalidCreation));
     let unavailable = provenance_read(Err::<u64, _>(ProvenanceReadError::Unavailable));
-    let exact = found == Ok(snapshot) && missing == Err(ConnectionError::NotFound)
-        && invalid == Err(ConnectionError::NotFound) && unavailable == Err(ConnectionError::Unavailable);
-    assert(exact); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+    assert(found == Ok(snapshot) && missing == Err(ConnectionError::NotFound) && invalid == Err(ConnectionError::NotFound) && unavailable == Err(ConnectionError::Unavailable)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
 }
 
 }
