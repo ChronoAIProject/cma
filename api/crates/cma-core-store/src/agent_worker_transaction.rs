@@ -9,5 +9,6 @@ pub mod publication_receipt;
 pub mod retry_audit;
 pub mod sign_in;
 pub mod skill_result;
+pub mod startup_custody;
 pub mod startup_parents;
 pub mod title_history;

@@ -27,7 +27,7 @@ use tokio::time::Instant;
 const COMMIT: &str = "0123456789012345678901234567890123456789";
 
 /// The Sandbox row of these tests holds the whole record.
-fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+pub(super) fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
     let record = row.get("record").cloned();
     let record = record.ok_or_else(|| SandboxStoreError::Corrupt("no Sandbox record".into()))?;
     deserialize_from_bson(record).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
@@ -35,7 +35,11 @@ fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
 
 /// A claimed startup below live parents with a resolved commit.
 fn claim() -> AgentStartupClaim {
-    let (mut claim, _) = operation();
+    live(operation().0)
+}
+
+/// Give this startup live parents.
+pub(super) fn live(mut claim: AgentStartupClaim) -> AgentStartupClaim {
     claim.sandbox.status = SandboxStatus::Active;
     claim.workspace.status = WorkspaceStatus::Ready;
     claim.workspace.resolved_commit = Some(COMMIT.into());
@@ -44,7 +48,7 @@ fn claim() -> AgentStartupClaim {
     claim
 }
 
-fn rows(claim: &AgentStartupClaim) -> Rows {
+pub(super) fn rows(claim: &AgentStartupClaim) -> Rows {
     let sandbox = doc! {
         "_id": claim.sandbox.id.as_str(),
         "record": record_bson(&claim.sandbox).unwrap(),
