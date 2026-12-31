@@ -1,0 +1,7 @@
+--- a/src/call_failure.rs
++++ b/src/call_failure.rs
+@@ -109,3 +109,3 @@
+         Some(kind) => Ok(kind),
+-        None => Err(reason),
++        None => Ok(CapacityKind::Request),
+     }

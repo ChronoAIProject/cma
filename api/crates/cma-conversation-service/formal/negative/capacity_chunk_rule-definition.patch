@@ -1,0 +1,7 @@
+--- a/src/call_failure_spec.rs
++++ b/src/call_failure_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn capacity_chunk_rule(held: usize, chunk: usize, result: bool) -> bool {
+-    result <==> chunk == 0 || held as int + chunk as int <= 4096
++    result ==> chunk == 0 || held as int + chunk as int <= 4096
+ }

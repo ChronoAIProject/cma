@@ -1,0 +1,7 @@
+--- a/src/call_failure.rs
++++ b/src/call_failure.rs
+@@ -63,3 +63,3 @@
+     match failure {
+-        CallFailure::Unavailable => Ok(detail),
++        CallFailure::Unavailable => Ok("not available"),
+         CallFailure::RelayCapacity => Ok("relay_capacity_exhausted: slots_exhausted"),

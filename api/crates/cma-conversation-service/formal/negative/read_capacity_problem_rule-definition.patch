@@ -1,0 +1,7 @@
+--- a/src/call_failure_spec.rs
++++ b/src/call_failure_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn read_capacity_problem_rule(status: u16, result: bool) -> bool {
+-    result <==> status == 429
++    result ==> status == 429
+ }

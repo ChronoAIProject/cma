@@ -55,7 +55,7 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
     let app = Router::new().route(
         "/capacity",
         get(|| async {
-            call_failure::response(
+            maintenance::call_failure_response(
                 RuntimeCapacityFailure {
                     kind: RuntimePermitKind::Stream,
                     class: RuntimeWorkloadClass::Continuity,
@@ -74,9 +74,14 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
         .unwrap();
     assert_eq!(response.status(), 429);
     assert_eq!(response.headers()["retry-after"], "1");
-    let error = call_failure::CallFailure::remote(response, RuntimeWorkloadClass::Continuity)
-        .await
-        .into_adapter("lost");
+    use cma_conversation_service::call_failure::CallFailure;
+    let error = maintenance::into_adapter(
+        CallFailure::remote(response, |kind| {
+            maintenance::runtime_capacity_error(kind, RuntimeWorkloadClass::Continuity)
+        })
+        .await,
+        "lost",
+    );
     assert!(matches!(
         error,
         AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
@@ -89,13 +94,21 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
         RuntimeWorkloadClass::Continuity,
         RuntimeWorkloadClass::Control,
     ] {
-        let error = call_failure::CallFailure::problem("relay_capacity_exhausted", class)
-            .into_adapter("lost");
+        let error = maintenance::into_adapter(
+            CallFailure::problem("relay_capacity_exhausted", |kind| {
+                maintenance::runtime_capacity_error(kind, class)
+            }),
+            "lost",
+        );
         assert!(
             matches!(error, AdapterError::Unavailable(ref detail) if detail == "relay_capacity_exhausted: slots_exhausted")
         );
-        let unknown =
-            call_failure::CallFailure::problem("unknown", class).into_adapter("owner unavailable");
+        let unknown = maintenance::into_adapter(
+            CallFailure::problem("unknown", |kind| {
+                maintenance::runtime_capacity_error(kind, class)
+            }),
+            "owner unavailable",
+        );
         assert!(
             matches!(unknown, AdapterError::Unavailable(ref detail) if detail == "owner unavailable")
         );

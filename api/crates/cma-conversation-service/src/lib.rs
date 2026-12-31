@@ -6,6 +6,8 @@
 pub mod body_intake;
 #[doc(hidden)]
 pub mod capacity;
+#[doc(hidden)]
+pub mod call_failure;
 mod command_entry;
 mod execution;
 #[doc(hidden)]

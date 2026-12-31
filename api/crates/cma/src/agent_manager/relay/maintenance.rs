@@ -1,10 +1,12 @@
 //! Keep Sandbox claims on their worker while executing Agent effects at the owner.
-use super::call_failure::CallFailure;
 use super::*;
 use axum::{
     extract::State,
     response::{IntoResponse, Response},
     Extension, Json,
+};
+use cma_conversation_service::call_failure::{
+    relay_failure_detail, relay_failure_response, CallFailure, CapacityKind,
 };
 use layer2_core::{
     agent_ownership::PROTOCOL_VERSION,
@@ -12,6 +14,9 @@ use layer2_core::{
         store::{AgentStore, SandboxStore},
         RetainedRuntimeHydrator, Sandbox,
     },
+};
+use layer3_adapter::agent_sandbox::{
+    RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass,
 };
 use layer3_adapter::{
     hosted::HostedControlTransport,
@@ -308,7 +313,7 @@ impl Relay {
         handle: &RuntimeHandle,
         request: &RequestFrame,
         id: &AgentId,
-    ) -> Result<ResponseFrame, CallFailure> {
+    ) -> Result<ResponseFrame, CallFailure<layer3_adapter::AdapterError>> {
         let _permit = self
             .acquire(capacity::Class::Control)
             .map_err(|_| CallFailure::RelayCapacity)?;
@@ -323,7 +328,8 @@ impl Relay {
                 .authority
                 .run(transport.exchange(handle, request.clone()))
                 .await
-                .map_err(|_| ())??;
+                .map_err(|_| ())?
+                .map_err(CallFailure::Runtime)?;
             Reply {
                 owner: destination.token.clone(),
                 response,
@@ -367,10 +373,9 @@ impl Relay {
                     .await
                     .map_err(|_| ())?;
                 if !response.status().is_success() {
-                    return Err(CallFailure::remote(
-                        response,
-                        layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Control,
-                    )
+                    return Err(CallFailure::remote(response, |kind| {
+                        runtime_capacity_error(kind, RuntimeWorkloadClass::Control)
+                    })
                     .await);
                 }
                 let mut bytes = Vec::new();
@@ -413,7 +418,7 @@ impl OwnerControlRouter for Relay {
             Ok(Some(_)) => Some(
                 self.control_call(transport, handle, request, &id)
                     .await
-                    .map_err(|error| error.into_adapter("Agent owner control unavailable")),
+                    .map_err(|error| into_adapter(error, "Agent owner control unavailable")),
             ),
             Err(()) => Some(Err(unavailable())),
         }
@@ -466,7 +471,7 @@ pub(super) async fn serve(
             response,
         })
         .into_response(),
-        Ok(Err((error, reason))) => call_failure::response(error, reason),
+        Ok(Err((error, reason))) => call_failure_response(error, reason),
         _ => control_unavailable(Refusal::ControlExchangeDeadline),
     }
 }
@@ -477,4 +482,48 @@ pub(super) fn control_unavailable(reason: Refusal) -> Response {
 
 fn unavailable() -> layer3_adapter::AdapterError {
     layer3_adapter::AdapterError::Unavailable("Agent owner control unavailable".into())
+}
+
+pub(super) fn into_adapter(
+    failure: CallFailure<layer3_adapter::AdapterError>,
+    detail: &str,
+) -> layer3_adapter::AdapterError {
+    match relay_failure_detail(failure, detail) {
+        Ok(unavailable) => layer3_adapter::AdapterError::Unavailable(unavailable.into()),
+        Err(error) => error,
+    }
+}
+
+pub(super) fn runtime_capacity_error(
+    kind: CapacityKind,
+    class: RuntimeWorkloadClass,
+) -> layer3_adapter::AdapterError {
+    RuntimeCapacityFailure {
+        kind: match kind {
+            CapacityKind::Request => RuntimePermitKind::Request,
+            CapacityKind::Stream => RuntimePermitKind::Stream,
+        },
+        class,
+        reason: RuntimeCapacityReason::Exhausted,
+    }
+    .into()
+}
+
+pub(super) fn call_failure_response(
+    error: layer3_adapter::AdapterError,
+    reason: Refusal,
+) -> Response {
+    use layer1_public::rest::HttpProblem;
+    let capacity = match error {
+        layer3_adapter::AdapterError::RuntimeCapacity(failure) => Some(match failure.kind {
+            RuntimePermitKind::Request => CapacityKind::Request,
+            RuntimePermitKind::Stream => CapacityKind::Stream,
+        }),
+        _ => None,
+    };
+    match relay_failure_response(capacity, reason) {
+        Ok(CapacityKind::Stream) => HttpProblem::RuntimeStreamCapacityExhausted.into_response(),
+        Ok(CapacityKind::Request) => HttpProblem::RuntimeRequestCapacityExhausted.into_response(),
+        Err(refusal) => control_unavailable(refusal),
+    }
 }

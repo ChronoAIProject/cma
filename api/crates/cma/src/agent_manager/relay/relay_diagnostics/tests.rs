@@ -170,7 +170,7 @@ fn control_refusal_records_only_503_with_opaque_request_context() {
 
 #[test]
 fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
-    use super::super::{call_failure, maintenance::control_unavailable};
+    use super::super::maintenance::{call_failure_response, control_unavailable};
     use layer3_adapter::{agent_sandbox::*, AdapterError};
     let log = Log::default();
     let request = Request::builder()
@@ -182,7 +182,7 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
     diagnostic.correlate_hop(b"control-proof");
     assert!(diagnostic.hop_hash.is_none());
     tracing::dispatcher::with_default(&log.dispatch(), || {
-        let capacity = call_failure::response(
+        let capacity = call_failure_response(
             RuntimeCapacityFailure {
                 kind: RuntimePermitKind::Request,
                 class: RuntimeWorkloadClass::Control,
@@ -197,12 +197,12 @@ fn owner_control_failure_preserves_runtime_status_and_distinguishes_lineage() {
         for response in [
             control_unavailable(Refusal::AuthorityChanged(AuthorityCheck::ControlLineage)),
             control_unavailable(Refusal::ControlTransportMissing),
-            call_failure::response(
+            call_failure_response(
                 AdapterError::Unavailable("synthetic-detail".into()),
                 Refusal::ControlExchangeFailed,
             ),
             control_unavailable(Refusal::ControlExchangeDeadline),
-            call_failure::response(
+            call_failure_response(
                 AdapterError::Rejected("synthetic-detail".into()),
                 Refusal::ControlBindingUnavailable,
             ),

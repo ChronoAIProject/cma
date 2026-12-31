@@ -139,7 +139,6 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
-mod call_failure;
 mod capacity {
     pub(super) use cma_conversation_service::relay_capacity::{
         body_intake, capacity_refusal, class, local_stop, mixed_run, Class, Permit, Pools,

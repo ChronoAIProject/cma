@@ -18,6 +18,8 @@ mod operation_prewrite;
 mod operation_queue;
 #[path = "boundary/settings_replay.rs"]
 mod settings_replay;
+#[path = "boundary/call_failure.rs"]
+mod call_failure;
 
 #[tokio::test(start_paused = true)]
 async fn reconciliation_uses_confirmed_fold_age_and_bounded_failure_backoff() {
