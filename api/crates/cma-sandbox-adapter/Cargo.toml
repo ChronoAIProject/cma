@@ -393,3 +393,8 @@ instead = ["cma-sandbox-contract", "cma-runtime-wire"]
 check = "exports"
 text = "Capture bounded extended attributes from observed no-follow reads in canonical encoded order."
 items = ["read_archive_attributes"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve native provider metadata identities while framing label text."
+items = ["provider_metadata", "provider_metadata::encode", "provider_metadata::decode", "provider_metadata::provider_metadata_label_rewrite"]

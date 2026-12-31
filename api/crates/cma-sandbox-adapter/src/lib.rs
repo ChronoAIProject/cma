@@ -18,6 +18,10 @@ mod codex;
 mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
+mod provider {
+    pub mod metadata;
+}
+pub use provider::metadata as provider_metadata;
 pub mod receiver_renewal;
 mod retry;
 mod scheduling;

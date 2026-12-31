@@ -1,0 +1,9 @@
+--- a/src/provider/metadata/metadata_policy.rs
++++ b/src/provider/metadata/metadata_policy.rs
+@@ -19,5 +19,5 @@
+     if value.len() != start + LABEL_HASH_LEN
+         || (decoding && (value[0] != b'h' || value[1] != b'.'))
+-        || (value[start] != b'-' && value[start] != b'_')
++        || value[start] != b'-'
+     {
+         return false;

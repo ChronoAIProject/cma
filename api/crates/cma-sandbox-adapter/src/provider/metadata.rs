@@ -1,33 +1,29 @@
 use std::collections::BTreeMap;
 
-const HASH_KEYS: [&str; 3] = ["cma/image-sha256", "cma/spec-sha256", "cma/home-identity"];
-const LABEL_PREFIX: &str = "h.";
+mod metadata_policy;
+pub use metadata_policy::provider_metadata_label_rewrite;
+use metadata_policy::LABEL_PREFIX;
 
-fn is_hash(value: &str) -> bool {
-    value.len() == 43
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+const HASH_KEYS: [&str; 3] = ["cma/image-sha256", "cma/spec-sha256", "cma/home-identity"];
 
 // Keep durable request fingerprints unchanged; only the provider wire needs label encoding.
-pub(super) fn encode(metadata: &mut BTreeMap<String, String>) {
+// formal: core — Apply the checked label rewrite to the three provider metadata fields. | provider::metadata::metadata_policy::provider_metadata_label_rewrite
+pub fn encode(metadata: &mut BTreeMap<String, String>) {
     for key in HASH_KEYS {
         if let Some(value) = metadata.get_mut(key) {
-            if is_hash(value) && value.starts_with(['-', '_']) {
+            if provider_metadata_label_rewrite(value.as_bytes(), false) {
                 *value = format!("{LABEL_PREFIX}{value}");
             }
         }
     }
 }
 
-pub(super) fn decode(metadata: &mut BTreeMap<String, String>) {
+// formal: core — Remove the provider prefix only from the exact checked label bytes. | provider::metadata::metadata_policy::provider_metadata_label_rewrite
+pub fn decode(metadata: &mut BTreeMap<String, String>) {
     for key in HASH_KEYS {
         if let Some(value) = metadata.get_mut(key) {
-            if let Some(original) = value.strip_prefix(LABEL_PREFIX) {
-                if is_hash(original) && original.starts_with(['-', '_']) {
-                    *value = original.to_owned();
-                }
+            if provider_metadata_label_rewrite(value.as_bytes(), true) {
+                *value = value[LABEL_PREFIX.len()..].to_owned();
             }
         }
     }

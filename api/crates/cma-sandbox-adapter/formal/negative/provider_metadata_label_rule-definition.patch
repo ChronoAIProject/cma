@@ -1,0 +1,7 @@
+--- a/src/provider/metadata/metadata_policy_spec.rs
++++ b/src/provider/metadata/metadata_policy_spec.rs
+@@ -18,3 +18,3 @@
+     let start = if decoding { 2int } else { 0int };
+-    rewrite == (provider_metadata_label_shape(value, decoding)
++    rewrite ==> (provider_metadata_label_shape(value, decoding)
+         && forall |i: int| start <= i < value.len() ==> provider_metadata_url_byte(#[trigger] value[i]))

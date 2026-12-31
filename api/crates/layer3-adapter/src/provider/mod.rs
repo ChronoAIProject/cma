@@ -2,7 +2,7 @@
 
 mod client;
 mod home_volumes;
-mod metadata;
+pub(crate) use cma_sandbox_adapter::provider_metadata as metadata;
 mod model;
 mod reclaimer;
 mod volumes;

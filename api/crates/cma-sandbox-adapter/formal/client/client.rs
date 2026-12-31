@@ -16,6 +16,7 @@ mod native_pod_tracking;
 mod native_pool_association;
 mod native_pool_trace;
 mod observation_policy_client;
+mod provider_metadata;
 mod readiness_observation;
 mod remote_config;
 mod target_startup;

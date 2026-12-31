@@ -40,6 +40,9 @@ mod native_pool_association;
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;
 
+#[path = "boundary/provider_metadata.rs"]
+mod provider_metadata;
+
 #[path = "boundary/readiness_observation.rs"]
 mod readiness_observation;
 
