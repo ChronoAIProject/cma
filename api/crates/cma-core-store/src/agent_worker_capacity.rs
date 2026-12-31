@@ -4,266 +4,218 @@ use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry, AgentWorkMutation, AGENT_LOG_CAPACITY_FAILURE,
 };
 use layer2_core::sandbox::{
-    lifecycle::{MajorOpKind, OpExecPhase},
-    Agent, AgentEffect, AgentLogKind, AgentPreparationStage, AgentStatus, FirstMessageDelivery,
-    SandboxEventKind, TypedFailure,
+    lifecycle::MajorOpKind, Agent, AgentEffect, AgentLogKind, AgentPreparationStage,
+    AgentWorkReceipt, FirstMessageDelivery, SandboxEventKind, TypedFailure,
 };
 
-use super::agent_log_integrity::AppendCapacity;
+use crate::agent_log_segments::writer_plan::AppendCapacity;
 
-pub(super) fn publication_capacity(
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-) -> AppendCapacity {
-    // The transaction proves that a cleanup marker has not already been
-    // appended at this step. Subsequent retries carry no log entries.
-    if agent_cleanup_capacity_retry(current, mutation) {
-        return if current.status == AgentStatus::Stopping {
-            AppendCapacity::StopOrFailure
-        } else {
-            AppendCapacity::Delete
-        };
+pub mod rules;
+use rules::{
+    capacity_failure_evidence, publication_reserve, stop_may_use_delete, CapacityDebt,
+    CapacityEffect, CapacityEvent, CapacityFailure, CapacityLog, CapacityPreparation,
+    CapacityPublication, CapacityReceipt, CapacityStage,
+};
+
+/// Plain evidence copied once from the stored Agent and the proposed mutation.
+struct Evidence<'a> {
+    receipts: Vec<CapacityReceipt<'a>>,
+    next_receipts: Vec<CapacityReceipt<'a>>,
+    debts: Vec<CapacityDebt<'a>>,
+    logs: Vec<CapacityLog<'a>>,
+    open_operation: Option<String>,
+}
+
+impl<'a> Evidence<'a> {
+    // formal: no decision — Copy each receipt, debt and log entry in order and derive the Open key of the stored operation.
+    fn read(current: &'a Agent, mutation: &'a AgentWorkMutation) -> Self {
+        Self {
+            receipts: current.work.receipts.iter().map(receipt).collect(),
+            next_receipts: mutation.agent.work.receipts.iter().map(receipt).collect(),
+            debts: current
+                .work
+                .cleanup_debt
+                .iter()
+                .map(|debt| CapacityDebt {
+                    effect: effect(debt.effect),
+                    operation: &debt.operation_id,
+                    request: debt.request_sha256.as_bytes(),
+                })
+                .collect(),
+            logs: mutation.agent_logs.iter().map(log).collect(),
+            open_operation: current.operation_lease().map(|lease| {
+                lease
+                    .effect_keys(current.id.as_str())
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+                    .to_owned()
+            }),
+        }
     }
-    if delete_evidence_matches(current, mutation)
-        || cleanup_completion_capacity(current, mutation) == Some(AppendCapacity::Delete)
-    {
-        AppendCapacity::Delete
-    } else if stop_evidence_matches(current, mutation)
-        || startup_failure_evidence_matches(current, mutation)
-        || capacity_failure_evidence_matches(
-            current,
-            mutation,
-            current.operation_lease().map(|lease| lease.op_kind),
-        )
-        || cleanup_completion_capacity(current, mutation) == Some(AppendCapacity::StopOrFailure)
-    {
-        AppendCapacity::StopOrFailure
-    } else {
-        AppendCapacity::Normal
+
+    // formal: no decision — Borrow every compared field of the stored Agent and the proposed mutation under its own name.
+    fn publication(
+        &'a self,
+        current: &'a Agent,
+        mutation: &'a AgentWorkMutation,
+    ) -> CapacityPublication<'a> {
+        let next = &mutation.agent;
+        CapacityPublication {
+            retry: agent_cleanup_capacity_retry(current, mutation),
+            status: current.status,
+            lease: current.operation_lease(),
+            requested_stop: current.requested_stop_reason.as_ref().map(|r| r.as_str()),
+            receipts: &self.receipts,
+            preparation: CapacityPreparation {
+                untouched: current.has_no_runtime_effects(),
+                open_operation: self.open_operation.as_deref(),
+                debts: &self.debts,
+                opened: current.work.original_open.is_some(),
+                resolved_skills: current.work.resolved_skills.as_ref().map(Vec::len),
+            },
+            agent: next.id.as_str(),
+            next_status: next.status,
+            next_lease: next.operation_lease(),
+            next_requested_stop: next.requested_stop_reason.as_ref().map(|r| r.as_str()),
+            next_receipts: &self.next_receipts,
+            next_failure: next.failure.as_ref().map(failure),
+            next_settled: next.work.is_settled(),
+            next_work_leased: next.work.lease.is_some(),
+            updated_at: &next.updated_at,
+            stop_reason: next.stop_reason.as_ref().map(|reason| reason.as_str()),
+            stopped_at: next.stopped_at.as_deref(),
+            deleted_at: next.deleted_at.as_deref(),
+            holder: &mutation.holder,
+            fence: mutation.fence,
+            appended_at: &mutation.appended_at,
+            logs: &self.logs,
+            event: event(mutation.sandbox_event.as_ref()),
+        }
     }
 }
 
-pub(super) fn capacity_failure_evidence_matches(
+// formal: core — Select the reserve that this publication's own evidence allows. | Layer 2 Agent, mutation and log types | Copy the stored and proposed fields once and name the exact capacity failure class. | agent_worker_capacity::rules::publication_reserve
+pub fn publication_capacity(current: &Agent, mutation: &AgentWorkMutation) -> AppendCapacity {
+    // The transaction proves that a cleanup marker has not already been
+    // appended at this step. Subsequent retries carry no log entries.
+    let evidence = Evidence::read(current, mutation);
+    publication_reserve(
+        &evidence.publication(current, mutation),
+        AGENT_LOG_CAPACITY_FAILURE,
+    )
+}
+
+// formal: core — Accept the exact capacity failure of the supplied stored operation. | Layer 2 Agent, mutation and log types | Copy the stored and proposed fields once and name the exact capacity failure class. | agent_worker_capacity::rules::capacity_failure_evidence
+pub fn capacity_failure_evidence_matches(
     current: &Agent,
     mutation: &AgentWorkMutation,
     operation: Option<MajorOpKind>,
 ) -> bool {
-    let next = &mutation.agent;
-    current.status.is_live()
-        && current.requested_stop_reason.is_none()
-        && next.status == AgentStatus::Failed
-        && next.work.is_settled()
-        && next.work.lease.is_none()
-        && next.updated_at == mutation.appended_at
-        && failure_matches(current, &mutation.agent_logs, operation).is_some_and(|failure| {
-            failure.class == AGENT_LOG_CAPACITY_FAILURE && Some(&failure) == next.failure.as_ref()
-        })
-        && transition_event_matches(current, mutation, AgentStatus::Failed)
+    let evidence = Evidence::read(current, mutation);
+    capacity_failure_evidence(
+        &evidence.publication(current, mutation),
+        operation,
+        AGENT_LOG_CAPACITY_FAILURE,
+    )
 }
 
 /// Owner-requested stop is a prerequisite for deletion of a live Agent. Only
 /// its validated finite completions (or single bounded retry marker) may cross
 /// the stop ceiling; ordinary work and conversation settlement never may.
-pub(super) fn stop_can_use_delete_reserve(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    current.status == AgentStatus::Stopping
-        && current.requested_stop_reason.is_some()
-        && current.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::StopAgent && lease.op_fence == mutation.fence
-        })
-        && (stop_evidence_matches(current, mutation)
-            || cleanup_completion_capacity(current, mutation)
-                == Some(AppendCapacity::StopOrFailure)
-            || agent_cleanup_capacity_retry(current, mutation))
-}
-
+///
 /// The final terminal write is unreachable unless its preceding cleanup steps
 /// can also complete. Only finite, forward progress gets this headroom; retry
 /// records must not consume the reserve indefinitely. The transaction validates
 /// the full publication, including close receipts and parent absence proofs,
 /// before selecting capacity here.
-fn cleanup_completion_capacity(
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-) -> Option<AppendCapacity> {
-    let next = &mutation.agent;
-    let lease = current.operation_lease()?;
-    if current.status != next.status
-        || next.updated_at != mutation.appended_at
-        || next.requested_stop_reason != current.requested_stop_reason
-        || next.operation_lease() != Some(lease)
-        || lease.op_fence != mutation.fence
-        || lease.owner_member != mutation.holder
-        || !mutation.agent_logs.is_empty()
-    {
-        return None;
-    }
-    let [receipt] = next
-        .work
-        .receipts
-        .strip_prefix(current.work.receipts.as_slice())?
-    else {
-        return None;
-    };
-    if receipt.completed_at != mutation.appended_at
-        || current
-            .work
-            .receipts
-            .iter()
-            .any(|held| held.effect == receipt.effect)
-    {
-        return None;
-    }
-    match (current.status, lease.op_kind, receipt.effect) {
-        (AgentStatus::Stopping, MajorOpKind::StopAgent, AgentEffect::CloseProcess)
-            if current.requested_stop_reason.is_some() =>
-        {
-            Some(AppendCapacity::StopOrFailure)
-        }
-        (
-            AgentStatus::Deleting,
-            MajorOpKind::DeleteAgent,
-            AgentEffect::CloseProcess | AgentEffect::RemoveHome | AgentEffect::RemoveWorktree,
-        ) => Some(AppendCapacity::Delete),
-        _ => None,
+// formal: core — Let only the requested Stop's own completion, cleanup step or empty retry use the Delete reserve. | Layer 2 Agent, mutation and log types | Copy the stored and proposed fields once. | agent_worker_capacity::rules::stop_may_use_delete
+pub fn stop_can_use_delete_reserve(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    let evidence = Evidence::read(current, mutation);
+    stop_may_use_delete(&evidence.publication(current, mutation))
+}
+
+// formal: no decision — Rename each stored effect to its proof variant.
+fn effect(effect: AgentEffect) -> CapacityEffect {
+    match effect {
+        AgentEffect::AddWorktree => CapacityEffect::AddWorktree,
+        AgentEffect::MaterializeHome => CapacityEffect::MaterializeHome,
+        AgentEffect::OpenConversation => CapacityEffect::OpenConversation,
+        AgentEffect::CloseProcess => CapacityEffect::CloseProcess,
+        AgentEffect::RemoveHome => CapacityEffect::RemoveHome,
+        AgentEffect::RemoveWorktree => CapacityEffect::RemoveWorktree,
     }
 }
 
-fn stop_evidence_matches(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    let next = &mutation.agent;
-    let Some(reason) = next.stop_reason.as_ref() else {
-        return false;
-    };
-    current.status == AgentStatus::Stopping
-        && current.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::StopAgent && lease.op_fence == mutation.fence
-        })
-        && next.status == AgentStatus::Stopped
-        && next.stopped_at.as_deref() == Some(&mutation.appended_at)
-        && next.updated_at == mutation.appended_at
-        && next.requested_stop_reason.is_none()
-        && matches!(
-            mutation.agent_logs.as_slice(),
-            [AgentLogKind::Stopped { reason: logged }]
-                | [AgentLogKind::TurnInterrupted { .. }, AgentLogKind::Stopped { reason: logged }]
-                | [AgentLogKind::TurnInterrupted { .. }, AgentLogKind::FirstMessageChanged {
-                    state: FirstMessageDelivery::Failed, ..
-                }, AgentLogKind::Stopped { reason: logged }]
-                if logged == reason.as_str()
-        )
-        && transition_event_matches(current, mutation, AgentStatus::Stopped)
-}
-
-fn startup_failure_evidence_matches(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    let next = &mutation.agent;
-    let Some(failure) = next.failure.as_ref() else {
-        return false;
-    };
-    current.status == AgentStatus::Starting
-        && next.status == AgentStatus::Failed
-        && next.updated_at == mutation.appended_at
-        && failure_matches(
-            current,
-            &mutation.agent_logs,
-            current.operation_lease().map(|lease| lease.op_kind),
-        )
-        .is_some_and(|logged| logged == *failure)
-        && transition_event_matches(current, mutation, AgentStatus::Failed)
-}
-
-fn failure_matches(
-    current: &Agent,
-    logs: &[AgentLogKind],
-    operation: Option<MajorOpKind>,
-) -> Option<TypedFailure> {
-    match (operation, logs) {
-        (
-            Some(MajorOpKind::StartAgent),
-            [AgentLogKind::InitialPreparationFailed { stage, failure }],
-        ) if preparation_stage_matches(current, *stage) => Some(failure.clone()),
-        (Some(MajorOpKind::Turn), [AgentLogKind::LifecycleCapacityExhausted { failure }]) => {
-            Some(failure.clone())
-        }
-        _ => None,
+// formal: no decision — Borrow all four stored receipt fields.
+fn receipt(receipt: &AgentWorkReceipt) -> CapacityReceipt<'_> {
+    CapacityReceipt {
+        effect: effect(receipt.effect),
+        operation: &receipt.operation_id,
+        request: &receipt.request_sha256,
+        completed_at: &receipt.completed_at,
     }
 }
 
-fn preparation_stage_matches(agent: &Agent, stage: AgentPreparationStage) -> bool {
-    if agent.status != AgentStatus::Starting {
-        return false;
+// formal: no decision — Borrow the class and detail of the stored failure.
+fn failure(failure: &TypedFailure) -> CapacityFailure<'_> {
+    CapacityFailure {
+        class: &failure.class,
+        detail: &failure.detail,
     }
-    let open_intent = agent.operation_lease().is_some_and(|lease| {
-        lease.op_kind == MajorOpKind::StartAgent
-            && lease.phase == OpExecPhase::Executing
-            && agent.work.cleanup_debt.iter().any(|debt| {
-                debt.is_open()
-                    && debt.operation_id
-                        == lease
-                            .effect_keys(agent.id.as_str())
-                            .supervisor_operation_key("open_agent_complete")
-                            .as_str()
-                    && debt.request_sha256.len() == 64
-                    && debt
-                        .request_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
-    });
-    let before_open = agent.work.original_open.is_none() && !open_intent;
+}
+
+// formal: no decision — Rename each preparation step to its proof variant.
+fn stage(stage: AgentPreparationStage) -> CapacityStage {
     match stage {
-        AgentPreparationStage::WaitForWorkspace => agent.has_no_runtime_effects(),
-        AgentPreparationStage::OpenConversation => open_intent,
-        AgentPreparationStage::PublishReady => agent.work.original_open.is_some(),
-        AgentPreparationStage::InstallSkill => {
-            before_open
-                && agent
-                    .work
-                    .resolved_skills
-                    .as_ref()
-                    .is_some_and(|skills| !skills.is_empty())
-        }
-        AgentPreparationStage::AddWorktree | AgentPreparationStage::MaterializeHome => {
-            let effect = if stage == AgentPreparationStage::AddWorktree {
-                AgentEffect::AddWorktree
-            } else {
-                AgentEffect::MaterializeHome
-            };
-            before_open
-                && !agent
-                    .work
-                    .receipts
-                    .iter()
-                    .any(|receipt| receipt.effect == effect)
-        }
+        AgentPreparationStage::WaitForWorkspace => CapacityStage::WaitForWorkspace,
+        AgentPreparationStage::AddWorktree => CapacityStage::AddWorktree,
+        AgentPreparationStage::MaterializeHome => CapacityStage::MaterializeHome,
+        AgentPreparationStage::InstallSkill => CapacityStage::InstallSkill,
+        AgentPreparationStage::OpenConversation => CapacityStage::OpenConversation,
+        AgentPreparationStage::PublishReady => CapacityStage::PublishReady,
     }
 }
 
-fn delete_evidence_matches(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    let next = &mutation.agent;
-    current.status == AgentStatus::Deleting
-        && current.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::DeleteAgent && lease.op_fence == mutation.fence
-        })
-        && next.status == AgentStatus::Deleted
-        && next.deleted_at.as_deref() == Some(&mutation.appended_at)
-        && next.updated_at == mutation.appended_at
-        && matches!(mutation.agent_logs.as_slice(), [AgentLogKind::Deleted])
-        && match mutation.sandbox_event.as_ref() {
-            None => true,
-            Some(SandboxEventKind::AgentDeleted { agent_id }) => agent_id == &next.id,
-            Some(_) => false,
+// formal: no decision — Rename the six terminal log kinds and mark every other kind as carrying no terminal evidence.
+fn log(kind: &AgentLogKind) -> CapacityLog<'_> {
+    match kind {
+        AgentLogKind::InitialPreparationFailed {
+            stage: reached,
+            failure: reported,
+        } => CapacityLog::PreparationFailed {
+            stage: stage(*reached),
+            failure: failure(reported),
+        },
+        AgentLogKind::LifecycleCapacityExhausted { failure: reported } => {
+            CapacityLog::CapacityExhausted {
+                failure: failure(reported),
+            }
         }
+        AgentLogKind::TurnInterrupted { .. } => CapacityLog::TurnInterrupted,
+        AgentLogKind::FirstMessageChanged {
+            state: FirstMessageDelivery::Failed,
+            ..
+        } => CapacityLog::FirstMessageFailed,
+        AgentLogKind::Stopped { reason } => CapacityLog::Stopped { reason },
+        AgentLogKind::Deleted => CapacityLog::Deleted,
+        _ => CapacityLog::Other,
+    }
 }
 
-fn transition_event_matches(
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-    terminal: AgentStatus,
-) -> bool {
-    match mutation.sandbox_event.as_ref() {
-        None => true,
+// formal: no decision — Rename the two Agent lifecycle events and mark every other event as foreign.
+fn event(event: Option<&SandboxEventKind>) -> CapacityEvent<'_> {
+    match event {
+        None => CapacityEvent::Absent,
         Some(SandboxEventKind::AgentStatusChanged { agent_id, from, to }) => {
-            agent_id == &mutation.agent.id && *from == current.status && *to == terminal
+            CapacityEvent::StatusChanged {
+                agent: agent_id.as_str(),
+                from: *from,
+                to: *to,
+            }
         }
-        Some(_) => false,
+        Some(SandboxEventKind::AgentDeleted { agent_id }) => CapacityEvent::Deleted {
+            agent: agent_id.as_str(),
+        },
+        Some(_) => CapacityEvent::Other,
     }
 }

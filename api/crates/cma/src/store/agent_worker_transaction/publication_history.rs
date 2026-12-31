@@ -81,7 +81,7 @@ pub(super) async fn read(
     let repeat = needs_marker && mutation.agent_logs.is_empty();
     let operation = publication_operation(row, &mutation.holder, mutation.fence);
     let settles_capacity = needs_marker && !repeated
-        || crate::store::agent_worker_capacity::capacity_failure_evidence_matches(
+        || cma_core_store::agent_worker_capacity::capacity_failure_evidence_matches(
             current, mutation, operation,
         );
     let caller = match (selection.reconciles_connection, operation) {

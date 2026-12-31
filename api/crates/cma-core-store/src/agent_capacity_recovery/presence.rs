@@ -3,13 +3,19 @@ use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use mongodb::bson::doc;
 use std::time::Duration;
 
-use super::agent_capacity_recovery::observations::{Observation, Phase};
-use super::{agent_capacity_recovery::records::COLLECTION, MongoSandboxStore};
+use super::observations::{Observation, Phase};
+use super::COLLECTION;
+use crate::CoreStore;
 
-impl MongoSandboxStore {
-    pub(crate) async fn capacity_recovery_work_exists(&self) -> Result<bool, RecoveryError> {
+pub mod rules;
+
+impl CoreStore {
+    /// Whether the recovery work collection is installed in this database.
+    // formal: core — Report the installed collection only by its exact name. | library type | List the names within two seconds and borrow each one. | agent_capacity_recovery::presence::rules::collection_listed
+    pub async fn capacity_recovery_work_exists(&self) -> Result<bool, RecoveryError> {
         let mut observed = Observation::new(Phase::Presence);
-        let database = self.client.database(&self.agents.namespace().db);
+        let agents = self.agents();
+        let database = agents.client().database(&agents.namespace().db);
         let names = tokio::time::timeout(Duration::from_secs(2), async {
             database
                 .list_collection_names()
@@ -19,7 +25,8 @@ impl MongoSandboxStore {
         .await
         .map_err(|_| observed.deadline())?
         .map_err(|error| observed.driver(&error))?;
-        let present = names.iter().any(|name| name == COLLECTION);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let present = rules::collection_listed(&names, COLLECTION);
         if present {
             observed.complete();
         } else {

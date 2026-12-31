@@ -1,16 +1,20 @@
 //! Bounded original-request candidates for one disconnected Agent after restart.
 //! An empty result is not KnownAbort and cannot authorize ordinary reconnect.
+use super::rules::{agent_candidate, agent_lookup_accepted, agent_page_bytes};
 use super::*;
+use crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances;
 use layer2_core::AgentId;
 
-pub(in crate::store::agent_capacity_recovery) async fn page(
-    store: &MongoSandboxStore,
+// formal: core — Return every stored request of one Agent, or refuse an invalid, unordered or oversized set. | adapter | Read at most 33 projected rows by the Agent index and stop at the first invalid row. | agent_capacity_recovery::discovery::rules::agent_candidate
+pub async fn page(
+    store: &CoreStore,
     agent_id: &AgentId,
 ) -> Result<Vec<RecoveryRequest>, RecoveryError> {
-    if agent_id.as_str().is_empty() || agent_id.as_str().len() > 512 {
+    if !agent_lookup_accepted(agent_id.as_str().as_bytes()) {
         return Err(RecoveryError::InvalidEvidence);
     }
-    let mut rows = records::collection(store)
+    let mut rows = store
+        .capacity_recovery_rows()
         .find(doc! {"agent_id": agent_id.as_str(), "format_version": 2_i64})
         .sort(doc! {"_id": 1})
         .hint(Hint::Name("agent_capacity_recovery_agent".into()))
@@ -33,11 +37,8 @@ pub(in crate::store::agent_capacity_recovery) async fn page(
         let size = bson::serialize_to_vec(&row)
             .map_err(|_| RecoveryError::InvalidEvidence)?
             .len();
-        bytes = bytes
-            .checked_add(size)
-            .filter(|n| *n <= 128 * 1024)
-            .ok_or(RecoveryError::Unavailable)?;
-        if requests.len() == PAGE_SIZE as usize {
+        bytes = agent_page_bytes(bytes, size).ok_or(RecoveryError::Unavailable)?;
+        if !page_has_room(requests.len()) {
             return Err(RecoveryError::Unavailable);
         }
         let work = row
@@ -50,16 +51,15 @@ pub(in crate::store::agent_capacity_recovery) async fn page(
         )
         .map_err(|_| RecoveryError::InvalidEvidence)?;
         let key = request.key()?;
-        if &request.agent_id != agent_id
-            || row.get_i64("format_version").ok() != Some(2)
-            || row.get_str("agent_id").ok() != Some(agent_id.as_str())
-            || row.get_str("_id").ok() != Some(key.as_str())
-            || !work.get_i64("revision").is_ok_and(|revision| revision >= 1)
-            || !matches!(
-                work.get_str("phase").ok(),
-                Some("admitted" | "attaching" | "completed" | "superseded")
+        let identity = CandidateRequest {
+            key: &key,
+            agent: request.agent_id.as_str(),
+        };
+        if !agent_candidate(agent_id.as_str(), &identity, &stored_row(&row, work))
+            || !recovery_lineage_cursor_advances(
+                previous.as_ref().map(String::as_bytes),
+                key.as_bytes(),
             )
-            || previous.as_ref().is_some_and(|previous| key <= *previous)
         {
             return Err(RecoveryError::InvalidEvidence);
         }

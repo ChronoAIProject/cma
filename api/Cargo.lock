@@ -747,6 +747,7 @@ dependencies = [
  "layer2-core",
  "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
  "mongodb",
  "serde",
  "serde_json",
@@ -754,6 +755,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

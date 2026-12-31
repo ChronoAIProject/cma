@@ -1,16 +1,16 @@
 //! Back off only between definitively aborted Agent publication transactions.
-use super::*;
-use layer2_core::sandbox::store::PreparedAgentOpenContext;
+use cma_kit_mongo::retry::contention_delay;
+use layer2_core::sandbox::store::{AgentWorkMutation, PreparedAgentOpenContext, SandboxStoreError};
+use layer2_core::sandbox::Agent;
 use sha2::{Digest, Sha256};
 
-pub(super) enum PublicationFailure {
-    KnownAbortedCas,
-    OwnerAuthorityRefused,
-    WorkLeaseChanged,
-    UnknownCommit,
-}
+pub use rules::PublicationFailure;
+use rules::RefusalSource;
 
-pub(super) fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure) {
+pub mod rules;
+
+// formal: no decision — Report one named failure without stored identities.
+pub fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure) {
     let failure = match failure {
         PublicationFailure::KnownAbortedCas => "known_aborted_cas",
         PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused",
@@ -28,17 +28,15 @@ pub(super) fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure
     );
 }
 
-pub(super) fn diagnose_write_conflict(mutation: &AgentWorkMutation, error: &mongodb::error::Error) {
-    const WRITE_CONFLICT: i32 = 112;
-    if driver_code(error) == Some(WRITE_CONFLICT) {
+// formal: core — Report a write conflict as a known abort. | MongoDB error types | Read the driver's error code. | agent_worker_transaction::contention::rules::write_conflict
+pub fn diagnose_write_conflict(mutation: &AgentWorkMutation, error: &mongodb::error::Error) {
+    if rules::write_conflict(driver_code(error)) {
         diagnose(mutation, PublicationFailure::KnownAbortedCas);
     }
 }
 
-pub(super) fn diagnose_prepared_commit(
-    mutation: &AgentWorkMutation,
-    observed: &PreparedAgentOpenContext,
-) {
+// formal: no decision — Report the committed publication of a prepared Agent.
+pub fn diagnose_prepared_commit(mutation: &AgentWorkMutation, observed: &PreparedAgentOpenContext) {
     let work_lease = format!("{}:{}", mutation.fence, mutation.holder);
     tracing::info!(
         target: "agent_scheduler_failure",
@@ -51,44 +49,40 @@ pub(super) fn diagnose_prepared_commit(
     );
 }
 
-pub(super) fn ownership_error(
-    mutation: &AgentWorkMutation,
-    error: super::super::agent_ownership::FenceError,
-) -> ApplyError {
-    use super::super::agent_ownership::FenceError;
-    match error {
-        FenceError::Domain(error) => {
-            if matches!(&error, SandboxStoreError::Conflict) {
-                diagnose(mutation, PublicationFailure::OwnerAuthorityRefused);
-            }
-            ApplyError::Domain(error)
-        }
-        FenceError::Driver(error) => ApplyError::Driver(error),
+// formal: core — Report the refusal of the execution owner. | Layer 2 error type | Observe the conflict. | agent_worker_transaction::contention::rules::publication_refusal
+pub fn diagnose_authority(mutation: &AgentWorkMutation, error: &SandboxStoreError) {
+    let conflict = matches!(error, SandboxStoreError::Conflict);
+    if let Some(failure) = rules::publication_refusal(conflict, RefusalSource::OwnerAuthority) {
+        diagnose(mutation, failure);
     }
 }
 
-pub(super) fn validation_error(
+// formal: core — Report a refused validation only when the work lease changed. | Layer 2 Agent and error type | Observe the conflict and the current lease. | agent_worker_transaction::contention::rules::publication_refusal
+pub fn diagnose_validation(
     current: &Agent,
     mutation: &AgentWorkMutation,
-    error: SandboxStoreError,
-) -> ApplyError {
-    if matches!(&error, SandboxStoreError::Conflict)
-        && !current.work.owns(&mutation.holder, mutation.fence)
-    {
-        diagnose(mutation, PublicationFailure::WorkLeaseChanged);
+    error: &SandboxStoreError,
+) {
+    let source = RefusalSource::Validation {
+        lease_held: current.work.owns(&mutation.holder, mutation.fence),
+    };
+    let conflict = matches!(error, SandboxStoreError::Conflict);
+    if let Some(failure) = rules::publication_refusal(conflict, source) {
+        diagnose(mutation, failure);
     }
-    ApplyError::Domain(error)
 }
 
 /// Reuse the transaction's seed to de-synchronize writers that collided.
-/// Each retry adds at most 15 ms; attempt count and error semantics are unchanged.
-pub(super) async fn backoff(attempt: usize, jitter: u64) {
-    if attempt > 0 {
-        tokio::time::sleep(crate::store::contention::delay(attempt, jitter)).await;
+/// The seed adds at most 15 ms to the delay of each retry; attempt count and error semantics are unchanged.
+// formal: core — Wait before every attempt except the first. | Tokio time | Sleep for the bounded delay of this attempt. | agent_worker_transaction::contention::rules::retry_waits
+pub async fn backoff(attempt: usize, jitter: u64) {
+    if rules::retry_waits(attempt) {
+        tokio::time::sleep(contention_delay(attempt, jitter)).await;
     }
 }
 
-pub(super) fn exhausted(
+// formal: no decision — Report the spent retry budget and return the conflict.
+pub fn exhausted(
     mutation: &AgentWorkMutation,
     last: Option<&mongodb::error::Error>,
 ) -> SandboxStoreError {
@@ -105,6 +99,7 @@ pub(super) fn exhausted(
     SandboxStoreError::Conflict
 }
 
+// formal: no decision — Read the code of a command or write error.
 fn driver_code(error: &mongodb::error::Error) -> Option<i32> {
     match error.kind.as_ref() {
         mongodb::error::ErrorKind::Command(error) => Some(error.code),
@@ -115,23 +110,23 @@ fn driver_code(error: &mongodb::error::Error) -> Option<i32> {
     }
 }
 
-pub(super) fn phase(
+// formal: core — Report the publication phase that met a write conflict. | MongoDB error types | Read the driver's error code. | agent_worker_transaction::contention::rules::write_conflict
+pub fn diagnose_phase(
     mutation: &AgentWorkMutation,
     phase: &'static str,
-    error: ApplyError,
-) -> ApplyError {
-    if matches!(&error, ApplyError::Driver(driver) if driver_code(driver) == Some(112)) {
+    error: &mongodb::error::Error,
+) {
+    if rules::write_conflict(driver_code(error)) {
         tracing::warn!(agent_id = %mutation.agent.id, authority_fence = mutation.fence, phase,
             agent_status = mutation.agent.status.name(),
             operation_kind = ?mutation.agent.operation_lease().map(|lease| lease.op_kind),
             driver_code = 112,
             "Agent work publication write conflict");
     }
-    error
 }
 
 /// Diagnose slow publications without logging documents or driver error bodies.
-pub(super) struct PublicationTiming<'a> {
+pub struct PublicationTiming<'a> {
     mutation: &'a AgentWorkMutation,
     started: std::time::Instant,
     queue_ms: u64,
@@ -140,7 +135,8 @@ pub(super) struct PublicationTiming<'a> {
 }
 
 impl<'a> PublicationTiming<'a> {
-    pub(super) fn new(mutation: &'a AgentWorkMutation) -> Self {
+    // formal: no decision — Start the clock of one publication.
+    pub fn new(mutation: &'a AgentWorkMutation) -> Self {
         Self {
             mutation,
             started: std::time::Instant::now(),
@@ -149,21 +145,28 @@ impl<'a> PublicationTiming<'a> {
             committed: false,
         }
     }
-    pub(super) fn acquired(&mut self) {
+
+    // formal: no decision — Record how long the publication waited for its permit.
+    pub fn acquired(&mut self) {
         self.queue_ms = self.started.elapsed().as_millis() as u64;
     }
-    pub(super) fn attempt(&mut self) {
+
+    // formal: no decision — Count one transaction attempt.
+    pub fn attempt(&mut self) {
         self.attempts += 1;
     }
-    pub(super) fn committed(&mut self) {
+
+    // formal: no decision — Record the confirmed commit.
+    pub fn committed(&mut self) {
         self.committed = true;
     }
 }
 
 impl Drop for PublicationTiming<'_> {
+    // formal: core — Report only a slow or repeated publication. | Clock | Read the elapsed time and the attempts. | agent_worker_transaction::contention::rules::publication_reported
     fn drop(&mut self) {
         let elapsed_ms = self.started.elapsed().as_millis() as u64;
-        if elapsed_ms >= 100 || self.attempts > 1 {
+        if rules::publication_reported(elapsed_ms, self.attempts) {
             tracing::info!(
                 agent_id = %self.mutation.agent.id,
                 agent_status = self.mutation.agent.status.name(),

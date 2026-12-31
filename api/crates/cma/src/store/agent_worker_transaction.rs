@@ -12,7 +12,6 @@ use mongodb::bson::{doc, Bson, Document};
 
 use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{ensure_append_batch_size, prepare_append, TransactionLogError};
-use super::agent_worker_capacity::publication_capacity;
 use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_events::{append_in_transaction, TransactionEventError};
 use super::sandbox_mongo::{
@@ -21,6 +20,7 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use super::worktrees::{read_worktree, worktree_replacement_fields};
+use cma_core_store::agent_worker_capacity::publication_capacity;
 
 mod contention;
 mod owner_stop;
@@ -34,7 +34,6 @@ mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
 mod publication_history;
-mod publication_log;
 mod publication_transaction;
 pub(in crate::store) mod retry_audit;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
@@ -51,7 +50,7 @@ pub(crate) mod skill_result_test_support;
 pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
-use publication_log::{final_agent_and_logs, insert_logs};
+use cma_core_store::agent_worker_transaction::publication_log::final_agent_and_logs;
 #[cfg(test)]
 pub(crate) mod prepared_open_fixture;
 #[cfg(test)]
@@ -367,7 +366,7 @@ async fn apply_publication_observed(
         );
         let integrity = match prepared {
             Err(SandboxStoreError::AgentLogCapacityExceeded)
-                if super::agent_worker_capacity::stop_can_use_delete_reserve(
+                if cma_core_store::agent_worker_capacity::stop_can_use_delete_reserve(
                     &current, mutation,
                 ) =>
             {
@@ -393,7 +392,10 @@ async fn apply_publication_observed(
             session,
         )
         .await?;
-        insert_logs(store, &integrity.documents, session).await?;
+        store
+            .core()
+            .insert_log_batch(&integrity.documents, session)
+            .await?;
     }
     if observed.is_some() {
         prepared_open_ready::settle_startup_lease(store, &current, session).await?;
@@ -413,7 +415,7 @@ async fn apply_publication_observed(
             }
         })?;
     }
-    if let Some(update) = super::connection_recovery_activity::completed_update(
+    if let Some(update) = cma_core_store::connection_recovery_activity::completed_update(
         &current_row,
         &current,
         &final_agent,
@@ -422,7 +424,10 @@ async fn apply_publication_observed(
     )
     .map_err(ApplyError::Domain)?
     {
-        publication_log::write_recovery_activity(store, &final_agent, update, session).await?;
+        store
+            .core()
+            .write_recovery_activity(&final_agent, update, session)
+            .await?;
     }
     restart_ready::finish(
         store,

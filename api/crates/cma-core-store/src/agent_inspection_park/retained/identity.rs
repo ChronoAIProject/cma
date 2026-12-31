@@ -1,69 +1,41 @@
 //! Identity checks for persisted parks superseded by retained recovery.
-use super::{invalid_observation, observation_key, Document, SandboxStoreError};
+use super::rules::{replaced_marker_valid, ReplacedMarker};
+use super::{invalid_observation, number, observation_key, text, Document, ParkNumber, ParkText};
+use layer2_core::sandbox::store::SandboxStoreError;
 
+/// A numbered park derives its identity from its operation. The pre-numbered v1 writer used a
+/// random UUID and a background work-step fence.
+// formal: core — Accept only a complete numbered or earlier work-step park. | BSON, digest and UUID libraries | Observe each stored field and derive the numbered identity from the park's own operation. | agent_inspection_park::rules::replaced_marker_valid
 pub(super) fn check_replaced(agent: &str, marker: &Document) -> Result<(), SandboxStoreError> {
-    if marker.contains_key("connection") {
-        return Err(invalid_observation());
-    }
-    let id = marker.get_str("id").map_err(|_| invalid_observation())?;
-    let fence = marker.get_i64("fence").map_err(|_| invalid_observation())?;
-    if marker.contains_key("operation") {
-        if marker.contains_key("step") {
-            return Err(invalid_observation());
+    let (id, operation) = (text(marker, "id"), text(marker, "operation"));
+    let origin = number(marker, "originating_fence");
+    let generation = number(marker, "generation");
+    let derived = match (operation, origin, generation) {
+        (ParkText::Text(operation), ParkNumber::Int64(origin), ParkNumber::Int64(generation)) => {
+            u64::try_from(origin)
+                .ok()
+                .and_then(|origin| observation_key(agent, operation, origin, generation).ok())
         }
-        let operation = marker
-            .get_str("operation")
-            .map_err(|_| invalid_observation())?;
-        let origin = marker
-            .get_i64("originating_fence")
-            .map_err(|_| invalid_observation())?;
-        let generation = marker
-            .get_i64("generation")
-            .map_err(|_| invalid_observation())?;
-        if !(1..=fence).contains(&origin)
-            || id != observation_key(agent, operation, origin as u64, generation)?
-        {
-            return Err(invalid_observation());
-        }
-        return Ok(());
+        _ => None,
+    };
+    let stored = ReplacedMarker {
+        connection_present: marker.contains_key("connection"),
+        id,
+        derived_id: derived.as_deref(),
+        id_is_uuid: matches!(id, ParkText::Text(id) if uuid::Uuid::parse_str(id).is_ok()),
+        fence: number(marker, "fence"),
+        operation,
+        originating_fence: origin,
+        generation,
+        step: text(marker, "step"),
+        attempts: number(marker, "attempts"),
+        ready_at: text(marker, "ready_at"),
+    };
+    if replaced_marker_valid(&stored) {
+        Ok(())
+    } else {
+        Err(invalid_observation())
     }
-
-    // The pre-numbered v1 writer used a random UUID and a background work-step fence.
-    let step = marker.get_str("step").map_err(|_| invalid_observation())?;
-    let attempts = marker
-        .get_i64("attempts")
-        .map_err(|_| invalid_observation())?;
-    if marker.get_str("ready_at").is_err() || u32::try_from(attempts).is_err() {
-        return Err(invalid_observation());
-    }
-    if matches!(
-        step,
-        "install_skill"
-            | "wait_for_workspace"
-            | "add_worktree"
-            | "materialize_home"
-            | "open_conversation"
-            | "publish_ready"
-            | "publish_connection"
-            | "dispatch_first_message"
-            | "fence_interaction"
-            | "close_process"
-            | "publish_stopped"
-            | "ensure_process_closed"
-            | "remove_home"
-            | "remove_worktree"
-            | "publish_deleted"
-            | "restart_conversation"
-            | "restart_teardown"
-            | "none"
-    ) && fence > 0
-        && uuid::Uuid::parse_str(id).is_ok()
-        && !marker.contains_key("originating_fence")
-        && !marker.contains_key("generation")
-    {
-        return Ok(());
-    }
-    Err(invalid_observation())
 }
 
 #[cfg(test)]

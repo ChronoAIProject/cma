@@ -166,16 +166,11 @@ pub(super) fn sandbox_phase_filter(
 pub(super) mod admitted;
 pub(crate) mod credential_maintenance;
 
-pub(super) const RENEWED_VERSION: i64 = 3;
-/// Version four is the first envelope that may contain the strict warm
-/// installation proof. Older renewed readers must refuse it before decoding.
-pub(super) const PREPARED_VERSION: i64 = 4;
+pub(super) use cma_core_store::work_schema::{
+    MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION, RUNTIME_IMAGE_ORIGIN_VERSION,
+};
 /// Custom image and scoped migration authority require compatible readers.
 pub(super) const RUNTIME_MIGRATION_VERSION: i64 = 5;
-/// The Sandbox record contains authoritative image-selection provenance.
-pub(super) const RUNTIME_IMAGE_ORIGIN_VERSION: i64 = 6;
-/// An explicitly selected image can carry managed Machine release authority.
-pub(super) const MANAGED_MACHINE_ORIGIN_VERSION: i64 = 7;
 
 pub(super) fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installation: bool) -> i64 {
     if prepared_installation {
@@ -344,7 +339,11 @@ impl super::sandbox_mongo::MongoSandboxStore {
 /// Generic lineage helpers can share a collection parameter without widening
 /// the schema accepted for Agents, worktrees, or other persisted records.
 pub(super) fn for_collection(rows: &mongodb::Collection<Document>, filter: Document) -> Document {
-    if matches!(rows.name(), "sandboxes" | "workspaces") {
+    for_named(rows.name(), filter)
+}
+
+pub(super) fn for_named(collection: &str, filter: Document) -> Document {
+    if matches!(collection, "sandboxes" | "workspaces") {
         query(filter)
     } else {
         filter

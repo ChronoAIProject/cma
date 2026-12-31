@@ -30,12 +30,14 @@ use crate::store::{
     sandbox_mongo::MongoSandboxStore,
 };
 
-pub(in crate::store) const COLLECTION: &str = "agent_capacity_recovery_work";
+pub(in crate::store) use cma_core_store::agent_capacity_recovery::COLLECTION;
 
-mod result;
 mod shape;
-pub(in crate::store) use result::ResultBinding;
-pub(super) use result::{publication_values, result_phase};
+use cma_core_store::agent_capacity_recovery::records::invalid;
+pub(in crate::store) use cma_core_store::agent_capacity_recovery::records::ResultBinding;
+pub(super) use cma_core_store::agent_capacity_recovery::records::{
+    publication_values, result_phase,
+};
 #[cfg(test)]
 pub(in crate::store) mod test_support;
 #[cfg(test)]
@@ -205,10 +207,6 @@ fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
         return Err(invalid());
     }
     Ok(row)
-}
-
-fn invalid() -> SandboxStoreError {
-    SandboxStoreError::Corrupt("capacity recovery work is invalid".into())
 }
 
 /// Replace only the exact prior carrier, in the same transaction as S4's sole

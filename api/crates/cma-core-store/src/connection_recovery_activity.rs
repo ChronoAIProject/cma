@@ -1,20 +1,24 @@
 //! Keep the inactivity clock separate from the durable connection audit event.
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentSkillInstallStatus,
-    AgentStatus, FirstMessageDelivery, SandboxAgentLogActivity,
+    FirstMessageDelivery, SandboxAgentLogActivity,
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
-use super::sandbox_mongo::record_bson;
+pub mod rules;
+use rules::{
+    RecoveryActivity, RecoveryAgent, RecoveryClock, RecoveryEntry, RecoveryMessage,
+    RecoveryOperation, RecoverySchedule, RecoverySkill, RecoveryWork,
+};
 
 const SCHEDULED: &str = "quiet_connection_recovery_schedule_v1";
-pub(super) const COMPLETED: &str = "quiet_connection_recovery_activity_v1";
+pub const COMPLETED: &str = "quiet_connection_recovery_activity_v1";
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Schedule {
     conversation_id: String,
     generation: u64,
@@ -32,88 +36,127 @@ struct Completion {
     activity_at: String,
 }
 
-fn schedule(agent: &Agent) -> Option<Schedule> {
-    let lease = agent.operation_lease()?;
-    if agent.status != AgentStatus::Restarting
-        || lease.op_kind != MajorOpKind::RestartAgent
-        || lease.phase != OpExecPhase::Executing
-        || !quiet(agent)
-    {
-        return None;
+// formal: no decision — Rename each stored skill state to its proof variant in order.
+fn skills(agent: &Agent) -> Vec<RecoverySkill> {
+    agent
+        .work
+        .live_skills
+        .iter()
+        .map(|skill| match skill.status {
+            AgentSkillInstallStatus::Pending => RecoverySkill::Pending,
+            AgentSkillInstallStatus::Installed => RecoverySkill::Installed,
+            AgentSkillInstallStatus::Failed => RecoverySkill::Failed,
+        })
+        .collect()
+}
+
+// formal: no decision — Rename each first-message state to its proof variant.
+fn message(state: &FirstMessageDelivery) -> RecoveryMessage {
+    match state {
+        FirstMessageDelivery::Queued => RecoveryMessage::Queued,
+        FirstMessageDelivery::DispatchFenced => RecoveryMessage::DispatchFenced,
+        FirstMessageDelivery::WriteConfirmed => RecoveryMessage::WriteConfirmed,
+        FirstMessageDelivery::ExecutionObserved => RecoveryMessage::ExecutionObserved,
+        FirstMessageDelivery::Completed => RecoveryMessage::Completed,
+        FirstMessageDelivery::Failed => RecoveryMessage::Failed,
+        FirstMessageDelivery::RecoveryRequired => RecoveryMessage::RecoveryRequired,
     }
-    Some(Schedule {
-        conversation_id: agent.conversation.conversation_id.clone()?,
-        generation: agent.conversation.runtime_generation?,
-        previous_seq: agent.conversation.last_seq,
-        fence: lease.op_fence,
-        due_at: agent.work.ready_at.clone(),
-    })
 }
 
-fn quiet(agent: &Agent) -> bool {
-    agent.requested_stop_reason.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent.conversation.queued_messages.is_empty()
-        && agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_none_or(|message| {
-                matches!(
-                    message.state,
-                    FirstMessageDelivery::Completed | FirstMessageDelivery::Failed
-                )
-            })
-        && agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_none_or(|operation| {
-                !matches!(
-                    operation.state,
-                    AgentOperationDelivery::DispatchFenced
-                        | AgentOperationDelivery::WriteConfirmed
-                        | AgentOperationDelivery::RecoveryRequired
-                )
-            })
-        && !agent
-            .work
-            .live_skills
-            .iter()
-            .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
+// formal: no decision — Rename each command state to its proof variant.
+fn operation(state: &AgentOperationDelivery) -> RecoveryOperation {
+    match state {
+        AgentOperationDelivery::DispatchFenced => RecoveryOperation::DispatchFenced,
+        AgentOperationDelivery::WriteConfirmed => RecoveryOperation::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved => RecoveryOperation::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed => RecoveryOperation::PreWriteFailed,
+        AgentOperationDelivery::RecoveryRequired => RecoveryOperation::RecoveryRequired,
+        AgentOperationDelivery::RuntimeLost => RecoveryOperation::RuntimeLost,
+    }
 }
 
-pub(super) fn is_connection_completion(entry: &AgentLogEntry) -> bool {
-    matches!(
-        &entry.kind,
-        AgentLogKind::Historical { payload, .. }
-            if payload["type"].as_str() == Some("work_step_completed")
-                && payload["step"].as_str() == Some("publish_connection")
-    )
+// formal: no decision — Borrow every compared Agent field under its own name.
+fn agent_view<'a>(agent: &'a Agent, skills: &'a [RecoverySkill]) -> RecoveryAgent<'a> {
+    let conversation = &agent.conversation;
+    RecoveryAgent {
+        id: agent.id.as_str(),
+        status: agent.status,
+        lease: agent.operation_lease(),
+        work: RecoveryWork {
+            stop_requested: agent.requested_stop_reason.is_some(),
+            active_turn: conversation.active_turn.is_some(),
+            queued_messages: conversation.queued_messages.len(),
+            first_message: conversation
+                .first_message
+                .as_ref()
+                .map(|first| message(&first.state)),
+            operation: conversation
+                .operation
+                .as_ref()
+                .map(|record| operation(&record.state)),
+            skills,
+        },
+        conversation: conversation.conversation_id.as_deref(),
+        generation: conversation.runtime_generation,
+        last_seq: conversation.last_seq,
+        ready_at: &agent.work.ready_at,
+    }
+}
+
+// formal: no decision — Borrow the position, time and historical labels of one log entry.
+fn entry_view(entry: &AgentLogEntry) -> RecoveryEntry<'_> {
+    let (kind, step) = match &entry.kind {
+        AgentLogKind::Historical { payload, .. } => {
+            (payload["type"].as_str(), payload["step"].as_str())
+        }
+        _ => (None, None),
+    };
+    RecoveryEntry {
+        agent: entry.agent_id.as_str(),
+        seq: entry.seq,
+        appended_at: &entry.appended_at,
+        appended_seconds: seconds_from_rfc3339(&entry.appended_at),
+        kind,
+        step,
+    }
+}
+
+// formal: no decision — Decode the retained clock; a missing or damaged record is absent.
+fn stored_clock(row: &Document) -> Option<Completion> {
+    mongodb::bson::deserialize_from_bson(row.get(COMPLETED)?.clone()).ok()
+}
+
+// formal: no decision — Borrow every compared field of the retained clock.
+fn clock_view(clock: &Completion) -> RecoveryClock<'_> {
+    RecoveryClock {
+        conversation: &clock.conversation_id,
+        generation: clock.generation,
+        seq: clock.seq,
+        appended_at: &clock.appended_at,
+        activity_seconds: seconds_from_rfc3339(&clock.activity_at),
+    }
+}
+
+// formal: core — Recognize only the historical completed connection step. | library type | Borrow the stored labels without changing them. | connection_recovery_activity::rules::connection_completion
+pub fn is_connection_completion(entry: &AgentLogEntry) -> bool {
+    rules::connection_completion(&entry_view(entry))
 }
 
 /// A prior completion carries the clock only while it is still the verified head.
-pub(super) fn activity_time(row: &Document, agent: &Agent, head: &AgentLogEntry) -> Option<String> {
-    if !is_connection_completion(head)
-        || head.agent_id != agent.id
-        || head.seq != agent.conversation.last_seq
-    {
-        return None;
-    }
-    let proof: Completion =
-        mongodb::bson::deserialize_from_bson(row.get(COMPLETED)?.clone()).ok()?;
-    if proof.seq == head.seq
-        && proof.appended_at == head.appended_at
-        && Some(&proof.conversation_id) == agent.conversation.conversation_id.as_ref()
-        && Some(proof.generation) == agent.conversation.runtime_generation
-        && seconds_from_rfc3339(&proof.activity_at)? <= seconds_from_rfc3339(&head.appended_at)?
-    {
-        return Some(proof.activity_at);
-    }
-    None
+// formal: core — Return the retained activity time only for the exact verified head. | library type | Decode the stored clock once and borrow every compared field. | connection_recovery_activity::rules::clock_matches
+pub fn activity_time(row: &Document, agent: &Agent, head: &AgentLogEntry) -> Option<String> {
+    let clock = stored_clock(row)?;
+    let skills = skills(agent);
+    rules::clock_matches(
+        &agent_view(agent, &skills),
+        &entry_view(head),
+        &clock_view(&clock),
+    )
+    .then_some(clock.activity_at)
 }
 
-pub(super) fn completed_update(
+// formal: core — Publish the retained clock and clear the schedule only for the exact scheduled completion. | library type | Decode the stored schedule and clock once and borrow every compared field. | connection_recovery_activity::rules::completed_publication
+pub fn completed_update(
     row: &Document,
     current: &Agent,
     next: &Agent,
@@ -123,36 +166,34 @@ pub(super) fn completed_update(
     let (Some(previous), [entry]) = (previous, logs) else {
         return Ok(None);
     };
-    let Some(scheduled) = schedule(current) else {
-        return Ok(None);
-    };
-    let persisted = row
+    let stored = row
         .get(SCHEDULED)
         .cloned()
         .and_then(|value| mongodb::bson::deserialize_from_bson::<Schedule>(value).ok());
-    if persisted.as_ref() != Some(&scheduled)
-        || next.status != AgentStatus::Ready
-        || next.operation_lease().is_some()
-        || !quiet(next)
-        || Some(&scheduled.conversation_id) != next.conversation.conversation_id.as_ref()
-        || Some(scheduled.generation) != next.conversation.runtime_generation
-        || previous.agent_id != current.id
-        || previous.seq != scheduled.previous_seq
-        || entry.seq != next.conversation.last_seq
-        || !is_connection_completion(entry)
-    {
+    let clock = stored_clock(row);
+    let (current_skills, next_skills) = (skills(current), skills(next));
+    let Some((scheduled, activity)) = rules::completed_publication(
+        &agent_view(current, &current_skills),
+        &agent_view(next, &next_skills),
+        stored.as_ref().map(|stored| RecoverySchedule {
+            conversation: &stored.conversation_id,
+            generation: stored.generation,
+            previous_seq: stored.previous_seq,
+            fence: stored.fence,
+            due_at: &stored.due_at,
+        }),
+        &entry_view(previous),
+        &entry_view(entry),
+        clock.as_ref().map(clock_view),
+    ) else {
         return Ok(None);
-    }
-    if seconds_from_rfc3339(&previous.appended_at)
-        .zip(seconds_from_rfc3339(&entry.appended_at))
-        .is_none_or(|(previous, completion)| previous > completion)
-    {
-        return Ok(None);
-    }
-    let activity_at =
-        activity_time(row, current, previous).unwrap_or_else(|| previous.appended_at.clone());
+    };
+    let activity_at = match (activity, clock) {
+        (RecoveryActivity::Carried, Some(clock)) => clock.activity_at,
+        _ => previous.appended_at.clone(),
+    };
     let proof = Completion {
-        conversation_id: scheduled.conversation_id,
+        conversation_id: scheduled.conversation.to_owned(),
         generation: scheduled.generation,
         seq: entry.seq,
         appended_at: entry.appended_at.clone(),
@@ -164,10 +205,8 @@ pub(super) fn completed_update(
     }))
 }
 
-pub(super) fn project_head(
-    entry: &AgentLogEntry,
-    activity_at: Option<String>,
-) -> SandboxAgentLogActivity {
+// formal: no decision — Copy the head position and the supplied activity time into the activity record.
+pub fn project_head(entry: &AgentLogEntry, activity_at: Option<String>) -> SandboxAgentLogActivity {
     SandboxAgentLogActivity {
         agent_id: entry.agent_id.clone(),
         seq: entry.seq,

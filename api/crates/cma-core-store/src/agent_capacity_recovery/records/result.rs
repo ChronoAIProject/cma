@@ -1,6 +1,6 @@
 //! Bounded witness for the exact published result, without retaining user input.
 //! This witness is untrusted until its digest matches the immutable Publication.
-use cma_core_store::agent_capacity_recovery::result_rules::{
+use crate::agent_capacity_recovery::result_rules::{
     recovery_identity_matches, recovery_result_bounds_match, recovery_result_completion_matches,
     recovery_result_log_matches, recovery_result_publication_matches, RecoveryIdentity,
     RecoveryLog, RecoveryLogBatch, RecoveryPublication, RecoveryResultFacts, ResultPhase,
@@ -13,11 +13,11 @@ use layer2_core::sandbox::{
 use mongodb::bson::{spec::BinarySubtype, Binary};
 use serde::{Deserialize, Serialize};
 
-use crate::store::agent_log_segments::publication::{self, Publication};
+use crate::agent_log_segments::publication::{self, Publication};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::store) struct ResultBinding {
+pub struct ResultBinding {
     pub agent_digest: Binary,
     pub logs_digest: Binary,
     pub agent_revision: u64,
@@ -26,8 +26,8 @@ pub(in crate::store) struct ResultBinding {
 }
 
 impl ResultBinding {
-    // formal: core — Bind the observed Agent to the original carrier request before encoding. | cma_core_store::agent_capacity_recovery::result_rules::recovery_identity_matches
-    pub(super) fn new(
+    // formal: core — Bind the observed Agent to the original carrier request before encoding. | BSON, digest and Layer 2 types | Project both identities, then derive the two digests. | agent_capacity_recovery::result_rules::recovery_identity_matches
+    pub fn new(
         agent: &Agent,
         work: &RecoveryWork,
         logs: &[AgentLogEntry],
@@ -60,8 +60,8 @@ impl ResultBinding {
         Ok(value)
     }
 
-    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
-    pub(super) fn validate(&self, work: &RecoveryWork) -> Result<(), SandboxStoreError> {
+    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | BSON, digest and Layer 2 types | Observe the digest shape and parse the publication time. | agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    pub fn validate(&self, work: &RecoveryWork) -> Result<(), SandboxStoreError> {
         work.validate().map_err(|_| super::invalid())?;
         let valid_digest =
             |digest: &Binary| digest.subtype == BinarySubtype::Generic && digest.bytes.len() == 32;
@@ -80,17 +80,14 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: core — Apply retained result validation before calling the canonical digest codec. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
-    pub(in crate::store) fn digest(
-        &self,
-        work: &RecoveryWork,
-    ) -> Result<Binary, SandboxStoreError> {
+    // formal: core — Apply retained result validation before calling the canonical digest codec. | BSON, digest and Layer 2 types | Hash the versioned result and work. | agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    pub fn digest(&self, work: &RecoveryWork) -> Result<Binary, SandboxStoreError> {
         self.validate(work)?;
         publication::result_digest(&("cma.capacity-recovery.result/v2", self, work))
     }
 
-    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_publication_matches
-    pub(in crate::store) fn require_publication(
+    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | BSON, digest and Layer 2 types | Validate the receipt, then project its coordinates. | agent_capacity_recovery::result_rules::recovery_result_publication_matches
+    pub fn require_publication(
         &self,
         work: &RecoveryWork,
         receipt: &Publication,
@@ -108,8 +105,8 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: core — Apply the exact completion log rule before validating the original digest. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_log_matches
-    pub(in crate::store) fn require_logs(
+    // formal: core — Apply the exact completion log rule before validating the original digest. | BSON, digest and Layer 2 types | Project the single status entry, then hash the original entries. | agent_capacity_recovery::result_rules::recovery_result_log_matches
+    pub fn require_logs(
         &self,
         work: &RecoveryWork,
         logs: &[AgentLogEntry],
@@ -154,9 +151,7 @@ impl ResultBinding {
 }
 
 // formal: no decision — Project the immutable receipt without interpreting its values.
-pub(in crate::store::agent_capacity_recovery) fn publication_values(
-    receipt: &Publication,
-) -> RecoveryPublication<'_> {
+pub fn publication_values(receipt: &Publication) -> RecoveryPublication<'_> {
     RecoveryPublication {
         expected_revision: receipt.expected_revision,
         result_revision: receipt.result_revision,
@@ -167,7 +162,7 @@ pub(in crate::store::agent_capacity_recovery) fn publication_values(
 }
 
 // formal: no decision — Project the four domain phases to their exact rule tags.
-pub(in crate::store::agent_capacity_recovery) fn result_phase(phase: RecoveryPhase) -> ResultPhase {
+pub fn result_phase(phase: RecoveryPhase) -> ResultPhase {
     match phase {
         RecoveryPhase::Admitted => ResultPhase::Admitted,
         RecoveryPhase::Attaching => ResultPhase::Attaching,

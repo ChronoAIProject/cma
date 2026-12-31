@@ -1,5 +1,8 @@
 //! Type-guard every partial BSON expression; Mongo $and does not short circuit.
 use super::*;
+use crate::core_store::SANDBOXES;
+
+const MAX_BYTES: i64 = 4096;
 
 const STRINGS: &[(&str, &str)] = &[
     ("owner", "$record.owner"),
@@ -43,29 +46,36 @@ const NUMBERS: &[(&str, &str, i64, i64)] = &[
     ),
 ];
 
+// formal: no decision — Build a type test for one stored path.
 fn is_type(path: &str, types: &[&str]) -> Document {
     doc! {"$in": [{"$type": path}, types]}
 }
+// formal: no decision — Read a stored text or the empty text.
 fn string(path: &str) -> Document {
     doc! {"$cond": [is_type(path, &["string"]), path, ""]}
 }
+// formal: no decision — Build the 1 to 512 byte test for one stored text.
 fn bounded_string(path: &str) -> Document {
     doc! {"$and": [is_type(path, &["string"]),
     {"$gt": [{"$strLenBytes": string(path)}, 0]},
     {"$lte": [{"$strLenBytes": string(path)}, 512]}]}
 }
+// formal: no decision — Build the integer type and range test for one stored path.
 fn number(path: &str, min: i64, max: i64) -> Document {
     doc! {"$and": [is_type(path, &["int", "long"]), {"$gte": [path, min]}, {"$lte": [path, max]}]}
 }
+// formal: no decision — Read a stored object or the empty object.
 fn object(path: &str) -> Document {
     doc! {"$cond": [is_type(path, &["object"]), path, {}]}
 }
+// formal: no decision — Read a missing value as null.
 fn normalized(path: &str) -> Document {
     doc! {"$ifNull": [path, Bson::Null]}
 }
 
+// formal: no decision — Build the version and protocol relation of the retained work reader.
 fn parent_schema() -> Document {
-    use crate::store::work_schema::{
+    use crate::work_schema::{
         MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
         RUNTIME_IMAGE_ORIGIN_VERSION,
     };
@@ -101,11 +111,12 @@ fn parent_schema() -> Document {
     ]}
 }
 
-pub(in crate::store::agent_failure_pacing) fn active(store: &MongoSandboxStore) -> Document {
+// formal: no decision — Build the stored hint check with the same bounds as the reader.
+pub fn active(now: &Bson) -> Document {
     let h = format!("${FIELD}");
     let mut valid = vec![
         doc! {"$eq": [{"$size": {"$objectToArray": object(&h)}}, 11]},
-        doc! {"$lte": [{"$bsonSize": object(&h)}, MAX_BYTES as i64]},
+        doc! {"$lte": [{"$bsonSize": object(&h)}, MAX_BYTES]},
         doc! {"$eq": [{"$size": {"$objectToArray": object(&format!("{h}.key"))}}, 15]},
         doc! {"$eq": [format!("{h}.version"), 1]},
         doc! {"$eq": [format!("{h}.retry_classifier_version"), 1]},
@@ -142,18 +153,19 @@ pub(in crate::store::agent_failure_pacing) fn active(store: &MongoSandboxStore) 
     valid.push(doc! {"$cond": [
         {"$and": [is_type(&observed, &["date"]), is_type(&until, &["date"])]},
         {"$and": [{"$eq": [{"$subtract": [&until, &observed]}, HOLD_MS]},
-            {"$lte": [&observed, policy_now(store)]}, {"$gt": [&until, policy_now(store)]}]}, false,
+            {"$lte": [&observed, now]}, {"$gt": [&until, now]}]}, false,
     ]});
     doc! {"$and": valid}
 }
 
-pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
-    if !store.ownership_retry_hints_active() {
+// formal: no decision — Drop the held Agents only when hints are enabled, with the same key comparison as the reader.
+pub fn filter(enabled: bool, now: &Bson) -> Vec<Document> {
+    if !enabled {
         return vec![];
     }
     let h = format!("${FIELD}.key");
     let p = "$_ownership_retry_parent.record";
-    // `active(store)` gates the `$lookup` sub-pipeline via `$$active`. When it
+    // `active(now)` gates the `$lookup` sub-pipeline via `$$active`. When it
     // is false, `_ownership_retry_parents` is empty, `_ownership_retry_parent`
     // is missing, and the parent checks below evaluate to false without
     // duplicating the hint validation AST.
@@ -219,9 +231,9 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
         doc! {"$or": [is_type(&provision, &["null", "missing"]), number(&provision, 1, i64::MAX)]},
     );
     vec![
-        doc! {"$lookup": {"from": store.sandboxes.name(),
+        doc! {"$lookup": {"from": SANDBOXES,
         "localField": "record.sandbox_id", "foreignField": "_id",
-        "let": {"id": "$record.sandbox_id", "active": active(store)},
+        "let": {"id": "$record.sandbox_id", "active": active(now)},
         "pipeline": [{"$match": {"$expr": {"$and": ["$$active", {"$eq": ["$_id", "$$id"]}]}}},
             {"$project": {"_id": 1, "owner": 1, "revision": 1, "document_schema_version": 1,
                 "record.id": 1, "record.owner": 1, "record.revision": 1, "record.status": 1,

@@ -1079,9 +1079,13 @@ mod recovery_receipt_binding;
 
 #[path = "boundary/agent_log_segment_scan.rs"]
 mod agent_log_segment_scan;
+#[path = "boundary/agent_worker_capacity.rs"]
+mod agent_worker_capacity;
 
 #[path = "boundary/capacity_source_receipt.rs"]
 mod capacity_source_receipt;
+#[path = "boundary/connection_recovery_activity.rs"]
+mod connection_recovery_activity;
 
 #[path = "boundary/recovery_receipt_read.rs"]
 mod recovery_receipt_read;
@@ -1256,3 +1260,25 @@ mod agent_observation_refresh_round;
 
 #[path = "boundary/agent_observation_lease.rs"]
 mod agent_observation_lease;
+#[path = "boundary/creation_admission.rs"]
+mod creation_admission;
+#[path = "boundary/recovery_observations.rs"]
+mod recovery_observations;
+#[path = "boundary/recovery_discovery.rs"]
+mod recovery_discovery;
+#[path = "boundary/agent_inspection_park.rs"]
+mod agent_inspection_park;
+#[path = "boundary/retry_audit.rs"]
+mod retry_audit;
+#[path = "boundary/publication_log.rs"]
+mod publication_log;
+#[path = "boundary/failure_pacing.rs"]
+mod failure_pacing;
+#[path = "boundary/work_discovery.rs"]
+mod work_discovery;
+#[path = "boundary/ownership_hold.rs"]
+mod ownership_hold;
+#[path = "boundary/retained_retry.rs"]
+mod retained_retry;
+#[path = "boundary/publication_contention.rs"]
+mod publication_contention;

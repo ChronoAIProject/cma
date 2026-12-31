@@ -154,11 +154,13 @@ pub(in crate::store) async fn write_startup_legacy(
     if updated.matched_count != 1 {
         return Ok(TransitionOutcome::Superseded);
     }
-    insert_logs(store, &prepared.documents, session)
+    store
+        .core()
+        .insert_log_batch(&prepared.documents, session)
         .await
         .map_err(|error| match error {
-            ApplyError::Driver(error) => error.into(),
-            _ => invalid_startup("failed to append Agent startup log"),
+            TransactionLogError::Driver(error) => error.into(),
+            TransactionLogError::Domain(_) => invalid_startup("failed to append Agent startup log"),
         })?;
     Ok(TransitionOutcome::Applied)
 }

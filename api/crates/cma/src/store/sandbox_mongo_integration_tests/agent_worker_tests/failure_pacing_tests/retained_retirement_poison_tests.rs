@@ -1,6 +1,5 @@
 use super::retained_park_regression_tests::{on_test_thread, Retained, REMOVAL_CLIENT};
 use super::*;
-use crate::store::agent_inspection_park::recovery::consume;
 use mongodb::options::ClientOptions;
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -19,7 +18,10 @@ fn poisoned_retirement_state_blocks_an_attached_consumed_park() {
         let parked = fixture.park().await.expect("receiver refusal wrote a park");
         let park_id = parked.get_str("id").unwrap();
         first.release(agent).await;
-        assert!(consume(&first.store.agents, agent.id.as_str(), park_id)
+        assert!(first
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), park_id)
             .await
             .unwrap());
         fixture.runtime.repair();

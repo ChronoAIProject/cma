@@ -295,7 +295,7 @@ impl RecoveryService {
         &self,
         agent_id: &AgentId,
     ) -> Result<Vec<RecoveryRequest>, RecoveryError> {
-        discovery::for_agent(&self.store, agent_id).await
+        discovery::for_agent(self.store.core(), agent_id).await
     }
 
     pub(crate) async fn discover(
@@ -304,6 +304,6 @@ impl RecoveryService {
         after: Option<&RecoveryCursor>,
         now: &str,
     ) -> Result<RecoveryPage, RecoveryError> {
-        discovery::page(&self.store, stream, after, now).await
+        discovery::page(self.store.core(), stream, after, now).await
     }
 }

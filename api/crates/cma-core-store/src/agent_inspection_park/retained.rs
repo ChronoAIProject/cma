@@ -3,34 +3,40 @@
 //! The marker names the exact retained conversation and parent binding instead of a numbered
 //! operation. Only the owner epoch that admitted the retained recovery writes it, under the same
 //! observation fence as the recovery's own retry evidence. A numbered operation supersedes it.
+use super::rules::{
+    park_readable, park_replaced, read_flags, recovery_plan, retained_key_accepted,
+    retained_marker_valid, retained_refusal, settled_connection_fence, ParkDate, ParkEnvelope,
+    ParkFlag, PriorRetained, RecoveryPlan, RetainedMarker, StoredParkFlags,
+};
 use super::*;
-use layer3_adapter::owner_protocol::OwnershipFailureReason;
 
 mod identity;
 
 /// Aggregation custody of a retained park: the same conversation under the same settled
 /// operation custody. A settled envelope keeps only its last allocated fence; no envelope
 /// is fence 0. Any admitted operation, including an executing Turn, supersedes the park.
+// formal: core — Match the park's conversation and settled fence with the Agent row. | MongoDB aggregation | Encode the resolved stored types and the two envelope shapes. | agent_inspection_park::rules::hold_query
 pub(super) fn custody(marker: &str) -> Document {
+    let query = hold_query();
     let connection = format!("{marker}.connection");
     let fence = format!("{connection}.settled_fence");
     doc! {"$and": [
-        {"$eq": [{"$type": &connection}, "object"]},
+        {"$eq": [{"$type": &connection}, query.document_type]},
         {"$eq": [format!("{connection}.conversation_id"), "$record.conversation.conversation_id"]},
         {"$eq": [format!("{connection}.runtime_generation"),
             "$record.conversation.runtime_generation"]},
-        {"$eq": [{"$type": &fence}, "long"]},
+        {"$eq": [{"$type": &fence}, query.fence_type]},
         {"$cond": [
-            {"$eq": [{"$type": "$op_lease"}, "object"]},
+            {"$eq": [{"$type": "$op_lease"}, query.document_type]},
             {"$and": [
-                {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1_i32]},
-                {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
-                {"$gt": [&fence, 0_i64]},
+                {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, query.lease_fields]},
+                {"$in": [{"$type": "$op_lease.op_fence"}, query.lease_fence_types.to_vec()]},
+                {"$gt": [&fence, query.no_fence]},
                 {"$eq": ["$op_lease.op_fence", &fence]},
             ]},
             {"$and": [
-                {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
-                {"$eq": [&fence, 0_i64]},
+                {"$in": [{"$type": "$op_lease"}, query.absent_lease_types.to_vec()]},
+                {"$eq": [&fence, query.no_fence]},
             ]},
         ]},
     ]}
@@ -38,115 +44,120 @@ pub(super) fn custody(marker: &str) -> Document {
 
 /// The retained conversation and settled operation fence as the Agent row records them.
 /// An admitted operation, including an executing Turn, has no retained park custody.
-pub(in crate::store) fn connection(row: &Document) -> Option<Document> {
+// formal: core — Name the retained conversation only under a settled operation envelope. | BSON | Observe the stored conversation, its generation and the envelope shape. | agent_inspection_park::rules::settled_connection_fence
+pub fn connection(row: &Document) -> Option<Document> {
     let conversation = row
         .get_document("record")
         .and_then(|record| record.get_document("conversation"))
         .ok()?;
-    let id = conversation.get_str("conversation_id").ok()?;
-    let generation = conversation.get("runtime_generation")?.clone();
-    let fence = match row.get("op_lease") {
-        None | Some(Bson::Null) => 0,
-        Some(Bson::Document(envelope)) if envelope.len() == 1 => match envelope.get("op_fence") {
-            Some(Bson::Int64(fence)) if *fence > 0 => *fence,
-            Some(Bson::Int32(fence)) if *fence > 0 => i64::from(*fence),
-            _ => return None,
+    let id = conversation.get_str("conversation_id").ok();
+    let envelope = match row.get("op_lease") {
+        None | Some(Bson::Null) => ParkEnvelope::Absent,
+        Some(Bson::Document(envelope)) => ParkEnvelope::Document {
+            fields: envelope.len(),
+            fence: number(envelope, "op_fence"),
         },
-        _ => return None,
+        Some(_) => ParkEnvelope::Other,
     };
-    (!id.is_empty()).then(|| {
-        doc! {"conversation_id": id, "runtime_generation": generation, "settled_fence": fence}
-    })
+    let fence = settled_connection_fence(
+        id.map(str::as_bytes),
+        number(conversation, "runtime_generation"),
+        envelope,
+    )?;
+    let generation = conversation.get("runtime_generation")?.clone();
+    Some(doc! {"conversation_id": id?, "runtime_generation": generation, "settled_fence": fence})
 }
 
-/// A prior marker for this exact retained conversation and parent binding.
-fn same_custody<'a>(
+/// The earlier marker and whether it names this retained conversation and parent binding.
+// formal: no decision — Decode the earlier park and compare its two stored documents.
+fn prior_retained<'a>(
     agent: &str,
     prior: Option<&'a Bson>,
     connection: &Document,
     binding: &Document,
-) -> Result<Option<(&'a Document, RetainedFlags)>, SandboxStoreError> {
+) -> Result<Option<(&'a Document, PriorRetained)>, SandboxStoreError> {
     let Some(prior) = prior else {
         return Ok(None);
     };
     let prior = prior.as_document().ok_or_else(invalid_observation)?;
     let custody = marker_custody(agent, prior)?;
-    Ok(
-        (custody.connection == Some(connection) && custody.binding == binding)
-            .then_some((prior, custody.flags)),
-    )
+    let observed = PriorRetained {
+        same_connection: custody.connection == Some(connection),
+        same_binding: custody.binding == binding,
+        flags: custody.flags,
+    };
+    Ok(Some((prior, observed)))
 }
 
-pub(in crate::store) struct MarkerCustody<'a> {
-    pub(in crate::store) id: uuid::Uuid,
-    pub(in crate::store) connection: Option<&'a Document>,
-    pub(in crate::store) binding: &'a Document,
-    pub(in crate::store) flags: RetainedFlags,
+pub struct MarkerCustody<'a> {
+    pub id: uuid::Uuid,
+    pub connection: Option<&'a Document>,
+    pub binding: &'a Document,
+    pub flags: ParkFlags,
 }
 
-pub(in crate::store) fn marker_custody<'a>(
+/// Decode a stored park, or refuse it as corrupt when any part is not a readable park.
+// formal: core — Accept only a complete retained park. | BSON, UUID and runtime binding types | Observe the exact stored types, then check the identity, flags and coordinates; one replaced park goes to its own check. | agent_inspection_park::rules::retained_marker_valid
+pub fn marker_custody<'a>(
     agent: &str,
     prior: &'a Document,
 ) -> Result<MarkerCustody<'a>, SandboxStoreError> {
-    if !matches!(prior.get("version"), Some(Bson::Int32(1) | Bson::Int64(1))) {
-        return Err(invalid_observation());
-    }
-    let stored_binding = prior
+    let binding = prior
         .get_document("binding")
         .map_err(|_| invalid_observation())?;
-    let binding_identity: RuntimeBinding =
-        mongodb::bson::deserialize_from_document(stored_binding.clone())
-            .map_err(|_| invalid_observation())?;
-    if binding_identity.runtime_id.is_empty() {
+    let runtime: RuntimeBinding = mongodb::bson::deserialize_from_document(binding.clone())
+        .map_err(|_| invalid_observation())?;
+    let id = prior
+        .get_str("id")
+        .ok()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok());
+    let readable = park_readable(
+        number(prior, "version"),
+        id.is_some(),
+        runtime.runtime_id.as_bytes(),
+    );
+    let (true, Some(id)) = (readable, id) else {
         return Err(invalid_observation());
-    }
-    let id = prior.get_str("id").map_err(|_| invalid_observation())?;
-    let id = uuid::Uuid::parse_str(id).map_err(|_| invalid_observation())?;
-    let flags = RetainedFlags::read(prior)?;
-    if prior.contains_key("operation") || prior.contains_key("step") {
+    };
+    let flags = stored_flags(prior)?;
+    if park_replaced(text(prior, "operation"), text(prior, "step")) {
         identity::check_replaced(agent, prior)?;
         return Ok(MarkerCustody {
             id,
             connection: None,
-            binding: stored_binding,
+            binding,
             flags,
         });
     }
-    if (flags.inspection_confirmed && !(flags.retry_claimed && flags.probe_spent))
-        || prior.contains_key("fence")
-        || prior.contains_key("originating_fence")
-        || !matches!(prior.get("generation"), Some(Bson::Int64(generation)) if *generation > 0)
-        || !matches!(prior.get("revision"), Some(Bson::Int64(revision)) if *revision >= 0)
-        || !matches!(prior.get("epoch"), Some(Bson::Int64(epoch)) if *epoch > 0)
-    {
-        return Err(invalid_observation());
-    }
-    let stored_connection = prior
+    let connection = prior
         .get_document("connection")
         .map_err(|_| invalid_observation())?;
-    let valid_generation = match stored_connection.get("runtime_generation") {
-        Some(Bson::Int32(generation)) => *generation >= 0,
-        Some(Bson::Int64(generation)) => *generation >= 0,
-        _ => false,
+    let stored = RetainedMarker {
+        fence: number(prior, "fence"),
+        originating_fence: number(prior, "originating_fence"),
+        generation: number(prior, "generation"),
+        revision: number(prior, "revision"),
+        epoch: number(prior, "epoch"),
+        conversation: connection
+            .get_str("conversation_id")
+            .ok()
+            .map(str::as_bytes),
+        conversation_generation: number(connection, "runtime_generation"),
+        settled_fence: number(connection, "settled_fence"),
     };
-    if !stored_connection
-        .get_str("conversation_id")
-        .is_ok_and(|id| !id.is_empty())
-        || !valid_generation
-        || !matches!(stored_connection.get("settled_fence"), Some(Bson::Int64(fence)) if *fence >= 0)
-    {
+    if !retained_marker_valid(&stored, &flags) {
         return Err(invalid_observation());
     }
     Ok(MarkerCustody {
         id,
-        connection: Some(stored_connection),
-        binding: stored_binding,
+        connection: Some(connection),
+        binding,
         flags,
     })
 }
 
 /// What the retained recovery may do with the park it observed at admission.
-pub(in crate::store) enum RetainedClaim {
+pub enum RetainedClaim {
     /// No park holds this retained conversation.
     Proceed,
     /// An operator retry or a due probe: consume it under this owner before receiver I/O.
@@ -158,26 +169,28 @@ pub(in crate::store) enum RetainedClaim {
     Retire(Document),
 }
 
-pub(in crate::store) fn for_recovery(
+// formal: core — Retire, consume, hold or pass the park of this retained conversation. | BSON | Compare the stored documents, then encode the consumed retry and its due condition. | agent_inspection_park::rules::recovery_plan
+pub fn for_recovery(
     agent: &str,
     prior: Option<&Bson>,
     connection: &Document,
     binding: &Document,
     epoch: i64,
 ) -> Result<RetainedClaim, SandboxStoreError> {
-    let Some((prior, flags)) = same_custody(agent, prior, connection, binding)? else {
+    let observed = prior_retained(agent, prior, connection, binding)?;
+    let plan = recovery_plan(observed.as_ref().map(|(_, prior)| prior));
+    let Some((prior, _)) = observed else {
         return Ok(RetainedClaim::Proceed);
     };
-    if flags.inspection_confirmed {
-        return Ok(RetainedClaim::Retire(prior.clone()));
-    }
     let marker = format!("${FIELD}");
-    let due = if flags.retry {
-        doc! {"$eq": [format!("{marker}.retry"), true]}
-    } else if flags.probe_at.is_some() {
-        doc! {"$lte": [format!("{marker}.probe_at"), "$$NOW"]}
-    } else {
-        return Ok(RetainedClaim::Hold);
+    let due = match plan {
+        RecoveryPlan::Proceed => return Ok(RetainedClaim::Proceed),
+        RecoveryPlan::Retire => return Ok(RetainedClaim::Retire(prior.clone())),
+        RecoveryPlan::Hold => return Ok(RetainedClaim::Hold),
+        RecoveryPlan::ConsumeRetry => doc! {"$eq": [format!("{marker}.retry"), true]},
+        RecoveryPlan::ConsumeProbe => {
+            doc! {"$lte": [format!("{marker}.probe_at"), hold_query().server_time]}
+        }
     };
     let mut consumed = prior.clone();
     consumed.remove("probe_at");
@@ -195,18 +208,19 @@ pub(in crate::store) fn for_recovery(
 }
 
 /// The marker recorded after a receiver refused this retained recovery.
-pub(in crate::store) struct RetainedRefusal<'a> {
-    pub(in crate::store) agent: &'a str,
-    pub(in crate::store) revision: i64,
-    pub(in crate::store) epoch: i64,
-    pub(in crate::store) connection: &'a Document,
-    pub(in crate::store) binding: &'a Document,
-    pub(in crate::store) failure: OwnershipFailure,
+pub struct RetainedRefusal<'a> {
+    pub agent: &'a str,
+    pub revision: i64,
+    pub epoch: i64,
+    pub connection: &'a Document,
+    pub binding: &'a Document,
+    pub failure: OwnershipFailure,
 }
 
 impl RetainedRefusal<'_> {
     /// Returns the park identity, the full marker, and whether one bounded probe is scheduled.
-    pub(in crate::store) fn marker(
+    // formal: core — Keep a repeated park, or replace it with one bounded probe. | BSON and UUID | Compare the stored report fields and encode the new marker with its next observation. | agent_inspection_park::rules::retained_refusal
+    pub fn marker(
         &self,
         prior: Option<&Bson>,
     ) -> Result<(String, Document, bool), SandboxStoreError> {
@@ -217,80 +231,60 @@ impl RetainedRefusal<'_> {
             "http_status": self.failure.http_status.map(i32::from),
         };
         // A confirmed marker records a completed retry; a new refusal starts afresh.
-        let custody = same_custody(self.agent, prior, self.connection, self.binding)?;
-        let mut had_probe = false;
-        if let Some((previous, flags)) = custody {
-            if !flags.inspection_confirmed {
-                if !flags.retry_claimed
-                    && !flags.retry
-                    && ["revision", "epoch", "phase", "reason", "http_status"]
-                        .iter()
-                        .all(|field| previous.get(field) == marker.get(field))
-                {
-                    let id = previous.get_str("id").map_err(|_| invalid_observation())?;
-                    return Ok((id.to_owned(), previous.clone(), false));
-                }
-                had_probe = flags.probe_at.is_some() || flags.probe_spent;
+        let observed = prior_retained(self.agent, prior, self.connection, self.binding)?;
+        let same_report = observed.as_ref().is_some_and(|(previous, _)| {
+            ["revision", "epoch", "phase", "reason", "http_status"]
+                .iter()
+                .all(|field| previous.get(field) == marker.get(field))
+        });
+        let plan = retained_refusal(
+            observed.as_ref().map(|(_, prior)| prior),
+            same_report,
+            self.failure.reason.as_str(),
+        );
+        let previous = observed.map(|(previous, _)| previous);
+        let (probe_spent, probe) = match plan {
+            RefusalPlan::Replay => {
+                let previous = previous.ok_or_else(invalid_observation)?;
+                let id = previous.get_str("id").map_err(|_| invalid_observation())?;
+                return Ok((id.to_owned(), previous.clone(), false));
             }
-        }
-        let previous = prior.and_then(Bson::as_document);
+            RefusalPlan::Park { probe_spent, probe } => (probe_spent, probe),
+        };
         let generation = next_observation_generation(previous)?;
         let id = new_retained_id(self.connection, generation)?;
         marker.insert("generation", generation);
         marker.insert("id", &id);
-        if had_probe {
+        if probe_spent {
             marker.insert("probe_spent", true);
         }
-        let probe = !had_probe
-            && matches!(
-                self.failure.reason,
-                OwnershipFailureReason::Deadline
-                    | OwnershipFailureReason::LocalCapacityRefused
-                    | OwnershipFailureReason::TransportUnavailable
-            );
         Ok((id, marker, probe))
     }
 }
 
-pub(in crate::store) struct RetainedFlags {
-    pub(in crate::store) inspection_confirmed: bool,
-    pub(in crate::store) retry: bool,
-    pub(super) retry_claimed: bool,
-    pub(super) probe_spent: bool,
-    pub(super) probe_at: Option<mongodb::bson::DateTime>,
+// formal: core — Read the park's progress, or refuse it as corrupt. | BSON | Observe each optional boolean and the optional date by its exact type. | agent_inspection_park::rules::read_flags
+fn stored_flags(marker: &Document) -> Result<ParkFlags, SandboxStoreError> {
+    let flag = |field| match marker.get(field) {
+        None => ParkFlag::Absent,
+        Some(Bson::Boolean(value)) => ParkFlag::Value(*value),
+        Some(_) => ParkFlag::Other,
+    };
+    read_flags(&StoredParkFlags {
+        inspection_confirmed: flag("inspection_confirmed"),
+        retry: flag("retry"),
+        retry_claimed: flag("retry_claimed"),
+        probe_spent: flag("probe_spent"),
+        probe_at: match marker.get("probe_at") {
+            None => ParkDate::Absent,
+            Some(Bson::DateTime(_)) => ParkDate::At,
+            Some(_) => ParkDate::Other,
+        },
+    })
+    .ok_or_else(invalid_observation)
 }
 
-impl RetainedFlags {
-    fn read(marker: &Document) -> Result<Self, SandboxStoreError> {
-        let probe_at = match marker.get("probe_at") {
-            None => None,
-            Some(Bson::DateTime(due)) => Some(*due),
-            Some(_) => return Err(invalid_observation()),
-        };
-        Ok(Self {
-            inspection_confirmed: retained_flag(marker, "inspection_confirmed")?,
-            retry: retained_flag(marker, "retry")?,
-            retry_claimed: retained_flag(marker, "retry_claimed")?,
-            probe_spent: retained_flag(marker, "probe_spent")?,
-            probe_at,
-        })
-    }
-}
-
-fn retained_flag(marker: &Document, field: &str) -> Result<bool, SandboxStoreError> {
-    match marker.get(field) {
-        None => Ok(false),
-        Some(Bson::Boolean(value)) => Ok(*value),
-        Some(_) => Err(invalid_observation()),
-    }
-}
-
-pub(in crate::store) fn log_retained_park(
-    agent: &AgentId,
-    id: &str,
-    epoch: i64,
-    failure: OwnershipFailure,
-) {
+// formal: no decision — Log the recorded park for operators.
+pub fn log_retained_park(agent: &AgentId, id: &str, epoch: i64, failure: OwnershipFailure) {
     tracing::warn!(
         agent_hash = %agent_hash(agent), epoch, park_id = %id, custody = "retained_connection",
         phase = failure.phase.as_str(), reason = failure.reason.as_str(),
@@ -301,16 +295,11 @@ pub(in crate::store) fn log_retained_park(
 /// Each new park gets its own review identity. A removed park's generation restarts at 1,
 /// so a deterministic identity could let an old operator review authorize a later park.
 /// The caller mints it once per write; a transaction retry or replay reuses it.
+// formal: core — Mint an identity only for a named conversation generation and a positive observation. | BSON and UUID | Observe the exact stored generation, then draw a random UUID. | agent_inspection_park::rules::retained_key_accepted
 fn new_retained_id(connection: &Document, generation: i64) -> Result<String, SandboxStoreError> {
-    let conversation = connection
-        .get_str("conversation_id")
-        .map_err(|_| invalid_observation())?;
-    let runtime = match connection.get("runtime_generation") {
-        Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
-        Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
-        _ => None,
-    };
-    if conversation.is_empty() || runtime.is_none() || generation <= 0 {
+    let conversation = connection.get_str("conversation_id").ok();
+    let runtime = number(connection, "runtime_generation");
+    if !retained_key_accepted(conversation.map(str::as_bytes), runtime, generation) {
         return Err(invalid_observation());
     }
     Ok(uuid::Uuid::new_v4().to_string())

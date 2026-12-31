@@ -1,17 +1,30 @@
 use super::*;
-use crate::store::agent_capacity_recovery::records::test_support::{work, NOW};
+use layer2_core::AgentId;
+
+const NOW: &str = "2026-11-11T00:00:00Z";
+
+fn request() -> RecoveryRequest {
+    RecoveryRequest {
+        agent_id: AgentId("carrier-fixture".into()),
+        creation_key: "original-creation".into(),
+        creation_fingerprint: "a".repeat(64),
+        failure_seq: 10_001,
+        requested_at: NOW.into(),
+    }
+}
 
 fn row() -> Document {
-    let work = work();
-    doc! {"_id": work.request.key().unwrap(), "format_version": 2_i64,
-    "agent_id": work.request.agent_id.as_str(),
-    "work": bson::serialize_to_bson(&work).unwrap()}
+    let request = request();
+    doc! {"_id": request.key().unwrap(), "format_version": 2_i64,
+    "agent_id": request.agent_id.as_str(),
+    "work": {"request": bson::serialize_to_bson(&request).unwrap(),
+        "phase": "admitted", "revision": 1_i64, "ready_at": NOW}}
 }
 
 #[test]
 fn streams_have_independent_due_predicates_and_cursor_bindings() {
     for stream in [Stream::Admitted, Stream::ExpiredLease] {
-        let (phase, field, _) = stream.fields();
+        let (phase, field, _) = stream_fields(stream);
         assert_eq!(
             filter(stream, None, NOW).unwrap(),
             doc! {"format_version": 2_i64, "work.phase": phase, field: {"$lte": NOW}}
@@ -19,7 +32,7 @@ fn streams_have_independent_due_predicates_and_cursor_bindings() {
         let cursor = Cursor {
             stream,
             at: NOW.into(),
-            key: work().request.key().unwrap(),
+            key: request().key().unwrap(),
         };
         let query = filter(stream, Some(&cursor), NOW).unwrap();
         assert_eq!(
@@ -54,7 +67,7 @@ fn keyset_refuses_noncanonical_time_and_invalid_keys() {
         let cursor = Cursor {
             stream: Stream::Admitted,
             at: now.into(),
-            key: work().request.key().unwrap(),
+            key: request().key().unwrap(),
         };
         assert!(filter(Stream::Admitted, Some(&cursor), NOW).is_err());
     }
@@ -88,7 +101,7 @@ fn mixed_precision_due_rows_cannot_enter_lexical_ordering() {
         for stream in [Stream::Admitted, Stream::ExpiredLease] {
             let mut row = row();
             let work = row.get_document_mut("work").unwrap();
-            let (phase, _, _) = stream.fields();
+            let (phase, _, _) = stream_fields(stream);
             work.insert("phase", phase);
             work.insert("ready_at", timestamp);
             work.insert("lease", doc! {"expires_at": timestamp});
@@ -104,7 +117,7 @@ fn candidates_validate_format_identity_phase_revision_and_due_time() {
         candidate(&original, Stream::Admitted, "admitted", NOW)
             .unwrap()
             .0,
-        work().request
+        request()
     );
     for variant in 0..8 {
         let mut changed = original.clone();
@@ -164,4 +177,22 @@ fn expired_stream_uses_lease_expiry_instead_of_ready_time() {
     .unwrap();
     assert_eq!(cursor.at, "2026-11-11T00:01:00Z");
     assert_eq!(cursor.stream, Stream::ExpiredLease);
+}
+
+#[test]
+fn a_full_page_holds_exactly_the_declared_number_of_candidates() {
+    assert!(page_has_room(PAGE_SIZE as usize - 1));
+    assert!(!page_has_room(PAGE_SIZE as usize));
+}
+
+#[test]
+fn an_equal_due_time_continues_only_after_a_greater_key() {
+    let earlier = "2026-11-10T23:59:59Z".as_bytes();
+    let now = NOW.as_bytes();
+    assert!(position_advances(None, now, b"a"));
+    assert!(position_advances(Some((earlier, b"b")), now, b"a"));
+    assert!(position_advances(Some((now, b"a")), now, b"b"));
+    for (at, key) in [(now, b"b"), (now, b"a"), (earlier, b"c")] {
+        assert!(!position_advances(Some((now, b"b")), at, key));
+    }
 }

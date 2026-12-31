@@ -3,11 +3,13 @@
 //! Retained recovery has no admitted operation. Its authority is the owner epoch that admitted
 //! it and the exact Agent, parent, Workspace and Worktree rows it observed. The park, its
 //! operator retry, and its retirement are written only under that same fence.
+use super::rules::{RetainedObservation, RetryOwner};
 use super::*;
-use crate::store::agent_inspection_park::{self as park, RetainedClaim, RetainedRefusal};
-use crate::store::agent_ownership::WORK_EPOCH;
-use crate::store::sandbox_mongo::signed;
+use cma_kit_mongo::signed;
 use layer2_core::agent_ownership::OwnershipFailure;
+use park::{RetainedClaim, RetainedRefusal};
+
+const WORK_EPOCH: &str = "agent_manager_work_epoch";
 
 pub(super) struct Retained {
     prior: Option<Bson>,
@@ -18,21 +20,28 @@ pub(super) struct Retained {
 }
 
 impl Retained {
+    // formal: core — Capture the settled connection and the bound runtime, or refuse a park without them. | BSON | Read both documents and the runtime identity. | agent_failure_pacing::retained_connection::rules::retained_observation
     pub(super) fn observe(
         row: &Document,
         sandbox_row: &Document,
     ) -> Result<Option<Self>, SandboxStoreError> {
         let prior = row.get(park::FIELD);
+        let connection = park::connection(row);
         let binding = sandbox_row
             .get_document("record")
-            .and_then(|record| record.get_document("runtime"));
-        let (Some(connection), Ok(binding)) = (park::connection(row), binding) else {
-            if prior.is_some() {
-                return Err(SandboxStoreError::Corrupt(
-                    "existing retained inspection park has no settled connection or Sandbox runtime binding".into(),
-                ));
+            .and_then(|record| record.get_document("runtime"))
+            .ok();
+        let observed =
+            rules::retained_observation(connection.is_some(), binding.is_some(), prior.is_some());
+        let (RetainedObservation::Captured, Some(connection), Some(binding)) =
+            (observed, connection, binding)
+        else {
+            if matches!(observed, RetainedObservation::Absent) {
+                return Ok(None);
             }
-            return Ok(None);
+            return Err(SandboxStoreError::Corrupt(
+                "existing retained inspection park has no settled connection or Sandbox runtime binding".into(),
+            ));
         };
         let runtime_id = binding.get_str("runtime_id").map_err(|_| {
             SandboxStoreError::Corrupt("retained Sandbox runtime ID is malformed".into())
@@ -49,19 +58,22 @@ impl Retained {
 
 impl ConnectionRetryObservation {
     /// The bound runtime this recovery reads. A refusal from any other receiver is not its evidence.
-    pub(crate) fn inspected_runtime(&self) -> Option<&str> {
+    // formal: no decision — Return the captured runtime identity.
+    pub fn inspected_runtime(&self) -> Option<&str> {
         self.inspection
             .as_ref()
             .map(|inspection| inspection.runtime_id.as_str())
     }
 
     /// This recovery consumed a park. It reports success only after retiring it.
-    pub(crate) fn consumed_park(&self) -> bool {
+    // formal: no decision — Return the claim that this recovery recorded.
+    pub fn consumed_park(&self) -> bool {
         self.inspection
             .as_ref()
             .is_some_and(|inspection| inspection.claimed)
     }
 
+    // formal: no decision — Return the admitting owner with its epoch as a stored number.
     fn owner_epoch(&self) -> Result<Option<(&OwnershipToken, i64)>, SandboxStoreError> {
         let Some(owner) = &self.fence.owner else {
             return Ok(None);
@@ -70,13 +82,50 @@ impl ConnectionRetryObservation {
             signed(owner.epoch, "retained owner epoch").map_err(SandboxStoreError::Corrupt)?;
         Ok(Some((owner, epoch)))
     }
+
+    /// Replace or remove exactly `expected` under the admitting owner and settled custody.
+    // formal: core — Bind the exact marker, its settled custody and the runtime that the receiver accepted. | BSON | Keep only the row identities of the captured fence. | agent_inspection_park::rules::hold_query
+    fn marker_replacement(
+        &self,
+        expected: &Document,
+        next: Option<&Document>,
+    ) -> Option<ConnectionRetryWrite> {
+        let identity = |filter: &Document| filter.get("_id").map(|id| doc! {"_id": id.clone()});
+        let fence = &self.fence;
+        let mut agent = identity(&fence.agent)?;
+        let mut sandbox = identity(&fence.sandbox)?;
+        let workspace = identity(&fence.workspace)?;
+        let worktree = identity(&fence.worktree)?;
+        agent.insert(park::FIELD, doc! {"$eq": expected.clone()});
+        agent.insert("$expr", park::retained_custody());
+        // The park and its parent still name the runtime binding the receiver accepted.
+        let binding = expected.get_document("binding").ok()?;
+        sandbox.insert("record.runtime", doc! {"$eq": binding.clone()});
+        let mutation = match next {
+            Some(next) => doc! {"$set": {park::FIELD: next.clone()}},
+            None => doc! {"$unset": {park::FIELD: ""}},
+        };
+        Some(ConnectionRetryWrite {
+            fence: RetryWriteFence {
+                owner: fence.owner.clone(),
+                agent,
+                sandbox,
+                workspace,
+                worktree,
+            },
+            mutation: mutation.into(),
+            committed: None,
+        })
+    }
 }
 
-impl MongoSandboxStore {
+impl CoreStore {
     /// Consume an operator retry or a due probe under this owner before any receiver I/O.
     /// A crash after this point leaves the consumed park holding the conversation.
-    pub(crate) async fn claim_retained_inspection(
+    // formal: core — Retire, consume, hold or pass the park before any receiver exchange. | MongoDB driver | Write the consumed park under its due condition, or remove a confirmed one, through the caller's transaction. | agent_inspection_park::rules::recovery_plan
+    pub async fn claim_retained_inspection(
         &self,
+        writer: &impl ConnectionRetryWriter,
         mut observed: ConnectionRetryObservation,
     ) -> Result<ConnectionRetryAdmission, SandboxStoreError> {
         use ConnectionRetryAdmission::{Due, Held, Superseded};
@@ -100,19 +149,15 @@ impl MongoSandboxStore {
             RetainedClaim::Consume { marker, due } => (marker, due),
             RetainedClaim::Retire(confirmed) => {
                 // Cleanup only: this sweep ends, and a later one decides any reconnect.
-                self.replace_retained_marker(&observed, &confirmed, None)
-                    .await?;
+                replace_retained_marker(writer, &observed, &confirmed, None).await?;
                 return Ok(Superseded);
             }
         };
         let committed = committed(agent, &marker, epoch)?;
-        let mut fence = (*observed.fence).clone();
-        fence.agent.insert("$expr", due);
         let mutation = doc! {"$set": {park::FIELD: &marker, WORK_EPOCH: epoch}};
-        if !self
-            .write_connection_retry(&fence, mutation, Some(committed))
-            .await?
-        {
+        let mut write = observed.write(mutation, Some(committed));
+        write.fence.agent.insert("$expr", due);
+        if !writer.write_connection_retry(&write).await? {
             return Ok(Superseded);
         }
         let marker = Bson::Document(marker);
@@ -128,8 +173,10 @@ impl MongoSandboxStore {
     /// custody, then remove it. Returns true once the park is confirmed, removed or
     /// superseded. A confirmed park no longer holds the conversation, and any later sweep
     /// removes it without a receiver exchange.
-    pub(crate) async fn complete_retained_inspection(
+    // formal: core — Confirm the exact consumed park, and once more for each requeue of the same review. | MongoDB driver | Write the confirmation, read the current park after a refusal, then remove the confirmed park. | agent_failure_pacing::retained_connection::rules::requeued_review_continues
+    pub async fn complete_retained_inspection(
         &self,
+        writer: &impl ConnectionRetryWriter,
         observed: &ConnectionRetryObservation,
     ) -> Result<bool, SandboxStoreError> {
         let Some(Bson::Document(marker)) = observed
@@ -149,54 +196,51 @@ impl MongoSandboxStore {
             let mut confirmed = expected.clone();
             confirmed.remove("retry");
             confirmed.insert("inspection_confirmed", true);
-            if self
-                .replace_retained_marker(observed, &expected, Some(&confirmed))
-                .await?
-            {
+            if replace_retained_marker(writer, observed, &expected, Some(&confirmed)).await? {
                 break confirmed;
             }
             // An operator may requeue this same review after its receiver accepted the
             // attachment. That acceptance completes the requeued review too.
-            match self.requeued_review(agent, marker).await? {
-                Some(requeued) if requeued != expected => expected = requeued,
-                _ => {
+            match self.requeued_review(agent, marker, &expected).await? {
+                Some(requeued) => expected = requeued,
+                None => {
                     return self.retained_marker_settled(agent, &expected_custody).await;
                 }
             }
         };
         // The confirmed park no longer holds the conversation; a later sweep removes it.
-        if let Err(error) = self
-            .replace_retained_marker(observed, &confirmed, None)
-            .await
-        {
+        if let Err(error) = replace_retained_marker(writer, observed, &confirmed, None).await {
             tracing::warn!(%error, "Removing a confirmed Agent inspection park failed");
         }
         Ok(true)
     }
 
     /// The consumed review exactly as accepted, with only the operator's requeue added.
+    // formal: core — Return the current park only as a new requeue of the accepted review. | MongoDB driver and BSON | Read and decode the park, then compare it without its retry. | agent_failure_pacing::retained_connection::rules::requeued_review_continues
     async fn requeued_review(
         &self,
         agent: &str,
         accepted: &Document,
+        tried: &Document,
     ) -> Result<Option<Document>, SandboxStoreError> {
-        let Some(mut current) = self.current_retained_marker(agent).await? else {
+        let Some(requeued) = self.current_retained_marker(agent).await? else {
             return Ok(None);
         };
-        if !park::marker_custody(agent, &current)?.flags.retry {
-            return Ok(None);
-        }
-        let requeued = current.clone();
-        current.remove("retry");
-        Ok((&current == accepted).then_some(requeued))
+        let retry = park::marker_custody(agent, &requeued)?.flags.retry;
+        let mut review = requeued.clone();
+        review.remove("retry");
+        let continues =
+            rules::requeued_review_continues(retry, &review == accepted, &requeued == tried);
+        Ok(continues.then_some(requeued))
     }
 
+    // formal: no decision — Read the current park or report a value that is not a document.
     async fn current_retained_marker(
         &self,
         agent: &str,
     ) -> Result<Option<Document>, SandboxStoreError> {
         let row = self
-            .agents
+            .agents()
             .find_one(doc! {"_id": agent})
             .projection(doc! {park::FIELD: 1})
             .await
@@ -210,46 +254,9 @@ impl MongoSandboxStore {
         }
     }
 
-    /// Replace or remove exactly `expected` under the admitting owner and settled custody.
-    async fn replace_retained_marker(
-        &self,
-        observed: &ConnectionRetryObservation,
-        expected: &Document,
-        next: Option<&Document>,
-    ) -> Result<bool, SandboxStoreError> {
-        let identity = |filter: &Document| filter.get("_id").map(|id| doc! {"_id": id.clone()});
-        let fence = &observed.fence;
-        let (Some(mut agent), Some(mut sandbox), Some(workspace), Some(worktree)) = (
-            identity(&fence.agent),
-            identity(&fence.sandbox),
-            identity(&fence.workspace),
-            identity(&fence.worktree),
-        ) else {
-            return Ok(false);
-        };
-        agent.insert(park::FIELD, doc! {"$eq": expected.clone()});
-        agent.insert("$expr", park::retained_custody());
-        // The park and its parent still name the runtime binding the receiver accepted.
-        let Ok(binding) = expected.get_document("binding") else {
-            return Ok(false);
-        };
-        sandbox.insert("record.runtime", doc! {"$eq": binding.clone()});
-        let fence = RetryWriteFence {
-            owner: fence.owner.clone(),
-            agent,
-            sandbox,
-            workspace,
-            worktree,
-        };
-        let mutation = match next {
-            Some(next) => doc! {"$set": {park::FIELD: next.clone()}},
-            None => doc! {"$unset": {park::FIELD: ""}},
-        };
-        self.write_connection_retry(&fence, mutation, None).await
-    }
-
     /// A refused confirmation: the park is settled once it is removed, superseded by another
     /// park, or confirmed. An operator requeue keeps its identity unconfirmed and is not.
+    // formal: core — Settle a refused confirmation by the park that is stored now. | MongoDB driver, BSON and UUID types | Read and decode the park, then compare both custody documents. | agent_failure_pacing::retained_connection::rules::retained_review_settled
     async fn retained_marker_settled(
         &self,
         agent: &str,
@@ -259,15 +266,20 @@ impl MongoSandboxStore {
             return Ok(true);
         };
         let current = park::marker_custody(agent, &current)?;
-        Ok(current.id != expected.id
-            || (current.connection == expected.connection
-                && current.binding == expected.binding
-                && current.flags.inspection_confirmed))
+        Ok(rules::retained_review_settled(
+            current.id.as_u128(),
+            expected.id.as_u128(),
+            current.connection == expected.connection,
+            current.binding == expected.binding,
+            current.flags.inspection_confirmed,
+        ))
     }
 
     /// Record a receiver refusal of this retained recovery under the epoch that admitted it.
-    pub(crate) async fn park_retained_inspection(
+    // formal: core — Park only the refusal of the exact admitting owner. | MongoDB driver and BSON | Build the park, keep an identical one, and write a new one with its probe through the caller's transaction. | agent_failure_pacing::retained_connection::rules::refusal_owner_matches
+    pub async fn park_retained_inspection(
         &self,
+        writer: &impl ConnectionRetryWriter,
         observed: &ConnectionRetryObservation,
         refused: &OwnershipToken,
         failure: OwnershipFailure,
@@ -277,7 +289,7 @@ impl MongoSandboxStore {
         else {
             return Ok(false);
         };
-        if owner != refused {
+        if !rules::refusal_owner_matches(&owner_facts(owner), &owner_facts(refused)) {
             return Ok(false);
         }
         let agent = owner.agent_id.as_str();
@@ -301,8 +313,8 @@ impl MongoSandboxStore {
             value = doc! {"$mergeObjects": [value, {"probe_at": {"$add": ["$$NOW", 60_000_i64]}}]};
         }
         let mutation = vec![doc! {"$set": {park::FIELD: value, WORK_EPOCH: epoch}}];
-        let parked = self
-            .write_connection_retry(&observed.fence, mutation, Some(committed))
+        let parked = writer
+            .write_connection_retry(&observed.write(mutation, Some(committed)))
             .await?;
         if parked {
             park::log_retained_park(&owner.agent_id, &id, epoch, failure);
@@ -311,6 +323,36 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: no decision — Write the marker change, or nothing without a complete captured fence.
+async fn replace_retained_marker(
+    writer: &impl ConnectionRetryWriter,
+    observed: &ConnectionRetryObservation,
+    expected: &Document,
+    next: Option<&Document>,
+) -> Result<bool, SandboxStoreError> {
+    match observed.marker_replacement(expected, next) {
+        Some(write) => writer.write_connection_retry(&write).await,
+        None => Ok(false),
+    }
+}
+
+// formal: no decision — Borrow every field of the owner.
+fn owner_facts(token: &OwnershipToken) -> RetryOwner<'_> {
+    let OwnershipToken {
+        agent_id,
+        instance_id,
+        epoch,
+        protocol,
+    } = token;
+    RetryOwner {
+        agent: agent_id.as_str(),
+        instance: instance_id,
+        epoch: *epoch,
+        protocol: *protocol,
+    }
+}
+
+// formal: no decision — Name the Agent row that one park write leaves behind.
 fn committed(agent: &str, marker: &Document, epoch: i64) -> Result<Document, SandboxStoreError> {
     let id = marker
         .get_str("id")

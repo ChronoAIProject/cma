@@ -107,7 +107,7 @@ impl RecoveryService {
             // Discovery is capped at 32 requests/128KiB. Every candidate is
             // then re-read and bound to its immutable publication in this
             // snapshot while preserving InvalidEvidence vs Unavailable.
-            let requests = discovery::for_agent(&self.store, id).await?;
+            let requests = discovery::for_agent(self.store.core(), id).await?;
             for request in requests {
                 let Some(stored) = receipts::read(&self.store, &agent, &request, &mut scope)
                     .await

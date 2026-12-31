@@ -16,7 +16,6 @@ use std::time::{Duration, SystemTime};
 use super::sandbox_mongo::MongoSandboxStore;
 
 mod claim;
-mod creation_admission;
 mod skill_claim;
 mod startup_claim_transaction;
 
@@ -145,7 +144,7 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::store::AgentCreateAdmission>, SandboxStoreError> {
-        creation_admission::read(self, agent).await
+        self.core().agent_create_admission(agent).await
     }
 
     async fn agent_command_admission_generation(

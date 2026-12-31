@@ -4,9 +4,7 @@ mod accepted_authority;
 mod accepted_service;
 pub(super) mod admission;
 mod authority;
-mod discovery;
 pub(super) mod lineage;
-pub(super) mod observations;
 mod preparation;
 mod receipts;
 mod restart;
@@ -20,6 +18,8 @@ pub(super) mod transactions;
 mod worker;
 mod worker_store;
 
+use cma_core_store::agent_capacity_recovery::discovery;
+pub(super) use cma_core_store::agent_capacity_recovery::observations;
 pub(crate) use discovery::{
     Cursor as RecoveryCursor, Page as RecoveryPage, Stream as RecoveryStream,
 };

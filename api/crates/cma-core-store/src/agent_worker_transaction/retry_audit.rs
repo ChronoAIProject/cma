@@ -1,19 +1,19 @@
 //! Process-local audit age is only a reason to do more verification.
-pub(super) mod telemetry;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use layer2_core::{sandbox::Agent, AgentId};
 
+use rules::{audit_fresh, audit_recent, audits_full, oldest_audit, AuditedAgent};
+
+pub mod rules;
+
 // Approved integrity contract: audit on the next retry at one hour, never an
 // operator-tunable interval. Restart and eviction require the first audit again.
-const AUDIT_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const MAX_AUDITS: usize = 10_000;
-
 #[derive(Default)]
-pub(in crate::store) struct RetryAudits(Mutex<HashMap<AgentId, Audit>>);
+pub struct RetryAudits(Mutex<HashMap<AgentId, Audit>>);
 
 struct Audit {
     creation_key: String,
@@ -22,30 +22,38 @@ struct Audit {
 }
 
 impl RetryAudits {
-    pub(in crate::store) fn recent(&self, agent: &Agent) -> bool {
-        self.0
-            .lock()
-            .expect("retry audit lock poisoned")
-            .get(&agent.id)
-            .is_some_and(|audit| {
-                audit.creation_key == agent.creation_key
-                    && audit.fingerprint == agent.creation_fingerprint
-                    && audit.at.elapsed() < AUDIT_INTERVAL
-            })
+    // formal: core — Compare the recorded incarnation and age with the current Agent. | process clock and mutex | Read the recorded audit and its age under the lock. | agent_worker_transaction::retry_audit::rules::audit_recent
+    pub fn recent(&self, agent: &Agent) -> bool {
+        let audits = self.0.lock().expect("retry audit lock poisoned");
+        audit_recent(
+            audits.get(&agent.id).map(|audit| {
+                let audited = AuditedAgent {
+                    creation_key: &audit.creation_key,
+                    fingerprint: &audit.fingerprint,
+                };
+                (audited, audit.at.elapsed().as_nanos())
+            }),
+            AuditedAgent {
+                creation_key: &agent.creation_key,
+                fingerprint: &agent.creation_fingerprint,
+            },
+        )
     }
 
-    pub(in crate::store) fn record(&self, agent: &Agent, at: Instant) {
+    // formal: core — Drop expired audits, then one oldest audit, only when the map is full. | process clock and mutex | Check the size and the freshness of each audit under the lock before the eviction. | agent_worker_transaction::retry_audit::rules::oldest_audit
+    pub fn record(&self, agent: &Agent, at: Instant) {
         let mut audits = self.0.lock().expect("retry audit lock poisoned");
-        if audits.len() >= MAX_AUDITS {
+        if audits_full(audits.len()) {
             // Eviction can only cause an additional complete audit.
-            audits.retain(|_, audit| audit.at.elapsed() < AUDIT_INTERVAL);
-            if audits.len() >= MAX_AUDITS {
-                if let Some(oldest) = audits
+            audits.retain(|_, audit| audit_fresh(audit.at.elapsed().as_nanos()));
+            if audits_full(audits.len()) {
+                let now = Instant::now();
+                let (ids, ages): (Vec<_>, Vec<_>) = audits
                     .iter()
-                    .min_by_key(|(_, a)| a.at)
-                    .map(|(id, _)| id.clone())
-                {
-                    audits.remove(&oldest);
+                    .map(|(id, audit)| (id.clone(), now.duration_since(audit.at).as_nanos()))
+                    .unzip();
+                if let Some(oldest) = oldest_audit(&ages) {
+                    audits.remove(&ids[oldest]);
                 }
             }
         }
@@ -57,10 +65,5 @@ impl RetryAudits {
                 at,
             },
         );
-    }
-
-    #[cfg(test)]
-    pub(in crate::store) fn expire(&self, agent: &Agent) {
-        self.record(agent, Instant::now() - AUDIT_INTERVAL);
     }
 }

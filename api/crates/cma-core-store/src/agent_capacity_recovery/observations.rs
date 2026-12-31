@@ -7,10 +7,15 @@ use layer2_core::sandbox::agent_capacity_recovery::{
 };
 use mongodb::error::{Error, ErrorKind};
 
-const MAX_TIME_MS_EXPIRED: i32 = 50;
+pub mod rules;
+use rules::{
+    commit_cohort, driver_failure, preflight_cohort, DriverFailure, ReportedCommit,
+    ReportedDisposition,
+};
+pub use rules::{Outcome, Stage};
 
 #[derive(Clone, Copy)]
-pub(in crate::store) enum Phase {
+pub enum Phase {
     Presence,
     AdmittedQuery,
     ExpiredQuery,
@@ -18,6 +23,7 @@ pub(in crate::store) enum Phase {
 }
 
 impl Phase {
+    // formal: no decision — Return the fixed metric label of this phase.
     fn label(self) -> &'static str {
         match self {
             Self::Presence => "presence",
@@ -28,14 +34,15 @@ impl Phase {
     }
 }
 
-pub(in crate::store) struct Observation {
+pub struct Observation {
     phase: Phase,
     outcome: &'static str,
     started: Instant,
 }
 
 impl Observation {
-    pub(in crate::store) fn new(phase: Phase) -> Self {
+    // formal: no decision — Start the timer and report cancellation until a result is set.
+    pub fn new(phase: Phase) -> Self {
         Self {
             phase,
             // A polled operation dropped before a result must remain visible.
@@ -44,38 +51,49 @@ impl Observation {
         }
     }
 
-    pub(in crate::store) fn phase(&mut self, phase: Phase) {
+    // formal: no decision — Replace the reported phase.
+    pub fn phase(&mut self, phase: Phase) {
         self.phase = phase;
     }
 
-    pub(in crate::store) fn complete(&mut self) {
+    // formal: no decision — Set the success label.
+    pub fn complete(&mut self) {
         self.outcome = "success";
     }
 
-    pub(in crate::store) fn absent(&mut self) {
+    // formal: no decision — Set the absent label.
+    pub fn absent(&mut self) {
         self.outcome = "absent";
     }
 
-    pub(in crate::store) fn deadline(&mut self) -> RecoveryError {
+    // formal: no decision — Set the deadline label and return the unavailable error.
+    pub fn deadline(&mut self) -> RecoveryError {
         self.outcome = "deadline";
         RecoveryError::Unavailable
     }
 
-    pub(in crate::store) fn invalid(&mut self) {
+    // formal: no decision — Set the invalid evidence label of the candidate check.
+    pub fn invalid(&mut self) {
         self.phase = Phase::CandidateValidation;
         self.outcome = "invalid_evidence";
     }
 
-    pub(in crate::store) fn driver(&mut self, error: &Error) -> RecoveryError {
-        self.outcome = match error.kind.as_ref() {
-            ErrorKind::Command(error) if error.code == MAX_TIME_MS_EXPIRED => "deadline",
-            _ => "driver",
+    // formal: core — Label an expired server time limit as a deadline and every other failure as a driver failure. | library type | Copy the optional command code from the driver error. | agent_capacity_recovery::observations::rules::driver_failure
+    pub fn driver(&mut self, error: &Error) -> RecoveryError {
+        let command = match error.kind.as_ref() {
+            ErrorKind::Command(error) => Some(error.code),
+            _ => None,
+        };
+        self.outcome = match driver_failure(command) {
+            DriverFailure::Deadline => "deadline",
+            DriverFailure::Driver => "driver",
         };
         RecoveryError::Unavailable
     }
 }
 
 impl Drop for Observation {
+    // formal: no decision — Emit the counter and duration with the current labels.
     fn drop(&mut self) {
         let phase = self.phase.label();
         let outcome = self.outcome;
@@ -88,27 +106,8 @@ impl Drop for Observation {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::store) enum Stage {
-    Scanned,
-    Eligible,
-    Admitted,
-    Completed,
-    Skipped,
-    Blocked,
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::store) enum Outcome {
-    Observed,
-    Committed,
-    Replay,
-    Refused,
-    KnownAbort,
-    Unknown,
-}
-
-pub(in crate::store) fn cohort(stage: Stage, outcome: Outcome) {
+// formal: no decision — Emit one counter with the fixed labels of the supplied stage and outcome.
+pub fn cohort(stage: Stage, outcome: Outcome) {
     let stage = match stage {
         Stage::Scanned => "scanned",
         Stage::Eligible => "eligible",
@@ -130,26 +129,48 @@ pub(in crate::store) fn cohort(stage: Stage, outcome: Outcome) {
     .increment(1);
 }
 
-pub(super) fn preflight(disposition: CapacityRecoveryDisposition) {
+// formal: no decision — Rename each disposition to its proof variant.
+fn reported(disposition: CapacityRecoveryDisposition) -> ReportedDisposition {
     use CapacityRecoveryDisposition as D;
+    use ReportedDisposition as R;
+    match disposition {
+        D::EvidenceRequired => R::EvidenceRequired,
+        D::ContinueOriginalWork => R::ContinueOriginalWork,
+        D::ParentRecoveryRequired => R::ParentRecoveryRequired,
+        D::ParentNotReady => R::ParentNotReady,
+        D::CleanupOnly => R::CleanupOnly,
+        D::TerminalPreserved => R::TerminalPreserved,
+        D::LeaseActive => R::LeaseActive,
+        D::NotCapacityFailure => R::NotCapacityFailure,
+        D::LineageMismatch => R::LineageMismatch,
+        D::InvalidState => R::InvalidState,
+        D::NativeIdentityRequired => R::NativeIdentityRequired,
+        D::HomeIdentityRequired => R::HomeIdentityRequired,
+        D::OpenReceiptRequired => R::OpenReceiptRequired,
+        D::EffectReconciliationRequired => R::EffectReconciliationRequired,
+        D::FailureEvidenceMismatch => R::FailureEvidenceMismatch,
+        D::SourceChanged => R::SourceChanged,
+    }
+}
+
+// formal: core — Count one scanned preflight and its selected cohort. | library type | Rename the disposition and emit the selected labels. | agent_capacity_recovery::observations::rules::preflight_cohort
+pub fn preflight(disposition: CapacityRecoveryDisposition) {
     cohort(Stage::Scanned, Outcome::Observed);
-    let (stage, outcome) = match disposition {
-        D::EvidenceRequired | D::ContinueOriginalWork => (Stage::Eligible, Outcome::Observed),
-        D::CleanupOnly | D::TerminalPreserved | D::NotCapacityFailure => {
-            (Stage::Skipped, Outcome::Observed)
-        }
-        _ => (Stage::Blocked, Outcome::Refused),
-    };
+    let (stage, outcome) = preflight_cohort(reported(disposition));
     cohort(stage, outcome);
 }
 
-pub(super) fn commit<T>(stage: Stage, result: &Result<CommitOutcome<T>, RecoveryError>) {
-    match result {
-        Ok(CommitOutcome::Recorded(_)) => cohort(stage, Outcome::Committed),
-        Ok(CommitOutcome::KnownAbort) => cohort(Stage::Blocked, Outcome::KnownAbort),
-        Ok(CommitOutcome::Unknown) => cohort(Stage::Blocked, Outcome::Unknown),
-        Err(RecoveryError::Unauthorized) => {}
-        Err(_) => cohort(Stage::Blocked, Outcome::Refused),
+// formal: core — Count one commit under its selected cohort. | library type | Rename the commit result and emit the selected labels. | agent_capacity_recovery::observations::rules::commit_cohort
+pub fn commit<T>(stage: Stage, result: &Result<CommitOutcome<T>, RecoveryError>) {
+    let commit = match result {
+        Ok(CommitOutcome::Recorded(_)) => ReportedCommit::Recorded,
+        Ok(CommitOutcome::KnownAbort) => ReportedCommit::KnownAbort,
+        Ok(CommitOutcome::Unknown) => ReportedCommit::Unknown,
+        Err(RecoveryError::Unauthorized) => ReportedCommit::Unauthorized,
+        Err(_) => ReportedCommit::Failed,
+    };
+    if let Some((stage, outcome)) = commit_cohort(stage, commit) {
+        cohort(stage, outcome);
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer3_adapter::owner_protocol::OwnershipPhase;
+use layer3_adapter::owner_protocol::{OwnershipFailureReason, OwnershipPhase};
 
 const AGENT: &str = "agt_fixture";
 

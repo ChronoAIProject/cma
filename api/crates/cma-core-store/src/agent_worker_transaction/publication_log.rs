@@ -1,21 +1,33 @@
 //! Validate and append the exact ordered lifecycle log batch.
-use super::*;
 
-pub(super) fn final_agent_and_logs(
+use cma_kit_mongo::{signed, transactions::is_duplicate_key};
+use layer2_core::sandbox::store::{AgentWorkMutation, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentLogEntry};
+use mongodb::bson::{doc, Document, RawDocumentBuf};
+use mongodb::ClientSession;
+
+use crate::agent_access_requests::worker_rules::exactly_one_match;
+use crate::agent_log_segments::TransactionLogError;
+use crate::CoreStore;
+
+pub mod rules;
+
+// formal: core — Number the original entries after the current head. | Layer 2 Agent | Validate the proposed conversation first, then keep the entry order. | agent_worker_transaction::publication_log::rules::log_position
+pub fn final_agent_and_logs(
     current: &Agent,
     mutation: &AgentWorkMutation,
-) -> Result<(Agent, Vec<AgentLogEntry>), ApplyError> {
+) -> Result<(Agent, Vec<AgentLogEntry>), TransactionLogError> {
     let final_agent = mutation.agent.clone();
     final_agent
         .validate_conversation()
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+        .map_err(|_| TransactionLogError::Domain(SandboxStoreError::Conflict))?;
     let logs = mutation
         .agent_logs
         .iter()
         .enumerate()
         .map(|(offset, kind)| AgentLogEntry {
             agent_id: final_agent.id.clone(),
-            seq: current.conversation.last_seq + offset as u64 + 1,
+            seq: rules::log_position(current.conversation.last_seq, offset),
             appended_at: mutation.appended_at.clone(),
             kind: kind.clone(),
         })
@@ -23,50 +35,58 @@ pub(super) fn final_agent_and_logs(
     Ok((final_agent, logs))
 }
 
-pub(super) async fn insert_logs(
-    store: &MongoSandboxStore,
-    logs: &[mongodb::bson::RawDocumentBuf],
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    for entry in logs {
-        store
-            .agent_log
-            .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-            .insert_one(entry)
-            .session(&mut *session)
-            .await
-            .map_err(|error| {
-                if is_duplicate_key(&error) {
-                    ApplyError::Domain(SandboxStoreError::SequenceConflict)
-                } else {
-                    ApplyError::Driver(error)
-                }
-            })?;
+// formal: core — Report an occupied sequence as the sequence conflict and keep every other error. | MongoDB error types | The driver supplies the error kind and code. | cma_kit_mongo::transactions::rules::duplicate_key
+pub fn append_error(error: mongodb::error::Error) -> TransactionLogError {
+    if is_duplicate_key(&error) {
+        TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
+    } else {
+        TransactionLogError::Driver(error)
     }
-    Ok(())
 }
 
-pub(super) async fn write_recovery_activity(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    update: Document,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let result = store
-        .agents
-        .update_one(
-            doc! {
-                "_id": agent.id.as_str(),
-                "revision": signed(agent.revision, "connection recovery revision")
-                    .map_err(SandboxStoreError::Corrupt).map_err(ApplyError::Domain)?,
-            },
-            update,
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+impl CoreStore {
+    /// Append the prepared rows in order on the caller's session.
+    // formal: no decision — Insert one row after another and stop at the first classified error.
+    pub async fn insert_log_batch(
+        &self,
+        logs: &[RawDocumentBuf],
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        for entry in logs {
+            self.agent_log_rows()
+                .clone_with_type::<RawDocumentBuf>()
+                .insert_one(entry)
+                .session(&mut *session)
+                .await
+                .map_err(append_error)?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Store the reconnection clock beside the exact Agent revision on the caller's session.
+    // formal: core — Require the one Agent at its published revision. | MongoDB | Update by identity and revision. | agent_access_requests::worker_rules::exactly_one_match
+    pub async fn write_recovery_activity(
+        &self,
+        agent: &Agent,
+        update: Document,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        let result = self
+            .agents()
+            .update_one(
+                doc! {
+                    "_id": agent.id.as_str(),
+                    "revision": signed(agent.revision, "connection recovery revision")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                },
+                update,
+            )
+            .session(session)
+            .await
+            .map_err(TransactionLogError::Driver)?;
+        if !exactly_one_match(result.matched_count) {
+            return Err(TransactionLogError::Domain(SandboxStoreError::Conflict));
+        }
+        Ok(())
+    }
 }

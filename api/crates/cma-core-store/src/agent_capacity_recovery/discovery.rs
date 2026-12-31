@@ -9,46 +9,35 @@ use mongodb::{
 };
 
 use super::observations::{Observation, Phase};
-use super::records;
+use crate::CoreStore;
+
 mod agent;
-use crate::store::sandbox_mongo::MongoSandboxStore;
-pub(super) use agent::page as for_agent;
+pub use agent::page as for_agent;
+pub mod rules;
+pub use rules::Stream;
+use rules::{
+    candidate_due, page_has_room, position_advances, seek_accepted, stream_fields,
+    CandidateRequest, CandidateRow, SeekPoint,
+};
 
-pub(crate) const PAGE_SIZE: u32 = 32;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Stream {
-    Admitted,
-    ExpiredLease,
-}
+/// The most candidates in one page.
+pub const PAGE_SIZE: u32 = 32;
 
 #[derive(Debug, Clone)]
-pub(crate) struct Cursor {
+pub struct Cursor {
     stream: Stream,
     at: String,
     key: String,
 }
 
-pub(crate) struct Page {
+pub struct Page {
     pub requests: Vec<RecoveryRequest>,
     pub next: Option<Cursor>,
 }
 
-impl Stream {
-    fn fields(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Admitted => ("admitted", "work.ready_at", "agent_capacity_recovery_due"),
-            Self::ExpiredLease => (
-                "attaching",
-                "work.lease.expires_at",
-                "agent_capacity_recovery_expired",
-            ),
-        }
-    }
-}
-
-pub(super) async fn page(
-    store: &MongoSandboxStore,
+// formal: core — Return one ordered page of due candidates and the position of a full page. | adapter | Read at most 32 projected rows by the stream's index and stop at the first invalid row. | agent_capacity_recovery::discovery::rules::position_advances
+pub async fn page(
+    store: &CoreStore,
     stream: Stream,
     after: Option<&Cursor>,
     now: &str,
@@ -58,9 +47,10 @@ pub(super) async fn page(
         Stream::ExpiredLease => Phase::ExpiredQuery,
     };
     let mut observed = Observation::new(query_phase);
-    let (phase, field, hint) = stream.fields();
+    let (phase, field, hint) = stream_fields(stream);
     let filter = filter(stream, after, now).inspect_err(|_| observed.invalid())?;
-    let mut rows = records::collection(store)
+    let mut rows = store
+        .capacity_recovery_rows()
         .find(filter)
         .sort(doc! {field: 1, "_id": 1})
         .hint(Hint::Name(hint.into()))
@@ -88,47 +78,44 @@ pub(super) async fn page(
             break;
         };
         observed.phase(Phase::CandidateValidation);
-        if requests.len() == PAGE_SIZE as usize {
+        if !page_has_room(requests.len()) {
             observed.invalid();
             return Err(RecoveryError::InvalidEvidence);
         }
         let (request, cursor) =
             candidate(&row, stream, phase, now).inspect_err(|_| observed.invalid())?;
-        if next.as_ref().or(after).is_some_and(|previous: &Cursor| {
-            (cursor.at.as_str(), cursor.key.as_str())
-                <= (previous.at.as_str(), previous.key.as_str())
-        }) {
+        let previous = next
+            .as_ref()
+            .or(after)
+            .map(|previous: &Cursor| (previous.at.as_bytes(), previous.key.as_bytes()));
+        if !position_advances(previous, cursor.at.as_bytes(), cursor.key.as_bytes()) {
             observed.invalid();
             return Err(RecoveryError::InvalidEvidence);
         }
         requests.push(request);
         next = Some(cursor);
     }
-    if requests.len() < PAGE_SIZE as usize {
+    if page_has_room(requests.len()) {
         next = None;
     }
     observed.complete();
     Ok(Page { requests, next })
 }
 
+// formal: core — Build the bounded due filter only for an accepted start position. | library type | Parse both times and borrow the cursor key. | agent_capacity_recovery::discovery::rules::seek_accepted
 fn filter(stream: Stream, after: Option<&Cursor>, now: &str) -> Result<Document, RecoveryError> {
-    if layer2_core::seconds_from_rfc3339(now).is_none() {
+    let point = after.map(|after| SeekPoint {
+        stream: after.stream,
+        at_seconds: layer2_core::seconds_from_rfc3339(&after.at),
+        key: after.key.as_bytes(),
+    });
+    if !seek_accepted(layer2_core::seconds_from_rfc3339(now), stream, point) {
         return Err(RecoveryError::InvalidEvidence);
     }
-    let (phase, field, _) = stream.fields();
+    let (phase, field, _) = stream_fields(stream);
     let mut filter = doc! {"format_version": 2_i64, "work.phase": phase,
     field: {"$lte": now}};
     if let Some(after) = after {
-        if after.stream != stream
-            || layer2_core::seconds_from_rfc3339(&after.at).is_none()
-            || !after.key.starts_with("capacity-recovery:")
-            || after.key.len() != 82
-            || !after.key[18..]
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(RecoveryError::InvalidEvidence);
-        }
         // Each seek carries its equality prefix and due-time bound. Factoring
         // these outside $or lets Mongo filter the cursor after fetching earlier
         // pages, so examined work grows with history despite the result limit.
@@ -142,6 +129,7 @@ fn filter(stream: Stream, after: Option<&Cursor>, now: &str) -> Result<Document,
     Ok(filter)
 }
 
+// formal: core — Accept one stored row only as a due candidate of its own request. | library type | Decode the request and borrow the stored identity, phase and due time. | agent_capacity_recovery::discovery::rules::candidate_due
 fn candidate(
     row: &Document,
     stream: Stream,
@@ -163,14 +151,17 @@ fn candidate(
             .get_str("expires_at")
             .map_err(invalid)?,
     };
-    if row.get_i64("format_version").ok() != Some(2)
-        || row.get_str("_id").ok() != Some(key.as_str())
-        || row.get_str("agent_id").ok() != Some(request.agent_id.as_str())
-        || work.get_str("phase").ok() != Some(phase)
-        || !work.get_i64("revision").is_ok_and(|revision| revision >= 1)
-        || layer2_core::seconds_from_rfc3339(at).is_none()
-        || at > now
-    {
+    if !candidate_due(
+        &CandidateRequest {
+            key: &key,
+            agent: request.agent_id.as_str(),
+        },
+        &stored_row(row, work),
+        phase,
+        at.as_bytes(),
+        layer2_core::seconds_from_rfc3339(at),
+        now.as_bytes(),
+    ) {
         return Err(RecoveryError::InvalidEvidence);
     }
     Ok((
@@ -181,6 +172,17 @@ fn candidate(
             key,
         },
     ))
+}
+
+// formal: no decision — Borrow the stored identity fields; a missing or differently typed field is absent.
+fn stored_row<'a>(row: &'a Document, work: &'a Document) -> CandidateRow<'a> {
+    CandidateRow {
+        format: row.get_i64("format_version").ok(),
+        key: row.get_str("_id").ok(),
+        agent: row.get_str("agent_id").ok(),
+        phase: work.get_str("phase").ok(),
+        revision: work.get_i64("revision").ok(),
+    }
 }
 
 #[cfg(test)]

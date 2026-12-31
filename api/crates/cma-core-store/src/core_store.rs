@@ -21,6 +21,19 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
     }
 
+    // formal: no decision — Construct the existing majority handle for the retained Agent operations.
+    pub(crate) fn lifecycle_operation_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "agent_lifecycle_operations")
+    }
+
+    // formal: no decision — Construct the existing majority handle for capacity recovery work.
+    pub(crate) fn capacity_recovery_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(
+            &self.database,
+            crate::agent_capacity_recovery::COLLECTION,
+        )
+    }
+
     // formal: no decision — Construct the existing majority handle for the owned command collection.
     pub(crate) fn command_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, AGENT_COMMANDS)
@@ -61,9 +74,14 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
     }
 
+    // formal: no decision — Construct the existing majority handle for Workspace rows.
+    pub(crate) fn workspace_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
+    }
+
     // formal: no decision — Construct the existing majority handle for Worktree rows.
     pub(crate) fn worktree_rows(&self) -> Collection<Document> {
-        cma_kit_mongo::majority_collection(&self.database, "worktrees")
+        cma_kit_mongo::majority_collection(&self.database, WORKTREES)
     }
 
     // formal: no decision — Construct the existing default handle for the tombstone write.
@@ -98,6 +116,8 @@ pub const AGENTS: &str = "agents";
 pub const SANDBOXES: &str = "sandboxes";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
+pub(crate) const WORKSPACES: &str = "workspaces";
+pub(crate) const WORKTREES: &str = "worktrees";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const SANDBOX_EVENTS: &str = "sandbox_events";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

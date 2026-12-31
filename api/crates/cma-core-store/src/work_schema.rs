@@ -9,6 +9,16 @@ mod legacy_work_step;
 pub mod numbered_phase;
 pub mod settled_rollback;
 
+/// Renewed work authority started with version three.
+pub const RENEWED_VERSION: i64 = 3;
+/// Version four is the first envelope that may contain the strict warm
+/// installation proof. Older renewed readers must refuse it before decoding.
+pub const PREPARED_VERSION: i64 = 4;
+/// The Sandbox record contains authoritative image-selection provenance.
+pub const RUNTIME_IMAGE_ORIGIN_VERSION: i64 = 6;
+/// An explicitly selected image can carry managed Machine release authority.
+pub const MANAGED_MACHINE_ORIGIN_VERSION: i64 = 7;
+
 pub use checkpoint_capture::normalize_checkpoint_capture;
 pub use checkpoint_capture::rules as checkpoint_capture_rules;
 pub use legacy_work_step::rules as historical_step_rules;

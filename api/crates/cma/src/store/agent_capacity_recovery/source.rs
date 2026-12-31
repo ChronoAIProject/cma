@@ -2,7 +2,7 @@
 use cma_core_store::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_capacity_recovery::{
-        agent_fence::recovery_agent_fence_filter,
+        agent_fence::agent_envelope_filter,
         checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
     },
     agent_log_segments::writer_plan::SourceFormat,
@@ -29,7 +29,7 @@ use crate::store::{
         transaction_scope::TransactionScope,
     },
     agents::read_agent,
-    sandbox_mongo::{signed, MongoSandboxStore},
+    sandbox_mongo::MongoSandboxStore,
 };
 
 /// Both the preflight and final publication must prove the source from their
@@ -214,15 +214,7 @@ pub(in crate::store) fn envelope_filter(
     if read_agent(row)? != *agent {
         return Err(SandboxStoreError::Conflict);
     }
-    let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
-    Ok(recovery_agent_fence_filter(
-        agent.id.as_str(),
-        agent.owner.as_str(),
-        agent.sandbox_id.as_str(),
-        number(agent.revision, "recovery Agent revision")?,
-        number(agent.conversation.last_seq, "recovery Agent head")?,
-        row,
-    ))
+    agent_envelope_filter(agent, row)
 }
 
 pub(in crate::store) async fn fence_agent(

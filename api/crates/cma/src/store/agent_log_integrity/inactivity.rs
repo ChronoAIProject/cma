@@ -4,7 +4,6 @@ use crate::store::{
     agent_capacity_recovery::source::envelope_filter,
     agent_log_segments::read_format,
     agents::read_agent,
-    connection_recovery_activity,
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
@@ -17,6 +16,7 @@ use cma_core_store::agent_log_storage::inactivity::{
     decode_progress, encode_progress, inactivity_page_rows, inactivity_page_sizes,
     inactivity_point_size, invalid, Progress, PROGRESS_FIELD,
 };
+use cma_core_store::connection_recovery_activity;
 use layer2_core::sandbox::SandboxAgentLogActivity;
 use mongodb::ClientSession;
 

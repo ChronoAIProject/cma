@@ -1,16 +1,18 @@
 //! Bounded indexed pre-probes that narrow Agent work discovery to active arms and filters.
-use super::discovery::{acquisition_cooldown, startup_candidate};
+use super::discovery::{acquisition_cooldown, startup_candidate, DiscoveryContext};
+use super::discovery_rules::{discovery_index, WorkIndex};
 use super::*;
+use crate::core_store::{SANDBOXES, WORKSPACES};
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::options::Hint;
 
-pub(super) const DUE_WORK_INDEX: &str = "agents_due_work";
-pub(super) const PACED_WORK_INDEX: &str = "agents_paced_work";
+pub const DUE_WORK_INDEX: &str = "agents_due_work";
+pub const PACED_WORK_INDEX: &str = "agents_paced_work";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::store) struct DiscoveryScope {
+pub struct DiscoveryScope {
     pub ordinary: bool,
     pub paced: bool,
     pub inspection_park: bool,
@@ -18,33 +20,39 @@ pub(in crate::store) struct DiscoveryScope {
 }
 
 impl DiscoveryScope {
-    pub(in crate::store) fn all(store: &MongoSandboxStore) -> Self {
+    // formal: no decision — Select both arms and every enabled marker.
+    pub fn all(context: &DiscoveryContext) -> Self {
         Self {
             ordinary: true,
             paced: true,
-            inspection_park: store.agent_inspection_parking,
-            ownership_hints: store.ownership_retry_hints_active(),
+            inspection_park: context.inspection_park,
+            ownership_hints: context.ownership_hints,
         }
     }
 
-    pub(in crate::store) fn is_empty(self) -> bool {
-        !self.ordinary && !self.paced
+    // formal: core — A scope without either arm is empty. | DiscoveryScope | Pass both arms. | agent_failure_pacing::discovery_rules::discovery_index
+    pub fn is_empty(self) -> bool {
+        discovery_index(self.ordinary, self.paced).is_none()
     }
 }
 
 /// Pin the outer discovery scan to the exact matching work index so MongoDB's
 /// planner never falls back to `_id_` ordering or multi-index enumeration.
-pub(in crate::store) fn pipeline_hint(scope: DiscoveryScope) -> Option<Hint> {
-    if scope.ordinary {
-        Some(Hint::Name(DUE_WORK_INDEX.into()))
-    } else if scope.paced {
-        Some(Hint::Name(PACED_WORK_INDEX.into()))
-    } else {
-        None
-    }
+// formal: core — Name the index of the outer scan. | MongoDB index hint | Render the selected index name. | agent_failure_pacing::discovery_rules::discovery_index
+pub fn pipeline_hint(scope: DiscoveryScope) -> Option<Hint> {
+    discovery_index(scope.ordinary, scope.paced).map(|index| {
+        Hint::Name(
+            match index {
+                WorkIndex::Due => DUE_WORK_INDEX,
+                WorkIndex::Paced => PACED_WORK_INDEX,
+            }
+            .into(),
+        )
+    })
 }
 
-pub(super) fn pacing_latest(now: &str) -> String {
+// formal: no decision — Add the longest delay to the current time.
+pub fn pacing_latest(now: &str) -> String {
     layer2_core::seconds_from_rfc3339(now)
         .map(|seconds| {
             layer2_core::rfc3339_at(
@@ -54,6 +62,7 @@ pub(super) fn pacing_latest(now: &str) -> String {
         .unwrap_or_else(|| now.to_owned())
 }
 
+// formal: no decision — Build the shared condition of pending, unstarted-excluded work.
 fn probe_base(now: &str, include_claimed: bool) -> Document {
     let mut filter = doc! {
         "document_schema_version": {"$in": [1_i64, 2_i64]},
@@ -72,13 +81,15 @@ fn probe_base(now: &str, include_claimed: bool) -> Document {
     filter
 }
 
-pub(super) fn ordinary_probe_filter(now: &str, include_claimed: bool) -> Document {
+// formal: no decision — Build the due work condition.
+pub fn ordinary_probe_filter(now: &str, include_claimed: bool) -> Document {
     let mut filter = probe_base(now, include_claimed);
     filter.insert("work_ready_at", doc! {"$lte": now});
     filter
 }
 
-pub(super) fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool) -> Document {
+// formal: no decision — Build the delayed work condition.
+pub fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool) -> Document {
     let mut filter = probe_base(now, include_claimed);
     filter.insert(
         format!("{FIELD}.until"),
@@ -87,7 +98,8 @@ pub(super) fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool)
     filter
 }
 
-pub(super) fn marker_probe_filter(field: &str) -> Document {
+// formal: no decision — Build the presence condition of one marker.
+pub fn marker_probe_filter(field: &str) -> Document {
     doc! {
         "work_pending": true,
         "op_lease.op_kind": {"$ne": "start_agent"},
@@ -95,82 +107,76 @@ pub(super) fn marker_probe_filter(field: &str) -> Document {
     }
 }
 
-async fn exists(
-    collection: &mongodb::Collection<Document>,
-    filter: Document,
-    index: &str,
-) -> Result<bool, SandboxStoreError> {
-    collection
-        .find_one(filter)
-        .hint(Hint::Name(index.into()))
-        .projection(doc! {"_id": 1})
-        .await
-        .map(|row| row.is_some())
-        .map_err(unavailable)
-}
-
-async fn optional_marker_exists(
-    enabled: bool,
-    collection: &mongodb::Collection<Document>,
-    field: &str,
-) -> Result<bool, SandboxStoreError> {
-    if !enabled {
-        return Ok(false);
+impl CoreStore {
+    // formal: no decision — Read at most one identity through the named index.
+    async fn work_exists(&self, filter: Document, index: &str) -> Result<bool, SandboxStoreError> {
+        self.agents()
+            .find_one(filter)
+            .hint(Hint::Name(index.into()))
+            .projection(doc! {"_id": 1})
+            .await
+            .map(|row| row.is_some())
+            .map_err(unavailable)
     }
-    exists(collection, marker_probe_filter(field), DUE_WORK_INDEX).await
-}
 
-/// Probe the indexed candidate arms first, then advisory marker presence only
-/// when at least one due or paced arm exists. Claims and preflight still
-/// revalidate the exact document atomically if a marker is written concurrently.
-pub(in crate::store) async fn probe_scope(
-    store: &MongoSandboxStore,
-    now: &str,
-    include_claimed: bool,
-) -> Result<DiscoveryScope, SandboxStoreError> {
-    let latest = pacing_latest(now);
-    let (ordinary, paced) = tokio::try_join!(
-        exists(
-            &store.agents,
-            ordinary_probe_filter(now, include_claimed),
-            DUE_WORK_INDEX,
-        ),
-        exists(
-            &store.agents,
-            paced_probe_filter(now, &latest, include_claimed),
-            PACED_WORK_INDEX,
-        ),
-    )?;
-    if !ordinary && !paced {
-        return Ok(DiscoveryScope {
-            ordinary: false,
-            paced: false,
-            inspection_park: false,
-            ownership_hints: false,
-        });
+    // formal: no decision — Skip the marker read of a disabled feature.
+    async fn optional_marker_exists(
+        &self,
+        enabled: bool,
+        field: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        if !enabled {
+            return Ok(false);
+        }
+        self.work_exists(marker_probe_filter(field), DUE_WORK_INDEX)
+            .await
     }
-    let (inspection_park, ownership_hints) = tokio::try_join!(
-        optional_marker_exists(
-            store.agent_inspection_parking,
-            &store.agents,
-            crate::store::agent_inspection_park::FIELD,
-        ),
-        optional_marker_exists(
-            store.ownership_retry_hints_active(),
-            &store.agents,
-            super::ownership::FIELD,
-        ),
-    )?;
-    Ok(DiscoveryScope {
-        ordinary,
-        paced,
-        inspection_park,
-        ownership_hints,
-    })
+
+    /// Probe the indexed candidate arms first, then advisory marker presence only
+    /// when at least one due or paced arm exists. Claims and preflight still
+    /// revalidate the exact document atomically if a marker is written concurrently.
+    // formal: core — Read the markers only when one arm has work. | MongoDB | Read both arms together, then both enabled markers together. | agent_failure_pacing::discovery_rules::discovery_index
+    pub async fn probe_agent_work(
+        &self,
+        context: &DiscoveryContext,
+        now: &str,
+        include_claimed: bool,
+    ) -> Result<DiscoveryScope, SandboxStoreError> {
+        let latest = pacing_latest(now);
+        let (ordinary, paced) = tokio::try_join!(
+            self.work_exists(ordinary_probe_filter(now, include_claimed), DUE_WORK_INDEX),
+            self.work_exists(
+                paced_probe_filter(now, &latest, include_claimed),
+                PACED_WORK_INDEX,
+            ),
+        )?;
+        if discovery_index(ordinary, paced).is_none() {
+            return Ok(DiscoveryScope {
+                ordinary: false,
+                paced: false,
+                inspection_park: false,
+                ownership_hints: false,
+            });
+        }
+        let (inspection_park, ownership_hints) = tokio::try_join!(
+            self.optional_marker_exists(
+                context.inspection_park,
+                crate::agent_inspection_park::FIELD,
+            ),
+            self.optional_marker_exists(context.ownership_hints, super::ownership::FIELD),
+        )?;
+        Ok(DiscoveryScope {
+            ordinary,
+            paced,
+            inspection_park,
+            ownership_hints,
+        })
+    }
 }
 
-pub(super) fn startup_pipeline(
-    store: &MongoSandboxStore,
+// formal: no decision — Build the bounded startup page with its parent and custody joins.
+pub fn startup_pipeline(
+    owned: bool,
     scope: &WorkScope<'_>,
     now: SystemTime,
     after: Option<&ScopedCursor<(String, AgentId)>>,
@@ -250,7 +256,7 @@ pub(super) fn startup_pipeline(
         first.insert("$nor", excluded);
     }
     let mut stages = vec![doc! {"$match": first}];
-    if store.agent_ownership.is_some() {
+    if owned {
         let foreign_instance = if terminated_owners.is_empty() {
             doc! {"$type": "string", "$ne": scope.member_instance_id}
         } else {
@@ -272,8 +278,8 @@ pub(super) fn startup_pipeline(
         ]);
     }
     for (collection, field, status) in [
-        (store.sandboxes.name(), "sandbox_id", "active"),
-        (store.workspaces.name(), "workspace_id", "ready"),
+        (SANDBOXES, "sandbox_id", "active"),
+        (WORKSPACES, "workspace_id", "ready"),
     ] {
         let readiness = if field == "sandbox_id" {
             doc! {"record.runtime": {"$type": "object"}}
@@ -307,6 +313,7 @@ pub(super) fn startup_pipeline(
     stages
 }
 
+// formal: no decision — Build an unstarted Agent whose operation deadline is ahead.
 fn startup_before_deadline() -> Document {
     let mut candidate = startup_candidate();
     candidate.insert(
@@ -316,46 +323,10 @@ fn startup_before_deadline() -> Document {
     candidate
 }
 
+// formal: no decision — Build the exact startup match for one refused acquisition.
 fn startup_acquisition_cooldown(
     (id, work): (&AgentId, &layer2_core::sandbox::store::PendingAgentWork),
 ) -> Option<Document> {
     let exact = acquisition_cooldown((id, work))?;
     Some(doc! {"$and": [startup_before_deadline(), exact]})
-}
-
-#[cfg(test)]
-pub(in crate::store) async fn assert_bad_startup_row_does_not_hide_next(
-    store: &MongoSandboxStore,
-    agent: &layer2_core::sandbox::Agent,
-    scope: &layer2_core::agent_ownership::WorkScope<'_>,
-    now: std::time::SystemTime,
-) {
-    use layer2_core::sandbox::store::AgentWorkerStore;
-    let healthy_bucket = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
-    let bad_bucket = (healthy_bucket + 1) % layer2_core::SHARD_BUCKET_COUNT;
-    let mut buckets = [healthy_bucket, bad_bucket];
-    buckets.sort_unstable();
-    let scope = layer2_core::agent_ownership::WorkScope {
-        buckets: &buckets,
-        ..*scope
-    };
-    let id = "000-incorrect-shard";
-    store.agents.insert_one(doc! {
-        "_id": id, "owner": agent.owner.as_str(), "sandbox_id": agent.sandbox_id.as_str(),
-        "workspace_id": agent.workspace_id.as_str(), "worktree_id": "fixture-invalid-worktree",
-        "creation_key": "fixture-invalid-creation", "status": "starting", "shard_id": i32::from(bad_bucket),
-        "work_ready_at": &agent.work.ready_at, "op_lease": {"op_kind": "start_agent",
-            "owner_member": "unclaimed", "lease_until_ms": 0_i64},
-    }).await.unwrap();
-    let empty = Default::default();
-    let filter = AgentWorkDiscovery::new(&empty, StartupWorkFilter::All);
-    let page = store.due_in(&scope, now, None, 1, filter).await.unwrap();
-    assert!(page.candidates.is_empty());
-    let next = page.next.expect("the skipped row consumed one scan slot");
-    let page = store
-        .due_in(&scope, now, Some(&next), 1, filter)
-        .await
-        .unwrap();
-    assert_eq!(page.candidates[0].id, agent.id);
-    store.agents.delete_one(doc! {"_id": id}).await.unwrap();
 }

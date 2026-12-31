@@ -36,10 +36,10 @@ fn hint() -> Document {
 #[test]
 fn exact_fixed_interval_excludes_future_and_expired_observations() {
     let hint = Hint::read(&doc! {FIELD: hint()}).unwrap();
-    assert!(!hint.active(DateTime::from_millis(999)));
-    assert!(hint.active(DateTime::from_millis(1000)));
-    assert!(hint.active(DateTime::from_millis(60999)));
-    assert!(!hint.active(DateTime::from_millis(61000)));
+    assert_eq!(hint.time(DateTime::from_millis(999)), HoldTime::Future);
+    assert_eq!(hint.time(DateTime::from_millis(1000)), HoldTime::Held);
+    assert_eq!(hint.time(DateTime::from_millis(60999)), HoldTime::Held);
+    assert_eq!(hint.time(DateTime::from_millis(61000)), HoldTime::Expired);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn malformed_unknown_oversized_and_overflow_hints_are_inert() {
 #[test]
 fn ownership_retry_hint_diagnostics_do_not_inherit_private_request_fields() {
     use std::io::Write;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     #[derive(Clone)]
     struct Output(Arc<Mutex<Vec<u8>>>);
     impl Write for Output {
