@@ -24,4 +24,44 @@ verus! {
         &&& (result is DifferentOutcome) <==> original_owner && original_fingerprint && recorded && !same_outcome
         &&& (result is Confirmed) <==> original_owner && original_fingerprint && same_outcome
     }
+
+    pub open spec fn claim_time_elapsed_rule(deadline_ms: i64, observed_ns: i128, elapsed: bool) -> bool {
+        elapsed <==> (deadline_ms as int) * 1_000_000 <= observed_ns as int
+    }
+
+    pub open spec fn reservation_decision_rule<O>(
+        stored: Option<ReservationEvidence<'_, O>>, fingerprint: &[u8], observed_ns: i128,
+        decision: ReservationDecision<O>,
+    ) -> bool {
+        let completed = stored matches Some(row) && row.outcome is Some;
+        let expires = completed && (match stored->0.expires_at_ms {
+            Some(at) => (at as int) * 1_000_000 <= observed_ns as int,
+            None => false,
+        });
+        let in_use = stored is Some && !expires;
+        let has_width = in_use && stored->0.fingerprint@.len() == 32;
+        let exact = has_width && stored->0.fingerprint@ == fingerprint@;
+        let unfinished = exact && !completed;
+        let recovering = unfinished && stored->0.recovery_required;
+        let fresh = unfinished && (match stored->0.lease_expires_at_ms {
+            Some(until) => (observed_ns as int) < (until as int) * 1_000_000,
+            None => false,
+        });
+        &&& (decision is RetryMissing) <==> stored is None
+        &&& (decision is ExpireCompleted) <==> expires
+        &&& (decision is MalformedFingerprint) <==> in_use && !has_width
+        &&& (match decision {
+            ReservationDecision::MalformedFingerprint { width } => width == stored->0.fingerprint@.len(),
+            _ => true,
+        })
+        &&& (decision is ChangedFingerprint) <==> has_width && !exact
+        &&& (decision is Complete) <==> exact && completed
+        &&& (match decision {
+            ReservationDecision::Complete(bytes) => bytes == stored->0.outcome->0,
+            _ => true,
+        })
+        &&& (decision is RecoveryRequired) <==> recovering
+        &&& (decision is Pending) <==> unfinished && !recovering && fresh
+        &&& (decision is FenceForRecovery) <==> unfinished && !recovering && !fresh
+    }
 }
