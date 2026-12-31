@@ -488,3 +488,157 @@ pub fn startup_batch_prefix(succeeded: &[bool]) -> usize {
     }
     index
 }
+
+// Rule — Record one saturated attempt and announce it only when no first attempt has been announced.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_update_attempt_rule(previous, announced, result)))]
+pub fn direct_update_attempt(previous: u32, announced: bool) -> (u32, bool) {
+    (previous.saturating_add(1), !announced)
+}
+
+// Rule — Preserve a deadline already past. Otherwise keep the earlier of the existing deadline and the remaining sixty-second admission budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_update_deadline_rule(elapsed_nanos, previous_nanos, result)))]
+pub fn direct_update_deadline(elapsed_nanos: u128, previous_nanos: Option<u128>) -> Option<u64> {
+    let Some(previous) = previous_nanos else {
+        return None;
+    };
+    let remaining = 60_000_000_000u128.saturating_sub(elapsed_nanos);
+    Some(previous.min(remaining) as u64)
+}
+
+// Rule — Choose the earliest due entry, resolving equal times in the original key order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_ready_index_rule(elapsed, result)))]
+pub fn direct_ready_index(elapsed: &[Option<u128>]) -> Option<usize> {
+    let mut selected: Option<(usize, u128)> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= elapsed.len(),
+        match selected {
+            None => forall|i: int| 0 <= i < index ==> (#[trigger] elapsed@[i]).is_none(),
+            Some((choice, age)) => choice < index && direct_ready_winner(elapsed@, index as int, choice as int, age),
+        },
+        decreases elapsed.len() - index,
+    ))]
+    while index < elapsed.len() {
+        if let Some(age) = elapsed[index] {
+            match selected {
+                Some((_, earlier_age)) if earlier_age >= age => {}
+                _ => selected = Some((index, age)),
+            }
+        }
+        index += 1;
+    }
+    match selected {
+        Some((choice, _)) => Some(choice),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectQueueIngest {
+    Keep,
+    Wake,
+    Insert { budget_ns: u64 },
+    Full,
+}
+
+// Rule — Existing hints are coalesced before the queue cap. Only a future retry advances to now. A new key may enter below the cap with the exact admission budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_queue_ingest_rule(existing, size, result)))]
+pub fn direct_queue_ingest(existing: Option<i128>, size: usize) -> DirectQueueIngest {
+    match existing {
+        Some(remaining) if remaining > 0 => DirectQueueIngest::Wake,
+        Some(_) => DirectQueueIngest::Keep,
+        None if size >= 1024 => DirectQueueIngest::Full,
+        None => DirectQueueIngest::Insert {
+            budget_ns: 60_000_000_000,
+        },
+    }
+}
+
+// Rule — Select the earliest retry in the supplied key order, including past and exact current timestamps.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_wakeup_index_rule(times, result)))]
+pub fn direct_wakeup_index(times: &[i128]) -> Option<usize> {
+    if times.is_empty() {
+        return None;
+    }
+    let mut choice = 0;
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < index <= times.len(),
+        choice < index,
+        forall|i: int| 0 <= i < index
+            ==> (#[trigger] times@[i]) >= times@[choice as int]
+                && (times@[i] == times@[choice as int] ==> choice <= i),
+        decreases times.len() - index,
+    ))]
+    while index < times.len() {
+        if times[index] < times[choice] {
+            choice = index;
+        }
+        index += 1;
+    }
+    Some(choice)
+}
+
+// Rule — Express the exact duration on either side of a common clock origin without narrowing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_timer_coordinate_rule(seconds, nanos, future, result)))]
+pub fn direct_timer_coordinate(seconds: u64, nanos: u32, future: bool) -> i128 {
+    let total = (seconds as i128) * 1_000_000_000 + nanos as i128;
+    if future {
+        total
+    } else {
+        -total
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectQueueProgress {
+    pub attempts: u32,
+    pub announced: bool,
+    pub deadline: i128,
+    pub wake: i128,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectQueueFinish {
+    Ignore,
+    Expired,
+    Full,
+    Insert,
+    Merge {
+        attempts: u32,
+        announced: bool,
+        keep_deadline: bool,
+        keep_wake: bool,
+    },
+}
+
+// Rule — Requeue only a deferred result strictly before its deadline. An existing key merges the greater count, any announcement and the earlier deadline and wake, even at capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_queue_finish_rule(entry, retry, existing, size, result)))]
+pub fn direct_queue_finish(
+    entry: DirectQueueProgress,
+    retry: Option<i128>,
+    existing: Option<DirectQueueProgress>,
+    size: usize,
+) -> DirectQueueFinish {
+    let Some(retry) = retry else {
+        return DirectQueueFinish::Ignore;
+    };
+    if retry >= entry.deadline {
+        return DirectQueueFinish::Expired;
+    }
+    if let Some(existing) = existing {
+        DirectQueueFinish::Merge {
+            attempts: existing.attempts.max(entry.attempts),
+            announced: existing.announced || entry.announced,
+            keep_deadline: existing.deadline <= entry.deadline,
+            keep_wake: existing.wake <= retry,
+        }
+    } else if size >= 1024 {
+        DirectQueueFinish::Full
+    } else {
+        DirectQueueFinish::Insert
+    }
+}

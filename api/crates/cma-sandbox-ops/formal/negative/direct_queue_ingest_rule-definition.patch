@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -257,3 +257,3 @@
+         DirectQueueIngest::Wake => existing.is_some() && existing.unwrap() > 0,
+-        DirectQueueIngest::Insert { budget_ns } => existing.is_none() && size < 1024 && budget_ns == 60_000_000_000,
++        DirectQueueIngest::Insert { budget_ns } => existing.is_none() && size <= 1024 && budget_ns == 60_000_000_000,
+         DirectQueueIngest::Full => existing.is_none() && size >= 1024,

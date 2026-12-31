@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -283,3 +283,3 @@
+         DirectQueueFinish::Full => timely && existing.is_none() && size >= 1024,
+-        DirectQueueFinish::Insert => timely && existing.is_none() && size < 1024,
++        DirectQueueFinish::Insert => retry.is_some() && retry.unwrap() <= entry.deadline && existing.is_none() && size < 1024,
+         DirectQueueFinish::Merge { attempts, announced, keep_deadline, keep_wake } => timely

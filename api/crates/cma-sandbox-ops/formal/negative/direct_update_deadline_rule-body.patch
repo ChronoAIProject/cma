@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -471,3 +471,3 @@
+     let remaining = 60_000_000_000u128.saturating_sub(elapsed_nanos);
+-    Some(previous.min(remaining) as u64)
++    Some(remaining as u64)
+ }

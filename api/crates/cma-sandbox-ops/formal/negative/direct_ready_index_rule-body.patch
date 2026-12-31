@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -498,1 +498,1 @@
+-        Some((choice, _)) => Some(choice),
++        Some((choice, _)) => None,

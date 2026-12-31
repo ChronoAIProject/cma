@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -267,3 +267,3 @@
+                 ==> (#[trigger] times@[i]) >= times@[choice as int]
+-                    && (times@[i] == times@[choice as int] ==> choice <= i)),
++                    ),
+     }

@@ -1091,3 +1091,63 @@ mod lifecycle_bootstrap_client;
 mod title_schedule_client;
 
 include!("startup_targets.rs");
+
+pub fn check_direct_update_attempt_rule() {
+    let first = direct_update_attempt(0, false);
+    assert(first == (1, true));
+    let capped = direct_update_attempt(u32::MAX, true);
+    assert(capped == (u32::MAX, false)); // checks direct_update_attempt_rule with check_direct_update_attempt_rule in direct_update_budget::only_the_first_attempt_is_announced
+}
+pub fn check_direct_update_deadline_rule() {
+    let past = direct_update_deadline(0, None);
+    assert(past.is_none());
+    let smaller = direct_update_deadline(0, Some(7));
+    assert(smaller == Some(7));
+    let exhausted = direct_update_deadline(60_000_000_000, Some(100));
+    assert(exhausted == Some(0)); // checks direct_update_deadline_rule with check_direct_update_deadline_rule in direct_update_budget::admission_budget_shortens_the_existing_deadline
+    let remaining = direct_update_deadline(59_999_999_993, Some(100));
+    assert(remaining == Some(7));
+}
+pub fn check_direct_ready_index_rule() {
+    let samples: &[Option<u128>] = &[None, Some(7), Some(7)];
+    let selected = direct_ready_index(samples);
+    assert(selected == Some(1)); // checks direct_ready_index_rule with check_direct_ready_index_rule in direct_update_budget::ready_selection_preserves_time_then_key_order
+    let future: &[Option<u128>] = &[None, None];
+    let selected = direct_ready_index(future);
+    assert(selected.is_none());
+}
+pub fn check_direct_queue_ingest_rule() {
+    let existing = direct_queue_ingest(Some(1), 1024);
+    assert(existing is Wake);
+    let current = direct_queue_ingest(Some(0), 1024);
+    assert(current is Keep);
+    let new_key = direct_queue_ingest(None, 1023);
+    assert(match new_key { DirectQueueIngest::Insert { budget_ns } => budget_ns == 60_000_000_000, _ => false });
+    let full = direct_queue_ingest(None, 1024);
+    assert(full is Full); // checks direct_queue_ingest_rule with check_direct_queue_ingest_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+}
+pub fn check_direct_wakeup_index_rule() {
+    let times = &[1i128, -2i128, -2i128, 0i128];
+    assert(times@[0] == 1 && times@[1] == -2 && times@[2] == -2 && times@[3] == 0);
+    let next = direct_wakeup_index(times);
+    assert(next == Some(1)); // checks direct_wakeup_index_rule with check_direct_wakeup_index_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+    let empty = direct_wakeup_index(&[]);
+    assert(empty.is_none());
+}
+pub fn check_direct_timer_coordinate_rule() {
+    let future = direct_timer_coordinate(7, 5, true);
+    assert(future == 7_000_000_005);
+    let earlier = direct_timer_coordinate(7, 5, false);
+    assert(earlier == -7_000_000_005); // checks direct_timer_coordinate_rule with check_direct_timer_coordinate_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+}
+pub fn check_direct_queue_finish_rule() {
+    let entry = DirectQueueProgress { attempts: 7, announced: true, deadline: 100, wake: 20 };
+    let other = DirectQueueProgress { attempts: 2, announced: false, deadline: 90, wake: 30 };
+    let merged = direct_queue_finish(entry, Some(25), Some(other), 1024);
+    assert(merged == (DirectQueueFinish::Merge { attempts: 7, announced: true, keep_deadline: true, keep_wake: false }));
+    let expired = direct_queue_finish(entry, Some(100), None, 0);
+    assert(expired is Expired); // checks direct_queue_finish_rule with check_direct_queue_finish_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+    let ignored = direct_queue_finish(entry, None, None, 0);
+    assert(ignored is Ignore);
+}
+}

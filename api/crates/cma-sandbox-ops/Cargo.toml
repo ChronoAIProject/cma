@@ -3689,3 +3689,37 @@ items = [
     "title_scheduler::TitleScheduleWork::candidates",
     "title_scheduler::TitleScheduleWork::run_one",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound direct update admission, order queued requests and merge exact retry deadlines."
+items = [
+    "operation_rules::DirectQueueFinish",
+    "operation_rules::DirectQueueFinish::Expired",
+    "operation_rules::DirectQueueFinish::Full",
+    "operation_rules::DirectQueueFinish::Ignore",
+    "operation_rules::DirectQueueFinish::Insert",
+    "operation_rules::DirectQueueFinish::Merge",
+    "operation_rules::DirectQueueFinish::Merge::announced",
+    "operation_rules::DirectQueueFinish::Merge::attempts",
+    "operation_rules::DirectQueueFinish::Merge::keep_deadline",
+    "operation_rules::DirectQueueFinish::Merge::keep_wake",
+    "operation_rules::DirectQueueIngest",
+    "operation_rules::DirectQueueIngest::Full",
+    "operation_rules::DirectQueueIngest::Insert",
+    "operation_rules::DirectQueueIngest::Insert::budget_ns",
+    "operation_rules::DirectQueueIngest::Keep",
+    "operation_rules::DirectQueueIngest::Wake",
+    "operation_rules::DirectQueueProgress",
+    "operation_rules::DirectQueueProgress::announced",
+    "operation_rules::DirectQueueProgress::attempts",
+    "operation_rules::DirectQueueProgress::deadline",
+    "operation_rules::DirectQueueProgress::wake",
+    "operation_rules::direct_queue_finish",
+    "operation_rules::direct_queue_ingest",
+    "operation_rules::direct_ready_index",
+    "operation_rules::direct_timer_coordinate",
+    "operation_rules::direct_update_attempt",
+    "operation_rules::direct_update_deadline",
+    "operation_rules::direct_wakeup_index",
+]

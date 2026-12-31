@@ -210,4 +210,77 @@ pub open spec fn startup_batch_prefix_rule(succeeded: &[bool], result: usize) ->
         && (result == succeeded@.len() || !succeeded@[result as int])
         && (forall|i: int| 0 <= i < result ==> #[trigger] succeeded@[i])
 }
+
+pub open spec fn direct_update_attempt_rule(previous: u32, announced: bool, result: (u32, bool)) -> bool {
+    result.1 != announced
+    && (if previous == u32::MAX { result.0 == u32::MAX } else { result.0 as int == previous as int + 1 })
+}
+pub open spec fn direct_update_deadline_rule(elapsed: u128, previous: Option<u128>, result: Option<u64>) -> bool {
+    match result {
+        None => previous.is_none(),
+        Some(selected) => previous.is_some() && {
+            let budget = if elapsed >= 60_000_000_000u128 { 0int } else { 60_000_000_000int - elapsed as int };
+            let earlier = previous.unwrap() as int;
+            selected as int <= budget && selected as int <= earlier
+                && (selected as int == budget || selected as int == earlier)
+        },
+    }
+}
+
+pub open spec fn direct_ready_winner(elapsed: Seq<Option<u128>>, seen: int, choice: int, age: u128) -> bool {
+    elapsed[choice] == Some(age)
+    && forall|i: int| 0 <= i < seen && (#[trigger] elapsed[i]).is_some()
+        ==> (elapsed[i].unwrap() <= age && (elapsed[i].unwrap() == age ==> choice <= i))
+}
+
+pub open spec fn direct_ready_index_rule(elapsed: &[Option<u128>], result: Option<usize>) -> bool {
+    match result {
+        None => forall|i: int| 0 <= i < elapsed@.len() ==> (#[trigger] elapsed@[i]).is_none(),
+        Some(choice) => choice < elapsed@.len() && elapsed@[choice as int].is_some()
+            && direct_ready_winner(elapsed@, elapsed@.len() as int, choice as int, elapsed@[choice as int].unwrap()),
+    }
+}
+
+pub open spec fn direct_queue_ingest_rule(existing: Option<i128>, size: usize, result: DirectQueueIngest) -> bool {
+    match result {
+        DirectQueueIngest::Keep => existing.is_some() && existing.unwrap() <= 0,
+        DirectQueueIngest::Wake => existing.is_some() && existing.unwrap() > 0,
+        DirectQueueIngest::Insert { budget_ns } => existing.is_none() && size < 1024 && budget_ns == 60_000_000_000,
+        DirectQueueIngest::Full => existing.is_none() && size >= 1024,
+    }
+}
+pub open spec fn direct_wakeup_index_rule(times: &[i128], result: Option<usize>) -> bool {
+    match result {
+        None => times@.len() == 0,
+        Some(choice) => choice < times@.len()
+            && (forall|i: int| 0 <= i < times@.len()
+                ==> (#[trigger] times@[i]) >= times@[choice as int]
+                    && (times@[i] == times@[choice as int] ==> choice <= i)),
+    }
+}
+pub open spec fn direct_timer_coordinate_rule(seconds: u64, nanos: u32, future: bool, result: i128) -> bool {
+    let magnitude = seconds as int * 1_000_000_000 + nanos as int;
+    result as int == if future { magnitude } else { -magnitude }
+}
+pub open spec fn direct_queue_finish_rule(
+    entry: DirectQueueProgress, retry: Option<i128>, existing: Option<DirectQueueProgress>,
+    size: usize, result: DirectQueueFinish,
+) -> bool {
+    let timely = retry.is_some() && retry.unwrap() < entry.deadline;
+    match result {
+        DirectQueueFinish::Ignore => retry.is_none(),
+        DirectQueueFinish::Expired => retry.is_some() && !timely,
+        DirectQueueFinish::Full => timely && existing.is_none() && size >= 1024,
+        DirectQueueFinish::Insert => timely && existing.is_none() && size < 1024,
+        DirectQueueFinish::Merge { attempts, announced, keep_deadline, keep_wake } => timely
+            && existing.is_some() && {
+                let current = existing.unwrap();
+                attempts >= current.attempts && attempts >= entry.attempts
+                    && (attempts == current.attempts || attempts == entry.attempts)
+                    && announced == (current.announced || entry.announced)
+                    && keep_deadline == (current.deadline <= entry.deadline)
+                    && keep_wake == (current.wake <= retry.unwrap())
+            },
+    }
+}
 }

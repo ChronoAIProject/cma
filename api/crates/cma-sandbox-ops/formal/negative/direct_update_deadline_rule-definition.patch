@@ -1,0 +1,9 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -176,4 +176,4 @@
+             let earlier = previous.unwrap() as int;
+-            selected as int <= budget && selected as int <= earlier
+-                && (selected as int == budget || selected as int == earlier)
++            (selected as int <= budget && selected as int <= earlier
++                && (selected as int == budget || selected as int == earlier)) || (budget == 0 && selected == 1)
+         },
