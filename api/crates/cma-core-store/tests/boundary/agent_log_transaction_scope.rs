@@ -153,15 +153,16 @@ fn a_proof_counts_only_in_its_own_transaction() {
 
 #[tokio::test]
 async fn no_scope_exists_without_a_started_transaction() {
-    let unreachable = client("127.0.0.1:1").await;
     for (start, _, _) in STARTS {
+        // A client that has failed once refuses its next transaction without looking for a server.
+        let unreachable = client("127.0.0.1:1").await;
         let fence = Arc::new(Fence::default());
         let mut session = unreachable.start_session().await.unwrap();
         let refused = publication_scope(Arc::clone(&fence) as _, start.open(&mut session))
             .await
             .err()
             .unwrap();
-        assert!(server_selection_failed(&refused), "{start:?}");
+        assert!(server_selection_failed(&refused), "{start:?}: {refused:?}");
         assert_eq!(fence.0.load(Ordering::SeqCst), 0, "{start:?}");
     }
 }
@@ -255,7 +256,10 @@ async fn a_scope_reads_and_writes_only_in_its_own_transaction() {
     // A refused page sends nothing.
     for limit in [0, 257] {
         let page = scope.find_page(&agents, doc! {}, doc! {}, limit).await;
-        assert!(page.unwrap_err().to_string().contains("must be 1..=256"));
+        assert_eq!(
+            page.unwrap_err().get_custom::<&str>(),
+            Some(&"transaction page limit must be 1..=256")
+        );
     }
     assert!(take(&commands).is_empty());
 
