@@ -419,10 +419,7 @@ pub async fn exact_indexes(
         .await
     {
         Ok(cursor) => cursor.try_collect().await?,
-        Err(error)
-            if inspecting()
-                && matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(command) if command.code==26) =>
-        {
+        Err(error) if can_report_absent_namespace(command_code(&error), mode) => {
             missing();
             return Ok(());
         }
