@@ -59,6 +59,8 @@ mod agent_title_claims;
 mod agent_title_rollback_tests;
 use agent_titles::effect as agent_title_effect;
 use cma_core_store::agent_title_state;
+#[cfg(not(test))]
+use cma_core_store::checkpoint_storage;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;
@@ -99,6 +101,8 @@ pub(crate) mod budget_test_fixture;
 mod channel_storage_retention;
 mod checkpoint_capture;
 mod checkpoint_objects;
+#[cfg(test)]
+#[path = "checkpoint_storage/fixture_port.rs"]
 mod checkpoint_storage;
 mod checkpoints;
 mod child_writer_claims;
