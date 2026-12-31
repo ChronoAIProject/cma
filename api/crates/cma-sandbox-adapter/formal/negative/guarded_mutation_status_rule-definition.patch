@@ -1,0 +1,7 @@
+--- a/src/hosted/guarded_mutation_policy_spec.rs
++++ b/src/hosted/guarded_mutation_policy_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        GuardedStatus::CheckStaleFence => status == 409,
++        GuardedStatus::CheckStaleFence => status == 409 || status == 400,
+         GuardedStatus::Unavailable => status == 429 || 500 <= status < 600,

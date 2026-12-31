@@ -1,0 +1,7 @@
+--- a/src/hosted/guarded_mutation_policy_spec.rs
++++ b/src/hosted/guarded_mutation_policy_spec.rs
+@@ -15,3 +15,3 @@
+         GuardedFence::Stale(current) => allowed == (current > request),
+-        GuardedFence::Acknowledged(applied) => allowed == (applied == request),
++        GuardedFence::Acknowledged(applied) => allowed ==> (applied == request),
+     }

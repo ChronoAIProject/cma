@@ -516,3 +516,5 @@ mod runtime_stream_receiver;
 mod runtime_stream;
 mod resume_affinity;
 mod resume_placement;
+
+mod guarded_mutation;

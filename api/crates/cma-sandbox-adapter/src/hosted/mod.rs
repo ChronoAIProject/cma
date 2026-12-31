@@ -14,3 +14,6 @@ pub(super) mod managed_context {
     pub mod receipt_policy;
 }
 pub mod retained_metadata_receipt;
+
+pub mod guarded_close_telemetry;
+pub mod guarded_mutation_policy;

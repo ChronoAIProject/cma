@@ -1,0 +1,7 @@
+--- a/src/hosted/guarded_mutation_policy.rs
++++ b/src/hosted/guarded_mutation_policy.rs
+@@ -20,3 +20,3 @@
+         409 => GuardedStatus::CheckStaleFence,
+-        429 | 500..=599 => GuardedStatus::Unavailable,
++        500..=599 => GuardedStatus::Unavailable,
+         200..=299 => GuardedStatus::CheckReceipt,

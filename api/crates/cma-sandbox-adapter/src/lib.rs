@@ -110,3 +110,5 @@ pub use agent_sandbox::{relay_readiness_retry, relay_readiness_retry_policy};
 pub use agent_sandbox::pool::{pod_policy as native_pool_pod_policy, pod_policy_rules as native_pool_pod_policy_rules};
 
 pub use hosted::retained_metadata_receipt;
+
+pub use hosted::{guarded_close_telemetry, guarded_mutation_policy};

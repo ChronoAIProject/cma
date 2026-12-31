@@ -7,7 +7,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::super::super::tests::{json_response, listener, read_request};
 use super::super::{ProviderHostedControlTransport, SandboxClient};
-use super::{decode_guarded_mutation, sha256, FencedReceipt, MutationRefusal, RuntimeEndpoint};
+use super::{decode_guarded_mutation, FencedReceipt, MutationRefusal, RuntimeEndpoint};
+use sha2::{Digest, Sha256};
 use crate::owner_protocol::{
     scope, test_support::TestAuthority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipFailureReason, OwnershipPhase, TransportAuthority, OWNER_PROTOCOL_VERSION,
@@ -100,6 +101,10 @@ fn capture(status: StatusCode, body: &impl serde::Serialize) -> (Reply, String) 
     });
     let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     (result, log)
+}
+
+fn sha256(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
 fn assert_correlated_fields(log: &str, outcome: &str) {

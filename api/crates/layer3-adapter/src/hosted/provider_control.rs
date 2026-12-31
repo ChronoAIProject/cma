@@ -2,7 +2,7 @@ use super::*;
 use crate::owner_protocol::current_authority;
 use crate::{RetirementPod, RetirementReceiverProbe};
 
-#[path = "provider_control/guarded_close_telemetry.rs"]
+#[path = "provider_control/guarded_mutation.rs"]
 pub(super) mod guarded_close_telemetry;
 
 impl ProviderHostedControlTransport {

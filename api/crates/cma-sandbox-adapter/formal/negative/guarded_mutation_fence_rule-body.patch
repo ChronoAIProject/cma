@@ -1,0 +1,7 @@
+--- a/src/hosted/guarded_mutation_policy.rs
++++ b/src/hosted/guarded_mutation_policy.rs
+@@ -36,3 +36,3 @@
+     match observed {
+-        GuardedFence::Stale(current) => current > request,
++        GuardedFence::Stale(current) => current >= request,
+         GuardedFence::Acknowledged(applied) => applied == request,

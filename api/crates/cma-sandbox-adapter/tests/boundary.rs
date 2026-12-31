@@ -883,3 +883,6 @@ mod runtime_stream;
 mod resume_affinity;
 #[path = "boundary/resume_placement.rs"]
 mod resume_placement;
+
+#[path = "boundary/guarded_mutation.rs"]
+mod guarded_mutation;

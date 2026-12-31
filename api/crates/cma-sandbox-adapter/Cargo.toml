@@ -1236,3 +1236,20 @@ items = [
 check = "exports"
 text = "Qualify the exact original foreign metadata notification for an empty retained receipt."
 items = ["retained_metadata_receipt", "retained_metadata_receipt::allows_empty_receipt", "retained_metadata_receipt::retained_metadata_kind_allowed"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode guarded mutation receipts and refusals using the original exact authority fence and bounded telemetry."
+items = [
+    "guarded_close_telemetry", "guarded_close_telemetry::decode_guarded_mutation",
+    "guarded_close_telemetry::GuardedMutationTrace", "guarded_close_telemetry::GuardedMutationTrace::operation",
+    "guarded_close_telemetry::GuardedMutationTrace::rt_op_id", "guarded_close_telemetry::GuardedMutationTrace::request_fence",
+    "guarded_close_telemetry::GuardedMutationTrace::sandbox_id", "guarded_close_telemetry::GuardedMutationTrace::runtime_pod_uid",
+    "guarded_mutation_policy", "guarded_mutation_policy::guarded_mutation_status",
+    "guarded_mutation_policy::guarded_mutation_fence_allowed", "guarded_mutation_policy::GuardedStatus",
+    "guarded_mutation_policy::GuardedStatus::CheckStaleFence", "guarded_mutation_policy::GuardedStatus::Unavailable",
+    "guarded_mutation_policy::GuardedStatus::CheckReceipt", "guarded_mutation_policy::GuardedStatus::Reject",
+    "guarded_mutation_policy::GuardedFence", "guarded_mutation_policy::GuardedFence::Stale",
+    "guarded_mutation_policy::GuardedFence::Stale::0", "guarded_mutation_policy::GuardedFence::Acknowledged",
+    "guarded_mutation_policy::GuardedFence::Acknowledged::0",
+]
