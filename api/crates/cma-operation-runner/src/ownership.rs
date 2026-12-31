@@ -43,6 +43,33 @@ pub fn complete_local_work<Deadline, Output>(
     }
 }
 
+/// The next active-work count, conditional on the live authority sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalWorkAdmission {
+    Refuse,
+    Admit(usize),
+    Overflow,
+}
+
+/// Rule — Refuse stale authority before changing the count. Live authority adds one guard, with an explicit overflow result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_work_admission_result(live, count, result)))]
+pub fn local_work_admission(live: bool, count: usize) -> LocalWorkAdmission {
+    if !live {
+        return LocalWorkAdmission::Refuse;
+    }
+    match count.checked_add(1) {
+        Some(next) => LocalWorkAdmission::Admit(next),
+        None => LocalWorkAdmission::Overflow,
+    }
+}
+
+/// Rule — Dropping a guard removes exactly one from a positive count. Zero has no predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_work_release_result(count, result)))]
+pub fn local_work_release(count: usize) -> Option<usize> {
+    count.checked_sub(1)
+}
+
 /// Select whether a receiver retry can record the initial handshake.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetryEvidenceAction<Evidence> {

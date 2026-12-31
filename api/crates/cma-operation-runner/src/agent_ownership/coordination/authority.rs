@@ -10,9 +10,9 @@ use crate::agent_ownership::{
 };
 use crate::agent_ownership::validity::{validity_is_receiver_cancelled, validity_is_unpublished};
 use crate::ownership::{
-    complete_local_work, lease_span_is_live, local_renewal, prompt_admitted,
-    retry_evidence_action, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
-    RetryEvidenceAction, SampledDeadline,
+    complete_local_work, lease_span_is_live, local_renewal, local_work_admission, local_work_release,
+    prompt_admitted, retry_evidence_action, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+    LocalWorkAdmission, RetryEvidenceAction, SampledDeadline,
 };
 use crate::receiver_maintenance::cooperative_handoff_blocked;
 use tokio::sync::watch;
@@ -374,13 +374,20 @@ impl Authority {
         }
     }
 
+    // formal: blocked — The compiler inventory cannot follow the Tokio watch callback that applies ownership::local_work_admission to the sampled authority and locked count. | agent_ownership::coordination::authority::tests::revocation_refuses_new_work_and_join_waits_for_every_guard
     pub(super) fn admit_work(&self) -> Result<ActiveWork<'_>, OwnershipError> {
         let admitted = self.active_work.send_if_modified(|count| {
-            if self.is_current() {
-                *count += 1;
-                true
-            } else {
-                false
+            match local_work_admission(self.is_current(), *count) {
+                LocalWorkAdmission::Refuse => false,
+                LocalWorkAdmission::Admit(next) => {
+                    *count = next;
+                    true
+                }
+                LocalWorkAdmission::Overflow => {
+                    // Preserve the native arithmetic overflow behavior for this build.
+                    *count += 1;
+                    true
+                }
             }
         });
         admitted
@@ -388,12 +395,13 @@ impl Authority {
             .ok_or(OwnershipError::Stale)
     }
 
+    // formal: blocked — The compiler inventory cannot follow the Tokio wait predicate that applies receiver_maintenance::cooperative_handoff_blocked to the locked count. | agent_ownership::coordination::authority::tests::revocation_refuses_new_work_and_join_waits_for_every_guard
     pub(super) async fn join_local_work(&self) -> Result<(), OwnershipError> {
         // Revocation closes admission before examining this count. Use the
         // admission lock to include any racing work that passed is_current.
         self.active_work
             .subscribe()
-            .wait_for(|count| *count == 0)
+            .wait_for(|count| !cooperative_handoff_blocked(*count, None))
             .await
             .map(|_| ())
             .map_err(|_| OwnershipError::Unavailable("local ownership join ended".into()))
@@ -403,8 +411,13 @@ impl Authority {
 pub(super) struct ActiveWork<'a>(&'a watch::Sender<usize>);
 
 impl Drop for ActiveWork<'_> {
+    // formal: blocked — The compiler inventory cannot follow the Tokio watch callback that applies ownership::local_work_release to the locked count. | agent_ownership::coordination::authority::tests::revocation_refuses_new_work_and_join_waits_for_every_guard
     fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
+        self.0.send_modify(|count| match local_work_release(*count) {
+            Some(next) => *count = next,
+            // Preserve the native arithmetic overflow behavior for this build.
+            None => *count -= 1,
+        });
     }
 }
 
@@ -556,6 +569,36 @@ mod tests {
             .await;
         assert_eq!(stale, Err(OwnershipError::Stale));
         assert!(execution_authority().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revocation_refuses_new_work_and_join_waits_for_every_guard() {
+        let authority = authority();
+        let first = authority.admit_work().unwrap();
+        let last = authority.admit_work().unwrap();
+        let mut updates = authority.active_work.subscribe();
+        assert_eq!(*updates.borrow_and_update(), 2);
+
+        authority.revoke();
+        assert!(matches!(authority.admit_work(), Err(OwnershipError::Stale)));
+        assert!(!updates.has_changed().unwrap());
+
+        let mut join = std::pin::pin!(authority.join_local_work());
+        tokio::select! {
+            biased;
+            _ = &mut join => panic!("join completed with two work guards"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(first);
+        assert_eq!(*updates.borrow_and_update(), 1);
+        tokio::select! {
+            biased;
+            _ = &mut join => panic!("join completed with a retained work guard"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(last);
+        assert_eq!(*updates.borrow_and_update(), 0);
+        assert_eq!(join.await, Ok(()));
     }
 
     #[tokio::test(start_paused = true)]
