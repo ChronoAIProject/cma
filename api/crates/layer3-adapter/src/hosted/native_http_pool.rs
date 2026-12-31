@@ -1,4 +1,5 @@
 //! Retain streams, never resource authority. Checkout always precedes a fresh Pod proof.
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use crate::agent_sandbox::PodBinding;
 use cma_sandbox_adapter::receiver_renewal::{RenewalPod, RenewalPodIp};

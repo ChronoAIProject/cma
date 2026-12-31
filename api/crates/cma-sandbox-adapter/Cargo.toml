@@ -217,6 +217,64 @@ check = "exports"
 text = "Classify an interrupted native readiness read using only the latest validated Pending observation."
 items = ["readiness_observation", "readiness_observation::NativeReadinessObservation", "readiness_observation::NativeReadinessObservation::observe", "readiness_observation::NativeReadinessObservation::timeout", "readiness_observation::NativeReadinessObservation::set_pending", "readiness_observation::pending_after_read", "readiness_observation::readiness_timeout"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve native admission limits, workload inheritance, capacity headroom and HTTP refusal attribution."
+items = [
+    "capacity_model",
+    "capacity_model::RuntimeCapacityConfig",
+    "capacity_model::RuntimeWorkloadScope",
+    "capacity_model::RuntimeWorkloadScope::scope",
+    "capacity_model::RuntimeWorkloadScope::effective",
+    "capacity_model::effective_workload_class",
+    "capacity_model::native_http_sessions",
+    "capacity_model::native_http_refusal",
+    "capacity_config_rules",
+    "capacity_config_rules::CapacityBounds",
+    "capacity_config_rules::CapacityConfigurationError",
+    "capacity_model::RuntimeCapacityConfig::native_http_session_limit",
+    "capacity_model::RuntimeCapacityConfig::native_http_session_reserve",
+    "capacity_model::RuntimeCapacityConfig::request_limit",
+    "capacity_model::RuntimeCapacityConfig::request_queue_limit",
+    "capacity_model::RuntimeCapacityConfig::request_queue_max_wait",
+    "capacity_model::RuntimeCapacityConfig::request_reserve",
+    "capacity_model::RuntimeCapacityConfig::stream_limit",
+    "capacity_model::RuntimeCapacityConfig::stream_reserve",
+    "capacity_model::RuntimeCapacityConfig::DEFAULT_REQUEST_RESERVE",
+    "capacity_model::RuntimeCapacityConfig::MAX_NATIVE_HTTP_SESSIONS",
+    "capacity_model::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT",
+    "capacity_model::RuntimeCapacityConfig::OWNERSHIP_SESSION_RESERVE_FLOOR",
+    "capacity_model::RuntimeCapacityConfig::default_request_reserve_for",
+    "capacity_model::RuntimeCapacityConfig::effective_session_reserve",
+    "capacity_model::RuntimeCapacityConfig::required_ready_instances",
+    "capacity_model::RuntimeCapacityConfig::unpooled_request_reserve",
+    "capacity_model::RuntimeCapacityConfig::usable_requests",
+    "capacity_model::RuntimeCapacityConfig::usable_streams",
+    "capacity_model::RuntimeCapacityConfig::validate",
+    "capacity_config_rules::CapacityConfigurationError::StreamLimit",
+    "capacity_config_rules::CapacityConfigurationError::StreamReserve",
+    "capacity_config_rules::CapacityConfigurationError::RequestLimit",
+    "capacity_config_rules::CapacityConfigurationError::RequestReserve",
+    "capacity_config_rules::CapacityConfigurationError::SessionLimit",
+    "capacity_config_rules::CapacityConfigurationError::SessionReserve",
+    "capacity_config_rules::CapacityConfigurationError::QueueLimit",
+    "capacity_config_rules::CapacityConfigurationError::QueueWait",
+    "capacity_config_rules::CapacityBounds::stream_limit",
+    "capacity_config_rules::CapacityBounds::stream_reserve",
+    "capacity_config_rules::CapacityBounds::request_limit",
+    "capacity_config_rules::CapacityBounds::request_reserve",
+    "capacity_config_rules::CapacityBounds::session_limit",
+    "capacity_config_rules::CapacityBounds::session_reserve",
+    "capacity_config_rules::CapacityBounds::queue_limit",
+    "capacity_config_rules::CapacityBounds::queue_wait_ns",
+    "capacity_config_rules::configuration_fault",
+    "capacity_config_rules::usable_capacity",
+    "capacity_config_rules::session_reserve",
+    "capacity_config_rules::default_request_reserve",
+    "capacity_config_rules::unpooled_request_reserve",
+    "capacity_config_rules::required_ready_count",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

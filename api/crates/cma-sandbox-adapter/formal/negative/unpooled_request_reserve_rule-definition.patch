@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -61,5 +61,5 @@
+     } else {
+         &&& result < limit
+-        &&& result as int == cap_range(configured as int, default_reserve(limit as int), limit as int - 1)
++        &&& result as int <= cap_range(configured as int, default_reserve(limit as int), limit as int - 1)
+     }
+ }

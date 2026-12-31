@@ -33,6 +33,7 @@ mod discovery;
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
+pub use cma_sandbox_adapter::capacity_model::RuntimeWorkloadScope;
 pub use capacity::{
     RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimeCapacityFailure, RuntimeCapacityReason,
     RuntimeWorkloadClass,

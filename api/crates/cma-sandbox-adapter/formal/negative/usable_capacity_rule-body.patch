@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -60,5 +60,5 @@
+ pub fn usable_capacity(limit: usize, reserve: usize) -> usize {
+     if reserve >= limit {
+-        0
++        limit
+     } else {
+         limit - reserve

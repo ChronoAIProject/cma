@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_model_spec.rs
++++ b/src/agent_sandbox/capacity_model_spec.rs
+@@ -16,5 +16,5 @@
+     failure: RuntimeCapacityFailure,
+ ) -> bool {
+-    &&& failure.kind == RuntimeCapacityKind::Request
++    &&& true
+     &&& failure.class == class
+     &&& failure.reason == RuntimeCapacityReason::NativeHttpSessions

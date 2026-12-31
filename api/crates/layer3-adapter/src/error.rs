@@ -4,13 +4,7 @@ pub use cma_sandbox_contract::error::{RuntimeContractMismatch, RuntimeTargetStar
 /// Convenient adapter result.
 pub type Result<T> = std::result::Result<T, AdapterError>;
 
-/// The capacity dimension shared by adapter implementations and upper layers.
-/// This type carries no provider or transport vocabulary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeCapacityKind {
-    Stream,
-    Request,
-}
+pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;
 
 /// A provider-neutral adapter failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

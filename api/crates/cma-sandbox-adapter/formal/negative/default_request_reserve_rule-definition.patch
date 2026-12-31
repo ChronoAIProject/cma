@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn default_request_reserve_rule(limit: usize, result: usize) -> bool {
+-    &&& result as int == default_reserve(limit as int)
++    &&& result as int <= default_reserve(limit as int)
+     &&& limit > 0 ==> result < limit

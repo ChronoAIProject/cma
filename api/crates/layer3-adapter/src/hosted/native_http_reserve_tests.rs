@@ -1,3 +1,4 @@
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use crate::agent_sandbox::RuntimeCapacityConfig;
 use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};

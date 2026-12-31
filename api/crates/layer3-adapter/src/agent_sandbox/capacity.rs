@@ -1,13 +1,14 @@
 //! One process-local authority; ordinary admission cannot spend continuity reserve.
-mod model;
 mod queue;
 #[cfg(test)]
 mod tests;
 
-pub use model::RuntimePermitKind;
-pub use model::{
-    RuntimeCapacityConfig, RuntimeCapacityFailure, RuntimeCapacityReason, RuntimeWorkloadClass,
+use cma_sandbox_adapter::capacity_model::RuntimeWorkloadScope;
+pub use cma_runtime_wire::runtime_failure::capacity::{
+    RuntimeCapacityFailure, RuntimeCapacityKind as RuntimePermitKind, RuntimeCapacityReason,
+    RuntimeWorkloadClass,
 };
+pub use cma_sandbox_adapter::capacity_model::RuntimeCapacityConfig;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

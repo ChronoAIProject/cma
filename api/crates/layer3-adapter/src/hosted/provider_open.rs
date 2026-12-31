@@ -1,4 +1,5 @@
 //! Route fenced mutations through the selected authenticated runtime.
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;

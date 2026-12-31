@@ -1,4 +1,6 @@
 //! Unified pooled and ephemeral admission built on `PhysicalSessionGate`.
+use crate::agent_sandbox::RuntimeWorkloadScope;
+use cma_sandbox_adapter::capacity_model::native_http_sessions;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -313,10 +315,7 @@ impl ProviderHostedControlTransport {
                     PooledReuseAttempt::ReserveRefused => {
                         telemetry.refused(lane, class, Refusal::Reserve);
                         return Err(
-                            crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(
-                                class,
-                            )
-                            .into(),
+                            native_http_sessions(class).into(),
                         );
                     }
                     PooledReuseAttempt::WaitExiting => {
@@ -351,8 +350,7 @@ impl ProviderHostedControlTransport {
                 PooledAllocation::ReserveRefused => {
                     telemetry.refused(lane, class, Refusal::Reserve);
                     return Err(
-                        crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
-                            .into(),
+                        native_http_sessions(class).into(),
                     );
                 }
                 PooledAllocation::WaitExiting => {
@@ -386,8 +384,7 @@ impl ProviderHostedControlTransport {
                 RetryState::Exhausted => {
                     telemetry.refused(lane, class, Refusal::Exhausted);
                     return Err(
-                        crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
-                            .into(),
+                        native_http_sessions(class).into(),
                     );
                 }
             }

@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -128,5 +128,5 @@
+         None
+     } else {
+-        Some(larger + 1)
++        Some(larger)
+     }
+ }

@@ -1,3 +1,4 @@
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use std::time::Duration;
 use tokio::time::Instant;

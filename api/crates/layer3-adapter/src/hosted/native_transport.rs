@@ -1,4 +1,5 @@
 //! HTTP over an authenticated Kubernetes stream; never retry a sent operation.
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use hyper_util::rt::TokioIo;
 
 use super::*;

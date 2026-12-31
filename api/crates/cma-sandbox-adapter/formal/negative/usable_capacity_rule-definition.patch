@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn usable_capacity_rule(limit: usize, reserve: usize, result: usize) -> bool {
+-    &&& reserve >= limit ==> result == 0
++    &&& reserve >= limit ==> result <= limit
+     &&& reserve < limit ==> result as int + reserve as int == limit as int

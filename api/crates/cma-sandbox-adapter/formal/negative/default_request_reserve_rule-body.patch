@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -88,5 +88,5 @@
+         1
+     } else if quarter > 8 {
+-        8
++        7
+     } else {
+         quarter

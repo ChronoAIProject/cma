@@ -1,5 +1,7 @@
 //! Native Sandbox observations.
 
+pub mod capacity_config_rules;
+pub mod capacity_model;
 mod connection;
 pub use connection::retry as native_connection_retry;
 pub mod create_outcome;

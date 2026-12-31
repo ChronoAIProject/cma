@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_model.rs
++++ b/src/agent_sandbox/capacity_model.rs
+@@ -50,5 +50,5 @@
+     if matches!(requested, RuntimeWorkloadClass::Ordinary) {
+         match scoped {
+-            Some(class) => class,
++            Some(_) => requested,
+             None => requested,
+         }

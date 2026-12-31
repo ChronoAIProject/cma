@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -72,5 +72,5 @@
+         4
+     } else if configured > 15 {
+-        15
++        14
+     } else {
+         configured

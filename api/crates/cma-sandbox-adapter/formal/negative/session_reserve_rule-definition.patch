@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -39,5 +39,5 @@
+     &&& 4 <= result <= 15
+     &&& configured < 4 ==> result == 4
+-    &&& configured > 15 ==> result == 15
++    &&& configured > 15 ==> result <= 15
+     &&& 4 <= configured <= 15 ==> result == configured
+ }

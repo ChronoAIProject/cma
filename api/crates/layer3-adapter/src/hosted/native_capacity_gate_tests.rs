@@ -1,3 +1,4 @@
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 
 #[tokio::test]

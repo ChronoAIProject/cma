@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -37,3 +37,3 @@
+     if bounds.stream_limit == 0 || bounds.stream_limit > 4_096 {
+-        Some(StreamLimit)
++        Some(StreamReserve)
+     } else if bounds.stream_reserve >= bounds.stream_limit {

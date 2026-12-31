@@ -1,3 +1,4 @@
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use native_pool::telemetry::{Event, Gauge, Observer, Outcome, Pool, Refusal};
 

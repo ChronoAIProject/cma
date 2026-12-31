@@ -1,3 +1,4 @@
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use crate::owner_protocol::{
     ReceiverPauseLookup, ReceiverReplacement, ReceiverRevocation, ReceiverSettlementFailure,

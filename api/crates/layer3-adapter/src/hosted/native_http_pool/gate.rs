@@ -1,5 +1,6 @@
 //! Shared physical session admission gate and Ownership reserve floor
 //! across live transports, detached settlement, and isolated probes.
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};

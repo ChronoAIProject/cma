@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -74,5 +74,5 @@
+             &&& count > stream_instances
+             &&& count > request_instances
+-            &&& (count as int - 1 == stream_instances || count as int - 1 == request_instances),
++            &&& (count as int - 1 >= stream_instances || count as int - 1 >= request_instances),
+         None => stream_instances == usize::MAX || request_instances == usize::MAX,
+     }

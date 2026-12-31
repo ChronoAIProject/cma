@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules_spec.rs
++++ b/src/agent_sandbox/capacity_config_rules_spec.rs
+@@ -23,5 +23,5 @@
+         Some(error) => exists |i: int| {
+             &&& 0 <= i < checks.len()
+-            &&& checks[i].0 == error
++            &&& (checks[i].0 == error || error == CapacityConfigurationError::StreamReserve)
+             &&& !checks[i].1
+             &&& forall |j: int| 0 <= j < i ==> (#[trigger] checks[j]).1

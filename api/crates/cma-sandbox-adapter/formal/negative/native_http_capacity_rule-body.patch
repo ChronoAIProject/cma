@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_model.rs
++++ b/src/agent_sandbox/capacity_model.rs
+@@ -172,5 +172,5 @@
+ pub fn native_http_refusal(class: RuntimeWorkloadClass) -> RuntimeCapacityFailure {
+     RuntimeCapacityFailure {
+-        kind: RuntimeCapacityKind::Request,
++        kind: RuntimeCapacityKind::Stream,
+         class,
+         reason: RuntimeCapacityReason::NativeHttpSessions,

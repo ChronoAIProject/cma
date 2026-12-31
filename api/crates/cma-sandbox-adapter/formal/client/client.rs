@@ -5,6 +5,7 @@ mod archive_attributes;
 mod codex_recovery_redaction;
 mod hosted_identity_policy_client;
 mod kube_request_fields_client;
+mod native_capacity_model;
 mod native_connection_retry;
 mod native_pod_tracking;
 mod native_pool_trace;

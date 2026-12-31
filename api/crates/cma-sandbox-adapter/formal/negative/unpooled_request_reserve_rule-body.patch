@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/capacity_config_rules.rs
++++ b/src/agent_sandbox/capacity_config_rules.rs
+@@ -106,5 +106,5 @@
+     let capacity = usable_capacity(limit, 1);
+     if proposed > capacity {
+-        capacity
++        0
+     } else {
+         proposed

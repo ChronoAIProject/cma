@@ -1,5 +1,6 @@
 //! Dedicated unpooled native HTTP exchange for long-running agent opens,
 //! plus shared HTTP/1.1 request/response execution.
+use crate::agent_sandbox::RuntimeWorkloadScope;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
