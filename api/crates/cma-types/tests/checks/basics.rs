@@ -419,3 +419,26 @@ fn authorization_accepts_long_iterators_and_preserves_exact_membership() {
         Err(CoreError::Forbidden)
     );
 }
+
+#[test]
+fn authorization_iter_preserves_the_order_and_exact_length() {
+    use Capability::{ConfigurePlatform, CreateSandbox, UseBindingConversations};
+
+    let authorization = Authorization::new([
+        UseBindingConversations,
+        ConfigurePlatform,
+        CreateSandbox,
+        ConfigurePlatform,
+    ]);
+    let mut grants = authorization.iter();
+    assert_eq!(grants.size_hint(), (3, Some(3)));
+    assert_eq!(grants.next(), Some(CreateSandbox));
+    assert_eq!(grants.size_hint(), (2, Some(2)));
+    assert_eq!(grants.nth(1), Some(UseBindingConversations));
+    assert_eq!(grants.next(), None);
+    assert_eq!(grants.size_hint(), (0, Some(0)));
+
+    let empty = Authorization::none();
+    assert_eq!(empty.iter().next(), None);
+    assert_eq!(empty.iter().size_hint(), (0, Some(0)));
+}
