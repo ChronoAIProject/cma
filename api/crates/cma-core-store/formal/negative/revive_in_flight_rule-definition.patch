@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules_spec.rs
++++ b/src/sandbox_storage/runtime_loss/rules_spec.rs
+@@ -38,3 +38,3 @@
+     match revive {
+-        Some(lease) => operation == Some((MajorOpKind::ReviveSandbox, lease)),
++        Some(lease) => operation matches Some(any) && any.1 == lease,
+         None => operation matches Some(other) ==> other.0 != MajorOpKind::ReviveSandbox,

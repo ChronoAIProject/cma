@@ -1,7 +1,7 @@
 //! The guarded write of a Sandbox row whose runtime was lost.
 
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
+    lifecycle::ActiveOpLease,
     store::{SandboxRuntimeLossRequest, SandboxStoreError},
     Sandbox,
 };
@@ -23,8 +23,9 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    direct_revive, loss_marks, loss_replacement, loss_revive, revive_confirmed, LossMarks,
-    LossReplacement, LossRevive, ReviveFacts, ReviveRow,
+    direct_revive, lease_column, loss_marks, loss_replacement, loss_revive, revive_confirmed,
+    revive_in_flight, AdmittedField, LeaseColumn, LossMarks, LossReplacement, LossRevive,
+    ReviveFacts, ReviveRow,
 };
 
 /// The names that the application fixes for this row.
@@ -163,11 +164,10 @@ fn revive_facts(sandbox: &Sandbox, request: &SandboxRuntimeLossRequest) -> Reviv
     }
 }
 
-// formal: blocked — Find the revive that is in flight. | Layer 2 records | The operation names its own kind. | runtime_loss::only_a_kept_native_claim_makes_a_retained_revive
+// formal: core — Find the revive that is in flight. | Layer 2 records | The operation names its own kind. | sandbox_storage::runtime_loss::rules::revive_in_flight
 fn revive_lease(sandbox: &Sandbox) -> Option<&ActiveOpLease> {
-    sandbox
-        .in_flight_operation()
-        .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+    let operation = sandbox.in_flight_operation();
+    revive_in_flight(operation.map(|lease| (lease.op_kind, lease)))
 }
 
 // formal: core — Give the lease of a revive that keeps the suspended runtime. | Layer 2 records | Any other revive has no such lease. | sandbox_storage::runtime_loss::rules::loss_revive
@@ -223,12 +223,15 @@ fn loss_change(
     })
 }
 
-// formal: blocked — Encode the new row, and its operation lease only when that changed. | Layer 2 records and BSON | A row with a pending archive has its own rule. | runtime_loss::the_operation_lease_is_written_only_when_it_changed
+// formal: core — Encode the new row, and its operation lease only when that changed. | Layer 2 records and BSON | A revive that this write admits sets its lease afterwards. | sandbox_storage::runtime_loss::rules::lease_column
 fn replaced_fields(schema: LossSchema, write: &LossWrite<'_>) -> Result<Document, ApplyError> {
     let mut fields =
         sandbox_replacement_fields(write.next, schema.row).map_err(ApplyError::Domain)?;
-    let lease = write.next.operation_lease();
-    if lease != write.current.operation_lease() {
+    let (current, next) = (
+        write.current.operation_lease(),
+        write.next.operation_lease(),
+    );
+    if let LeaseColumn::Set(lease) = lease_column(current, next, ActiveOpLease::eq) {
         fields.insert("op_lease", encoded(&lease)?);
     }
     Ok(fields)
@@ -352,11 +355,20 @@ pub fn revive_admission_stored(
     row: Option<&Document>,
     reset: &[&str],
 ) -> bool {
-    let observed = row.zip(admission).map(|(row, admission)| ReviveRow {
-        fields_equal: admission
-            .iter()
-            .all(|(field, value)| field == "record" || row.get(field) == Some(value)),
-        reset_absent: !reset.iter().any(|field| row.contains_key(*field)),
+    let observed = row.zip(admission).map(|(row, admission)| {
+        let fields = admission.iter().map(|(name, value)| AdmittedField {
+            name,
+            stored: row.get(name).map(|stored| stored == value),
+        });
+        let reset_present = reset.iter().map(|name| row.contains_key(*name));
+        (
+            fields.collect::<Vec<_>>(),
+            reset_present.collect::<Vec<_>>(),
+        )
     });
-    revive_confirmed(admission.is_some(), observed)
+    let row = observed.as_ref().map(|(fields, reset_present)| ReviveRow {
+        fields,
+        reset_present,
+    });
+    revive_confirmed(admission.is_some(), row)
 }

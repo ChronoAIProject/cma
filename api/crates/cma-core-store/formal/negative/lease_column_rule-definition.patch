@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules_spec.rs
++++ b/src/sandbox_storage/runtime_loss/rules_spec.rs
+@@ -46,3 +46,3 @@
+     match column {
+-        LeaseColumn::Omitted => (current is None && next is None) || (current is Some && next is Some && same.ensures((current->0, next->0), true)),
++        LeaseColumn::Omitted => true,
+         LeaseColumn::Set(lease) => {

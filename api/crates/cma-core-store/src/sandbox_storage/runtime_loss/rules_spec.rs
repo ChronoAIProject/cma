@@ -34,7 +34,41 @@ pub open spec fn direct_revive_rule(epoch: i64, home: Option<(bool, bool)>, revi
     &&& revive.names_claim == (home == Some((false, true)))
 }
 
+pub open spec fn revive_in_flight_rule<L>(operation: Option<(MajorOpKind, L)>, revive: Option<L>) -> bool {
+    match revive {
+        Some(lease) => operation == Some((MajorOpKind::ReviveSandbox, lease)),
+        None => operation matches Some(other) ==> other.0 != MajorOpKind::ReviveSandbox,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn lease_column_rule<L, F: Fn(&L, &L) -> bool>(current: Option<&L>, next: Option<&L>, same: F, column: LeaseColumn<&L>) -> bool {
+    match column {
+        LeaseColumn::Omitted => (current is None && next is None) || (current is Some && next is Some && same.ensures((current->0, next->0), true)),
+        LeaseColumn::Set(lease) => {
+            &&& lease == next
+            &&& current is Some || next is Some
+            &&& (current is Some && next is Some) ==> same.ensures((current->0, next->0), false)
+        },
+    }
+}
+
+/// The caller compares the record, because later writers may change it.
+pub open spec fn admitted_field_stored(field: AdmittedField) -> bool {
+    field.name@ == "record"@ || field.stored == Some(true)
+}
+
+pub open spec fn reset_field_gone(present: Seq<bool>, i: int) -> bool {
+    !present[i]
+}
+
+pub open spec fn revive_row_confirmed(row: ReviveRow) -> bool {
+    &&& forall |i: int| 0 <= i < row.fields@.len() ==> #[trigger] admitted_field_stored(row.fields@[i])
+    &&& forall |i: int| 0 <= i < row.reset_present@.len() ==> #[trigger] reset_field_gone(row.reset_present@, i)
+}
+
 pub open spec fn revive_confirmed_rule(admitted: bool, row: Option<ReviveRow>, confirmed: bool) -> bool {
-    confirmed == (!admitted || row == Some(ReviveRow { fields_equal: true, reset_absent: true }))
+    let stored = match row { Some(row) => revive_row_confirmed(row), None => false };
+    confirmed == (!admitted || stored)
 }
 }

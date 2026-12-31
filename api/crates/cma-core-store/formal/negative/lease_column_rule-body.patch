@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -61,3 +61,3 @@
+     match (current, next) {
+-        (None, None) => LeaseColumn::Omitted,
++        (_, None) => LeaseColumn::Omitted,
+         (Some(old), Some(new)) if same(old, new) => LeaseColumn::Omitted,

@@ -1,4 +1,5 @@
 use cma_core_store::sandbox_storage::runtime_loss::rules::*;
+use cma_sandbox_domain::lease::MajorOpKind;
 use vstd::prelude::*;
 
 verus! {
@@ -36,11 +37,56 @@ verus! {
         assert(epochs && first.names_claim && !later.names_claim && !bare.names_claim); // checks direct_revive_rule with runtime_loss_client::a_direct_revive_names_only_a_kept_claim in runtime_loss::a_direct_revive_names_only_a_kept_claim
     }
 
-    pub fn a_revive_needs_its_stored_row() {
+    pub fn only_a_revive_is_in_flight(lease: u8) {
+        let revive = revive_in_flight(Some((MajorOpKind::ReviveSandbox, lease)));
+        let pause = revive_in_flight(Some((MajorOpKind::PauseSandbox, lease)));
+        let idle = revive_in_flight(None::<(MajorOpKind, u8)>);
+        assert(revive == Some(lease) && pause is None && idle is None); // checks revive_in_flight_rule with runtime_loss_client::only_a_revive_is_in_flight in runtime_loss::only_a_revive_is_in_flight
+    }
+
+    pub fn a_lease_is_written_only_when_it_changed() {
+        let kept = lease_column(Some(&4u8), Some(&4u8), |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let changed = lease_column(Some(&4u8), Some(&5u8), |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let ended = lease_column(Some(&4u8), None, |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let begun = lease_column(None, Some(&5u8), |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let ghost written = changed == LeaseColumn::Set(Some(&5u8)) && ended == LeaseColumn::Set(None::<&u8>) && begun == LeaseColumn::Set(Some(&5u8));
+        assert(kept is Omitted && written); // checks lease_column_rule with runtime_loss_client::a_lease_is_written_only_when_it_changed in runtime_loss::the_operation_lease_is_written_only_when_it_changed
+    }
+
+    proof fn a_field_lost_refuses(row: ReviveRow, i: int)
+        requires 0 <= i < row.fields@.len() && !admitted_field_stored(row.fields@[i]),
+        ensures !revive_row_confirmed(row),
+    {
+    }
+
+    proof fn a_field_left_refuses(row: ReviveRow, i: int)
+        requires 0 <= i < row.reset_present@.len() && !reset_field_gone(row.reset_present@, i),
+        ensures !revive_row_confirmed(row),
+    {
+    }
+
+    pub fn a_revive_needs_its_stored_row(fields: &[AdmittedField<'_>], absent: &[AdmittedField<'_>], other: &[AdmittedField<'_>], gone: &[bool], left: &[bool])
+        requires
+            fields@ == seq![AdmittedField { name: "record", stored: Some(false) }, AdmittedField { name: "op_attempt", stored: Some(true) }],
+            absent@ == seq![AdmittedField { name: "op_attempt", stored: None }],
+            other@ == seq![AdmittedField { name: "op_attempt", stored: Some(false) }],
+            gone@ == seq![false, false],
+            left@ == seq![false, true],
+    {
+        proof { reveal_strlit("record"); reveal_strlit("op_attempt"); }
         let plain = revive_confirmed(false, None);
         let missing = revive_confirmed(true, None);
-        let old = revive_confirmed(true, Some(ReviveRow { fields_equal: true, reset_absent: false }));
-        let exact = revive_confirmed(true, Some(ReviveRow { fields_equal: true, reset_absent: true }));
-        assert(plain && !missing && !old && exact); // checks revive_confirmed_rule with runtime_loss_client::a_revive_needs_its_stored_row in runtime_loss::a_revive_needs_its_stored_row
+        let exact = revive_confirmed(true, Some(ReviveRow { fields, reset_present: gone }));
+        let old = revive_confirmed(true, Some(ReviveRow { fields, reset_present: left }));
+        let unset = revive_confirmed(true, Some(ReviveRow { fields: absent, reset_present: gone }));
+        let changed = revive_confirmed(true, Some(ReviveRow { fields: other, reset_present: gone }));
+        proof {
+            assert("op_attempt"@.len() != "record"@.len());
+            assert(revive_row_confirmed(ReviveRow { fields, reset_present: gone }));
+            a_field_left_refuses(ReviveRow { fields, reset_present: left }, 1);
+            a_field_lost_refuses(ReviveRow { fields: absent, reset_present: gone }, 0);
+            a_field_lost_refuses(ReviveRow { fields: other, reset_present: gone }, 0);
+        }
+        assert(plain && !missing && exact && !old && !unset && !changed); // checks revive_confirmed_rule with runtime_loss_client::a_revive_needs_its_stored_row in runtime_loss::a_revive_needs_its_stored_row
     }
 }

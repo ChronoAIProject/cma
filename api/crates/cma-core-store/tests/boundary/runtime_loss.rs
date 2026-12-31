@@ -1,7 +1,8 @@
 use cma_core_store::guarded::{FenceCheck, GuardedWriteError};
 use cma_core_store::sandbox_storage::runtime_loss::rules::{
-    direct_revive, loss_marks, loss_replacement, loss_revive, revive_confirmed, DirectRevive,
-    LossMarks, LossReplacement, LossRevive, ReviveFacts, ReviveRow,
+    direct_revive, lease_column, loss_marks, loss_replacement, loss_revive, revive_confirmed,
+    revive_in_flight, AdmittedField, DirectRevive, LeaseColumn, LossMarks, LossReplacement,
+    LossRevive, ReviveFacts, ReviveRow,
 };
 use cma_core_store::sandbox_storage::runtime_loss::{
     native_revive_lease, revive_admission_stored, LossSchema, LossWrite, LossWritten,
@@ -486,6 +487,51 @@ async fn a_guard_that_cannot_be_encoded_is_corrupt() {
 }
 
 #[test]
+fn only_a_revive_is_in_flight() {
+    use MajorOpKind::*;
+    for kind in [
+        ClaimPreparedSandbox,
+        ProvisionSandbox,
+        RemoveWorkspace,
+        StopAgent,
+        PauseSandbox,
+        UpdateSandboxImage,
+        RetireSandbox,
+    ] {
+        assert_eq!(revive_in_flight(Some((kind, "lease"))), None, "{kind:?}");
+    }
+    let revive = Some((ReviveSandbox, "lease"));
+    assert_eq!(revive_in_flight(revive), Some("lease"));
+    assert_eq!(revive_in_flight::<u8>(None), None);
+    // The same Sandbox with the same lease of a pause has no revive.
+    let next = reviving();
+    let mut lease = next.in_flight_operation().unwrap().clone();
+    lease.op_kind = PauseSandbox;
+    let mut pausing = next.clone();
+    pausing.status = SandboxStatus::Pausing;
+    pausing.hydrate_operation_lease(Some(lease));
+    assert!(pausing.in_flight_operation().is_some());
+    for retain in [false, true] {
+        assert_eq!(native_revive_lease(&pausing, &request(retain)), None);
+    }
+    assert!(native_revive_lease(&next, &request(true)).is_some());
+}
+
+#[test]
+fn a_lease_column_is_omitted_only_for_an_equal_lease() {
+    let same = |a: &u8, b: &u8| a == b;
+    for (current, next, column) in [
+        (None, None, LeaseColumn::Omitted),
+        (Some(&4), Some(&4), LeaseColumn::Omitted),
+        (Some(&4), Some(&5), LeaseColumn::Set(Some(&5))),
+        (None, Some(&5), LeaseColumn::Set(Some(&5))),
+        (Some(&4), None, LeaseColumn::Set(None)),
+    ] {
+        assert_eq!(lease_column(current, next, same), column);
+    }
+}
+
+#[test]
 fn only_a_kept_native_claim_makes_a_retained_revive() {
     let facts = |bits: [bool; 4]| ReviveFacts {
         in_flight: bits[0],
@@ -573,17 +619,30 @@ fn a_direct_revive_names_only_a_kept_claim() {
 
 #[test]
 fn a_revive_needs_its_stored_row() {
-    let row = |fields_equal, reset_absent| {
-        Some(ReviveRow {
-            fields_equal,
-            reset_absent,
-        })
+    let field = |name, stored| AdmittedField { name, stored };
+    let confirmed = |fields: &[AdmittedField<'_>], reset_present: &[bool]| {
+        let row = ReviveRow {
+            fields,
+            reset_present,
+        };
+        assert!(revive_confirmed(false, Some(row)));
+        revive_confirmed(true, Some(row))
     };
-    for observed in [None, row(false, false), row(true, false), row(false, true)] {
-        assert!(revive_confirmed(false, observed));
-        assert!(!revive_confirmed(true, observed));
+    assert!(revive_confirmed(false, None) && !revive_confirmed(true, None));
+    let kept = field("op_attempt", Some(true));
+    for record in [None, Some(false), Some(true)] {
+        let record = field("record", record);
+        assert!(confirmed(&[kept, record], &[false, false]));
+        assert!(!confirmed(&[kept, record], &[false, true]));
+        // Every field counts, wherever it stands, and only the literal name is left out.
+        for name in ["owner_epoch", "record.runtime", "records"] {
+            for lost in [None, Some(false)].map(|stored| field(name, stored)) {
+                assert!(!confirmed(&[lost, kept, record], &[]));
+                assert!(!confirmed(&[kept, record, lost], &[]));
+            }
+        }
     }
-    assert!(revive_confirmed(true, row(true, true)));
+    assert!(confirmed(&[], &[]));
 
     let admission = doc! {"op_attempt": 0_i64, "owner_epoch": Bson::Null, "record": {"old": true}};
     let stored = |row: Option<&Document>| revive_admission_stored(Some(&admission), row, RESET);

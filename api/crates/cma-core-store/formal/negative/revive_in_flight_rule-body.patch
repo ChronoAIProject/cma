@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -36,3 +36,3 @@
+     match operation {
+-        Some((MajorOpKind::ReviveSandbox, lease)) => Some(lease),
++        Some((MajorOpKind::PauseSandbox, lease)) => Some(lease),
+         _ => None,
