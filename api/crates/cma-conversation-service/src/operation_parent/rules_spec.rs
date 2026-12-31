@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn operation_parent_identity_rule(sandbox: &str, owner: &str, parent: Option<(&str, &str)>, result: bool) -> bool {
+    result <==> parent is Some && (sandbox@, owner@) == ((parent->Some_0).0@, (parent->Some_0).1@)
+}
+
 pub open spec fn operation_parent_rule<C, T, O>(
     status: SandboxStatus, checkpoint: Option<&C>, claim: Option<&T>, operation: Option<&O>,
     result: ParentPlan,

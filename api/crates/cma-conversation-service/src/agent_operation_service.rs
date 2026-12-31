@@ -4,7 +4,7 @@ use crate::operation_admission::rules::{
     active_turn, first_message_reservation, operation_available, ActiveTurn, DispatchGate,
     FirstMessageBoundary,
 };
-use crate::operation_parent::rules::{operation_parent, ParentPlan};
+use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
 use crate::{AgentId, Caller, RuntimeCapability};
 
@@ -139,21 +139,28 @@ impl AgentOperationService {
         )
     }
 
+    // formal: core — Keep the supplied or looked-up parent only when its owner and Sandbox match the Agent. | operation_parent::rules::operation_parent_identity
     async fn agent_parent(
         &self,
         agent: &Agent,
         snapshot: Option<super::Sandbox>,
     ) -> Result<super::Sandbox, AgentOperationError> {
-        match snapshot {
+        let parent = match snapshot {
             Some(parent) => Some(parent),
             None => SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
                 .await
                 .map_err(operation_store_error)?,
+        };
+        let identity = parent
+            .as_ref()
+            .map(|parent| (parent.id.as_str(), parent.owner.as_str()));
+        let matching = operation_parent_identity(agent.sandbox_id.as_str(), agent.owner.as_str(), identity);
+        match parent {
+            Some(parent) if matching => Ok(parent),
+            _ => Err(AgentOperationError::Corrupt(
+                "agent parent sandbox is absent or inconsistent".into(),
+            )),
         }
-        .filter(|parent| parent.id == agent.sandbox_id && parent.owner == agent.owner)
-        .ok_or_else(|| {
-            AgentOperationError::Corrupt("agent parent sandbox is absent or inconsistent".into())
-        })
     }
 
     pub(super) async fn connected_parent(

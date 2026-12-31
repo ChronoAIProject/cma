@@ -1,0 +1,8 @@
+--- a/src/operation_parent/rules_spec.rs
++++ b/src/operation_parent/rules_spec.rs
+@@ -3,3 +3,4 @@
+ pub open spec fn operation_parent_identity_rule(sandbox: &str, owner: &str, parent: Option<(&str, &str)>, result: bool) -> bool {
+-    result <==> parent is Some && (sandbox@, owner@) == ((parent->Some_0).0@, (parent->Some_0).1@)
++    &&& result ==> parent is Some && sandbox@ == (parent->Some_0).0@
++    &&& parent is Some && (sandbox@, owner@) == ((parent->Some_0).0@, (parent->Some_0).1@) ==> result
+ }

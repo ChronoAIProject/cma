@@ -175,6 +175,7 @@ items = [
     "operation_parent::rules::ParentPlan::Queue",
     "operation_parent::rules::ParentPlan::Enter",
     "operation_parent::rules::operation_parent",
+    "operation_parent::rules::operation_parent_identity",
     "first_message",
     "first_message::rules",
     "first_message::rules::Worker",

@@ -1,4 +1,14 @@
 #[test]
+fn operation_parent_requires_the_original_sandbox_and_owner() {
+    use cma_conversation_service::operation_parent::rules::operation_parent_identity;
+
+    assert!(operation_parent_identity("S1", "U1", Some(("S1", "U1"))));
+    assert!(!operation_parent_identity("S1", "U1", Some(("S2", "U1"))));
+    assert!(!operation_parent_identity("S1", "U1", Some(("S1", "U2"))));
+    assert!(!operation_parent_identity("S1", "U1", None));
+}
+
+#[test]
 fn operation_parent_preserves_admission_order() {
     use cma_conversation_service::operation_parent::rules::{operation_parent, ParentPlan};
     use cma_sandbox_domain::status::SandboxStatus;

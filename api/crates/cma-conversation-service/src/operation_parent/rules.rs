@@ -6,6 +6,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Only the same Sandbox and owner can supply a parent for an Agent operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_parent_identity_rule(sandbox, owner, parent, result)))]
+pub fn operation_parent_identity(sandbox: &str, owner: &str, parent: Option<(&str, &str)>) -> bool {
+    match parent {
+        Some((id, subject)) => sandbox == id && owner == subject,
+        None => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ParentPlan {
