@@ -1,0 +1,7 @@
+--- a/src/command_failure_code_spec.rs
++++ b/src/command_failure_code_spec.rs
+@@ -25,3 +25,3 @@
+         || code is PlatformBudgetExhausted || code is SessionCapacityUnavailable;
+-    result == if legacy_exec { CommandFailureCode::ExecutionFailed } else { code }
++    code is RuntimeLost || result == if legacy_exec { CommandFailureCode::ExecutionFailed } else { code }
+ }

@@ -1,0 +1,7 @@
+--- a/src/command_failure_code_spec.rs
++++ b/src/command_failure_code_spec.rs
+@@ -30,3 +30,3 @@
+     match code {
+-        CommandFailureCode::QueueTimeout => form.0 == 0 && form.1@ == "queue_timeout"@,
++        CommandFailureCode::QueueTimeout => form.0 == 0,
+         CommandFailureCode::SandboxReviveTimeout => form.0 == 1 && form.1@ == "sandbox_revive_timeout"@,

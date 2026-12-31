@@ -18,6 +18,7 @@ pub mod backup_retention;
 pub mod budget_error;
 pub mod capabilities;
 pub mod capacity_recovery;
+pub mod command_failure_code;
 pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
