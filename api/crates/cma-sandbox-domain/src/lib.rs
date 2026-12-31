@@ -6,6 +6,7 @@ pub mod access_audit;
 pub mod account_deletion;
 pub mod admission;
 pub mod agent_access;
+pub mod agent_access_records;
 pub mod agent_input_idle;
 pub mod agent_operation;
 pub mod agent_operation_delivery;

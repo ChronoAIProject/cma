@@ -2864,3 +2864,37 @@ fn media_parent_requires_the_exact_current_binding_grant() {
     );
     assert_eq!(exact_media_binding_grant::<String>("binding-7", None), None);
 }
+
+#[test]
+fn command_custody_keeps_all_three_error_variants() {
+    use cma_conversation_service::failure_policy::{
+        authority_failure, custody_label, project_custody_failure, AuthorityFailure, AuthorityFailurePlan,
+    };
+    use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
+
+    for (error, message, reason, route) in [
+        (
+            CommandAuthorizationError::Revoked,
+            "the authority that admitted this command is no longer available",
+            "custody_revoked",
+            AuthorityFailurePlan::AuthorityRevoked,
+        ),
+        (
+            CommandAuthorizationError::Unavailable,
+            "current command authority could not be verified",
+            "custody_unavailable",
+            AuthorityFailurePlan::Retry,
+        ),
+        (
+            CommandAuthorizationError::RenewalRequired,
+            "refresh the sign-in before submitting a command",
+            "custody_renewal_required",
+            AuthorityFailurePlan::Retry,
+        ),
+    ] {
+        assert_eq!(error.to_string(), message);
+        let observed = project_custody_failure(&error);
+        assert_eq!(custody_label(observed), reason);
+        assert_eq!(authority_failure(AuthorityFailure::Custody(observed)), route);
+    }
+}

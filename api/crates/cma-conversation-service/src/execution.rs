@@ -22,7 +22,7 @@ use crate::execution_policy::{
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
-    AuthorityFailurePlan, CommandRefusal, CustodyFailure, OperationFailure,
+    AuthorityFailurePlan, CommandRefusal, OperationFailure,
 };
 use crate::readiness::{
     dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
@@ -478,13 +478,7 @@ pub(super) fn project_command_refusal(
     }
 }
 
-pub(super) fn project_custody_failure(error: &CommandAuthorizationError) -> CustodyFailure {
-    match error {
-        CommandAuthorizationError::Revoked => CustodyFailure::Revoked,
-        CommandAuthorizationError::Unavailable => CustodyFailure::Unavailable,
-        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
-    }
-}
+pub(super) use crate::failure_policy::project_custody_failure;
 
 // formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::authority_failure
 pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> CommandReadiness {

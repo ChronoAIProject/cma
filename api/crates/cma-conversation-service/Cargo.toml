@@ -1411,6 +1411,7 @@ items = [
     "failure_policy::authority_failure",
     "failure_policy::context_failure",
     "failure_policy::custody_label",
+    "failure_policy::project_custody_failure",
     "failure_policy::operation_failure",
     "failure_policy::preparation_gate",
     "failure_policy::preparation_readiness_failure",

@@ -20,6 +20,15 @@ pub open spec fn operation_failure_rule<B>(observed: &OperationFailure<B>, resul
     }
 }
 
+pub open spec fn command_custody_failure_rule(
+    error: &CommandAuthorizationError,
+    result: CustodyFailure,
+) -> bool {
+    &&& (result is Revoked) == (error is Revoked)
+    &&& (result is Unavailable) == (error is Unavailable)
+    &&& (result is RenewalRequired) == (error is RenewalRequired)
+}
+
 pub open spec fn authority_failure_rule(observed: AuthorityFailure, result: AuthorityFailurePlan) -> bool {
     let missing = observed is AccessTargetMissing || observed is StoreTargetMissing;
     let revoked = observed is AccessDenied || observed == AuthorityFailure::Custody(CustodyFailure::Revoked);

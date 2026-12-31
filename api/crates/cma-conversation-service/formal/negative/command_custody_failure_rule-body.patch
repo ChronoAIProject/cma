@@ -1,0 +1,5 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -84,1 +84,1 @@
+-        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
++        CommandAuthorizationError::RenewalRequired => CustodyFailure::Unavailable,

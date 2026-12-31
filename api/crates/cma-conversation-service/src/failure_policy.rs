@@ -1,5 +1,7 @@
 //! Decisions over errors observed during command execution and preparation.
 
+use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -71,6 +73,16 @@ pub enum CustodyFailure {
     Revoked,
     Unavailable,
     RenewalRequired,
+}
+
+// Rule — Keep the original unavailable, revoked or renewal-required observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_custody_failure_rule(error, result)))]
+pub fn project_custody_failure(error: &CommandAuthorizationError) -> CustodyFailure {
+    match error {
+        CommandAuthorizationError::Revoked => CustodyFailure::Revoked,
+        CommandAuthorizationError::Unavailable => CustodyFailure::Unavailable,
+        CommandAuthorizationError::RenewalRequired => CustodyFailure::RenewalRequired,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

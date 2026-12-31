@@ -1,4 +1,5 @@
 use cma_conversation_service::failure_policy::*;
+use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 
 verus! {
 
@@ -8,6 +9,13 @@ pub fn capacity_is_terminal_and_budget_payload_survives(reason: u16) {
     let attachment = operation_failure::<u16>(OperationFailure::AttachmentUnavailable);
     let live = operation_failure::<u16>(OperationFailure::StatusConflict { live: true });
     assert((match budget { AttemptFailure::Reject(CommandRefusal::Budget(observed)) => observed == reason, _ => false }) && (match capacity { AttemptFailure::Reject(CommandRefusal::SessionCapacity) => true, _ => false }) && attachment is RetryAttachment && live is Retry); // checks operation_failure_rule with capacity_is_terminal_and_budget_payload_survives in failure_policies_preserve_refusals_and_retries
+}
+
+pub fn command_custody_preserves_renewal_and_refusal() {
+    let revoked = project_custody_failure(&CommandAuthorizationError::Revoked);
+    let unavailable = project_custody_failure(&CommandAuthorizationError::Unavailable);
+    let renewal = project_custody_failure(&CommandAuthorizationError::RenewalRequired);
+    assert(revoked is Revoked && unavailable is Unavailable && renewal is RenewalRequired); // checks command_custody_failure_rule with command_custody_preserves_renewal_and_refusal in command_custody_keeps_all_three_error_variants
 }
 
 pub fn transient_authority_revalidation_is_a_retry(observed: AuthorityFailure) {
