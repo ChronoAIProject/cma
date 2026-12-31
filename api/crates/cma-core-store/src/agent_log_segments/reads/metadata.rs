@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
-    agent_log_reader_rules::{active_tail_fits, captured_head_matches},
     agent_log_segments::{preview_budget::PreviewBudget, AUDITS, HEADS, SEGMENTS},
     stale_turns::proof_budget::find_with_proof_budget,
 };
 use std::future::Future;
 
 pub mod creation;
+pub mod head;
 pub mod point;
 pub mod seals;
 
@@ -19,7 +19,7 @@ pub struct PrefetchedHead {
     pub segments_empty: bool,
 }
 
-// formal: open — Validate exact captured metadata, lineage and neighboring boundaries in order.
+// formal: core — Validate captured metadata, lineage and original neighboring boundaries in order. | MongoDB driver, session and BSON | head::audit_plan, head::head_decision, head::seal_plan, head::creation_plan
 #[allow(clippy::too_many_arguments)]
 pub async fn read_head_inner<P: ReadPort>(
     db: &Database,
@@ -54,10 +54,19 @@ pub async fn read_head_inner<P: ReadPort>(
         ),
         None => (None, None, None, None, None, false),
     };
-    let has_corrupt_audit = match prefetched_audit {
-        Some(None) => false,
-        Some(Some(ref row)) if row.get_str("incarnation").ok() == Some(incarnation) => true,
-        None | Some(Some(_)) => {
+    use head::{
+        audit_plan, creation_plan, head_decision, seal_plan, AuditObservation, AuditPlan,
+        CreationPlan, HeadDecision, HeadIdentity, SealObservation,
+    };
+    let audit_observation = match prefetched_audit.as_ref() {
+        None => AuditObservation::Unread,
+        Some(None) => AuditObservation::Absent,
+        Some(Some(row)) => AuditObservation::Record(row.get_str("incarnation").ok()),
+    };
+    let has_corrupt_audit = match audit_plan(incarnation, audit_observation) {
+        AuditPlan::Clear => false,
+        AuditPlan::Quarantined => true,
+        AuditPlan::Read => {
             let audits = majority_collection::<Document>(db, AUDITS);
             one(
                 &audits,
@@ -96,23 +105,35 @@ pub async fn read_head_inner<P: ReadPort>(
         }
     };
     let head = Head::read(head_doc.ok_or_else(corrupt)?)?;
-    if !captured_head_matches(
-        head.agent_id == agent.id.as_str(),
-        head.incarnation == incarnation,
-        head.revision,
-        u64::try_from(head.last_seq).ok(),
-        revision,
-        agent.conversation.last_seq,
+    match head_decision(
+        HeadIdentity {
+            agent: agent.id.as_str(),
+            incarnation,
+            revision,
+            sequence: agent.conversation.last_seq,
+        },
+        HeadIdentity {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            revision: head.revision,
+            sequence: head.last_seq,
+        },
+        head.active_count,
+        head.active_bytes,
+        tail_budget,
     ) {
-        return Err(corrupt().into());
+        HeadDecision::Foreign => return Err(corrupt().into()),
+        HeadDecision::Capacity => return Err(SandboxStoreError::AgentLogCapacityExceeded.into()),
+        HeadDecision::Current => {}
     }
-    if !active_tail_fits(head.active_count, head.active_bytes, tail_budget) {
-        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
-    }
-    let has_unexpected_seal = match prefetched_unexpected_seal {
-        Some(row) => row.is_some(),
-        None if segments_empty && head.active_ordinal == 0 => false,
-        None => {
+    let has_unexpected_seal = match seal_plan(
+        prefetched_unexpected_seal.as_ref().map(Option::is_some),
+        segments_empty,
+        head.active_ordinal,
+    ) {
+        SealObservation::Unexpected => true,
+        SealObservation::Clear => false,
+        SealObservation::Read => {
             let seals = majority_collection::<Document>(db, SEGMENTS);
             one(
                 &seals,
@@ -130,14 +151,13 @@ pub async fn read_head_inner<P: ReadPort>(
     if has_unexpected_seal {
         return Err(corrupt().into());
     }
-    if head.active_ordinal == 0 && head.last_seq > 0 {
-        match prefetched_creation {
-            Some(Some(row)) => validate_creation_row(&agent, &row)?,
-            Some(None) => return Err(corrupt().into()),
-            None => {
-                validate_unsealed_creation(db, &agent, session, snapshot, budget.as_deref_mut())
-                    .await?;
-            }
+    match creation_plan(head.active_ordinal, head.last_seq, prefetched_creation) {
+        CreationPlan::Skip => {}
+        CreationPlan::Validate(row) => validate_creation_row(&agent, &row)?,
+        CreationPlan::Missing => return Err(corrupt().into()),
+        CreationPlan::Read => {
+            validate_unsealed_creation(db, &agent, session, snapshot, budget.as_deref_mut())
+                .await?;
         }
     }
     source_keys::prove(

@@ -1048,3 +1048,6 @@ fn isolated_epoch_record_keeps_client_and_reaper_custody() {
     assert_eq!(borrowed.reaper, None);
     assert!(!borrowed.retired);
 }
+
+#[path = "boundary/agent_log_head_metadata.rs"]
+mod agent_log_head_metadata;
