@@ -242,9 +242,10 @@ pub open spec fn relay_peer_target_rule(
 pub open spec fn relay_credential_text_rule(
     retained: Option<&str>, presented: Option<&str>, accepted: bool,
 ) -> bool {
-    let original = retained.map(|text: &str| text@);
-    let observed = presented.map(|text: &str| text@);
-    accepted <==> original == observed
+    let both_absent = retained is None && presented is None;
+    let same_value = retained matches Some(original) && presented matches Some(observed)
+        && original@ =~= observed@;
+    accepted <==> both_absent || same_value
 }
 
 }
