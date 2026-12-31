@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -146,1 +146,1 @@
+-        || totals.tool_finishes > totals.tool_starts
++        || totals.tool_finishes > totals.items

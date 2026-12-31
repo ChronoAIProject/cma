@@ -82,4 +82,12 @@ verus! {
             (#[trigger] observed[i]).before@ =~= observed[i - 1].after@;
         result <==> complete && connected
     }
+
+    pub open spec fn output_row_rule(
+        from: u64, bytes: usize, added: usize, rows: u64, expected: u64, byte_limit: usize, row: Option<OutputRow>,
+    ) -> bool {
+        let fits = rows < expected && bytes + added <= byte_limit && from + rows <= u64::MAX;
+        &&& (row is Some) == fits
+        &&& (row is Some ==> row->0.bytes == bytes + added && row->0.ordinal == from + rows)
+    }
 }

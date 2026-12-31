@@ -1,5 +1,5 @@
 use cma_sandbox_domain::lease::lease_facts;
-use crate::receiver::{receiver_quiescence_frame, receiver_resource_frame};
+use crate::receiver::{provider_object_frame, receiver_quiescence_frame, receiver_resource_frame};
 
 verus! {
 
@@ -34,6 +34,10 @@ pub open spec fn stored_object_frame(version: &Option<ProviderObjectVersion>) ->
         Some(record) => Some((record.uid@, record.resource_version@)),
         None => None,
     }
+}
+
+pub open spec fn provider_projection(raw: &Option<ProviderObjectVersion>, observed: Option<(&str, &str)>) -> bool {
+    stored_object_frame(raw) == provider_object_frame(observed)
 }
 
 pub open spec fn target_frame(raw: &QuiescenceTarget) ->

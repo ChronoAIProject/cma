@@ -428,4 +428,21 @@ verus! {
         let actual = partial_evidence_read(active);
         assert(actual.0.is_some() == active.is_some() && actual.1.is_some() == active.is_some());
     }
+
+    fn cohort_row(decoded: Result<u64, u8>) {
+        let command = audit_cohort_row(Ok::<u64, u8>(7));
+        assert(command == CohortRow::Process(7u64)); // checks audit_cohort_row_rule with task_audit_client::cohort_row in task_audit::a_row_that_does_not_decode_stays_in_the_report
+        let invalid = audit_cohort_row(Err::<u64, u8>(1));
+        assert(invalid == CohortRow::<u64>::Invalid);
+        let row = audit_cohort_row(decoded);
+        assert((row is Invalid) == decoded.is_err());
+    }
+
+    fn observed_evidence(evidence: Option<u64>) {
+        let kept = audit_observed_evidence(Some(7u64), Ok::<(), u8>(()));
+        assert(kept == Some(7u64)); // checks audit_observed_evidence_rule with task_audit_client::observed_evidence in task_audit::a_refused_observation_clears_the_evidence_for_good
+        let refused = audit_observed_evidence(evidence, Err::<(), u8>(1));
+        let cleared = audit_observed_evidence(None::<u64>, Ok::<(), u8>(()));
+        assert(refused.is_none() && cleared.is_none());
+    }
 }

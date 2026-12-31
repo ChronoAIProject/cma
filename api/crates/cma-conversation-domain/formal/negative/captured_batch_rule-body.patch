@@ -1,0 +1,7 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -56,3 +56,3 @@
+         Some(1..=MAX_OUTPUT_ADVANCE_REVISIONS)
+-    ) && count <= max_entries
++    ) && count < max_entries
+         && after_seq.checked_add(count) == Some(through_seq)

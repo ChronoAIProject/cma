@@ -753,6 +753,8 @@ mod segment_indexed_turn;
 #[path = "boundary/segment_source_points.rs"]
 mod segment_source_points;
 
+#[path = "boundary/agent_titles.rs"]
+mod agent_titles;
 #[path = "boundary/title_evidence.rs"]
 mod title_evidence;
 
@@ -1259,3 +1261,12 @@ mod home_backup_retirement;
 
 #[path = "boundary/home_backup_retention.rs"]
 mod home_backup_retention;
+
+#[path = "boundary/retained_provider_readback.rs"]
+mod retained_provider_readback;
+
+#[path = "boundary/retained_revive_agents.rs"]
+mod retained_revive_agents;
+
+#[path = "boundary/retirement_prefetch.rs"]
+mod retirement_prefetch;

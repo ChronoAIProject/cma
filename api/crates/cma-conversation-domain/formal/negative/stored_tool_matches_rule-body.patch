@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -417,1 +417,1 @@
+-        && tool.start_sequence > position.turn_sequence
++        && tool.start_sequence >= position.turn_sequence

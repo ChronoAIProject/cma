@@ -43,7 +43,7 @@ where
 
 pub type RestartFilter<'a> = rules::RestartFilter<'a, Bson>;
 
-// formal: blocked — MongoDB BSON Document encodes the ordered verified restart filter. | conversation_reopen_fence::rules::restart_filter_plan
+// formal: core — Encode the planned restart filter in its original order. | conversation_reopen_fence::rules::restart_filter_plan
 pub fn restart_filter(input: RestartFilter<'_>) -> Document {
     let mut filter = Document::new();
     for (field, value) in restart_filter_plan(input) {
@@ -74,7 +74,7 @@ pub trait ReopenFencePort: Sync {
 }
 
 impl CoreStore {
-    // formal: open — The domain AgentReopenGuard validation still needs its Conversation Domain contract. | conversation_reopen_fence::rules::reopen_plan | conversation_reopen_fence::rules::restart_filter_plan | conversation_reopen_fence::rules::reopen_match
+    // formal: core — Refused authority writes nothing. Every fence write must match exactly one record. | layer2_core AgentReopenGuard::validate | The domain function decides the authority from the Sandbox read in the same session. | conversation_reopen_fence::rules::reopen_plan
     pub async fn validate_and_fence_reopened_output(
         &self,
         agent: &Agent,

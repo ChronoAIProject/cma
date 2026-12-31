@@ -282,6 +282,7 @@ mod ownership;
 
 mod receiver_maintenance;
 mod removal_receipt;
+mod workspace_parent;
 mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;
@@ -289,5 +290,7 @@ mod writer;
 #[path = "boundary/agent_create_end.rs"]
 mod agent_create_end;
 
+#[path = "ownership/workspace_attempt.rs"]
+mod workspace_attempt;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;

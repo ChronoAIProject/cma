@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -288,3 +288,3 @@
+ pub fn workspace_name(bytes: &[u8]) -> bool {
+-    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
++    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphabetic() {
+         return false;

@@ -90,3 +90,30 @@ pub fn finish_page<T>(items: Vec<T>, requested: u16) -> (Vec<T>, Option<usize>) 
     };
     (items, continuation)
 }
+
+/// The stored status and revision beside the text mirrors of one row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorktreeState<S, R> {
+    pub status: S,
+    pub revision: R,
+}
+
+// Rule — A row belongs to its aggregate only when all text mirrors, the status and the revision agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures worktree_record_mirrors(stored, value, stored_state, state, matches),
+))]
+pub fn record_mirrors_match(
+    stored: WorktreeMirrors<Option<&str>>,
+    value: WorktreeMirrors<&str>,
+    stored_state: WorktreeState<Option<&str>, Option<i64>>,
+    state: WorktreeState<&str, i64>,
+) -> bool {
+    textual_mirrors_match(stored, value)
+        && metadata_mirrors_match(
+            stored_state.status,
+            state.status,
+            stored_state.revision,
+            state.revision,
+        )
+}

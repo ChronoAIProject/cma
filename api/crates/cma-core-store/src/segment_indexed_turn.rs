@@ -36,7 +36,7 @@ pub trait TurnRead {
     ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send;
 }
 
-// formal: open — The retained turn facts validator still needs its domain contract. | segment_indexed_turn::rules::turn_in_snapshot | segment_indexed_turn::rules::turn_index_matches | segment_indexed_turn::rules::validate_turn_evidence | segment_indexed_turn::rules::point_request | segment_indexed_turn::rules::source_matches
+// formal: core — Load the certified turn facts, index and source rows. The Conversation Domain turn rules validate the facts. | segment_indexed_turn::rules::validate_turn_evidence
 pub async fn load_turn(
     read: &mut impl TurnRead,
     agent_id: &AgentId,

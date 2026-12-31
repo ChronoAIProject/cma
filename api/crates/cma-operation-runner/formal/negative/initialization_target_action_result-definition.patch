@@ -1,0 +1,6 @@
+--- a/src/workspace/attempt_spec.rs
++++ b/src/workspace/attempt_spec.rs
+@@ -32,3 +32,2 @@
+     &&& (observed is Ok ==> result->Ok_0 == observed->Ok_0)
+-    &&& (observed is Err ==> result == Err(InitializationAttempt::TargetRefused(observed->Err_0)))
+ }

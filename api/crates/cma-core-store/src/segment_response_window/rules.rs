@@ -98,3 +98,12 @@ pub fn response_window_witness(
         WindowWitness::Verified
     }
 }
+
+// Rule — A window is read only by the bounded reader and only for a selected Agent. The selection is asked only when the reader is on.
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    requires bounded ==> selected.requires(()),
+    ensures response_window_gate_rule(bounded, selected, open),
+))]
+pub fn response_window_open(bounded: bool, selected: impl FnOnce() -> bool) -> bool {
+    bounded && selected()
+}

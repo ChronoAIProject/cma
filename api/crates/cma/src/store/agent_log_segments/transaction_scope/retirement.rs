@@ -20,12 +20,13 @@ use crate::store::sandbox_transactions::repository_failure::{
 };
 use crate::store::sandbox_transactions::{
     atomic_retire::{
-        claim_fold::FoldedClaim, finish_seal, finish_seal_with_claim, prepare_seal,
-        prepare_seal_with_claim, PendingSeal, PreparedSeal, RetirePrefetch,
+        finish_seal, finish_seal_with_claim, prepare_seal, prepare_seal_with_claim, PendingSeal,
+        PreparedSeal, RetirePrefetch,
     },
     ApplyError,
 };
 use crate::store::MongoSandboxStore;
+use cma_core_store::operation_claims::folded_retirement::FoldedClaim;
 use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
 use layer2_core::sandbox::store::RepositoryPreparationRuntime;
 use layer2_core::sandbox::store::SandboxStoreError;

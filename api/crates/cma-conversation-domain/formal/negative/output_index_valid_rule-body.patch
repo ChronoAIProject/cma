@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -389,1 +389,1 @@
+-        || totals.items > position.changes
++        || totals.items > position.through_sequence

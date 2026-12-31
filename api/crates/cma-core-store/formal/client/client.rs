@@ -68,6 +68,7 @@ mod segment_response_boundary_client;
 mod segment_response_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
+mod agent_titles_client;
 mod title_mutation_client;
 mod workspace_worker_store_client;
 mod worktrees_client;
@@ -880,3 +881,13 @@ mod home_backup_codec_client;
 mod home_backup_retirement_client;
 
 mod home_backup_retention_client;
+
+mod retained_provider_readback_client;
+
+mod retained_revive_agents_client;
+
+mod retirement_prefetch_client;
+
+mod folded_claim_client;
+
+mod writer_evidence_acceptance_client;

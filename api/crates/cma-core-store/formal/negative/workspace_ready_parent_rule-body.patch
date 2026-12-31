@@ -1,0 +1,7 @@
+--- a/src/sandbox_transaction_validation/rules.rs
++++ b/src/sandbox_transaction_validation/rules.rs
+@@ -161,3 +161,3 @@
+         ReadyParent::Refuse
+-    } else if matches!(status, SandboxStatus::Active) {
++    } else if matches!(status, SandboxStatus::Provisioning) {
+         ReadyParent::Active

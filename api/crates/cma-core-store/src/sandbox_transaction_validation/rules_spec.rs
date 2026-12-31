@@ -34,4 +34,26 @@ verus! {
             WorkspaceEvent::Other => false,
         }
     }
+
+    pub open spec fn workspace_ready_transition_rule(
+        current: &ReadyWorkspace<'_>, requested: &ReadyWorkspace<'_>, next: ReadyWrite<'_>,
+    ) -> bool {
+        let ready = requested.status is Ready;
+        let lineage = current.status is Preparing && current.owner@ == requested.owner@
+            && current.sandbox_id@ == requested.sandbox_id@;
+        &&& (next is Skip) <==> !ready
+        &&& (next is Refuse) <==> ready && !lineage
+        &&& (match next {
+            ReadyWrite::ReadParent { sandbox_id } => ready && lineage && sandbox_id@ == current.sandbox_id@,
+            _ => true,
+        })
+    }
+
+    pub open spec fn workspace_ready_parent_rule(
+        owner: &str, parent_owner: &str, status: SandboxStatus, next: ReadyParent,
+    ) -> bool {
+        &&& (next is Refuse) <==> owner@ != parent_owner@
+        &&& (next is Active) <==> owner@ == parent_owner@ && status is Active
+        &&& (next is CheckBootstrap) <==> owner@ == parent_owner@ && !(status is Active)
+    }
 }

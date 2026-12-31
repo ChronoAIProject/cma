@@ -6,6 +6,16 @@ pub mod rules;
 
 use rules::{advance_disposition, advance_proven, AdvanceDisposition};
 
+// formal: core — Accept only a checked output history of the requested turn. | segment_response_advance::rules::advance_proven
+pub fn history_proves_advance(
+    before: &Agent,
+    after: &Agent,
+    turn: Option<u64>,
+    rows: &[AgentLogEntry],
+) -> bool {
+    advance_proven(turn.map(|turn| before.proves_output_advance(after, turn, rows)))
+}
+
 // formal: core — Check the domain output history before classifying advancement. | segment_response_advance::rules::advance_proven
 pub fn classify(
     before: &Agent,
@@ -13,8 +23,7 @@ pub fn classify(
     turn: Option<u64>,
     rows: &[AgentLogEntry],
 ) -> SandboxStoreError {
-    let checked_history = turn.map(|turn| before.proves_output_advance(after, turn, rows));
-    if advance_proven(checked_history) {
+    if history_proves_advance(before, after, turn, rows) {
         SandboxStoreError::CaptureAdvanced
     } else {
         SandboxStoreError::SequenceConflict

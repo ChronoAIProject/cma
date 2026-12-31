@@ -1,5 +1,7 @@
 --- a/src/conversation_checkpoint_storage/rules.rs
 +++ b/src/conversation_checkpoint_storage/rules.rs
-@@ -303,1 +303,1 @@
+@@ -302,3 +302,3 @@
+     if let Some(value) = &checkpoint {
 -        validate(value)?;
 +        let _ = validate(value);
+     }

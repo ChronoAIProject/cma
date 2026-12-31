@@ -2,8 +2,20 @@ use cma_core_store::operation_claims::rules::{
     completion_replay, reservation_attempts, reservation_reply, same_bytes, CompletionEvidence,
     CompletionReplay,
 };
-use cma_core_store::CoreStore;
-use layer2_core::{OperationReservation, OperationStore, StoreError};
+use cma_core_store::operation_claims::{
+    folded_retirement::{
+        claim_id_bson, committed_claim_filter, completed_claim_document, evaluate_prefetched_claim,
+        operation_claim_collision, FoldedClaimDecision, OperationClaimCollision,
+    },
+    rules::claim_insert_collision,
+};
+use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
+use layer2_core::{
+    sandbox::store::SandboxStoreError, OperationClaim, OperationReservation, OperationStore,
+    StoreError, SubjectId,
+};
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document};
+use std::time::{Duration, SystemTime};
 
 #[test]
 fn claim_reservation_uses_three_attempts() {
@@ -241,4 +253,167 @@ fn ledger_selectors_keep_distinct_expiry_and_recovery_authority() {
         fingerprint_path: "fingerprint", fingerprint: original, outcome_path: "outcome",
         recovery_path: "recovery_required", lease_path: "lease_expires_at", before_or_at: "$lte", now: 75,
     } if original == &[7; 32]));
+}
+
+fn folded_claim(retention: Duration) -> OperationClaim {
+    OperationClaim::new(
+        SubjectId("owner".into()),
+        "retire_sandbox",
+        "request",
+        [7; 32],
+        SystemTime::UNIX_EPOCH + Duration::from_millis(1_234),
+        retention,
+    )
+}
+
+fn bytes(subtype: BinarySubtype, bytes: &[u8]) -> Bson {
+    Bson::Binary(Binary {
+        subtype,
+        bytes: bytes.to_vec(),
+    })
+}
+
+#[test]
+fn folded_claim_replays_only_an_identical_retained_row() {
+    let claim = folded_claim(Duration::from_secs(60));
+    let generic = |value: &[u8]| bytes(BinarySubtype::Generic, value);
+    let row = doc! {
+        "document_schema_version": 1_i64,
+        "fingerprint": generic(&[7; 32]),
+        "outcome": generic(&[0, 255]),
+        "expires_at": DateTime::MAX,
+    };
+    let with = |field: &str, value: Bson| -> Document {
+        let mut changed = row.clone();
+        changed.insert(field, value);
+        changed
+    };
+    let without = |field: &str| -> Document {
+        let mut changed = row.clone();
+        changed.remove(field);
+        changed
+    };
+    let replay = || FoldedClaimDecision::Replay(vec![0, 255]);
+    for (row, expected) in [
+        (row.clone(), replay()),
+        (with("document_schema_version", Bson::Int32(1)), replay()),
+        (without("expires_at"), replay()),
+        (with("expires_at", Bson::Null), replay()),
+        (
+            with("outcome", generic(&[])),
+            FoldedClaimDecision::Replay(vec![]),
+        ),
+        (
+            without("document_schema_version"),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("document_schema_version", Bson::Int64(2)),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("document_schema_version", Bson::Double(1.0)),
+            FoldedClaimDecision::Fallback,
+        ),
+        (without("outcome"), FoldedClaimDecision::Fallback),
+        (with("outcome", Bson::Null), FoldedClaimDecision::Fallback),
+        (
+            with("outcome", bytes(BinarySubtype::Uuid, &[0, 255])),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("outcome", Bson::String("sealed".into())),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("expires_at", DateTime::from_millis(0).into()),
+            FoldedClaimDecision::Fallback,
+        ),
+        (without("fingerprint"), FoldedClaimDecision::Fallback),
+        (
+            with("fingerprint", generic(&[7; 31])),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("fingerprint", bytes(BinarySubtype::Uuid, &[7; 32])),
+            FoldedClaimDecision::Fallback,
+        ),
+        (
+            with("fingerprint", generic(&[8; 32])),
+            FoldedClaimDecision::FingerprintMismatch,
+        ),
+    ] {
+        assert_eq!(evaluate_prefetched_claim(&claim, &row), expected, "{row}");
+    }
+
+    let mut unfinished = with("fingerprint", generic(&[8; 32]));
+    unfinished.remove("outcome");
+    unfinished.insert("expires_at", DateTime::from_millis(0));
+    assert_eq!(
+        evaluate_prefetched_claim(&claim, &unfinished),
+        FoldedClaimDecision::FingerprintMismatch
+    );
+}
+
+#[test]
+fn folded_claim_reads_and_writes_keep_the_ledger_format() {
+    let claim = folded_claim(Duration::from_secs(60));
+    let id = doc! {"subject": "owner", "operation": "retire_sandbox", "key": "request"};
+    assert_eq!(claim_id_bson(&claim), Bson::Document(id.clone()));
+    assert_eq!(
+        committed_claim_filter(&claim),
+        doc! {
+            "_id": id.clone(),
+            "document_schema_version": 1_i64,
+            "claim_id": claim.claim_id(),
+            "outcome": {"$type": "binData"},
+        }
+    );
+
+    let before = SystemTime::now();
+    let row = completed_claim_document(&claim, vec![0, 255]).expect("encode a completed claim");
+    let expiry = row
+        .get_datetime("expires_at")
+        .expect("an expiry")
+        .to_system_time();
+    assert!(expiry + Duration::from_millis(1) > before + Duration::from_secs(60));
+    assert!(expiry <= SystemTime::now() + Duration::from_secs(60));
+    assert_eq!(
+        row,
+        doc! {
+            "_id": id,
+            "document_schema_version": 1_i64,
+            "claim_id": claim.claim_id(),
+            "fingerprint": bytes(BinarySubtype::Generic, &[7; 32]),
+            "outcome": bytes(BinarySubtype::Generic, &[0, 255]),
+            "lease_expires_at": DateTime::from_millis(1_234),
+            "recovery_required": false,
+            "expires_at": *row.get_datetime("expires_at").expect("an expiry"),
+        }
+    );
+    assert_eq!(
+        evaluate_prefetched_claim(&claim, &row),
+        FoldedClaimDecision::Replay(vec![0, 255])
+    );
+    assert!(matches!(
+        completed_claim_document(&folded_claim(Duration::MAX), vec![]),
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "operation outcome retention overflowed"
+    ));
+}
+
+#[test]
+fn folded_claim_insert_reports_only_a_known_duplicate() {
+    assert!(claim_insert_collision(false, true));
+    assert!(!claim_insert_collision(true, true));
+    assert!(!claim_insert_collision(false, false));
+    assert!(!claim_insert_collision(true, false));
+    let original = mongodb::error::Error::custom("duplicate");
+    let ApplyError::Driver(error) = operation_claim_collision(original) else {
+        panic!("a collision stays a driver error");
+    };
+    let collision = error
+        .get_custom::<OperationClaimCollision>()
+        .expect("the collision marker");
+    assert_eq!(collision.0.get_custom::<&str>(), Some(&"duplicate"));
 }

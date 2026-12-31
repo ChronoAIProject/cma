@@ -81,7 +81,7 @@ pub fn restart_filter_plan<B>(
 }
 
 // Rule — A write fences the current captured record only after exactly one match.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == reopen_match_rule(matched)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reopen_match_rule(matched, result)))]
 pub fn reopen_match(matched: u64) -> bool {
     matched == 1
 }

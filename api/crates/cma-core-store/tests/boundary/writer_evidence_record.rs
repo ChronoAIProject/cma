@@ -74,3 +74,22 @@ fn legacy_evidence_refs_keep_their_exact_order() {
         }),
     ));
 }
+
+#[test]
+fn a_record_needs_its_own_check_and_exact_seek_fields() {
+    use cma_core_store::agent_log_segments::evidence::acceptance::{record_accepted, RecordCheck};
+
+    let retained = |valid, stored| {
+        record_accepted(RecordCheck::Retained {
+            valid,
+            stored,
+            expected: ("turn", "7"),
+        })
+    };
+    assert!(retained(true, ("turn", "7")));
+    assert!(!retained(false, ("turn", "7")));
+    assert!(!retained(true, ("queued", "7")));
+    assert!(!retained(true, ("turn", "8")));
+    assert!(record_accepted(RecordCheck::Output));
+    assert!(!record_accepted(RecordCheck::UncheckedOutput));
+}

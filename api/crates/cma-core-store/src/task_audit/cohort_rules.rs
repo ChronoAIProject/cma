@@ -174,3 +174,21 @@ pub fn audit_snapshot_abort<T, E>(
         Err(_) => Err("database"),
     }
 }
+
+/// How one stored command row enters the report.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CohortRow<C> {
+    /// Keep the invalid entry of a row that does not decode.
+    Invalid,
+    Process(C),
+}
+
+// Rule — A decoded command is processed with its own record. A row that does not decode stays in the report as invalid.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures audit_cohort_row_rule(decoded, row)))]
+pub fn audit_cohort_row<C, E>(decoded: Result<C, E>) -> CohortRow<C> {
+    match decoded {
+        Ok(command) => CohortRow::Process(command),
+        Err(_) => CohortRow::Invalid,
+    }
+}

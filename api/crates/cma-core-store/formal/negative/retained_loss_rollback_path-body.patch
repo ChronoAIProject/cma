@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -143,3 +143,3 @@
+         LossRollbackPath::Refused
+-    } else if dispatch_present || permit_present || suspend_present {
++    } else if dispatch_present || permit_present {
+         LossRollbackPath::Dispatched

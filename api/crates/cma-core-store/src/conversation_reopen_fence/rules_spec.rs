@@ -25,7 +25,7 @@ verus! {
         ]
     }
 
-    pub open spec fn reopen_match_rule(matched: u64) -> bool {
-        matched == 1
+    pub open spec fn reopen_match_rule(matched: u64, result: bool) -> bool {
+        result <==> matched == 1
     }
 }

@@ -1,7 +1,7 @@
 use super::super::atomic_retire::guard_error;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
+    confirmed_transition, Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
 };
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker, TransactionPhase};
@@ -296,7 +296,7 @@ impl MongoSandboxPhases<'_> {
         )
         .await;
         record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&outcome));
-        outcome.map(Into::into).map_err(guard_error)
+        outcome.map(confirmed_transition).map_err(guard_error)
     }
 
     async fn apply_retry(
@@ -340,6 +340,8 @@ impl MongoSandboxPhases<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for MongoSandboxPhases<'_> {
+    type Error = SandboxStoreError;
+
     async fn refresh_incarnation(
         &self,
         ctx: &OperationContext,

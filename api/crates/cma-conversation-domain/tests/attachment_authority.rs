@@ -3,6 +3,24 @@ use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link
 #[path = "boundary/feedback.rs"]
 mod feedback;
 
+#[path = "boundary/message_checkpoint.rs"]
+mod message_checkpoint;
+
+#[path = "boundary/checkpoint_output.rs"]
+mod checkpoint_output;
+
+#[path = "boundary/capture_window.rs"]
+mod capture_window;
+
+#[path = "boundary/conversation_capture.rs"]
+mod conversation_capture;
+
+#[path = "boundary/reopen_guard.rs"]
+mod reopen_guard;
+
+#[path = "boundary/turn_fact_rules.rs"]
+mod turn_fact_rules;
+
 #[test]
 fn exact_accepted_write_link() {
     for (view_write, selected_revision, accepted_link, expected) in [
@@ -88,3 +106,12 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_transition.rs"]
 mod checkpoint_transition;
+
+#[path = "boundary/agent_output_index.rs"]
+mod agent_output_index;
+
+#[path = "boundary/title_fold.rs"]
+mod title_fold;
+
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;

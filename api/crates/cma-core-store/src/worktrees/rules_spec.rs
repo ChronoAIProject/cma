@@ -60,4 +60,12 @@ verus! {
         &&& (cursor_index.is_some() <==> read.len() > requested && delivered.len() > 0)
         &&& (cursor_index.is_some() ==> cursor_index.unwrap() as int + 1 == delivered.len())
     }
+
+    pub open spec fn worktree_record_mirrors(
+        stored: WorktreeMirrors<Option<&str>>, value: WorktreeMirrors<&str>,
+        stored_state: WorktreeState<Option<&str>, Option<i64>>, state: WorktreeState<&str, i64>, matches: bool,
+    ) -> bool {
+        matches == (worktree_textual_mirrors(stored, value, true)
+            && text_matches(stored_state.status, state.status) && stored_state.revision == Some(state.revision))
+    }
 }

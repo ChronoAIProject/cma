@@ -1,6 +1,6 @@
 use cma_core_store::segment_output_page::rules::{
-    observed_page_complete, output_cursor, output_page, page_bookends, page_complete, row_budget,
-    row_matches, totals_match, OutputCursor, OutputPage, OutputTransition,
+    observed_page_complete, output_cursor, output_page, output_row, page_bookends, page_complete,
+    row_budget, row_matches, totals_match, OutputCursor, OutputPage, OutputRow, OutputTransition,
 };
 
 #[test]
@@ -142,4 +142,25 @@ fn cursor_probes_one_extra_row_with_the_requested_batch() {
         panic!("the maximum page size remains representable");
     };
     assert_eq!((full.row_limit, full.batch_size), (65_536, 65_536));
+}
+
+#[test]
+fn an_admitted_row_takes_the_next_ordinal() {
+    assert_eq!(
+        output_row(7, 0, 5, 0, 3, 20),
+        Some(OutputRow {
+            bytes: 5,
+            ordinal: 7
+        })
+    );
+    assert_eq!(
+        output_row(7, 10, 10, 2, 3, 20),
+        Some(OutputRow {
+            bytes: 20,
+            ordinal: 9
+        })
+    );
+    assert_eq!(output_row(7, 10, 11, 2, 3, 20), None);
+    assert_eq!(output_row(7, 10, 5, 3, 3, 20), None);
+    assert_eq!(output_row(u64::MAX, 10, 5, 1, 3, 20), None);
 }

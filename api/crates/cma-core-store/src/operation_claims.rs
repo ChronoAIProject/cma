@@ -13,6 +13,7 @@ use mongodb::{
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 mod document;
+pub mod folded_retirement;
 pub mod rules;
 mod selectors;
 

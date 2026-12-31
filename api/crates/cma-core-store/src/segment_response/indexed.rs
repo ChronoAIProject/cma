@@ -32,7 +32,7 @@ struct Reader<P: ReadPort> {
     message_checkpoint: Option<Bson>,
 }
 
-// formal: open — Agent::has_same_output_head, may_have_output_advance and proves_output_advance still need their Conversation Domain contracts. | segment_indexed_capture::rules::capture_head_regressed | segment_indexed_capture::rules::bound_turn | segment_indexed_capture::rules::capture_interval | segment_indexed_capture::rules::capture_text_read | segment_indexed_capture::rules::capture_text_matches
+// formal: core — Open one snapshot and follow the bounded rows from the requested to the captured head. The Conversation Domain capture rules prove the advance. | segment_indexed_capture::rules::capture_interval
 pub(super) async fn open<'a, P: ReadPort + 'a>(
     store: P,
     agent: &Agent,
@@ -193,7 +193,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         self.source_points(sequences).await
     }
-    // formal: open — The lower checkpoint validator still needs its contract. The storage path uses the verified anchor gate and selects the original published text. | segment_indexed_capture::rules::checkpoint_gate | segment_indexed_capture::rules::capture_published_text
+    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::checkpoint_gate
     async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
         let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
             mongodb::bson::deserialize_from_bson(

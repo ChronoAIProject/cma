@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -322,1 +322,1 @@
+-            Self::StaleFence => Outcome::StaleFence,
++            Self::StaleFence => Outcome::Superseded,

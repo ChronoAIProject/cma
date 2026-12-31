@@ -1,9 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -97,5 +97,5 @@
-     let accepted = kind == Some(ProfileCommandKind::SingleLine)
-         || (kind == Some(ProfileCommandKind::Multiline) && complete_heredoc);
--    (accepted ==> result == Ok(())) && (!accepted ==> result == Err(refusal))
-+    (accepted ==> result == Ok(()))
- }
- 

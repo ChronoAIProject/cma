@@ -10,6 +10,7 @@ pub mod open_reply_loss;
 pub mod operation_readback;
 pub mod receiver_incarnation_readback;
 mod records;
+pub mod retirement_prefetch;
 pub mod retirement_receipt;
 mod topology;
 

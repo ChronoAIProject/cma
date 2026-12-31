@@ -209,12 +209,10 @@ impl Seal {
 }
 
 mod admission;
-pub(in crate::store) mod claim_fold;
 mod finish;
 mod merged_finish;
 pub(in crate::store) mod operator_recovery;
 pub(in crate::store) mod retire_prefetch;
-mod retire_prefetch_raw;
 pub(in crate::store) use admission::{
     prepare_seal, prepare_seal_with_claim, seal_in_transaction, seal_in_transaction_with_claim,
     seal_in_transaction_with_sandbox, PendingSeal, PreparedSeal,

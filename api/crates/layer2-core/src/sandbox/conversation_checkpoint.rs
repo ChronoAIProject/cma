@@ -1,8 +1,14 @@
 //! Recover an existing private prefix across append-only connection publications.
 
+use cma_conversation_domain::message_checkpoint::{
+    checkpoint_recovery, reconnection_row, CheckpointRecovery,
+};
+
 use super::store_error;
 use crate::sandbox::agent_log_projection::retained_work_event;
-use crate::sandbox::store::{AgentConversationUpdateStore, AgentMessageCheckpoint, MAX_PAGE_SIZE};
+use crate::sandbox::store::{
+    conversation_position, AgentConversationUpdateStore, AgentMessageCheckpoint, MAX_PAGE_SIZE,
+};
 use crate::sandbox::{Agent, AgentConversationError, AgentMessageAssembly};
 
 pub(super) async fn recover_assembly(
@@ -13,17 +19,6 @@ pub(super) async fn recover_assembly(
     let Some(checkpoint) = checkpoint else {
         return Ok(AgentMessageAssembly::default());
     };
-    if checkpoint.matches(current) {
-        return Ok(checkpoint.assembly.clone());
-    }
-    if checkpoint.assembly.is_empty()
-        || current.conversation.conversation_id.as_deref()
-            != Some(&checkpoint.native_conversation_id)
-        || current.conversation.runtime_generation != Some(checkpoint.runtime_generation)
-        || current.conversation.active_turn != checkpoint.active_turn
-    {
-        return Ok(AgentMessageAssembly::default());
-    }
     let stale = || {
         AgentConversationError::Corrupt("active message checkpoint has a stale log anchor".into())
     };
@@ -31,22 +26,32 @@ pub(super) async fn recover_assembly(
     // Validate only a bounded suffix; normal chunks still perform no history read.
     // The next checkpoint commit CASes both the captured Agent and original sidecar,
     // so another publication during this read forces an ordinary recorder retry.
-    let count = current
-        .conversation
-        .last_seq
-        .checked_sub(checkpoint.after_seq)
-        .filter(|count| *count > 0 && *count <= u64::from(MAX_PAGE_SIZE))
-        .ok_or_else(stale)?;
+    let count = match checkpoint_recovery(
+        checkpoint.anchor(),
+        conversation_position(current),
+        MAX_PAGE_SIZE,
+    ) {
+        CheckpointRecovery::Restore => return Ok(checkpoint.assembly.clone()),
+        CheckpointRecovery::StartEmpty => return Ok(AgentMessageAssembly::default()),
+        CheckpointRecovery::Stale => return Err(stale()),
+        CheckpointRecovery::CheckRows(count) => count,
+    };
     let suffix = store
-        .agent_log(&current.id, checkpoint.after_seq, count as u16)
+        .agent_log(&current.id, checkpoint.after_seq, count)
         .await
         .map_err(store_error)?;
-    if suffix.len() != count as usize
+    if suffix.len() != usize::from(count)
         || suffix.iter().enumerate().any(|(index, entry)| {
-            entry.agent_id != current.id
-                || entry.seq != checkpoint.after_seq + index as u64 + 1
-                || !(retained_work_event(&entry.kind, "work_step_completed", "publish_connection")
-                    || retained_work_event(&entry.kind, "work_step_failed", "publish_connection"))
+            let publishes =
+                retained_work_event(&entry.kind, "work_step_completed", "publish_connection")
+                    || retained_work_event(&entry.kind, "work_step_failed", "publish_connection");
+            !reconnection_row(
+                checkpoint.after_seq,
+                index,
+                entry.agent_id == current.id,
+                entry.seq,
+                publishes,
+            )
         })
     {
         return Err(stale());
