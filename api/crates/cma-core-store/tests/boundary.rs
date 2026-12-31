@@ -1123,3 +1123,6 @@ mod recovery_carrier_key;
 
 #[path = "boundary/agent_log_capture_legacy.rs"]
 mod agent_log_capture_legacy;
+
+#[path = "boundary/recovery_settlement_quota.rs"]
+mod recovery_settlement_quota;

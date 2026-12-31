@@ -1126,6 +1126,15 @@ items = [
     "agent_capacity_recovery::carrier_key::recovery_carrier_key_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify a recovered Agent against its live workspace capacity."
+items = [
+    "agent_capacity_recovery::settlement_quota",
+    "agent_capacity_recovery::settlement_quota::recovery_needs_live_slot",
+    "agent_capacity_recovery::settlement_quota::recovery_workspace_quota_refusal",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
