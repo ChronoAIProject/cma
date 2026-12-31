@@ -141,6 +141,8 @@ pub fn desktop_invalidation<T>(invalidation: Option<T>) -> DesktopInvalidation<T
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DesktopLaunchMonitor {
+    ReadShutdown,
+    ReadState,
     Start,
     Ignore,
 }
@@ -148,13 +150,17 @@ pub enum DesktopLaunchMonitor {
 #[cfg_attr(verus_keep_ghost, verus_spec(monitor => ensures desktop_legacy_launch_rule(task, shutdown, state, monitor)))]
 pub fn desktop_legacy_launch<T, G>(
     task: &Option<T>,
-    shutdown: bool,
-    state: &LegacyState<G>,
+    shutdown: Option<bool>,
+    state: Option<&LegacyState<G>>,
 ) -> DesktopLaunchMonitor {
-    if task.is_none() && !shutdown && matches!(state, LegacyState::Starting) {
-        DesktopLaunchMonitor::Start
-    } else {
-        DesktopLaunchMonitor::Ignore
+    if task.is_some() {
+        return DesktopLaunchMonitor::Ignore;
+    }
+    match (shutdown, state) {
+        (None, _) => DesktopLaunchMonitor::ReadShutdown,
+        (Some(false), None) => DesktopLaunchMonitor::ReadState,
+        (Some(false), Some(LegacyState::Starting)) => DesktopLaunchMonitor::Start,
+        _ => DesktopLaunchMonitor::Ignore,
     }
 }
 

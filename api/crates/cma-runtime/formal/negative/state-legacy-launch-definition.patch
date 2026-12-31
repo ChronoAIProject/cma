@@ -1,5 +1,5 @@
 --- a/src/desktop_process/state_spec.rs
 +++ b/src/desktop_process/state_spec.rs
-@@ -47,1 +47,1 @@
--    (monitor is Ignore) <==> (task is Some || shutdown || !(state is Starting))
-+    (monitor is Ignore) ==> (task is Some || shutdown || !(state is Starting))
+@@ -49,1 +49,1 @@
+-    &&& (monitor is ReadShutdown) <==> (task is None && shutdown is None)
++    &&& true

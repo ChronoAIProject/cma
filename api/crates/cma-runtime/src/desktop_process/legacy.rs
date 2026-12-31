@@ -143,9 +143,30 @@ impl LegacyDesktop {
         Start: Future<Output = crate::failure::Result<Option<DesktopProcess>>> + Send + 'static,
     {
         let mut startup = self.startup.lock().await;
-        if matches!(
-            desktop_legacy_launch(&*startup, *self.shutdown.borrow(), &*self.state.borrow()),
-            DesktopLaunchMonitor::Ignore
+        if !matches!(
+            desktop_legacy_launch::<_, DesktopGeneration>(&*startup, None, None),
+            DesktopLaunchMonitor::ReadShutdown
+        ) {
+            return;
+        }
+        let shutdown_requested = *self.shutdown.borrow();
+        if !matches!(
+            desktop_legacy_launch::<_, DesktopGeneration>(
+                &*startup,
+                Some(shutdown_requested),
+                None
+            ),
+            DesktopLaunchMonitor::ReadState
+        ) {
+            return;
+        }
+        if !matches!(
+            desktop_legacy_launch(
+                &*startup,
+                Some(shutdown_requested),
+                Some(&*self.state.borrow()),
+            ),
+            DesktopLaunchMonitor::Start
         ) {
             return;
         }

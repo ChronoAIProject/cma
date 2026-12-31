@@ -64,11 +64,13 @@ pub fn check_invalidation() {
 
 pub fn check_legacy_launch() {
     let state = LegacyState::<u64>::Starting;
-    let open = desktop_legacy_launch(&None::<u64>, false, &state);
-    let occupied = desktop_legacy_launch(&Some(7u64), false, &state);
-    let stopped = desktop_legacy_launch(&None::<u64>, true, &state);
-    let failed = desktop_legacy_launch(&None::<u64>, false, &LegacyState::<u64>::Failed);
-    assert(open == DesktopLaunchMonitor::Start && occupied == DesktopLaunchMonitor::Ignore && stopped == DesktopLaunchMonitor::Ignore && failed == DesktopLaunchMonitor::Ignore); // checks desktop_legacy_launch_rule as state-legacy-launch with desktop_process_state_client::check_legacy_launch in desktop_process_state::desktop_legacy_launch_contract
+    let read_shutdown = desktop_legacy_launch::<u64, u64>(&None, None, None);
+    let read_state = desktop_legacy_launch::<u64, u64>(&None, Some(false), None);
+    let open = desktop_legacy_launch(&None::<u64>, Some(false), Some(&state));
+    let occupied = desktop_legacy_launch::<u64, u64>(&Some(7), None, None);
+    let stopped = desktop_legacy_launch::<u64, u64>(&None, Some(true), None);
+    let failed = desktop_legacy_launch(&None::<u64>, Some(false), Some(&LegacyState::<u64>::Failed));
+    assert(read_shutdown == DesktopLaunchMonitor::ReadShutdown && read_state == DesktopLaunchMonitor::ReadState && open == DesktopLaunchMonitor::Start && occupied == DesktopLaunchMonitor::Ignore && stopped == DesktopLaunchMonitor::Ignore && failed == DesktopLaunchMonitor::Ignore); // checks desktop_legacy_launch_rule as state-legacy-launch with desktop_process_state_client::check_legacy_launch in desktop_process_state::desktop_legacy_launch_contract
 }
 
 pub fn check_spawn_claim() {

@@ -85,12 +85,17 @@ fn desktop_invalidation_contract() {
 #[test]
 fn desktop_legacy_launch_contract() {
     let state = LegacyState::<u64>::Starting;
-    let open = desktop_legacy_launch(&None::<u64>, false, &state);
-    let occupied = desktop_legacy_launch(&Some(7u64), false, &state);
-    let stopped = desktop_legacy_launch(&None::<u64>, true, &state);
-    let failed = desktop_legacy_launch(&None::<u64>, false, &LegacyState::<u64>::Failed);
+    let read_shutdown = desktop_legacy_launch::<u64, u64>(&None, None, None);
+    let read_state = desktop_legacy_launch::<u64, u64>(&None, Some(false), None);
+    let open = desktop_legacy_launch(&None::<u64>, Some(false), Some(&state));
+    let occupied = desktop_legacy_launch::<u64, u64>(&Some(7), None, None);
+    let stopped = desktop_legacy_launch::<u64, u64>(&None, Some(true), None);
+    let failed =
+        desktop_legacy_launch(&None::<u64>, Some(false), Some(&LegacyState::<u64>::Failed));
     assert!(
-        open == DesktopLaunchMonitor::Start
+        read_shutdown == DesktopLaunchMonitor::ReadShutdown
+            && read_state == DesktopLaunchMonitor::ReadState
+            && open == DesktopLaunchMonitor::Start
             && occupied == DesktopLaunchMonitor::Ignore
             && stopped == DesktopLaunchMonitor::Ignore
             && failed == DesktopLaunchMonitor::Ignore

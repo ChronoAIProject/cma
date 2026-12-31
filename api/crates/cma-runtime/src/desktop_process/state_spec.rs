@@ -43,8 +43,13 @@ pub open spec fn desktop_invalidation_rule<T>(invalidation: Option<T>, watcher: 
     &&& watcher matches DesktopInvalidation::Watch(signal) ==> invalidation == Some(signal)
 }
 
-pub open spec fn desktop_legacy_launch_rule<T, G>(task: &Option<T>, shutdown: bool, state: &LegacyState<G>, monitor: DesktopLaunchMonitor) -> bool {
-    (monitor is Ignore) <==> (task is Some || shutdown || !(state is Starting))
+pub open spec fn desktop_legacy_launch_rule<T, G>(
+    task: &Option<T>, shutdown: Option<bool>, state: Option<&LegacyState<G>>, monitor: DesktopLaunchMonitor,
+) -> bool {
+    &&& (monitor is ReadShutdown) <==> (task is None && shutdown is None)
+    &&& (monitor is ReadState) <==> (task is None && shutdown == Some(false) && state is None)
+    &&& (monitor is Start) <==> (task is None && shutdown == Some(false)
+        && (state matches Some(observed) && observed is Starting))
 }
 
 pub open spec fn desktop_spawn_claim_rule<S, E>(observed: Result<S, E>, claimed: bool) -> bool {

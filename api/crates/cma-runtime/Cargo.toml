@@ -1465,6 +1465,8 @@ items = [
     "desktop_process_state::DesktopInvalidation::Watch",
     "desktop_process_state::DesktopInvalidation::Watch::0",
     "desktop_process_state::DesktopInvalidation::Pending",
+    "desktop_process_state::DesktopLaunchMonitor::ReadShutdown",
+    "desktop_process_state::DesktopLaunchMonitor::ReadState",
     "desktop_process_state::DesktopLaunchMonitor::Start",
     "desktop_process_state::DesktopLaunchMonitor::Ignore",
     "desktop_process_state::DesktopSpawnTransition::Claim",
