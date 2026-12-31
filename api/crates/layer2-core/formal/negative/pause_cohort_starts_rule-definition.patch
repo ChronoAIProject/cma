@@ -1,7 +1,7 @@
 --- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
 +++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
-@@ -11,3 +11,3 @@
- pub open spec fn pause_cohort_starts_rule(prior: SandboxStatus, proposed: SandboxStatus, result: bool) -> bool {
--    result == ((prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
-+    result == (proposed == SandboxStatus::Pausing) || (result && prior == SandboxStatus::Active)
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    result == (mode is Numbered && (prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
++    result == (mode is Numbered && (prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing)) || (mode is Ordinary && result && prior is Active && proposed is Pausing)
  }

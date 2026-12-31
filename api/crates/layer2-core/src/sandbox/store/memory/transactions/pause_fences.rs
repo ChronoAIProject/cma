@@ -77,10 +77,16 @@ pub fn memory_lifecycle_publication(
     }
 }
 
-/// Rule — Only an Active Sandbox entering Pausing creates a new parked cohort.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cohort_starts_rule(prior, proposed, result)))]
-pub fn pause_cohort_starts(prior: SandboxStatus, proposed: SandboxStatus) -> bool {
-    matches!(prior, SandboxStatus::Active) && matches!(proposed, SandboxStatus::Pausing)
+/// Rule — Only numbered admission of an Active Sandbox into Pausing creates a parked cohort.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cohort_starts_rule(mode, prior, proposed, result)))]
+pub fn pause_cohort_starts(
+    mode: MemoryLifecycleWriteMode,
+    prior: SandboxStatus,
+    proposed: SandboxStatus,
+) -> bool {
+    matches!(mode, MemoryLifecycleWriteMode::Numbered)
+        && matches!(prior, SandboxStatus::Active)
+        && matches!(proposed, SandboxStatus::Pausing)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

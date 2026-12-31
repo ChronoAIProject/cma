@@ -342,10 +342,8 @@ impl InMemorySandboxStore {
             memory_lifecycle_publication, pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
         };
 
-        let numbered = matches!(mode, MemoryLifecycleWriteMode::Numbered);
-        let mut parking = (numbered
-            && pause_cohort_starts(current.status, mutation.sandbox.status))
-        .then(Vec::new);
+        let mut parking =
+            pause_cohort_starts(mode, current.status, mutation.sandbox.status).then(Vec::new);
         let publication = memory_lifecycle_publication(
             mode,
             state.pause_parking.contains_key(&current.id),

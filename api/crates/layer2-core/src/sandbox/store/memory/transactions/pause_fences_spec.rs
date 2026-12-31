@@ -36,8 +36,10 @@ pub open spec fn memory_lifecycle_publication_rule(
         (publication matches Some(step) && step is Revive) && mode is Numbered)
 }
 
-pub open spec fn pause_cohort_starts_rule(prior: SandboxStatus, proposed: SandboxStatus, result: bool) -> bool {
-    result == ((prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
+pub open spec fn pause_cohort_starts_rule(
+    mode: MemoryLifecycleWriteMode, prior: SandboxStatus, proposed: SandboxStatus, result: bool,
+) -> bool {
+    result == (mode is Numbered && (prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
 }
 
 pub open spec fn pause_cohort_agent_rule(prior: AgentStatus, proposed: AgentStatus, fence: u64, result: PauseCohortAgent) -> bool {

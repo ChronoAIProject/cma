@@ -50,19 +50,29 @@ fn lifecycle_agent_write_requires_the_exact_next_revision() {
 fn pause_cohort_uses_only_newly_parked_agents() {
     use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
     use layer2_core::sandbox::store::pause_fences::{
-        pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
+        pause_cohort_agent, pause_cohort_starts,
+        MemoryLifecycleWriteMode::{Numbered, Ordinary},
+        PauseCohortAgent,
     };
 
     assert!(pause_cohort_starts(
+        Numbered,
         SandboxStatus::Active,
         SandboxStatus::Pausing
     ));
     assert!(!pause_cohort_starts(
+        Numbered,
         SandboxStatus::Paused,
         SandboxStatus::Pausing
     ));
     assert!(!pause_cohort_starts(
+        Numbered,
         SandboxStatus::Pausing,
+        SandboxStatus::Pausing
+    ));
+    assert!(!pause_cohort_starts(
+        Ordinary,
+        SandboxStatus::Active,
         SandboxStatus::Pausing
     ));
     assert_eq!(

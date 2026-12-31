@@ -21,12 +21,13 @@ pub fn check_pause_fences(operation: u64, work: u64) {
     }
 }
 
-pub fn check_pause_cohort_starts(prior: CohortSandboxStatus, proposed: CohortSandboxStatus) {
-    let observed = pause_cohort_starts(prior, proposed);
-    let fresh = pause_cohort_starts(CohortSandboxStatus::Active, CohortSandboxStatus::Pausing);
-    let repeat = pause_cohort_starts(CohortSandboxStatus::Pausing, CohortSandboxStatus::Pausing);
-    let cancellation = pause_cohort_starts(CohortSandboxStatus::Pausing, CohortSandboxStatus::Active);
-    assert(observed == (prior == CohortSandboxStatus::Active && proposed == CohortSandboxStatus::Pausing) && fresh && !repeat && !cancellation); // checks pause_cohort_starts_rule with check_pause_cohort_starts in pause_cohort_uses_only_newly_parked_agents
+pub fn check_pause_cohort_starts(mode: MemoryLifecycleWriteMode, prior: CohortSandboxStatus, proposed: CohortSandboxStatus) {
+    let observed = pause_cohort_starts(mode, prior, proposed);
+    let fresh = pause_cohort_starts(MemoryLifecycleWriteMode::Numbered, CohortSandboxStatus::Active, CohortSandboxStatus::Pausing);
+    let ordinary = pause_cohort_starts(MemoryLifecycleWriteMode::Ordinary, CohortSandboxStatus::Active, CohortSandboxStatus::Pausing);
+    let repeat = pause_cohort_starts(MemoryLifecycleWriteMode::Numbered, CohortSandboxStatus::Pausing, CohortSandboxStatus::Pausing);
+    let cancellation = pause_cohort_starts(MemoryLifecycleWriteMode::Numbered, CohortSandboxStatus::Pausing, CohortSandboxStatus::Active);
+    assert(observed == (mode is Numbered && prior is Active && proposed is Pausing) && fresh && !ordinary && !repeat && !cancellation); // checks pause_cohort_starts_rule with check_pause_cohort_starts in pause_cohort_uses_only_newly_parked_agents
 }
 
 pub fn check_pause_cohort_agent(prior: CohortAgentStatus, proposed: CohortAgentStatus, fence: u64) {
