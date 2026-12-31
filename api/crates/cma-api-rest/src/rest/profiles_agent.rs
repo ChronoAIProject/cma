@@ -58,13 +58,12 @@ async fn owned(
     if !generated_id_is_valid(id, "agp_") {
         return Err(ProfileProblem::NotFound);
     }
-    let profile = profile_lookup(
+    let profile = lookup_profile(
         state
             .agents
             .agent_profile(&layer2_core::AgentProfileId(id.to_owned()))
             .await,
-    )
-    .map_err(lookup_problem)?;
+    )?;
     if agent_profile_owned(profile.owner.as_str(), owner.as_str(), profile.internal) {
         Ok(profile)
     } else {
@@ -72,12 +71,12 @@ async fn owned(
     }
 }
 
-// formal: no decision — Fixed conversion from the checked lookup outcome to the existing HTTP problem.
-fn lookup_problem(error: ProfileLookupError<ProfileStoreError>) -> ProfileProblem {
-    match error {
+// formal: core — Translate the checked value, absence or store error into the existing HTTP outcome. | agent_profile_rules::profile_lookup
+fn lookup_profile<T>(observed: Result<Option<T>, ProfileStoreError>) -> Result<T, ProfileProblem> {
+    profile_lookup(observed).map_err(|error| match error {
         ProfileLookupError::Missing => ProfileProblem::NotFound,
         ProfileLookupError::Store(error) => ProfileProblem::from_store(error, "content"),
-    }
+    })
 }
 
 // formal: core — Convert the exact first revision from the one-item store read. | agent_profile_rules::profile_first_revision
@@ -365,13 +364,12 @@ pub(super) async fn read_revision(
     ) {
         return Err(ProfileProblem::NotFound);
     }
-    let profile = profile_lookup(
+    let profile = lookup_profile(
         state
             .agents
             .agent_profile(&layer2_core::AgentProfileId(id))
             .await,
-    )
-    .map_err(lookup_problem)?;
+    )?;
     if !agent_profile_revision(
         profile.owner.as_str(),
         caller.subject.as_str(),
@@ -382,13 +380,12 @@ pub(super) async fn read_revision(
     ) {
         return Err(ProfileProblem::NotFound);
     }
-    let revision = profile_lookup(
+    let revision = lookup_profile(
         state
             .agents
             .agent_profile_revision(&profile.id, revision)
             .await,
-    )
-    .map_err(lookup_problem)?;
+    )?;
     Ok(Json(revision.into()))
 }
 
