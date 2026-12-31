@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -19,5 +19,2 @@
+ ) -> Result<bool, E> {
+-    if !inactivity_position_current(stored, current) {
+-        return Ok(false);
+-    }
+     same_proof()

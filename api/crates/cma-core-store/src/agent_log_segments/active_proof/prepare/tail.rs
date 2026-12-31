@@ -25,7 +25,7 @@ pub(super) struct MongoTailRows<'a> {
     pub(super) session: &'a mut ClientSession,
 }
 
-// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | active_proof::prepare::rules::active_certificate_tail_row_rule
+// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | agent_log_segments::active_proof::prepare::rules::prepared_tail_row
 pub(super) async fn scan_database(
     database: &Database,
     agent: &Agent,
@@ -58,7 +58,7 @@ impl TailRows for MongoTailRows<'_> {
     }
 }
 
-// formal: core — Charge every original row before decoding, verify custody and return only a complete tail. | BSON and MongoDB cursor | Keep the captured Head's validated sequence bound, verify the addressed Agent and creation lineage, hash the raw bytes and require the exact terminal count and byte total. | active_proof::prepare::rules::active_certificate_tail_row_rule, agent_log_reader_rules::captured_active_tail_complete
+// formal: core — Charge every original row before decoding, verify custody and return only a complete tail. | BSON and MongoDB cursor | Keep the validated sequence bound, verify Agent and creation lineage, hash the raw bytes and require active_tail_complete. | agent_log_segments::active_proof::prepare::rules::prepared_tail_row
 pub async fn collect_leaves(
     rows: &mut impl TailRows,
     agent: &Agent,

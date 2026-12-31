@@ -16,7 +16,7 @@ pub trait SegmentRows {
     fn complete(&mut self);
 }
 
-// formal: core — Use the original proof position and BSON bytes in the leaf digest. | BSON and SHA-256 | scan::rules::leaf_offset, rules::check_leaf_bytes
+// formal: core — Use the original proof position and BSON bytes in the leaf digest. | BSON and SHA-256 | Compare the digest of the original bytes at that offset with check_leaf_bytes. | agent_log_segments::reads::scan::rules::leaf_offset
 pub(super) fn check_original_leaf(
     head: &Head,
     position: i64,
@@ -32,7 +32,7 @@ pub(super) fn check_original_leaf(
     Ok(())
 }
 
-// formal: core — Enforce exact source custody, byte limits and leaf evidence before visiting the decoded row. | raw BSON and async cursor | agent_log_reader_rules::permits_segment_scan, source::check_source_row, agent_log_reader_rules::charge_segment_row, scan::rules::leaf_offset, scan::rules::next_position, scan::rules::scan_complete
+// formal: core — Enforce exact source custody, byte limits and leaf evidence before visiting the decoded row. | raw BSON and async cursor | Check the range, each position, size and leaf before the visit, and require scan_complete at the end. | agent_log_segments::reads::source::check_source_row
 pub async fn consume_rows<R, F>(
     rows: &mut R,
     head: &Head,

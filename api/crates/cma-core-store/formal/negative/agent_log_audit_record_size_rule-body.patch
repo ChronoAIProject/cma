@@ -1,0 +1,10 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -479,4 +479,4 @@
+         StoredRecord::Progress => size <= 1024 * 1024,
+-        StoredRecord::Projection => size <= 256 * 1024,
+-    }
+-}
++        StoredRecord::Projection => size <= 1024 * 1024,
++    }
++}

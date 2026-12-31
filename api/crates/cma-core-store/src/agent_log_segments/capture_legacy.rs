@@ -26,11 +26,7 @@ pub mod suffix_rules;
 pub trait LegacyScan: Send {
     // An explicit Send return lets transaction callers await the observed
     // driver future under a higher-ranked session borrow.
-    fn observe<'a, F>(
-        &'a mut self,
-        future: F,
-        record_poll: bool,
-    ) -> BoxFuture<'a, F::Output>
+    fn observe<'a, F>(&'a mut self, future: F, record_poll: bool) -> BoxFuture<'a, F::Output>
     where
         F: Future + Send + 'a;
 
@@ -48,7 +44,7 @@ pub struct LegacyCapture {
     pub active_leaf_digests: Binary,
 }
 
-// formal: core — Admit and read the full legacy source in its original transaction. | MongoDB driver | rules::admits_full_capture, capture_rows
+// formal: core — Admit and read the full legacy source in its original transaction. | MongoDB driver | Refuse a log above the full capture limit before the first query, then certify every row. | agent_log_segments::capture_legacy::rules::admits_full_capture
 pub async fn read<P: ReadPort, S: LegacyScan>(
     source_rows: &Collection<Document>,
     agent: &Agent,
@@ -92,7 +88,7 @@ pub trait LegacyRows {
     fn complete(&mut self);
 }
 
-// formal: core — Certify complete legacy custody and original leaf order before completing the read. | Raw BSON, SHA-256 and driver cursor | rules::admits_full_capture, rules::capture_row, rules::capture_complete, rules::observe_generation, charge_segment_row, BoundedAgentLogFold
+// formal: core — Certify complete legacy custody and original leaf order before completing the read. | Raw BSON, SHA-256 and driver cursor | Check each owner, position and size, fold the semantic order and require the complete count before finishing. | agent_log_segments::capture_legacy::rules::capture_row
 pub async fn capture_rows<R: LegacyRows>(
     rows: &mut R,
     agent: &Agent,
@@ -186,7 +182,7 @@ struct MongoLegacy<'a, P: ReadPort, S> {
 }
 
 impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
-    // formal: core — Observe the original cursor and raw document size before decoding. | MongoDB driver and read observation | capture_rows
+    // formal: no decision — Advance the original cursor and observe the raw document size before decoding.
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let row = self
             .scan
@@ -215,7 +211,7 @@ pub use tail::{preview_suffix, SuffixRows};
 
 const MAX_PREVIEW_ROWS: u64 = 128;
 
-// formal: core — Apply the exact preview route on the caller's MongoDB session and budget. | MongoDB driver | preview_rules::preview_route, preview_with_reader, tail::preview
+// formal: core — Apply the exact preview route on the caller's MongoDB session and budget. | MongoDB driver | Choose the complete fold or the bounded suffix from the captured length and the reads already used. | agent_log_segments::capture_legacy::preview_rules::preview_route
 pub async fn preview<P: ReadPort>(
     source: &Collection<Document>,
     agent: &Agent,
@@ -250,7 +246,7 @@ pub trait LegacyPreviewRows {
     fn check(&mut self) -> Result<(), TransactionLogError>;
 }
 
-// formal: core — Walk the complete original source and retain its qualified reply. | BSON, async reader and Layer 2 fold | preview_rules::preview_absence, preview_rules::preview_row, preview_rules::reply_turn, rules::admits_full_capture
+// formal: core — Walk the complete original source and retain its qualified reply. | BSON, async reader and Layer 2 fold | Require each contiguous row, accept absence only after the last one and take the reply from its own evidence. | agent_log_segments::capture_legacy::preview_rules::preview_row
 pub async fn preview_with_reader<R: LegacyPreviewRows>(
     reader: &mut R,
     agent: &Agent,
@@ -332,7 +328,7 @@ struct MongoPreview<'a, P> {
 }
 
 impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
-    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | preview_with_reader
+    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | Use the exact offset and the original order within the preview budget. | agent_log_segments::preview_budget::rules::query_plan
     async fn row_at(
         &mut self,
         agent: &str,
@@ -349,7 +345,7 @@ impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
             .await
     }
 
-    // formal: core — Apply the original final preview budget check. | Clock | PreviewBudget::check
+    // formal: no decision — Apply the original final preview budget check.
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

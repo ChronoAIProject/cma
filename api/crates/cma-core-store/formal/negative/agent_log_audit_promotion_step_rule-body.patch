@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -411,3 +411,3 @@
+         PromotionStep::Continue
+-    } else if tail {
++    } else if !tail {
+         PromotionStep::Complete

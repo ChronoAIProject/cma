@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -73,3 +73,3 @@
+ ) -> bool {
+-    proved == (pending matches Some(id) ==> (requested matches Some(row) && row@ == id@))
++    proved == (pending matches Some(id) ==> (requested matches Some(row) ==> row@ == id@))
+ }

@@ -3,7 +3,7 @@ use super::*;
 struct AppendAfterCapture<'a>(&'a Agent);
 
 #[async_trait::async_trait]
-impl LogReadIntegrity for AppendAfterCapture<'_> {
+impl LogReadIntegrity<MongoSandboxStore> for AppendAfterCapture<'_> {
     async fn read_head(
         &self,
         store: &MongoSandboxStore,

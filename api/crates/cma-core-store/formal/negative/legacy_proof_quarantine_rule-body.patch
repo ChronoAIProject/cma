@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -178,3 +178,3 @@
+ pub fn quarantines(keeps_disposition: bool, result: ProofResult) -> bool {
+-    !keeps_disposition && matches!(result, ProofResult::Corrupt)
++    matches!(result, ProofResult::Corrupt)
+ }

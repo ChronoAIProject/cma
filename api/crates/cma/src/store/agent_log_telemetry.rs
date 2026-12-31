@@ -38,7 +38,7 @@ fn counters() -> Arc<Counters> {
 
 /// One complete validation attempt. No atomics or log events per document;
 /// Drop retains consumed work and elapsed wall time on failure/cancellation.
-pub(super) struct Scan<C: Clock = MonotonicClock> {
+pub struct Scan<C: Clock = MonotonicClock> {
     counters: Arc<Counters>,
     caller: ScanCaller,
     started: Instant,

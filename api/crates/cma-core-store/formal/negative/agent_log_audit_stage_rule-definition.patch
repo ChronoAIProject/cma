@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules_spec.rs
++++ b/src/agent_log_segments/audit/progress_rules_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn agent_log_audit_stage_rule(generation: &str, result: &str, live: &str, private: bool) -> bool {
+-    private == (audit_generation_bounded(generation) && generation@ != result@ && generation@ != live@)
++    private == (audit_generation_bounded(generation) && generation@ != result@ && (private || generation@ != live@))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -134,3 +134,3 @@
+ pub fn uses_certificate(kind: CaptureLimit, proofs: bool) -> bool {
+-    proofs && matches!(kind, CaptureLimit::Standard)
++    matches!(kind, CaptureLimit::Standard)
+ }

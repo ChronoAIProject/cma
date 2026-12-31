@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn legacy_proof_quarantine_rule(keeps_disposition: bool, result: ProofResult, quarantine: bool) -> bool {
+-    quarantine == (!keeps_disposition && result is Corrupt)
++    quarantine ==> (result is Corrupt)
+ }

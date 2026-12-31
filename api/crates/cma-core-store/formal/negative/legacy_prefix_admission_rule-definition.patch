@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -29,3 +29,3 @@
+         PrefixAdmission::Current => state(LegacyPrefixState::Current) && shape(true)
+-            && (checkpoint_valid ==> checkpoint_agrees.ensures((), true)),
++            ,
+         PrefixAdmission::Corrupt => !state(LegacyPrefixState::Ahead) && (shape(false)

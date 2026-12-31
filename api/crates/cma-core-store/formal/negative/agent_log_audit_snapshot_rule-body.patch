@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -98,3 +98,3 @@
+         && current.ordinal >= captured.ordinal
+-        && (current.revision != captured.revision || equal(current.head, captured.head))
++        && (current.revision == captured.revision || equal(current.head, captured.head))
+ }

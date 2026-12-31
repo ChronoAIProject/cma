@@ -12,9 +12,14 @@ use super::{
     encode_tail_filter, legacy_integrity::encode_after_head, INTEGRITY_HASH_BYTES, QUARANTINE_FIELD,
 };
 
+pub mod audit;
+mod projection;
 #[doc(hidden)]
 pub mod rules;
+mod tip;
+pub use projection::{row_bytes, sequence};
 use rules::ProgressRead;
+pub use tip::{require_tip, validate as validate_tip};
 
 pub const PROGRESS_FIELD: &str = "inactivity_log_proof_v1";
 
@@ -40,7 +45,7 @@ pub struct Progress {
 }
 
 /// Read progress from the captured aggregate before using its source cursor.
-// formal: core — Refuse quarantine first and decode the original record. | BSON and Serde | Forward the stored inputs and decode only the selected value. | rules::read_progress
+// formal: core — Refuse quarantine first and decode the original record. | BSON and Serde | Forward the stored inputs and decode only the selected value. | agent_log_storage::inactivity::rules::read_progress
 pub fn decode_progress(row: &Document) -> Result<Option<Progress>, SandboxStoreError> {
     match rules::read_progress(row.contains_key(QUARANTINE_FIELD), row.get(PROGRESS_FIELD)) {
         ProgressRead::Quarantined => Err(invalid()),
@@ -52,7 +57,7 @@ pub fn decode_progress(row: &Document) -> Result<Option<Progress>, SandboxStoreE
 }
 
 /// Produce the existing value stored under the progress field.
-// formal: blocked — Encode the existing fields with the original Serde representation. | BSON and Serde | agent_log_strand_c::dormant_progress_preserves_bson_fields_and_refusals
+// formal: blocked — Encode the existing fields with the original Serde representation. | BSON and Serde | The boundary case compares every encoded field and decodes the same record. | agent_log_strand_c::dormant_progress_preserves_bson_fields_and_refusals
 pub fn encode_progress(progress: &Progress) -> Result<Document, SandboxStoreError> {
     mongodb::bson::serialize_to_document(progress).map_err(|_| invalid())
 }
@@ -63,7 +68,7 @@ pub fn invalid() -> SandboxStoreError {
 }
 
 /// Select only version metadata small enough for the tip and size reads.
-// formal: core — Build the integer-only server projection. | BSON | Encode the selected source and type alternatives. | rules::version
+// formal: core — Build the integer-only server projection. | BSON | Encode the selected source and type alternatives. | agent_log_storage::inactivity::rules::version
 fn version_projection() -> Document {
     let plan = rules::version();
     let [int, long] = plan.integer_types;
@@ -78,7 +83,7 @@ fn version_projection() -> Document {
 }
 
 /// Read only the latest sequence and scalar version metadata.
-// formal: core — Retain the qualified index and descending sequence order. | MongoDB driver | Encode the selected query. | rules::tip
+// formal: core — Retain the qualified index and descending sequence order. | MongoDB driver | Encode the selected query. | agent_log_storage::inactivity::rules::tip
 pub fn inactivity_tip<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
@@ -96,7 +101,7 @@ pub fn inactivity_tip<'a>(
 }
 
 /// Measure the next 128 source rows before downloading any bodies.
-// formal: core — Keep the exclusive lower bound, scalar observations and exact page cap. | MongoDB driver | Encode the selected stages in the existing session. | rules::page_sizes
+// formal: core — Keep the exclusive lower bound, scalar observations and exact page cap. | MongoDB driver | Encode the selected stages in the existing session. | agent_log_storage::inactivity::rules::page_sizes
 pub async fn inactivity_page_sizes(
     source: &Collection<Document>,
     agent_id: &str,
@@ -124,7 +129,7 @@ pub async fn inactivity_page_sizes(
 }
 
 /// Measure an exact source row with its owner, without loading the payload.
-// formal: core — Preserve the original point filter and scalar projection. | MongoDB driver | Encode the selected stages in the existing session. | rules::point_size
+// formal: core — Preserve the original point filter and scalar projection. | MongoDB driver | Encode the selected stages in the existing session. | agent_log_storage::inactivity::rules::point_size
 pub async fn inactivity_point_size(
     source: &Collection<Document>,
     row_id: &str,
@@ -152,7 +157,7 @@ fn encode_size(plan: &rules::SizeProjection) -> Document {
 }
 
 /// Read exactly the previously measured interval in the same transaction.
-// formal: core — Use the inclusive source range and original sequence index and sort. | MongoDB driver | Encode the selected query. | rules::page_rows
+// formal: core — Use the inclusive source range and original sequence index and sort. | MongoDB driver | Encode the selected query. | agent_log_storage::inactivity::rules::page_rows
 pub fn inactivity_page_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,

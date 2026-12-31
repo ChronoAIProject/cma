@@ -1,0 +1,6 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -184,3 +184,2 @@
+         && stored.worktree == expected.worktree
+-        && stored.creation_worktree == expected.creation_worktree
+         && stored.created_at == expected.created_at

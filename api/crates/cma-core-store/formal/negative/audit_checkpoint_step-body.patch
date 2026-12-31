@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/semantic_audit_rules.rs
++++ b/src/agent_log_storage/semantic_audit_rules.rs
+@@ -73,3 +73,2 @@
+         && same_bytes(prior.history, current.history)
+-        && prior.valid
+         && prior.matches_agent;

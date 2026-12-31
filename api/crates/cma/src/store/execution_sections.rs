@@ -6,12 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) trait Clock: Send {
+pub trait Clock: Send {
     fn now(&self) -> Instant;
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct MonotonicClock;
+pub struct MonotonicClock;
 impl Clock for MonotonicClock {
     fn now(&self) -> Instant {
         Instant::now()

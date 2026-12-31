@@ -29,7 +29,7 @@ pub trait SegmentSizes<Proof> {
     ) -> impl Future<Output = Result<i64, TransactionLogError>> + Send;
 }
 
-// formal: core — Apply the exact size plan to certificate, latest point and full-tail reads. | Async read port and BSON | rules::sizing_start, rules::sizing_read, active_byte_count_matches
+// formal: core — Apply the exact size plan to certificate, latest point and full-tail reads. | Async read port and BSON | Follow sizing_start and sizing_read, and require the exact active byte count for a full tail. | agent_log_segments::capture_budget::rules::sizing_read
 pub async fn segment_bytes_with_reader<R, Proof>(
     reader: &mut R,
     proof: Option<Proof>,
@@ -61,7 +61,7 @@ where
 }
 
 /// Size the exact segment the writer will hash without retrieving its source rows.
-// formal: core — Measure the original segment on the caller's session. | MongoDB driver | segment_bytes_with_reader
+// formal: core — Measure the original segment on the caller's session. | MongoDB driver | Supply the original handles and session to the size plan. | agent_log_segments::capture_budget::rules::sizing_start
 pub async fn stale_turn_segment_bytes(
     source: &Collection<Document>,
     active_proof: Option<(&Collection<Document>, &Document)>,
@@ -87,7 +87,7 @@ struct MongoSegmentSizes<'a> {
 }
 
 impl SegmentSizes<(&Collection<Document>, &Document)> for MongoSegmentSizes<'_> {
-    // formal: core — Measure the original revision-qualified certificate on the transaction session. | MongoDB driver and BSON | segment_bytes_with_reader
+    // formal: no decision — Read the stored size of the certificate with this exact incarnation, Head revision and Agent revision, if there is one.
     async fn proof_bytes(
         &mut self,
         (proofs, row): (&Collection<Document>, &Document),
@@ -113,7 +113,7 @@ impl SegmentSizes<(&Collection<Document>, &Document)> for MongoSegmentSizes<'_> 
             .transpose()?)
     }
 
-    // formal: core — Measure the requested source point on the transaction session. | MongoDB driver and BSON | agent_log_codec::log_id
+    // formal: core — Measure the requested source point on the transaction session. | MongoDB driver and BSON | Address the exact row and report an absent row as corrupt. | agent_log_codec::key::agent_log_key
     async fn latest_bytes(&mut self, position: i64) -> Result<i64, TransactionLogError> {
         let latest = self
             .source
@@ -128,7 +128,7 @@ impl SegmentSizes<(&Collection<Document>, &Document)> for MongoSegmentSizes<'_> 
         ))
     }
 
-    // formal: core — Aggregate original encoded bytes for the selected tail range. | MongoDB driver and BSON | segment_bytes_with_reader
+    // formal: no decision — Sum the stored size of every row in the selected range on the transaction session.
     async fn active_bytes(&mut self, start: i64, end: i64) -> Result<i64, TransactionLogError> {
         let mut cursor = self.source
             .aggregate([

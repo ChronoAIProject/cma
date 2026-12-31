@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -60,3 +60,3 @@
+     &&& (scope is Pending) == (open_message && state.epoch == turn)
+-    &&& (scope is Closed) == (open_message && state.epoch > turn && gone)
++    &&& (scope is Closed) ==> (open_message && state.epoch > turn)
+     &&& scope matches ApprovalScope::Closed(at) ==> at == state.epoch

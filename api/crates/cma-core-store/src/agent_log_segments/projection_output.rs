@@ -14,7 +14,7 @@ pub fn tool_key(turn: u64, call: &str) -> String {
     format!("{turn}:{}:{call}", call.len())
 }
 
-// formal: blocked — Select the call identity from the legacy AgentLogKind variants.
+// formal: blocked — Select the call identity from the legacy AgentLogKind variants. | layer2_core AgentLogKind | The boundary case reads each tool event and one other event. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
     match &entry.kind {
         AgentLogKind::ToolCallStarted { call_id, .. }
@@ -24,7 +24,7 @@ pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
     }
 }
 
-// formal: core — Read the original tool sequence coordinates from the domain record. | evidence_rules::tool_chronology_is_valid
+// formal: core — Read the original tool sequence coordinates from the domain record. | layer2_core output index | Carry every stored coordinate and the source position into the rule. | agent_log_segments::evidence_rules::tool_chronology_is_valid
 fn tool_valid(tool: &AgentToolOutputState, through: u64) -> bool {
     tool_chronology_is_valid(
         ToolChronology {
@@ -38,7 +38,7 @@ fn tool_valid(tool: &AgentToolOutputState, through: u64) -> bool {
     )
 }
 
-// formal: blocked — Check the legacy index transition and its domain counters.
+// formal: blocked — Check the legacy index transition and its domain counters. | layer2_core output index | The counters belong to the domain index, which has no rule yet. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 fn change_valid(change: &AgentOutputChange) -> bool {
     let c = change;
     if c.turn_sequence == 0
@@ -77,7 +77,7 @@ fn change_valid(change: &AgentOutputChange) -> bool {
 }
 
 /// Return false only for a non-output record with no numeric seek fields.
-// formal: blocked — Compare the output domain projection and its BSON seek fields.
+// formal: blocked — Compare the output domain projection and its BSON seek fields. | layer2_core output index and BSON | Tool positions are decided by tool_chronology_is_valid. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 pub(super) fn validate(e: &Evidence, through: u64) -> Result<bool, SandboxStoreError> {
     let (kind, key, valid) = match &e.record {
         EvidenceRecord::TurnOutput { index } => (
@@ -118,7 +118,7 @@ pub(super) fn validate(e: &Evidence, through: u64) -> Result<bool, SandboxStoreE
     Ok(true)
 }
 
-// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget.
+// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget. | BSON | The record passes the same validation as a stored row. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, SandboxStoreError> {
     let (kind, key, turn_sequence, change_ordinal) = match &record {
         EvidenceRecord::TurnOutput { index } => {
@@ -167,7 +167,7 @@ pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, Sandbox
 
 /// Every row advances the current turn, even if it emits no output change.
 /// A new turn ends the previous index at its immediately preceding sequence.
-// formal: blocked — Advance the retained domain index and build its BSON output rows.
+// formal: blocked — Advance the retained domain index and build its BSON output rows. | layer2_core output index and BSON | The domain index decides the transition. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 pub fn fold(
     head: &Head,
     index: &mut Option<AgentTurnOutputIndex>,

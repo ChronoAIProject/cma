@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -236,3 +236,3 @@
+ pub fn points_complete(found: usize, requested: usize) -> bool {
+-    found == requested
++    found <= requested
+ }

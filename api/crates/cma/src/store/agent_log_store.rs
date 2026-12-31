@@ -94,7 +94,7 @@ pub(in crate::store) async fn visit_page(
         )
         .await
         .map_err(domain)?;
-    } else if head.trusted {
+    } else if head.prefix_proved {
         let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
         let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
         let mut cursor = source

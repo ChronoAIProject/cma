@@ -12,7 +12,7 @@ use mongodb::{
 #[path = "snapshot_rules.rs"]
 pub mod rules;
 
-// formal: core — Preserve the server-confirmed snapshot and exact one-row cursor shape. | BSON and MongoDB | Execute the exact single-batch find on the caller's session and decode the selected row. | rules::snapshot_find, rules::snapshot_cursor, rules::snapshot_row
+// formal: core — Preserve the server-confirmed snapshot and exact one-row cursor shape. | BSON and MongoDB | Execute the single batch of snapshot_find on the caller's session and select the row with snapshot_row. | agent_log_segments::snapshot::rules::snapshot_cursor
 pub async fn agent_budgeted<P: ReadPort>(
     database: &Database,
     collection: &str,

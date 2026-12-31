@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -103,3 +103,3 @@
+ pub fn tail_proved(row: TailRow<'_>, agent: &str, head: u64, digest: &[u8]) -> bool {
+-    if row.agent != agent || row.sequence != head || row.digest.len() != digest.len() {
++    if row.agent != agent || row.digest.len() != digest.len() {
+         return false;

@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -210,3 +210,3 @@
+ pub fn audited_row(owner: &str, agent: &str, sequence: u64, expected: u64) -> bool {
+-    owner == agent && sequence == expected
+-}
++    owner == agent && sequence >= expected
++}

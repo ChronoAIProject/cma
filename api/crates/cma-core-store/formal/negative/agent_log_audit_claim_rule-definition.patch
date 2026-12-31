@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules_spec.rs
++++ b/src/agent_log_segments/audit/progress_rules_spec.rs
+@@ -41,3 +41,3 @@
+         &&& claim.expires == if cancel { 0 } else { now + 30_000 }
+-        &&& claim.keep_stage == (!cancel && !stored.collecting)
++        &&& claim.keep_stage ==> (!cancel && !stored.collecting)
+         &&& claim.expired_by == if cancel { None } else { Some(now) }

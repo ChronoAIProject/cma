@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -125,3 +125,3 @@
+         CaptureLimit::Export => (active_count, EXPORT_TAIL_BYTES),
+-        CaptureLimit::Preview => (active_count, storage.preview_bytes),
++        CaptureLimit::Preview => (active_count, storage.bytes),
+     }

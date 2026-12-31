@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    if stored == current { same_proof.ensures((), resumed) } else { resumed == Ok::<bool, E>(false) }
++    if stored == current { same_proof.ensures((), resumed) } else { true }
+ }

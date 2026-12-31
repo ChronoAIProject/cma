@@ -22,7 +22,7 @@ pub(crate) struct TransactionScope<'session> {
 /// Only capture code may retain this stamp. It cannot be constructed outside
 /// this module, serialized, or substituted with a session id.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct TransactionIdentity {
+pub struct TransactionIdentity {
     session_id: Document,
     nonce: Uuid,
 }
