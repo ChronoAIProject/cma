@@ -16,6 +16,7 @@ use crate::agent_setting_record::AgentSettings;
 pub mod admission;
 pub mod failure;
 pub mod intent_text;
+pub mod intent_validation;
 pub mod service_origin;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
@@ -91,9 +92,11 @@ impl AgentOperationIntent {
         }
     }
 
-    // formal: open — Prove the remaining validation choices and precedence for this operation record or intent.
+    // formal: core — Forward the actual intent fields and the URL check to the checked validation. | agent_operation::intent_validation::validate_operation_intent
     fn validate(&self) -> Result<(), SandboxModelError> {
-        let valid = match self {
+        use intent_validation::{validate_operation_intent, IntentValidation};
+
+        let input = match self {
             Self::RefreshContext {
                 service_origin,
                 revision,
@@ -102,34 +105,27 @@ impl AgentOperationIntent {
                 previous_guidance,
                 settings,
                 working_directory,
-            } => {
-                *revision > 0
-                    && service_origin
-                        .as_ref()
-                        .is_none_or(|origin| valid_service_origin(origin))
-                    && valid_sha256(readiness_receipt)
-                    && intent_text::valid_operation_guidance(guidance)
-                    && intent_text::valid_operation_guidance_history(previous_guidance)
-                    && settings.validate().is_ok()
-                    && intent_text::valid_operation_directory(working_directory.as_deref())
-            }
-            Self::UpdateSettings { settings, previous } => {
-                settings.validate().is_ok()
-                    && previous
-                        .as_ref()
-                        .is_none_or(|value| value.validate().is_ok())
-            }
+            } => IntentValidation::Refresh {
+                origin_allowed: *revision > 0
+                    && service_origin.as_deref().is_none_or(valid_service_origin),
+                revision: *revision,
+                readiness_receipt,
+                guidance,
+                previous_guidance,
+                settings,
+                working_directory: working_directory.as_deref(),
+            },
+            Self::UpdateSettings { settings, previous } => IntentValidation::Settings {
+                settings,
+                previous: previous.as_ref(),
+            },
             Self::SendMessage { payload_sha256 } | Self::Steer { payload_sha256 } => {
-                valid_sha256(payload_sha256)
+                IntentValidation::Payload(payload_sha256)
             }
-            Self::Interrupt => true,
-            Self::AnswerApproval { approval_id, .. } => {
-                admission::valid_operation_approval_id(approval_id)
-            }
+            Self::Interrupt => IntentValidation::Interrupt,
+            Self::AnswerApproval { approval_id, .. } => IntentValidation::Approval(approval_id),
         };
-        valid
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.intent"))
+        validate_operation_intent(input)
     }
 }
 
@@ -382,6 +378,7 @@ impl AgentOperationRecord {
 }
 
 // formal: core — Check the retained digest with the shared lowercase hexadecimal rule. | agent_operation::admission::valid_operation_digest
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures admission::operation_digest_shape(value, valid)))]
 fn valid_sha256(value: &str) -> bool {
     admission::valid_operation_digest(value)
 }

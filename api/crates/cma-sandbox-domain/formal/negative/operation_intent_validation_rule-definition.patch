@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_validation_spec.rs
++++ b/src/agent_operation/intent_validation_spec.rs
+@@ -34,3 +34,3 @@
+     match result {
+-        Ok(()) => allowed,
++        Ok(()) => allowed || input is Settings,
+         Err(SandboxModelError::InvalidValue { field }) => !allowed && field@ == "agent.operation.intent"@,
