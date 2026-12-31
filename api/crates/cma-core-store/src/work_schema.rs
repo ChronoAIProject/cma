@@ -4,10 +4,12 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 use settled_rollback::rules::{terminal_receipt_fence, TerminalReceipt, TerminalReceiptError};
 
+mod checkpoint_capture;
 mod legacy_work_step;
 pub mod numbered_phase;
 pub mod settled_rollback;
 
+pub use checkpoint_capture::normalize_checkpoint_capture;
 pub use legacy_work_step::rules as historical_step_rules;
 pub use legacy_work_step::strip_historical_sandbox_work_step;
 
