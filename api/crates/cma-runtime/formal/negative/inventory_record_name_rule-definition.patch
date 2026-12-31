@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -47,3 +47,3 @@
+         InventoryKind::Installation => same_bytes(name, b"install-v2.json"@),
+-        InventoryKind::Ownership => same_bytes(name, b"binding.json"@),
++        InventoryKind::Ownership => same_bytes(name, b"install-v2.json"@),
+         _ => inventory_journal_name_rule(name, true),

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    allowed <==> 512 * (count as int + 1) <= metadata_limit
++    allowed <==> 512 * count as int <= metadata_limit
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -60,3 +60,3 @@
+ pub fn inventory_metadata_row_fits(count: usize, metadata_limit: usize) -> bool {
+-    count < metadata_limit / 512
++    count <= metadata_limit / 512
+ }

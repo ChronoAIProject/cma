@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -183,3 +183,3 @@
+     match generation {
+-        Some(number) if number <= current => GenerationDirectory::Generation(number),
++        Some(number) if number < current => GenerationDirectory::Generation(number),
+         _ => GenerationDirectory::Invalid,

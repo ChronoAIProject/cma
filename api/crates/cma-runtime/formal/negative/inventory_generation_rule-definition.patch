@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -88,3 +88,3 @@
+     let value = decimal_prefix(digits, digits.len() as int);
+-    let admitted = canonical_generation_digits(digits) && value <= current;
++    let admitted = canonical_generation_digits(digits) && value < current;
+     &&& (directory is Other <==> !prefix)

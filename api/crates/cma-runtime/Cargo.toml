@@ -51,6 +51,34 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Admit only the original migration inventory record names, generation scopes and bounds."
+items = [
+    "ledger_import_inventory",
+    "ledger_import_inventory::InventoryKind",
+    "ledger_import_inventory::InventoryKind::Authority",
+    "ledger_import_inventory::InventoryKind::Journal",
+    "ledger_import_inventory::InventoryKind::Workspace",
+    "ledger_import_inventory::InventoryKind::Installation",
+    "ledger_import_inventory::InventoryKind::Ownership",
+    "ledger_import_inventory::InventoryName",
+    "ledger_import_inventory::InventoryName::Canonical",
+    "ledger_import_inventory::InventoryName::Temporary",
+    "ledger_import_inventory::InventoryName::Invalid",
+    "ledger_import_inventory::GenerationDirectory",
+    "ledger_import_inventory::GenerationDirectory::Other",
+    "ledger_import_inventory::GenerationDirectory::Generation",
+    "ledger_import_inventory::GenerationDirectory::Generation::0",
+    "ledger_import_inventory::GenerationDirectory::Invalid",
+    "ledger_import_inventory::inventory_record_limit",
+    "ledger_import_inventory::inventory_metadata_row_fits",
+    "ledger_import_inventory::inventory_temporary_name",
+    "ledger_import_inventory::inventory_record_name",
+    "ledger_import_inventory::canonical_journal_name",
+    "ledger_import_inventory::inventory_generation_directory",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Account for migration inventory reads and metadata against the original limits."
 items = [
     "ledger_import_budget",

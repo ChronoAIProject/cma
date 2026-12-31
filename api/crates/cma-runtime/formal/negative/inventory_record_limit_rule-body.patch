@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -48,3 +48,3 @@
+         InventoryKind::Authority => authority,
+-        InventoryKind::Journal => journal,
++        InventoryKind::Journal => workspace,
+         InventoryKind::Workspace => workspace,

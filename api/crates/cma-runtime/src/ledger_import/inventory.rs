@@ -7,25 +7,20 @@ use super::{changed, invalid, Budget, Limits};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Kind {
-    Authority,
-    Journal,
-    Workspace,
-    Installation,
-    Ownership,
-}
+pub(crate) use cma_runtime::ledger_import_inventory::InventoryKind as Kind;
+use cma_runtime::ledger_import_inventory::{
+    GenerationDirectory, InventoryName, inventory_generation_directory, inventory_metadata_row_fits,
+    inventory_record_limit, inventory_record_name, inventory_temporary_name,
+};
 
-impl Kind {
-    fn maximum(self) -> u64 {
-        match self {
-            Self::Authority => crate::mutation_authority::MAX_AUTHORITY_BYTES,
-            Self::Journal => crate::mutation_journal::MAX_JOURNAL_BYTES,
-            Self::Workspace => crate::workspace_journal::MAX_JOURNAL_BYTES,
-            Self::Installation => 2 * 1024 * 1024,
-            Self::Ownership => 4096,
-        }
-    }
+// formal: core — Select the byte limit for the original record kind. | ledger_import_inventory::inventory_record_limit
+fn record_maximum(kind: Kind) -> u64 {
+    inventory_record_limit(
+        kind,
+        crate::mutation_authority::MAX_AUTHORITY_BYTES,
+        crate::mutation_journal::MAX_JOURNAL_BYTES,
+        crate::workspace_journal::MAX_JOURNAL_BYTES,
+    )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -72,6 +67,7 @@ where
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             formatter.write_str("bounded ledger inventory")
         }
+        // formal: core — Bound each decoded row before appending it. | ledger_import_inventory::inventory_metadata_row_fits
         fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self,
             mut rows: A,
@@ -81,7 +77,7 @@ where
                 // Every captured entry/root already costs at least 512 bytes
                 // in the planner's metadata budget. Bound allocations on input
                 // too, before a forged manifest can grow a history-sized vector.
-                if result.len() >= Limits::default().metadata_bytes / 512 {
+                if !inventory_metadata_row_fits(result.len(), Limits::default().metadata_bytes) {
                     return Err(serde::de::Error::custom("ledger metadata budget"));
                 }
                 result.push(row);
@@ -136,7 +132,7 @@ impl Inventory {
                 return Err(changed());
             }
             let (identity, bytes) =
-                directory.read(&format!("{index:08}.record"), root.kind.maximum(), budget)?;
+                directory.read(&format!("{index:08}.record"), record_maximum(root.kind), budget)?;
             if !identity.sealed_file()
                 || identity.bytes != entry.identity.bytes
                 || crate::command::hex(&Sha256::digest(&bytes)) != entry.sha256
@@ -149,7 +145,7 @@ impl Inventory {
         if Some(directory.identity()?) != root.identity {
             return Err(changed());
         }
-        let (identity, bytes) = directory.read(&entry.name, root.kind.maximum(), budget)?;
+        let (identity, bytes) = directory.read(&entry.name, record_maximum(root.kind), budget)?;
         if identity != entry.identity
             || crate::command::hex(&Sha256::digest(&bytes)) != entry.sha256
         {
@@ -199,14 +195,13 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
     let names = state.names(budget)?;
     let mut scopes = vec![(0, config.state_root.clone())];
     for name in &names {
-        if let Some(number) = name.strip_prefix("process-generation-") {
-            let generation = number.parse::<u64>().map_err(|_| invalid())?;
-            if generation == 0 || generation > config.generation || generation.to_string() != number
-            {
-                return Err(invalid());
+        match inventory_generation_directory(name.as_bytes(), config.generation) {
+            GenerationDirectory::Other => {}
+            GenerationDirectory::Generation(generation) => {
+                budget.path(config.state_root.as_os_str().len() + name.len() + 1)?;
+                scopes.push((generation, config.state_root.join(name)));
             }
-            budget.path(config.state_root.as_os_str().len() + name.len() + 1)?;
-            scopes.push((generation, config.state_root.join(name)));
+            GenerationDirectory::Invalid => return Err(invalid()),
         }
         if name.starts_with("mutation-ledger-v2") || name.starts_with(".mutation-ledger-v2") {
             return Err(invalid());
@@ -359,7 +354,7 @@ impl Inventory {
         temporary: bool,
         budget: &mut Budget,
     ) -> Result<()> {
-        let (identity, bytes) = directory.read(name, kind.maximum(), budget)?;
+        let (identity, bytes) = directory.read(name, record_maximum(kind), budget)?;
         self.entries.push(Entry {
             directory: index,
             name: name.into(),
@@ -371,34 +366,16 @@ impl Inventory {
     }
 }
 
+// formal: core — Map the original filename classification onto the import result. | ledger_import_inventory::inventory_record_name
 pub(crate) fn classify(name: &str, kind: Kind) -> Result<bool> {
-    let canonical = name.strip_suffix(".json").is_some_and(|stem| {
-        stem.len() == 64
-            && stem
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    });
-    let (valid, prefix, bound) = match kind {
-        Kind::Authority => (canonical, ".authority-", 128),
-        Kind::Journal => (canonical, ".mutation-journal-", 240),
-        Kind::Workspace => (canonical, ".workspace-journal-", 240),
-        Kind::Installation => (name == "install-v2.json", ".install-", 128),
-        Kind::Ownership => (name == "binding.json", ".home-", 42),
-    };
-    if valid {
-        Ok(false)
-    } else if temporary(name, prefix, bound) {
-        Ok(true)
-    } else {
-        Err(invalid())
+    match inventory_record_name(kind, name.as_bytes()) {
+        InventoryName::Canonical => Ok(false),
+        InventoryName::Temporary => Ok(true),
+        InventoryName::Invalid => Err(invalid()),
     }
 }
 
+// formal: core — Classify the raw UTF-8 bytes using the original prefix and limit. | ledger_import_inventory::inventory_temporary_name
 fn temporary(name: &str, prefix: &str, bound: usize) -> bool {
-    name.starts_with(prefix)
-        && name.ends_with(".tmp")
-        && name.len() <= bound
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    inventory_temporary_name(name.as_bytes(), prefix.as_bytes(), bound)
 }

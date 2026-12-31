@@ -1929,3 +1929,6 @@ mod persistent_home_rules;
 
 #[path = "boundary/ledger_import_budget.rs"]
 mod ledger_import_budget;
+
+#[path = "boundary/ledger_import_inventory.rs"]
+mod ledger_import_inventory;

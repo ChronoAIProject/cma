@@ -1,0 +1,8 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -38,4 +38,3 @@
+     canonical <==> name.len() == 69
+-        && lowercase_hex(name.subrange(0, 64), 64)
+-        && matches_at(name, b".json"@, 64)
++            && matches_at(name, b".json"@, 64)
+ }

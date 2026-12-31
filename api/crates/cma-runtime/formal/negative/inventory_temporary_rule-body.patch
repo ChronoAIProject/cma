@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -68,3 +68,3 @@
+ pub fn inventory_temporary_name(name: &[u8], prefix: &[u8], bound: usize) -> bool {
+-    if name.len() > bound
++    if name.len() >= bound
+         || name.len() < 4

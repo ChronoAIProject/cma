@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -126,3 +126,3 @@
+     }
+-    lower_hex(stem, 64)
++    lower_hex(stem, 64) || stem.len() == 64
+ }

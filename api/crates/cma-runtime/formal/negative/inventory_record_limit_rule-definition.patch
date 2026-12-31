@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (kind is Authority ==> maximum == authority)
+-    &&& (kind is Journal ==> maximum == journal)
++    &&& (kind is Journal ==> maximum == workspace)
+     &&& (kind is Workspace ==> maximum == workspace)

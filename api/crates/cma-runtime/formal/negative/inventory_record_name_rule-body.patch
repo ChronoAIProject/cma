@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -103,3 +103,3 @@
+         InventoryKind::Installation => (exact_bytes(name, b"install-v2.json"), b".install-", 128),
+-        InventoryKind::Ownership => (exact_bytes(name, b"binding.json"), b".home-", 42),
++        InventoryKind::Ownership => (exact_bytes(name, b"install-v2.json"), b".home-", 42),
+     };

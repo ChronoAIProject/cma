@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -29,3 +29,3 @@
+     allowed <==> {
+-        &&& name.len() <= bound
++        &&& name.len() < bound
+         &&& matches_at(name, prefix, 0)
