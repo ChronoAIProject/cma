@@ -721,3 +721,6 @@ mod relay;
 
 #[path = "boundary/worker_boundary.rs"]
 mod worker_boundary;
+
+#[path = "boundary/retained_identity.rs"]
+mod retained_identity;

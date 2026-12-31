@@ -330,17 +330,18 @@ impl AuthState {
 /// vouches for: its signed assertion, verified for this request, names the
 /// subject's own sign-in and no binding acts for them. It is given on those
 /// routes alone and is deliberately not an owner session.
-// formal: open — Require a verified unbound personal assertion on a Guild share route. | verified_guild_share_person
+// formal: core — Check the retained assertion before calling the HTTP projection's exact Guild share route test. | rules::guild_share_assertion_eligible
 pub(super) fn is_guild_share_person(
     auth: &AuthState,
     resolved: &RequestAuth,
     verified_proxy: bool,
     path: &str,
 ) -> bool {
-    resolved.asserted_person
-        && verified_proxy
-        && resolved.binding.is_none()
-        && auth.http_projection.is_guild_share_route(path)
+    crate::rules::guild_share_assertion_eligible(
+        resolved.asserted_person,
+        verified_proxy,
+        resolved.binding.is_some(),
+    ) && auth.http_projection.is_guild_share_route(path)
 }
 
 pub(super) fn intersect(left: &Authorization, right: &Authorization) -> Authorization {

@@ -263,4 +263,13 @@ pub open spec fn worker_auth_required_rule(runtime_reader: bool, code: &str) -> 
     &&& (code@ == "worker_classifier_auth_required"@) == !runtime_reader
 }
 
+pub open spec fn guild_share_assertion_rule(
+    asserted_person: bool,
+    verified_proxy: bool,
+    has_binding: bool,
+    eligible: bool,
+) -> bool {
+    !eligible == (!asserted_person || !verified_proxy || has_binding)
+}
+
 }

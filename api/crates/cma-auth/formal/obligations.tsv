@@ -171,3 +171,4 @@ standing_rules::personal_inventory_query_allows	deciding	statement	Each decoded 
 command_credential_rules::retained_human_subject	deciding	statement	Retain the exact observed subject and distinguish confirmed absence from a failed read.	Preserve the original state and each distinct refusal.	proof	retained_human_subject_rule
 rules::worker_route_matches	deciding	statement	Match only the exact classifier, audit, or runtime reader route.	Use the routes supplied by composition.	proof	worker_route_rule
 rules::worker_auth_required_code	deciding	statement	Use the authentication-required code for the selected worker route.	Distinguish the runtime reader from the other worker routes.	proof	worker_auth_required_rule
+rules::guild_share_assertion_eligible	deciding	statement	Only a verified unbound personal assertion reaches the Guild share route check.	Use the asserted person, request verification, and binding presence.	proof	guild_share_assertion_rule

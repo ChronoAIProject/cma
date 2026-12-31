@@ -406,3 +406,13 @@ pub fn worker_auth_required_code(runtime_reader: bool) -> &'static str {
         "worker_classifier_auth_required"
     }
 }
+
+// Rule — Only a verified personal assertion with no resource binding can reach the Guild share route check.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible => ensures guild_share_assertion_rule(asserted_person, verified_proxy, has_binding, eligible)))]
+pub fn guild_share_assertion_eligible(
+    asserted_person: bool,
+    verified_proxy: bool,
+    has_binding: bool,
+) -> bool {
+    asserted_person && verified_proxy && !has_binding
+}

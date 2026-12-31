@@ -1764,6 +1764,7 @@ items = [
     "rules::worker_permissions_allow",
     "rules::worker_route_matches",
     "rules::worker_auth_required_code",
+    "rules::guild_share_assertion_eligible",
     "shutdown",
     "shutdown::signalled",
     "standing_rules::OpeningStandingCheck",

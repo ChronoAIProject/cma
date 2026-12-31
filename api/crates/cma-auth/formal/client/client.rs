@@ -619,3 +619,4 @@ mod local_key_name_client;
 mod relay_client;
 
 mod worker_boundary_client;
+mod retained_identity_client;

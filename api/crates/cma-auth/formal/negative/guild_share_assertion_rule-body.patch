@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -416,3 +416,3 @@
+ ) -> bool {
+-    asserted_person && verified_proxy && !has_binding
+-}
++    asserted_person && !has_binding
++}
