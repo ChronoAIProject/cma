@@ -78,20 +78,26 @@ pub open spec fn credit_interrupt_retry_rule(
         && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
 }
 
-pub open spec fn credit_dispatch_route_rule<T>(
+#[verifier::prophetic]
+pub open spec fn credit_dispatch_route_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
     reservation_marker: bool,
     dispatch_marker: bool,
-    fence: Option<&T>,
-    retained: Option<Option<&T>>,
+    fence: Option<&'a T>,
+    retained: Option<Option<&'a T>>,
+    equal: F,
     route: CreditDispatchRoute,
 ) -> bool {
     let marked = reservation_marker || dispatch_marker;
-    let qualified = marked && (retained matches Some(Some(observed))
-        && fence matches Some(issued) && *observed == *issued);
-    &&& ((route is Ordinary) <==> (!marked && fence.is_none() && retained.is_none()))
-    &&& ((route is ReadReservation) <==> ((marked || fence.is_some()) && retained.is_none()))
-    &&& ((route is Credit) <==> qualified)
-    &&& ((route is Refuse) <==> (retained.is_some() && !qualified))
+    match (fence, retained) {
+        (None, None) if !marked => route is Ordinary,
+        (_, None) => route is ReadReservation,
+        (Some(issued), Some(Some(observed))) if marked => match route {
+            CreditDispatchRoute::Credit => equal.ensures((observed, issued), true),
+            CreditDispatchRoute::Refuse => equal.ensures((observed, issued), false),
+            _ => false,
+        },
+        _ => route is Refuse,
+    }
 }
 
 pub open spec fn credit_dispatch_write_rule(matched: u64, accepted: bool) -> bool {

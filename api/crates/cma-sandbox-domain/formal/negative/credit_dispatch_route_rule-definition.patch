@@ -1,7 +1,7 @@
 --- a/src/owner_pause_spec.rs
 +++ b/src/owner_pause_spec.rs
-@@ -88,3 +88,3 @@
-     let marked = reservation_marker || dispatch_marker;
--    let qualified = marked && (retained matches Some(Some(observed))
-+    let qualified = (retained matches Some(Some(observed))
-         && fence matches Some(issued) && *observed == *issued);
+@@ -93,3 +93,3 @@
+         (_, None) => route is ReadReservation,
+-        (Some(issued), Some(Some(observed))) if marked => match route {
++        (Some(issued), Some(Some(observed))) => match route {
+             CreditDispatchRoute::Credit => equal.ensures((observed, issued), true),

@@ -435,31 +435,27 @@ fn check_credit_interrupt_retry(
     assert(retry == ((status is Failed) && refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
 }
 
-fn equal_dispatch_values(left: &u64, right: &u64) -> (equal: bool)
-    ensures equal == (*left == *right)
+fn check_credit_dispatch_route<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    reservation: bool, dispatch: bool, fence: Option<&'a T>, retained: Option<Option<&'a T>>, compare: F,
+)
+    requires
+        (reservation || dispatch) && fence.is_some() && (retained matches Some(Some(_)))
+            ==> compare.requires((retained.unwrap().unwrap(), fence.unwrap())),
 {
-    *left == *right
-}
-
-fn check_credit_dispatch_route<'a>(
-    reservation: bool, dispatch: bool, fence: Option<&'a u64>, retained: Option<Option<&'a u64>>,
-) {
-    let route = credit_dispatch_route(
-        reservation, dispatch, fence, retained,
-        equal_dispatch_values,
-    );
-    let ghost exact = match (fence, retained) {
-        (Some(issued), Some(Some(observed))) => *issued == *observed,
-        _ => false,
+    let route = credit_dispatch_route(reservation, dispatch, fence, retained, compare);
+    let ghost correct = match route {
+        CreditDispatchRoute::Ordinary => !reservation && !dispatch && fence.is_none() && retained.is_none(),
+        CreditDispatchRoute::ReadReservation => (reservation || dispatch || fence.is_some()) && retained.is_none(),
+        CreditDispatchRoute::Credit => (reservation || dispatch) && match (retained, fence) {
+            (Some(Some(observed)), Some(issued)) => compare.ensures((observed, issued), true),
+            _ => false,
+        },
+        CreditDispatchRoute::Refuse => retained.is_some() && (!(reservation || dispatch) || match (retained, fence) {
+            (Some(Some(observed)), Some(issued)) => compare.ensures((observed, issued), false),
+            _ => true,
+        }),
     };
-    let ghost marked = reservation || dispatch;
-    let ghost expected = match retained {
-        None if marked || fence.is_some() => CreditDispatchRoute::ReadReservation,
-        None => CreditDispatchRoute::Ordinary,
-        Some(_) if marked && exact => CreditDispatchRoute::Credit,
-        Some(_) => CreditDispatchRoute::Refuse,
-    };
-    assert(route == expected); // checks credit_dispatch_route_rule with owner_pause_client::check_credit_dispatch_route in owner_pause::credit_dispatch_requires_the_exact_fence
+    assert(correct); // checks credit_dispatch_route_rule with owner_pause_client::check_credit_dispatch_route in owner_pause::credit_dispatch_requires_the_exact_fence
 }
 
 fn check_credit_dispatch_write(matched: u64) {

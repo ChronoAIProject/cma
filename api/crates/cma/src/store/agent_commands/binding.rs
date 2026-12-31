@@ -5,7 +5,7 @@ use cma_core_store::credit_standing::owner_pause::{
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
-    CommandDispatch, CommandFailure, CommandLedgerError,
+    CommandDispatch, CommandFailure, CommandLedgerError, CreditInterruptReservation,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
@@ -429,7 +429,7 @@ pub(in crate::store) async fn bind(
         dispatch_marker,
         credit_fence,
         None,
-        PartialEq::eq,
+        <CreditInterruptReservation as PartialEq>::eq,
     ) {
         CreditDispatchRoute::ReadReservation => {
             let retained = store
@@ -442,7 +442,7 @@ pub(in crate::store) async fn bind(
                 dispatch_marker,
                 credit_fence,
                 Some(retained.as_ref()),
-                PartialEq::eq,
+                <CreditInterruptReservation as PartialEq>::eq,
             )
         }
         route => route,

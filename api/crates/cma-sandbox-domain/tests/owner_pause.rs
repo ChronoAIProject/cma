@@ -85,6 +85,16 @@ fn credit_dispatch_requires_the_exact_fence() {
     }
     assert_eq!(route(false, false, Some(&5), Some(Some(&5))), Refuse);
     assert_eq!(route(false, false, None, Some(None)), Refuse);
+    let unexpected = |_: &u64, _: &u64| panic!("the reservation pair is absent");
+    assert_eq!(credit_dispatch_route(true, false, Some(&5), None, unexpected), ReadReservation);
+    assert_eq!(credit_dispatch_route(true, false, Some(&5), Some(None), unexpected), Refuse);
+    assert_eq!(credit_dispatch_route(true, false, None, Some(Some(&5)), unexpected), Refuse);
+    assert_eq!(
+        credit_dispatch_route(true, false, Some(&5), Some(Some(&6)), |observed, issued| {
+            (*observed, *issued) == (6, 5)
+        }),
+        Credit,
+    );
 }
 
 #[test]
