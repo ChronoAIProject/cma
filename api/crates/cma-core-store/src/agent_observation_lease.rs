@@ -5,6 +5,7 @@ use layer2_core::{
 };
 use mongodb::bson::Document;
 
+pub mod acquisition;
 pub mod custody;
 pub mod custody_rules;
 pub mod rules;

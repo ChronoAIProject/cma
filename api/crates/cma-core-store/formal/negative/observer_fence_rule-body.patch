@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -180,3 +180,3 @@
+     } else {
+-        (MemberFence::Source, "observation_takeover_source")
++        (MemberFence::Destination, "observation_takeover_source")
+     }

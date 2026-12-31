@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -102,3 +102,3 @@
+ pub fn claim_fits(stored: &str, created_at: &str, epoch: u64) -> bool {
+-    stored == created_at && epoch < i64::MAX as u64
++    stored == created_at && epoch <= i64::MAX as u64
+ }

@@ -1347,6 +1347,8 @@ mod agent_tool_open_identity;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 
+#[path = "boundary/observation_acquisition.rs"]
+mod observation_acquisition;
 #[path = "boundary/open_reply_loss.rs"]
 mod open_reply_loss;
 

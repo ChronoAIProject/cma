@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -150,3 +150,3 @@
+         Some(serving) => serving == needed,
+-        None => false,
++        None => !needed,
+     }

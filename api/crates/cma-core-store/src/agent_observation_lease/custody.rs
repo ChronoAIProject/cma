@@ -43,7 +43,7 @@ pub fn serving_member<'a>(instance: &str, membership: &'a Membership) -> Option<
 }
 
 // formal: blocked — Borrow the compared fields of one lease. | Rust String borrow | Both texts are borrowed and the end is copied unchanged. | agent_observation_custody::a_lease_is_renewed_only_near_its_end
-fn facts(lease: &Lease) -> LeaseFacts<'_> {
+pub(super) fn facts(lease: &Lease) -> LeaseFacts<'_> {
     LeaseFacts {
         created_at: &lease.token.created_at,
         instance_id: &lease.token.instance_id,

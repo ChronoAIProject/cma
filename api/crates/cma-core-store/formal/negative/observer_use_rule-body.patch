@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -120,3 +120,3 @@
+     } else if named {
+-        CustodyUse::AskHolder
++        CustodyUse::Keep
+     } else {

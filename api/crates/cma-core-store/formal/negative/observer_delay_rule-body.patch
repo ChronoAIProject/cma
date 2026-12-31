@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -16,3 +16,3 @@
+         1 => Some(10),
+-        2 => Some(20),
++        2 => Some(10),
+         3 => Some(40),

@@ -16,7 +16,7 @@ use mongodb::{
 };
 use std::collections::VecDeque;
 
-fn driver_error(code: i32, labels: &[&str]) -> Error {
+pub(super) fn driver_error(code: i32, labels: &[&str]) -> Error {
     let concern: WriteConcernError = mongodb::bson::deserialize_from_document(doc! {
         "code": code, "codeName": "WriteConflict", "errmsg": "synthetic",
         "errorLabels": labels,
