@@ -68,7 +68,7 @@ impl PeriodState {
     fn sum(&mut self, documents: Vec<Document>) -> Result<(), ApplyError> {
         let mut counters = documents
             .iter()
-            .map(|document| Counter::decode(document, self.ledger.period_start))
+            .map(|document| counters::decode(document, self.ledger.period_start))
             .collect::<Result<Vec<_>, _>>()?;
         counters.sort_by_key(|counter| counter.shard);
         if counters.len() != usize::from(counters::COUNT)

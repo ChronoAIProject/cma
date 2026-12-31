@@ -34,7 +34,7 @@ pub(super) async fn activate(
         .collect();
     let documents = counters
         .iter()
-        .map(Counter::document)
+        .map(counters::document)
         .collect::<Result<Vec<_>, _>>()?;
     store
         .model_budget

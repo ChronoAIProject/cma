@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules_spec.rs
++++ b/src/budget_counter_rules_spec.rs
+@@ -17,1 +17,1 @@
+-    result == (change.retained as int + change.debit as int > change.released as int)
++    result == (change.retained as int + change.debit as int >= change.released as int)

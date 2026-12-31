@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules.rs
++++ b/src/budget_counter_rules.rs
+@@ -183,1 +183,1 @@
+-    Some((previous as i64, previous + 1))
++    Some((previous as i64, previous))

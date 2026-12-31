@@ -57,6 +57,7 @@ pub mod billing_authority;
 mod billing_format;
 pub mod budget;
 pub mod budget_baseline_rules;
+pub mod budget_counter_rules;
 pub mod budget_evaluation_rules;
 pub mod budget_transition_rules;
 pub mod capacity_bounds;
@@ -132,6 +133,7 @@ mod store {
     pub mod billing_authority_format;
     pub mod budget_parent;
     pub mod budget_baseline;
+    pub mod budget_counters;
     pub mod budget_evaluation;
     pub mod budget_transitions;
     pub(super) mod daily_budget_read;
@@ -183,7 +185,8 @@ pub mod usage_rollups;
 
 #[cfg(feature = "reporting")]
 pub use store::{
-    allocation_buckets, budget_baseline, budget_evaluation, budget_transitions, measured_export_keys, measured_export_records, measured_freeze,
+    allocation_buckets, budget_baseline, budget_counters, budget_evaluation, budget_transitions,
+    measured_export_keys, measured_export_records, measured_freeze,
     measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
     mongo::ReportingStore,
     transaction_scope,

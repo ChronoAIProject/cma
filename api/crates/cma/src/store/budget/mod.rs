@@ -20,6 +20,7 @@ mod cancellation;
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
+#[path = "counter_ports.rs"]
 mod counters;
 mod daily_read_sources;
 pub(crate) mod inventory;
