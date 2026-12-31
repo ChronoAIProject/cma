@@ -383,8 +383,8 @@ pub(in crate::supervisor) fn matches_retained_plan(
         binding
             .conversation
             .as_ref()
-            .map(|conversation| conversation.0.as_str()),
-        agent.conversation_id.0.as_str(),
+            .map(|conversation| conversation.0.as_ref()),
+        agent.conversation_id.0.as_ref(),
     ) && binding.resources.as_ref().is_some_and(|resources| {
         retained_launch_matches(
             SlotResourceIdentity {
