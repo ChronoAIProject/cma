@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -174,3 +174,3 @@
+         && (method@ == "GET"@ || method@ == "POST"@);
+-    &&& (header is Some) == account_deletion
++    &&& (header is Some) ==> account_deletion
+     &&& header matches Some(value) ==> value@ == "private, no-store"@

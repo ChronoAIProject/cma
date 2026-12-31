@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -186,3 +186,3 @@
+     match released {
+-        Some(response) => observed == Some((response, true)),
++        Some(_) => observed matches Some((_, live)) && live,
+         None => !(observed matches Some((_, live)) && live),

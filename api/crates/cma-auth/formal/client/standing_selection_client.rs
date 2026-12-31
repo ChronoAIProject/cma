@@ -429,4 +429,29 @@ pub fn check_deferred_post_auth<E>(task: u64, audit: Result<(), E>) {
     assert((succeeded matches DeferredPostAuthAction::ReturnEvidence(value) && value == Some(task)) && (no_task matches DeferredPostAuthAction::ReturnEvidence(value) && value is None) && no_task_failed is CheckStanding && (failed matches DeferredPostAuthAction::ResolveOpening(value) && value == task) && (audit is Err ==> observed is ResolveOpening)); // checks deferred_post_auth_rule with check_deferred_post_auth in standing_selection::deferred_post_auth_keeps_the_exact_opening_task
 }
 
+pub fn check_account_deletion_cache_header(method: &str, path: &str) {
+    let actual = account_deletion_cache_header(method, path);
+    let get = account_deletion_cache_header("GET", "/api/v1/account/deletion");
+    let post = account_deletion_cache_header("POST", "/api/v1/account/deletion");
+    let head = account_deletion_cache_header("HEAD", "/api/v1/account/deletion");
+    let other = account_deletion_cache_header("GET", "/api/v1/account/deletion/extra");
+    assert((actual matches Some(header) ==> header@ == "private, no-store"@) && (get matches Some(value) && value@ == "private, no-store"@) && post is Some && head is None && other is None); // checks account_deletion_cache_header_rule with check_account_deletion_cache_header in standing_selection::account_cache_header_has_the_exact_path_method_and_value
+}
+
+pub fn check_peer_preview_refusal(status: u16) {
+    let actual = peer_preview_uses_store_failure(status);
+    let unavailable = peer_preview_uses_store_failure(503);
+    let unauthorized = peer_preview_uses_store_failure(401);
+    let timeout = peer_preview_uses_store_failure(504);
+    assert((actual <==> status == 503) && unavailable && !unauthorized && !timeout); // checks peer_preview_refusal_rule with check_peer_preview_refusal in standing_selection::peer_preview_maps_only_service_unavailable
+}
+
+pub fn check_peer_preview_release(observed: Option<(u64, bool)>) {
+    let actual = peer_preview_release(observed);
+    let live = peer_preview_release(Some((17u64, true)));
+    let expired = peer_preview_release(Some((17u64, false)));
+    let timeout = peer_preview_release::<u64>(None);
+    assert((actual matches Some(response) ==> observed == Some((response, true))) && live == Some(17u64) && expired is None && timeout is None); // checks peer_preview_release_rule with check_peer_preview_release in standing_selection::peer_preview_keeps_the_exact_live_response
+}
+
 }

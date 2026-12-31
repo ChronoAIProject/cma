@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -179,3 +179,3 @@
+ pub open spec fn peer_preview_refusal_rule(status: u16, store_failure: bool) -> bool {
+-    store_failure <==> status == 503
++    store_failure ==> status == 503
+ }

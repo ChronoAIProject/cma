@@ -771,3 +771,33 @@ fn deferred_post_auth_keeps_the_exact_opening_task() {
         CheckStanding
     );
 }
+
+#[test]
+fn account_cache_header_has_the_exact_path_method_and_value() {
+    use cma_auth::standing_rules::account_deletion_cache_header;
+
+    let path = "/api/v1/account/deletion";
+    assert_eq!(account_deletion_cache_header("GET", path), Some("private, no-store"));
+    assert_eq!(account_deletion_cache_header("POST", path), Some("private, no-store"));
+    assert_eq!(account_deletion_cache_header("HEAD", path), None);
+    assert_eq!(account_deletion_cache_header("GET", "/api/v1/account/deletion/extra"), None);
+}
+
+#[test]
+fn peer_preview_maps_only_service_unavailable() {
+    use cma_auth::standing_rules::peer_preview_uses_store_failure;
+
+    assert!(peer_preview_uses_store_failure(503));
+    assert!(!peer_preview_uses_store_failure(502));
+    assert!(!peer_preview_uses_store_failure(504));
+    assert!(!peer_preview_uses_store_failure(401));
+}
+
+#[test]
+fn peer_preview_keeps_the_exact_live_response() {
+    use cma_auth::standing_rules::peer_preview_release;
+
+    assert_eq!(peer_preview_release(Some(("first", true))), Some("first"));
+    assert_eq!(peer_preview_release(Some(("first", false))), None);
+    assert_eq!(peer_preview_release::<&str>(None), None);
+}

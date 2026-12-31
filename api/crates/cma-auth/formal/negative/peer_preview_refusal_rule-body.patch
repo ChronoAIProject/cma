@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -458,3 +458,3 @@
+ pub fn peer_preview_uses_store_failure(status: u16) -> bool {
+-    status == PEER_SERVICE_UNAVAILABLE
++    status >= PEER_SERVICE_UNAVAILABLE
+ }

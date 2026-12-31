@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -442,3 +442,3 @@
+ pub fn account_deletion_cache_header(method: &str, path: &str) -> Option<&'static str> {
+-    if path == "/api/v1/account/deletion" && (method == "GET" || method == "POST") {
++    if path == "/api/v1/account/deletion" && method == "GET" {
+         Some("private, no-store")

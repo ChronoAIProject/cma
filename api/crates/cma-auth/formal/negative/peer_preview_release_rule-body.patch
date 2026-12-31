@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -467,3 +467,3 @@
+     match observed {
+-        Some((response, true)) => Some(response),
++        Some((response, _)) => Some(response),
+         _ => None,

@@ -11,6 +11,10 @@ use axum::{
 };
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 
+use crate::standing_rules::{
+    account_deletion_cache_header, peer_preview_release, peer_preview_uses_store_failure,
+};
+
 use super::{
     bearer_authorization::BearerUse,
     http_projection::{IdentityMarker, Refusal},
@@ -26,24 +30,25 @@ mod failure_diagnostics;
 mod post_auth;
 use ambient_routes::{audit_subscription, bypasses_ambient_auth, is_personal_inventory};
 
-// formal: open — Project the account and runtime cache headers after authentication. | auth_cache_projection
+// Apply the explicit runtime route policy before the account header on the completed response.
+// formal: core — Select the exact account cache header from the original request method and path. | standing_rules::account_deletion_cache_header
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    let account_route = request.uri().path() == "/api/v1/account/deletion"
-        && matches!(request.method().as_str(), "GET" | "POST");
+    let account_cache =
+        account_deletion_cache_header(request.method().as_str(), request.uri().path());
     let projection = state.0.http_projection;
     let runtime_switch_route = projection.is_runtime_switch_route(request.uri().path());
     let mut response = attach_subject_inner(state, request, next).await;
     if runtime_switch_route {
         projection.make_runtime_switch_response_private(&mut response);
     }
-    if account_route {
+    if let Some(value) = account_cache {
         response.headers_mut().insert(
             axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("private, no-store"),
+            axum::http::HeaderValue::from_static(value),
         );
     }
     response
@@ -417,7 +422,8 @@ async fn attach_subject_inner(
     response
 }
 
-// formal: open — Resolve and recheck the peer claim before attaching preview identity. | preview_peer_auth
+// Resolve the claim, check standing, and recheck receipt time before attaching the original preview authority.
+// formal: core — Apply the existing claim and clock checks and release only the original live preview response. | standing_rules::peer_preview_release
 async fn attach_file_preview_peer(
     auth: &AuthState,
     mut request: axum::extract::Request,
@@ -430,7 +436,9 @@ async fn attach_file_preview_peer(
         .await
     {
         Ok(value) => value,
-        Err(StatusCode::SERVICE_UNAVAILABLE) => return observation.rejected(store_failure()),
+        Err(status) if peer_preview_uses_store_failure(status.as_u16()) => {
+            return observation.rejected(store_failure());
+        }
         Err(status) => return observation.rejected(status.into_response()),
     };
     if let Some(response) = auth
@@ -465,9 +473,13 @@ async fn attach_file_preview_peer(
     request.extensions_mut().insert(receipt.clone());
     observation.finish("resolved", crate::request_observation::Consumer::PublicUser);
     drop(observation);
-    match tokio::time::timeout_at(receipt.deadline(), next.run(request)).await {
-        Ok(response) if receipt.require_time().is_ok() => response,
-        _ => StatusCode::UNAUTHORIZED.into_response(),
+    let completed = tokio::time::timeout_at(receipt.deadline(), next.run(request))
+        .await
+        .ok()
+        .map(|response| (response, receipt.require_time().is_ok()));
+    match peer_preview_release(completed) {
+        Some(response) => response,
+        None => StatusCode::UNAUTHORIZED.into_response(),
     }
 }
 

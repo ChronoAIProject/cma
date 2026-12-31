@@ -167,6 +167,28 @@ pub open spec fn post_auth_audit_attribution_rule(
     }
 }
 
+pub open spec fn account_deletion_cache_header_rule(
+    method: &str, path: &str, header: Option<&str>,
+) -> bool {
+    let account_deletion = path@ == "/api/v1/account/deletion"@
+        && (method@ == "GET"@ || method@ == "POST"@);
+    &&& (header is Some) == account_deletion
+    &&& header matches Some(value) ==> value@ == "private, no-store"@
+}
+
+pub open spec fn peer_preview_refusal_rule(status: u16, store_failure: bool) -> bool {
+    store_failure <==> status == 503
+}
+
+pub open spec fn peer_preview_release_rule<T>(
+    observed: Option<(T, bool)>, released: Option<T>,
+) -> bool {
+    match released {
+        Some(response) => observed == Some((response, true)),
+        None => !(observed matches Some((_, live)) && live),
+    }
+}
+
 pub open spec fn personal_inventory_route_rule(
     method: &str, path: &str, route: Option<PersonalInventoryRoute>,
 ) -> bool {

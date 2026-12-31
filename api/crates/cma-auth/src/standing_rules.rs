@@ -435,6 +435,41 @@ pub fn post_auth_audit_attribution(
     })
 }
 
+// Rule — The account-deletion resource gets the private no-store header for its exact GET and POST requests.
+#[cfg_attr(verus_keep_ghost, verus_spec(header =>
+    ensures account_deletion_cache_header_rule(method, path, header),
+))]
+pub fn account_deletion_cache_header(method: &str, path: &str) -> Option<&'static str> {
+    if path == "/api/v1/account/deletion" && (method == "GET" || method == "POST") {
+        Some("private, no-store")
+    } else {
+        None
+    }
+}
+
+// RFC 9110 §15.6.4 defines Service Unavailable (503).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const PEER_SERVICE_UNAVAILABLE: u16 = 503;
+
+// Rule — Map only a peer-resolution Service Unavailable status to the store failure response.
+#[cfg_attr(verus_keep_ghost, verus_spec(store_failure =>
+    ensures peer_preview_refusal_rule(status, store_failure),
+))]
+pub fn peer_preview_uses_store_failure(status: u16) -> bool {
+    status == PEER_SERVICE_UNAVAILABLE
+}
+
+// Rule — Release the original preview only when it completed in time and the receipt is still live.
+#[cfg_attr(verus_keep_ghost, verus_spec(released =>
+    ensures peer_preview_release_rule(observed, released),
+))]
+pub fn peer_preview_release<T>(observed: Option<(T, bool)>) -> Option<T> {
+    match observed {
+        Some((response, true)) => Some(response),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RelayEntry<'a, P> {
     Refuse,
