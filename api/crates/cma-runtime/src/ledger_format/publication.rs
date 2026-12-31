@@ -2,13 +2,18 @@
 //! No-intent initial staging recovery is separately bounded in aborted.
 use std::path::{Path, PathBuf};
 
+use cma_runtime::filesystem_rules::descriptor_identity_matches;
+use cma_runtime::ledger_descriptor::{
+    exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
+};
 use cma_runtime::ledger_publication::{
-    conversion_manifest, publication_consumption, publication_entry, publication_layout,
-    ConversionManifestStep, PublicationStep,
+    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
+    publication_entry, publication_layout, ConversionManifestStep, PublicationBarrier,
+    PublicationStep,
 };
 
 use super::{
-    descriptor::{ConversionIntent, Descriptor, LEGACY_VERSION},
+    descriptor::{ConversionIntent, Descriptor},
     hold_at, hold_io, io, BARRIER, DATABASE, LOCK, MANIFEST, STAGE, TEMP,
 };
 use crate::config::RuntimeConfig;
@@ -48,8 +53,11 @@ fn verify(
     let descriptor = &intent.target;
     crate::retirement_format::require_absent(config)?;
     crate::persistent_home::verify(config)?;
-    if descriptor.born != config.generation
-        || io::read(&config.state_root.join(INTENT))? != intent.bytes()?
+    if !historical_generation_matches(descriptor.born, config.generation)
+        || !exact_intent_encoding(
+            &io::read(&config.state_root.join(INTENT))?,
+            &intent.bytes()?,
+        )
     {
         return Err(hold_at("publication.intent_identity"));
     }
@@ -100,7 +108,7 @@ fn verify(
     };
     for name in [TEMP, MANIFEST] {
         let path = config.state_root.join(name);
-        if io::exists(&path)? && io::read(&path)? != descriptor.bytes()? {
+        if io::exists(&path)? && !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
             return Err(hold_at("publication.intent_descriptor"));
         }
     }
@@ -112,15 +120,16 @@ fn verify(
         if io::exists(parent)? {
             only_entries(parent, &[BARRIER])?;
         }
-        if io::exists(&path)? {
-            descriptor.verify([path])?;
-        } else if committed {
-            return Err(hold_at("publication.intent_barrier"));
+        match publication_barrier(io::exists(&path)?, committed) {
+            PublicationBarrier::VerifyExisting => descriptor.verify([path])?,
+            PublicationBarrier::HoldMissing => return Err(hold_at("publication.intent_barrier")),
+            PublicationBarrier::AwaitPublication => {}
         }
     }
     let writer = fresh_database(config, descriptor, &database)?;
     if let Some(digest) = intent.database_sha256() {
-        if writer.sha256_at(&database)? != digest {
+        let observed = writer.sha256_at(&database)?;
+        if !publication_digest(Some(digest.as_bytes()), Some(observed.as_bytes())) {
             return Err(hold_at("publication.intent_database_digest"));
         }
     }
@@ -133,7 +142,7 @@ fn fresh_database(
     directory: &Path,
 ) -> Result<crate::ledger_storage::ClosedInspection> {
     crate::ledger_storage::inspect_closed(directory, |db| {
-        if descriptor.version == LEGACY_VERSION {
+        if historical_fresh_intent(descriptor.version) {
             descriptor.verify_historical_fresh(db)
         } else {
             Ledger::verify_fresh_publication(db, config, &descriptor.store)?;
@@ -282,14 +291,18 @@ fn check_paths(
         .map_err(|_| hold_at("publication.intent_path_replaced"))?;
     crate::retirement_format::require_absent(config)?;
     crate::persistent_home::verify(config)?;
-    if intent_identity(config)? != intent
-        || io::read(&config.state_root.join(INTENT))? != publication.bytes()?
+    let (device, inode) = intent_identity(config)?;
+    if !descriptor_identity_matches(intent.0, intent.1, device, inode)
+        || !exact_intent_encoding(
+            &io::read(&config.state_root.join(INTENT))?,
+            &publication.bytes()?,
+        )
     {
         return Err(hold_at("publication.intent_identity"));
     }
     for name in [TEMP, MANIFEST] {
         let path = config.state_root.join(name);
-        if io::exists(&path)? && io::read(&path)? != descriptor.bytes()? {
+        if io::exists(&path)? && !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
             return Err(hold_at("publication.intent_descriptor"));
         }
     }
@@ -391,7 +404,10 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
     };
     let inspect = |path: &Path, expected: &Descriptor| {
         crate::ledger_storage::inspect_retained(path, expected.pages, |database| {
-            if expected.database_generation(database)? != predecessor.generation {
+            if !historical_generation_matches(
+                expected.database_generation(database)?,
+                predecessor.generation,
+            ) {
                 return Err(hold_at("conversion.database_generation"));
             }
             if expected.predecessor.is_some() {
@@ -402,9 +418,13 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
     };
     let source_proof = inspect(source_path, &source)?;
     let target_proof = inspect(target_path, target)?;
-    if source_proof.sha256_at(source_path)? != predecessor.database_sha256
-        || target_proof.sha256_at(target_path)? != intent.target_sha256
-    {
+    if !exact_intent_encoding(
+        source_proof.sha256_at(source_path)?.as_bytes(),
+        predecessor.database_sha256.as_bytes(),
+    ) || !exact_intent_encoding(
+        target_proof.sha256_at(target_path)?.as_bytes(),
+        intent.target_sha256.as_bytes(),
+    ) {
         return Err(hold_at("conversion.database_digest"));
     }
     crate::fs_durability::sync_tree(target_path)
@@ -413,7 +433,7 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         source_proof.verify_at(source_path)?;
         target_proof.verify_at(target_path)?;
         let current = ConversionIntent::read(config)?;
-        if current.bytes()? != intent.bytes()? {
+        if !exact_intent_encoding(&current.bytes()?, &intent.bytes()?) {
             return Err(hold_at("conversion.intent_identity"));
         }
         Ok(())
@@ -452,7 +472,9 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         if !io::exists(&temporary)? {
             io::create(&temporary, &target_bytes)?;
         }
-        if io::read(&temporary)? != target_bytes || io::read(&manifest)? != manifest_bytes {
+        if !exact_intent_encoding(&io::read(&temporary)?, &target_bytes)
+            || !exact_intent_encoding(&io::read(&manifest)?, &manifest_bytes)
+        {
             return Err(hold_at("conversion.manifest_identity"));
         }
         verify_paths(source_path, target_path)?;
@@ -463,7 +485,7 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         super::tests::checkpoint(root, "conversion-committed")?;
     }
     verify_paths(source_path, target_path)?;
-    if io::read(&manifest)? != target_bytes {
+    if !exact_intent_encoding(&io::read(&manifest)?, &target_bytes) {
         return Err(hold_at("conversion.manifest_identity"));
     }
     crate::fs_durability::remove_file(&root.join(CONVERSION_INTENT)).map_err(|error| {

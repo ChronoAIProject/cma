@@ -1,6 +1,7 @@
 use cma_runtime::ledger_publication::{
-    conversion_manifest, publication_consumption, publication_entry, publication_layout,
-    ConversionManifestStep, PublicationStep,
+    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
+    publication_entry, publication_layout, ConversionManifestStep, PublicationBarrier,
+    PublicationStep,
 };
 
 #[test]
@@ -71,4 +72,25 @@ fn conversion_restores_only_a_strict_prefix() {
         Hold
     ));
     assert!(matches!(conversion_manifest(b"different", b"target"), Hold));
+}
+
+#[test]
+fn committed_publication_requires_every_barrier() {
+    use PublicationBarrier::{AwaitPublication, HoldMissing, VerifyExisting};
+    assert!(matches!(publication_barrier(true, true), VerifyExisting));
+    assert!(matches!(publication_barrier(true, false), VerifyExisting));
+    assert!(matches!(publication_barrier(false, true), HoldMissing));
+    assert!(matches!(
+        publication_barrier(false, false),
+        AwaitPublication
+    ));
+}
+
+#[test]
+fn retained_digest_requires_exact_readback() {
+    assert!(publication_digest(None, None));
+    assert!(publication_digest(Some(b"digest"), Some(b"digest")));
+    assert!(!publication_digest(Some(b"digest"), Some(b"diges")));
+    assert!(!publication_digest(Some(b"digest"), Some(b"foobar")));
+    assert!(!publication_digest(Some(b"digest"), None));
 }

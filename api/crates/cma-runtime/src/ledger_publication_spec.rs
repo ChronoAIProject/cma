@@ -36,4 +36,17 @@ pub open spec fn conversion_manifest_rule(
     &&& (result is RestorePrefix <==> prefix && observed.len() < target.len())
 }
 
+pub open spec fn publication_barrier_rule(
+    observed: bool, committed: bool, step: PublicationBarrier,
+) -> bool {
+    &&& (step is VerifyExisting <==> observed)
+    &&& (step is HoldMissing <==> committed && !observed)
+    &&& (step is AwaitPublication <==> !observed && !committed)
+}
+
+pub open spec fn publication_digest_rule(retained: Option<&[u8]>, observed: Option<&[u8]>) -> bool {
+    !retained.is_some() || (observed.is_some()
+        && same_bytes(retained.unwrap()@, observed.unwrap()@))
+}
+
 }

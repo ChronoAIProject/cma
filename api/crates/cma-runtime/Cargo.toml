@@ -68,6 +68,12 @@ items = [
     "ledger_publication::publication_entry",
     "ledger_publication::publication_consumption",
     "ledger_publication::conversion_manifest",
+    "ledger_publication::PublicationBarrier",
+    "ledger_publication::PublicationBarrier::VerifyExisting",
+    "ledger_publication::PublicationBarrier::HoldMissing",
+    "ledger_publication::PublicationBarrier::AwaitPublication",
+    "ledger_publication::publication_barrier",
+    "ledger_publication::publication_digest",
 ]
 
 [[package.metadata.cma.does]]

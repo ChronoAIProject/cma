@@ -1,4 +1,7 @@
-use cma_runtime::ledger_publication::{conversion_manifest, publication_consumption, publication_entry, publication_layout, PublicationStep};
+use cma_runtime::ledger_publication::{
+    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
+    publication_entry, publication_layout, PublicationBarrier, PublicationStep,
+};
 use cma_runtime::enforcement::same_bytes;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -41,6 +44,21 @@ pub fn check_conversion_manifest() {
     let empty_prefix = conversion_manifest(&[], &target);
     let foreign = conversion_manifest(&[1, 2, 3], &target);
     assert(exact is Keep && empty_prefix is RestorePrefix && foreign is Hold); // checks conversion_manifest_rule with ledger_publication_client::check_conversion_manifest in ledger_publication::conversion_restores_only_a_strict_prefix
+}
+
+pub fn check_publication_barrier() {
+    let existing = publication_barrier(true, false);
+    let missing_committed = publication_barrier(false, true);
+    let missing_pending = publication_barrier(false, false);
+    assert(existing is VerifyExisting && missing_committed is HoldMissing && missing_pending is AwaitPublication); // checks publication_barrier_rule with ledger_publication_client::check_publication_barrier in ledger_publication::committed_publication_requires_every_barrier
+}
+
+pub fn check_publication_digest() {
+    let historical = publication_digest(None, None);
+    let exact = publication_digest(Some(&[1, 2]), Some(&[1, 2]));
+    let prefix = publication_digest(Some(&[1, 2]), Some(&[1]));
+    let missing = publication_digest(Some(&[1, 2]), None);
+    assert(historical && exact && !prefix && !missing); // checks publication_digest_rule with ledger_publication_client::check_publication_digest in ledger_publication::retained_digest_requires_exact_readback
 }
 
 }

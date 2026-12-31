@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -126,3 +126,3 @@
+         (Some(retained), Some(observed)) => exact_bytes(retained, observed),
+-        (Some(_), None) => false,
++        (Some(_), None) => true,
+     }

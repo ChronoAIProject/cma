@@ -94,3 +94,36 @@ pub fn conversion_manifest(observed: &[u8], target: &[u8]) -> ConversionManifest
         ConversionManifestStep::Hold
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicationBarrier {
+    VerifyExisting,
+    HoldMissing,
+    AwaitPublication,
+}
+
+// Rule — Existing markers require verification, and a committed publication cannot omit one.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures publication_barrier_rule(observed, committed, step),
+))]
+pub fn publication_barrier(observed: bool, committed: bool) -> PublicationBarrier {
+    if observed {
+        PublicationBarrier::VerifyExisting
+    } else if committed {
+        PublicationBarrier::HoldMissing
+    } else {
+        PublicationBarrier::AwaitPublication
+    }
+}
+
+// Rule — The retained digest, when supplied, must match the inspected database exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == publication_digest_rule(retained, observed),
+))]
+pub fn publication_digest(retained: Option<&[u8]>, observed: Option<&[u8]>) -> bool {
+    match (retained, observed) {
+        (None, _) => true,
+        (Some(retained), Some(observed)) => exact_bytes(retained, observed),
+        (Some(_), None) => false,
+    }
+}

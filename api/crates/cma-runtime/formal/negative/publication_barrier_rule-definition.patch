@@ -1,0 +1,9 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -42,4 +42,4 @@
+     &&& (step is VerifyExisting <==> observed)
+-    &&& (step is HoldMissing <==> committed && !observed)
+-    &&& (step is AwaitPublication <==> !observed && !committed)
++    &&& (step is HoldMissing <==> false)
++    &&& (step is AwaitPublication <==> !observed)
+ }

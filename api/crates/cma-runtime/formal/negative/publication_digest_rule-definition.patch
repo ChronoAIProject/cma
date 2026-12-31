@@ -1,0 +1,9 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -47,4 +47,4 @@
+ pub open spec fn publication_digest_rule(retained: Option<&[u8]>, observed: Option<&[u8]>) -> bool {
+-    !retained.is_some() || (observed.is_some()
+-        && same_bytes(retained.unwrap()@, observed.unwrap()@))
++    retained.is_none() || observed.is_none()
++        || same_bytes(retained.unwrap()@, observed.unwrap()@)
+ }
