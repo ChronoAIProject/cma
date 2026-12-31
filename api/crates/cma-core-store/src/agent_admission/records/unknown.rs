@@ -2,24 +2,26 @@
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError,
 };
-use mongodb::{bson::Timestamp, ClientSession};
+use mongodb::{bson::Timestamp, Client, ClientSession};
 use std::future::Future;
 
 use super::{
     load_error, load_replay, replay_at_snapshot,
     rules::{admission_readback, ReadbackAnswer, ReadbackFact},
-    AdmissionRecords, ReusedReceipt,
+    ReplayEvidence, ReusedReceipt,
 };
 use crate::{
-    agent_admission_replay_source::ReplayRead,
+    agent_admission_replay_source::{ReplayRead, ReplaySourcePort},
+    agent_log_storage::legacy_proof::LegacyProofStore,
     lifecycle_transaction::readback_rules::commit_readback_time,
 };
 
 /// Read an existing Agent back at the time of its unknown commit. The caller bounds the wait.
 /// Corrupt proof is refused without a quarantine, and no other Agent is selected.
 // formal: core — Confirm an existing Agent only when the replay at the commit time is exactly the admitted creation. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, then replay with the read-only policy and hand over the comparison. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn existing_admission_reader<S: AdmissionRecords + Send + 'static>(
+pub fn existing_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send + 'static>(
     store: S,
+    evidence: &'static ReplayEvidence<S>,
     admission: AgentAdmission,
     expected: AgentCreation,
     at: Option<Timestamp>,
@@ -29,12 +31,18 @@ pub fn existing_admission_reader<S: AdmissionRecords + Send + 'static>(
 > {
     let at = commit_readback_time(at).map_err(|_| unresolved(EXISTING))?;
     Ok(async move {
-        let mut session = snapshot_at(&store, at, EXISTING).await?;
+        let mut session = snapshot_at(store.client(), at, EXISTING).await?;
         let read = ReplayRead::UncertainSnapshot;
-        let replay = Box::pin(load_replay(&store, &admission, &mut session, read))
-            .await
-            .map_err(load_error)?
-            .map(|receipt| receipt.result());
+        let replay = Box::pin(load_replay(
+            &store,
+            evidence,
+            &admission,
+            &mut session,
+            read,
+        ))
+        .await
+        .map_err(load_error)?
+        .map(|receipt| receipt.result());
         // The original key, request, Agent, time, first prompt and revision must all be equal.
         let fact = match &replay {
             Some(replay) => ReadbackFact::Existing {
@@ -48,8 +56,9 @@ pub fn existing_admission_reader<S: AdmissionRecords + Send + 'static>(
 
 /// Read a reuse back at the time of its unknown commit. The caller bounds the wait.
 // formal: core — Confirm a reuse only when its publication stands and the replay names the same Agent, Worktree and first entry. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, prove the publication, then replay in the same snapshot and hand over each value. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn reused_admission_reader<S: AdmissionRecords + Send + 'static>(
+pub fn reused_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send + 'static>(
     store: S,
+    evidence: &'static ReplayEvidence<S>,
     admission: AgentAdmission,
     receipt: Box<ReusedReceipt>,
     at: Option<Timestamp>,
@@ -59,10 +68,10 @@ pub fn reused_admission_reader<S: AdmissionRecords + Send + 'static>(
 > {
     let at = commit_readback_time(at).map_err(|_| unresolved(REUSED))?;
     Ok(async move {
-        let mut session = snapshot_at(&store, at, REUSED).await?;
+        let mut session = snapshot_at(store.client(), at, REUSED).await?;
         let recorded = receipt.recorded.matches(&store, &mut session).await?;
         let replay = if recorded {
-            replay_at_snapshot(&store, &admission, &mut session).await?
+            replay_at_snapshot(&store, evidence, &admission, &mut session).await?
         } else {
             None
         };
@@ -88,13 +97,12 @@ const REUSED: &str =
     "Agent reuse publication outcome remains unknown; retain the original admission";
 
 // formal: blocked — Open the snapshot of the unknown commit. | MongoDB driver session | The session reads at exactly the supplied time, and without a session the outcome stays unknown. | admission_records::an_existing_agent_is_confirmed_only_exactly
-async fn snapshot_at<S: AdmissionRecords>(
-    store: &S,
+async fn snapshot_at(
+    client: &Client,
     at: Timestamp,
     unknown: &str,
 ) -> Result<ClientSession, SandboxStoreError> {
-    store
-        .client()
+    client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)

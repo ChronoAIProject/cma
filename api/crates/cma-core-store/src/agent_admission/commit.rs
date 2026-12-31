@@ -10,18 +10,20 @@ use mongodb::{
     bson::Timestamp,
     error::{Error, UNKNOWN_TRANSACTION_COMMIT_RESULT},
 };
-use std::{fmt::Display, future::Future};
+use std::fmt::Display;
 use tracing::Instrument as _;
 
 use super::records::{
     existing_admission_reader, reconcile_created, replay_after_duplicate, reused_admission_reader,
-    AdmissionReceipt, AdmissionRecords, CreatedReceipt, ReusedReceipt,
+    AdmissionReceipt, CreatedEvidence, CreatedReceipt, ReusedReceipt,
 };
 use crate::{
     admission_retry::AdmissionRetries,
     agent_admission_errors::ApplyError,
+    agent_admission_replay_source::ReplaySourcePort,
     agent_inspection_park::settlement::rules::start_repeats,
     agent_log_segments::transaction_scope::TransactionScope,
+    agent_log_storage::legacy_proof::LegacyProofStore,
     transaction_terminal::{guarded::GuardedTerminal as _, publication::commit_transaction},
 };
 
@@ -44,32 +46,39 @@ pub struct AdmissionOptions {
     pub lifecycle_token: Option<String>,
 }
 
-/// The transaction body, the bounded wait and the wakes that the application owns.
-pub trait AdmissionCommit: AdmissionRecords + Clone + Send + 'static {
-    /// Write the admission on the transaction of this scope, without ending it.
-    fn apply<'a>(
-        &'a self,
-        admission: &'a AgentAdmission,
-        options: &'a AdmissionOptions,
-        scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>>;
+/// What a read after the commit answers.
+pub type AdmissionAnswer = Result<AgentAdmissionResult, SandboxStoreError>;
 
-    /// Wait for this read within the application's bound, and name the bound when it ends first.
-    fn wait<T: Send + 'static>(
-        &self,
-        context: &'static str,
-        read: impl Future<Output = T> + Send + 'static,
-    ) -> impl Future<Output = Result<T, String>> + Send;
+/// Write the admission on the transaction of this scope, without ending it.
+pub type ApplyAdmission<S> = for<'a> fn(
+    &'a S,
+    &'a AgentAdmission,
+    &'a AdmissionOptions,
+    &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>>;
 
+/// Wait for this read within the application's bound, and name the bound when it ends first.
+pub type WaitForAnswer<S> = for<'a> fn(
+    &'a S,
+    &'static str,
+    BoxFuture<'static, AdmissionAnswer>,
+) -> BoxFuture<'a, Result<AdmissionAnswer, String>>;
+
+/// The steps of an admission that the application still owns.
+pub struct AdmissionSteps<S: 'static> {
+    pub evidence: &'static CreatedEvidence<S>,
+    pub apply: ApplyAdmission<S>,
+    pub wait: WaitForAnswer<S>,
     /// No work or authority travels in these hints; the workers discover and claim.
-    fn agent_admitted(&self, sandbox: &SandboxId);
-    fn command_admitted(&self, sandbox: &SandboxId);
+    pub agent_admitted: fn(&S, &SandboxId),
+    pub command_admitted: fn(&S, &SandboxId),
 }
 
 /// Admit an Agent, trace the end and wake the workers of its Sandbox.
 // formal: core — Wake the workers only for an admission that stands. | Tracing span and the wakes of the caller | The hints follow the finished admission. | agent_admission::commit::rules::admission_wakes
-pub async fn admit_agent<S: AdmissionCommit>(
+pub async fn admit_agent<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: AgentAdmission,
     options: AdmissionOptions,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
@@ -77,7 +86,7 @@ pub async fn admit_agent<S: AdmissionCommit>(
         target: "cma::store::agent_admission::commit",
         "agent_admission"
     );
-    let result = Box::pin(commit_admission(store, admission, &options))
+    let result = Box::pin(commit_admission(store, steps, admission, &options))
         .instrument(span.clone())
         .await;
     tracing::debug!(
@@ -90,18 +99,19 @@ pub async fn admit_agent<S: AdmissionCommit>(
     if let Ok(result) = &result {
         let sandbox = &result.creation().agent.sandbox_id;
         if wakes.agent {
-            store.agent_admitted(sandbox);
+            (steps.agent_admitted)(store, sandbox);
         }
         if wakes.command {
-            store.command_admitted(sandbox);
+            (steps.command_admitted)(store, sandbox);
         }
     }
     result
 }
 
 // formal: core — Commit only a receipt, repeat only what a known abort left undone, and never admit again what may be stored. | MongoDB driver, clock and the transaction body of the caller | Abort before every other end; the time of a lost key is read before that abort, the time of an unknown commit after its last reply. Also decided by agent_admission::commit::rules::commit_step. | agent_admission::commit::rules::applied_step
-async fn commit_admission<S: AdmissionCommit>(
+async fn commit_admission<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: AgentAdmission,
     options: &AdmissionOptions,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
@@ -122,7 +132,7 @@ async fn commit_admission<S: AdmissionCommit>(
                 continue;
             }
         };
-        let applied = store.apply(&admission, options, &mut scope).await;
+        let applied = (steps.apply)(store, &admission, options, &mut scope).await;
         let session = scope.release();
         let receipt = match applied_step(applied_facts(applied)) {
             AppliedStep::Commit(receipt) => receipt,
@@ -133,7 +143,7 @@ async fn commit_admission<S: AdmissionCommit>(
             AppliedStep::Replay => {
                 let lost_at = session.operation_time();
                 let _ = session.abort_guarded().await;
-                return Box::pin(replay_winner(store, admission, lost_at)).await;
+                return Box::pin(replay_winner(store, steps, admission, lost_at)).await;
             }
             AppliedStep::Unanswered => {
                 let _ = session.abort_guarded().await;
@@ -157,7 +167,7 @@ async fn commit_admission<S: AdmissionCommit>(
             CommitStep::ReadBack(error) => {
                 let at = session.operation_time();
                 let error = error.to_string();
-                return Box::pin(read_back(store, &admission, receipt, at, error)).await;
+                return Box::pin(read_back(store, steps, &admission, receipt, at, error)).await;
             }
             CommitStep::Fail(error) => return Err(unavailable(error)),
         }
@@ -190,33 +200,41 @@ fn repeatable(error: Error) -> Result<String, SandboxStoreError> {
 }
 
 // formal: core — Refuse a lost key without a time, else read the winner within the bound of the caller. | MongoDB driver time and the wait of the caller | Nothing is read without the time of the lost insert. | agent_admission::commit::rules::required
-async fn replay_winner<S: AdmissionCommit>(
+async fn replay_winner<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: AgentAdmission,
     lost_at: Option<Timestamp>,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
     let untimed = unavailable("agent admission duplicate replay has no Mongo operation time");
     let lost_at = required(lost_at, untimed)?;
-    let winner = stored_winner(store.clone(), admission, lost_at);
-    store
-        .wait("agent admission duplicate replay", winner)
+    let winner = stored_winner(store.clone(), steps, admission, lost_at);
+    (steps.wait)(store, "agent admission duplicate replay", Box::pin(winner))
         .await
         .map_err(SandboxStoreError::Unavailable)?
 }
 
 // formal: core — Answer with the admission that won the key, and refuse a key without one as a duplicate. | MongoDB driver | Read the winner at the time of the lost insert. | agent_admission::commit::rules::required
-async fn stored_winner<S: AdmissionCommit>(
+async fn stored_winner<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: S,
+    steps: &'static AdmissionSteps<S>,
     admission: AgentAdmission,
     lost_at: Timestamp,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-    let winner = Box::pin(replay_after_duplicate(&store, &admission, lost_at)).await?;
+    let winner = Box::pin(replay_after_duplicate(
+        &store,
+        &steps.evidence.replay,
+        &admission,
+        lost_at,
+    ))
+    .await?;
     required(winner, SandboxStoreError::Duplicate)
 }
 
 // formal: blocked — Read an unknown commit back by the receipt that it was meant to store. | Layer 2 creation in the receipt | Decided by agent_admission::commit::rules::stored_admission. Each of the three receipts has its own reader, and none admits again. | admission_commit::an_unknown_commit_is_read_back_and_never_repeated
-async fn read_back<S: AdmissionCommit>(
+async fn read_back<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: &AgentAdmission,
     receipt: AdmissionReceipt,
     at: Option<Timestamp>,
@@ -224,67 +242,72 @@ async fn read_back<S: AdmissionCommit>(
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
     match receipt {
         AdmissionReceipt::Created(receipt) => {
-            confirm_created(store, receipt, at, commit_error).await
+            confirm_created(store, steps, receipt, at, commit_error).await
         }
         AdmissionReceipt::Existing(creation) => {
-            reconcile_existing(store, admission, *creation, at).await
+            reconcile_existing(store, steps, admission, *creation, at).await
         }
-        AdmissionReceipt::Reused(receipt) => reconcile_reused(store, admission, receipt, at).await,
+        AdmissionReceipt::Reused(receipt) => {
+            reconcile_reused(store, steps, admission, receipt, at).await
+        }
     }
 }
 
 /// Unknown legacy reuse reads its receipt without reapplying admission.
 // formal: no decision — Wait for the read of the existing Agent within the bound of the caller.
-pub async fn reconcile_existing<S: AdmissionCommit>(
+pub async fn reconcile_existing<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: &AgentAdmission,
     expected: AgentCreation,
     at: Option<Timestamp>,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-    let read = existing_admission_reader(store.clone(), admission.clone(), expected, at)?;
-    store
-        .wait("existing Agent admission commit", read)
+    let evidence = &steps.evidence.replay;
+    let read = existing_admission_reader(store.clone(), evidence, admission.clone(), expected, at)?;
+    (steps.wait)(store, "existing Agent admission commit", Box::pin(read))
         .await
         .map_err(SandboxStoreError::Unavailable)?
 }
 
 /// Unknown reuse never restarts admission or allocates another publication key.
 // formal: no decision — Wait for the read of the reused Agent within the bound of the caller.
-pub async fn reconcile_reused<S: AdmissionCommit>(
+pub async fn reconcile_reused<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     admission: &AgentAdmission,
     receipt: Box<ReusedReceipt>,
     at: Option<Timestamp>,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-    let read = reused_admission_reader(store.clone(), admission.clone(), receipt, at)?;
-    store
-        .wait("segmented Agent reuse", read)
+    let evidence = &steps.evidence.replay;
+    let read = reused_admission_reader(store.clone(), evidence, admission.clone(), receipt, at)?;
+    (steps.wait)(store, "segmented Agent reuse", Box::pin(read))
         .await
         .map_err(SandboxStoreError::Unavailable)?
 }
 
 // formal: blocked — Wait for the read of the new Agent, and keep the commit error when the bound ends first. | Rust formatting | Decided by agent_admission::commit::rules::stored_admission. | admission_commit::an_unknown_commit_is_read_back_and_never_repeated
-async fn confirm_created<S: AdmissionCommit>(
+async fn confirm_created<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: &S,
+    steps: &'static AdmissionSteps<S>,
     receipt: Box<CreatedReceipt>,
     at: Option<Timestamp>,
     commit_error: String,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-    let read = stored_creation(store.clone(), receipt, at, commit_error.clone());
-    store
-        .wait("agent admission commit", read)
+    let read = stored_creation(store.clone(), steps, receipt, at, commit_error.clone());
+    (steps.wait)(store, "agent admission commit", Box::pin(read))
         .await
         .map_err(|deadline| unavailable(format!("{deadline}; ambiguous commit: {commit_error}")))?
 }
 
 // formal: core — Answer with the new Agent only when everything of its admission is stored. | MongoDB driver and Rust formatting | Read all rows of the receipt at the commit time, and keep the commit error for a refusal. | agent_admission::commit::rules::stored_admission
-async fn stored_creation<S: AdmissionCommit>(
+async fn stored_creation<S: LegacyProofStore + ReplaySourcePort + Clone + Send + 'static>(
     store: S,
+    steps: &'static AdmissionSteps<S>,
     receipt: Box<CreatedReceipt>,
     at: Option<Timestamp>,
     commit_error: String,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-    let stored = Box::pin(reconcile_created(&store, &receipt, at)).await?;
+    let stored = Box::pin(reconcile_created(&store, steps.evidence, &receipt, at)).await?;
     let unknown = unavailable(format!(
         "agent admission commit remained unknown: {commit_error}"
     ));
