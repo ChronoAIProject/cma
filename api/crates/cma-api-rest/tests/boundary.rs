@@ -3372,3 +3372,29 @@ fn export_package_keeps_turn_and_refusal_projections() {
     }
     assert_eq!(export_refusal(ExportRefusal::Read(17)), Err(17));
 }
+
+#[test]
+fn revocation_status_reads_keep_original_identity() {
+    use cma_api_rest::revocation_read_rules::*;
+    let agent = revocation_reference(RevocationResource::Agent("agent-id"), "op-id", "share-id", 73);
+    assert_eq!(agent, RevocationReference {
+        operation: "op-id",
+        kind: "agent",
+        identity: "agent-id",
+        share: "share-id",
+        revision: 73,
+    });
+    let sandbox = revocation_reference(RevocationResource::Sandbox("sandbox-id"), "another-op", "another-share", 74);
+    assert_eq!(sandbox, RevocationReference {
+        operation: "another-op",
+        kind: "sandbox",
+        identity: "sandbox-id",
+        share: "another-share",
+        revision: 74,
+    });
+    assert_eq!(revocation_read_query(Ok::<_, &str>("query")), Some("query"));
+    assert_eq!(revocation_read_query(Err::<u8, _>("invalid")), None);
+    assert_eq!(revocation_read_service(Err::<u8, _>("invalid"), None::<u8>), Err(RevocationReadError::Selector("invalid")));
+    assert_eq!(revocation_read_service(Ok::<_, &str>(17), None::<u8>), Err(RevocationReadError::Disabled));
+    assert_eq!(revocation_read_service(Ok::<_, &str>(17), Some(23)), Ok((17, 23)));
+}

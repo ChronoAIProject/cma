@@ -1,0 +1,5 @@
+--- a/src/revocation_read_rules.rs
++++ b/src/revocation_read_rules.rs
+@@ -50,1 +50,1 @@
+-        Ok(query) => Some(query),
++        Ok(_) => None,

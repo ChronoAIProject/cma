@@ -24,6 +24,10 @@ use crate::{
         revocation_admission, revocation_link_allowed, revocation_parts, share_action,
         RevocationAdmissionError, RevocationPartsError, ShareAction,
     },
+    revocation_read_rules::{
+        revocation_read_query, revocation_read_service, revocation_reference, RevocationReadError,
+        RevocationResource,
+    },
     AuthenticatedResourceCaller,
 };
 
@@ -47,21 +51,29 @@ pub(crate) struct RevocationAwareSuccess<T> {
     revocation: Option<RevocationReferenceView>,
 }
 
+// formal: core — Retain the original status operation, resource, share identity and revision on a successful change. | revocation_read_rules::revocation_reference
 pub(super) fn completed<T: Serialize>(status: &RevocationStatus, value: T) -> Response {
-    let (kind, id) = match &status.selector {
-        ResourceSelector::Agent { agent_id } => ("agent", agent_id.as_str()),
-        ResourceSelector::Sandbox { sandbox_id } => ("sandbox", sandbox_id.as_str()),
-    };
+    let reference = revocation_reference(
+        match &status.selector {
+            ResourceSelector::Agent { agent_id } => RevocationResource::Agent(agent_id.as_str()),
+            ResourceSelector::Sandbox { sandbox_id } => {
+                RevocationResource::Sandbox(sandbox_id.as_str())
+            }
+        },
+        &status.operation_id,
+        &status.share_id,
+        status.expected_revision,
+    );
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(RevocationAwareSuccess {
             value,
             revocation: Some(RevocationReferenceView {
-                operation_id: status.operation_id.clone(),
-                kind: kind.into(),
-                id: id.into(),
-                share_id: status.share_id.clone(),
-                expected_revision: status.expected_revision,
+                operation_id: reference.operation.clone(),
+                kind: reference.kind.into(),
+                id: reference.identity.into(),
+                share_id: reference.share.clone(),
+                expected_revision: reference.revision,
             }),
         }),
     )
@@ -128,6 +140,7 @@ pub(crate) struct RevocationStatusView {
     receipt: Option<ShareReceiptView>,
 }
 impl From<RevocationStatus> for RevocationStatusView {
+    // formal: no decision — Project every status field and the exact stage and receipt tags into their wire fields.
     fn from(value: RevocationStatus) -> Self {
         Self {
             operation_id: value.operation_id,
@@ -274,22 +287,23 @@ pub(crate) async fn create(
 #[utoipa::path(get, path="/api/v1/resource-revocations/{operation_id}", tag="resource-access",
     params(("operation_id"=String, Path),("kind"=String, Query),("id"=String, Query)),
     responses((status=200,body=RevocationStatusView),(status=400,body=super::ProblemDocument,content_type="application/problem+json"),(status=401,body=super::ProblemDocument,content_type="application/problem+json"),(status=404,body=super::ProblemDocument,content_type="application/problem+json"),(status=503,body=super::ProblemDocument,content_type="application/problem+json")))]
+// formal: core — Hide a malformed status query, apply selector refusal before service availability, and read the original status coordinates. | revocation_read_rules::revocation_read_service
 pub(crate) async fn status(
     revocations: Option<Revocations>,
     caller: AuthenticatedResourceCaller,
     Path(operation): Path<String>,
     query: Result<Query<RevocationQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    let query = match query {
-        Ok(Query(value)) => value,
-        Err(_) => return problem(ExecutionError::AuthorityChanged),
+    let Some(Query(query)) = revocation_read_query(query) else {
+        return problem(ExecutionError::AuthorityChanged);
     };
-    let selector = match super::resource_access::selector(&query.kind, query.id) {
-        Ok(value) => value,
-        Err(error) => return error.into_response(),
-    };
-    let Some(Extension(service)) = revocations else {
-        return problem(ExecutionError::Disabled);
+    let (selector, Extension(service)) = match revocation_read_service(
+        super::resource_access::selector(&query.kind, query.id),
+        revocations,
+    ) {
+        Ok(parts) => parts,
+        Err(RevocationReadError::Selector(error)) => return error.into_response(),
+        Err(RevocationReadError::Disabled) => return problem(ExecutionError::Disabled),
     };
     match service
         .status(
