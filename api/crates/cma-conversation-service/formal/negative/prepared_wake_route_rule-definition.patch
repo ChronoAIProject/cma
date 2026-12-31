@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -16,1 +16,1 @@
+-        WakePlan::Forward(peer) => observed == WakeRoute::Peer(*peer),
++        WakePlan::Forward(peer) => observed is Peer,

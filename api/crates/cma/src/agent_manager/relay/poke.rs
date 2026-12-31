@@ -25,6 +25,7 @@ use tokio::{
 
 mod inbound;
 mod prepared_relay;
+#[path = "poke/prepared_wake_port.rs"]
 mod prepared_wake;
 mod reconcile;
 mod runtime_update_wake;

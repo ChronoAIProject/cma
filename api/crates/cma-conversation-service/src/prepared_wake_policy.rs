@@ -33,3 +33,43 @@ pub fn prepared_bucket_owned(owned: &[u16], bucket: u16) -> bool {
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum WakeRoute<P> {
+    Local,
+    Peer(P),
+    NoOwner,
+    NoCurrentView,
+    Unrouted,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WakePlan<P> {
+    Forward(P),
+    Hold {
+        notify: bool,
+        log_missing_owner: bool,
+    },
+}
+
+// Rule — Forward an exact named peer. For a local hold, wake only the local owner and preserve missing-owner diagnostics.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures prepared_wake_route_rule(&observed, &plan)))]
+pub fn prepared_wake_route<P>(observed: WakeRoute<P>) -> WakePlan<P> {
+    match observed {
+        WakeRoute::Peer(peer) => WakePlan::Forward(peer),
+        WakeRoute::Local => WakePlan::Hold {
+            notify: true,
+            log_missing_owner: false,
+        },
+        WakeRoute::NoOwner | WakeRoute::NoCurrentView => WakePlan::Hold {
+            notify: false,
+            log_missing_owner: true,
+        },
+        WakeRoute::Unrouted => WakePlan::Hold {
+            notify: false,
+            log_missing_owner: false,
+        },
+    }
+}

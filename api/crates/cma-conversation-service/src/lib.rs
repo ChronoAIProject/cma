@@ -139,5 +139,7 @@ pub use reconcile_schedule::{ReconcileSchedule, RECONCILE_AUDIT_INTERVAL};
 #[doc(hidden)]
 pub mod service_skill;
 
+/// PreparedBuffer receipt handoff.
+pub mod prepared_wake;
 /// PreparedBuffer handoff and bucket selection.
 pub mod prepared_wake_policy;

@@ -1,4 +1,4 @@
-use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available};
+use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available, prepared_wake_route, WakePlan, WakeRoute};
 use vstd::prelude::*;
 
 verus! {
@@ -24,6 +24,16 @@ pub fn check_prepared_bucket_owned(owned: &[u16], bucket: u16, index: usize) {
     if !observed {
         assert(forall|i: int| 0 <= i < owned@.len() ==> #[trigger] owned@[i] != bucket);
     }
+}
+
+pub fn check_prepared_wake_route(peer: u64) {
+    let direct = prepared_wake_route(WakeRoute::Peer(peer));
+    let unresolved = prepared_wake_route::<u64>(WakeRoute::NoOwner);
+    assert(direct == WakePlan::Forward(peer) && unresolved == WakePlan::Hold { notify: false, log_missing_owner: true }); // checks prepared_wake_route_rule with check_prepared_wake_route in prepared_wake_policy::prepared_route_keeps_exact_peer_and_local_disposition
+    let local = prepared_wake_route::<u64>(WakeRoute::Local);
+    let view = prepared_wake_route::<u64>(WakeRoute::NoCurrentView);
+    let unrouted = prepared_wake_route::<u64>(WakeRoute::Unrouted);
+    assert(local == WakePlan::Hold { notify: true, log_missing_owner: false } && view == WakePlan::Hold { notify: false, log_missing_owner: true } && unrouted == WakePlan::Hold { notify: false, log_missing_owner: false });
 }
 
 }

@@ -49,10 +49,30 @@ draft = false
 check = "exports"
 text = "Bound the PreparedBuffer receipt handoff and select exact lane bucket ownership."
 items = [
+    "prepared_wake",
+    "prepared_wake::PreparedPickup",
+    "prepared_wake::PreparedPickup::consumptions",
+    "prepared_wake::PreparedPickup::cutover",
+    "prepared_wake::hand_over",
+    "prepared_wake::pickup",
     "prepared_wake_policy",
     "prepared_wake_policy::MAX_HELD",
     "prepared_wake_policy::prepared_handoff_available",
     "prepared_wake_policy::prepared_bucket_owned",
+    "prepared_wake_policy::WakeRoute",
+    "prepared_wake_policy::WakeRoute::Local",
+    "prepared_wake_policy::WakeRoute::Peer",
+    "prepared_wake_policy::WakeRoute::Peer::0",
+    "prepared_wake_policy::WakeRoute::NoOwner",
+    "prepared_wake_policy::WakeRoute::NoCurrentView",
+    "prepared_wake_policy::WakeRoute::Unrouted",
+    "prepared_wake_policy::WakePlan",
+    "prepared_wake_policy::WakePlan::Forward",
+    "prepared_wake_policy::WakePlan::Forward::0",
+    "prepared_wake_policy::WakePlan::Hold",
+    "prepared_wake_policy::WakePlan::Hold::notify",
+    "prepared_wake_policy::WakePlan::Hold::log_missing_owner",
+    "prepared_wake_policy::prepared_wake_route",
 ]
 
 [[package.metadata.cma.does]]
