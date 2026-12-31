@@ -139,9 +139,9 @@ pub fn check_lease_admission_successor(
     let replay = lease.is_admission_successor(Some(&lease), MajorOpKind::PauseSandbox);
     let ghost facts = lease_facts(staged);
     let ghost prior_fence = match previous { Some(prior) => lease_facts(prior).2 as int, None => 0 };
-    assert(first_pause && !wrong_kind && !replay && (accepted ==>
-        facts.1 as u8 == kind as u8 && facts.3 is None && facts.7 is Executing
-            && facts.5 >= 5_000 && facts.2 as int == prior_fence + 1)); // checks lease_admission_successor_rule with check_lease_admission_successor in lease_cases::admission_compares_the_exact_first_write_lease
+    let ghost exact = accepted ==> facts.1 as u8 == kind as u8 && facts.3 is None
+        && facts.7 is Executing && facts.5 >= 5_000 && facts.2 as int == prior_fence + 1;
+    assert(first_pause && !wrong_kind && !replay && exact); // checks lease_admission_successor_rule with check_lease_admission_successor in lease_cases::admission_compares_the_exact_first_write_lease
 }
 
 pub fn check_lease_renew(incumbent: &ActiveOpLease, now: i64) {
