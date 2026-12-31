@@ -33,6 +33,8 @@ mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider {
+    pub mod home_snapshot_identity;
+    pub mod home_snapshot_identity_policy;
     pub mod home_snapshot_view_identity;
     pub mod home_snapshot_view_policy;
     pub mod home_snapshot_jobs;
@@ -59,6 +61,7 @@ mod provider {
     pub mod volumes;
 }
 pub use provider::{
+    home_snapshot_identity, home_snapshot_identity_policy,
     home_snapshot_view_identity, home_snapshot_view_policy,
     home_snapshot_jobs, home_export_observation_policy,
     home_snapshot_job_transfer, home_export_transfer_policy,

@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy_spec.rs
++++ b/src/provider/home_snapshot_identity_policy_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    matches == (observed.fields == 2 && observed.source_fields == Some(1)
++    matches == (observed.fields == 2 && observed.source_fields == Some(2)
+         && observed.class is Some && observed.class->Some_0@ == class@

@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy.rs
++++ b/src/provider/home_snapshot_identity_policy.rs
+@@ -33,3 +33,3 @@
+     }
+-    true
++    false
+ }

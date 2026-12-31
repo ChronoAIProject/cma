@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy.rs
++++ b/src/provider/home_snapshot_identity_policy.rs
+@@ -76,3 +76,3 @@
+ pub fn home_snapshot_capture_valid(captured_at: Option<&str>, ready: bool, content: Option<&str>) -> bool {
+-    if captured_at.is_none() {
++    if captured_at.is_some() {
+         !ready

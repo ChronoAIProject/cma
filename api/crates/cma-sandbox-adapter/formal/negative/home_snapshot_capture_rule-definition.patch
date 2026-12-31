@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy_spec.rs
++++ b/src/provider/home_snapshot_identity_policy_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    valid == ((ready ==> captured_at is Some)
++    valid == ((ready ==> true)
+         && (captured_at is Some ==> (content is Some && content->Some_0@.len() > 0)))

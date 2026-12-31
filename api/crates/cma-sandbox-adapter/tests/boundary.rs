@@ -1024,3 +1024,6 @@ mod home_export_observation;
 
 #[path = "boundary/home_snapshot_view.rs"]
 mod home_snapshot_view;
+
+#[path = "boundary/home_snapshot_identity.rs"]
+mod home_snapshot_identity;

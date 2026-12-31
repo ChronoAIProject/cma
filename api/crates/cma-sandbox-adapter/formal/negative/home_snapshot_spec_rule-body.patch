@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy.rs
++++ b/src/provider/home_snapshot_identity_policy.rs
+@@ -52,3 +52,3 @@
+         && observed.class == Some(class)
+-        && observed.source_fields == Some(1)
++        && observed.source_fields == Some(2)
+         && observed.source_pvc == Some(source_pvc)

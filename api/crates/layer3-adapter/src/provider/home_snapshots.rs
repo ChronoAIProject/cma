@@ -7,7 +7,7 @@ use crate::{
 
 use super::{failure, PersistentHomeVolumes};
 
-#[path = "home_snapshot_identity.rs"]
+#[path = "home_snapshot_identity_caller.rs"]
 mod identity;
 
 impl PersistentHomeVolumes {

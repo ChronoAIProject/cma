@@ -1,150 +1,196 @@
-use kube::api::DynamicObject;
-use serde_json::json;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use kube::{api::DynamicObject, ResourceExt};
+use serde_json::{json, Value};
 
-use crate::{
-    AdapterError, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, Result,
+use super::{
+    home_snapshot_identity_policy::{
+        home_snapshot_capture_valid, home_snapshot_health, home_snapshot_spec_matches,
+        home_snapshot_status_field, HomeSnapshotHealth, HomeSnapshotSpec,
+    },
+    home_snapshot_view_policy::{
+        home_view_annotations_match, home_view_metadata_matches, home_view_name_prefix,
+        HomeViewMetadata,
+    },
 };
 
 const REQUEST: &str = "cma/home-snapshot-request";
 const DIGEST: &str = "cma/home-snapshot-request-sha256";
-pub(super) const LABEL: &str = "cma/home-snapshot-managed-by";
+pub const LABEL: &str = "cma/home-snapshot-managed-by";
 
-pub(super) fn name(request: &HomeSnapshotRequest) -> String {
-    format!("cma-save-{}", &request.computed_sha256()[..52])
+pub struct HomeSnapshotInputs<'a> {
+    pub namespace: &'a str,
+    pub controller: &'a str,
+    pub name: &'a str,
+    pub digest: &'a str,
+    pub class: &'a str,
+    pub source_pvc: &'a str,
+    pub request_json: &'a str,
 }
 
-pub(super) fn recorded_request(snapshot: &DynamicObject) -> Result<HomeSnapshotRequest> {
-    let encoded = snapshot
-        .metadata
-        .annotations
-        .as_ref()
-        .and_then(|annotations| annotations.get(REQUEST))
-        .ok_or_else(invalid)?;
-    serde_json::from_str(encoded).map_err(|_| invalid())
+#[derive(Debug)]
+pub struct InvalidHomeSnapshot;
+
+#[derive(Debug)]
+pub enum HomeSnapshotIdentityError<E> {
+    Conflict,
+    Record(E),
 }
 
-pub(super) fn desired(
-    namespace: &str,
-    controller: &str,
-    request: &HomeSnapshotRequest,
-) -> Result<DynamicObject> {
-    request.validate()?;
-    super::super::identity::validate_scope(namespace, controller)?;
-    if !request
-        .snapshot_class
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        || request.snapshot_class.starts_with('-')
-        || request.snapshot_class.ends_with('-')
-    {
-        return Err(invalid());
-    }
+#[derive(Debug)]
+pub enum HomeSnapshotStatusError {
+    Releasing,
+    CaptureFailed,
+    Conflict,
+}
+
+pub struct HomeSnapshotStatus<'a> {
+    pub captured_at: Option<&'a str>,
+    pub ready: bool,
+}
+
+// formal: core — Render the original captured snapshot name from the checked 52-byte prefix. | provider::home_snapshot_view_policy::home_view_name_prefix
+pub fn home_snapshot_name(digest: &str) -> Option<String> {
+    let prefix = home_view_name_prefix(digest.as_bytes())?;
+    let prefix = std::str::from_utf8(prefix).ok()?;
+    Some(format!("cma-save-{prefix}"))
+}
+
+// formal: no decision — Encode the original literal Kubernetes manifest from checked fields.
+pub fn desired_home_snapshot(
+    inputs: HomeSnapshotInputs<'_>,
+) -> Result<DynamicObject, InvalidHomeSnapshot> {
     serde_json::from_value(json!({
         "apiVersion":"snapshot.storage.k8s.io/v1", "kind":"VolumeSnapshot",
         "metadata":{
-            "namespace":namespace, "name":name(request),
-            "labels":{LABEL:controller},
-            "annotations":{
-                REQUEST:serde_json::to_string(request).map_err(|_| invalid())?,
-                DIGEST:request.computed_sha256()
-            }
+            "namespace":inputs.namespace,
+            "name":inputs.name,
+            "labels":{LABEL:inputs.controller},
+            "annotations":{REQUEST:inputs.request_json, DIGEST:inputs.digest}
         },
         "spec":{
-            "volumeSnapshotClassName":request.snapshot_class,
-            "source":{"persistentVolumeClaimName":request.home.receipt.storage_reference}
+            "volumeSnapshotClassName":inputs.class,
+            "source":{"persistentVolumeClaimName":inputs.source_pvc}
         }
     }))
-    .map_err(|_| invalid())
+    .map_err(|_| InvalidHomeSnapshot)
 }
 
-pub(super) fn receipt(
-    namespace: &str,
+// formal: no decision — Borrow the original request annotation for typed decoding.
+pub fn recorded_home_snapshot_request(snapshot: &DynamicObject) -> Option<&str> {
+    snapshot.annotations().get(REQUEST).map(String::as_str)
+}
+
+// formal: core — Require exact metadata, typed request, digest and dynamic manifest shape. | provider::home_snapshot_identity_policy::home_snapshot_spec_matches
+pub fn validate_home_snapshot<'a, E>(
+    expected: &DynamicObject,
+    actual: &'a DynamicObject,
     controller: &str,
-    request: &HomeSnapshotRequest,
-    snapshot: &DynamicObject,
-) -> Result<HomeSnapshotReceipt> {
-    let desired = desired(namespace, controller, request)?;
-    let metadata = &snapshot.metadata;
-    if metadata.name != desired.metadata.name
-        || metadata.namespace != desired.metadata.namespace
-        || metadata
-            .owner_references
-            .as_ref()
-            .is_some_and(|owners| !owners.is_empty())
-        || metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(LABEL))
-            .map(String::as_str)
-            != Some(controller)
-        || recorded_request(snapshot)? != *request
-        || metadata
-            .annotations
-            .as_ref()
-            .and_then(|values| values.get(DIGEST))
-            != Some(&request.computed_sha256())
-        || snapshot.data.get("spec") != desired.data.get("spec")
-    {
-        return Err(invalid());
+    matches_request: impl FnOnce() -> Result<(), E>,
+) -> Result<&'a str, HomeSnapshotIdentityError<E>> {
+    let metadata = &actual.metadata;
+    if !home_view_metadata_matches(
+        HomeViewMetadata {
+            namespace: expected.metadata.namespace.as_deref(),
+            name: expected.metadata.name.as_deref(),
+            controller: Some(controller),
+            owner_count: 0,
+        },
+        HomeViewMetadata {
+            namespace: metadata.namespace.as_deref(),
+            name: metadata.name.as_deref(),
+            controller: actual.labels().get(LABEL).map(String::as_str),
+            owner_count: metadata
+                .owner_references
+                .as_deref()
+                .unwrap_or_default()
+                .len(),
+        },
+    ) {
+        return Err(HomeSnapshotIdentityError::Conflict);
     }
-    let receipt = HomeSnapshotReceipt {
-        capture_id: request.capture_id.clone(),
-        request_sha256: request.computed_sha256(),
-        snapshot_reference: name(request),
-        snapshot_generation: metadata.uid.clone().ok_or_else(invalid)?,
-    };
-    receipt.validate_for(request)?;
-    Ok(receipt)
+    matches_request().map_err(HomeSnapshotIdentityError::Record)?;
+    let canonical = expected.data.get("spec").and_then(Value::as_object);
+    let class = canonical
+        .and_then(|spec| spec.get("volumeSnapshotClassName"))
+        .and_then(Value::as_str)
+        .ok_or(HomeSnapshotIdentityError::Conflict)?;
+    let source_pvc = canonical
+        .and_then(|spec| spec.get("source"))
+        .and_then(Value::as_object)
+        .and_then(|source| source.get("persistentVolumeClaimName"))
+        .and_then(Value::as_str)
+        .ok_or(HomeSnapshotIdentityError::Conflict)?;
+    let spec = actual.data.get("spec").and_then(Value::as_object);
+    let source = spec
+        .and_then(|spec| spec.get("source"))
+        .and_then(Value::as_object);
+    if !home_view_annotations_match(
+        expected.annotations().get(DIGEST).map(String::as_str),
+        actual.annotations().get(DIGEST).map(String::as_str),
+    ) || !home_snapshot_spec_matches(
+        class,
+        source_pvc,
+        HomeSnapshotSpec {
+            fields: spec.map_or(0, |spec| spec.len()),
+            class: spec
+                .and_then(|spec| spec.get("volumeSnapshotClassName"))
+                .and_then(Value::as_str),
+            source_fields: source.map(|source| source.len()),
+            source_pvc: source
+                .and_then(|source| source.get("persistentVolumeClaimName"))
+                .and_then(Value::as_str),
+        },
+    ) {
+        return Err(HomeSnapshotIdentityError::Conflict);
+    }
+    metadata
+        .uid
+        .as_deref()
+        .ok_or(HomeSnapshotIdentityError::Conflict)
 }
 
-pub(super) fn observe(
-    receipt: HomeSnapshotReceipt,
+// formal: core — Keep deletion, controller failure and malformed capture refusals in their original order. | provider::home_snapshot_identity_policy::home_snapshot_capture_valid
+pub fn observed_home_snapshot(
     snapshot: &DynamicObject,
-) -> Result<HomeSnapshotObservation> {
-    if snapshot.metadata.deletion_timestamp.is_some() {
-        return Err(AdapterError::Unavailable(
-            "home snapshot release is pending".into(),
-        ));
+) -> Result<HomeSnapshotStatus<'_>, HomeSnapshotStatusError> {
+    match home_snapshot_health(
+        snapshot.metadata.deletion_timestamp.is_some(),
+        snapshot
+            .data
+            .pointer("/status/error")
+            .is_some_and(|error| !error.is_null()),
+    ) {
+        HomeSnapshotHealth::Releasing => return Err(HomeSnapshotStatusError::Releasing),
+        HomeSnapshotHealth::CaptureFailed => return Err(HomeSnapshotStatusError::CaptureFailed),
+        HomeSnapshotHealth::ReadStatus => (),
     }
-    if snapshot
+    let captured_at = home_snapshot_status_field(
+        snapshot
+            .data
+            .pointer("/status/creationTime")
+            .filter(|value| !value.is_null())
+            .map(Value::as_str),
+    )
+    .map_err(|_| HomeSnapshotStatusError::Conflict)?;
+    if let Some(stamp) = captured_at {
+        let _: Time = serde_json::from_value(Value::String(stamp.to_owned()))
+            .map_err(|_| HomeSnapshotStatusError::Conflict)?;
+    }
+    let ready = home_snapshot_status_field(
+        snapshot
+            .data
+            .pointer("/status/readyToUse")
+            .filter(|value| !value.is_null())
+            .map(Value::as_bool),
+    )
+    .map_err(|_| HomeSnapshotStatusError::Conflict)?
+    .unwrap_or(false);
+    let content = snapshot
         .data
-        .pointer("/status/error")
-        .is_some_and(|error| !error.is_null())
-    {
-        return Err(AdapterError::Unavailable(
-            "home snapshot controller reported a capture failure".into(),
-        ));
+        .pointer("/status/boundVolumeSnapshotContentName")
+        .and_then(Value::as_str);
+    if !home_snapshot_capture_valid(captured_at, ready, content) {
+        return Err(HomeSnapshotStatusError::Conflict);
     }
-    let captured_at = match snapshot.data.pointer("/status/creationTime") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(value) => {
-            let stamp = value.as_str().ok_or_else(invalid)?;
-            let _: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-                serde_json::from_value(value.clone()).map_err(|_| invalid())?;
-            Some(stamp.to_owned())
-        }
-    };
-    let ready = match snapshot.data.pointer("/status/readyToUse") {
-        None | Some(serde_json::Value::Null) => false,
-        Some(value) => value.as_bool().ok_or_else(invalid)?,
-    };
-    if (ready && captured_at.is_none())
-        || (captured_at.is_some()
-            && snapshot
-                .data
-                .pointer("/status/boundVolumeSnapshotContentName")
-                .and_then(serde_json::Value::as_str)
-                .is_none_or(|name| name.is_empty()))
-    {
-        return Err(invalid());
-    }
-    Ok(HomeSnapshotObservation {
-        receipt,
-        captured_at,
-        ready,
-    })
-}
-
-fn invalid() -> AdapterError {
-    AdapterError::Rejected("home snapshot storage identity is inconsistent".into())
+    Ok(HomeSnapshotStatus { captured_at, ready })
 }

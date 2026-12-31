@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy_spec.rs
++++ b/src/provider/home_snapshot_identity_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn home_snapshot_class_rule(name: Seq<u8>, valid: bool) -> bool {
+-    valid == ((name.len() == 0 || (name[0] != b'-' && name[name.len() - 1] != b'-'))
++    valid == ((name.len() == 0 || (name[0] != b'-'))
+         && forall |i: int| 0 <= i < name.len() ==> home_snapshot_class_byte(#[trigger] name[i]))

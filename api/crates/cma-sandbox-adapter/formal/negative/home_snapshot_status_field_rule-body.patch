@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy.rs
++++ b/src/provider/home_snapshot_identity_policy.rs
+@@ -88,3 +88,3 @@
+         Some(Some(value)) => Ok(Some(value)),
+-        Some(None) => Err(()),
++        Some(None) => Ok(None),
+     }

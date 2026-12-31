@@ -414,3 +414,21 @@ async fn inventory_includes_pending_and_failed_captures_for_durable_cleanup() {
     assert!(fixture.store.snapshot_inventory().await.is_err());
     assert_eq!(fixture.finish().await.len(), 2);
 }
+
+#[test]
+fn snapshot_keeps_original_timestamp_spelling_and_refuses_extra_source_fields() {
+    let request = request();
+    let mut actual = snapshot("snapshot-one");
+    let receipt = identity::receipt("cma-test", "deployment", &request, &actual).unwrap();
+    let spelling = "2026-09-10T00:00:00.000+00:00";
+    actual.data["status"] = json!({
+        "creationTime": spelling,
+        "readyToUse": true,
+        "boundVolumeSnapshotContentName": "content",
+    });
+    let observed = identity::observe(receipt, &actual).unwrap();
+    assert_eq!(observed.captured_at.as_deref(), Some(spelling));
+    assert!(observed.ready);
+    actual.data["spec"]["source"]["volumeSnapshotContentName"] = json!("foreign");
+    assert!(identity::receipt("cma-test", "deployment", &request, &actual).is_err());
+}

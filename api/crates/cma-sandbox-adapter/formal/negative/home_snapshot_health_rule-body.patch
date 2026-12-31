@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_identity_policy.rs
++++ b/src/provider/home_snapshot_identity_policy.rs
+@@ -65,3 +65,3 @@
+ pub fn home_snapshot_health(deleting: bool, controller_error: bool) -> HomeSnapshotHealth {
+-    if deleting {
++    if deleting && !controller_error {
+         HomeSnapshotHealth::Releasing

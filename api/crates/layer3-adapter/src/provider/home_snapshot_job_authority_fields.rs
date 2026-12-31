@@ -292,16 +292,6 @@ pub(super) fn export_authority_fields(
         runtime_generation,
         conversations,
     } = export;
-    let HomeSnapshotRequest {
-        capture_id,
-        epoch,
-        home,
-        snapshot_class,
-    } = snapshot;
-    let HomeVolumeAttachment {
-        request: home_request,
-        receipt: home_receipt,
-    } = home;
     let HomeSnapshotObservation {
         receipt,
         captured_at,
@@ -313,11 +303,8 @@ pub(super) fn export_authority_fields(
         snapshot_reference,
         snapshot_generation,
     } = receipt;
-    let mut fields = JobFields(Vec::new());
+    let mut fields = JobFields(snapshot_authority_fields(snapshot));
     fields.0.extend([
-        Text(capture_id),
-        Unsigned(*epoch),
-        Text(snapshot_class),
         Text(observed_capture),
         Text(request_sha256),
         Text(snapshot_reference),
@@ -325,8 +312,6 @@ pub(super) fn export_authority_fields(
         Flag(*ready),
         Unsigned(*runtime_generation),
     ]);
-    fields.home_request(home_request);
-    fields.home_receipt(home_receipt);
     fields.option(captured_at.as_deref(), |fields, value| {
         fields.0.push(Text(value))
     });
@@ -364,6 +349,27 @@ pub(super) fn export_job_authority_fields(
         Text(image),
     ]);
     fields
+}
+
+// formal: no decision — Borrow the exact snapshot request and original source Home custody.
+pub(super) fn snapshot_authority_fields(
+    request: &HomeSnapshotRequest,
+) -> Vec<ExportShapeField<'_>> {
+    let HomeSnapshotRequest {
+        capture_id,
+        epoch,
+        home,
+        snapshot_class,
+    } = request;
+    let HomeVolumeAttachment { request, receipt } = home;
+    let mut fields = JobFields(vec![
+        Text(capture_id),
+        Unsigned(*epoch),
+        Text(snapshot_class),
+    ]);
+    fields.home_request(request);
+    fields.home_receipt(receipt);
+    fields.0
 }
 
 // formal: blocked — Preserve the source port variant and exact payload. | Kubernetes IntOrString | Numeric and named ports remain distinct even if they have the same printed value. | provider::home_volumes::export_authority_fields::raw_network_ports_keep_variants_and_payloads
