@@ -4,6 +4,7 @@ use super::{
     identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
 use crate::rules::{relay_ingress_recent, relay_target_matches};
+use crate::standing_rules::{relay_entry, RelayEntry};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use std::{sync::Arc, time::SystemTime};
@@ -120,57 +121,57 @@ impl RelayCaller {
         peer: Option<&PeerBrowserReceipt>,
     ) -> Result<Self, StatusCode> {
         valid(context)?;
-        if let Some(peer) = peer {
-            if browser_proof.is_some() || !peer.matches_caller(context, credential) {
-                return Err(StatusCode::UNAUTHORIZED);
-            }
-            return Ok(Self {
-                auth,
-                context: context.clone(),
-                browser: None,
-                verification: None,
-                peer: Some(peer.clone()),
-            });
-        }
-        if matches!(
-            context.credential_source,
-            CredentialSource::RequestBoundRead { .. }
+        let browser = match relay_entry(
+            &context.credential_source,
+            peer,
+            browser_proof.is_some(),
+            matches!(auth.mode, AuthMode::Provider { .. }),
         ) {
-            if browser_proof.is_some() {
-                return Err(StatusCode::UNAUTHORIZED);
+            RelayEntry::Refuse => return Err(StatusCode::UNAUTHORIZED),
+            RelayEntry::RecheckPeer(peer) => {
+                if !peer.matches_caller(context, credential) {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                return Ok(Self {
+                    auth,
+                    context: context.clone(),
+                    browser: None,
+                    verification: None,
+                    peer: Some(peer.clone()),
+                });
             }
-            // Ordinary middleware already verified the exact method/path/query proof.
-            // Its deadline remains attached; ambient credentials never replace it.
-            return Ok(Self {
-                auth,
-                context: context.clone(),
-                browser: None,
-                verification: None,
-                peer: None,
-            });
-        }
-        let browser = if matches!(auth.mode, AuthMode::Provider { .. })
-            && context.credential_source == CredentialSource::Retained
-        {
-            let cookie = session_routes::request_cookie(headers, super::AUTH_COOKIE)
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            let login = SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, cookie);
-            require_login(&auth, &login, context).await?;
-            let state = auth
-                .store
-                .subject(&context.caller.subject)
-                .await
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            if !state.tokens.as_ref().is_some_and(|tokens| {
-                Some(tokens.access_token.expose()) == credential
-                    && tokens.expires_at > SystemTime::now()
-            }) {
-                return Err(StatusCode::UNAUTHORIZED);
+            RelayEntry::RequestBound => {
+                // Ordinary middleware already verified the exact method/path/query proof.
+                // Its deadline remains attached; ambient credentials never replace it.
+                return Ok(Self {
+                    auth,
+                    context: context.clone(),
+                    browser: None,
+                    verification: None,
+                    peer: None,
+                });
             }
-            Some((login, state))
-        } else {
-            None
+            RelayEntry::RetainedProvider => {
+                let cookie = session_routes::request_cookie(headers, super::AUTH_COOKIE)
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                let login = SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, cookie);
+                require_login(&auth, &login, context).await?;
+                let state = auth
+                    .store
+                    .subject(&context.caller.subject)
+                    .await
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                if !state.tokens.as_ref().is_some_and(|tokens| {
+                    Some(tokens.access_token.expose()) == credential
+                        && tokens.expires_at > SystemTime::now()
+                }) {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+
+                Some((login, state))
+            }
+            RelayEntry::ResolveFresh => None,
         };
         if let Some(proof) = browser_proof {
             let (login, state) = browser.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;

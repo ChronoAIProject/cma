@@ -1,6 +1,6 @@
 //! Account erasure route classification and session entitlement reporting.
 
-use cma_types::{Capability, SubjectId};
+use cma_types::{resource_access::CredentialSource, Capability, SubjectId};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -226,5 +226,38 @@ impl DirectCommandDeferral<'_> {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_command_deferral_rule(self, command_authority, key, result)))]
     pub fn complete(&self, command_authority: bool, key: bool) -> bool {
         self.eligible() && command_authority && key
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RelayEntry<'a, P> {
+    Refuse,
+    RecheckPeer(&'a P),
+    RequestBound,
+    RetainedProvider,
+    ResolveFresh,
+}
+
+// Rule — Recheck peer custody first, preserve a bound read, or select the original retained or fresh path.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry =>
+    ensures relay_entry_rule(source, peer, browser, provider, entry),
+))]
+pub fn relay_entry<'a, Time, P>(
+    source: &CredentialSource<Time>,
+    peer: Option<&'a P>,
+    browser: bool,
+    provider: bool,
+) -> RelayEntry<'a, P> {
+    if let Some(peer) = peer {
+        if browser {
+            return RelayEntry::Refuse;
+        }
+        return RelayEntry::RecheckPeer(peer);
+    }
+    match source {
+        CredentialSource::RequestBoundRead { .. } if browser => RelayEntry::Refuse,
+        CredentialSource::RequestBoundRead { .. } => RelayEntry::RequestBound,
+        CredentialSource::Retained if provider => RelayEntry::RetainedProvider,
+        _ => RelayEntry::ResolveFresh,
     }
 }

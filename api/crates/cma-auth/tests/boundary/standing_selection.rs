@@ -89,3 +89,37 @@ fn sole_post_auth_key_preserves_the_exact_bytes() {
     assert_eq!(sole_post_auth_key(Some(b"re peat"), false), None);
     assert_eq!(sole_post_auth_key(None, false), None);
 }
+
+#[test]
+fn relay_dispatch_keeps_peer_and_request_bound_precedence() {
+    use cma_auth::standing_rules::{relay_entry, RelayEntry};
+    use cma_types::resource_access::CredentialSource;
+
+    let retained = CredentialSource::<u64>::Retained;
+    let bound = CredentialSource::RequestBoundRead { expires_at: 8u64 };
+    let peer = 4u64;
+    assert!(matches!(
+        relay_entry(&bound, Some(&peer), false, true),
+        RelayEntry::RecheckPeer(&4)
+    ));
+    assert!(matches!(
+        relay_entry(&bound, Some(&peer), true, true),
+        RelayEntry::Refuse
+    ));
+    assert!(matches!(
+        relay_entry(&bound, None::<&u64>, false, true),
+        RelayEntry::RequestBound
+    ));
+    assert!(matches!(
+        relay_entry(&bound, None::<&u64>, true, true),
+        RelayEntry::Refuse
+    ));
+    assert!(matches!(
+        relay_entry(&retained, None::<&u64>, true, true),
+        RelayEntry::RetainedProvider
+    ));
+    assert!(matches!(
+        relay_entry(&retained, None::<&u64>, true, false),
+        RelayEntry::ResolveFresh
+    ));
+}

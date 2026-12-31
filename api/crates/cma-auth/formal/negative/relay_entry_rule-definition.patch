@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -145,3 +145,3 @@
+         RelayEntry::Refuse => browser && (peer is Some || bound),
+-        RelayEntry::RecheckPeer(selected) => !browser && peer == Some(selected),
++        RelayEntry::RecheckPeer(_) => !browser && peer is Some,
+         RelayEntry::RequestBound => peer is None && bound && !browser,

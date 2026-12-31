@@ -1,3 +1,4 @@
+use cma_types::resource_access::CredentialSource;
 verus! {
 
 pub fn check_opening_standing_check() {
@@ -43,6 +44,20 @@ pub fn check_sole_post_auth_key() {
     let invalid = sole_post_auth_key(Some(bad), false);
     let missing = sole_post_auth_key(None, false);
     assert(exact is Some && exact->Some_0@ == seq![b'a', b'!'] && duplicate is None && invalid is None && missing is None); // checks sole_post_auth_key_rule with standing_selection_client::check_sole_post_auth_key in standing_selection::sole_post_auth_key_preserves_the_exact_bytes
+}
+
+
+pub fn check_relay_entry(peer: &u64) {
+    let retained: CredentialSource<u64> = CredentialSource::Retained;
+    let request_bound = CredentialSource::RequestBoundRead { expires_at: 8u64 };
+    let conflict = relay_entry(&retained, Some(peer), true, true);
+    let peer_first = relay_entry(&request_bound, Some(peer), false, true);
+    let bound = relay_entry(&request_bound, None::<&u64>, false, true);
+    let custody = relay_entry(&retained, None::<&u64>, true, true);
+    let fresh = relay_entry(&retained, None::<&u64>, true, false);
+    assert(conflict is Refuse && (peer_first matches RelayEntry::RecheckPeer(original) && original == peer)
+        && bound is RequestBound && custody is RetainedProvider
+        && fresh is ResolveFresh); // checks relay_entry_rule with standing_selection_client::check_relay_entry in standing_selection::relay_dispatch_keeps_peer_and_request_bound_precedence
 }
 
 }

@@ -134,4 +134,20 @@ pub open spec fn sole_post_auth_key_rule(first: Option<&[u8]>, multiple: bool, k
     }
 }
 
+
+pub open spec fn relay_entry_rule<Time, P>(
+    source: &CredentialSource<Time>, peer: Option<&P>, browser: bool, provider: bool,
+    entry: RelayEntry<P>,
+) -> bool {
+    let bound = source is RequestBoundRead;
+    let browser_custody = provider && source is Retained;
+    match entry {
+        RelayEntry::Refuse => browser && (peer is Some || bound),
+        RelayEntry::RecheckPeer(selected) => !browser && peer == Some(selected),
+        RelayEntry::RequestBound => peer is None && bound && !browser,
+        RelayEntry::RetainedProvider => peer is None && browser_custody,
+        RelayEntry::ResolveFresh => peer is None && !bound && !browser_custody,
+    }
+}
+
 }
