@@ -1,7 +1,6 @@
 //! Bind the shared publication to the application's transactions and Agent encoding.
 use super::transaction_scope::TransactionIdentity;
 use crate::store::{
-    agent_log_integrity::TransactionLogError,
     agents::agent_replacement_fields,
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
     transaction_terminal::GuardedTerminal as _,

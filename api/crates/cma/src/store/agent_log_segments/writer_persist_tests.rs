@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::{
-    agent_log_integrity::AppendCapacity,
+    agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         collections::collection,
         publication::{self, Publication, PublicationIdentity},
