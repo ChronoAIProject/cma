@@ -36,7 +36,7 @@ use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCol
 pub(in crate::store) use cma_core_store::sandbox_transactions::retirement_writes as bulk_batch;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
-pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
+pub(in crate::store) use transaction::slot_release_origin;
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(

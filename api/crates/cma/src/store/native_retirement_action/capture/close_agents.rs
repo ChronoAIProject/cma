@@ -7,6 +7,9 @@ use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
     SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
 };
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use cma_core_store::sandbox_storage::retirement_child_close::{
+    retired_child_fields, RetiredParent,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};
@@ -33,6 +36,10 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     };
     use crate::store::agents::read_agent;
 
+    let parent = RetiredParent {
+        owner: origin.owner_id.as_str(),
+        sandbox: origin.sandbox_id.as_str(),
+    };
     if let Some(rows) = prefetched.take() {
         if rows.len() < PREFETCH_AGENT_LIMIT {
             if rows.is_empty() {
@@ -44,9 +51,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
             let mut deleted_agent_ids = Vec::with_capacity(rows.len());
             for row in rows {
                 let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-                crate::store::native_retirement_action::transaction::child_status_fields(
-                    &row, origin, "deleted",
-                )?;
+                retired_child_fields(&row, parent, "deleted")?;
                 if !retirement_debt_is_local(&current) {
                     return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
                 }
@@ -130,9 +135,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
         let mut page_legacy = Vec::new();
         for row in rows {
             let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-            crate::store::native_retirement_action::transaction::child_status_fields(
-                &row, origin, "deleted",
-            )?;
+            retired_child_fields(&row, parent, "deleted")?;
             if !retirement_debt_is_local(&current) {
                 return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
             }

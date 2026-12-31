@@ -10,6 +10,8 @@ use mongodb::ClientSession;
 
 use cma_core_store::agent_log_segments::writer_plan::PHYSICAL_AGENT_LOG_ENTRIES;
 use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
+use cma_core_store::guarded::stored_fence;
+use cma_core_store::sandbox_storage::retirement_child_close::{planned_agent_end, push_planned};
 use cma_core_store::sandbox_storage::retirement_log_tail::{
     prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
 };
@@ -17,10 +19,8 @@ use cma_core_store::sandbox_storage::retirement_terminal_log::{
     preempt_retired_row, prepare_legacy_terminal_log, terminal_agent_fields, LegacyAgentEnd,
 };
 
-use super::bulk_batch::{
-    raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
-};
-use super::transaction::{child_error, known_fence};
+use super::bulk_batch::{raw_doc_to_exact_document, RetirementWriteBatch, WriteErrorClass};
+use super::transaction::child_error;
 use crate::store::agent_commands::batch_settle::{
     finish_budget_settlements, plan_retired_agents_batch, PlannedBudgetSettlements,
     RetiredAgentSettlement,
@@ -33,12 +33,10 @@ use crate::store::agent_log_integrity::{
 use crate::store::agent_log_segments::source_keys::CmaReadPort;
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_core_store::agent_log_codec::{log_id, read_entry};
-
-const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 
 pub(in crate::store) struct DeferredLegacyAgent {
     pub row: Document,
@@ -60,32 +58,6 @@ pub(in crate::store) struct DeferredAgentsBatch {
     pub segmented_writes: RetirementWriteBatch,
     pub segmented_settlements: Vec<OwnedAgentSettlement>,
     pub deleted_agent_ids: Vec<AgentId>,
-}
-
-pub(super) fn build_preempt_filter_and_set(
-    id: &str,
-    current_fence: Option<u64>,
-    lease: &Document,
-    mut set_fields: Document,
-) -> Result<(u64, Document, Document), ApplyError> {
-    let current = current_fence
-        .map(|fence| signed(fence, "op_fence"))
-        .transpose()
-        .map_err(child_error)?;
-    let next = current
-        .unwrap_or_default()
-        .checked_add(1)
-        .ok_or_else(|| child_error("op_fence exceeds the BSON integer range"))?;
-    let next_fence = u64::try_from(next).map_err(child_error)?;
-    let mut op_lease = lease.clone();
-    op_lease.insert("op_fence", next);
-    set_fields.insert("op_lease", op_lease);
-    let filter = doc! {
-        "_id": id,
-        "op_lease.op_fence": current,
-        "status": { "$nin": TERMINAL_STATUSES },
-    };
-    Ok((next_fence, filter, doc! { "$set": set_fields }))
 }
 
 /// Plan a validated cohort of legacy Agents into the caller's ordered
@@ -285,41 +257,13 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
         let mut fields = terminal_agent_fields(&item.next, prepared.integrity)?;
         all_raw_logs.extend(prepared.documents);
 
-        if let Some(current_fence) = known_fence(&item.row) {
-            let revision =
-                signed(item.next.revision, "Agent retirement revision").map_err(child_error)?;
-            let next_fence_i64 = current_fence
-                .map(|fence| signed(fence, "op_fence"))
-                .transpose()
-                .map_err(child_error)?
-                .unwrap_or_default()
-                .checked_add(1)
-                .ok_or_else(|| child_error("op_fence exceeds the BSON integer range"))?;
-            fields.insert(
-                "agent_settled_operation",
-                doc! {
-                    "operation_id": op_id,
-                    "op_fence": next_fence_i64,
-                    "observation_generation": revision,
-                },
-            );
-            let (fence, filter, update) = build_preempt_filter_and_set(
-                item.current.id.as_str(),
-                current_fence,
-                lease,
-                fields,
-            )?;
-            fences[idx] = fence;
-            batch.push_update_one(
-                store.agents.namespace(),
-                filter,
-                update,
-                false,
-                WriteCheck::MatchedOne,
-                WriteErrorClass::Default,
-            );
-        } else {
-            fallback_agents.push((idx, fields));
+        match stored_fence(&item.row) {
+            Ok(fence) => {
+                let planned = planned_agent_end(&item.next, fence, lease, fields)?;
+                fences[idx] = planned.fence;
+                push_planned(batch, &store.agents, planned);
+            }
+            Err(_) => fallback_agents.push((idx, fields)),
         }
     }
 

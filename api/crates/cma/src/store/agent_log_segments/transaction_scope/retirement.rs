@@ -4,8 +4,7 @@ use super::TransactionScope;
 use crate::sandbox::native_retire::RetirementReceipt;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::native_retirement_action::{
-    bulk_batch::RetirementWriteBatch, capture::retirement_inventory, plan_workspaces_and_worktrees,
-    RetirementInventory,
+    bulk_batch::RetirementWriteBatch, capture::retirement_inventory, RetirementInventory,
 };
 use crate::store::outbox_debts::{Origin, UnbindTarget};
 use crate::store::sandbox_maintenance::{
@@ -27,6 +26,7 @@ use crate::store::sandbox_transactions::{
 };
 use crate::store::MongoSandboxStore;
 use cma_core_store::operation_claims::folded_retirement::FoldedClaim;
+use cma_core_store::sandbox_storage::retirement_child_close::{ChildEnd, RetiredParent};
 use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
 use layer2_core::sandbox::store::RepositoryPreparationRuntime;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -240,7 +240,14 @@ impl RetirementScope for TransactionScope<'_> {
         prefetched: Option<(Vec<Document>, Vec<Document>)>,
         batch: &mut RetirementWriteBatch,
     ) -> Result<Vec<WorkspaceId>, ApplyError> {
-        plan_workspaces_and_worktrees(store, self.session(), origin, at, lease, prefetched, batch)
+        let parent = RetiredParent {
+            owner: origin.owner_id.as_str(),
+            sandbox: origin.sandbox_id.as_str(),
+        };
+        let end = ChildEnd { parent, at, lease };
+        store
+            .core()
+            .plan_retired_children(self.session(), end, prefetched, batch)
             .await
     }
 
