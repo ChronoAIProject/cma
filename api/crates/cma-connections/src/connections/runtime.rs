@@ -77,8 +77,7 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
         previous_account: Option<&str>,
     ) -> layer3_adapter::Result<HostedSubscriptionCredential> {
         let id = SandboxId(sandbox_id.to_owned());
-        let sandbox =
-            runtime_subscription_read(self.lookup.sandbox(&id).await).map_err(lookup_refusal)?;
+        let sandbox = required_lookup(self.lookup.sandbox(&id).await)?;
         use crate::rules::RuntimeSubscriptionAccess;
         let erasing = self
             .lookup
@@ -96,8 +95,7 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
             RuntimeSubscriptionAccess::Rejected => return Err(refused()),
             RuntimeSubscriptionAccess::ReadAgent => {}
         }
-        let agent = runtime_subscription_read(self.lookup.agent(&AgentId(agent.0.clone())).await)
-            .map_err(lookup_refusal)?;
+        let agent = required_lookup(self.lookup.agent(&AgentId(agent.0.clone())).await)?;
         let owner = crate::rules::runtime_token_owner(
             agent.owner.as_str(),
             sandbox.owner.as_str(),
@@ -120,14 +118,14 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
     }
 }
 
-// formal: no decision — Project the already selected lookup refusal into the adapter error type.
-fn lookup_refusal(
-    error: RuntimeSubscriptionReadRefusal<RuntimeSubscriptionLookupError>,
-) -> AdapterError {
-    match error {
+// formal: core — Apply the exact lookup result and convert its refusal to the existing adapter error type. | rules::runtime_subscription_read
+fn required_lookup<T>(
+    observed: Result<Option<T>, RuntimeSubscriptionLookupError>,
+) -> layer3_adapter::Result<T> {
+    runtime_subscription_read(observed).map_err(|error| match error {
         RuntimeSubscriptionReadRefusal::Missing => refused(),
         RuntimeSubscriptionReadRefusal::Source(_) => unavailable(),
-    }
+    })
 }
 
 // formal: no decision — Construct the fixed subscription refusal.
