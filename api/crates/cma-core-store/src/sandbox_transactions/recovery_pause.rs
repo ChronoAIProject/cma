@@ -30,12 +30,13 @@ pub struct RecoveryPauseHandoff<'a, D> {
     pub rollback: Option<(&'a QuiescenceProof, RollbackCause)>,
 }
 
-/// The exact Pause that follows one published image update, with every result
+/// The exact Pause that follows one published image update, with the results
 /// of the update that it names. Only its own prepared update takes it over.
 pub struct RecoveryPauseSuccessor {
     resource_id: String,
     fence: u64,
-    results: Vec<(String, Bson)>,
+    rolled_back: bool,
+    results: Document,
     predicate: Document,
 }
 
@@ -48,8 +49,13 @@ impl RecoveryPauseSuccessor {
         }
     }
 
+    // formal: no decision — Say whether the update was rolled back.
+    pub(super) fn rolled_back(&self) -> bool {
+        self.rolled_back
+    }
+
     // formal: no decision — Borrow the results that the Pause names.
-    pub(super) fn results(&self) -> &[(String, Bson)] {
+    pub(super) fn results(&self) -> &Document {
         &self.results
     }
 
@@ -95,7 +101,7 @@ pub fn recovery_pause_lookup<D: Serialize>(
 }
 
 /// Build the receipt of the Pause that this update hands over to.
-// formal: blocked — Keep every update result that the receipt names. | BSON | Decided by sandbox_transactions::operation_completion_rules::handoff_fence. The results are checked by sandbox_transactions::recovery_pause_rules::pause_follows_update. | sandbox_recovery_pause::a_pause_follows_only_its_own_update
+// formal: blocked — Keep every update result that the receipt names, and the whole Pause. | BSON | No choice here. sandbox_transactions::recovery_pause_rules::handoff_results says which results must be there, and a missing one is refused. | sandbox_recovery_pause::a_pause_follows_only_its_own_update
 pub fn recovery_pause_successor<D: Serialize>(
     ctx: &OperationContext,
     update: RecoveryPauseHandoff<'_, D>,
@@ -103,16 +109,16 @@ pub fn recovery_pause_successor<D: Serialize>(
 ) -> Result<RecoveryPauseSuccessor, ApplyError> {
     let identity = recovery_pause_identity(ctx, pause)?;
     let predicate = pause_predicate(ctx, &update, Some(identity.clone()))?;
-    let mut results: Vec<_> = predicate
+    let mut results: Document = predicate
         .iter()
         .filter_map(|(field, value)| Some((field.strip_prefix(UPDATE_RESULT)?, value)))
-        .filter(|(result, _)| !result.starts_with("recovery_pause."))
         .map(|(result, value)| (result.to_owned(), value.clone()))
         .collect();
-    results.push(("recovery_pause".into(), identity.into()));
+    results.insert("recovery_pause", identity);
     Ok(RecoveryPauseSuccessor {
         resource_id: ctx.resource_id().to_owned(),
         fence: ctx.lease.op_fence,
+        rolled_back: update.rollback.is_some(),
         results,
         predicate,
     })

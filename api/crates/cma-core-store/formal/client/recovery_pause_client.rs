@@ -1,8 +1,7 @@
 use cma_core_store::sandbox_transactions::recovery_pause_rules::{
-    integer, literal_needs_integer, pause_follows_update, successor_terms, LiteralKind, UpdateWrite,
+    handoff_results, integer, literal_needs_integer, pause_follows_update, successor_terms, LiteralKind, UpdateWrite,
 };
-#[cfg(verus_keep_ghost)]
-use cma_core_store::sandbox_transactions::recovery_pause_rules::{all_hold, named_kind, SuccessorRow};
+use cma_core_store::sandbox_transactions::recovery_pause_rules::{all_hold, answered, handoff_result, named_kind, one_answer, SuccessorRow};
 use vstd::prelude::*;
 
 verus! {
@@ -63,19 +62,37 @@ verus! {
         assert(named_kind(held@, "int"@) && named_kind(held@, "long"@) && !named_kind(held@, "missing"@) && !named_kind(held@, "double"@) && named_kind(admitted@, "missing"@)); // checks stored_fence_kinds_rule with recovery_pause_client::a_fence_is_stored_as_an_integer in sandbox_recovery_pause::a_later_holder_still_continues_the_update
     }
 
-    pub fn a_pause_follows_only_its_own_update(resource_id: &str, other: &str)
-        requires resource_id@ != other@,
+    pub fn a_pause_names_every_result_of_its_update() {
+        let plain = handoff_results(false);
+        let back = handoff_results(true);
+        proof { results(); }
+        assert(named_kind(plain@, "target_deadline_at_ms"@) && named_kind(plain@, "runtime_id"@) && named_kind(plain@, "recovery_pause"@) && !named_kind(plain@, "recovery_rollback_proof"@) && !named_kind(plain@, "request_id"@) && named_kind(back@, "recovery_rollback_cause"@) && named_kind(back@, "recovery_rollback_proof"@)); // checks handoff_results_rule with recovery_pause_client::a_pause_names_every_result_of_its_update in sandbox_recovery_pause::a_pause_binds_every_result_of_its_update
+    }
+
+    proof fn results()
+        ensures
+            !handoff_result(false, "recovery_rollback_proof"@), !handoff_result(false, "request_id"@),
     {
-        let stored = |result: &u64| -> (stored: bool) ensures stored == (*result < 4) { *result < 4 };
+        reveal_strlit("recovery_rollback_proof"); reveal_strlit("request_id");
+        reveal_strlit("operation_id"); reveal_strlit("origin_fence"); reveal_strlit("write_fence"); reveal_strlit("owner_epoch");
+        reveal_strlit("target_deadline_at_ms"); reveal_strlit("generation"); reveal_strlit("runtime_id"); reveal_strlit("boot_id");
+        reveal_strlit("dispatch_sha256"); reveal_strlit("receipt_sha256"); reveal_strlit("rollback"); reveal_strlit("recovery_pause");
+        assert("request_id"@[0] == 'r' && "request_id"@[2] == 'q' && "generation"@[0] == 'g' && "runtime_id"@[1] == 'u');
+    }
+
+    /// The comparison is any function that gives each result one answer.
+    pub fn a_pause_follows_only_its_own_update<F: Copy + Fn(&'static str) -> bool>(resource_id: &str, other: &str, rolled_back: bool, stored: F, all: F)
+        requires
+            resource_id@ != other@, one_answer(stored), one_answer(all),
+            forall|field: &'static str| stored.requires((field,)), forall|field: &'static str| all.requires((field,)),
+            forall|name: Seq<char>| handoff_result(rolled_back, name) ==> !answered(all, name, false),
+    {
         let own = UpdateWrite { resource_id, fence: 7 };
-        let exact = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 7 }, &[1u64, 3], stored);
-        let foreign = pause_follows_update(&own, &UpdateWrite { resource_id: other, fence: 7 }, &[1u64, 3], stored);
-        let later = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 8 }, &[1u64, 3], stored);
-        let results: [u64; 2] = [1, 5];
-        assert(results[1] == 5);
-        let different = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 7 }, &results, stored);
-        let empty: [u64; 0] = [];
-        let unnamed = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 7 }, &empty, stored);
-        assert(exact && !foreign && !later && !different && !unnamed); // checks pause_follows_rule with recovery_pause_client::a_pause_follows_only_its_own_update in sandbox_recovery_pause::a_pause_follows_only_its_own_update
+        let judged = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 7 }, rolled_back, stored);
+        let exact = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 7 }, rolled_back, all);
+        let foreign = pause_follows_update(&own, &UpdateWrite { resource_id: other, fence: 7 }, rolled_back, all);
+        let later = pause_follows_update(&own, &UpdateWrite { resource_id, fence: 8 }, rolled_back, all);
+        let ghost different = exists|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) && answered(stored, name, false);
+        assert((judged <==> !different) && exact && !foreign && !later); // checks pause_follows_rule with recovery_pause_client::a_pause_follows_only_its_own_update in sandbox_recovery_pause::a_pause_follows_only_its_own_update
     }
 }

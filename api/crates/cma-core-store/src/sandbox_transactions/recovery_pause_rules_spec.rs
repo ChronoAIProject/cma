@@ -76,11 +76,6 @@ spec fn fence_kinds_listed(optional: bool, kinds: Seq<&'static str>) -> bool {
     }
 }
 
-proof fn stored_fence_kinds_mean(optional: bool, kinds: Seq<&'static str>)
-    ensures fence_kinds_listed(optional, kinds) ==> stored_fence_kinds_rule(optional, kinds),
-{
-}
-
 /// The conditions that the production body lists.
 spec fn successor_terms_listed<I>(next: i64, expected: Option<I>, terms: Seq<SuccessorTerm<I>>) -> bool {
     &&& terms.len() == 8 + (if expected is Some { 1int } else { 0int })
@@ -97,38 +92,52 @@ spec fn successor_terms_listed<I>(next: i64, expected: Option<I>, terms: Seq<Suc
     &&& (expected matches Some(pause) ==> terms[8] == SuccessorTerm::Pause(pause))
 }
 
-proof fn successor_terms_mean<I>(next: i64, expected: Option<I>, terms: Seq<SuccessorTerm<I>>)
-    ensures successor_terms_listed(next, expected, terms) ==> successor_terms_rule(next, expected, terms),
-{
-    if successor_terms_listed(next, expected, terms) {
-        assert forall|row: SuccessorRow<I>| #[trigger] all_hold(terms, row) <==> pause_continues(next, expected, row) by {
-            let states = match terms[5] { SuccessorTerm::Status(states) => states, _ => arbitrary() };
-            let notice = match terms[7] { SuccessorTerm::Stored(_, kinds) => kinds, _ => arbitrary() };
-            assert(named_kind(states@, row.status) <==> row.status == "pausing"@ || row.status == "paused"@ || row.status == "active"@) by {
-                assert(states@[0]@ == "pausing"@ && states@[1]@ == "paused"@ && states@[2]@ == "active"@);
-            }
-            let kind = (row.kind)("op_image_update_result.recovery_pause.notice"@);
-            assert(named_kind(notice@, kind) <==> kind == "string"@ || kind == "null"@) by {
-                assert(notice@[0]@ == "string"@ && notice@[1]@ == "null"@);
-            }
-            if all_hold(terms, row) {
-                assert(term_holds(terms[0], row) && term_holds(terms[1], row) && term_holds(terms[2], row) && term_holds(terms[3], row));
-                assert(term_holds(terms[4], row) && term_holds(terms[5], row) && term_holds(terms[6], row) && term_holds(terms[7], row));
-                if expected is Some { assert(term_holds(terms[8], row)); }
-            }
-        }
-    }
+/// Every result by which a Pause names its update.
+pub open spec fn handoff_result(rolled_back: bool, name: Seq<char>) -> bool {
+    ||| name == "operation_id"@ || name == "origin_fence"@ || name == "write_fence"@ || name == "owner_epoch"@
+    ||| name == "target_deadline_at_ms"@ || name == "generation"@
+    ||| name == "runtime_id"@ || name == "boot_id"@
+    ||| name == "dispatch_sha256"@ || name == "receipt_sha256"@
+    ||| name == "rollback"@ || name == "recovery_pause"@
+    ||| rolled_back && (name == "recovery_rollback_cause"@ || name == "recovery_rollback_proof"@)
+}
+
+pub open spec fn handoff_results_rule(rolled_back: bool, names: Seq<&'static str>) -> bool {
+    forall|name: Seq<char>| #[trigger] named_kind(names, name) <==> handoff_result(rolled_back, name)
+}
+
+/// The names that the production body lists.
+spec fn handoff_results_listed(rolled_back: bool, names: Seq<&'static str>) -> bool {
+    &&& names.len() == (if rolled_back { 14int } else { 12int })
+    &&& names[0]@ == "operation_id"@ && names[1]@ == "origin_fence"@ && names[2]@ == "write_fence"@ && names[3]@ == "owner_epoch"@
+    &&& names[4]@ == "target_deadline_at_ms"@ && names[5]@ == "generation"@
+    &&& names[6]@ == "runtime_id"@ && names[7]@ == "boot_id"@
+    &&& names[8]@ == "dispatch_sha256"@ && names[9]@ == "receipt_sha256"@
+    &&& names[10]@ == "rollback"@ && names[11]@ == "recovery_pause"@
+    &&& rolled_back ==> names[12]@ == "recovery_rollback_cause"@ && names[13]@ == "recovery_rollback_proof"@
+}
+
+/// The comparison of the result with this name gave this answer.
+#[verifier::prophetic]
+pub open spec fn answered<F: Fn(&'static str) -> bool>(stored: F, name: Seq<char>, answer: bool) -> bool {
+    exists|field: &'static str| field@ == name && #[trigger] stored.ensures((field,), answer)
+}
+
+/// Each result is either the stored one or not.
+#[verifier::prophetic]
+pub open spec fn one_answer<F: Fn(&'static str) -> bool>(stored: F) -> bool {
+    forall|name: Seq<char>| !(#[trigger] answered(stored, name, true) && #[trigger] answered(stored, name, false))
 }
 
 #[verifier::prophetic]
-pub open spec fn pause_follows_rule<T, F: Fn(&T) -> bool>(
-    prepared: &UpdateWrite<'_>, named: &UpdateWrite<'_>, results: Seq<T>, stored: F, follows: bool,
+pub open spec fn pause_follows_rule<F: Fn(&'static str) -> bool>(
+    prepared: &UpdateWrite<'_>, named: &UpdateWrite<'_>, rolled_back: bool, stored: F, follows: bool,
 ) -> bool {
-    let same = prepared.resource_id@ == named.resource_id@ && prepared.fence == named.fence && results.len() > 0;
+    let same = prepared.resource_id@ == named.resource_id@ && prepared.fence == named.fence;
     if follows {
-        same && forall|i: int| 0 <= i < results.len() ==> stored.ensures((&#[trigger] results[i],), true)
+        same && forall|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) ==> answered(stored, name, true)
     } else {
-        !same || exists|i: int| 0 <= i < results.len() && stored.ensures((&#[trigger] results[i],), false)
+        !same || exists|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) && answered(stored, name, false)
     }
 }
 

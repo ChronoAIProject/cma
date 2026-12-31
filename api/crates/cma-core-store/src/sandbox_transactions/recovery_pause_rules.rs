@@ -88,7 +88,32 @@ pub fn successor_terms<I>(next: i64, expected: Option<I>) -> Vec<SuccessorTerm<I
         terms.push(SuccessorTerm::Pause(expected));
     }
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! { successor_terms_mean(next, expected, terms@); }
+    ::vstd::prelude::proof! {
+        proof fn successor_terms_mean<I>(next: i64, expected: Option<I>, terms: Seq<SuccessorTerm<I>>)
+            ensures successor_terms_listed(next, expected, terms) ==> successor_terms_rule(next, expected, terms),
+        {
+            if successor_terms_listed(next, expected, terms) {
+                assert forall|row: SuccessorRow<I>| #[trigger] all_hold(terms, row) <==> pause_continues(next, expected, row) by {
+                    let states = match terms[5] { SuccessorTerm::Status(states) => states, _ => arbitrary() };
+                    let notice = match terms[7] { SuccessorTerm::Stored(_, kinds) => kinds, _ => arbitrary() };
+                    assert(named_kind(states@, row.status) <==> row.status == "pausing"@ || row.status == "paused"@ || row.status == "active"@) by {
+                        assert(states@[0]@ == "pausing"@ && states@[1]@ == "paused"@ && states@[2]@ == "active"@);
+                    }
+                    let kind = (row.kind)("op_image_update_result.recovery_pause.notice"@);
+                    assert(named_kind(notice@, kind) <==> kind == "string"@ || kind == "null"@) by {
+                        assert(notice@[0]@ == "string"@ && notice@[1]@ == "null"@);
+                    }
+                    if all_hold(terms, row) {
+                        assert(term_holds(terms[0], row) && term_holds(terms[1], row) && term_holds(terms[2], row) && term_holds(terms[3], row));
+                        assert(term_holds(terms[4], row) && term_holds(terms[5], row) && term_holds(terms[6], row) && term_holds(terms[7], row));
+                        if expected is Some { assert(term_holds(terms[8], row)); }
+                    }
+                }
+            }
+        }
+
+        successor_terms_mean(next, expected, terms@);
+    }
     terms
 }
 
@@ -103,8 +128,47 @@ pub fn integer(optional: bool) -> Vec<&'static str> {
     kinds.push("int");
     kinds.push("long");
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! { stored_fence_kinds_mean(optional, kinds@); }
+    ::vstd::prelude::proof! {
+        proof fn stored_fence_kinds_mean(optional: bool, kinds: Seq<&'static str>)
+            ensures fence_kinds_listed(optional, kinds) ==> stored_fence_kinds_rule(optional, kinds),
+        {
+        }
+
+        stored_fence_kinds_mean(optional, kinds@);
+    }
     kinds
+}
+
+/// Rule — A Pause names every result by which its update is known, both rollback records after a rollback, and the whole recorded Pause.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures handoff_results_rule(rolled_back, names@)))]
+pub fn handoff_results(rolled_back: bool) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    names.push("operation_id");
+    names.push("origin_fence");
+    names.push("write_fence");
+    names.push("owner_epoch");
+    names.push("target_deadline_at_ms");
+    names.push("generation");
+    names.push("runtime_id");
+    names.push("boot_id");
+    names.push("dispatch_sha256");
+    names.push("receipt_sha256");
+    names.push("rollback");
+    names.push("recovery_pause");
+    if rolled_back {
+        names.push("recovery_rollback_cause");
+        names.push("recovery_rollback_proof");
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        proof fn handoff_results_mean(rolled_back: bool, names: Seq<&'static str>)
+            ensures handoff_results_listed(rolled_back, names) ==> handoff_results_rule(rolled_back, names),
+        {
+        }
+
+        handoff_results_mean(rolled_back, names@);
+    }
+    names
 }
 
 /// The Sandbox and the fence of one image update.
@@ -114,36 +178,48 @@ pub struct UpdateWrite<'a> {
     pub fence: u64,
 }
 
-/// Rule — A Pause follows a prepared update only when it names the same Sandbox and fence and every result that it names is the one this update stores.
+/// Rule — A Pause follows a prepared update only when it names the same Sandbox and fence and each of its results is the one that this update stores.
 #[cfg_attr(verus_keep_ghost, verus_spec(follows =>
-    requires forall|i: int| 0 <= i < results.len() ==> stored.requires((&#[trigger] results[i],)),
-    ensures pause_follows_rule(prepared, named, results@, stored, follows)
+    requires forall|field: &'static str| stored.requires((field,)), one_answer(stored),
+    ensures pause_follows_rule(prepared, named, rolled_back, stored, follows)
 ))]
-pub fn pause_follows_update<F>(
+pub fn pause_follows_update(
     prepared: &UpdateWrite<'_>,
     named: &UpdateWrite<'_>,
-    results: &[F],
-    stored: impl Fn(&F) -> bool,
+    rolled_back: bool,
+    stored: impl Fn(&'static str) -> bool,
 ) -> bool {
-    if prepared.resource_id != named.resource_id
-        || prepared.fence != named.fence
-        || results.is_empty()
-    {
+    if prepared.resource_id != named.resource_id || prepared.fence != named.fence {
         return false;
     }
+    let names = handoff_results(rolled_back);
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            0 <= index <= results.len(), results.len() > 0,
-            forall|i: int| 0 <= i < results.len() ==> stored.requires((&#[trigger] results[i],)),
-            forall|i: int| 0 <= i < index ==> stored.ensures((&#[trigger] results[i],), true),
-        decreases results.len() - index,
+            0 <= index <= names.len(), handoff_results_rule(rolled_back, names@),
+            forall|field: &'static str| stored.requires((field,)),
+            forall|i: int| 0 <= i < index ==> stored.ensures((#[trigger] names@[i],), true),
+        decreases names.len() - index,
     ))]
-    while index < results.len() {
-        if !stored(&results[index]) {
+    while index < names.len() {
+        let name = names[index];
+        if !stored(name) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(named_kind(names@, name@));
+                assert(answered(stored, name@, false));
+            }
             return false;
         }
         index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|name: Seq<char>| #[trigger] handoff_result(rolled_back, name) implies answered(stored, name, true) by {
+            assert(named_kind(names@, name));
+            let i = choose|i: int| 0 <= i < names@.len() && #[trigger] names@[i]@ == name;
+            assert(stored.ensures((names@[i],), true));
+        }
     }
     true
 }

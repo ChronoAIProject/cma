@@ -63,12 +63,10 @@ impl SandboxTerminalWrite {
             .get_document("$set")
             .and_then(|fields| fields.get_document("op_image_update_result"))
             .ok();
-        if !pause_follows_update(
-            &prepared,
-            &pause.update(),
-            pause.results(),
-            |(field, value)| result.and_then(|result| result.get(field)) == Some(value),
-        ) {
+        if !pause_follows_update(&prepared, &pause.update(), pause.rolled_back(), |name| {
+            let named = pause.results().get(name);
+            named.is_some() && result.and_then(|result| result.get(name)) == named
+        }) {
             return Err(conflict());
         }
         self.replay = pause.into_predicate();

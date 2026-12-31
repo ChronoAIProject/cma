@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/recovery_pause_rules.rs
 +++ b/src/sandbox_transactions/recovery_pause_rules.rs
-@@ -102,5 +102,5 @@
+@@ -127,5 +127,5 @@
      }
      kinds.push("int");
 -    kinds.push("long");
 +    kinds.push("double");
      #[cfg(verus_keep_ghost)]
-     ::vstd::prelude::proof! { stored_fence_kinds_mean(optional, kinds@); }
+     ::vstd::prelude::proof! {

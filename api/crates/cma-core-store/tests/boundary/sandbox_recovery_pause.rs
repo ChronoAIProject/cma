@@ -5,7 +5,9 @@ use cma_core_store::sandbox_transactions::recovery_pause::{
     literal_kind, recovery_pause_identity, recovery_pause_key, recovery_pause_lookup,
     recovery_pause_successor, RecoveryPauseHandoff,
 };
-use cma_core_store::sandbox_transactions::recovery_pause_rules::literal_needs_integer;
+use cma_core_store::sandbox_transactions::recovery_pause_rules::{
+    handoff_results, literal_needs_integer, LiteralKind,
+};
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_operation_runner::fenced_timeout::{OperationContext, RollbackCause};
 use cma_sandbox_domain::OpExecPhase;
@@ -16,7 +18,6 @@ use mongodb::bson::oid::ObjectId;
 use mongodb::bson::raw::cstr;
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{self, doc, Binary, Bson, Document, JavaScriptCodeWithScope, Regex, Timestamp};
-use std::collections::HashSet;
 
 /// Read one dotted path of a row.
 fn stored(row: &Document, path: &str) -> Option<Bson> {
@@ -136,47 +137,68 @@ fn paused(ctx: &OperationContext, dispatch: &Document) -> Document {
 #[test]
 fn only_a_stored_integer_equals_a_fence() {
     let kinds = [
-        Bson::Int64(3),
-        Bson::Int32(3),
-        Bson::Double(3.0),
-        Bson::Decimal128("3".parse().unwrap()),
-        Bson::String("3".into()),
-        Bson::Array(vec![]),
-        Bson::Document(doc! {}),
-        Bson::Boolean(true),
-        Bson::Null,
-        Bson::RegularExpression(Regex {
-            pattern: cstr!("3").into(),
-            options: cstr!("").into(),
-        }),
-        Bson::JavaScriptCode("3".into()),
-        Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
-            code: "3".into(),
-            scope: doc! {},
-        }),
-        Bson::Timestamp(Timestamp {
-            time: 3,
-            increment: 0,
-        }),
-        Bson::Binary(Binary {
-            subtype: BinarySubtype::Generic,
-            bytes: vec![3],
-        }),
-        Bson::ObjectId(ObjectId::from_bytes([3; 12])),
-        Bson::DateTime(bson::DateTime::from_millis(3)),
-        Bson::Symbol("3".into()),
-        Bson::Undefined,
-        Bson::MaxKey,
-        Bson::MinKey,
-        database_pointer(),
+        (Bson::Double(3.0), LiteralKind::Double),
+        (Bson::String("3".into()), LiteralKind::String),
+        (Bson::Array(vec![]), LiteralKind::Array),
+        (Bson::Document(doc! {}), LiteralKind::Document),
+        (Bson::Boolean(true), LiteralKind::Boolean),
+        (Bson::Null, LiteralKind::Null),
+        (
+            Bson::RegularExpression(Regex {
+                pattern: cstr!("3").into(),
+                options: cstr!("").into(),
+            }),
+            LiteralKind::RegularExpression,
+        ),
+        (
+            Bson::JavaScriptCode("3".into()),
+            LiteralKind::JavaScriptCode,
+        ),
+        (
+            Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
+                code: "3".into(),
+                scope: doc! {},
+            }),
+            LiteralKind::JavaScriptCodeWithScope,
+        ),
+        (Bson::Int32(3), LiteralKind::Int32),
+        (Bson::Int64(3), LiteralKind::Int64),
+        (
+            Bson::Timestamp(Timestamp {
+                time: 3,
+                increment: 0,
+            }),
+            LiteralKind::Timestamp,
+        ),
+        (
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: vec![3],
+            }),
+            LiteralKind::Binary,
+        ),
+        (
+            Bson::ObjectId(ObjectId::from_bytes([3; 12])),
+            LiteralKind::ObjectId,
+        ),
+        (
+            Bson::DateTime(bson::DateTime::from_millis(3)),
+            LiteralKind::DateTime,
+        ),
+        (Bson::Symbol("3".into()), LiteralKind::Symbol),
+        (
+            Bson::Decimal128("3".parse().unwrap()),
+            LiteralKind::Decimal128,
+        ),
+        (Bson::Undefined, LiteralKind::Undefined),
+        (Bson::MaxKey, LiteralKind::MaxKey),
+        (Bson::MinKey, LiteralKind::MinKey),
+        (database_pointer(), LiteralKind::DbPointer),
     ];
-    let names: HashSet<_> = kinds
-        .iter()
-        .map(|value| format!("{:?}", literal_kind(value)))
-        .collect();
-    assert_eq!(names.len(), 21);
-    for value in &kinds {
-        let needed = literal_needs_integer(literal_kind(value));
+    assert_eq!(kinds.len(), 21);
+    for (value, kind) in &kinds {
+        assert_eq!(literal_kind(value), *kind, "{value:?}");
+        let needed = literal_needs_integer(*kind);
         assert_eq!(needed, matches!(value, Bson::Int64(_)), "{value:?}");
     }
 
@@ -247,6 +269,91 @@ fn a_later_holder_still_continues_the_update() {
     let mut leaseless = paused(&ctx, &dispatch);
     leaseless.remove("op_lease");
     assert!(!selects(&named, &leaseless) && !selects(&any, &leaseless));
+}
+
+/// Every result that binds a Pause to its update, stated without the rule.
+const BOUND: [&str; 12] = [
+    "operation_id",
+    "origin_fence",
+    "write_fence",
+    "owner_epoch",
+    "target_deadline_at_ms",
+    "generation",
+    "runtime_id",
+    "boot_id",
+    "dispatch_sha256",
+    "receipt_sha256",
+    "rollback",
+    "recovery_pause",
+];
+const ROLLED_BACK: [&str; 2] = ["recovery_rollback_cause", "recovery_rollback_proof"];
+
+#[tokio::test]
+async fn a_pause_binds_every_result_of_its_update() {
+    let store = Unanswered::new(None).await;
+    let dispatch = doc! {"runtime_id": "runtime-a"};
+    let later = pause(Some("later"));
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        let ctx = update(phase);
+        let back = phase == OpExecPhase::FencingRollback;
+        let proof = back.then(|| fenced(&ctx));
+        let cause = RollbackCause::Deadline;
+        let named = |ctx: &OperationContext, runtime_id: &str| {
+            let rollback = proof.as_ref().map(|proof| (proof, cause));
+            let mut update = handoff(&dispatch, rollback);
+            update.runtime_id = runtime_id;
+            recovery_pause_successor(ctx, update, &later).unwrap()
+        };
+        let own = || named(&ctx, "runtime-a");
+        let mut exact = result(&ctx, Some("later"));
+        let mut names = BOUND.to_vec();
+        if let Some(proof) = &proof {
+            names.extend(ROLLED_BACK);
+            let proof = bson::serialize_to_bson(proof.observation()).unwrap();
+            exact.insert("rollback", true);
+            exact.insert("recovery_rollback_cause", "deadline");
+            exact.insert("recovery_rollback_proof", proof);
+        }
+        assert_eq!(handoff_results(back), names);
+        let write = |result: Document| {
+            let mutation = doc! {"$set": {"status": "active", "op_image_update_result": result}};
+            let phases = store.phases();
+            match &proof {
+                None => phases.prepare_phase_c(&ctx, mutation, doc! {}),
+                Some(proof) => {
+                    phases.prepare_phase_r(&ctx, proof.clone(), cause, mutation, doc! {})
+                }
+            }
+            .unwrap()
+        };
+        write(exact.clone()).hand_to_pause(own()).unwrap();
+        for name in names {
+            let mut missing = exact.clone();
+            missing.remove(name).unwrap();
+            let mut altered = exact.clone();
+            altered.insert(name, "altered");
+            for changed in [missing, altered] {
+                let mut write = write(changed);
+                let ordinary = write.replay().clone();
+                assert!(
+                    matches!(
+                        write.hand_to_pause(own()),
+                        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+                    ),
+                    "{name}"
+                );
+                assert_eq!(write.replay(), &ordinary);
+            }
+        }
+        // The caller names another value for the same prepared update.
+        let refused = |successor| write(exact.clone()).hand_to_pause(successor).is_err();
+        assert!(refused(named(&ctx, "runtime-b")));
+        if !back {
+            let mut later = ctx.clone();
+            later.lease.deadline_at_ms += 1;
+            assert!(refused(named(&later, "runtime-a")));
+        }
+    }
 }
 
 #[tokio::test]
