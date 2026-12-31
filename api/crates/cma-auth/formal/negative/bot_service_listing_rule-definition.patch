@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    !accepted <==> requested == 0 || count > 1000 || (total is Some && total != Some(count))
++    !accepted ==> requested == 0 || count > 1000 || (total is Some && total != Some(count))
+ }

@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -55,3 +55,3 @@
+     provider_bot_owner_matches(owner, row.kind, row.organization, row.allowed)
+-        && (row.id == requested || row.slug == Some(requested))
++        && (row.id == requested)
+ }

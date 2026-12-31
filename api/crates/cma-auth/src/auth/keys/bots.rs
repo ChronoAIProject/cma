@@ -1,4 +1,5 @@
 use super::*;
+use crate::bot_key_rules::{bot_service_listing, bot_service_selection, BotServiceView};
 
 impl KeyIssuer {
     /// Exact Bot namespace and optional relay callback; an empty grant is only
@@ -68,6 +69,7 @@ impl KeyIssuer {
             .ok_or(KeyIssuerError::UnexpectedAuthority)
     }
 
+    // formal: core — Read the provider listing, then select the unique allowed service for each requested ID or slug. | bot_key_rules::bot_service_listing | bot_key_rules::bot_service_selection
     async fn resolve_bot_services(
         &self,
         token: &str,
@@ -93,26 +95,35 @@ impl KeyIssuer {
             BotServices::Bare(rows) => (rows, None),
             BotServices::Wrapped { services, total } => (services, total),
         };
-        if rows.len() > 1000 || total.is_some_and(|t| t != rows.len()) {
+        if !bot_service_listing(services.len(), rows.len(), total) {
             return Err(KeyIssuerError::UnexpectedAuthority);
         }
+        let views: Vec<_> = rows
+            .iter()
+            .map(|row| BotServiceView {
+                id: &row.id,
+                slug: row.slug.as_deref(),
+                active: row.is_active,
+                kind: row
+                    .credential_source
+                    .get("type")
+                    .and_then(serde_json::Value::as_str),
+                organization: row
+                    .credential_source
+                    .get("org_id")
+                    .and_then(serde_json::Value::as_str),
+                allowed: row
+                    .credential_source
+                    .get("allowed")
+                    .and_then(serde_json::Value::as_bool),
+            })
+            .collect();
         let mut granted = Vec::new();
         for service in services {
-            let matches: Vec<_> = rows
-                .iter()
-                .filter(|row| owner_matches(&row.credential_source, owner))
-                .filter(|row| {
-                    row.id == service.as_str() || row.slug.as_deref() == Some(service.as_str())
-                })
-                .collect();
-            let [row] = matches.as_slice() else {
-                return Err(KeyIssuerError::ServiceNotGranted(service.clone()));
-            };
-            if !row.is_active || !valid_provider_key_id(&row.id) {
-                return Err(KeyIssuerError::ServiceNotGranted(service.clone()));
-            }
-            if !granted.contains(&row.id) {
-                granted.push(row.id.clone());
+            let id = bot_service_selection(owner, service.as_str(), &views)
+                .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
+            if !granted.iter().any(|granted| granted == id) {
+                granted.push(id.to_owned());
             }
         }
         Ok(granted)

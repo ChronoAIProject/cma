@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -53,3 +53,3 @@
+         Some(id) => exists|i: int| eligible_bot_row(owner, requested, rows, i)
+-            && id@ == rows[i].id@,
++            && id@.len() > 0,
+     }

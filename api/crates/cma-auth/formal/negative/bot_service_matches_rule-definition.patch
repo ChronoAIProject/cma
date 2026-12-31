@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    matches <==> bot_row_matches(owner, requested, row)
++    matches ==> bot_row_matches(owner, requested, row)
+ }

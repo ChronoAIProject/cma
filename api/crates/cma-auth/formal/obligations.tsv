@@ -45,3 +45,6 @@ rules::valid_local_key_identifier	deciding	statement	Require one to 128 bytes in
 rules::local_key_name_fields	deciding	statement	Carry the original validated identifiers into key name rendering.	Use the actual name and identifier text.	proof	local_key_name_fields_rule
 rules::local_key_name_offset	deciding	statement	Extract only from the exact configured deployment prefix.	Use the actual name and identifier text.	proof	local_key_name_prefix_rule
 login_callback_rules::callback_release	deciding	statement	Release the original callback destination and explicit start only after actor completion succeeds.	Use the actual store completion and fields from the consumed browser attempt.	proof	login_callback_release_rule
+bot_key_rules::bot_service_listing	deciding	statement	Reject an empty request or incomplete or oversized listing.	Use the original listing and selected owner.	proof	bot_service_listing_rule
+bot_key_rules::bot_service_matches	deciding	statement	Match the provider source and exact service ID or slug.	Use the original listing and selected owner.	proof	bot_service_matches_rule
+bot_key_rules::bot_service_selection	deciding	statement	Select the only live match with a valid provider ID.	Use the original listing and selected owner.	proof	bot_service_selection_rule

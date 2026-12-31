@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -44,3 +44,3 @@
+     requested > 0
+-        && count <= 1000
++        && count < 1000
+         && match total {
