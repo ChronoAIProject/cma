@@ -1460,6 +1460,7 @@ items = [
     "contained_drain::DrainMembership::Live",
     "contained_drain::DrainMembership::Live::0",
     "contained_drain::DrainMembership::Expired",
+    "contained_drain::contained_membership_route",
     "contained_drain::DrainState",
     "contained_drain::DrainState::coordinator",
     "contained_drain::DrainState::episode",

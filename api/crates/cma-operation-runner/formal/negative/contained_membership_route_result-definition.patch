@@ -1,0 +1,6 @@
+--- a/src/contained_drain_spec.rs
++++ b/src/contained_drain_spec.rs
+@@ -7,3 +7,2 @@
+     &&& (membership matches DrainMembership::Live(cause) ==> result.0 == cause)
+-    &&& (membership is Expired ==> result.0 == DrainCause::OwnershipFailure)
+ }

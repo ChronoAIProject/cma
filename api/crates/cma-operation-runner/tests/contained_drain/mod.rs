@@ -1,7 +1,29 @@
 use cma_operation_runner::agent_ownership::Settlement;
 use cma_operation_runner::contained_drain::{
-    contained_drain_confirmation, contained_receiver_label, supervisor_exit, supervisor_expiry_sample,
+    contained_drain_confirmation, contained_membership_route, contained_receiver_label,
+    supervisor_exit, supervisor_expiry_sample, DrainMembership,
 };
+use cma_operation_runner::receiver::DrainCause;
+
+#[test]
+fn membership_route_preserves_live_cause_and_checks_expiry_first() {
+    for cause in [
+        DrainCause::PreStop,
+        DrainCause::Shutdown,
+        DrainCause::OwnershipFailure,
+        DrainCause::HttpFailure,
+        DrainCause::StartupStalled,
+    ] {
+        assert_eq!(
+            contained_membership_route(DrainMembership::Live(cause)),
+            (cause, true)
+        );
+    }
+    assert_eq!(
+        contained_membership_route(DrainMembership::Expired),
+        (DrainCause::OwnershipFailure, false)
+    );
+}
 
 #[test]
 fn supervisor_expiry_sample_requires_recovery_and_failed_exit() {

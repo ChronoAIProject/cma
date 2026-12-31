@@ -55,10 +55,20 @@ pub fn contained_drain_confirmation<'a, Receiver, ReceiverError, CustodyError>(
 }
 
 /// Whether this attempt needs to withdraw a live member or confirm its expiry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum DrainMembership {
     Live(DrainCause),
     Expired,
+}
+
+/// Rule — Preserve the live cause and withdraw during the episode. Confirm expiry before the episode and use the ownership failure cause when expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures contained_membership_route_result(membership, result)))]
+pub fn contained_membership_route(membership: DrainMembership) -> (DrainCause, bool) {
+    match membership {
+        DrainMembership::Live(cause) => (cause, true),
+        DrainMembership::Expired => (DrainCause::OwnershipFailure, false),
+    }
 }
 
 /// The existing shutdown state used to run or rejoin one drain episode.
@@ -114,7 +124,7 @@ pub async fn join_supervisor(
     outcome
 }
 
-// formal: core — Keep withdrawal, supervisor, custody, lifecycle and receiver effects ordered, then return the proved contained confirmation. | contained_drain::contained_drain_confirmation
+// formal: core — Apply the checked membership route before and inside the episode, then keep supervisor, custody, lifecycle and receiver effects ordered. | contained_drain::contained_membership_route
 pub async fn drain_with_membership<Lifecycle, Legacy>(
     state: DrainState<'_>,
     process_until: Instant,
@@ -133,18 +143,15 @@ where
         episode,
         supervisor,
     } = state;
-    let cause = match membership {
-        DrainMembership::Live(cause) => cause,
-        DrainMembership::Expired => {
-            coordinator
-                .confirm_expired_membership(process_until)
-                .await
-                .map_err(|error| {
-                    format!("Agent Manager membership expiry was not confirmed: {error}")
-                })?;
-            DrainCause::OwnershipFailure
-        }
-    };
+    let (cause, withdraw_live) = contained_membership_route(membership);
+    if !withdraw_live {
+        coordinator
+            .confirm_expired_membership(process_until)
+            .await
+            .map_err(|error| {
+                format!("Agent Manager membership expiry was not confirmed: {error}")
+            })?;
+    }
     let episode = episode.get_or_init(|| {
         let episode = DrainEpisode::new(cause, process_until);
         stop_admission();
@@ -152,7 +159,7 @@ where
     });
     let result = episode
         .run(async {
-            if matches!(membership, DrainMembership::Live(_)) {
+            if withdraw_live {
                 episode
                     .membership_withdrawn
                     .get_or_try_init(|| coordinator.confirm_draining(episode.until))

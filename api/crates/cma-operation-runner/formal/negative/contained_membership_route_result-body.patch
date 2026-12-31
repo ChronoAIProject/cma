@@ -1,0 +1,7 @@
+--- a/src/contained_drain.rs
++++ b/src/contained_drain.rs
+@@ -69,3 +69,3 @@
+         DrainMembership::Live(cause) => (cause, true),
+-        DrainMembership::Expired => (DrainCause::OwnershipFailure, false),
++        DrainMembership::Expired => (DrainCause::Shutdown, false),
+     }

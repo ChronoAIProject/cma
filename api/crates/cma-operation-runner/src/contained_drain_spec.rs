@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn contained_membership_route_result(
+    membership: DrainMembership, result: (DrainCause, bool),
+) -> bool {
+    &&& (result.1 <==> membership is Live)
+    &&& (membership matches DrainMembership::Live(cause) ==> result.0 == cause)
+    &&& (membership is Expired ==> result.0 == DrainCause::OwnershipFailure)
+}
+
 pub open spec fn supervisor_expiry_sample_result(
     receipt: Result<Result<(), ()>, bool>, accepts_expiry: bool, result: bool,
 ) -> bool {

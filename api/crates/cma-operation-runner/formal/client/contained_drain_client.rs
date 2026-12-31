@@ -1,10 +1,21 @@
 use cma_operation_runner::contained_drain::{
-    contained_drain_confirmation, contained_receiver_label, supervisor_exit, supervisor_expiry_sample,
+    contained_drain_confirmation, contained_membership_route, contained_receiver_label,
+    supervisor_exit, supervisor_expiry_sample, DrainMembership,
 };
 use cma_operation_runner::agent_ownership::Settlement;
+use cma_operation_runner::receiver::DrainCause;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_contained_membership_route(cause: DrainCause) {
+    let live = contained_membership_route(DrainMembership::Live(cause));
+    assert(live.0 == cause && live.1);
+    let pre_stop = contained_membership_route(DrainMembership::Live(DrainCause::PreStop));
+    assert(pre_stop.0 == DrainCause::PreStop && pre_stop.1);
+    let expired = contained_membership_route(DrainMembership::Expired);
+    assert(expired.0 == DrainCause::OwnershipFailure && !expired.1); // checks contained_membership_route_result with check_contained_membership_route in contained_drain::membership_route_preserves_live_cause_and_checks_expiry_first
+}
 
 pub fn check_supervisor_expiry_sample() {
     let recovery = supervisor_expiry_sample(Ok(Err(())), true);
