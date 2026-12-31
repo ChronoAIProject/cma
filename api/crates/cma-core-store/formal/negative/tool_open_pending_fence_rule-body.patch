@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_fence.rs
++++ b/src/agent_tool_open_fence.rs
+@@ -74,3 +74,3 @@
+     } else {
+-        lease.fence == expected.expected_write
++        lease.fence >= expected.expected_write
+     };

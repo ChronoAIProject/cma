@@ -7,7 +7,8 @@ use crate::store::{
     sandbox_mongo::{signed, MongoSandboxStore},
 };
 use cma_core_store::agent_tool_open_fence::{
-    tool_open_live_fence, tool_open_settled_fence, OpenLease,
+    tool_open_live_fence, tool_open_pending_fence, tool_open_settled_fence, OpenLease,
+    PendingOpenFence,
 };
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial,
@@ -80,17 +81,18 @@ pub(super) fn live_start_fence(agent: &Agent) -> Option<u64> {
         .ok()?
         .as_millis();
     let now = i64::try_from(now).ok()?;
-    tool_open_live_fence(
-        agent.status,
-        OpenLease {
-            kind: lease.op_kind,
-            phase: lease.phase,
-            expires_at: lease.lease_until_ms,
-            deadline_at: lease.deadline_at_ms,
-            fence: lease.op_fence,
-        },
-        now,
-    )
+    tool_open_live_fence(agent.status, open_lease_values(lease), now)
+}
+
+// formal: no decision — Copy the original operation, phase, time bounds and fence.
+fn open_lease_values(lease: &ActiveOpLease) -> OpenLease {
+    OpenLease {
+        kind: lease.op_kind,
+        phase: lease.phase,
+        expires_at: lease.lease_until_ms,
+        deadline_at: lease.deadline_at_ms,
+        fence: lease.op_fence,
+    }
 }
 
 pub(super) fn settled_initial_fence(agent: &Agent, fence: u64) -> bool {
@@ -253,20 +255,17 @@ fn pending(
         return Ok(None);
     };
     let now = row.get_i64("open_read_clock_ms").map_err(corrupt)?;
-    let fence_matches = if allow_starting_takeover
-        && lease.op_kind == MajorOpKind::StartAgent
-        && agent.status == AgentStatus::Starting
-    {
-        expected.write_fence <= lease.op_fence
-    } else {
-        lease.op_fence == expected.write_fence
-    };
-    if lease.phase != OpExecPhase::Executing
-        || !fence_matches
-        || lease.originating_fence() != expected.provenance.originating_fence
-        || lease.lease_until_ms <= now
-        || lease.deadline_at_ms <= now
-    {
+    if !tool_open_pending_fence(
+        agent.status,
+        open_lease_values(&lease),
+        now,
+        PendingOpenFence {
+            allow_starting_takeover,
+            current_origin: lease.originating_fence(),
+            expected_origin: expected.provenance.originating_fence,
+            expected_write: expected.write_fence,
+        },
+    ) {
         return Ok(None);
     }
     let qualified = match lease.op_kind {

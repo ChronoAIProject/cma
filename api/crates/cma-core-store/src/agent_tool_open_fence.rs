@@ -49,3 +49,34 @@ pub fn tool_open_settled_fence(
         && !has_lease
         && observed == requested
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PendingOpenFence {
+    pub allow_starting_takeover: bool,
+    pub current_origin: u64,
+    pub expected_origin: u64,
+    pub expected_write: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_pending_fence_rule(status, lease, now, expected, valid)))]
+pub fn tool_open_pending_fence(
+    status: AgentStatus,
+    lease: OpenLease,
+    now: i64,
+    expected: PendingOpenFence,
+) -> bool {
+    let takeover = expected.allow_starting_takeover
+        && matches!(lease.kind, MajorOpKind::StartAgent)
+        && matches!(status, AgentStatus::Starting);
+    let write_matches = if takeover {
+        expected.expected_write <= lease.fence
+    } else {
+        lease.fence == expected.expected_write
+    };
+    matches!(lease.phase, OpExecPhase::Executing)
+        && write_matches
+        && expected.current_origin == expected.expected_origin
+        && lease.expires_at > now
+        && lease.deadline_at > now
+}
