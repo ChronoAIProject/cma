@@ -37,10 +37,9 @@ pub fn drain() -> Option<watch::Receiver<bool>> {
 /// Capture custody before the future is handed off to a separate task.
 // formal: core — Preserve the captured observations and apply the proved custody scope. | identity_custody::request_handoff
 pub fn hold<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    let permit = retain();
-    let drain = drain();
+    let handoff = request_handoff(retain(), drain());
     async move {
-        match request_handoff(permit, drain) {
+        match handoff {
             RequestHandoff::ScopedWithDrain(permit, drain) => {
                 scope_with_drain(permit, drain, future).await
             }

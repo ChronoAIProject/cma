@@ -38,16 +38,16 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
             .extensions
             .get::<CallerContext>()
             .cloned()
-            .filter(|context| {
-                context.validate_principal()
-                    && same_request_caller(
-                        caller.subject.as_str(),
-                        caller.authorization.iter(),
-                        context.caller.subject.as_str(),
-                        context.caller.authorization.iter(),
-                    )
-            })
+            .filter(CallerContext::validate_principal)
             .ok_or(crate::auth::NotAuthenticated)?;
+        if !same_request_caller(
+            caller.subject.as_str(),
+            caller.authorization.iter(),
+            context.caller.subject.as_str(),
+            context.caller.authorization.iter(),
+        ) {
+            return Err(crate::auth::NotAuthenticated);
+        }
         Ok(Self {
             context,
             credential: parts.extensions.get::<DelegatedCredential>().cloned(),

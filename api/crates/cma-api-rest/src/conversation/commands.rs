@@ -80,13 +80,18 @@ fn receipt_identity(receipt: &CommandReceiptView) -> LegacyCommandReceipt<'_> {
     }
 }
 
-// formal: core — Render the selected missing command input with its existing problem. | identity_custody::command_inputs
-fn command_input_failure(refusal: CommandInputRefusal) -> Box<Response> {
-    Box::new(match refusal {
-        CommandInputRefusal::MissingCredential => admission_failure(
-            CommandAdmissionError::Authority(CommandAuthorizationError::Revoked),
-        ),
-        CommandInputRefusal::MissingService => InstanceProblem::Unavailable.into_response(),
+// formal: core — Select the exact command inputs and render their first refusal with its existing problem. | identity_custody::command_inputs
+fn required_command_inputs<C, S>(
+    credential: Option<C>,
+    service: Option<S>,
+) -> Result<(C, S), Box<Response>> {
+    command_inputs(credential, service).map_err(|refusal| {
+        Box::new(match refusal {
+            CommandInputRefusal::MissingCredential => admission_failure(
+                CommandAdmissionError::Authority(CommandAuthorizationError::Revoked),
+            ),
+            CommandInputRefusal::MissingService => InstanceProblem::Unavailable.into_response(),
+        })
     })
 }
 
@@ -99,8 +104,7 @@ pub async fn lookup_admitted(
     let resource = required_observation(resource, crate::auth::NotAuthenticated)
         .map_err(|refusal| Box::new(refusal.into_response()))?;
     let (credential, service) =
-        command_inputs(resource.credential.as_ref(), state.commands.as_ref())
-            .map_err(command_input_failure)?;
+        required_command_inputs(resource.credential.as_ref(), state.commands.as_ref())?;
     let is_message = matches!(submission.command, AgentCommand::Message { .. });
     service
         .lookup_admitted(
@@ -122,8 +126,7 @@ pub async fn admit_and_wait(
     let resource = required_observation(resource, crate::auth::NotAuthenticated)
         .map_err(|refusal| Box::new(refusal.into_response()))?;
     let (credential, service) =
-        command_inputs(resource.credential.as_ref(), state.commands.as_ref())
-            .map_err(command_input_failure)?;
+        required_command_inputs(resource.credential.as_ref(), state.commands.as_ref())?;
     let service = service.clone();
     let source = submission_source(&resource.context.actor)?;
     let command = submission.command.clone();
