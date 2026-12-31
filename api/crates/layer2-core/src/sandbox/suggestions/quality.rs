@@ -15,7 +15,7 @@ struct Candidate {
     evidence: String,
 }
 
-pub(super) fn candidates(output: &str, context: &SuggestionContext) -> Option<Vec<String>> {
+pub fn candidates(output: &str, context: &SuggestionContext) -> Option<Vec<String>> {
     if output.len() > 4096 {
         return None;
     }

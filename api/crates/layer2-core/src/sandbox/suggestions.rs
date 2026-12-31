@@ -12,6 +12,7 @@ mod quality;
 pub use context::work_is_current;
 pub use context::{authority_digest, work_from_turn, SuggestionContext, MAX_CONTEXT_EVENTS};
 pub use generation::*;
+pub use quality::candidates;
 
 pub const STRATEGY_VERSION: &str = "contextual-v3";
 pub const GENERATION_TIMEOUT_SECONDS: u64 = 60;

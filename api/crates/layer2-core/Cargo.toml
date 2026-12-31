@@ -8145,6 +8145,7 @@ items = [
     "sandbox::suggestions::SuggestionWork::status",
     "sandbox::suggestions::SuggestionWork::strategy_version",
     "sandbox::suggestions::authority_digest",
+    "sandbox::suggestions::candidates",
     "sandbox::suggestions::unix_millis",
     "sandbox::suggestions::work_from_turn",
     "sandbox::suggestions::work_is_current",
