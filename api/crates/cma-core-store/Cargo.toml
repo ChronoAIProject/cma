@@ -674,6 +674,22 @@ items = [
     "agent_capacity_recovery::result_rules::RecoveryLogBatch::Other",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the current Agent publication coordinates against the retained capacity recovery result."
+items = [
+    "agent_capacity_recovery::current_result",
+    "agent_capacity_recovery::current_result::ResultPosition",
+    "agent_capacity_recovery::current_result::ResultPosition::revision",
+    "agent_capacity_recovery::current_result::ResultPosition::sequence",
+    "agent_capacity_recovery::current_result::CurrentResultAction",
+    "agent_capacity_recovery::current_result::CurrentResultAction::CheckRetainedAgent",
+    "agent_capacity_recovery::current_result::CurrentResultAction::ReadCurrentPublication",
+    "agent_capacity_recovery::current_result::CurrentResultAction::Refuse",
+    "agent_capacity_recovery::current_result::current_result_action",
+    "agent_capacity_recovery::current_result::current_result_publication_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
