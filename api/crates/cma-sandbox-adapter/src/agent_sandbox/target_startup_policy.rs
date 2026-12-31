@@ -227,6 +227,9 @@ pub fn startup_observed_image_offset(observed: &[u8]) -> usize {
         reveal_strlit("docker-pullable://");
         reveal_strlit("containerd://");
         reveal_strlit("docker://");
+        assert("docker-pullable://".spec_bytes().len() == 18) by (compute);
+        assert("containerd://".spec_bytes().len() == 13) by (compute);
+        assert("docker://".spec_bytes().len() == 9) by (compute);
     }
     if startup_image_bytes_match_at(observed, 0, pullable) {
         pullable.len()
