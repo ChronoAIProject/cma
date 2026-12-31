@@ -1,0 +1,7 @@
+--- a/src/agent_commands/claim_query_rules.rs
++++ b/src/agent_commands/claim_query_rules.rs
+@@ -84,3 +84,3 @@
+     match observed {
+-        JoinedRecord::Missing => Ok(None),
++        JoinedRecord::Missing => Err(JoinedRefusal::Missing),
+         JoinedRecord::Document(record) => Ok(Some(record)),
