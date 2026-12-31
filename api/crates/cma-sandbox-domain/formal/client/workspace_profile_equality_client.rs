@@ -1,10 +1,12 @@
 use cma_sandbox_domain::profiles::workspace::{
     same_location_text, same_workspace_location, same_workspace_profile,
-    same_workspace_profile_snapshot, WorkspaceLocation, WorkspaceProfileContent,
+    same_workspace_profile_snapshot, workspace_commands_for_phase, workspace_credential_marker,
+    WorkspaceLocation, WorkspaceProfileContent,
     WorkspaceProfileSnapshot,
 };
 use cma_types::WorkspaceProfileId;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -103,6 +105,40 @@ pub fn check_workspace_profile_snapshot_equality(
     let replay = same_workspace_profile_snapshot(&original, &original);
     let different = same_workspace_profile_snapshot(&original, &replacement);
     assert(replay && !different);
+}
+
+pub fn check_workspace_credential_marker() {
+    let exact = "# cma:after-credentials\n";
+    let lookalike = "# cma:after-credentials ";
+    proof {
+        reveal_strlit("# cma:after-credentials\n");
+        reveal_strlit("# cma:after-credentials ");
+        vstd::string::is_ascii_spec_bytes(exact);
+        vstd::string::is_ascii_spec_bytes(lookalike);
+        assert(exact.spec_bytes().len() == 24);
+        assert(lookalike.spec_bytes().len() == 24);
+        assert(exact.spec_bytes()[23] != lookalike.spec_bytes()[23]);
+    }
+    let credential = workspace_credential_marker(exact);
+    let preparation = workspace_credential_marker(lookalike);
+    assert(credential && !preparation); // checks workspace_credential_marker_rule with workspace_profile_equality_client::check_workspace_credential_marker in binding_workspace_profile_equality::workspace_commands_preserve_phase_and_order
+}
+
+pub fn check_workspace_command_phase() {
+    let original = vec!["".to_owned(), "# cma:after-credentials\n".to_owned(), "".to_owned()];
+    let preparation = workspace_commands_for_phase(&original, false);
+    let credential = workspace_commands_for_phase(&original, true);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("# cma:after-credentials\n");
+        reveal_with_fuel(Seq::filter, 5);
+        let items = original@;
+        assert(items.drop_last().drop_last().drop_last() =~= Seq::<String>::empty());
+        assert(items[0]@ == ""@ && items[1]@ == "# cma:after-credentials\n"@ && items[2]@ == ""@);
+    }
+    assert(preparation@.len() == 2 && credential@.len() == 1); // checks workspace_command_phase_rule with workspace_profile_equality_client::check_workspace_command_phase in binding_workspace_profile_equality::workspace_commands_preserve_phase_and_order
+    assert(preparation@[0]@ == ""@ && preparation@[1]@ == ""@);
+    assert(credential@[0]@ == "# cma:after-credentials\n"@);
 }
 
 }

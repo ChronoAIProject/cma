@@ -11,6 +11,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("workspace_equality_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -285,20 +286,14 @@ pub fn same_workspace_profile(
 impl WorkspaceProfileContent {
     /// Credential-dependent hooks are explicitly marked by the profile author.
     /// All ordinary setup work can finish before a warm environment is assigned.
+    // formal: core — Select the original commands without the initial credential marker. | profiles::workspace::workspace_commands_for_phase
     pub fn preparation_commands(&self) -> Vec<String> {
-        self.setup_commands
-            .iter()
-            .filter(|command| !command.starts_with(AFTER_CREDENTIALS))
-            .cloned()
-            .collect()
+        workspace_commands_for_phase(&self.setup_commands, false)
     }
 
+    // formal: core — Select the original commands with the initial credential marker. | profiles::workspace::workspace_commands_for_phase
     pub fn credential_commands(&self) -> Vec<String> {
-        self.setup_commands
-            .iter()
-            .filter(|command| command.starts_with(AFTER_CREDENTIALS))
-            .cloned()
-            .collect()
+        workspace_commands_for_phase(&self.setup_commands, true)
     }
 
     pub fn validate(&self) -> Result<(), ProfileError> {
@@ -361,6 +356,66 @@ impl WorkspaceProfileContent {
         validate_workspace_name(&name)?;
         Ok(name)
     }
+}
+
+/// The marker must begin the command and end with a literal line feed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_credential_marker_rule(command@, result)))]
+pub fn workspace_credential_marker(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let prefix = AFTER_CREDENTIALS.as_bytes();
+    if bytes.len() < prefix.len() {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix.len(), prefix.len() <= bytes.len(),
+            prefix@ == workspace_credential_marker_bytes(),
+            bytes@ == vstd::utf8::encode_utf8(command@),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == prefix@[i],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Select each command for the requested phase without removing its marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_command_phase_rule(commands@, after_credentials, result@)))]
+pub fn workspace_commands_for_phase(commands: &[String], after_credentials: bool) -> Vec<String> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(Seq::filter);
+        assert(commands@.take(0) =~= Seq::<String>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= commands.len(),
+            selected@ == workspace_phase_commands(commands@.take(index as int), after_credentials),
+        decreases commands.len() - index,
+    ))]
+    while index < commands.len() {
+        let command = &commands[index];
+        if workspace_credential_marker(command.as_str()) == after_credentials {
+            selected.push(command.clone());
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            reveal(Seq::filter);
+            let next = commands@.take(index as int + 1);
+            assert(next.drop_last() =~= commands@.take(index as int));
+            assert(next.last() == commands@[index as int]);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(commands@.take(index as int) =~= commands@); }
+    selected
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

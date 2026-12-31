@@ -63,4 +63,28 @@ pub open spec fn workspace_profile_snapshot_equality_rule(
         && workspace_profile_equality_rule(&left.content, &right.content, true))
 }
 
+pub open spec fn workspace_credential_marker_bytes() -> Seq<u8> {
+    vstd::utf8::encode_utf8("# cma:after-credentials\n"@)
+}
+
+pub open spec fn workspace_marked_for_credentials(command: Seq<char>) -> bool {
+    let bytes = vstd::utf8::encode_utf8(command);
+    let marker = workspace_credential_marker_bytes();
+    bytes.len() >= marker.len() && bytes.take(marker.len() as int) =~= marker
+}
+
+pub open spec fn workspace_credential_marker_rule(command: Seq<char>, marked: bool) -> bool {
+    marked == workspace_marked_for_credentials(command)
+}
+
+pub open spec fn workspace_phase_commands(commands: Seq<String>, after_credentials: bool) -> Seq<String> {
+    commands.filter(|command: String| workspace_marked_for_credentials(command@) == after_credentials)
+}
+
+pub open spec fn workspace_command_phase_rule(
+    commands: Seq<String>, after_credentials: bool, selected: Seq<String>,
+) -> bool {
+    selected == workspace_phase_commands(commands, after_credentials)
+}
+
 }

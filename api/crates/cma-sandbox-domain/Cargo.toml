@@ -2256,6 +2256,8 @@ items = [
     "profiles::workspace::same_workspace_profile_snapshot",
     "profiles::workspace::WorkspaceProfileContent",
     "profiles::workspace::WorkspaceProfileContent::agent_profiles",
+    "profiles::workspace::workspace_credential_marker",
+    "profiles::workspace::workspace_commands_for_phase",
     "profiles::workspace::WorkspaceProfileContent::credential_commands",
     "profiles::workspace::WorkspaceProfileContent::location",
     "profiles::workspace::WorkspaceProfileContent::name",

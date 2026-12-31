@@ -96,3 +96,45 @@ fn workspace_snapshot_preserves_identity_and_full_content() {
     changed.content.setup_commands.swap(0, 1);
     assert_ne!(original, changed);
 }
+
+#[test]
+fn workspace_commands_preserve_phase_and_order() {
+    let profile = WorkspaceProfileContent {
+        location: WorkspaceLocation::Directory {
+            name: "workspace".into(),
+        },
+        name: "workspace".into(),
+        setup_commands: [
+            "setup first",
+            "# cma:after-credentials\ncredential first",
+            "setup containing\n# cma:after-credentials\n",
+            "# cma:after-credentials\r\nsetup with CRLF",
+            "# cma:after-credentials\n",
+            "# cma:after-credentials ",
+            "# cma:after-credentials\ncredential first",
+            "set up café",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        agent_profiles: Vec::new(),
+    };
+    assert_eq!(
+        profile.preparation_commands(),
+        [
+            "setup first",
+            "setup containing\n# cma:after-credentials\n",
+            "# cma:after-credentials\r\nsetup with CRLF",
+            "# cma:after-credentials ",
+            "set up café",
+        ]
+    );
+    assert_eq!(
+        profile.credential_commands(),
+        [
+            "# cma:after-credentials\ncredential first",
+            "# cma:after-credentials\n",
+            "# cma:after-credentials\ncredential first",
+        ]
+    );
+}
