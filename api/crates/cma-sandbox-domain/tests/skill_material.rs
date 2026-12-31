@@ -97,3 +97,28 @@ fn installation_codec_preserves_names_defaults_and_unknown_fields() {
     invalid["extra"] = json!(true);
     assert!(serde_json::from_value::<AgentSkillInstallation>(invalid).is_err());
 }
+
+#[test]
+fn skill_reference_keeps_reserved_ids_and_exact_versions() {
+    use cma_sandbox_domain::agent_skill_records::valid_reference;
+
+    let valid = |id: &str, version: Option<&str>| {
+        valid_reference(&SkillRef {
+            source: SkillSource::Ornn,
+            id: SkillId(id.into()),
+            version: version.map(str::to_owned),
+        })
+    };
+    assert!(valid("A-b_2.", Some("révision 1")));
+    assert!(valid("NYXID", Some("v")));
+    assert!(valid(&"s".repeat(64), Some(&"é".repeat(128))));
+    for id in ["", ".local", "with space", "é", "nyxid", "ornn-agent-manual-cli"] {
+        assert!(!valid(id, Some("v")), "{id:?}");
+    }
+    assert!(!valid(&"s".repeat(65), Some("v")));
+    assert!(!valid("skill", None));
+    for version in ["", "@next", "\u{00a0}v", "v\u{2003}", "v\u{0085}2"] {
+        assert!(!valid("skill", Some(version)), "{version:?}");
+    }
+    assert!(!valid("skill", Some(&"é".repeat(129))));
+}

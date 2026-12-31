@@ -4,7 +4,6 @@ use crate::agent_work::{
 use crate::profiles::{SkillRef, SkillSource};
 use crate::SandboxModelError;
 use cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS;
-use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_types::SkillId;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +14,7 @@ pub const MAX_ATTEMPTS: usize = 128;
 pub use crate::agent_skill_status::AgentSkillInstallStatus;
 
 pub mod material;
+pub mod reference;
 pub use material::skill_operation_id;
 
 #[cfg(verus_keep_ghost)]
@@ -143,23 +143,9 @@ pub fn admitted_intent(agent: &crate::agent::Agent, reference: SkillRef) -> Agen
     )
     .expect("installation history fits a one-based index")
 }
-// formal: open — Prove exact retained and reserved skill ID and version rules.
+// formal: core — Pass the retained catalogue identifier and version verbatim. | agent_skill_records::reference::valid_live_skill_reference
 pub fn valid_reference(reference: &SkillRef) -> bool {
-    let id = reference.id.as_str();
-    !id.is_empty()
-        && id.len() <= 64
-        && !id.starts_with('.')
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        && !AgentProvider::reserved_skill_ids().any(|reserved| reserved == id)
-        && reference.version.as_ref().is_some_and(|v| {
-            !v.is_empty()
-                && !v.starts_with('@')
-                && v.len() <= 256
-                && v.trim() == v
-                && !v.chars().any(char::is_control)
-        })
+    reference::valid_live_skill_reference(reference.id.as_str(), reference.version.as_deref())
 }
 // formal: open — Prove bounded history and per-attempt origin, material and status validation.
 pub fn validate_installations(
