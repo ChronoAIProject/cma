@@ -4976,3 +4976,21 @@ items = [
     "creation_legacy::rules::created_sandbox_exact",
     "creation_legacy::rules::lifecycle_identity",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Wait for the stored result of a commit whose answer was lost, without cancelling the read."
+items = [
+    "reconciliation_wait",
+    "reconciliation_wait::wait_for_reconciliation",
+    "reconciliation_wait::rules",
+    "reconciliation_wait::rules::reconciliation_answer",
+    "reconciliation_wait::rules::ReconciliationEnd",
+    "reconciliation_wait::rules::ReconciliationEnd::Finished",
+    "reconciliation_wait::rules::ReconciliationEnd::Stopped",
+    "reconciliation_wait::rules::ReconciliationEnd::Late",
+    "reconciliation_wait::rules::ReconciliationAnswer",
+    "reconciliation_wait::rules::ReconciliationAnswer::Result",
+    "reconciliation_wait::rules::ReconciliationAnswer::Lost",
+    "reconciliation_wait::rules::ReconciliationAnswer::RunsOn",
+]

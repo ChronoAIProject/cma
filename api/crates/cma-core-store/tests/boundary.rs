@@ -1422,3 +1422,5 @@ mod retirement_writes;
 
 #[path = "boundary/retirement_entry.rs"]
 mod retirement_entry;
+#[path = "boundary/reconciliation_wait.rs"]
+mod reconciliation_wait;

@@ -5,8 +5,6 @@ use mongodb::error::Error;
 use mongodb::{Client, Collection};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
@@ -53,9 +51,6 @@ pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(crate) use cma_core_store::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
-const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PENDING_RECONCILIATIONS: usize = 16;
-static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
 pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 
@@ -445,6 +440,7 @@ impl MongoSandboxStore {
 }
 
 /// Bound reconciliation without cancelling a Mongo driver future mid-command.
+/// The commands of its task still count for the caller.
 pub(super) async fn wait_for_reconciliation<F, T>(
     context: &'static str,
     future: F,
@@ -453,61 +449,8 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    wait_for_reconciliation_with_deadline(context, RECONCILIATION_TIMEOUT, future).await
-}
-
-async fn wait_for_reconciliation_with_deadline<F, T>(
-    context: &'static str,
-    deadline: Duration,
-    future: F,
-) -> Result<T, String>
-where
-    F: Future<Output = T> + Send + 'static,
-    T: Send + 'static,
-{
-    let permit = RECONCILIATION_SLOTS.try_acquire().map_err(|_| {
-        format!(
-            "{context} cannot start while {MAX_PENDING_RECONCILIATIONS} prior reconciliations remain pending"
-        )
-    })?;
-    let mut task = tokio::spawn(crate::telemetry::agent_output::inherit_commands(
-        async move {
-            let _permit = permit;
-            future.await
-        },
-    ));
-    match tokio::time::timeout(deadline, &mut task).await {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => {
-            tracing::error!(
-                context,
-                panicked = error.is_panic(),
-                "reconciliation task terminated"
-            );
-            Err(format!("{context} task terminated before completion"))
-        }
-        Err(_) => {
-            tracing::warn!(
-                context,
-                deadline_seconds = deadline.as_secs(),
-                "reconciliation exceeded its deadline and will finish in the background"
-            );
-            tokio::spawn(async move {
-                match task.await {
-                    Ok(_) => tracing::info!(context, "timed-out reconciliation finished"),
-                    Err(error) => tracing::error!(
-                        context,
-                        panicked = error.is_panic(),
-                        "timed-out reconciliation task terminated"
-                    ),
-                }
-            });
-            Err(format!(
-                "{context} exceeded its {} second deadline",
-                deadline.as_secs()
-            ))
-        }
-    }
+    let future = crate::telemetry::agent_output::inherit_commands(future);
+    cma_core_store::reconciliation_wait::wait_for_reconciliation(context, future).await
 }
 
 pub(super) fn unavailable(context: &str, error: Error) -> StoreError {

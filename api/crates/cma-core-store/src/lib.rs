@@ -49,6 +49,7 @@ pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_debt_state;
 pub mod owner_hierarchy;
+pub mod reconciliation_wait;
 pub mod retained_provider_readback;
 pub mod retained_revive_agents;
 pub mod restart_acceptance_receipt;

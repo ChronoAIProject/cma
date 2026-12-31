@@ -52,6 +52,7 @@ mod creation_evidence_client;
 mod creation_expiry_client;
 mod creation_settlement_client;
 mod creation_startup_client;
+mod reconciliation_wait_client;
 mod retirement_log_tail_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;

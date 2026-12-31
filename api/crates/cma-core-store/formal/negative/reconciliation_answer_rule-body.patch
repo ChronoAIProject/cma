@@ -1,0 +1,7 @@
+--- a/src/reconciliation_wait/rules.rs
++++ b/src/reconciliation_wait/rules.rs
+@@ -30,3 +30,3 @@
+         ReconciliationEnd::Finished(result) => ReconciliationAnswer::Result(result),
+-        ReconciliationEnd::Stopped(error) => ReconciliationAnswer::Lost(error),
++        ReconciliationEnd::Stopped(_error) => ReconciliationAnswer::RunsOn,
+         ReconciliationEnd::Late => ReconciliationAnswer::RunsOn,
