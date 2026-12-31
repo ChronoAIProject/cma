@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1291,3 +1291,3 @@
+ ) -> bool {
+-    &&& result.1 == (policy is ResumeExisting)
++    &&& !(policy is Ask) ==> result.1 == (policy is ResumeExisting)
+     &&& result.0 == if message@.len() == 0 { None } else { Some(message) }

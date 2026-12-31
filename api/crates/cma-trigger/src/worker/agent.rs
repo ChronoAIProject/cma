@@ -2,23 +2,22 @@ use std::time::SystemTime;
 
 use layer2_core::profiles::content_digest;
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{
-    Agent, AgentOrigin, CreateAgent, FirstMessageDelivery, FirstMessageRecord,
-};
-use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
+use layer2_core::sandbox::{Agent, AgentOrigin, CreateAgent, FirstMessageRecord};
+use layer2_core::trigger_domain::{AgentReusePolicy, Launch, LaunchState, ResolvedResource};
 
 use crate::rules::{
     agent_creation_key_parts_match, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
-    worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
-    worker_agent_finish_action, worker_agent_origin, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
-    worker_agent_wait_action, worker_agent_wait_target, worker_first_message,
-    worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure, worker_message_observation,
-    worker_ready_agent_origin, worker_ready_message, worker_record_existing_ready,
-    worker_required_message_binding, AgentCreationKind, AgentFinishAction, AgentFinishState,
-    AgentResolution, AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation,
-    LaunchProfilePin, LaunchResourceIdentity, ResolveAgentAction,
+    worker_agent_creation_inputs, worker_agent_creation_target, worker_agent_effect_reused,
+    worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_origin,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
+    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
+    worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
+    worker_message_observation, worker_ready_agent_origin, worker_ready_message,
+    worker_record_existing_ready, worker_required_message_binding, AgentCreationKind,
+    AgentFinishAction, AgentFinishState, AgentResolution, AgentWaitAction,
+    FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity,
+    RepeatPolicy, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -27,6 +26,7 @@ use super::support::{domain_error, missing_resource, validate_agent_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
+    // formal: core — Route the retained effect and Agent resolution, then read only the reused Agent selected by the rule. | rules::resolve_agent_action
     pub(super) async fn resolve_agent(
         &self,
         launch: Launch,
@@ -51,6 +51,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Apply the selected wait target before reading, then route the actual readiness and status. | rules::worker_agent_wait_target
     pub(super) async fn wait_for_agent(
         &self,
         launch: Launch,
@@ -91,6 +92,7 @@ impl LaunchWorker {
         Box::pin(self.create_agent_inner(launch, context, now))
     }
 
+    // formal: core — Recover retained work after erasure, check the creation target, and apply the verified request and readback choices. | rules::worker_agent_creation_target
     async fn create_agent_inner(
         &self,
         launch: Launch,
@@ -114,12 +116,17 @@ impl LaunchWorker {
             return self.fail_invalid_agent(launch, now).await;
         };
         let (caller, authority) = self.caller(&launch);
-        let first_message = (!context.revision.content.first_message.is_empty())
-            .then(|| context.revision.content.first_message.clone());
+        let policy = match context.revision.content.reuse.agent {
+            AgentReusePolicy::ResumeExisting => RepeatPolicy::ResumeExisting,
+            AgentReusePolicy::AlwaysNew => RepeatPolicy::AlwaysNew,
+            AgentReusePolicy::Ask => RepeatPolicy::Ask,
+        };
+        let (first_message, reuse_existing) =
+            worker_agent_creation_inputs(policy, &context.revision.content.first_message);
         let request = CreateAgent {
             profile: context.revision.content.target.agent_profile.clone(),
             title: None,
-            first_message,
+            first_message: first_message.map(str::to_owned),
             origin: AgentOrigin::Trigger {
                 trigger_id: launch.trigger_id.to_string(),
                 launch_id: launch.id.to_string(),
@@ -135,8 +142,7 @@ impl LaunchWorker {
                     authority,
                     workspace_id,
                     request,
-                    reuse_existing: context.revision.content.reuse.agent
-                        == layer2_core::trigger_domain::AgentReusePolicy::ResumeExisting,
+                    reuse_existing,
                 },
                 now,
             )
@@ -172,7 +178,7 @@ impl LaunchWorker {
         Ok(())
     }
 
-    // formal: core — Use rules::worker_fence with the current Launch, then record the supplied Agent ID and reuse tag before committing.
+    // formal: core — Check the current Launch fence, then record the supplied Agent ID and reuse tag before committing. | rules::worker_fence
     async fn record_agent(
         &self,
         mut launch: Launch,
@@ -478,6 +484,7 @@ fn agent_identity_matches(agent: &Agent, launch: &Launch) -> bool {
     )
 }
 
+// formal: core — Format the suffix from the original Agent origin and compare the complete key. | rules::agent_creation_key_parts_match
 pub(super) fn valid_creation_key(agent: &Agent) -> bool {
     let kind = match &agent.origin {
         AgentOrigin::Manual => AgentCreationKind::Manual,
@@ -540,6 +547,7 @@ fn previous_launch_message(launch: &Launch, agent: &Agent, record: &FirstMessage
     previous
 }
 
+// formal: core — Check the recorded command identity before validating the retained first-message evidence. | rules::worker_required_message_binding
 fn expected_first_message<'a>(
     launch: &Launch,
     agent: &'a Agent,

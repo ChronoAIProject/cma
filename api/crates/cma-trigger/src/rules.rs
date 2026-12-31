@@ -487,6 +487,17 @@ pub fn worker_agent_creation_target<T>(assigned: bool, workspace: Option<T>) -> 
     }
 }
 
+// Rule — Keep the exact nonempty message and enable provider reuse only for ResumeExisting.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_agent_creation_inputs_result(policy, message, result)))]
+pub fn worker_agent_creation_inputs(policy: RepeatPolicy, message: &str) -> (Option<&str>, bool) {
+    let first_message = if message.is_empty() {
+        None
+    } else {
+        Some(message)
+    };
+    (first_message, matches!(policy, RepeatPolicy::ResumeExisting))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentFinishState {

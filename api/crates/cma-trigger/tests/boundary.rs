@@ -3034,6 +3034,22 @@ fn worker_agent_creation_requires_the_resolved_workspace() {
 }
 
 #[test]
+fn worker_agent_creation_preserves_message_and_reuse_policy() {
+    assert_eq!(
+        worker_agent_creation_inputs(RepeatPolicy::Ask, "send this"),
+        (Some("send this"), false)
+    );
+    assert_eq!(
+        worker_agent_creation_inputs(RepeatPolicy::ResumeExisting, ""),
+        (None, true)
+    );
+    assert_eq!(
+        worker_agent_creation_inputs(RepeatPolicy::AlwaysNew, " "),
+        (Some(" "), false)
+    );
+}
+
+#[test]
 fn worker_agent_finish_uses_the_original_state_and_agent() {
     assert_eq!(
         worker_agent_finish_action(AgentFinishState::Ready, Some("agt_here")),

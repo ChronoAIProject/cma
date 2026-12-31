@@ -674,6 +674,7 @@ items = [
     "rules::worker_agent_readback",
     "rules::worker_agent_completion",
     "rules::worker_agent_creation_target",
+    "rules::worker_agent_creation_inputs",
     "rules::AgentFinishState",
     "rules::AgentFinishState::MessagePending",
     "rules::AgentFinishState::Ready",

@@ -1,11 +1,12 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_completion, worker_agent_creation_target, worker_agent_effect_reused,
-    worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
-    worker_agent_wait_action, worker_agent_wait_target, worker_legacy_message_refusal,
-    worker_legacy_pre_dispatch_failure, worker_message_observation, worker_ready_message,
-    worker_record_existing_ready, AgentFinishAction, AgentFinishState, AgentWaitAction,
+    worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_target,
+    worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_finish_action,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
+    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
+    worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure, worker_message_observation,
+    worker_ready_message, worker_record_existing_ready, AgentFinishAction, AgentFinishState,
+    AgentWaitAction, RepeatPolicy,
 };
 use vstd::prelude::*;
 
@@ -49,6 +50,18 @@ pub fn check_worker_agent_creation_target(workspace: Option<u32>) {
     assert(missing is None);
     let carried = worker_agent_creation_target(false, workspace);
     assert(carried == workspace);
+}
+
+pub fn check_worker_agent_creation_inputs(message: &str) {
+    let ask = worker_agent_creation_inputs(RepeatPolicy::Ask, "send this");
+    assert(ask == (Some("send this"), false)); // checks worker_agent_creation_inputs_result with check_worker_agent_creation_inputs in worker_agent_creation_preserves_message_and_reuse_policy
+    let empty = worker_agent_creation_inputs(RepeatPolicy::ResumeExisting, "");
+    assert(empty == (None, true));
+    let new = worker_agent_creation_inputs(RepeatPolicy::AlwaysNew, " ");
+    assert(new == (Some(" "), false));
+    let resume = worker_agent_creation_inputs(RepeatPolicy::ResumeExisting, message);
+    assert(resume.1);
+    assert(message@.len() > 0 ==> resume.0 == Some(message));
 }
 
 pub fn check_worker_agent_finish_action(agent: Option<u32>) {

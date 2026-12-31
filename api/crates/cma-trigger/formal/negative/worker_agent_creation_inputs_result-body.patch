@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -497,3 +497,3 @@
+     };
+-    (first_message, matches!(policy, RepeatPolicy::ResumeExisting))
++    (first_message, matches!(policy, RepeatPolicy::ResumeExisting | RepeatPolicy::Ask))
+ }

@@ -1286,6 +1286,13 @@ pub open spec fn worker_agent_creation_target_result<T>(
     &&& !assigned ==> target == workspace
 }
 
+pub open spec fn worker_agent_creation_inputs_result(
+    policy: RepeatPolicy, message: &str, result: (Option<&str>, bool),
+) -> bool {
+    &&& result.1 == (policy is ResumeExisting)
+    &&& result.0 == if message@.len() == 0 { None } else { Some(message) }
+}
+
 pub open spec fn worker_agent_finish_action_result<T>(
     state: AgentFinishState, agent: Option<T>, action: AgentFinishAction<T>,
 ) -> bool {
