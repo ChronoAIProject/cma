@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use cma_operation_runner::workspace::attempt::{
     initialization_request_allowed, inspection_retry, run_initialization, setup_timeouts,
     InitializationPort, InitializationReply, InitializationSettlement,
@@ -379,7 +378,6 @@ impl InitializationSettlement for WorkspaceInitialization<'_> {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
-        Operation::workspace_finished(&self.workspace, End::RolledBack);
         Ok(())
     }
 
@@ -400,7 +398,6 @@ impl InitializationSettlement for WorkspaceInitialization<'_> {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
-        Operation::workspace_finished(&self.workspace, End::Succeeded);
         Ok(())
     }
 
