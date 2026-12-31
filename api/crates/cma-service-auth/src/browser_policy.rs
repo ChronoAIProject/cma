@@ -21,6 +21,43 @@ pub fn browser_location(
         && landing == "/event-gateway"
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BrowserRecordKind {
+    Transaction,
+    Session,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserWrite {
+    Transaction,
+    Session(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_record_access_rule(kind, result)))]
+pub fn browser_record_access(kind: BrowserRecordKind) -> (&'static str, bool) {
+    match kind {
+        BrowserRecordKind::Transaction => ("transaction", true),
+        BrowserRecordKind::Session => ("session", false),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_store_plan_rule(write, result)))]
+pub fn browser_store_plan(write: BrowserWrite) -> (BrowserRecordKind, u64) {
+    match write {
+        BrowserWrite::Transaction => (BrowserRecordKind::Transaction, 300),
+        BrowserWrite::Session(seconds) => (BrowserRecordKind::Session, seconds),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_revocation_rule(cookie, result)))]
+pub fn browser_revocation(cookie: Option<&str>) -> Option<(&str, &'static str)> {
+    match cookie {
+        Some(handle) => Some((handle, "session")),
+        None => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cookie_suffix_rule(transaction, result)))]
 pub fn cookie_suffix(transaction: bool) -> &'static str {
     if transaction {

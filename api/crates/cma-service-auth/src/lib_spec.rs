@@ -37,3 +37,7 @@ pub use nyx::endpoint::{
     accepts_client_credentials, accepts_issuer_url, accepts_resource_url, client_credentials_rule,
     issuer_url_rule, resource_url_rule, UrlFields,
 };
+pub use browser_policy::{
+    browser_record_access, browser_record_access_rule, browser_revocation, browser_revocation_rule,
+    browser_store_plan, browser_store_plan_rule, BrowserRecordKind, BrowserWrite,
+};

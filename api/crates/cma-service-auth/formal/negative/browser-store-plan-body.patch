@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -47,3 +47,3 @@
+     match write {
+-        BrowserWrite::Transaction => (BrowserRecordKind::Transaction, 300),
++        BrowserWrite::Transaction => (BrowserRecordKind::Transaction, 301),
+         BrowserWrite::Session(seconds) => (BrowserRecordKind::Session, seconds),

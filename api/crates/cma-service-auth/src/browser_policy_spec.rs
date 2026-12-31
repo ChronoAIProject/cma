@@ -8,6 +8,27 @@ pub open spec fn browser_location_rule(scheme: &str, supplied_origin: &str, pars
         && landing@ == "/event-gateway"@)
 }
 
+pub open spec fn browser_record_access_rule(kind: BrowserRecordKind, result: (&str, bool)) -> bool {
+    match kind {
+        BrowserRecordKind::Transaction => result.0@ == "transaction"@ && result.1,
+        BrowserRecordKind::Session => result.0@ == "session"@ && !result.1,
+    }
+}
+
+pub open spec fn browser_store_plan_rule(write: BrowserWrite, result: (BrowserRecordKind, u64)) -> bool {
+    match write {
+        BrowserWrite::Transaction => result.0 is Transaction && result.1 == 300,
+        BrowserWrite::Session(seconds) => result.0 is Session && result.1 == seconds,
+    }
+}
+
+pub open spec fn browser_revocation_rule(cookie: Option<&str>, result: Option<(&str, &str)>) -> bool {
+    match cookie {
+        Some(handle) => result is Some && result->Some_0.0@ == handle@ && result->Some_0.1@ == "session"@,
+        None => result is None,
+    }
+}
+
 pub open spec fn cookie_suffix_rule(transaction: bool, suffix: &str) -> bool {
     suffix@ == if transaction { "-login"@ } else { ""@ }
 }

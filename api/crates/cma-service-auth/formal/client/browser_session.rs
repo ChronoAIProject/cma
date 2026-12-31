@@ -3,6 +3,7 @@ use cma_service_auth::{
     allows_login_site, browser_header_plan, browser_http_success, browser_location, browser_status,
     browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
     requires_browser_origin, AuthError, BrowserHeaderPlan,
+    browser_record_access, browser_revocation, browser_store_plan, BrowserRecordKind, BrowserWrite,
 };
 use vstd::prelude::*;
 
@@ -112,6 +113,28 @@ pub fn check_browser_status() {
     let unavailable = browser_status(&AuthError::Unavailable);
     let configuration = browser_status(&AuthError::Configuration);
     assert(unauthenticated == 401 && forbidden == 403 && unavailable == 503 && configuration == 503); // checks browser_status_rule as browser-status with browser_session::check_browser_status in authority::browser_logout_requires_one_exact_origin_and_one_cookie
+}
+
+pub fn check_record_access() {
+    let transaction = browser_record_access(BrowserRecordKind::Transaction);
+    let session = browser_record_access(BrowserRecordKind::Session);
+    assert(transaction.0@ == "transaction"@ && transaction.1 && session.0@ == "session"@ && !session.1); // checks browser_record_access_rule as browser-record-access with browser_session::check_record_access in browser_session::browser_callback_refuses_invalid_code_or_state_before_consuming
+}
+
+pub fn check_store_plan(seconds: u64) {
+    let login = browser_store_plan(BrowserWrite::Transaction);
+    let session = browser_store_plan(BrowserWrite::Session(seconds));
+    let one = browser_store_plan(BrowserWrite::Session(1));
+    assert(login.0 is Transaction && login.1 == 300 && session.0 is Session && session.1 == seconds && one.1 == 1); // checks browser_store_plan_rule as browser-store-plan with browser_session::check_store_plan in browser_session::browser_login_stores_the_issued_handle_for_five_minutes
+}
+
+pub fn check_revocation(cookie: Option<&str>) {
+    let absent = browser_revocation(None);
+    let selected = browser_revocation(Some("old"));
+    let actual = browser_revocation(cookie);
+    assert(absent is None && selected is Some && selected->Some_0.0@ == "old"@ && selected->Some_0.1@ == "session"@); // checks browser_revocation_rule as browser-revocation with browser_session::check_revocation in browser_session::browser_logout_deletes_only_the_selected_session_before_clearing
+    assert((actual is Some) == (cookie is Some));
+    assert(actual is Some ==> actual->Some_0.0@ == cookie->Some_0@ && actual->Some_0.1@ == "session"@);
 }
 
 }

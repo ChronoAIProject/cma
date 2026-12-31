@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -13,3 +13,3 @@
+         BrowserRecordKind::Transaction => result.0@ == "transaction"@ && result.1,
+-        BrowserRecordKind::Session => result.0@ == "session"@ && !result.1,
++        BrowserRecordKind::Session => result.0@ == "session"@,
+     }

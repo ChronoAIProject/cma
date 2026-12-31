@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -26,3 +26,3 @@
+     match cookie {
+-        Some(handle) => result is Some && result->Some_0.0@ == handle@ && result->Some_0.1@ == "session"@,
++        Some(handle) => result is Some && result->Some_0.0@ == handle@,
+         None => result is None,

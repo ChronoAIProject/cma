@@ -1,8 +1,9 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
-    browser_header_plan, browser_location, browser_status, browser_ttl, bypasses_browser_session,
-    check_origin, cookie_suffix, matches_callback_state, select_cookie, BrowserHeaderPlan,
+    browser_header_plan, browser_location, browser_record_access, browser_revocation, browser_status,
+    browser_store_plan, browser_ttl, bypasses_browser_session, check_origin, cookie_suffix,
+    matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserWrite,
 };
 use crate::{nyx::read_response, AuthError, NyxIdAuth};
 use axum::{
@@ -57,11 +58,6 @@ struct Callback {
 struct Token {
     access_token: String,
     token_type: String,
-}
-
-enum SessionRead {
-    Read,
-    Consume,
 }
 
 impl BrowserAuth {
@@ -148,12 +144,14 @@ impl BrowserAuth {
             &self.origin,
         )
     }
+    // formal: core — Store the planned browser record kind and lifetime with the issued handle. | MongoDB boundary | Clock, encrypted serialization and the original insert supply their own results. | browser_policy::browser_store_plan
     async fn save(
         &self,
-        kind: &str,
+        write: BrowserWrite,
         value: &impl Serialize,
-        seconds: u64,
     ) -> Result<String, AuthError> {
+        let (kind, seconds) = browser_store_plan(write);
+        let (kind, _) = browser_record_access(kind);
         let id = random()?;
         let hash = hash(&id);
         let mut bytes = serde_json::to_vec(value).map_err(|_| AuthError::Unavailable)?;
@@ -172,18 +170,19 @@ impl BrowserAuth {
         self.rows.insert_one(doc!{"_id":hash,"kind":kind,"payload":Binary{subtype:BinarySubtype::Generic,bytes:payload},"expires_at":DateTime::from_system_time(SystemTime::now()+Duration::from_secs(seconds))}).await.map_err(|_|AuthError::Unavailable)?;
         Ok(id)
     }
-    // formal: core — Execute the caller's read or consume command and apply accepts_browser_payload before opening the stored payload. | driver boundary | MongoDB supplies the row. BSON and the authenticated decoder supply the bytes and their own results. | browser_policy::accepts_browser_payload
+    // formal: core — Consume a login transaction once or read a session, then check the stored payload length. | MongoDB boundary | MongoDB supplies the row and the authenticated decoder supplies the bytes or its error. | browser_policy::browser_record_access
     async fn load<T: serde::de::DeserializeOwned>(
         &self,
         id: &str,
-        kind: &str,
-        read: SessionRead,
+        kind: BrowserRecordKind,
     ) -> Result<T, AuthError> {
+        let (kind, consume) = browser_record_access(kind);
         let hash = hash(id);
         let filter = doc! {"_id":&hash,"kind":kind,"expires_at":{"$gt":DateTime::now()}};
-        let row = match read {
-            SessionRead::Read => self.rows.find_one(filter).await,
-            SessionRead::Consume => self.rows.find_one_and_delete(filter).await,
+        let row = if consume {
+            self.rows.find_one_and_delete(filter).await
+        } else {
+            self.rows.find_one(filter).await
         }
         .map_err(|_| AuthError::Unavailable)?
         .ok_or(AuthError::Unauthenticated)?;
@@ -222,7 +221,7 @@ impl BrowserAuth {
         if plan == BrowserHeaderPlan::CheckOriginThenReadCookie {
             self.csrf(headers)?;
         }
-        let value: Session = self.load(&id, "session", SessionRead::Read).await?;
+        let value: Session = self.load(&id, BrowserRecordKind::Session).await?;
         let mut next = headers.clone();
         next.insert(
             header::AUTHORIZATION,
@@ -261,7 +260,7 @@ async fn login(
     let verifier = random()?;
     let challenge = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()));
     let id = auth
-        .save("transaction", &Transaction { verifier }, 300)
+        .save(BrowserWrite::Transaction, &Transaction { verifier })
         .await?;
     let mut url = url::Url::parse(&format!("{}/oauth/authorize", auth.auth.issuer))
         .map_err(|_| AuthError::Configuration)?;
@@ -302,7 +301,7 @@ async fn callback(
         return Err(AuthError::Unauthenticated);
     }
     let tx: Transaction = auth
-        .load(&query.state, "transaction", SessionRead::Consume)
+        .load(&query.state, BrowserRecordKind::Transaction)
         .await?;
     let response = auth
         .auth
@@ -343,19 +342,19 @@ async fn callback(
         return Err(AuthError::Unauthenticated);
     }
     // Rotate and revoke the previous local session, even for an account switch.
-    if let Some(old) = auth.cookie_value(&headers, false)? {
+    let previous = auth.cookie_value(&headers, false)?;
+    if let Some((old, kind)) = browser_revocation(previous.as_deref()) {
         auth.rows
-            .delete_one(doc! {"_id":hash(&old),"kind":"session"})
+            .delete_one(doc! {"_id":hash(old),"kind":kind})
             .await
             .map_err(|_| AuthError::Unavailable)?;
     }
     let id = auth
         .save(
-            "session",
+            BrowserWrite::Session(ttl),
             &Session {
                 token: token.access_token,
             },
-            ttl,
         )
         .await?;
     let mut response = Redirect::to(&auth.landing).into_response();
@@ -385,14 +384,16 @@ async fn session(
     let principal = auth.auth.authenticate(&headers).await?;
     Ok(([(header::CACHE_CONTROL,"no-store")],Json(json!({"authenticated":true,"subject":principal.subject,"permissions":principal.permissions,"expires_at":principal.expires_at}))).into_response())
 }
+// formal: core — Check Origin before selecting the cookie and delete exactly its session row before clearing the cookie. | MongoDB boundary | Preserve the original write acknowledgement or driver error. | browser_policy::browser_revocation
 async fn logout(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
     auth.csrf(&headers)?;
-    if let Some(id) = auth.cookie_value(&headers, false)? {
+    let selected = auth.cookie_value(&headers, false)?;
+    if let Some((id, kind)) = browser_revocation(selected.as_deref()) {
         auth.rows
-            .delete_one(doc! {"_id":hash(&id),"kind":"session"})
+            .delete_one(doc! {"_id":hash(id),"kind":kind})
             .await
             .map_err(|_| AuthError::Unavailable)?;
     }

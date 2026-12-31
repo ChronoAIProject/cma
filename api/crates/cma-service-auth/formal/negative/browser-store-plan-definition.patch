@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -19,3 +19,3 @@
+     match write {
+-        BrowserWrite::Transaction => result.0 is Transaction && result.1 == 300,
++        BrowserWrite::Transaction => result.0 is Transaction,
+         BrowserWrite::Session(seconds) => result.0 is Session && result.1 == seconds,

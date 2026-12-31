@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -55,3 +55,3 @@
+     match cookie {
+-        Some(handle) => Some((handle, "session")),
++        Some(handle) => Some((handle, "transaction")),
+         None => None,

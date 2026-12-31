@@ -410,6 +410,109 @@ async fn browser_callback_checks_token_response_before_creating_a_session() {
     }
 }
 
+#[tokio::test]
+async fn browser_login_stores_the_issued_handle_for_five_minutes() {
+    use mongodb::bson::DateTime;
+
+    let (db, mut commands, peer) = recording_db([doc! {"ok": 1, "n": 1}]).await;
+    let (url, server) = serve(Arc::new(browser(&db, ORIGIN)).routes()).await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    let before = DateTime::now().timestamp_millis();
+    let response = client
+        .get(format!("{url}/auth/login"))
+        .send()
+        .await
+        .unwrap();
+    let after = DateTime::now().timestamp_millis();
+    assert_eq!(response.status().as_u16(), 303);
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    let handle = cookie
+        .strip_prefix(&format!("{COOKIE}-login="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert_eq!(handle.len(), 43);
+    assert!(cookie.ends_with("Max-Age=300"));
+
+    let command = commands.try_recv().expect("login transaction insert");
+    assert_eq!(command.get_str("insert").unwrap(), "eg_auth_sessions");
+    let records = command.get_array("documents").unwrap();
+    assert_eq!(records.len(), 1);
+    let row = records[0].as_document().unwrap();
+    assert_eq!(
+        row.get_str("_id").unwrap(),
+        URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, handle.as_bytes()))
+    );
+    assert_eq!(row.get_str("kind").unwrap(), "transaction");
+    let expiry = row.get_datetime("expires_at").unwrap().timestamp_millis();
+    assert!((before + 300_000..=after + 300_000).contains(&expiry));
+    assert!(commands.try_recv().is_err());
+    server.abort();
+    peer.abort();
+}
+
+#[tokio::test]
+async fn browser_logout_deletes_only_the_selected_session_before_clearing() {
+    let (db, mut commands, peer) = recording_db([
+        doc! {"ok": 0, "code": 2, "errmsg": "fixture refusal"},
+        doc! {"ok": 1, "n": 0},
+    ])
+    .await;
+    let (url, server) = serve(Arc::new(browser(&db, ORIGIN)).routes()).await;
+    let client = reqwest::Client::new();
+
+    let refused = client
+        .post(format!("{url}/auth/logout"))
+        .header(header::ORIGIN, "https://other.example.test")
+        .header(header::COOKIE, format!("{COOKIE}={HANDLE}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 403);
+    assert!(!refused.headers().contains_key(header::SET_COOKIE));
+    assert!(commands.try_recv().is_err());
+
+    for (status, clear_cookie) in [(503, false), (204, true)] {
+        let response = client
+            .post(format!("{url}/auth/logout"))
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::COOKIE, format!("{COOKIE}={HANDLE}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(response.headers().contains_key(header::SET_COOKIE), clear_cookie);
+        if clear_cookie {
+            assert_eq!(
+                response.headers()[header::SET_COOKIE],
+                format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+            );
+        }
+        let command = commands.try_recv().expect("session revocation");
+        assert_eq!(command.get_str("delete").unwrap(), "eg_auth_sessions");
+        let deletes = command.get_array("deletes").unwrap();
+        assert_eq!(deletes.len(), 1);
+        let target = deletes[0].as_document().unwrap();
+        assert_eq!(target.get_i32("limit").unwrap(), 1);
+        assert_eq!(
+            target.get_document("q").unwrap(),
+            &doc! {
+                "_id": URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, HANDLE.as_bytes())),
+                "kind": "session",
+            }
+        );
+        assert!(commands.try_recv().is_err());
+    }
+
+    server.abort();
+    peer.abort();
+}
+
 fn payload(bytes: Vec<u8>) -> Document {
     doc! {"payload": Binary { subtype: BinarySubtype::Generic, bytes }}
 }
