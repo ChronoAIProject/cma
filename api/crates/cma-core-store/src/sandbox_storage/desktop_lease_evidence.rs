@@ -82,7 +82,7 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Encode the fixed expiry fields, stored field count and observed database clock.
+// formal: blocked — Encode the fixed expiry fields, stored field count and observed database clock. | BSON Document | No choice here. Every name and expression is a constant. | desktop_lease_evidence::the_lease_projection_counts_the_stored_fields
 pub fn projection() -> Document {
     doc! {
         "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
@@ -92,7 +92,7 @@ pub fn projection() -> Document {
     }
 }
 
-// formal: blocked — Decode the retained BSON and validate DesktopOwnership before applying the checked identity, row shape, timestamp range and two-clock comparison.
+// formal: blocked — Decode the retained BSON and the ownership before comparing identity, shape, timestamps and both clocks. | BSON and the DesktopOwnership decoder | Decided by desktop_lease_identity, desktop_lease_shape, desktop_lease_authority and desktop_lease_expiry in sandbox_storage::desktop_lease_evidence::rules. | desktop_lease_evidence::desktop_evidence_distinguishes_null_boot_from_missing_or_malformed_fields
 pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<bool> {
     // Mongo's equality predicate can also match an array containing the parent ID.
     let session_id = row.get_str("_id").ok()?;
@@ -158,7 +158,7 @@ pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Opti
     )
 }
 
-// formal: no decision — Record the already selected refusal and return that same value.
+// formal: blocked — Record the already selected refusal and return that same value. | tracing | No choice here. Decided by desktop_query_readiness, desktop_scan_row and desktop_row_refusal in sandbox_storage::desktop_lease_evidence::rules. | desktop_lease_evidence::an_invalid_clock_blocks_without_reading_a_lease
 fn blocked(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
     tracing::debug!(parent: None, reason, "desktop session evidence prevents inactivity pause");
     Some(refusal)

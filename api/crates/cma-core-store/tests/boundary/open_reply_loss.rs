@@ -47,3 +47,12 @@ fn claim_accepts_only_one_confirmed_modification() {
         ClaimAcknowledgement::Unconfirmed
     );
 }
+
+#[tokio::test]
+async fn an_unanswered_claim_is_not_confirmed() {
+    use layer3_adapter::hosted::HostedOpenReplyLoss;
+
+    let store = super::sandbox_records::silent_store().await;
+    let claim = store.open_reply_loss_claim("sbx-example".into());
+    assert!(!claim.claim().await);
+}

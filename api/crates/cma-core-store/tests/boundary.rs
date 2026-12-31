@@ -43,6 +43,8 @@ mod sandbox_colors;
 
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
+#[path = "boundary/sandbox_records.rs"]
+mod sandbox_records;
 
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;

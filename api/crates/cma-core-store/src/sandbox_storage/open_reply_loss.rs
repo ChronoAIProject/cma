@@ -28,7 +28,7 @@ pub struct OpenReplyLossClaim {
 }
 
 impl CoreStore {
-    // formal: no decision — Retain the owned Sandbox collection and exact caller ID.
+    // formal: blocked — Retain the owned Sandbox collection and exact caller ID. | MongoDB collection handle | No choice here. Decided by sandbox_storage::open_reply_loss::rules::open_reply_claim_plan when the claim is sent. | open_reply_loss::an_unanswered_claim_is_not_confirmed
     pub fn open_reply_loss_claim(&self, sandbox_id: String) -> OpenReplyLossClaim {
         OpenReplyLossClaim {
             sandboxes: self.sandboxes(),
