@@ -1269,6 +1269,8 @@ mod workspace_revival;
 mod snapshot_hierarchy;
 #[path = "boundary/workspace_prepare_recovery.rs"]
 mod workspace_prepare_recovery;
+#[path = "boundary/workspace_removal_preparation.rs"]
+mod workspace_removal_preparation;
 #[path = "boundary/active_receiver.rs"]
 mod active_receiver;
 
