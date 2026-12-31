@@ -287,27 +287,6 @@ pub open spec fn padded_id(bytes: Seq<u8>, start: int, end: int) -> bool {
     &&& forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i])
 }
 
-proof fn exact_id_range(bytes: Seq<u8>, start: int, end: int)
-    requires
-        0 <= start <= end <= bytes.len(),
-        start == bytes.len() || !request_whitespace(bytes[start]),
-        end == start || !request_whitespace(bytes[end - 1]),
-        forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i]),
-    ensures
-        forall|a: int, b: int| #[trigger] padded_id(bytes, a, b) ==> a == start && b == end,
-{
-    assert forall|a: int, b: int| #[trigger] padded_id(bytes, a, b)
-        implies a == start && b == end by {
-        let id = bytes.subrange(a, b);
-        assert(request_id_byte(0, id[0]));
-        assert(request_id_byte(35, id[35]));
-        assert(!request_whitespace(bytes[a]));
-        assert(!request_whitespace(bytes[b - 1]));
-        assert(start <= a && b <= end);
-        assert(a == start && b == end);
-    }
-}
-
 pub open spec fn normalized_id_rule(bytes: Seq<u8>, result: Option<&[u8]>) -> bool {
     let accepted = exists|start: int, end: int| #[trigger] padded_id(bytes, start, end);
     &&& (result.is_some() <==> accepted)
@@ -525,32 +504,14 @@ pub open spec fn entry_timestamp_rule(bytes: Seq<u8>, result: Option<u64>) -> bo
         crate::creation_key::decimal_day_value(entry_timestamp_digits(bytes)))
 }
 
-proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
-    requires 0 < end <= digits.len(),
-    ensures crate::creation_key::decimal_day_value(digits.take(end))
-        == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
-            + (digits[end - 1] as int - b'0'),
-{
-    let next = digits.take(end);
-    vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
-    assert(next.last() == digits[end - 1]);
-    reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
+pub open spec fn method_member_rule(name: Seq<char>, methods: Seq<&str>, result: bool) -> bool {
+    result == named_method(name, methods)
 }
 
-proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
-    requires
-        0 <= prefix <= end <= digits.len(),
-        0 <= crate::creation_key::decimal_day_value(digits.take(prefix)),
-        forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9',
-    ensures crate::creation_key::decimal_day_value(digits.take(prefix))
-        <= crate::creation_key::decimal_day_value(digits.take(end)),
-    decreases end - prefix,
-{
-    if prefix < end {
-        entry_timestamp_prefix_bound(digits, prefix, end - 1);
-        entry_timestamp_extension(digits, end);
-        assert(b'0' <= digits[end - 1]);
-    }
+pub open spec fn entry_navigation_rule(
+    navigate: bool, destination: bool, purpose: bool, speculative: bool, result: bool,
+) -> bool {
+    result == (navigate && destination && !purpose && !speculative)
 }
 
 }
