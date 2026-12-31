@@ -812,3 +812,5 @@ mod capacity_admission_source_client;
 mod capacity_restart_route_client;
 
 mod capacity_checkpoint_source_client;
+
+mod capacity_agent_fence_client;
