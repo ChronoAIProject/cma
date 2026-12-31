@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -387,3 +387,2 @@
+     &&& (result is Ok ==> result->Ok_0 == attempt->Ok_0)
+-    &&& (result == Err(Refusal::Draining)) <==> (attempt == Err(QueueRefusal::Withdrawn))
+     &&& (result == Err(Refusal::Limited(1))) <==> (

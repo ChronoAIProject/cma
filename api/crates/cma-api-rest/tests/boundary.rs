@@ -1847,3 +1847,18 @@ async fn notification_withdrawal_route_projects_store_outcomes() {
         }
     }
 }
+
+#[test]
+fn sandbox_renewal_event_preserves_the_kind_or_generation() {
+    use cma_api_rest::sandbox_renewal_event;
+    assert_eq!(sandbox_renewal_event::<i64>(Err(27)), (Err(27), true));
+    assert_eq!(sandbox_renewal_event(Ok(-5i64)), (Ok(-5), false));
+}
+
+#[test]
+fn sandbox_renewal_expiry_follows_the_notice() {
+    use cma_api_rest::sandbox_renewal_expiry;
+    assert_eq!(sandbox_renewal_expiry(true, Some(27)), Some(27));
+    assert_eq!(sandbox_renewal_expiry(false, Some(27)), None);
+    assert_eq!(sandbox_renewal_expiry::<u64>(true, None), None);
+}

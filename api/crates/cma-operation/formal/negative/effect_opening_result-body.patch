@@ -1,0 +1,5 @@
+--- a/src/attempt.rs
++++ b/src/attempt.rs
+@@ -19,1 +19,1 @@
+-        EffectOpening::WaitForCleanup
++        EffectOpening::SampleBudget

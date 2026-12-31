@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -74,3 +74,3 @@
+     ) -> bool {
+-        include == (effective && !redacted && !container)
++        container || include == (effective && !redacted)
+     }

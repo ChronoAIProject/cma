@@ -1,0 +1,5 @@
+--- a/src/workspace/attempt.rs
++++ b/src/workspace/attempt.rs
+@@ -21,1 +21,1 @@
+-    matches!(status, WorkspaceStatus::Preparing) && matches!(kind, MajorOpKind::CreateWorkspace)
++    matches!(status, WorkspaceStatus::Preparing)

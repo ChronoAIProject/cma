@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -182,7 +182,7 @@
+     while index < deliveries.len() {
+         let (operation, observed) = deliveries[index];
+         if confirms_choices(operation, observed) {
+-            return true;
++            return false;
+         }
+         index += 1;
+     }

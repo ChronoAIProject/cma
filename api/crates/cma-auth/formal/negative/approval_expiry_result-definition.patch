@@ -1,0 +1,10 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -19,5 +19,5 @@
+     &&& (route == ApprovalBearerRoute::Refused) == (!valid && !ordinary)
+     &&& (route == ApprovalBearerRoute::Live) == (valid && now < expiry.unwrap())
+-    &&& (route == ApprovalBearerRoute::Boundary) == (valid && now == expiry.unwrap())
+-    &&& (route == ApprovalBearerRoute::Expired) == (valid && expiry.unwrap() < now)
++    &&& (route == ApprovalBearerRoute::Boundary || route == ApprovalBearerRoute::Expired)
++        == (valid && now >= expiry.unwrap())
+ }

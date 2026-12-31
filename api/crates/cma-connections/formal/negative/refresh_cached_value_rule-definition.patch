@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -962,1 +962,1 @@
+-    &&& (cached is Some) ==> result == Ok(cached->Some_0)
++    &&& (cached is Some) ==> (result is Ok)

@@ -1,4 +1,17 @@
 function	kind	status	decision	reason	category	link
+agent_access::approval_consent_policy::observes_provider_consent	deciding	statement	Observe provider consent only for independently presented credentials.		verus	approval_observes_provider
+store::agent_access_requests::authority::consent_chain::read_consent_chain	deciding	statement	Read consent only for a positive service-access floor.		verus	consent_floor_readable
+store::agent_access_requests::authority::consent_chain::consent_row_allows	deciding	statement	Require exact row custody and scope, distinct ids and at most one child per parent.		verus	consent_row_exact
+store::agent_access_requests::authority::consent_chain::select_consent_leaf	deciding	statement	Select the only leaf whose ancestry covers the full snapshot, or fail closed.		verus	consent_leaf_selection
+store::outbox_debts::worker::custody::policy::custody_stage	deciding	statement	Only completed staging admits a commit. A non-staged result aborts with any original error.		verus	custody_stage_result
+store::outbox_debts::worker::custody::policy::custody_abort	deciding	statement	Preserve supersession and original failure. Only a transient error with attempts left permits retry.		verus	custody_abort_result
+store::outbox_debts::worker::custody::policy::custody_commit	deciding	statement	Only an unknown commit requires exact readback. Preserve failures when retry is unavailable.		verus	custody_commit_result
+store::outbox_debts::worker::custody::policy::custody_readback	deciding	statement	Apply only after exact readback finds the receipt. Otherwise return the original commit error.		verus	custody_readback_result
+store::outbox_debts::worker::expiry::policy::scan_expiry_page	deciding	statement	Scan only when the request has buckets and a positive page limit.		verus	expiry_page_enabled
+store::outbox_debts::worker::expiry::policy::reset_expiry_cursor	deciding	statement	Reset the cursor only after a short page.		verus	expiry_scan_wraps
+store::outbox_debts::worker::expiry::policy::count_expiry_settlement	deciding	statement	Count only an applied settlement with settled status.		verus	expiry_settlement_counted
+store::outbox_debts::worker::expiry::policy::expiry_stage_allows	deciding	statement	Apply each shard or write gate only for fresh ownership or exactly one matching row.		verus	expiry_stage_gate
+store::outbox_debts::worker::expiry::policy::expiry_receipt_allows	deciding	statement	Require parked credential debt, exact optional hold and guard, and a sealed parent.		verus	expiry_receipt_gate
 sandbox::lifecycle_diagnostics::rules::age_ms	deciding	statement	Clamp past clock readings to zero and otherwise return full elapsed milliseconds.		verus	elapsed_rule
 sandbox::lifecycle_diagnostics::rules::qualifies	deciding	statement	Accept attempt five or a strictly greater than fifteen-minute age.		verus	qualifies_rule
 sandbox::lifecycle_diagnostics::rules::claim_due	deciding	statement	Allow another claim at sixty elapsed seconds.		verus	claim_due_rule
@@ -10,3 +23,15 @@ sandbox::lifecycle_diagnostics::rules::previous_agent_error	deciding	statement	P
 sandbox::lifecycle_diagnostics::rules::lease_admission_ms	deciding	statement	Recover the numbered admission timestamp from its deadline and budget with saturation.		verus	lease_admission_rule
 sandbox::lifecycle_diagnostics::rules::attempt_number	deciding	statement	Convert a zero-based retry count to a saturated one-based attempt number.		verus	attempt_number_rule
 sandbox::lifecycle_diagnostics::rules::dispatch_end	deciding	statement	Map published and rolled-back results to their exact terminal outcomes and exclude pending work.		verus	dispatch_end_rule
+agent_manager::takeover::startup_rules::startup_receiver_candidate	deciding	statement	Allow startup only for a numbered executing Sandbox provision, prepared claim, or Revive.		verus	startup_receiver_candidate_rule
+sandbox::agent_worker::startup_support::settings_rules::retained_attachment_choice	deciding	statement	Keep the stored permission when present and restore model and effort from settled settings only.		verus	retained_attachment_choice_rule
+sandbox::credential::maintenance_rules::issuer_http_refusal	deciding	statement	Classify exact renewal approval, dependency unavailability, and security refusals.		verus	issuer_http_refusal_rule
+sandbox::credential::maintenance_rules::maintenance_preparation_result	deciding	statement	Collapse elapsed preparation and unavailable dependencies, and carry the original completed result otherwise.		verus	maintenance_preparation_result_rule
+store::work_schema::credential_maintenance::renewal::wake_revision_rules::stored_wake_revision	deciding	statement	Default missing wake revisions to zero, accept nonnegative signed revisions, and refuse other stored values.		verus	stored_wake_revision_rule
+store::retained_choice_warning::rules::restart_receipt_matches	deciding	statement	Accept the exact Restart receipt with the next representable generation and no prior application.		verus	restart_receipt
+store::retained_choice_warning::rules::applied_revision_from_receipt	deciding	statement	Return the exact nonnegative signed revision only for an applied receipt.		verus	applied_revision_receipt
+store::retained_choice_warning::rules::confirms_choice_batch	deciding	statement	Confirm a batch exactly when it includes an observed settings or context operation.		verus	batch_confirmation
+store::retained_choice_warning::rules::confirmation_update	deciding	statement	Preserve an unconfirmed receipt, write the exact confirmed value, or explicitly clear when the value is absent.		verus	confirmation_update_rule
+sandbox::agent_worker::startup_support::recording_rules::attachment_recording	deciding	statement	Keep the successful replay value, suppress conflict record offers, and offer a published result only when settings are settled.		verus	attachment_recording_rule
+sandbox::worker::lifecycle::reopen_rules::reopen_action	deciding	statement	Select only the literal action for an admissible Revive or Update leg and reject an observed mismatched fence.		verus	reopen_action_rule
+sandbox::worker::lifecycle::reopen_rules::native_reopen_choices	deciding	statement	Restore only on the exact derived key and lease fence when neither application nor active turn is present.		verus	native_reopen_choice_rule

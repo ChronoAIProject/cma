@@ -1,0 +1,7 @@
+--- a/src/descriptor_spec.rs
++++ b/src/descriptor_spec.rs
+@@ -10,3 +10,3 @@
+     let (name, dependencies, labels, phase, reason) = descriptor_input(descriptor);
+-    crate::checked_descriptor_validity::descriptor_rule(
++    accepted || crate::checked_descriptor_validity::descriptor_rule(
+         name, dependencies, labels, phase is Deferred, reason is Some, accepted,

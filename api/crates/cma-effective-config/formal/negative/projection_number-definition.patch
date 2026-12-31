@@ -1,0 +1,7 @@
+--- a/src/projection_rules_spec.rs
++++ b/src/projection_rules_spec.rs
+@@ -24,3 +24,3 @@
+         };
+-        result == if accepted { Some(number) } else { None }
++        number is Unsigned || result == if accepted { Some(number) } else { None }
+     }

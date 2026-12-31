@@ -6,44 +6,53 @@ use serde::{
 };
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+use crate::{
+    digest::{write_registry, ByteSink},
+    rules,
+};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("registry_spec.rs");
+
+const _: () = assert!(Scope::AgentManager as isize == 0 && Scope::EventGateway as isize == 1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Scope {
     AgentManager,
     EventGateway,
 }
 
 impl Scope {
-    pub(crate) const fn wire_name(self) -> &'static str {
-        match self {
-            Self::AgentManager => "agent_manager",
-            Self::EventGateway => "event_gateway",
-        }
-    }
-
     /// Agent Manager owns the entire registry. Event Gateway receives only its values.
+    #[cfg_attr(verus_keep_ghost, verus_spec(included => ensures scope_includes_key(self, key, included)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn includes(self, key: RuntimeSwitchKey) -> bool {
-        self == Self::AgentManager || key.spec().owner == self
+        rules::scope_includes(self as isize, key.spec().owner as isize)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FailurePolicy {
     HoldLastValid,
     DenyNewWhenStale,
 }
 
-impl FailurePolicy {
-    const fn wire_name(self) -> &'static str {
-        match self {
-            Self::HoldLastValid => "hold_last_valid",
-            Self::DenyNewWhenStale => "deny_new_when_stale",
-        }
+impl Serialize for FailurePolicy {
+    // formal: blocked — Preserve the typed policy's Serde unit variant. | Serde dispatch | The generic serializer has no resolved body in the inventory. | registry_wire_names_match_the_catalog
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let index = matches!(self, Self::DenyNewWhenStale) as u32;
+        serializer.serialize_unit_variant("FailurePolicy", index, failure_tag(*self))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SwitchSpec {
     pub name: &'static str,
     pub owner: Scope,
@@ -54,15 +63,54 @@ pub struct SwitchSpec {
 
 macro_rules! switches {
     ($($key:ident => ($wire:literal, $owner:ident, $default:literal, $failure:ident, $description:literal)),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[cfg_attr(verus_keep_ghost, verus_verify)]
         pub enum RuntimeSwitchKey {
-            $(#[serde(rename = $wire)] $key),+,
-            #[serde(rename = "CMAEG_CONTEXT_RETRY_ENABLED")]
+            $($key),+,
             RetiredContextRetry,
         }
-        impl RuntimeSwitchKey {
-            pub const ALL: [Self; 12] = [$(Self::$key),+];
 
+        mod wire_key {
+            use serde::{Deserialize, Serialize};
+
+            #[derive(Serialize, Deserialize)]
+            pub(super) enum RuntimeSwitchKey {
+                $(#[serde(rename = $wire)] $key),+,
+                #[serde(rename = "CMAEG_CONTEXT_RETRY_ENABLED")]
+                RetiredContextRetry,
+            }
+        }
+        use wire_key::RuntimeSwitchKey as WireSwitchKey;
+
+        impl Serialize for RuntimeSwitchKey {
+            // formal: blocked — Serialize the matching wire unit variant. | Serde dispatch | The generic serializer owns the encoding. | registry_wire_names_match_the_catalog
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let wire = match self {
+                    $(Self::$key => WireSwitchKey::$key),+,
+                    Self::RetiredContextRetry => WireSwitchKey::RetiredContextRetry,
+                };
+                wire.serialize(serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for RuntimeSwitchKey {
+            // formal: blocked — Decode the matching wire unit variant and return its typed key. | Serde dispatch | The generic deserializer owns the encoding. | registry_wire_names_match_the_catalog
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                match WireSwitchKey::deserialize(deserializer)? {
+                    $(WireSwitchKey::$key => Ok(Self::$key)),+,
+                    WireSwitchKey::RetiredContextRetry => Ok(Self::RetiredContextRetry),
+                }
+            }
+        }
+
+        #[cfg_attr(verus_keep_ghost, verus_verify)]
+        pub const ACTIVE_CATALOG: [RuntimeSwitchKey; 12] = [$(RuntimeSwitchKey::$key),+];
+
+        impl RuntimeSwitchKey {
+            pub const ALL: [Self; 12] = ACTIVE_CATALOG;
+
+            #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures catalog_row(self, row)))]
+            #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
             pub const fn spec(self) -> SwitchSpec {
                 match self {
                     $(Self::$key => SwitchSpec {
@@ -79,6 +127,9 @@ macro_rules! switches {
         }
     };
 }
+
+// The retained variant keeps its wire and stored ordinal.
+const _: () = assert!(RuntimeSwitchKey::RetiredContextRetry as isize == rules::RETIRED_RETRY_KEY);
 
 switches! {
     ActivityReadSampling => ("CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED", AgentManager, false, HoldLastValid, "Sample successful operational reads."),
@@ -100,34 +151,27 @@ pub struct RegistryV1;
 impl RegistryV1 {
     pub const VERSION: u16 = 1;
 
+    // formal: blocked — Select the ordered keys for the scope. | Iterator::filter | The iterator dispatches the scoped predicate through a closure. Scope::includes carries the typed inclusion rule. | registry_membership_and_retired_visibility
     pub fn keys(scope: Scope) -> impl Iterator<Item = RuntimeSwitchKey> {
         RuntimeSwitchKey::ALL
             .into_iter()
             .filter(move |key| scope.includes(*key))
     }
 
+    // formal: blocked — Build the scoped catalog with each included key’s default. | FromIterator for BTreeMap | The standard map collects the scoped entries. The catalog row supplies the default bit. | registry_membership_and_retired_visibility
     pub fn defaults(scope: Scope) -> SwitchValues {
         Self::keys(scope)
             .map(|key| (key, key.spec().default))
             .collect()
     }
 
+    // formal: blocked — Cache and format the digest of the verified registry byte stream. | OnceLock and sha2 | The cache and hash are library effects. | snapshot_digests_preserve_registry_scope_and_retained_values
     pub fn defaults_hash() -> &'static str {
         static HASH: OnceLock<String> = OnceLock::new();
         HASH.get_or_init(|| {
-            let mut hash = Sha256::new();
-            hash.update(b"cma-runtime-switch-registry-v1\n");
-            for key in RuntimeSwitchKey::ALL {
-                let spec = key.spec();
-                hash.update(format!(
-                    "{}\t{}\t{}\t{}\n",
-                    spec.name,
-                    spec.owner.wire_name(),
-                    spec.default,
-                    spec.failure.wire_name()
-                ));
-            }
-            format!("{:x}", hash.finalize())
+            let mut stream = ByteSink(Vec::new());
+            write_registry(&mut stream);
+            format!("{:x}", Sha256::digest(stream.0))
         })
     }
 }
@@ -137,28 +181,42 @@ impl RegistryV1 {
 pub struct SwitchValues(BTreeMap<RuntimeSwitchKey, bool>);
 
 impl SwitchValues {
+    // formal: blocked — Forward the key to the map and copy its original optional Boolean. | BTreeMap::get | The standard map provides the original entry and the wrapper copies its Boolean. | registry_membership_and_retired_visibility
     pub fn get(&self, key: RuntimeSwitchKey) -> Option<bool> {
         self.0.get(&key).copied()
     }
 
+    // formal: blocked — Expose ordered map entries, copying the stored key and Boolean. | BTreeMap::iter | The standard iterator provides the map order and the callback copies each entry. | registry_membership_and_retired_visibility
     pub fn iter(&self) -> impl Iterator<Item = (RuntimeSwitchKey, bool)> + '_ {
         self.0.iter().map(|(&key, &value)| (key, value))
     }
 
+    // formal: blocked — Forward the supplied key and Boolean unchanged to the map. | BTreeMap::insert | The standard map owns insertion and replacement. | registry_membership_and_retired_visibility
     pub fn insert(&mut self, key: RuntimeSwitchKey, value: bool) {
         self.0.insert(key, value);
     }
 
+    // formal: blocked — Forward the supplied key unchanged to the map. | BTreeMap::remove | The standard map owns removal. | registry_membership_and_retired_visibility
     pub fn remove(&mut self, key: RuntimeSwitchKey) {
         self.0.remove(&key);
     }
 
+    // formal: blocked — Expose whether the wrapped map has any entries. | BTreeMap::is_empty | The standard map supplies the emptiness check. | registry_membership_and_retired_visibility
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    // formal: core — Require the exact current key set without the retained key. | rules::valid_key_set
     pub fn require_complete(&self, scope: Scope) -> Result<(), ContractError> {
-        if self.0.keys().copied().eq(RegistryV1::keys(scope)) {
+        self.check_keys(scope, false)
+    }
+
+    // formal: core — Compare ordered active keys and check retry presence against the registry generation. | rules::valid_key_set
+    pub(super) fn check_keys(&self, scope: Scope, retained: bool) -> Result<(), ContractError> {
+        let retry = RuntimeSwitchKey::RetiredContextRetry;
+        let has_retry = self.0.contains_key(&retry);
+        let active = self.0.keys().copied().filter(|key| key.active());
+        if rules::valid_key_set(retained, has_retry, active.eq(RegistryV1::keys(scope))) {
             Ok(())
         } else {
             Err(ContractError::InvalidScope)
@@ -167,25 +225,29 @@ impl SwitchValues {
 }
 
 impl FromIterator<(RuntimeSwitchKey, bool)> for SwitchValues {
+    // formal: blocked — Carry the input pairs into the wrapped map with its standard collection semantics. | FromIterator for BTreeMap | The standard map implements last-value-wins collection. | registry_membership_and_retired_visibility
     fn from_iter<T: IntoIterator<Item = (RuntimeSwitchKey, bool)>>(iter: T) -> Self {
         Self(iter.into_iter().collect())
     }
 }
 
 impl<'de> Deserialize<'de> for SwitchValues {
+    // formal: blocked — Decode a map with the checked duplicate-key visitor. | Serde dispatch | The deserializer dispatches the visitor through a generic library call. | registry_membership_and_retired_visibility
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct ValuesVisitor;
         impl<'de> Visitor<'de> for ValuesVisitor {
             type Value = SwitchValues;
 
+            // formal: blocked — Write the fixed switch-map syntax description. | fmt::Formatter::write_str | The formatter owns writing the fixed syntax description. | registry_membership_and_retired_visibility
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("an object of distinct registered boolean switches")
             }
 
+            // formal: core — Refuse the first duplicate key after decoding each complete entry. | rules::accepts_switch_entry
             fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<SwitchValues, A::Error> {
                 let mut values = BTreeMap::new();
                 while let Some((key, value)) = input.next_entry::<RuntimeSwitchKey, bool>()? {
-                    if values.insert(key, value).is_some() {
+                    if !rules::accepts_switch_entry(values.insert(key, value)) {
                         return Err(de::Error::custom("duplicate switch"));
                     }
                 }
@@ -215,17 +277,41 @@ pub enum ContractError {
 }
 
 impl RuntimeSwitchKey {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_key(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn active(self) -> bool {
-        self != Self::RetiredContextRetry
+        rules::active_switch(self as isize)
     }
 }
+// Rule — Compare the original keys in catalog wire-name order.
+#[cfg_attr(verus_keep_ghost, verus_spec(order => ensures catalog_order(left, right, order)))]
+pub fn compare_keys(left: RuntimeSwitchKey, right: RuntimeSwitchKey) -> std::cmp::Ordering {
+    rules::compare_key_names(left.spec().name.as_bytes(), right.spec().name.as_bytes())
+}
+
 impl Ord for RuntimeSwitchKey {
+    // formal: core — Compare the two original keys in argument order. | registry::compare_keys
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.spec().name.cmp(other.spec().name)
+        compare_keys(*self, *other)
     }
 }
 impl PartialOrd for RuntimeSwitchKey {
+    // formal: blocked — Wrap the checked catalog-name ordering of the original keys in Some. | Ord dispatch | The standard trait call invokes cmp, which forwards both inputs to compare_keys. | registry_membership_and_retired_visibility
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
+}
+
+// Rule — Write the canonical tag for the typed scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures crate::proofs::typed_scope_tag(value, tag)))]
+pub fn scope_tag(value: Scope) -> &'static str {
+    let consumer = matches!(value, Scope::EventGateway);
+    rules::scope_wire_name(consumer as isize)
+}
+
+// Rule — Write the canonical tag for the typed failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures crate::proofs::typed_failure_tag(value, tag)))]
+pub fn failure_tag(value: FailurePolicy) -> &'static str {
+    let deny = matches!(value, FailurePolicy::DenyNewWhenStale);
+    rules::failure_wire_name(deny as isize)
 }

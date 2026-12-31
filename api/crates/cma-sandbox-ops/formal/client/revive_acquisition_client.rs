@@ -1,3 +1,4 @@
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::revive_acquisition::{
     admits_late_revive_acquisition, plan_late_revive_grant, ReviveGrantAction,
 };
@@ -25,5 +26,33 @@ verus! {
         let wrong = admits_late_revive_acquisition(true, true, "a", "b");
         let exact = admits_late_revive_acquisition(true, true, "a", "a");
         assert(!wrong && exact);
+    }
+}
+
+verus! {
+    pub fn check_startup_receiver_operation() {
+        use cma_sandbox_ops::revive_acquisition::startup_receiver_operation;
+
+        use MajorOpKind::{ClaimPreparedSandbox, PauseSandbox, ProvisionSandbox, ReviveSandbox};
+        use OpExecPhase::{Executing, FencingRollback};
+
+        let rollback = startup_receiver_operation(true, FencingRollback, ReviveSandbox);
+        let pause = startup_receiver_operation(true, Executing, PauseSandbox);
+        let other_resource = startup_receiver_operation(false, Executing, ReviveSandbox);
+        assert(!rollback && !pause && !other_resource);
+        let provision = startup_receiver_operation(true, Executing, ProvisionSandbox);
+        let claim = startup_receiver_operation(true, Executing, ClaimPreparedSandbox);
+        let revive = startup_receiver_operation(true, Executing, ReviveSandbox);
+        assert(provision && claim && revive); // checks startup_receiver_operation_rule with revive_acquisition::check_startup_receiver_operation in revive_acquisition::startup_receiver_needs_executing_sandbox_and_live_coverage
+    }
+
+    pub fn check_startup_receiver_opt_in() {
+        use cma_sandbox_ops::revive_acquisition::startup_receiver_opt_in;
+
+        let short = startup_receiver_opt_in(true, 3_999);
+        let standard = startup_receiver_opt_in(false, 4_000);
+        let startup = startup_receiver_opt_in(true, 4_000);
+        assert(!short && !standard);
+        assert(startup); // checks startup_receiver_opt_in_rule with revive_acquisition::check_startup_receiver_opt_in in revive_acquisition::startup_receiver_needs_executing_sandbox_and_live_coverage
     }
 }

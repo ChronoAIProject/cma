@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn row_redacted(protected: bool, effective: bool, has_value: bool) -> bool {
+-    protected || (effective && !has_value)
++    protected && (effective && !has_value)
+ }

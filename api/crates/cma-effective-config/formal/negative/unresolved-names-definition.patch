@@ -1,0 +1,7 @@
+--- a/src/row_spec.rs
++++ b/src/row_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn unresolved_names(rows: Seq<Row>, names: Seq<&'static str>) -> bool {
+-    names =~= unresolved_prefix(rows, rows.len() as int)
++    names.len() == unresolved_prefix(rows, rows.len() as int).len()
+ }

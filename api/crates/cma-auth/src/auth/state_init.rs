@@ -54,6 +54,7 @@ impl AuthState {
             browser_session_join_enabled: false,
             service_authorization: None,
             retirement_wake: None,
+            sandbox_renewal_wake: None,
             #[cfg(test)]
             preference_clock: SystemTime::now,
             identity_proxy: None,

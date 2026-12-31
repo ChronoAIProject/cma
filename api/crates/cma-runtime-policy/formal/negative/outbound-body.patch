@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -42,3 +42,3 @@
+             || match age {
+-                Some(age) => age <= OUTBOUND_MAX_AGE_NANOS,
++                Some(age) => age < OUTBOUND_MAX_AGE_NANOS,
+                 None => false,

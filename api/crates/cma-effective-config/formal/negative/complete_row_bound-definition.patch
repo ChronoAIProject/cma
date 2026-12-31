@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules_spec.rs
++++ b/src/snapshot_rules_spec.rs
+@@ -91,3 +91,3 @@
+         let total = 210 + 2 * name as int + kind as int + value as int + dependencies as int;
+-        bound == if total <= usize::MAX { Some(total as usize) } else { None }
++        bound.is_some() == (total <= usize::MAX)
+     }

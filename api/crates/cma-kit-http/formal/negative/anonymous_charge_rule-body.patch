@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -695,3 +695,3 @@
+     match wait {
+-        Some(wait) => Err(Refusal::Limited(wait)),
++        Some(wait) => Err(Refusal::Limited(wait.saturating_add(1))),
+         None => Ok(permit),

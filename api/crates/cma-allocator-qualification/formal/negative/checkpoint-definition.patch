@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -110,3 +110,3 @@
+         Checkpoint::Retention => completed != 256 && completed % 512 == 0,
+-        Checkpoint::None => completed != 256 && completed % 512 != 0,
++        Checkpoint::None => completed % 512 != 0,
+     }
