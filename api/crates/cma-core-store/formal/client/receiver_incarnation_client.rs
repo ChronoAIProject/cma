@@ -8,7 +8,7 @@ use cma_core_store::sandbox_transactions::receiver_incarnation_rules::{
     same_reserved_runtime, BoundBoot, FieldGuard, HomeEpoch, OwnerEpochRefusal, ReceiverClaim,
     ReceiverOperation, ReceiverReceipt, ReceiverStep,
 };
-use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationResource};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 
@@ -101,9 +101,11 @@ verus! {
         assert(revive == Some(4u64) && anchor == Some(5u64) && refused is None && last is None); // checks reserved_generation_rule with receiver_incarnation_client::only_an_image_rollback_takes_the_next_generation in receiver_incarnation::only_an_image_rollback_reserves_the_next_generation
     }
 
-    pub fn only_the_held_operation_reserves() {
+    pub fn only_the_held_operation_reserves(sandbox: &OperationResource, workspace: &OperationResource, agent: &OperationResource)
+        requires *sandbox is Sandbox, *workspace is Workspace, *agent is Agent,
+    {
         let operation = ReceiverOperation {
-            is_sandbox: true, operation_id: "revive", owner_member: "member", fence: 5,
+            resource: sandbox, operation_id: "revive", owner_member: "member", fence: 5,
             kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::Executing, runtime_generation: 2,
         };
         let valid = |home: &str| -> (valid: bool) ensures valid { true };
@@ -113,7 +115,9 @@ verus! {
         let stale = reservation_admitted(&operation, &claim(4, 2, None, None, None), valid);
         let next = reservation_admitted(&operation, &claim(5, 3, None, None, None), valid);
         let homeless = reservation_admitted(&operation, &claim(5, 2, None, None, None), invalid);
-        assert(held && !stale && !next && !homeless); // checks reservation_admitted_rule with receiver_incarnation_client::only_the_held_operation_reserves in receiver_incarnation::a_reservation_names_the_held_operation
+        let of_workspace = reservation_admitted(&ReceiverOperation { resource: workspace, ..operation }, &claim(5, 2, None, None, None), valid);
+        let of_agent = reservation_admitted(&ReceiverOperation { resource: agent, ..operation }, &claim(5, 2, None, None, None), valid);
+        assert(held && !stale && !next && !homeless && !of_workspace && !of_agent); // checks reservation_admitted_rule with receiver_incarnation_client::only_the_held_operation_reserves in receiver_incarnation::a_reservation_names_the_held_operation
     }
 
     pub fn another_sandbox_does_not_bind() {

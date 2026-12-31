@@ -1,15 +1,16 @@
 use super::operation_phase::Unanswered;
 use super::retained_revive_readback::revive;
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
-    ReceiverRuntime, ReceiverWatermark,
+    ReceiverOwnerEpochField, ReceiverRuntime, ReceiverWatermark,
 };
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::{
     epoch_after_reservations, CURRENT_OWNER, EXECUTING, ROLLBACK,
 };
 use cma_core_store::sandbox_transactions::operation_phase::SandboxPhaseStore as _;
 use cma_core_store::sandbox_transactions::receiver_incarnation::{
-    exact_field, incarnation_guard, incarnation_receipt, read_epoch, read_incarnation, staged_step,
-    ReceiverIncarnation, ReceiverIncarnationTarget, ReceiverStore,
+    exact_field, incarnation_guard, incarnation_receipt, owner_epoch_error, owner_epoch_field,
+    read_epoch, read_incarnation, staged_step, IncarnationWrite, ReceiverIncarnation,
+    ReceiverIncarnationTarget, ReceiverStore,
 };
 use cma_core_store::sandbox_transactions::receiver_incarnation_rules::{
     boot_matches_reservation, bound_row_matches, confirmed_record, expected_receiver_epoch,
@@ -23,8 +24,13 @@ use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::lifecycle::SandboxStatus;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
+use layer3_adapter::owner_protocol::{
+    SandboxOwnerRecord, SandboxOwnerWatermark, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+};
 use layer3_adapter::wire::v4::RuntimeIdentity;
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{self, doc, oid::ObjectId, spec::BinarySubtype, Bson, Document};
+use mongodb::bson::{Binary, JavaScriptCodeWithScope, Regex, Timestamp};
+use std::collections::HashSet;
 
 const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_HOME: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -338,13 +344,15 @@ fn a_reservation_names_the_held_operation() {
 
     let mut agent = ctx.clone();
     agent.resource = OperationResource::Agent("agent-a".into());
+    let mut workspace = ctx.clone();
+    workspace.resource = OperationResource::Workspace("ws-a".into());
     let mut fence = ctx.clone();
     fence.lease.op_fence = 2;
     let mut phase = ctx.clone();
     phase.lease.phase = OpExecPhase::FencingRollback;
     let mut generation = ctx.clone();
     generation.runtime_generation = 8;
-    for refused in [&agent, &fence, &phase, &generation] {
+    for refused in [&agent, &workspace, &fence, &phase, &generation] {
         assert_eq!(
             incarnation_guard("reviving", refused, &proposed),
             Err(SandboxStoreError::Conflict)
@@ -358,7 +366,7 @@ fn a_reservation_names_the_held_operation() {
     );
 
     let operation = ReceiverOperation {
-        is_sandbox: true,
+        resource: &ctx.resource,
         operation_id: "revive-a",
         owner_member: "member-a",
         fence: 1,
@@ -448,6 +456,23 @@ fn a_verified_boot_gets_the_next_owner_epoch() {
     assert_eq!(
         receiver_owner_epoch::<_, ()>(&first, &runtime(8), || panic!("another receiver")),
         Err(OwnerEpochRefusal::OtherReceiver)
+    );
+}
+
+/// A row with an owner always reserves a floor, so an unread watermark cannot
+/// start its epochs again.
+#[test]
+fn a_reservation_over_an_owner_never_starts_again() {
+    let reserved = next_reserved_epoch(None, None, HOME, Some(9)).unwrap();
+    assert_eq!(reserved, Some(10));
+    let mut over_owner = claim(HOME, None);
+    over_owner.predecessor_epoch = Some(9);
+    over_owner.reserved_epoch = reserved;
+    assert_eq!(
+        receiver_owner_epoch(&over_owner, &runtime(7), || Ok::<_, ()>(
+            ReceiverWatermark::Unobserved
+        )),
+        Ok(10)
     );
 }
 
@@ -707,5 +732,141 @@ async fn a_refused_reservation_reads_no_row() {
             None,
         );
         assert_eq!(bound.await, Err(SandboxStoreError::Conflict));
+    }
+}
+
+fn watermark(retired: bool) -> SandboxOwnerWatermark {
+    SandboxOwnerWatermark {
+        receiver: receiver("boot-a"),
+        record: SandboxOwnerRecord::Present {
+            retired,
+            owner: SandboxTransportOwner {
+                protocol: OWNER_PROTOCOL_VERSION,
+                runtime: receiver("boot-0"),
+                instance_id: "member-0".into(),
+                epoch: 3,
+            },
+        },
+    }
+}
+
+#[test]
+fn each_refused_owner_epoch_keeps_its_error() {
+    let watermark = || SandboxStoreError::NotFound;
+    for (refusal, error) in [
+        (
+            OwnerEpochRefusal::OtherReceiver,
+            SandboxStoreError::Conflict,
+        ),
+        (OwnerEpochRefusal::Watermark(watermark()), watermark()),
+        (OwnerEpochRefusal::Retired, SandboxStoreError::Conflict),
+        (
+            OwnerEpochRefusal::Missing,
+            SandboxStoreError::Unavailable(
+                "missing authenticated Sandbox ownership watermark".into(),
+            ),
+        ),
+        (
+            OwnerEpochRefusal::OutOfRange,
+            SandboxStoreError::Corrupt("Home owner epoch exceeds the BSON integer range".into()),
+        ),
+        (
+            OwnerEpochRefusal::Exhausted,
+            SandboxStoreError::Corrupt("Home owner epoch is exhausted".into()),
+        ),
+    ] {
+        assert_eq!(owner_epoch_error(refusal), error);
+    }
+}
+
+#[test]
+fn a_write_keeps_its_boot_and_watermark() {
+    assert_eq!(IncarnationWrite::Reserve.owned().boot(), None);
+    let receiver = receiver("boot-a");
+    let (held, retired) = (watermark(false), watermark(true));
+    for watermark in [None, Some(&held), Some(&retired)] {
+        let write = IncarnationWrite::Bind(&receiver, watermark).owned();
+        assert_eq!(write.boot(), Some((&receiver, watermark)));
+        // Another attempt of the transaction borrows the same boot.
+        assert_eq!(write.boot(), Some((&receiver, watermark)));
+    }
+}
+
+#[test]
+fn every_stored_epoch_kind_is_named() {
+    let named = |row: &Document| match owner_epoch_field(row) {
+        ReceiverOwnerEpochField::Absent => ("absent", 0),
+        ReceiverOwnerEpochField::Int32(value) => ("int32", i64::from(value)),
+        ReceiverOwnerEpochField::Int64(value) => ("int64", value),
+        ReceiverOwnerEpochField::Other => ("other", 0),
+    };
+    assert_eq!(named(&Document::new()), ("absent", 0));
+    let pointer = serde_json::json!({
+        "$dbPointer": { "$ref": "db.rows", "$id": { "$oid": "000000000000000000000000" } }
+    });
+    let kinds = [
+        (Bson::Null, ("absent", 0)),
+        (Bson::Int32(i32::MIN), ("int32", i64::from(i32::MIN))),
+        (Bson::Int64(i64::MAX), ("int64", i64::MAX)),
+        (Bson::Double(3.0), ("other", 0)),
+        (Bson::String("3".into()), ("other", 0)),
+        (Bson::Array(vec![Bson::Int64(3)]), ("other", 0)),
+        (Bson::Document(doc! { "epoch": 3_i64 }), ("other", 0)),
+        (Bson::Boolean(true), ("other", 0)),
+        (
+            Bson::RegularExpression(Regex {
+                pattern: "3".into(),
+                options: String::new(),
+            }),
+            ("other", 0),
+        ),
+        (Bson::JavaScriptCode("3".into()), ("other", 0)),
+        (
+            Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
+                code: "3".into(),
+                scope: Document::new(),
+            }),
+            ("other", 0),
+        ),
+        (
+            Bson::Timestamp(Timestamp {
+                time: 3,
+                increment: 0,
+            }),
+            ("other", 0),
+        ),
+        (
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: vec![3],
+            }),
+            ("other", 0),
+        ),
+        (Bson::ObjectId(ObjectId::from_bytes([3; 12])), ("other", 0)),
+        (Bson::DateTime(bson::DateTime::from_millis(3)), ("other", 0)),
+        (Bson::Symbol("3".into()), ("other", 0)),
+        (Bson::Decimal128("3".parse().unwrap()), ("other", 0)),
+        (Bson::Undefined, ("other", 0)),
+        (Bson::MaxKey, ("other", 0)),
+        (Bson::MinKey, ("other", 0)),
+        (Bson::try_from(pointer).unwrap(), ("other", 0)),
+    ];
+    let distinct: HashSet<_> = kinds
+        .iter()
+        .map(|(value, _)| std::mem::discriminant(value))
+        .collect();
+    assert_eq!(distinct.len(), 21);
+    for (value, expected) in kinds {
+        let text = format!("{value:?}");
+        assert_eq!(named(&doc! { "owner_epoch": value }), expected, "{text}");
+    }
+    // The payload is named as stored. Only the rule after it asks for a positive one.
+    for refused in [Bson::Int32(i32::MIN), Bson::Int64(0), Bson::Undefined] {
+        assert_eq!(
+            read_epoch(&doc! { "owner_epoch": refused }),
+            Err(SandboxStoreError::Corrupt(
+                "invalid BSON Sandbox owner epoch".into()
+            ))
+        );
     }
 }

@@ -5,7 +5,7 @@ use crate::sandbox_storage::receiver_incarnation_readback::rules::{
     ReceiverRuntime, ReceiverWatermark, ReceiverWatermarkRefusal, EXECUTING, ROLLBACK,
 };
 use cma_kit_mongo::integer::{signed_value, unsigned_value};
-use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationResource};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -214,7 +214,7 @@ pub fn reserved_generation(kind: MajorOpKind, phase: OpExecPhase, generation: u6
 /// The held operation that a reservation must name.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverOperation<'a> {
-    pub is_sandbox: bool,
+    pub resource: &'a OperationResource,
     pub operation_id: &'a str,
     pub owner_member: &'a str,
     pub fence: u64,
@@ -238,7 +238,7 @@ pub fn reservation_admitted<O>(
         operation.phase,
         operation.runtime_generation,
     );
-    operation.is_sandbox
+    matches!(operation.resource, OperationResource::Sandbox)
         && proposed.operation_id == operation.operation_id
         && proposed.member == operation.owner_member
         && unsigned_value(proposed.operation_fence) == Some(operation.fence)

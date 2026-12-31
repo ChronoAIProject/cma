@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/receiver_incarnation_rules.rs
 +++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
-@@ -241,5 +241,5 @@
-     operation.is_sandbox
+@@ -239,5 +239,5 @@
+         operation.runtime_generation,
+     );
+-    matches!(operation.resource, OperationResource::Sandbox)
++    matches!(operation.resource, OperationResource::Sandbox | OperationResource::Workspace(_))
          && proposed.operation_id == operation.operation_id
--        && proposed.member == operation.owner_member
-+        && proposed.member == proposed.member
-         && unsigned_value(proposed.operation_fence) == Some(operation.fence)
-         && matches!(
+         && proposed.member == operation.owner_member

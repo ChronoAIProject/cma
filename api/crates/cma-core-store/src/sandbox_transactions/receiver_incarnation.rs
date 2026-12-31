@@ -25,7 +25,7 @@ use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
 use cma_kit_mongo::signed;
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -187,8 +187,8 @@ fn observed_watermark(
     })
 }
 
-// formal: blocked — Give each refused owner epoch its original error. | String error text | Decided by sandbox_transactions::receiver_incarnation_rules::receiver_owner_epoch. | receiver_incarnation::a_selected_owner_keeps_each_refusal
-fn owner_epoch_error(refusal: OwnerEpochRefusal<SandboxStoreError>) -> SandboxStoreError {
+// formal: blocked — Give each refused owner epoch its original error. | String error text | Decided by sandbox_transactions::receiver_incarnation_rules::receiver_owner_epoch. | receiver_incarnation::each_refused_owner_epoch_keeps_its_error
+pub fn owner_epoch_error(refusal: OwnerEpochRefusal<SandboxStoreError>) -> SandboxStoreError {
     match refusal {
         OwnerEpochRefusal::OtherReceiver | OwnerEpochRefusal::Retired => {
             SandboxStoreError::Conflict
@@ -490,20 +490,22 @@ fn bound_owner(record: ReceiverIncarnation) -> Result<SandboxTransportOwner, San
     }
 }
 
+/// The write of one leg, before its transaction starts.
 #[derive(Clone, Copy)]
-enum IncarnationWrite<'a> {
+pub enum IncarnationWrite<'a> {
     Reserve,
     Bind(&'a RuntimeIdentity, Option<&'a SandboxOwnerWatermark>),
 }
 
-enum OwnedIncarnationWrite {
+/// The same write, kept for every attempt of the transaction.
+pub enum OwnedIncarnationWrite {
     Reserve,
     Bind(RuntimeIdentity, Option<Box<SandboxOwnerWatermark>>),
 }
 
 impl IncarnationWrite<'_> {
-    // formal: blocked — Copy the write for one attempt of the transaction. | Wire types without a Verus declaration | No choice here. Each write keeps its kind. | receiver_incarnation::each_stored_record_allows_one_step
-    fn owned(self) -> OwnedIncarnationWrite {
+    // formal: blocked — Copy the write for one attempt of the transaction. | Wire types without a Verus declaration | No choice here. Each write keeps its kind. | receiver_incarnation::a_write_keeps_its_boot_and_watermark
+    pub fn owned(self) -> OwnedIncarnationWrite {
         match self {
             Self::Reserve => OwnedIncarnationWrite::Reserve,
             Self::Bind(receiver, watermark) => {
@@ -514,8 +516,8 @@ impl IncarnationWrite<'_> {
 }
 
 impl OwnedIncarnationWrite {
-    // formal: blocked — Borrow the verified boot of a binding write. | Wire types without a Verus declaration | No choice here. The write itself names its boot. | receiver_incarnation::each_stored_record_allows_one_step
-    fn boot(&self) -> Option<VerifiedBoot<'_>> {
+    // formal: blocked — Borrow the verified boot of a binding write. | Wire types without a Verus declaration | No choice here. The write itself names its boot. | receiver_incarnation::a_write_keeps_its_boot_and_watermark
+    pub fn boot(&self) -> Option<VerifiedBoot<'_>> {
         match self {
             Self::Reserve => None,
             Self::Bind(receiver, watermark) => Some((receiver, watermark.as_deref())),
@@ -530,7 +532,7 @@ pub fn incarnation_guard(
     proposed: &ReceiverIncarnation,
 ) -> Result<Document, SandboxStoreError> {
     let operation = ReceiverOperation {
-        is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
+        resource: &ctx.resource,
         operation_id: &ctx.lease.op_id,
         owner_member: &ctx.lease.owner_member,
         fence: ctx.lease.op_fence,
@@ -684,8 +686,8 @@ pub fn read_epoch(row: &Document) -> Result<Option<i64>, SandboxStoreError> {
         .map_err(|()| corrupt("invalid BSON Sandbox owner epoch"))
 }
 
-// formal: blocked — Name the stored type of the owner epoch and keep its value. | BSON | Decided by sandbox_storage::receiver_incarnation_readback::rules::receiver_owner_epoch_from_field. | receiver_incarnation::a_stored_epoch_is_a_positive_integer_or_absent
-fn owner_epoch_field(row: &Document) -> ReceiverOwnerEpochField {
+// formal: blocked — Name the stored type of the owner epoch and keep its value. | BSON | Decided by sandbox_storage::receiver_incarnation_readback::rules::receiver_owner_epoch_from_field. | receiver_incarnation::every_stored_epoch_kind_is_named
+pub fn owner_epoch_field(row: &Document) -> ReceiverOwnerEpochField {
     match row.get("owner_epoch") {
         None | Some(Bson::Null) => ReceiverOwnerEpochField::Absent,
         Some(Bson::Int32(value)) => ReceiverOwnerEpochField::Int32(*value),

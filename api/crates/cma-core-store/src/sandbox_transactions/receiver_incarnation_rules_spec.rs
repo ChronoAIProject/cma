@@ -109,7 +109,7 @@ pub open spec fn reservation_admitted_rule<O, F: FnOnce(&str) -> bool>(
     operation: &ReceiverOperation<'_>, proposed: &ReceiverClaim<'_, O>, valid_home: F, admitted: bool,
 ) -> bool {
     let held = {
-        &&& operation.is_sandbox
+        &&& *operation.resource is Sandbox
         &&& (proposed.operation_id@, proposed.member@, proposed.phase)
             == (operation.operation_id@, operation.owner_member@, operation.phase)
         &&& proposed.operation_fence as int == operation.fence as int
