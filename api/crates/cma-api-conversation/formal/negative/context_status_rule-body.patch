@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4596,3 +4596,3 @@
+         404 => ("error", "not_found"),
+-        401 | 403 => ("error", "authority_refusal"),
++        401 | 406 => ("error", "authority_refusal"),
+         _ => ("error", "unavailable"),

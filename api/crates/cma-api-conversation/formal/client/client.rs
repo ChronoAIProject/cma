@@ -1,4 +1,10 @@
 use cma_api_conversation::{
+    command_evidence, command_problem, context_reason, context_setup, context_status,
+    funding_response, queue_response, queued_problem, CommandEvidence, CommandFault,
+    CommandProblem, ContextSetup, FundingFault, FundingResponse, QueueFault, QueueOperation,
+    QueueResponse, QueuedProblem,
+};
+use cma_api_conversation::{
     indexed_offset, legacy_offset, page_action, page_bounded, page_reaches, page_refusal,
     retained_cursor, IndexedOffset, PageAction, PageFault, PageState,
 };
@@ -3488,5 +3494,101 @@ verus! {
             assert(field->Some_0 is Some && field->Some_0->Some_0.1 is Some);
             assert(field->Some_0->Some_0.0@.len() == 73);
         }
+    }
+
+    pub fn check_command_problem(fault: CommandFault<u64, u8>) {
+        let exhausted = command_problem::<u64,u8>(CommandFault::OwnerBudget(37));
+        assert(exhausted == CommandProblem::OwnerBudget(37)); // checks command_problem_rule with check_command_problem in response_admission_distinguishes_funding_and_conflict
+        let denied = command_problem::<u64,u8>(CommandFault::Revoked);
+        assert(denied == CommandProblem::Revoked);
+        let rejected = command_problem::<u64,u8>(CommandFault::LedgerRejected);
+        assert(rejected == CommandProblem::Rejected);
+        let conflict = command_problem::<u64,u8>(CommandFault::LedgerStale);
+        assert(conflict == CommandProblem::Conflict);
+        let missing = command_problem::<u64,u8>(CommandFault::MembershipMissing);
+        assert(missing == CommandProblem::Missing);
+        let result = command_problem(fault);
+        assert((result is Forbidden) == (fault is AccessForbidden || fault is AccessUnsafeShare));
+        assert((result is Conflict) == (fault is LedgerConflict || fault is LedgerAborted || fault is LedgerStale));
+        assert((result is Unavailable) == (fault is LedgerOther || fault is AuthorityUnavailable
+            || fault is AccessRevalidate || fault is StoreConflict || fault is StoreCorrupt
+            || fault is StoreUnavailable || fault is MembershipUnavailable || fault is AccountDeletion || fault is AccessOther));
+        if let CommandProblem::Budget(reason) = result { assert(fault == CommandFault::Budget(reason)); }
+        if let CommandProblem::Funding(reason) = result { assert(fault == CommandFault::InputFunding(reason)); }
+    }
+
+    pub fn check_queued_problem(fault: CommandFault<u64,u8>) {
+        let funding = queued_problem::<u64,u8>(CommandFault::InputFunding(2));
+        assert(funding == QueuedProblem::Forward); // checks queued_problem_rule with check_queued_problem in queued_response_refusals_distinguish_conflict_and_missing
+        let conflict = queued_problem::<u64,u8>(CommandFault::LedgerRejected);
+        assert(conflict == QueuedProblem::Conflict);
+        let invalid = queued_problem::<u64,u8>(CommandFault::InputCapacity);
+        assert(invalid == QueuedProblem::Invalid);
+        let result = queued_problem(fault);
+        assert((result is Conflict) == (fault is LedgerRejected || fault is LedgerConflict || fault is LedgerAborted || fault is LedgerStale));
+        assert((result is Invalid) == (fault is LedgerInvalid || fault is InputCapacity || fault is InputPaused || fault is InputOther));
+    }
+
+    pub fn check_command_evidence(fault: CommandEvidence) {
+        let revoked = command_evidence(CommandEvidence::Revoked);
+        assert(revoked@ == "command_authority_revoked"@); // checks command_evidence_rule with check_command_evidence in response_admission_distinguishes_funding_and_conflict
+        let unavailable = command_evidence(CommandEvidence::StoreUnavailable);
+        assert(unavailable@ == "resource_store_unavailable"@);
+        let result = command_evidence(fault);
+        if let CommandEvidence::Ledger(code) = fault { assert(result@ == code@); }
+        if let CommandEvidence::Revalidation = fault { assert(result@ == "revalidation_required"@); }
+        if let CommandEvidence::MembershipUnavailable = fault { assert(result@ == "membership_unavailable"@); }
+    }
+
+    pub fn check_funding_response(fault: FundingFault) {
+        let denied = funding_response(FundingFault::Forbidden);
+        assert(denied == FundingResponse::Forbidden); // checks funding_response_rule with check_funding_response in response_admission_distinguishes_funding_and_conflict
+        let unknown = funding_response(FundingFault::NoReservation);
+        assert(unknown == FundingResponse::Final);
+        let result = funding_response(fault);
+        assert((result is Final) == !(fault is Forbidden));
+    }
+
+    pub fn check_queue_response(operation: QueueOperation, fault: QueueFault<u64>) {
+        let cancel = queue_response::<u64>(QueueOperation::Cancellation, QueueFault::OwnerRequired);
+        assert(cancel == QueueResponse::OwnerHandoff); // checks queue_response_rule with check_queue_response in queued_response_refusals_distinguish_conflict_and_missing
+        let edit = queue_response::<u64>(QueueOperation::Edit, QueueFault::OwnerRequired);
+        assert(edit == QueueResponse::Unavailable);
+        let response = queue_response(operation, fault);
+        assert((response is OwnerHandoff) == (operation is Cancellation && fault is OwnerRequired));
+        if let QueueFault::Admission(cause) = fault { assert(response == QueueResponse::Admission(cause)); }
+        assert((response is NotAdmitted) == (fault is NotAdmitted));
+    }
+
+    pub fn check_context_status(status: u16) {
+        let denied = context_status(403);
+        assert(denied.1@ == "authority_refusal"@); // checks context_status_rule with check_context_status in event_context_distinguishes_missing_and_non_binding_credentials
+        let missing = context_status(404);
+        assert(missing.1@ == "not_found"@);
+        let complete = context_status(299);
+        assert(complete.0@ == "completed"@);
+        let result = context_status(status);
+        assert(200 <= status <= 299 ==> result.0@ == "completed"@ && result.1@ == "retained"@);
+        assert(status == 401 || status == 403 ==> result.1@ == "authority_refusal"@);
+    }
+
+    pub fn check_context_setup(setup: ContextSetup<u64>) {
+        let missing = context_setup::<u64>(ContextSetup::Absent);
+        assert(missing.1@ == "absent"@); // checks context_setup_rule with check_context_setup in event_context_distinguishes_missing_and_non_binding_credentials
+        let denied = context_setup::<u64>(ContextSetup::Forbidden);
+        assert(denied.1@ == "authority_refusal"@);
+        let result = context_setup(setup);
+        assert(setup is Found ==> result.0@ == "completed"@ && result.1@ == "retained"@);
+        assert(setup is Failed ==> result.0@ == "error"@ && result.1@ == "unavailable"@);
+    }
+
+    pub fn check_context_reason(outcome: &str, reason: &'static str) {
+        let start = context_reason("started", "private");
+        assert(start@ == "none"@); // checks context_reason_rule with check_context_reason in event_context_distinguishes_missing_and_non_binding_credentials
+        proof! { reveal_strlit("started"); reveal_strlit("completed"); }
+        let complete = context_reason("completed", "retained");
+        assert(complete@ == "retained"@);
+        let result = context_reason(outcome, reason);
+        assert(outcome@ != "started"@ ==> result@ == reason@);
     }
 }

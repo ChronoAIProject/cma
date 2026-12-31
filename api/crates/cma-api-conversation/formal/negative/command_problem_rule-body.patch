@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4457,3 +4457,3 @@
+         Budget(reason) => CommandProblem::Budget(reason),
+-        OwnerBudget(reset) => CommandProblem::OwnerBudget(reset),
++        OwnerBudget(reset) => CommandProblem::OwnerBudget(0),
+         LedgerKey => CommandProblem::KeyConflict,

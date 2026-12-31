@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4584,3 +4584,3 @@
+         QueueFault::OwnerRequired => match operation {
+-            QueueOperation::Cancellation => QueueResponse::OwnerHandoff,
++            QueueOperation::Cancellation => QueueResponse::Unavailable,
+             QueueOperation::Edit => QueueResponse::Unavailable,

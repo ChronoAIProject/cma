@@ -1,3 +1,4 @@
+use crate::replay_rules::{context_reason, context_setup, context_status, ContextSetup};
 use axum::http::StatusCode;
 use layer2_core::{
     diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
@@ -16,6 +17,7 @@ struct ActivePhase {
 }
 
 impl Phase {
+    // formal: no decision — Start the optional observer with the original attempt identity.
     pub fn new(phase: &'static str) -> Self {
         Self(ExternalContextObservation::current().map(|observation| {
             let value = ActivePhase {
@@ -31,27 +33,18 @@ impl Phase {
         }))
     }
 
+    // formal: core — Preserve the exact public status category for the observed read. | replay_rules::context_status
     pub fn response(&mut self, status: StatusCode) {
         let Some(active) = &mut self.0 else {
             return;
         };
         active.status = Some(status.as_u16());
-        (active.outcome, active.reason) = if status.is_success() {
-            ("completed", "retained")
-        } else {
-            (
-                "error",
-                match status.as_u16() {
-                    404 => "not_found",
-                    401 | 403 => "authority_refusal",
-                    _ => "unavailable",
-                },
-            )
-        };
+        (active.outcome, active.reason) = context_status(status.as_u16());
     }
 }
 
 impl ActivePhase {
+    // formal: core — Redact the reason for a starting phase. | replay_rules::context_reason
     fn log(&self, outcome: &'static str) {
         // JSON formatters may inspect the current span even for root events.
         // Enter an empty root only while emitting; never across an await.
@@ -63,7 +56,7 @@ impl ActivePhase {
             attempt_hash = self.hash.as_ref(),
             phase = self.phase,
             outcome,
-            reason = if outcome == "started" { "none" } else { self.reason },
+            reason = context_reason(outcome, self.reason),
             status = self.status,
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             "retained event context phase"
@@ -72,11 +65,13 @@ impl ActivePhase {
 }
 
 impl Drop for ActivePhase {
+    // formal: no decision — Emit the recorded phase without changing it.
     fn drop(&mut self) {
         self.log(self.outcome);
     }
 }
 
+// formal: core — Preserve a completed missing lookup, authority refusal or dependency failure. | replay_rules::context_setup
 pub(in crate::responses::v2) async fn setup<T>(
     work: impl std::future::Future<Output = Result<Option<T>, layer2_core::bots::BotError>>,
 ) -> Result<Option<T>, layer2_core::bots::BotError> {
@@ -88,12 +83,13 @@ pub(in crate::responses::v2) async fn setup<T>(
     context.request_hash = observation.hash().into();
     let result = context.scope(work).await;
     if let Some(active) = &mut timing.0 {
-        (active.outcome, active.reason) = match &result {
-            Ok(Some(_)) => ("completed", "retained"),
-            Ok(None) => ("completed", "absent"),
-            Err(layer2_core::bots::BotError::Forbidden) => ("error", "authority_refusal"),
-            Err(_) => ("error", "unavailable"),
+        let setup = match &result {
+            Ok(Some(value)) => ContextSetup::Found(value),
+            Ok(None) => ContextSetup::Absent,
+            Err(layer2_core::bots::BotError::Forbidden) => ContextSetup::Forbidden,
+            Err(_) => ContextSetup::Failed,
         };
+        (active.outcome, active.reason) = context_setup(setup);
     }
     result
 }

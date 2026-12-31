@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4624,3 +4624,3 @@
+ pub fn context_reason(outcome: &str, reason: &'static str) -> &'static str {
+-    if outcome == "started" { "none" } else { reason }
+-}
++    if outcome == "finished" { "none" } else { reason }
++}

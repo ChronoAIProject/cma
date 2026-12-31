@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2253,3 +2253,3 @@
+             && match setup {
+-                ContextSetup::Absent => result.1@ == "absent"@,
++                ContextSetup::Absent => true,
+                 ContextSetup::Found(_) => result.1@ == "retained"@,

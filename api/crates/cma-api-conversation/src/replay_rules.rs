@@ -4374,3 +4374,253 @@ pub fn retained_cursor(field: Option<Option<(&[u8], Option<usize>)>>) -> bool {
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CommandFault<B, F> {
+    Budget(B),
+    OwnerBudget(u64),
+    LedgerPaused,
+    LedgerCapacity,
+    LedgerMissing,
+    LedgerInvalid,
+    LedgerKey,
+    LedgerConflict,
+    LedgerAborted,
+    LedgerStale,
+    LedgerRejected,
+    LedgerFull,
+    LedgerOther,
+    InputPaused,
+    InputCapacity,
+    InputUnsupportedFunding,
+    InputFunding(F),
+    InputOther,
+    ModelMismatch,
+    Renew,
+    Revoked,
+    AuthorityUnavailable,
+    AccessMissing,
+    AccessForbidden,
+    AccessUnsafeShare,
+    AccessRevalidate,
+    StoreMissing,
+    StoreConflict,
+    StoreCorrupt,
+    StoreUnavailable,
+    MembershipMissing,
+    MembershipUnavailable,
+    AccountDeletion,
+    AccessOther,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum CommandProblem<B, F> {
+    Capacity,
+    Paused,
+    UnsupportedFunding,
+    Funding(F),
+    Model,
+    Input,
+    Renew,
+    Revoked,
+    Missing,
+    Forbidden,
+    InvalidKey,
+    Full,
+    Budget(B),
+    OwnerBudget(u64),
+    KeyConflict,
+    Rejected,
+    Conflict,
+    Unavailable,
+}
+
+// Rule — Preserve the original monetary evidence and distinguish permanent refusal from a retryable conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_problem_rule(fault, result)))]
+pub fn command_problem<B, F>(fault: CommandFault<B, F>) -> CommandProblem<B, F> {
+    use CommandFault::*;
+    match fault {
+        LedgerCapacity | InputCapacity => CommandProblem::Capacity,
+        LedgerPaused | InputPaused => CommandProblem::Paused,
+        InputUnsupportedFunding => CommandProblem::UnsupportedFunding,
+        InputFunding(reason) => CommandProblem::Funding(reason),
+        ModelMismatch => CommandProblem::Model,
+        InputOther => CommandProblem::Input,
+        Renew => CommandProblem::Renew,
+        Revoked => CommandProblem::Revoked,
+        LedgerMissing | StoreMissing | AccessMissing | MembershipMissing => CommandProblem::Missing,
+        AccessForbidden | AccessUnsafeShare => CommandProblem::Forbidden,
+        LedgerInvalid => CommandProblem::InvalidKey,
+        LedgerFull => CommandProblem::Full,
+        Budget(reason) => CommandProblem::Budget(reason),
+        OwnerBudget(reset) => CommandProblem::OwnerBudget(reset),
+        LedgerKey => CommandProblem::KeyConflict,
+        LedgerRejected => CommandProblem::Rejected,
+        LedgerConflict | LedgerAborted | LedgerStale => CommandProblem::Conflict,
+        _ => CommandProblem::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum QueuedProblem {
+    Forward,
+    Conflict,
+    Invalid,
+}
+
+// Rule — Funding failures retain their public path even when the queue rejects ordinary input.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queued_problem_rule(fault, result)))]
+pub fn queued_problem<B, F>(fault: CommandFault<B, F>) -> QueuedProblem {
+    use CommandFault::*;
+    match fault {
+        LedgerConflict | LedgerAborted | LedgerRejected | LedgerStale => QueuedProblem::Conflict,
+        LedgerInvalid | InputPaused | InputCapacity | InputOther => QueuedProblem::Invalid,
+        _ => QueuedProblem::Forward,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CommandEvidence {
+    Ledger(&'static str),
+    Unavailable,
+    Renewal,
+    Revoked,
+    StoreConflict,
+    StoreCorrupt,
+    StoreUnavailable,
+    MembershipUnavailable,
+    Revalidation,
+    Deletion,
+    Access,
+    Input,
+    Model,
+}
+
+// Rule — Keep the closed command diagnosis private and retain the ledger's own reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_evidence_rule(fault, result)))]
+pub fn command_evidence(fault: CommandEvidence) -> &'static str {
+    match fault {
+        CommandEvidence::Ledger(code) => code,
+        CommandEvidence::Unavailable => "command_authority_unavailable",
+        CommandEvidence::Renewal => "session_renewal_required",
+        CommandEvidence::Revoked => "command_authority_revoked",
+        CommandEvidence::StoreConflict => "resource_snapshot_conflict",
+        CommandEvidence::StoreCorrupt => "resource_snapshot_corrupt",
+        CommandEvidence::StoreUnavailable => "resource_store_unavailable",
+        CommandEvidence::MembershipUnavailable => "membership_unavailable",
+        CommandEvidence::Revalidation => "revalidation_required",
+        CommandEvidence::Deletion => "account_deletion_in_progress",
+        CommandEvidence::Access => "resource_access_refused",
+        CommandEvidence::Input => "input_refused",
+        CommandEvidence::Model => "model_mismatch",
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FundingFault {
+    Forbidden,
+    Unsupported,
+    Insufficient,
+    Unavailable,
+    Expired,
+    BindingChanged,
+    NoReservation,
+    CheckpointChanged,
+    ReconciliationRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum FundingResponse {
+    Forbidden,
+    Final,
+}
+
+// Rule — A funding refusal never authorizes resending the original request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_response_rule(fault, result)))]
+pub fn funding_response(fault: FundingFault) -> FundingResponse {
+    if matches!(fault, FundingFault::Forbidden) {
+        FundingResponse::Forbidden
+    } else {
+        FundingResponse::Final
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum QueueOperation {
+    Edit,
+    Cancellation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum QueueFault<T> {
+    Admission(T),
+    NotAdmitted,
+    OwnerRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum QueueResponse<T> {
+    Admission(T),
+    NotAdmitted,
+    OwnerHandoff,
+    Unavailable,
+}
+
+// Rule — Only a cancellation can request owner routing. An edit reports ledger unavailability instead.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_response_rule(operation, fault, result)))]
+pub fn queue_response<T>(operation: QueueOperation, fault: QueueFault<T>) -> QueueResponse<T> {
+    match fault {
+        QueueFault::Admission(value) => QueueResponse::Admission(value),
+        QueueFault::NotAdmitted => QueueResponse::NotAdmitted,
+        QueueFault::OwnerRequired => match operation {
+            QueueOperation::Cancellation => QueueResponse::OwnerHandoff,
+            QueueOperation::Edit => QueueResponse::Unavailable,
+        },
+    }
+}
+
+// Rule — Record an authority refusal distinctly from an unavailable or missing retained context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_status_rule(status, result)))]
+pub fn context_status(status: u16) -> (&'static str, &'static str) {
+    match status {
+        200..=299 => ("completed", "retained"),
+        404 => ("error", "not_found"),
+        401 | 403 => ("error", "authority_refusal"),
+        _ => ("error", "unavailable"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ContextSetup<T> {
+    Found(T),
+    Absent,
+    Forbidden,
+    Failed,
+}
+
+// Rule — A missing optional setup is a completed read. Only a forbidden lookup is an authority refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_setup_rule(setup, result)))]
+pub fn context_setup<T>(setup: ContextSetup<T>) -> (&'static str, &'static str) {
+    match setup {
+        ContextSetup::Found(_) => ("completed", "retained"),
+        ContextSetup::Absent => ("completed", "absent"),
+        ContextSetup::Forbidden => ("error", "authority_refusal"),
+        ContextSetup::Failed => ("error", "unavailable"),
+    }
+}
+
+// Rule — Startup diagnostics never disclose an earlier reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_reason_rule(outcome, reason, result)))]
+pub fn context_reason(outcome: &str, reason: &'static str) -> &'static str {
+    if outcome == "started" { "none" } else { reason }
+}

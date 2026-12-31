@@ -58,6 +58,7 @@ pub struct V2QueuedInput {
     pub text: String,
 }
 impl From<QueuedInputStatusView> for V2QueuedInput {
+    // formal: no decision — Copy the original command, response and queue coordinates.
     fn from(value: QueuedInputStatusView) -> Self {
         Self {
             object: "cma.response.queued_input",

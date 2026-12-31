@@ -21,6 +21,7 @@ pub struct V2QueuedCancellationObservation {
 }
 
 impl From<QueuedCancellationObservation> for V2QueuedCancellationObservation {
+    // formal: no decision — Copy the original command, response and queue coordinates.
     fn from(value: QueuedCancellationObservation) -> Self {
         Self {
             object: "cma.response.queued_cancellation.observation",
@@ -47,6 +48,7 @@ pub struct V2QueuedCancellation {
 }
 
 impl From<QueuedCancellationStatusView> for V2QueuedCancellation {
+    // formal: no decision — Copy the original command, response and queue coordinates.
     fn from(value: QueuedCancellationStatusView) -> Self {
         Self {
             object: "cma.response.queued_cancellation",

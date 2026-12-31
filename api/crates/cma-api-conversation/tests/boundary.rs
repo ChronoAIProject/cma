@@ -2301,3 +2301,80 @@ async fn response_query_dispatch_uses_the_complete_suffix() {
         assert_eq!(body["error"]["param"], "query");
     }
 }
+
+#[tokio::test]
+async fn response_admission_distinguishes_funding_and_conflict() {
+    use cma_api_conversation::responses::v2::response_read_status_error;
+    use layer2_core::sandbox::{
+        agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
+        model_credit::FundingError,
+        AgentOperationError,
+    };
+
+    for (failure, status, code, retry) in [
+        (
+            CommandAdmissionError::Input(AgentOperationError::ModelFunding(FundingError::Unavailable)),
+            503,
+            "model_funding_unavailable",
+            false,
+        ),
+        (
+            CommandAdmissionError::Input(AgentOperationError::ModelFunding(FundingError::Forbidden)),
+            403,
+            "response_forbidden",
+            false,
+        ),
+        (
+            CommandAdmissionError::Ledger(CommandLedgerError::StaleClaim),
+            409,
+            "agent_command_admission_conflict",
+            false,
+        ),
+        (
+            CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible),
+            409,
+            "agent_command_not_admissible",
+            false,
+        ),
+        (
+            CommandAdmissionError::Authority(CommandAuthorizationError::Revoked),
+            403,
+            "command_authority_required",
+            false,
+        ),
+        (
+            CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable),
+            503,
+            "response_unavailable",
+            true,
+        ),
+    ] {
+        let response = response_read_status_error(failure);
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(response.headers().contains_key("retry-after"), retry);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["param"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn queued_response_refusals_distinguish_conflict_and_missing() {
+    let path = "/api/v2/agents/agt_fixture/responses/resp_fixture/queued-cancellation";
+    let missing = agent::router(false).await.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(missing.status(), 404);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(missing.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "response_not_found");
+
+    let router = agent::router(true).await;
+    let observed = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(observed.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(observed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["object"], "cma.response.queued_cancellation.observation");
+    assert_eq!(body["response"]["receipt"]["command_id"], "cmd_replay_fixture");
+    assert!(body["command_revision"].as_u64().is_some());
+}

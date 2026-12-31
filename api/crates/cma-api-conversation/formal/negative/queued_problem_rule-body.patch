@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4479,3 +4479,3 @@
+         LedgerConflict | LedgerAborted | LedgerRejected | LedgerStale => QueuedProblem::Conflict,
+-        LedgerInvalid | InputPaused | InputCapacity | InputOther => QueuedProblem::Invalid,
++        InputFunding(_) | LedgerInvalid | InputPaused | InputCapacity | InputOther => QueuedProblem::Invalid,
+         _ => QueuedProblem::Forward,

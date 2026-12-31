@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4615,3 +4615,3 @@
+         ContextSetup::Found(_) => ("completed", "retained"),
+-        ContextSetup::Absent => ("completed", "absent"),
++        ContextSetup::Absent => ("completed", "retained"),
+         ContextSetup::Forbidden => ("error", "authority_refusal"),

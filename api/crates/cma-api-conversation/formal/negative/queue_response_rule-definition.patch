@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2235,3 +2235,3 @@
+             QueueResponse::OwnerHandoff => fault is OwnerRequired && operation is Cancellation,
+-            QueueResponse::Unavailable => fault is OwnerRequired && operation is Edit,
++            QueueResponse::Unavailable => fault is OwnerRequired,
+         }

@@ -1,34 +1,35 @@
+use crate::replay_rules::{queued_problem, QueueOperation, QueuedProblem};
 use axum::{http::StatusCode, response::Response};
-use layer2_core::sandbox::agent_io::{
-    CommandAdmissionError, CommandLedgerError, QueuedCancellationError,
-};
+use layer2_core::sandbox::agent_io::{CommandAdmissionError, QueuedCancellationError};
 
 use super::super::error;
 
+// formal: core — Use the original queue operation and exact refusal. | replay_rules::queue_response
 pub(super) fn edit(value: QueuedCancellationError) -> Response {
-    match value {
-        QueuedCancellationError::NotAdmitted => error::error(StatusCode::CONFLICT,
+    error::queued_refusal(
+        QueueOperation::Edit,
+        value,
+        || {
+            error::error(StatusCode::CONFLICT,
             "queued_input_not_admitted",
-            "The original edit was not admitted and its source command revision is permanently stale. Observe again before creating a new intent.", None),
-        QueuedCancellationError::Admission(value) => admission(value),
-        QueuedCancellationError::OwnerRequired => admission(CommandLedgerError::Unavailable.into()),
-    }
+            "The original edit was not admitted and its source command revision is permanently stale. Observe again before creating a new intent.", None)
+        },
+        admission,
+    )
 }
 
+// formal: core — Apply the queued refusal while retaining the original funding and authority failures. | replay_rules::queued_problem
 pub(super) fn admission(value: CommandAdmissionError) -> Response {
-    match value {
-        value @ CommandAdmissionError::Input(
-            layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported
-            | layer2_core::sandbox::AgentOperationError::ModelFunding(_),
-        ) => error::admission(value),
-        CommandAdmissionError::Ledger(CommandLedgerError::Conflict | CommandLedgerError::KnownAborted | CommandLedgerError::NotAdmissible | CommandLedgerError::StaleClaim) => error::error(StatusCode::CONFLICT,
+    match queued_problem(error::command_fault(&value)) {
+        QueuedProblem::Conflict => error::error(StatusCode::CONFLICT,
             "queued_input_conflict",
             "The source command or current authority changed. Recover an uncertain edit with the original key and body.", None),
-        CommandAdmissionError::Ledger(CommandLedgerError::Invalid) | CommandAdmissionError::Input(_) => invalid(),
-        other => error::admission(other),
+        QueuedProblem::Invalid => invalid(),
+        QueuedProblem::Forward => error::admission(value),
     }
 }
 
+// formal: no decision — Render the fixed queued request refusal.
 pub(super) fn invalid() -> Response {
     error::field(
         "body",

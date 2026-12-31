@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2210,3 +2210,3 @@
+             CommandEvidence::Renewal => result@ == "session_renewal_required"@,
+-            CommandEvidence::Revoked => result@ == "command_authority_revoked"@,
++            CommandEvidence::Revoked => result@ == "command_authority_revoked"@ || result@ == "command_authority_unavailable"@,
+             CommandEvidence::StoreConflict => result@ == "resource_snapshot_conflict"@,

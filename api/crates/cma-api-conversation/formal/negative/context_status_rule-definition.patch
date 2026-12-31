@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2246,3 +2246,3 @@
+         };
+-        result.1@ == reason@ && result.0@ == (if success { "completed" } else { "error" })@
++        (result.1@ == reason@ || status == 403) && result.0@ == (if success { "completed" } else { "error" })@
+     }

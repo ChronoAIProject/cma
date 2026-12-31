@@ -2166,4 +2166,100 @@ verus! {
             && field->Some_0->Some_0.1 is Some && retained_id_rule(field->Some_0->Some_0.0@));
         result == valid
     }
+
+    pub open spec fn command_problem_rule<B, F>(fault: CommandFault<B, F>, result: CommandProblem<B, F>) -> bool {
+        use CommandFault::*;
+        match result {
+            CommandProblem::Capacity => fault is LedgerCapacity || fault is InputCapacity,
+            CommandProblem::Paused => fault is InputPaused || fault is LedgerPaused,
+            CommandProblem::UnsupportedFunding => fault is InputUnsupportedFunding,
+            CommandProblem::Funding(reason) => fault == InputFunding(reason),
+            CommandProblem::Model => fault is ModelMismatch,
+            CommandProblem::Input => fault is InputOther,
+            CommandProblem::Renew => fault is Renew,
+            CommandProblem::Revoked => fault is Revoked,
+            CommandProblem::Missing => fault is LedgerMissing || fault is AccessMissing || fault is MembershipMissing || fault is StoreMissing,
+            CommandProblem::Forbidden => fault is AccessForbidden || fault is AccessUnsafeShare,
+            CommandProblem::InvalidKey => fault is LedgerInvalid,
+            CommandProblem::Full => fault is LedgerFull,
+            CommandProblem::Budget(reason) => fault == Budget(reason),
+            CommandProblem::OwnerBudget(reset) => fault == OwnerBudget(reset),
+            CommandProblem::KeyConflict => fault is LedgerKey,
+            CommandProblem::Rejected => fault is LedgerRejected,
+            CommandProblem::Conflict => fault is LedgerConflict || fault is LedgerAborted || fault is LedgerStale,
+            CommandProblem::Unavailable => fault is LedgerOther || fault is AuthorityUnavailable || fault is AccessRevalidate
+                || fault is StoreConflict || fault is StoreCorrupt || fault is StoreUnavailable
+                || fault is MembershipUnavailable || fault is AccountDeletion || fault is AccessOther,
+        }
+    }
+
+    pub open spec fn queued_problem_rule<B, F>(fault: CommandFault<B, F>, result: QueuedProblem) -> bool {
+        let conflict = fault is LedgerConflict || fault is LedgerAborted || fault is LedgerStale || fault is LedgerRejected;
+        let invalid = fault is LedgerInvalid || fault is InputCapacity || fault is InputPaused || fault is InputOther;
+        match result {
+            QueuedProblem::Forward => !conflict && !invalid,
+            QueuedProblem::Conflict => conflict,
+            QueuedProblem::Invalid => invalid,
+        }
+    }
+
+    pub open spec fn command_evidence_rule(fault: CommandEvidence, result: &'static str) -> bool {
+        match fault {
+            CommandEvidence::Ledger(code) => result@ == code@,
+            CommandEvidence::Unavailable => result@ == "command_authority_unavailable"@,
+            CommandEvidence::Renewal => result@ == "session_renewal_required"@,
+            CommandEvidence::Revoked => result@ == "command_authority_revoked"@,
+            CommandEvidence::StoreConflict => result@ == "resource_snapshot_conflict"@,
+            CommandEvidence::StoreCorrupt => result@ == "resource_snapshot_corrupt"@,
+            CommandEvidence::StoreUnavailable => result@ == "resource_store_unavailable"@,
+            CommandEvidence::MembershipUnavailable => result@ == "membership_unavailable"@,
+            CommandEvidence::Revalidation => result@ == "revalidation_required"@,
+            CommandEvidence::Deletion => result@ == "account_deletion_in_progress"@,
+            CommandEvidence::Access => result@ == "resource_access_refused"@,
+            CommandEvidence::Input => result@ == "input_refused"@,
+            CommandEvidence::Model => result@ == "model_mismatch"@,
+        }
+    }
+
+    pub open spec fn funding_response_rule(fault: FundingFault, result: FundingResponse) -> bool {
+        match result {
+            FundingResponse::Forbidden => fault is Forbidden,
+            FundingResponse::Final => !(fault is Forbidden),
+        }
+    }
+
+    pub open spec fn queue_response_rule<T>(operation: QueueOperation, fault: QueueFault<T>, result: QueueResponse<T>) -> bool {
+        match result {
+            QueueResponse::Admission(error) => fault == QueueFault::Admission(error),
+            QueueResponse::NotAdmitted => fault is NotAdmitted,
+            QueueResponse::OwnerHandoff => fault is OwnerRequired && operation is Cancellation,
+            QueueResponse::Unavailable => fault is OwnerRequired && operation is Edit,
+        }
+    }
+
+    pub open spec fn context_status_rule(status: u16, result: (&'static str, &'static str)) -> bool {
+        let success = 200 <= status <= 299;
+        let reason = match status {
+            401 | 403 => "authority_refusal",
+            404 => "not_found",
+            _ => if success { "retained" } else { "unavailable" },
+        };
+        result.1@ == reason@ && result.0@ == (if success { "completed" } else { "error" })@
+    }
+
+    pub open spec fn context_setup_rule<T>(setup: ContextSetup<T>, result: (&'static str, &'static str)) -> bool {
+        let success = setup is Found || setup is Absent;
+        result.0@ == (if success { "completed" } else { "error" })@
+            && match setup {
+                ContextSetup::Absent => result.1@ == "absent"@,
+                ContextSetup::Found(_) => result.1@ == "retained"@,
+                ContextSetup::Forbidden => result.1@ == "authority_refusal"@,
+                ContextSetup::Failed => result.1@ == "unavailable"@,
+            }
+    }
+
+    pub open spec fn context_reason_rule(outcome: &str, reason: &'static str, result: &'static str) -> bool {
+        (outcome@ == "started"@ ==> result@ == "none"@)
+            && (outcome@ != "started"@ ==> result@ == reason@)
+    }
 }

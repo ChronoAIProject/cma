@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4546,3 +4546,3 @@
+ pub fn funding_response(fault: FundingFault) -> FundingResponse {
+-    if matches!(fault, FundingFault::Forbidden) {
++    if matches!(fault, FundingFault::Expired) {
+         FundingResponse::Forbidden

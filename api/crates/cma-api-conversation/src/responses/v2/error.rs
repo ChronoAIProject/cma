@@ -1,3 +1,8 @@
+use crate::replay_rules::{
+    command_evidence, command_problem, funding_response, queue_response, CommandEvidence,
+    CommandFault, CommandProblem, FundingFault, FundingResponse, QueueFault, QueueOperation,
+    QueueResponse,
+};
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -8,7 +13,8 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::{
     agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
-    AgentReadError,
+    model_credit::FundingError,
+    AgentOperationError, AgentReadError,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -282,100 +288,136 @@ pub(super) fn admission_aborted() -> Response {
 
 // Closed categories only. The HTTP response deliberately conceals which
 // credential, membership or resource lookup could not be completed.
+// formal: core — Preserve the exact private reason, including the ledger's own code. | replay_rules::command_evidence
 fn admission_reason(value: &CommandAdmissionError) -> &'static str {
     use CommandAdmissionError::{Access, Authority, Input, Ledger, ModelMismatch};
     use ResourceAccessError::{Membership, Store};
-    match value {
-        Ledger(error) => error.code(),
-        Authority(CommandAuthorizationError::Unavailable) => "command_authority_unavailable",
-        Authority(CommandAuthorizationError::RenewalRequired) => "session_renewal_required",
-        Authority(CommandAuthorizationError::Revoked) => "command_authority_revoked",
-        Access(Store(ResourceAccessStoreError::Conflict)) => "resource_snapshot_conflict",
-        Access(Store(ResourceAccessStoreError::Corrupt)) => "resource_snapshot_corrupt",
-        Access(Store(ResourceAccessStoreError::Unavailable)) => "resource_store_unavailable",
-        Access(Membership(MembershipError::Unavailable)) => "membership_unavailable",
+    let evidence = match value {
+        Ledger(error) => CommandEvidence::Ledger(error.code()),
+        Authority(CommandAuthorizationError::Unavailable) => CommandEvidence::Unavailable,
+        Authority(CommandAuthorizationError::RenewalRequired) => CommandEvidence::Renewal,
+        Authority(CommandAuthorizationError::Revoked) => CommandEvidence::Revoked,
+        Access(Store(ResourceAccessStoreError::Conflict)) => CommandEvidence::StoreConflict,
+        Access(Store(ResourceAccessStoreError::Corrupt)) => CommandEvidence::StoreCorrupt,
+        Access(Store(ResourceAccessStoreError::Unavailable)) => CommandEvidence::StoreUnavailable,
+        Access(Membership(MembershipError::Unavailable)) => CommandEvidence::MembershipUnavailable,
         Access(ResourceAccessError::Access(AccessError::RevalidationRequired)) => {
-            "revalidation_required"
+            CommandEvidence::Revalidation
         }
-        Access(ResourceAccessError::AccountDeletionInProgress) => "account_deletion_in_progress",
-        Access(_) => "resource_access_refused",
-        Input(_) => "input_refused",
-        ModelMismatch => "model_mismatch",
+        Access(ResourceAccessError::AccountDeletionInProgress) => CommandEvidence::Deletion,
+        Access(_) => CommandEvidence::Access,
+        Input(_) => CommandEvidence::Input,
+        ModelMismatch => CommandEvidence::Model,
+    };
+    command_evidence(evidence)
+}
+
+// formal: no decision — Project the original error variants and carry the budget, reset and funding values.
+pub(super) fn command_fault(
+    value: &CommandAdmissionError,
+) -> CommandFault<layer2_core::budget::BudgetError, FundingError> {
+    use AgentOperationError as I;
+    use CommandAdmissionError::{Access, Authority, Input, Ledger, ModelMismatch};
+    use CommandLedgerError as L;
+    use ResourceAccessError::{Membership, Store};
+    match value {
+        Ledger(L::Budget(reason)) => CommandFault::Budget(*reason),
+        Ledger(L::OwnerBudgetExhausted { reset_at }) => CommandFault::OwnerBudget(*reset_at),
+        Ledger(L::AdmissionPaused) => CommandFault::LedgerPaused,
+        Ledger(L::SessionCapacityUnavailable) => CommandFault::LedgerCapacity,
+        Ledger(L::NotFound) => CommandFault::LedgerMissing,
+        Ledger(L::Invalid) => CommandFault::LedgerInvalid,
+        Ledger(L::IdempotencyConflict) => CommandFault::LedgerKey,
+        Ledger(L::Conflict) => CommandFault::LedgerConflict,
+        Ledger(L::KnownAborted) => CommandFault::LedgerAborted,
+        Ledger(L::StaleClaim) => CommandFault::LedgerStale,
+        Ledger(L::NotAdmissible) => CommandFault::LedgerRejected,
+        Ledger(L::QueueFull) => CommandFault::LedgerFull,
+        Ledger(_) => CommandFault::LedgerOther,
+        Input(I::AdmissionPaused) => CommandFault::InputPaused,
+        Input(I::SessionCapacityUnavailable) => CommandFault::InputCapacity,
+        Input(I::ModelFundingUnsupported) => CommandFault::InputUnsupportedFunding,
+        Input(I::ModelFunding(reason)) => CommandFault::InputFunding(*reason),
+        Input(_) => CommandFault::InputOther,
+        ModelMismatch => CommandFault::ModelMismatch,
+        Authority(CommandAuthorizationError::RenewalRequired) => CommandFault::Renew,
+        Authority(CommandAuthorizationError::Revoked) => CommandFault::Revoked,
+        Authority(CommandAuthorizationError::Unavailable) => CommandFault::AuthorityUnavailable,
+        Access(ResourceAccessError::Access(AccessError::NotFound)) => CommandFault::AccessMissing,
+        Access(ResourceAccessError::Access(AccessError::Forbidden)) => {
+            CommandFault::AccessForbidden
+        }
+        Access(ResourceAccessError::Access(AccessError::UnsafeInteractiveShare)) => {
+            CommandFault::AccessUnsafeShare
+        }
+        Access(ResourceAccessError::Access(AccessError::RevalidationRequired)) => {
+            CommandFault::AccessRevalidate
+        }
+        Access(Store(ResourceAccessStoreError::NotFound)) => CommandFault::StoreMissing,
+        Access(Store(ResourceAccessStoreError::Conflict)) => CommandFault::StoreConflict,
+        Access(Store(ResourceAccessStoreError::Corrupt)) => CommandFault::StoreCorrupt,
+        Access(Store(ResourceAccessStoreError::Unavailable)) => CommandFault::StoreUnavailable,
+        Access(Membership(MembershipError::NotMember)) => CommandFault::MembershipMissing,
+        Access(Membership(MembershipError::Unavailable)) => CommandFault::MembershipUnavailable,
+        Access(ResourceAccessError::AccountDeletionInProgress) => CommandFault::AccountDeletion,
+        Access(_) => CommandFault::AccessOther,
     }
 }
 
+// formal: core — Apply the public refusal selected from the original command error. | replay_rules::command_problem
 pub(super) fn admission(value: CommandAdmissionError) -> Response {
     tracing::info!(
         reason = admission_reason(&value),
         "Responses v2 command admission refused"
     );
-    match value {
-        CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable)
-        | CommandAdmissionError::Input(
-            layer2_core::sandbox::AgentOperationError::SessionCapacityUnavailable,
-        ) => session_capacity(),
-        CommandAdmissionError::Ledger(CommandLedgerError::AdmissionPaused)
-        | CommandAdmissionError::Input(
-            layer2_core::sandbox::AgentOperationError::AdmissionPaused,
-        ) => admission_paused(),
-        CommandAdmissionError::Input(
-            layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported,
-        ) => model_funding(layer2_core::sandbox::model_credit::FundingError::Unsupported),
-        CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::ModelFunding(
-            reason,
-        )) => model_funding(reason),
-        CommandAdmissionError::ModelMismatch => field(
+    match command_problem(command_fault(&value)) {
+        CommandProblem::Capacity => session_capacity(),
+        CommandProblem::Paused => admission_paused(),
+        CommandProblem::UnsupportedFunding => model_funding(FundingError::Unsupported),
+        CommandProblem::Funding(reason) => model_funding(reason),
+        CommandProblem::Model => field(
             "model",
             "model_mismatch",
             "model must match the current Agent conversation settings.",
         ),
-        CommandAdmissionError::Input(_) => field(
+        CommandProblem::Input => field(
             "input",
             "invalid_response_input",
             "The Agent accepts bounded text input; this input is invalid or unsupported.",
         ),
-        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => error(
+        CommandProblem::Renew => error(
             StatusCode::UNAUTHORIZED,
             "session_renewal_required",
             "Refresh your sign-in, then retry with the same idempotency key.",
             None,
         ),
-        CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => error(
+        CommandProblem::Revoked => error(
             StatusCode::FORBIDDEN,
             "command_authority_required",
             "Current credential custody does not authorize durable command execution.",
             None,
         ),
-        CommandAdmissionError::Ledger(CommandLedgerError::NotFound)
-        | CommandAdmissionError::Access(ResourceAccessError::Access(AccessError::NotFound))
-        | CommandAdmissionError::Access(ResourceAccessError::Store(
-            ResourceAccessStoreError::NotFound,
-        ))
-        | CommandAdmissionError::Access(ResourceAccessError::Membership(
-            MembershipError::NotMember,
-        )) => missing(),
-        CommandAdmissionError::Access(ResourceAccessError::Access(
-            AccessError::Forbidden | AccessError::UnsafeInteractiveShare,
-        )) => forbidden(),
-        CommandAdmissionError::Ledger(CommandLedgerError::Invalid) => field(
+        CommandProblem::Missing => missing(),
+        CommandProblem::Forbidden => forbidden(),
+        CommandProblem::InvalidKey => field(
             "Idempotency-Key",
             "invalid_idempotency_key",
             "Idempotency-Key must contain 1 to 256 bytes without control characters.",
         ),
-        CommandAdmissionError::Ledger(CommandLedgerError::QueueFull) => error(
+        CommandProblem::Full => error(
             StatusCode::TOO_MANY_REQUESTS,
             "agent_command_queue_full",
             "The Agent command queue is full. Retry the same request after capacity is available.",
             None,
         ),
         // A final 402: the helper adds Retry-After only to 429 and 503.
-        CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => error(
+        CommandProblem::Budget(reason) => error(
             StatusCode::PAYMENT_REQUIRED,
             reason.code(),
             reason.guidance(),
             None,
         ),
-        CommandAdmissionError::Ledger(CommandLedgerError::OwnerBudgetExhausted { reset_at }) => {
+        CommandProblem::OwnerBudget(reset_at) => {
             error(
                 StatusCode::PAYMENT_REQUIRED,
                 layer2_core::budget::BudgetError::OwnerExhausted.code(),
@@ -383,29 +425,25 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
                 None,
             )
         }
-        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => error(
+        CommandProblem::KeyConflict => error(
             StatusCode::CONFLICT,
             "agent_command_key_conflict",
             "This idempotency key already identifies different input.",
             Some("Idempotency-Key"),
         ),
-        CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible) => error(
+        CommandProblem::Rejected => error(
             StatusCode::CONFLICT,
             "agent_command_not_admissible",
             "This request was not admitted. Its answer or Agent is no longer eligible.",
             None,
         ),
-        CommandAdmissionError::Ledger(
-            CommandLedgerError::Conflict
-            | CommandLedgerError::KnownAborted
-            | CommandLedgerError::StaleClaim,
-        ) => error(
+        CommandProblem::Conflict => error(
             StatusCode::CONFLICT,
             "agent_command_admission_conflict",
             "The Agent cannot admit the request from this observation. Check for a receipt using the same key.",
             None,
         ),
-        _ => unavailable(),
+        CommandProblem::Unavailable => unavailable(),
     }
 }
 
@@ -419,8 +457,20 @@ fn forbidden() -> Response {
     )
 }
 
-fn model_funding(reason: layer2_core::sandbox::model_credit::FundingError) -> Response {
-    if reason == layer2_core::sandbox::model_credit::FundingError::Forbidden {
+// formal: core — Return a forbidden refusal or a final funding response without retry guidance. | replay_rules::funding_response
+fn model_funding(reason: FundingError) -> Response {
+    let fault = match reason {
+        FundingError::Forbidden => FundingFault::Forbidden,
+        FundingError::Unsupported => FundingFault::Unsupported,
+        FundingError::Insufficient => FundingFault::Insufficient,
+        FundingError::Unavailable => FundingFault::Unavailable,
+        FundingError::Expired => FundingFault::Expired,
+        FundingError::BindingChanged => FundingFault::BindingChanged,
+        FundingError::NoReservation => FundingFault::NoReservation,
+        FundingError::CheckpointChanged => FundingFault::CheckpointChanged,
+        FundingError::ReconciliationRequired => FundingFault::ReconciliationRequired,
+    };
+    if funding_response(fault) == FundingResponse::Forbidden {
         return forbidden();
     }
     let (status, _, message, code) = crate::model_funding_problem::projection(reason);
@@ -428,6 +478,38 @@ fn model_funding(reason: layer2_core::sandbox::model_credit::FundingError) -> Re
     // A funding outcome cannot authorize resending an uncertain original intent.
     response.headers_mut().remove("retry-after");
     response
+}
+
+// formal: core — Preserve the original command failure or route the owner handoff for this operation. | replay_rules::queue_response
+pub(super) fn queued_refusal(
+    operation: QueueOperation,
+    value: layer2_core::sandbox::agent_io::QueuedCancellationError,
+    rejected: fn() -> Response,
+    admission: fn(CommandAdmissionError) -> Response,
+) -> Response {
+    use layer2_core::sandbox::agent_io::QueuedCancellationError;
+    let fault = match value {
+        QueuedCancellationError::Admission(value) => QueueFault::Admission(value),
+        QueuedCancellationError::NotAdmitted => QueueFault::NotAdmitted,
+        QueuedCancellationError::OwnerRequired => QueueFault::OwnerRequired,
+    };
+    match queue_response(operation, fault) {
+        QueueResponse::Admission(value) => admission(value),
+        QueueResponse::NotAdmitted => rejected(),
+        QueueResponse::Unavailable => admission(CommandLedgerError::Unavailable.into()),
+        QueueResponse::OwnerHandoff => {
+            let mut response = error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "agent_owner_unavailable",
+                "The Agent owner is temporarily unavailable. Retry with the original cancellation key and body.",
+                None,
+            );
+            response
+                .extensions_mut()
+                .insert(super::QueuedCancellationNeedsOwner);
+            response
+        }
+    }
 }
 
 #[cfg(test)]
