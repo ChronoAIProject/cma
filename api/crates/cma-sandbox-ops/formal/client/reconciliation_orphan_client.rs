@@ -24,7 +24,7 @@ pub fn check_retain_orphan_runtime_rule() {
     };
     let equal_non_native = retain_orphan_runtime(&authority, b"remote:old", 7);
     assert(!equal_non_native); // checks retain_orphan_runtime_rule with reconciliation_orphan_client::check_retain_orphan_runtime_rule in reconciliation_orphan_runtime::retained_runtime_edges_match_durable_authority
-    let owned_native = retain_orphan_runtime(&authority, b"agent-sandbox:old", 6);
+    let owned_native = retain_orphan_runtime(&authority, b"agent-sandbox:", 6);
     assert(owned_native);
     let future = retain_orphan_runtime(&authority, b"remote:future", 8);
     assert(future);
