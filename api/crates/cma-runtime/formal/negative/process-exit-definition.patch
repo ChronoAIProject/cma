@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -43,1 +43,1 @@
+-    exited <==> ((status == 0 && signal != 0) || (status != 0 && error == Some(no_child)))
++    exited ==> ((status == 0 && signal != 0) || (status != 0 && error == Some(no_child)))

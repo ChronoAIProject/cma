@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -70,1 +70,1 @@
+-    &&& (selected is None) <==> launch_state == closed
++    &&& (selected is None) ==> launch_state == closed

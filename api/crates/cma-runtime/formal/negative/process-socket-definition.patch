@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -26,1 +26,1 @@
+-    current <==> socket && visible == pinned
++    current ==> socket && visible == pinned

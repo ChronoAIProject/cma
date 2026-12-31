@@ -1,3 +1,5 @@
+#[path = "boundary/desktop_process_identity.rs"]
+mod desktop_process_identity;
 #[path = "boundary/conversation_admission.rs"]
 mod conversation_admission;
 #[path = "boundary/attachment_rules.rs"]

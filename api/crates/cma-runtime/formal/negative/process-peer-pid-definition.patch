@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -34,1 +34,1 @@
+-    &&& (peer is Some) <==> (credential matches Some(pid) && pid >= 1)
++    &&& (peer is Some) ==> (credential matches Some(pid) && pid >= 1)

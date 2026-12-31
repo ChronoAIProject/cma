@@ -27,3 +27,5 @@ pub mod skill_install_policy;
 pub mod proxy_path;
 pub mod upstream_route;
 pub mod workspace_receipt_path;
+#[path = "desktop_process/identity.rs"]
+pub mod desktop_process_identity;

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& (retained is Some) <==> (process.0, process.1, process.2) == (supervisor, pid, pid)
++    &&& (retained is Some) ==> (process.0, process.1, process.2) == (supervisor, pid, pid)

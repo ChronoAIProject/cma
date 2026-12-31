@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity.rs
++++ b/src/desktop_process/identity.rs
+@@ -47,1 +47,1 @@
+-    socket && visible.0 == pinned.0 && visible.1 == pinned.1
++    socket && visible.0 == pinned.1 && visible.1 == pinned.0

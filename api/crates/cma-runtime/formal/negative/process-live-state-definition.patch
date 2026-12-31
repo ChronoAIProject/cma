@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -17,1 +17,1 @@
+-    live <==> !dead.contains(state@)
++    live ==> !dead.contains(state@)
