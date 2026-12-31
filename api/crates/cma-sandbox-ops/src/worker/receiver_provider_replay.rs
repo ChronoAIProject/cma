@@ -6,10 +6,12 @@ use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect
 use cma_operation_runner::{
     fenced_timeout::Confirmed,
     receiver::{
-        cold_rollback_step, image_rollback_read, provider_permit_replay, ColdRollbackEvidence,
-        ColdRollbackRead, ImageRollbackRead, ProviderPermit, RollbackAnchor,
+        cold_rollback_step, image_rollback_read, provider_permit_replay, provider_replay_read,
+        ColdRollbackEvidence, ColdRollbackRead, ImageRollbackRead, ProviderPermit,
+        ProviderReplayRead, RollbackAnchor,
     },
 };
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 // formal: blocked — Poll the rollback journal, detached Claim and retained Claim guard in the exact selected order. | Store futures | cold_rollback_step | receiver_provider_replay::cold_rollback_reads_stop_at_the_first_evidence_or_store_error
 pub async fn cold_rollback_evidence<E>(
@@ -85,4 +87,46 @@ fn accepted_image_permit<Permit>(
         Confirmed::Superseded => ProviderPermit::Superseded,
     };
     provider_permit_replay(effect, observed)
+}
+
+#[derive(Clone)]
+pub enum ProviderReplay<Transition, Image> {
+    ColdAllocation,
+    CreateRollback,
+    Pause(Transition),
+    Revive(Transition),
+    ImageUpdate(ImageUpdateEffect, Image),
+}
+
+// formal: blocked — Poll only the durable replay source selected for the original operation kind and phase. | Store futures | provider_replay_read | receiver_provider_replay::provider_replay_polls_only_the_admitted_source
+pub async fn read_provider_replay<Transition, Image, Error, ImageRead>(
+    operation: (MajorOpKind, OpExecPhase),
+    cold_rollback: impl Future<Output = Result<bool, Error>>,
+    prepared_rollback: impl Future<Output = Result<bool, Error>>,
+    cold_allocation: impl Future<Output = Result<bool, Error>>,
+    pause: impl Future<Output = Result<Option<Transition>, Error>>,
+    revive: impl Future<Output = Result<Option<Transition>, Error>>,
+    image: impl FnOnce(bool) -> ImageRead,
+) -> Result<Option<ProviderReplay<Transition, Image>>, Error>
+where
+    ImageRead: Future<Output = Result<Option<(ImageUpdateEffect, Image)>, Error>>,
+{
+    use ProviderReplayRead::*;
+    Ok(match provider_replay_read(operation.0, operation.1) {
+        ColdRollback => cold_rollback
+            .await?
+            .then_some(ProviderReplay::CreateRollback),
+        PreparedRollback => prepared_rollback
+            .await?
+            .then_some(ProviderReplay::CreateRollback),
+        ColdAllocation => cold_allocation
+            .await?
+            .then_some(ProviderReplay::ColdAllocation),
+        Pause => pause.await?.map(ProviderReplay::Pause),
+        Revive => revive.await?.map(ProviderReplay::Revive),
+        ImageUpdate { rollback } => image(rollback)
+            .await?
+            .map(|(effect, permit)| ProviderReplay::ImageUpdate(effect, permit)),
+        NoReplay => None,
+    })
 }

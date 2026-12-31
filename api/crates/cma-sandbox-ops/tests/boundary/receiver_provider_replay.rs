@@ -193,3 +193,139 @@ async fn image_replay_keeps_anchor_and_target_reads_in_order() {
         assert_eq!(observed.into_inner().as_slice(), reads);
     }
 }
+
+#[tokio::test]
+async fn provider_replay_polls_only_the_admitted_source() {
+    use cma_sandbox_domain::lease::{MajorOpKind::*, OpExecPhase::*};
+    use cma_sandbox_ops::worker::receiver_provider_replay::{read_provider_replay, ProviderReplay};
+    use std::cell::RefCell;
+
+    async fn read<T>(
+        calls: &RefCell<Vec<&'static str>>,
+        port: &'static str,
+        result: Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        calls.borrow_mut().push(port);
+        result
+    }
+
+    let cases = [
+        (
+            ProvisionSandbox,
+            FencingRollback,
+            Ok(true),
+            Ok("create"),
+            &["cold-rollback"][..],
+        ),
+        (
+            ProvisionSandbox,
+            FencingRollback,
+            Ok(false),
+            Ok("none"),
+            &["cold-rollback"][..],
+        ),
+        (
+            ProvisionSandbox,
+            FencingRollback,
+            Err("store failed"),
+            Err("store failed"),
+            &["cold-rollback"][..],
+        ),
+        (
+            ClaimPreparedSandbox,
+            FencingRollback,
+            Ok(true),
+            Ok("create"),
+            &["prepared-rollback"][..],
+        ),
+        (
+            ProvisionSandbox,
+            Executing,
+            Ok(true),
+            Ok("allocation"),
+            &["cold-allocation"][..],
+        ),
+        (
+            PauseSandbox,
+            Executing,
+            Ok(true),
+            Ok("pause permit"),
+            &["pause"][..],
+        ),
+        (
+            ReviveSandbox,
+            FencingRollback,
+            Ok(true),
+            Ok("revive permit"),
+            &["revive"][..],
+        ),
+        (
+            UpdateSandboxImage,
+            Executing,
+            Ok(true),
+            Ok("image target"),
+            &["image-forward"][..],
+        ),
+        (
+            UpdateSandboxImage,
+            FencingRollback,
+            Ok(true),
+            Ok("image anchor"),
+            &["image-rollback"][..],
+        ),
+        (
+            ClaimPreparedSandbox,
+            Executing,
+            Ok(true),
+            Ok("none"),
+            &[][..],
+        ),
+        (StopAgent, Executing, Ok(true), Ok("none"), &[][..]),
+    ];
+    for (operation, phase, journal, expected, ports) in cases {
+        use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
+
+        let calls = RefCell::new(Vec::new());
+        let replay = read_provider_replay(
+            (operation, phase),
+            read(&calls, "cold-rollback", journal),
+            read(&calls, "prepared-rollback", Ok(true)),
+            read(&calls, "cold-allocation", Ok(true)),
+            read(&calls, "pause", Ok(Some("pause permit"))),
+            read(&calls, "revive", Ok(Some("revive permit"))),
+            |rollback| {
+                if rollback {
+                    read(
+                        &calls,
+                        "image-rollback",
+                        Ok(Some((ImageUpdateEffect::StartAnchor, "image anchor"))),
+                    )
+                } else {
+                    read(
+                        &calls,
+                        "image-forward",
+                        Ok(Some((ImageUpdateEffect::StartTarget, "image target"))),
+                    )
+                }
+            },
+        )
+        .await;
+        let actual = replay.map(|replay| match replay {
+            Some(ProviderReplay::ColdAllocation) => "allocation",
+            Some(ProviderReplay::CreateRollback) => "create",
+            Some(ProviderReplay::Pause(permit) | ProviderReplay::Revive(permit)) => permit,
+            Some(ProviderReplay::ImageUpdate(effect, "image target")) => {
+                assert_eq!(effect.key(), "update.start_target");
+                "image target"
+            }
+            Some(ProviderReplay::ImageUpdate(effect, "image anchor")) => {
+                assert_eq!(effect.key(), "update.start_anchor");
+                "image anchor"
+            }
+            Some(ProviderReplay::ImageUpdate(_, permit)) => panic!("unexpected permit: {permit}"),
+            None => "none",
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner().as_slice(), ports);
+    }
+}
