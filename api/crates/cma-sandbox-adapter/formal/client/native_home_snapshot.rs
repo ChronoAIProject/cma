@@ -46,4 +46,78 @@ pub fn ready_requires_a_returned_handle() {
     assert(waiting && ready && !missing); // checks snapshot_has_ready_handle_rule with native_home_snapshot::ready_requires_a_returned_handle in native_home_snapshot::snapshot_validation_preserves_typed_refusals
 }
 
+pub fn snapshot_labels_have_bounded_alphanumeric_ends() {
+    let max = snapshot_label_syntax(63, Some(b'A'), Some(b'9'));
+    let long = snapshot_label_syntax(64, Some(b'A'), Some(b'9'));
+    let dot = snapshot_label_syntax(2, Some(b'.'), Some(b'9'));
+    let none = snapshot_label_syntax(1, None, Some(b'9'));
+    assert(max && !long && !dot && !none); // checks snapshot_label_syntax_rule with native_home_snapshot::snapshot_labels_have_bounded_alphanumeric_ends in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_labels_use_the_original_ascii_alphabet() {
+    let dot = snapshot_label_byte(b'.');
+    let underscore = snapshot_label_byte(b'_');
+    let hyphen = snapshot_label_byte(b'-');
+    let upper = snapshot_label_byte(b'A');
+    let slash = snapshot_label_byte(b'/');
+    assert(dot && underscore && hyphen && upper && !slash); // checks snapshot_label_byte_rule with native_home_snapshot::snapshot_labels_use_the_original_ascii_alphabet in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_domains_require_all_labels_within_the_byte_limit() {
+    let max = snapshot_subdomain(253, true);
+    let long = snapshot_subdomain(254, true);
+    let empty_label = snapshot_subdomain(5, false);
+    let empty = snapshot_subdomain(0, true);
+    assert(max && !long && !empty_label && !empty); // checks snapshot_subdomain_rule with native_home_snapshot::snapshot_domains_require_all_labels_within_the_byte_limit in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_identity_rejects_control_and_trim_changes() {
+    proof { reveal_strlit("id"); reveal_strlit(" id"); reveal_strlit(""); }
+    let exact = snapshot_identity_text("id", "id", false);
+    let control = snapshot_identity_text("id", "id", true);
+    let trimmed = snapshot_identity_text(" id", "id", false);
+    let empty = snapshot_identity_text("", "", false);
+    assert(exact && !control && !trimmed && !empty); // checks snapshot_identity_text_rule with native_home_snapshot::snapshot_identity_rejects_control_and_trim_changes in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn only_existing_object_conflict_enters_snapshot_readback() {
+    proof { reveal_strlit("AlreadyExists"); reveal_strlit("Conflict"); }
+    let exists = snapshot_already_exists(409, "AlreadyExists");
+    let conflict = snapshot_already_exists(409, "Conflict");
+    let wrong_status = snapshot_already_exists(400, "AlreadyExists");
+    assert(exists && !conflict && !wrong_status); // checks snapshot_already_exists_rule with native_home_snapshot::only_existing_object_conflict_enters_snapshot_readback in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_fields_match_each_actual_value() {
+    proof { reveal_strlit("one"); reveal_strlit("two"); reveal_strlit("three"); reveal_strlit("foreign"); }
+    let expected = ("one", "two", "three");
+    let exact = snapshot_exact_fields((Some("one"), Some("two"), Some("three")), expected);
+    let wrong_first = snapshot_exact_fields((Some("foreign"), Some("two"), Some("three")), expected);
+    let wrong_second = snapshot_exact_fields((Some("one"), Some("foreign"), Some("three")), expected);
+    let wrong_third = snapshot_exact_fields((Some("one"), Some("two"), Some("foreign")), expected);
+    let omitted = snapshot_exact_fields((Some("one"), Some("two"), None), expected);
+    assert(exact && !wrong_first && !wrong_second && !wrong_third && !omitted); // checks snapshot_exact_fields_rule with native_home_snapshot::snapshot_fields_match_each_actual_value in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_object_requires_original_identity_without_an_owner() {
+    proof { reveal_strlit("namespace"); reveal_strlit("name"); reveal_strlit("uid"); reveal_strlit(""); reveal_strlit("wrong"); }
+    let expected = ("namespace", "name");
+    let seen = (Some("namespace"), Some("name"), Some("uid"));
+    let exact = snapshot_object_identity(seen, expected, false, false);
+    let deleting = snapshot_object_identity(seen, expected, true, false);
+    let owned = snapshot_object_identity(seen, expected, false, true);
+    let missing_uid = snapshot_object_identity((Some("namespace"), Some("name"), Some("")), expected, false, false);
+    let unrelated = snapshot_object_identity((Some("namespace"), Some("wrong"), Some("uid")), expected, false, false);
+    assert(exact && !deleting && !owned && !missing_uid && !unrelated); // checks snapshot_object_identity_rule with native_home_snapshot::snapshot_object_requires_original_identity_without_an_owner in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
+pub fn snapshot_requires_request_annotation_and_equal_spec() {
+    proof { reveal_strlit("request"); reveal_strlit("foreign"); }
+    let match_all = snapshot_request_matches(Some("request"), "request", true);
+    let different_spec = snapshot_request_matches(Some("request"), "request", false);
+    let different_request = snapshot_request_matches(Some("foreign"), "request", true);
+    let missing = snapshot_request_matches(None, "request", true);
+    assert(match_all && !different_spec && !different_request && !missing); // checks snapshot_request_matches_rule with native_home_snapshot::snapshot_requires_request_annotation_and_equal_spec in native_home_snapshot::snapshot_validation_preserves_typed_refusals
+}
+
 }

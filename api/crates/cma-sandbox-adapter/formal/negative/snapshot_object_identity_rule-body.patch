@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -91,3 +91,2 @@
+     !deleting
+-        && !owned
+         && matches!(observed, (Some(namespace), Some(name), Some(uid))

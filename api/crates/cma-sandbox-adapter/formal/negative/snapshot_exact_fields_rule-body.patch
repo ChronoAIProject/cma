@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -80,3 +80,3 @@
+     matches!(observed, (Some(name), Some(namespace), Some(uid))
+-        if name == expected.0 && namespace == expected.1 && uid == expected.2)
++        if name == expected.0 && namespace == expected.1)
+ }

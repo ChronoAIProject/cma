@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn snapshot_label_byte_rule(byte: u8, result: bool) -> bool {
+-    result <==> snapshot_ascii_alphanumeric(byte) || byte == 45 || byte == 95 || byte == 46
++    result <==> snapshot_ascii_alphanumeric(byte) || byte == 45 || byte == 95
+ }

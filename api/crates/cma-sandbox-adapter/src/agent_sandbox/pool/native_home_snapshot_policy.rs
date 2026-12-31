@@ -42,3 +42,59 @@ pub fn snapshot_content_lookup(content: Option<&str>, ready: bool) -> SnapshotCo
 pub fn snapshot_has_ready_handle(ready: bool, handle: Option<&str>) -> bool {
     !ready || handle.is_some()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_label_syntax_rule(bytes, first, last, result)))]
+pub fn snapshot_label_syntax(bytes: usize, first: Option<u8>, last: Option<u8>) -> bool {
+    1 <= bytes
+        && bytes <= 63
+        && matches!(first, Some(first) if first.is_ascii_alphanumeric())
+        && matches!(last, Some(last) if last.is_ascii_alphanumeric())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_label_byte_rule(byte, result)))]
+pub fn snapshot_label_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_subdomain_rule(bytes, labels_valid, result)))]
+pub fn snapshot_subdomain(bytes: usize, labels_valid: bool) -> bool {
+    1 <= bytes && bytes <= 253 && labels_valid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_identity_text_rule(value, trimmed, contains_control, result)))]
+pub fn snapshot_identity_text(value: &str, trimmed: &str, contains_control: bool) -> bool {
+    !value.is_empty() && value == trimmed && !contains_control
+}
+
+// Kubernetes API StatusReasonAlreadyExists uses HTTP 409.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_already_exists_rule(code, reason, result)))]
+pub fn snapshot_already_exists(code: u16, reason: &str) -> bool {
+    code == 409 && reason == "AlreadyExists"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_exact_fields_rule(observed, expected, result)))]
+pub fn snapshot_exact_fields(
+    observed: (Option<&str>, Option<&str>, Option<&str>),
+    expected: (&str, &str, &str),
+) -> bool {
+    matches!(observed, (Some(name), Some(namespace), Some(uid))
+        if name == expected.0 && namespace == expected.1 && uid == expected.2)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_object_identity_rule(observed, expected, deleting, owned, result)))]
+pub fn snapshot_object_identity(
+    observed: (Option<&str>, Option<&str>, Option<&str>),
+    expected: (&str, &str),
+    deleting: bool,
+    owned: bool,
+) -> bool {
+    !deleting
+        && !owned
+        && matches!(observed, (Some(namespace), Some(name), Some(uid))
+            if namespace == expected.0 && name == expected.1 && !uid.is_empty())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_request_matches_rule(observed, expected, same_spec, result)))]
+pub fn snapshot_request_matches(observed: Option<&str>, expected: &str, same_spec: bool) -> bool {
+    same_spec && matches!(observed, Some(annotation) if annotation == expected)
+}

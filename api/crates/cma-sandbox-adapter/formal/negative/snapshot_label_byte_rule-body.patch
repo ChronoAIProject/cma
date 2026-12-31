@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -55,3 +55,3 @@
+ pub fn snapshot_label_byte(byte: u8) -> bool {
+-    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
++    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -72,3 +72,3 @@
+ ) -> bool {
+-    result <==> !deleting && !owned && match observed {
++    result <==> !deleting && match observed {
+         (Some(namespace), Some(name), Some(uid)) => namespace@ == expected.0@ && name@ == expected.1@ && uid@.len() > 0,

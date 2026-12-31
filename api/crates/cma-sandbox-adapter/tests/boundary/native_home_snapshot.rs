@@ -3,8 +3,9 @@ use cma_sandbox_adapter::{
         snapshot_ready_progress, snapshot_requires_source, snapshot_retains_evidence,
     },
     native_home_snapshot_validation::{
-        desired_snapshot, desired_spec, object_reports_cut, observe_snapshot, validate_content,
-        validate_snapshot, SnapshotExpectation,
+        desired_snapshot, desired_spec, dns_subdomain, identity_value, is_already_exists,
+        label_value, object_reports_cut, observe_snapshot, validate_content, validate_snapshot,
+        SnapshotExpectation,
     },
 };
 use http::{Request, Response};
@@ -29,7 +30,38 @@ async fn snapshot_validation_preserves_typed_refusals() {
         spec: desired_spec("retain", "home"),
     };
     let mut object = desired_snapshot(&expected).unwrap();
+    assert_eq!(
+        validate_snapshot(&object, &expected).err(),
+        Some("native home snapshot identity changed")
+    );
     object.metadata.uid = Some("snapshot-uid".into());
+    assert!(label_value("a_B.c-9"));
+    assert!(label_value(&"a".repeat(63)));
+    assert!(!label_value(&"a".repeat(64)));
+    assert!(!label_value("_bad"));
+    assert!(!label_value("bad/label"));
+    let label = "a".repeat(63);
+    let stem = format!("{label}.{label}.{label}.");
+    assert!(dns_subdomain(&format!("{stem}{}", "b".repeat(61))));
+    assert!(!dns_subdomain(&format!("{stem}{}", "b".repeat(62))));
+    assert!(!dns_subdomain("part..part"));
+    assert!(identity_value("provider/id"));
+    assert!(!identity_value(" provider/id"));
+    assert!(!identity_value("provider\u{0085}id"));
+    for (code, reason, accepted) in [
+        (409, "AlreadyExists", true),
+        (409, "Conflict", false),
+        (404, "AlreadyExists", false),
+    ] {
+        let error: kube::core::Status = serde_json::from_value(json!({
+            "status":"Failure","message":"fixture","reason":reason,"code":code
+        }))
+        .unwrap();
+        assert_eq!(
+            is_already_exists(&kube::Error::Api(Box::new(error))),
+            accepted
+        );
+    }
     let duration = "2025-01-01T00:00:00Z";
     assert!(!object_reports_cut(&object).unwrap());
     assert!(snapshot_requires_source(None));

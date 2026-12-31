@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -98,3 +98,3 @@
+ pub fn snapshot_request_matches(observed: Option<&str>, expected: &str, same_spec: bool) -> bool {
+-    same_spec && matches!(observed, Some(annotation) if annotation == expected)
++    matches!(observed, Some(annotation) if annotation == expected)
+ }

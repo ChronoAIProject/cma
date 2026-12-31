@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -60,3 +60,3 @@
+ pub fn snapshot_subdomain(bytes: usize, labels_valid: bool) -> bool {
+-    1 <= bytes && bytes <= 253 && labels_valid
++    1 <= bytes && bytes <= 253
+ }

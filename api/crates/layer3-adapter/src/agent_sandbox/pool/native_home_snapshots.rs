@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use cma_sandbox_adapter::native_home_snapshot_validation::{
     BACKUP_ID_LABEL, BACKUP_OF_LABEL, REQUEST_ANNOTATION,
 };
-#[cfg(test)]
-use serde_json::json;
 
 /// The source identity is frozen before a native backup effect is attempted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    result <==> same_spec && match observed {
++    result <==> match observed {
+         Some(annotation) => annotation@ == expected@,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn snapshot_identity_text_rule(value: &str, trimmed: &str, contains_control: bool, result: bool) -> bool {
+-    result <==> value@.len() > 0 && value@ == trimmed@ && !contains_control
++    result <==> value@.len() > 0 && value@ == trimmed@
+ }

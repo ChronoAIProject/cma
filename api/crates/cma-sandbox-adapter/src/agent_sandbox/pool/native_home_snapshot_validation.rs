@@ -1,9 +1,11 @@
 //! Kubernetes observation of the original native Home snapshot.
 use super::native_home_snapshot_policy::{
-    snapshot_content_lookup, snapshot_has_ready_handle, SnapshotContentLookup,
+    snapshot_already_exists, snapshot_content_lookup, snapshot_exact_fields,
+    snapshot_has_ready_handle, snapshot_identity_text, snapshot_label_byte, snapshot_label_syntax,
+    snapshot_object_identity, snapshot_request_matches, snapshot_subdomain, SnapshotContentLookup,
 };
 pub use cma_runtime_wire::agent_sandbox::model::dns_label;
-use kube::{api::DynamicObject, Api};
+use kube::{api::DynamicObject, Api, ResourceExt};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
@@ -81,40 +83,34 @@ pub fn validate_snapshot(
     expected: &SnapshotExpectation<'_>,
 ) -> Result<SnapshotFacts, &'static str> {
     let metadata = &snapshot.metadata;
-    if metadata.namespace.as_deref() != Some(expected.namespace)
-        || metadata.name.as_deref() != Some(expected.name.as_str())
-        || metadata.uid.as_deref().is_none_or(str::is_empty)
-        || metadata.deletion_timestamp.is_some()
-        || metadata
+    let labels = snapshot.labels();
+    if !snapshot_object_identity(
+        (
+            metadata.namespace.as_deref(),
+            metadata.name.as_deref(),
+            metadata.uid.as_deref(),
+        ),
+        (expected.namespace, &expected.name),
+        metadata.deletion_timestamp.is_some(),
+        metadata
             .owner_references
             .as_ref()
-            .is_some_and(|owners| !owners.is_empty())
-        || metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(MANAGED_LABEL))
-            .map(String::as_str)
-            != Some(expected.deployment)
-        || metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(BACKUP_OF_LABEL))
-            .map(String::as_str)
-            != Some(expected.backup_of)
-        || metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(BACKUP_ID_LABEL))
-            .map(String::as_str)
-            != Some(expected.backup_id)
-        || metadata
-            .annotations
-            .as_ref()
-            .and_then(|annotations| annotations.get(REQUEST_ANNOTATION))
-            .map(String::as_str)
-            != Some(expected.request_json.as_str())
-        || snapshot.data.get("spec") != Some(&expected.spec)
-    {
+            .is_some_and(|owners| !owners.is_empty()),
+    ) || !snapshot_exact_fields(
+        (
+            labels.get(MANAGED_LABEL).map(String::as_str),
+            labels.get(BACKUP_OF_LABEL).map(String::as_str),
+            labels.get(BACKUP_ID_LABEL).map(String::as_str),
+        ),
+        (expected.deployment, expected.backup_of, expected.backup_id),
+    ) || !snapshot_request_matches(
+        snapshot
+            .annotations()
+            .get(REQUEST_ANNOTATION)
+            .map(String::as_str),
+        &expected.request_json,
+        snapshot.data.get("spec") == Some(&expected.spec),
+    ) {
         return Err("native home snapshot identity changed");
     }
     let uid = metadata.uid.clone().unwrap_or_default();
@@ -174,10 +170,14 @@ pub fn validate_content(
         .pointer("/spec/volumeSnapshotRef")
         .and_then(Value::as_object)
         .ok_or("native snapshot content reference is malformed")?;
-    if reference.get("name").and_then(Value::as_str) != Some(snapshot_name)
-        || reference.get("namespace").and_then(Value::as_str) != Some(namespace)
-        || reference.get("uid").and_then(Value::as_str) != Some(snapshot_uid)
-    {
+    if !snapshot_exact_fields(
+        (
+            reference.get("name").and_then(Value::as_str),
+            reference.get("namespace").and_then(Value::as_str),
+            reference.get("uid").and_then(Value::as_str),
+        ),
+        (snapshot_name, namespace, snapshot_uid),
+    ) {
         return Err("native snapshot content points to another snapshot");
     }
     let status = match content.data.get("status") {
@@ -271,31 +271,22 @@ pub fn snapshot_name(request: SnapshotNameInput<'_>) -> String {
 
 // formal: blocked — Qualify the actual Kubernetes label bytes. | ASCII byte classification | Keep the original length, alphabet and alphanumeric ends. | native_home_snapshot::snapshot_validation_preserves_typed_refusals
 pub fn label_value(value: &str) -> bool {
-    (1..=63).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && value
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && value
-            .as_bytes()
-            .last()
-            .is_some_and(u8::is_ascii_alphanumeric)
+    let bytes = value.as_bytes();
+    snapshot_label_syntax(bytes.len(), bytes.first().copied(), bytes.last().copied())
+        && bytes.iter().copied().all(snapshot_label_byte)
 }
 
 // formal: blocked — Check each label using the original DNS grammar. | Rust split and verified Wire DNS label predicate | Refuse empty names, empty labels and lengths above 253 bytes. | native_home_snapshot::snapshot_validation_preserves_typed_refusals
 pub fn dns_subdomain(value: &str) -> bool {
-    (1..=253).contains(&value.len()) && value.split('.').all(dns_label)
+    snapshot_subdomain(value.len(), value.split('.').all(dns_label))
 }
 
 // formal: blocked — Qualify the exact provider identity text. | Unicode whitespace and control classification | Refuse empty identities, trim differences and any control character. | native_home_snapshot::snapshot_validation_preserves_typed_refusals
 pub fn identity_value(value: &str) -> bool {
-    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+    snapshot_identity_text(value, value.trim(), value.chars().any(char::is_control))
 }
 
 // formal: blocked — Identify the original Kubernetes create conflict that permits readback. | kube Error API response | Only 409 AlreadyExists reaches the existing named readback. | native_home_snapshot::snapshot_validation_preserves_typed_refusals
 pub fn is_already_exists(error: &kube::Error) -> bool {
-    matches!(error, kube::Error::Api(response) if response.code == 409 && response.reason == "AlreadyExists")
+    matches!(error, kube::Error::Api(response) if snapshot_already_exists(response.code, &response.reason))
 }

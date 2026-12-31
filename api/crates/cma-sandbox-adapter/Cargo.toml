@@ -846,6 +846,10 @@ items = [
     "native_home_snapshot_policy::snapshot_retains_evidence", "native_home_snapshot_policy::snapshot_ready_progress",
     "native_home_snapshot_policy::snapshot_requires_source", "native_home_snapshot_policy::snapshot_content_lookup",
     "native_home_snapshot_policy::snapshot_has_ready_handle",
+    "native_home_snapshot_policy::snapshot_label_syntax", "native_home_snapshot_policy::snapshot_label_byte",
+    "native_home_snapshot_policy::snapshot_subdomain", "native_home_snapshot_policy::snapshot_identity_text",
+    "native_home_snapshot_policy::snapshot_already_exists", "native_home_snapshot_policy::snapshot_exact_fields",
+    "native_home_snapshot_policy::snapshot_object_identity", "native_home_snapshot_policy::snapshot_request_matches",
 ]
 
 [[package.metadata.cma.does_not]]

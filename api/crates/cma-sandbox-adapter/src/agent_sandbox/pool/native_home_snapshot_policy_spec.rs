@@ -31,4 +31,58 @@ pub open spec fn snapshot_has_ready_handle_rule(ready: bool, handle: Option<&str
     result <==> (ready ==> handle.is_some())
 }
 
+pub open spec fn snapshot_ascii_alphanumeric(byte: u8) -> bool {
+    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122)
+}
+
+pub open spec fn snapshot_label_syntax_rule(bytes: usize, first: Option<u8>, last: Option<u8>, result: bool) -> bool {
+    result <==> 1 <= bytes && bytes <= 63
+        && (match first { Some(byte) => snapshot_ascii_alphanumeric(byte), None => false })
+        && (match last { Some(byte) => snapshot_ascii_alphanumeric(byte), None => false })
+}
+
+pub open spec fn snapshot_label_byte_rule(byte: u8, result: bool) -> bool {
+    result <==> snapshot_ascii_alphanumeric(byte) || byte == 45 || byte == 95 || byte == 46
+}
+
+pub open spec fn snapshot_subdomain_rule(bytes: usize, labels_valid: bool, result: bool) -> bool {
+    result <==> 1 <= bytes && bytes <= 253 && labels_valid
+}
+
+pub open spec fn snapshot_identity_text_rule(value: &str, trimmed: &str, contains_control: bool, result: bool) -> bool {
+    result <==> value@.len() > 0 && value@ == trimmed@ && !contains_control
+}
+
+pub open spec fn snapshot_already_exists_rule(code: u16, reason: &str, result: bool) -> bool {
+    result <==> code == 409 && reason@ == "AlreadyExists"@
+}
+
+pub open spec fn snapshot_exact_fields_rule(
+    observed: (Option<&str>, Option<&str>, Option<&str>), expected: (&str, &str, &str), result: bool,
+) -> bool {
+    result <==> match observed {
+        (Some(name), Some(namespace), Some(uid)) => name@ == expected.0@ && namespace@ == expected.1@ && uid@ == expected.2@,
+        _ => false,
+    }
+}
+
+pub open spec fn snapshot_object_identity_rule(
+    observed: (Option<&str>, Option<&str>, Option<&str>), expected: (&str, &str),
+    deleting: bool, owned: bool, result: bool,
+) -> bool {
+    result <==> !deleting && !owned && match observed {
+        (Some(namespace), Some(name), Some(uid)) => namespace@ == expected.0@ && name@ == expected.1@ && uid@.len() > 0,
+        _ => false,
+    }
+}
+
+pub open spec fn snapshot_request_matches_rule(
+    observed: Option<&str>, expected: &str, same_spec: bool, result: bool,
+) -> bool {
+    result <==> same_spec && match observed {
+        Some(annotation) => annotation@ == expected@,
+        None => false,
+    }
+}
+
 }

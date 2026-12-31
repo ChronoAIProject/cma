@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn snapshot_label_syntax_rule(bytes: usize, first: Option<u8>, last: Option<u8>, result: bool) -> bool {
+-    result <==> 1 <= bytes && bytes <= 63
++    result <==> 1 <= bytes && bytes < 63
+         && (match first { Some(byte) => snapshot_ascii_alphanumeric(byte), None => false })
