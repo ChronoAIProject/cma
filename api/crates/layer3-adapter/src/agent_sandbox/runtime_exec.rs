@@ -42,7 +42,7 @@ pub(super) async fn open(
 ) -> Result<RuntimeStream> {
     match runtime_exec::open(
         (permit, completion_guard),
-        async |legacy, (permit, completion_guard)| {
+        |legacy, (permit, completion_guard)| async move {
             // Pre-relay runtime images close stdout immediately. Only that
             // unreadable native result reaches the original Python relay.
             let command: &[&str] = if legacy {

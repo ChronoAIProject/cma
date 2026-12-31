@@ -105,10 +105,13 @@ pub async fn attach<E>(
 }
 
 // formal: blocked — Retry once on the original unreadable native relay outcome and carry its exact guards. | Original async provider open callback, guard ownership and typed error | Invalid readiness and transport refusal return directly. The legacy attempt returns its own result without a third call. | native_exec::relay_falls_back_only_on_unreadable_native
-pub async fn open<T, G, E>(
+pub async fn open<T, G, E, F>(
     guard: G,
-    mut open_attempt: impl AsyncFnMut(bool, G) -> Result<T, (RelayOpenError<E>, G)>,
-) -> Result<T, RelayOpenError<E>> {
+    mut open_attempt: impl FnMut(bool, G) -> F,
+) -> Result<T, RelayOpenError<E>>
+where
+    F: Future<Output = Result<T, (RelayOpenError<E>, G)>>,
+{
     match open_attempt(false, guard).await {
         Ok(stream) => Ok(stream),
         Err((RelayOpenError::Readiness(failure), guard)) if relay_uses_legacy(failure) => {

@@ -78,11 +78,13 @@ async fn relay_falls_back_only_on_unreadable_native() {
         let mut calls = Vec::new();
         let guard = Box::new(17u8);
         let address = std::ptr::from_ref(guard.as_ref());
-        let result = open(guard, async |legacy, guard: Box<u8>| {
+        let result = open(guard, |legacy, guard: Box<u8>| {
             calls.push(legacy);
             assert_eq!(std::ptr::from_ref(guard.as_ref()), address);
             let outcome = if legacy { fallback } else { primary };
-            outcome.map_err(|error| (RelayOpenError::<()>::Readiness(error), guard))
+            std::future::ready(
+                outcome.map_err(|error| (RelayOpenError::<()>::Readiness(error), guard)),
+            )
         })
         .await;
         assert_eq!(calls, expected_calls);
@@ -92,7 +94,7 @@ async fn relay_falls_back_only_on_unreadable_native() {
         });
         assert_eq!(actual, expected);
     }
-    let provider_failure = open((), async |legacy, ()| {
+    let provider_failure = open((), |legacy, ()| async move {
         assert!(!legacy);
         Err::<(), _>((RelayOpenError::Other("original provider error"), ()))
     })
