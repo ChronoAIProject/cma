@@ -7,8 +7,8 @@ use cma_am_mongo_primitives::{
     guarded_additional_predicate, guarded_fence_read, guarded_generation_path, guarded_lease_filter,
     guarded_next_fence, guarded_path_contains, guarded_path_overlap, guarded_preemption_miss,
     guarded_side_write_outcome, guarded_terminal, guarded_terminal_statuses, guarded_transition_miss,
-    guarded_update_operator, guarded_write_matched, GuardedLeaseFilter,
-    GuardedUpdateOperator, ObservedLease,
+    guarded_update_operator, guarded_write_matched, record_version, GuardedLeaseFilter,
+    GuardedUpdateOperator, StoredRecordVersion, ObservedLease,
     guarded_lease_integer, guarded_lease_record, guarded_preemption_read, guarded_preemption_write,
     guarded_update_touches,
 };
@@ -162,6 +162,21 @@ pub fn check_guarded_additional_predicate(value: u64) {
     let absent = guarded_additional_predicate(7u64, true);
     let present = guarded_additional_predicate(7u64, false);
     assert(absent == None && present == Some(7u64));
+}
+
+pub fn check_record_version(observed: StoredRecordVersion<u64>, expected: i64) {
+    let ghost original = observed;
+    let result = record_version(observed, expected);
+    assert((result is Err) ==> result->Err_0 == original); // checks record_version_rule as record-version with check_record_version in record_envelope_keeps_version_and_error_precedence
+    let narrow = record_version(StoredRecordVersion::<u64>::Int32(-3), -3);
+    let wide = record_version(StoredRecordVersion::<u64>::Int64(i64::MAX), i64::MAX);
+    let mismatch = record_version(StoredRecordVersion::<u64>::Int64(4), 3);
+    let missing = record_version(StoredRecordVersion::<u64>::Missing, 3);
+    let wrong_type = record_version(StoredRecordVersion::Other(3u64), 3);
+    assert(narrow is Ok && wide is Ok);
+    assert(mismatch == Err(StoredRecordVersion::Int64(4)));
+    assert(missing == Err(StoredRecordVersion::Missing));
+    assert(wrong_type == Err(StoredRecordVersion::Other(3u64)));
 }
 
 pub fn check_guarded_lease_record(lease: u64) {
