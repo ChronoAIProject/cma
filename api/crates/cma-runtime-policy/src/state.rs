@@ -132,13 +132,17 @@ impl OperationPolicy {
     // formal: core — Borrow the original values or the exact loaded capture. | authority::captured_values
     pub fn values(&self) -> &SwitchValues {
         let captured_values = authority::captured_values(&self.captured);
-        if let Some(values) = captured_values {
-            return values;
+        match captured_values {
+            Some(values) => Arc::as_ref(values),
+            None => {
+                let installed = authority::captured_version(&self.captured);
+                let loaded = installed
+                    .expect("a capture without direct values records an installed snapshot");
+                let loaded = Arc::as_ref(loaded);
+                let snapshot = Arc::as_ref(&loaded.snapshot);
+                snapshot.values()
+            }
         }
-        authority::captured_version(&self.captured)
-            .expect("a capture without direct values records an installed snapshot")
-            .snapshot
-            .values()
     }
 
     // formal: core — Look up only the original live key. | authority::live_lookup
