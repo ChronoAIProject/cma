@@ -2879,6 +2879,10 @@ items = [
     "agent_ownership::owner_observation::RenewalText::operation",
     "agent_ownership::owner_observation::remaining_lease_ms",
     "agent_ownership::owner_observation::renewal_text",
+    "agent_ownership::failure_record",
+    "agent_ownership::failure_record::diagnostics_enabled",
+    "agent_ownership::failure_record::failure_update",
+    "agent_ownership::failure_record::record_failure",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,55 +1,62 @@
 //! Additive diagnostics outside the predecessor reader's authority projection.
-use super::*;
-use cma_operation_runner::agent_ownership::{
+use super::{
     acquisition_ops::owner_write_matched,
-    record_rules::{receiver_diagnostics_mode, ReceiverDiagnosticsMode, ReceiverDiagnosticsSetting},
+    lease_operation::bounded,
+    member_admission::{admit_write, store_deadline, MemberAdmission},
+    record_rules::{
+        receiver_diagnostics_mode, ReceiverDiagnosticsMode, ReceiverDiagnosticsSetting,
+    },
+    records::token_filter,
+    OwnershipError, OwnershipToken,
 };
+use cma_sandbox_contract::owner_protocol::OwnershipFailure;
 use futures_util::FutureExt;
-use layer2_core::agent_ownership::bounded;
-use mongodb::bson::Bson;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Collection,
+};
 use sha2::{Digest, Sha256};
 
-impl MongoAgentOwnership {
-    pub(super) async fn record_failure(
-        &self,
-        token: &OwnershipToken,
-        failure: OwnershipFailure,
-    ) -> Result<(), OwnershipError> {
-        if !self.receiver_diagnostics_enabled {
-            return Err(OwnershipError::Unavailable(
-                "receiver diagnostics are disabled".into(),
-            ));
-        }
-        let filter = token_filter(token)?;
-        let update = failure_update(token, failure)?;
-        // Diagnostics share the owner row with fenced renewals. Revocation
-        // waits for this attempt, so never queue behind an active writer.
-        let _permit = self
-            .admit_member_write(
-                &token.instance_id,
-                super::admission::store_deadline(),
-                "receiver_failure",
-            )
-            .now_or_never()
-            .ok_or_else(|| unavailable("owner busy during diagnostic write"))?
-            .map_err(unavailable)?;
-        bounded(async {
-            let result = self
-                .owners
-                .update_one(filter, update)
-                .await
-                .map_err(unavailable)?;
-            if owner_write_matched(result.matched_count) {
-                Ok(())
-            } else {
-                Err(OwnershipError::Stale)
-            }
-        })
-        .await
+// formal: core — Refuse while diagnostics are off or another writer holds the member, then report whether the exact owner took the one write. | mongodb driver and tokio timeout | The filter names the exact live owner. | agent_ownership::acquisition_ops::owner_write_matched
+pub async fn record_failure(
+    owners: &Collection<Document>,
+    admission: Option<&MemberAdmission>,
+    diagnostics_enabled: bool,
+    token: &OwnershipToken,
+    failure: OwnershipFailure,
+) -> Result<(), OwnershipError> {
+    if !diagnostics_enabled {
+        return Err(unavailable("receiver diagnostics are disabled"));
     }
+    let filter = token_filter(token)?;
+    let update = failure_update(token, failure)?;
+    // Diagnostics share the owner row with fenced renewals. Revocation
+    // waits for this attempt, so never queue behind an active writer.
+    let _permit = admit_write(
+        admission,
+        &token.instance_id,
+        store_deadline(),
+        "receiver_failure",
+    )
+    .now_or_never()
+    .ok_or_else(|| unavailable("owner busy during diagnostic write"))?
+    .map_err(unavailable)?;
+    bounded(async {
+        let result = owners
+            .update_one(filter, update)
+            .await
+            .map_err(unavailable)?;
+        if owner_write_matched(result.matched_count) {
+            Ok(())
+        } else {
+            Err(OwnershipError::Stale)
+        }
+    })
+    .await
 }
 
-fn failure_update(
+// formal: blocked — Let MongoDB keep the first failure of the exact owner and epoch, and hash the member identity in the record. | failure_record::the_first_failure_of_an_owner_is_kept_by_the_update_itself
+pub fn failure_update(
     token: &OwnershipToken,
     failure: OwnershipFailure,
 ) -> Result<Vec<Document>, OwnershipError> {
@@ -88,8 +95,8 @@ fn failure_update(
     ]}}}])
 }
 
-// formal: core — Project the environment read and preserve its existing configuration refusal. | record_rules::receiver_diagnostics_mode
-pub(super) fn diagnostics_enabled(
+// formal: core — Project the environment read and preserve its existing configuration refusal. | agent_ownership::record_rules::receiver_diagnostics_mode
+pub fn diagnostics_enabled(
     value: Result<String, std::env::VarError>,
 ) -> Result<bool, OwnershipError> {
     let setting = match value.as_deref() {
@@ -104,6 +111,16 @@ pub(super) fn diagnostics_enabled(
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED must be true or false",
         )),
     }
+}
+
+// formal: no decision — Describe an unavailable write by the original error text.
+fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
+    OwnershipError::Unavailable(error.to_string())
+}
+
+// formal: no decision — Describe an invalid value by the original error text.
+fn invalid(error: impl std::fmt::Display) -> OwnershipError {
+    OwnershipError::Invalid(error.to_string())
 }
 
 #[cfg(test)]

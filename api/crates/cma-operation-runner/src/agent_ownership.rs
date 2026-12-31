@@ -12,6 +12,7 @@ pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;
 mod coordinator_slot;
 mod coordination;
+pub mod failure_record;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_receipt;
 pub mod heartbeat_retry;

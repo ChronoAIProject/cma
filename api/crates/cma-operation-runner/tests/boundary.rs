@@ -334,6 +334,9 @@ mod member_session_rules;
 #[path = "ownership/challenge_renewal.rs"]
 mod challenge_renewal;
 
+#[path = "ownership/failure_record.rs"]
+mod failure_record;
+
 #[path = "ownership/owner_observation.rs"]
 mod owner_observation;
 

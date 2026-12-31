@@ -8,7 +8,7 @@ use mongodb::{
     Client, Database,
 };
 
-use super::{failure, unavailable, MongoAgentOwnership, MEMBERS, OWNERS};
+use super::{failure_record, unavailable, MongoAgentOwnership, MEMBERS, OWNERS};
 use crate::store::durability::majority_collection;
 
 pub(crate) fn active_member(scope: &WorkScope<'_>) -> Document {
@@ -34,7 +34,7 @@ impl MongoAgentOwnership {
         client: &Client,
         name: &str,
     ) -> Result<Self, OwnershipError> {
-        let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
+        let receiver_diagnostics_enabled = failure_record::diagnostics_enabled(std::env::var(
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
         ))?;
         Ok(Self::from_database(

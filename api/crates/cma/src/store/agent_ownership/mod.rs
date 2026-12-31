@@ -1,7 +1,7 @@
 //! Majority-backed membership and permanent, monotonically fenced owner rows.
 
 pub(crate) use cma_operation_runner::agent_ownership::member_admission as admission;
-use cma_operation_runner::agent_ownership::{records, renewal_diagnostics};
+use cma_operation_runner::agent_ownership::{failure_record, records, renewal_diagnostics};
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
@@ -22,7 +22,6 @@ mod acquisition;
 mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
-mod failure;
 use cma_operation_runner::agent_ownership::incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;
 mod lifecycle_renewal;
@@ -538,7 +537,14 @@ impl OwnershipStore for MongoAgentOwnership {
         token: &OwnershipToken,
         failure: OwnershipFailure,
     ) -> Result<(), OwnershipError> {
-        self.record_failure(token, failure).await
+        failure_record::record_failure(
+            &self.owners,
+            self.member_admission(),
+            self.receiver_diagnostics_enabled,
+            token,
+            failure,
+        )
+        .await
     }
 }
 
