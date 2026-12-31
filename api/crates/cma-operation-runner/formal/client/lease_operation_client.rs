@@ -1,9 +1,32 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
-    LeasePlacementEvidence, LeaseWriteKind, LeaseWriteReceipt, lease_placement_allows_acquisition,
-    lease_task_is_running, lease_task_loss, lease_write_receipt,
+    LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome, LeaseWriteReceipt,
+    ReplacementAcquisition, lease_placement_allows_acquisition, lease_task_is_running,
+    lease_task_loss, lease_write_receipt, replacement_acquisition,
 };
 
 verus! {
+
+pub fn check_replacement_acquisition<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) {
+    let selected = replacement_acquisition(outcome);
+    let grant = LeaseWriteOutcome::<u8, u8, u8>::Acquired { started: 11, now_ms: 22, lease: Some(7) };
+    let granted = replacement_acquisition(&grant);
+    let reconciled = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(Some(8));
+    let token = replacement_acquisition(&reconciled);
+    let unresolved = LeaseWriteOutcome::<u8, u8, u8>::Uncertain(OwnershipError::Stale);
+    let refused = replacement_acquisition(&unresolved);
+    let ghost no_candidate = !(*outcome matches LeaseWriteOutcome::Acquired { lease: Some(_), .. })
+        && !(*outcome matches LeaseWriteOutcome::ReconciledAcquisition(Some(_)));
+    let ghost keeps_grant = selected matches Some(ReplacementAcquisition::Granted { started, now_ms, lease })
+        ==> *outcome == (LeaseWriteOutcome::Acquired { started: *started, now_ms, lease: Some(*lease) });
+    let ghost keeps_token = selected matches Some(ReplacementAcquisition::Reconciled(token))
+        ==> *outcome == LeaseWriteOutcome::ReconciledAcquisition(Some(*token));
+    let ghost exact_grant = granted matches Some(ReplacementAcquisition::Granted { started, now_ms, lease })
+        && (*started, now_ms, *lease) == (11, 22, 7);
+    let ghost exact_token = token matches Some(ReplacementAcquisition::Reconciled(token)) && *token == 8;
+    assert((selected is None <==> no_candidate) && keeps_grant && keeps_token && exact_grant && exact_token && refused is None); // checks replacement_acquisition_result with check_replacement_acquisition in lease_operation::replacement_acquisition_keeps_the_exact_observed_evidence
+}
 
 pub fn check_lease_write_receipt(error: OwnershipError)
     requires error is Unavailable,

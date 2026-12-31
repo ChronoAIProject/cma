@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
         lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
-        LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind, LeaseWriteReceipt,
-        WriteOutcome,
+        replacement_acquisition, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
+        LeaseWriteOutcome, LeaseWriteReceipt, ReplacementAcquisition, WriteOutcome,
     },
     OwnershipLease, OwnershipToken,
 };
@@ -16,6 +16,44 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[test]
+fn replacement_acquisition_keeps_the_exact_observed_evidence() {
+    type Observed = LeaseWriteOutcome<u8, u8, u8>;
+
+    let grant = Observed::Acquired {
+        started: 11,
+        now_ms: 22,
+        lease: Some(7),
+    };
+    assert!(matches!(
+        replacement_acquisition(&grant),
+        Some(ReplacementAcquisition::Granted {
+            started: &11,
+            now_ms: 22,
+            lease: &7,
+        })
+    ));
+    let reconciled = Observed::ReconciledAcquisition(Some(8));
+    assert!(matches!(
+        replacement_acquisition(&reconciled),
+        Some(ReplacementAcquisition::Reconciled(&8))
+    ));
+    for without_candidate in [
+        Observed::Acquired {
+            started: 11,
+            now_ms: 22,
+            lease: None,
+        },
+        Observed::ReconciledAcquisition(None),
+        Observed::Renewed(7),
+        Observed::RenewalRefused(OwnershipError::Stale),
+        Observed::NotIssued(OwnershipError::Stale),
+        Observed::Uncertain(OwnershipError::Unavailable("readback pending".into())),
+    ] {
+        assert!(replacement_acquisition(&without_candidate).is_none());
+    }
+}
 
 #[test]
 fn admitted_write_receipts_keep_uncertainty_and_refusal_distinct() {

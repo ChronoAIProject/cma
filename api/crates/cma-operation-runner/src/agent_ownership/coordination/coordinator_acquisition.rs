@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_ownership::coordination::{
     authority::CleanupState,
-    lease_operation::{LeaseWrite, WriteOutcome},
+    lease_operation::{replacement_acquisition, LeaseWrite, ReplacementAcquisition, WriteOutcome},
     receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
@@ -302,27 +302,27 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — The owned slot lock and retained Tokio task supply the epoch and settle the fenced write. | stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
+    // formal: core — Validate the exact acquired or reconciled evidence and checked newer epoch before aborting the retained Tokio write. | agent_ownership::lease_operation::replacement_acquisition
     pub(super) async fn join_replaced_renewal(
         &self,
         id: &AgentId,
         outcome: &WriteOutcome,
         until: Instant,
     ) -> Result<(), OwnershipError> {
-        let token = match outcome {
-            WriteOutcome::Acquired {
-                lease: Some(lease),
+        let token = match replacement_acquisition(outcome) {
+            Some(ReplacementAcquisition::Granted {
+                lease,
                 started,
                 now_ms,
-            } => {
-                self.acquired_deadline(id, lease, *started, *now_ms)?;
+            }) => {
+                self.acquired_deadline(id, lease, *started, now_ms)?;
                 &lease.token
             }
-            WriteOutcome::ReconciledAcquisition(Some(token)) => {
+            Some(ReplacementAcquisition::Reconciled(token)) => {
                 self.validate_acquisition_token(id, token)?;
                 token
             }
-            _ => return Ok(()),
+            None => return Ok(()),
         };
         let old = self
             .owned

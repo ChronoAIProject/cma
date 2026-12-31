@@ -153,6 +153,39 @@ pub enum LeaseWriteOutcome<Clock, Lease, Token> {
 
 pub type WriteOutcome = LeaseWriteOutcome<Instant, OwnershipLease, OwnershipToken>;
 
+/// Evidence that can displace an older authority after validation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReplacementAcquisition<'a, Clock, Lease, Token> {
+    Granted {
+        started: &'a Clock,
+        now_ms: i64,
+        lease: &'a Lease,
+    },
+    Reconciled(&'a Token),
+}
+
+// Rule — Only a granted lease or a reconciled token can displace an older authority. Preserve its exact evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_acquisition_result(outcome, result)))]
+pub fn replacement_acquisition<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) -> Option<ReplacementAcquisition<'_, Clock, Lease, Token>> {
+    match outcome {
+        LeaseWriteOutcome::Acquired {
+            started,
+            now_ms,
+            lease: Some(lease),
+        } => Some(ReplacementAcquisition::Granted {
+            started,
+            now_ms: *now_ms,
+            lease,
+        }),
+        LeaseWriteOutcome::ReconciledAcquisition(Some(token)) => {
+            Some(ReplacementAcquisition::Reconciled(token))
+        }
+        _ => None,
+    }
+}
+
 /// The coordinator slot or exact authority owns the actual store task and its
 /// result. A timed-out or cancelled waiter cannot drop either one.
 pub struct LeaseWrite {

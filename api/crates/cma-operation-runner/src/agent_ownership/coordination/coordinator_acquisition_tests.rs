@@ -163,6 +163,43 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
 async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody() {
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());
+    let started = Instant::now();
+    let until = started + Duration::from_secs(1);
+    let foreign = AgentId("agt_foreign".into());
+    let reconciled = WriteOutcome::ReconciledAcquisition(Some(token(&foreign, 2)));
+    assert_eq!(
+        manager.join_replaced_renewal(&id, &reconciled, until).await,
+        Err(OwnershipError::Invalid(
+            "acquisition returned an invalid token".into(),
+        )),
+    );
+    let expired_grant = WriteOutcome::Acquired {
+        started,
+        now_ms: 22,
+        lease: Some(OwnershipLease {
+            token: token(&id, 2),
+            expires_at_ms: 22,
+        }),
+    };
+    assert_eq!(
+        manager
+            .join_replaced_renewal(&id, &expired_grant, until)
+            .await,
+        Err(OwnershipError::Invalid(
+            "acquisition returned an invalid duration".into(),
+        )),
+    );
+    assert_eq!(
+        manager
+            .join_replaced_renewal(
+                &id,
+                &WriteOutcome::ReconciledAcquisition(Some(token(&id, 2))),
+                until,
+            )
+            .await,
+        Ok(()),
+    );
+
     let obsolete = install_pending(&manager, &id);
     let pending = install_pending(&manager, &id);
     assert!(matches!(

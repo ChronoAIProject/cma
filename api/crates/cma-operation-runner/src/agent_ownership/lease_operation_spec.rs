@@ -42,4 +42,17 @@ pub open spec fn lease_write_receipt_result<Lease, Sample>(
     &&& (result is TimedOut <==> observed is None)
 }
 
+pub open spec fn replacement_acquisition_result<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+    result: Option<ReplacementAcquisition<'_, Clock, Lease, Token>>,
+) -> bool {
+    let has_grant = *outcome matches LeaseWriteOutcome::Acquired { lease: Some(_), .. };
+    let has_token = *outcome matches LeaseWriteOutcome::ReconciledAcquisition(Some(_));
+    &&& (result is None <==> !has_grant && !has_token)
+    &&& (result matches Some(ReplacementAcquisition::Granted { started, now_ms, lease }) ==>
+        *outcome == (LeaseWriteOutcome::Acquired { started: *started, now_ms, lease: Some(*lease) }))
+    &&& (result matches Some(ReplacementAcquisition::Reconciled(token)) ==>
+        *outcome == LeaseWriteOutcome::ReconciledAcquisition(Some(*token)))
+}
+
 }
