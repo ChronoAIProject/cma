@@ -1,6 +1,6 @@
 import type { ConsoleProps } from './ConsoleTypes';
 import { CmaReadScope, useCmaClient } from './api/context';
-import { useIdentityUncertain } from './auth/context';
+import { useIdentityUncertain } from './auth/identity';
 import { OwnerViewsProvider } from './resources/retainedOwnerViews';
 import { AgentInventoryRefreshProvider } from './resources/AgentInventoryRefresh';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';

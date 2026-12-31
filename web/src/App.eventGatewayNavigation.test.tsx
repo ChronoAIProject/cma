@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import { agentClient } from './test/agent';
 
@@ -40,7 +41,10 @@ async function show(path: string, width = 1440) {
   vi.stubGlobal('fetch', fetcher);
   await act(async () => {
     render(
-      <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+      <AuthContextProvider
+        tabCleanup={tabCleanup}
+        provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+      >
         <CmaClientProvider client={agentClient()}>
           <App />
         </CmaClientProvider>

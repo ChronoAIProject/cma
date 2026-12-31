@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
 import { ReviewCard } from './ReviewCard';
 import { readDraftRecovery } from './draftRecovery';
@@ -43,6 +44,7 @@ function fixture() {
   const mount = (owner: string | undefined = PUBLIC_USER.id) =>
     render(
       <AuthContextProvider
+        tabCleanup={tabCleanup}
         provider={{
           current: async () => ({ status: 'authenticated', user: PUBLIC_USER }),
           signIn: vi.fn(),

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { TaskHome } from './TaskHome';
 import {
@@ -112,7 +113,7 @@ it('clears drafts and retained requests on sign-out and account change before re
   vi.stubGlobal('fetch', transport);
   const client = taskClient(transport);
   const first = render(
-    <AuthContextProvider provider={identity('owner')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('owner')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );
@@ -130,7 +131,7 @@ it('clears drafts and retained requests on sign-out and account change before re
   await screen.findByText('Signed out');
   first.unmount();
   const second = render(
-    <AuthContextProvider provider={identity('owner')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('owner')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );
@@ -140,13 +141,13 @@ it('clears drafts and retained requests on sign-out and account change before re
     target: { value: 'Another private draft' },
   });
   second.rerender(
-    <AuthContextProvider provider={identity('other')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('other')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );
   await waitFor(() => expect(screen.getByLabelText('Your task')).toHaveValue(''));
   second.rerender(
-    <AuthContextProvider provider={identity('owner')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('owner')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );

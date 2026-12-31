@@ -16,7 +16,7 @@ import { newChannelDraft } from './model';
 import { fixtureProfile } from './model.fixtures';
 
 const auth = vi.hoisted(() => ({ viewer: 'owner', signal: new AbortController().signal }));
-vi.mock('../../auth/context', () => ({
+vi.mock('../../auth/identity', () => ({
   useAuthenticatedSubject: () => auth.viewer,
   useSessionReadSignal: () => auth.signal,
   useIdentityUncertain: () => false,

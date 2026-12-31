@@ -3,7 +3,9 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
-import { AuthContextProvider, useSessionReadSignal } from '../auth/context';
+import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
+import { useSessionReadSignal } from '../auth/identity';
 import type { AuthProvider } from '../auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
 import { QueryAuthorityEpoch } from '../data/queryIdentity';
@@ -49,7 +51,7 @@ it('keeps the first healthy Sandbox read shared with navigation during direct op
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={auth}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={auth}>
           <QueryIdentityProvider epoch={0}>{children}</QueryIdentityProvider>
         </AuthContextProvider>
       </ReadRuntimeProvider>
