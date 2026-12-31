@@ -57,14 +57,21 @@ pub struct TokenAsk {
     pub user_agent: &'static str,
     pub logged_as: &'static str,
 }
-impl From<ProducerScope> for TokenAsk {
+impl TokenAsk {
     // formal: core — Build the token request with the exact proved producer scope. | producer_oauth_decision::producer_scope_str
-    fn from(scope: ProducerScope) -> Self {
+    fn for_producer(scope: ProducerScope) -> Self {
         Self {
             scope: Some(producer_scope_str(scope).to_owned()),
             audience: None,
             user_agent: "CMA-Sandbox-Funding/1",
             logged_as: "Sandbox producer token refresh",
         }
+    }
+}
+
+impl From<ProducerScope> for TokenAsk {
+    // formal: core — Forward the same scope to the proved producer request construction. | producer_oauth_decision::producer_scope_str
+    fn from(scope: ProducerScope) -> Self {
+        Self::for_producer(scope)
     }
 }

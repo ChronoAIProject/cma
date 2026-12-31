@@ -65,7 +65,7 @@ impl ClientCredentialsProvider {
         client_secret: String,
         scope: ProducerScope,
     ) -> Result<Arc<Self>, String> {
-        Self::asking(base_url, client_id, client_secret, scope.into())
+        Self::asking(base_url, client_id, client_secret, TokenAsk::for_producer(scope))
     }
     /// The same exchange for a client that asks for something else.
     // formal: blocked — Resolve the token path and construct the no-redirect HTTP client. | oauth_boundary::exact_scope_and_token_response_edges
