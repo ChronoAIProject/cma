@@ -88,7 +88,45 @@ pub(crate) mod bots;
 #[cfg(test)]
 mod bots_mongo_integration_tests;
 mod budget;
-mod member_write_diagnostics;
+mod member_write_diagnostics {
+    use cma_operation_runner::agent_ownership::member_write_diagnostics as runner;
+    use layer2_core::diagnostic_context::DiagnosticContext;
+    use mongodb::bson::Document;
+
+    pub(crate) use cma_kit_mongo::transactions::driver_code;
+    pub(super) type CommandTiming = runner::CommandTiming<StoreMemberDiagnostics>;
+    pub(super) type MemberWrite = runner::MemberWrite<StoreMemberDiagnostics>;
+
+    pub(crate) struct StoreMemberDiagnostics;
+
+    impl runner::MemberWriteContext for StoreMemberDiagnostics {
+        // formal: no decision — Observe the requested member under the existing transaction scope.
+        fn session_mismatch(session: &Document, member: &str) -> bool {
+            super::transaction_terminal::session_has_mismatched_member_permit(session, member)
+        }
+
+        // formal: no decision — Read the existing session's first permit for the diagnostic.
+        fn first_permit(session: &Document) -> Option<u64> {
+            super::transaction_terminal::admitted_permit_id(session)
+        }
+
+        // formal: no decision — Read the permit for the exact requested member.
+        fn member_permit(session: &Document, member: &str) -> Option<u64> {
+            super::transaction_terminal::admitted_permit_id_for_member(session, member)
+        }
+
+        // formal: no decision — Borrow the worker and phase labels of the current task.
+        fn labels() -> (&'static str, &'static str) {
+            let context = DiagnosticContext::current();
+            (context.worker, context.phase)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        include!("member_write_diagnostics_tests.rs");
+    }
+}
 mod read_transaction;
 pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]

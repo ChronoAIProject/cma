@@ -413,3 +413,6 @@ mod heartbeat_receipt;
 
 #[path = "ownership/membership_watch.rs"]
 mod membership_watch;
+
+#[path = "ownership/member_write_diagnostics.rs"]
+mod member_write_diagnostics;

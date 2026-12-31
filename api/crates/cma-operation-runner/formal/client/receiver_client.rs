@@ -40,6 +40,9 @@ use cma_sandbox_domain::{
 };
 use vstd::string::StringSliceAdditionalSpecFns;
 
+use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence;
+
 verus! {
 
 pub fn check_sandbox_worker_status(kind: MajorOpKind) {
@@ -1280,6 +1283,16 @@ pub fn check_image_update_receiver_plan(phase: OpExecPhase, dispatch: Option<u64
         ImageUpdateReceiverPlan::Replacement { dispatch: read, require_anchor } =>
             dispatch == Some(read) && require_anchor == (phase is FencingRollback),
     });
+}
+
+pub fn check_prior_launch_evidence() {
+    let empty = prior_launch_evidence(&Confirmed::<Option<u32>>::Replayed(None));
+    let present = prior_launch_evidence(&Confirmed::Replayed(Some(7u32)));
+    assert(empty == ImageUpdateLaunchRead::Replayed { permit_present: false } && present == ImageUpdateLaunchRead::Replayed { permit_present: true }); // checks prior_launch_evidence_result with check_prior_launch_evidence in receiver_cases::image_update_takeover::image_takeover_preserves_each_launch_disposition
+    let applied = prior_launch_evidence(&Confirmed::Applied(Some(7u32)));
+    let stale = prior_launch_evidence(&Confirmed::<Option<u32>>::StaleFence);
+    let superseded = prior_launch_evidence(&Confirmed::<Option<u32>>::Superseded);
+    assert(applied is Applied && stale is StaleFence && superseded is Superseded);
 }
 
 pub fn check_original_receiver_launch(observed: ImageUpdateLaunchRead) {

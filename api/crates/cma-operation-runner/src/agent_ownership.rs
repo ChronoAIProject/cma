@@ -36,6 +36,7 @@ pub mod member_session_rules;
 pub mod member_store_rules;
 pub mod member_timing;
 pub mod member_turns;
+pub mod member_write_diagnostics;
 pub mod member_view_rules;
 pub mod membership_lifecycle;
 mod observations;

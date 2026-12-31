@@ -4,7 +4,13 @@ use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
-use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
+use crate::store::{
+    ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
+    MongoSandboxStore,
+};
+use cma_operation_runner::receiver::image_update_takeover::{
+    observe_image_update, ImageRollbackAnchor, ImageUpdateReceiverPort,
+};
 use cma_operation_runner::receiver::{
     idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms, revive_dispatch_read,
     revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
@@ -16,14 +22,12 @@ use layer2_core::{
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
         store::{SandboxStore, SandboxStoreError},
-        Sandbox,
+        RuntimeBinding, Sandbox,
     },
     sandbox_shard_id,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
-
-mod image_update;
 
 /// The existing Sandbox phase store owns the committed claim and its fence.
 pub(crate) struct MongoOperationGrant {
@@ -68,7 +72,7 @@ impl MongoOperationGrant {
                 ctx,
                 &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
             ),
-            TakeoverRead::ImageUpdate => return self.observe_image_update(scope, ctx, until).await,
+            TakeoverRead::ImageUpdate => return observe_image_update(self, scope, ctx, until).await,
             TakeoverRead::NoReceiver => None,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
@@ -479,4 +483,150 @@ async fn revive_observation_checks_phase_before_decoding_dispatch() {
     assert!(matches!(executing, Err(SandboxStoreError::Corrupt(_))));
     assert!(absent.unwrap().is_none());
     assert!(rollback.unwrap().is_none());
+}
+
+#[async_trait::async_trait]
+impl ImageUpdateReceiverPort for MongoOperationGrant {
+    type Parent = (Sandbox, RuntimeBinding, u64);
+    type Dispatch = ImageUpdateBatchDispatch;
+    type Target = ReceiverTarget;
+    type Permit = ImageUpdatePermit;
+    type Grant = ReceiverGrant;
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Keep the actual parent, original binding and admitted generation from the Store row.
+    async fn read_target(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Self::Parent>, Self::Error> {
+        self.store
+            .read_image_update_target(ctx)
+            .await
+            .map(|candidate| {
+                candidate.map(|(parent, admitted)| (parent, admitted.original, admitted.generation))
+            })
+    }
+
+    // formal: no decision — Return the existing dispatch Store observation.
+    async fn read_dispatch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Self::Dispatch>, Self::Error> {
+        self.store.read_image_update_receiver_dispatch(ctx).await
+    }
+
+    // formal: no decision — Pass the retained Runtime identity and handle to the Store binding check.
+    async fn binding_matches(
+        &self,
+        ctx: &OperationContext,
+        dispatch: &Self::Dispatch,
+    ) -> Result<bool, Self::Error> {
+        let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+        self.store
+            .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
+            .await
+    }
+
+    // formal: no decision — Delegate to the existing replacement receiver resolver with the exact dispatch.
+    fn replacement(
+        &self,
+        ctx: &OperationContext,
+        (parent, original, generation): &Self::Parent,
+        dispatch: Self::Dispatch,
+    ) -> Option<Self::Target> {
+        ReceiverTarget::image_update_replacement(
+            ctx,
+            parent,
+            original,
+            *generation,
+            dispatch.runtime_id,
+            dispatch.receiver,
+        )
+    }
+
+    // formal: no decision — Delegate to the existing original receiver resolver with the exact admitted binding.
+    fn original(
+        &self,
+        ctx: &OperationContext,
+        (parent, original, generation): &Self::Parent,
+    ) -> Option<Self::Target> {
+        ReceiverTarget::image_update_original(ctx, parent, original, *generation)
+    }
+
+    // formal: no decision — Read the generation from the actual receiver target.
+    fn generation(&self, target: &Self::Target) -> u64 {
+        target.runtime.generation
+    }
+
+    // formal: no decision — Return the existing rotating-phase Store clock sample.
+    async fn server_time_ms(&self) -> Result<i64, Self::Error> {
+        self.store.sandbox_phases("rotating").server_time_ms().await
+    }
+
+    // formal: no decision — Project the rollback row to its actual generation and stored deadline.
+    async fn read_anchor(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ImageRollbackAnchor>, Self::Error> {
+        self.store
+            .read_anchored_image_rollback(ctx)
+            .await
+            .map(|row| {
+                row.map(|anchor| ImageRollbackAnchor {
+                    generation: anchor.generation,
+                    deadline_at_ms: anchor.deadline_at_ms,
+                })
+            })
+    }
+
+    // formal: no decision — Request the original target launch observation during execution.
+    async fn original_launch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
+        self.store
+            .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
+            .await
+    }
+
+    // formal: no decision — Request the original target launch observation during rollback.
+    async fn rollback_launch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
+        self.store
+            .image_update_launch_permit_for_rollback(ctx, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    // formal: no decision — Delegate to the existing placement and Store deadline adapter.
+    fn active_deadline(
+        &self,
+        scope: &WorkScope<'_>,
+        shard: u16,
+        sampled_at: Instant,
+        server_now_ms: i64,
+        deadline_at_ms: i64,
+    ) -> Option<Instant> {
+        MongoOperationGrant::active_deadline(
+            self,
+            scope,
+            shard,
+            sampled_at,
+            server_now_ms,
+            deadline_at_ms,
+        )
+    }
+
+    // formal: no decision — Delegate to the existing scoped grant construction and placement check.
+    fn grant(
+        &self,
+        scope: &WorkScope<'_>,
+        shard: u16,
+        target: Self::Target,
+        fence: u64,
+        until: Instant,
+    ) -> Option<Self::Grant> {
+        self.clamped_grant(scope, shard, target, fence, until)
+    }
 }

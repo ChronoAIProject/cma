@@ -153,6 +153,14 @@ pub enum LeaseWriteOutcome<Clock, Lease, Token> {
 
 pub type WriteOutcome = LeaseWriteOutcome<Instant, OwnershipLease, OwnershipToken>;
 
+// Rule — Only an uncertain acquisition receipt needs an authoritative owner read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_needs_reconciliation_result(outcome, result)))]
+pub fn acquisition_needs_reconciliation<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) -> bool {
+    matches!(outcome, LeaseWriteOutcome::Uncertain(_))
+}
+
 /// The exact ownership receipt and the change it permits to the pending slot.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AcquisitionSettlement<Clock, Lease, Token> {

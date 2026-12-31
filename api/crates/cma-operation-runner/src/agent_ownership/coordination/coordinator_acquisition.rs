@@ -2,9 +2,9 @@ use super::*;
 use crate::agent_ownership::coordination::{
     authority::CleanupState,
     lease_operation::{
-        acquisition_settlement, replacement_acquisition, settled_acquisition_epoch,
-        supersede_acquisition_receiver, unissued_acquisition, AcquisitionSettlement, LeaseWrite,
-        ReplacementAcquisition, UnissuedAcquisition, WriteOutcome,
+        acquisition_needs_reconciliation, acquisition_settlement, replacement_acquisition,
+        settled_acquisition_epoch, supersede_acquisition_receiver, unissued_acquisition,
+        AcquisitionSettlement, LeaseWrite, ReplacementAcquisition, UnissuedAcquisition, WriteOutcome,
     },
     receiver_diagnostics::acquisition_refused,
     PROTOCOL_VERSION,
@@ -151,10 +151,11 @@ impl OwnershipCoordinator {
         authority: Arc<Authority>,
         target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        if target.is_some_and(|target| {
-            !Self::matches_captured_placement(target, authority.placement_target())
-        }) {
-            return Err(OwnershipError::Stale);
+        if let Some(target) = target {
+            let captured = authority.placement_target();
+            if !Self::matches_captured_placement(target, captured) {
+                return Err(OwnershipError::Stale);
+            }
         }
         Ok(Some(authority))
     }
@@ -288,13 +289,14 @@ impl OwnershipCoordinator {
         )
     }
 
+    // formal: core — Only an uncertain receipt permits the Store owner read. Preserve all other receipts. | agent_ownership::lease_operation::acquisition_needs_reconciliation
     pub(super) async fn reconcile_acquisition(
         &self,
         id: &AgentId,
         outcome: WriteOutcome,
         until: Instant,
     ) -> Result<WriteOutcome, OwnershipError> {
-        if matches!(outcome, WriteOutcome::Uncertain(_)) {
+        if acquisition_needs_reconciliation(&outcome) {
             let token = retirement::stage(
                 until,
                 self.store.reconcile_acquisition(id, &self.instance_id),
@@ -328,13 +330,14 @@ impl OwnershipCoordinator {
             }
             None => return Ok(()),
         };
-        let old = self
-            .owned
-            .lock()
-            .unwrap()
-            .get(id)
-            .and_then(|slot| slot.authority.clone());
-        if let Some(old) = old.filter(|old| acquisition_is_newer(token.epoch, old.token.epoch)) {
+        let old = {
+            let slots = self.owned.lock().unwrap();
+            std::collections::BTreeMap::get(&*slots, id).and_then(|slot| slot.authority.clone())
+        };
+        let Some(old) = old else {
+            return Ok(());
+        };
+        if acquisition_is_newer(token.epoch, old.token.epoch) {
             // The validated higher epoch fences any old write. Observe the
             // actual task's termination before removing its custody slot.
             old.abort_renewal_until(until).await?;

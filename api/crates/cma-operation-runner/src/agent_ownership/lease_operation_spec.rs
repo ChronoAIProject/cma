@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn acquisition_needs_reconciliation_result<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+    result: bool,
+) -> bool {
+    result <==> outcome is Uncertain
+}
+
 pub open spec fn lease_placement_result(evidence: LeasePlacementEvidence<'_>, accepts: bool) -> bool {
     accepts <==> (
         (evidence matches LeasePlacementEvidence::Found { requested, observed }

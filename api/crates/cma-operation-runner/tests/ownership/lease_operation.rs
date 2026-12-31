@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
-        acquisition_settlement, apply_receipt, lease_placement_allows_acquisition,
+        acquisition_needs_reconciliation, acquisition_settlement, apply_receipt, lease_placement_allows_acquisition,
         lease_task_is_running, lease_write_receipt, replacement_acquisition,
         settled_acquisition_epoch, supersede_acquisition_receiver, unissued_acquisition,
         AcquisitionSettlement, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
@@ -20,6 +20,29 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[test]
+fn acquisition_readback_requires_an_uncertain_write() {
+    use LeaseWriteOutcome::{Acquired, NotIssued, ReconciledAcquisition, Renewed, RenewalRefused};
+
+    assert!(acquisition_needs_reconciliation(
+        &LeaseWriteOutcome::<u8, u8, u8>::Uncertain(OwnershipError::Stale)
+    ));
+    for outcome in [
+        NotIssued(OwnershipError::Stale),
+        RenewalRefused(OwnershipError::Unavailable("reply lost".into())),
+        ReconciledAcquisition(Some(4u8)),
+        ReconciledAcquisition(None),
+        Renewed(7u8),
+        Acquired { started: 1u8, now_ms: 2, lease: Some(7u8) },
+        Acquired { started: 1u8, now_ms: 2, lease: None },
+    ] {
+        assert!(!acquisition_needs_reconciliation(&outcome));
+    }
+    assert!(acquisition_needs_reconciliation(
+        &LeaseWriteOutcome::<u8, u8, u8>::Uncertain(OwnershipError::Unavailable("reply lost".into()))
+    ));
+}
 
 #[test]
 fn replacement_acquisition_keeps_the_exact_observed_evidence() {

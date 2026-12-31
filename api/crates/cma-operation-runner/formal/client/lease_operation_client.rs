@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
     AcquisitionSettlement, LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome,
-    LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition, acquisition_settlement,
+    LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition, acquisition_needs_reconciliation, acquisition_settlement,
     apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_task_loss,
     lease_write_receipt, replacement_acquisition, settled_acquisition_epoch,
     supersede_acquisition_receiver, unissued_acquisition, unresolved,
@@ -8,6 +8,18 @@ use cma_operation_runner::agent_ownership::lease_operation::{
 use cma_operation_runner::agent_ownership::{MaintenancePolicy, Settlement};
 
 verus! {
+
+pub fn check_acquisition_needs_reconciliation<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) {
+    let uncertain = LeaseWriteOutcome::<u8, u8, u8>::Uncertain(OwnershipError::Stale);
+    let refused = LeaseWriteOutcome::<u8, u8, u8>::NotIssued(OwnershipError::Stale);
+    let needs_read = acquisition_needs_reconciliation(&uncertain);
+    let refuses_read = !acquisition_needs_reconciliation(&refused);
+    assert(needs_read && refuses_read); // checks acquisition_needs_reconciliation_result with check_acquisition_needs_reconciliation in lease_operation::acquisition_readback_requires_an_uncertain_write
+    let actual = acquisition_needs_reconciliation(outcome);
+    assert(actual <==> outcome is Uncertain);
+}
 
 pub fn check_acquisition_settlement<Clock, Lease, Token>(
     outcome: LeaseWriteOutcome<Clock, Lease, Token>,
