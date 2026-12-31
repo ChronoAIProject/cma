@@ -47,3 +47,5 @@ pub mod desktop_lifecycle;
 pub mod attachment_publication_plan;
 #[path = "writer_control_relay_maps/inventory.rs"]
 pub mod writer_map_inventory;
+#[path = "link/relay_effects.rs"]
+pub mod conversation_relay_effects;

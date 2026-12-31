@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -79,1 +79,1 @@
+-    !active <==> observed is Err
++    !active ==> observed is Err

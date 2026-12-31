@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -48,1 +48,1 @@
+-    &&& ready matches Ok((frame, replay)) ==> encoded == Ok(frame) && replay == !acknowledged
++    &&& ready matches Ok((frame, _)) ==> encoded == Ok(frame)

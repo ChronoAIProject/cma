@@ -1925,3 +1925,5 @@ mod desktop_lifecycle;
 mod attachment_publication_plan;
 #[path = "boundary/writer_map_inventory.rs"]
 mod writer_map_inventory;
+#[path = "boundary/conversation_relay_effects.rs"]
+mod conversation_relay_effects;

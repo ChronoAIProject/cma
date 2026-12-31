@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects.rs
++++ b/src/link/relay_effects.rs
+@@ -29,1 +29,1 @@
+-        None => Err("operation has no confirmed attachment for this slot"),
++        None => Err("missing"),

@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects.rs
++++ b/src/link/relay_effects.rs
+@@ -21,1 +21,1 @@
+-        Err(error) => ConversationBridge::Refuse(error),
++        Err(_) => ConversationBridge::Missing,

@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -66,1 +66,1 @@
+-    (next is WarnAndAbort) <==> !accepted
++    (next is WarnAndAbort) ==> !accepted

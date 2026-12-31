@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -84,1 +84,1 @@
+-    &&& frame matches ConversationFrame::Gap { lane, frames } ==> lane == gap_lane && observed == ConversationOutbound::Gap(frames)
++    &&& frame matches ConversationFrame::Gap { frames, .. } ==> observed == ConversationOutbound::Gap(frames)

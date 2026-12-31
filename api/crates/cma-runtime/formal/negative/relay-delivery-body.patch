@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects.rs
++++ b/src/link/relay_effects.rs
+@@ -59,1 +59,1 @@
+-        Ok(enabled) => Ok(enabled),
++        Ok(_) => Ok(true),

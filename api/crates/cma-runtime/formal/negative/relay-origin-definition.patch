@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -89,1 +89,1 @@
+-    &&& origin matches ConversationBridgeOrigin::Active(bridge) ==> observed == Some(bridge)
++    &&& true

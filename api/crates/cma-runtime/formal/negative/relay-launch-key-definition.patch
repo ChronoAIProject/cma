@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects_spec.rs
++++ b/src/link/relay_effects_spec.rs
+@@ -12,1 +12,1 @@
+-    &&& selected matches Err(detail) ==> detail@ == "operation has no confirmed attachment for this slot"@
++    &&& true

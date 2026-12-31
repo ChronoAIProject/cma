@@ -1,0 +1,5 @@
+--- a/src/link/relay_effects.rs
++++ b/src/link/relay_effects.rs
+@@ -90,1 +90,1 @@
+-        (Some(events), _) => ConversationWorker::Reliable(events),
++        (Some(_), _) => ConversationWorker::Idle,

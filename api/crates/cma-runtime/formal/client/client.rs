@@ -23,6 +23,7 @@ mod desktop_process_identity_client;
 mod attachment_rules_client;
 mod attachment_publication_plan_client;
 mod conversation_admission_client;
+mod conversation_relay_effects_client;
 
 mod checkpoint_layout_client;
 mod checkpoint_selection_client;
