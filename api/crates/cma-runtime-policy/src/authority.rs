@@ -133,6 +133,14 @@ pub fn environment_source(source: SourceMode) -> bool {
     matches!(source, SourceMode::Environment)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures source_wire_rule(source, wire)))]
+pub fn source_wire(source: SourceMode) -> (u32, &'static str) {
+    match source {
+        SourceMode::Environment => (0, "environment"),
+        SourceMode::Platform => (1, "platform"),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures installed_freshness_rule(stale, age, result)))]
 pub fn installed_freshness(stale: bool, age: u128) -> Freshness {
     if crate::rules::is_stale(stale, age) {

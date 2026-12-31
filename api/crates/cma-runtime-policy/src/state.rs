@@ -44,12 +44,18 @@ pub fn duration_parts(nanos: u128) -> (u64, u32) {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceMode {
     Environment,
     Platform,
+}
+
+impl serde::Serialize for SourceMode {
+    // formal: core — Supply the original SourceMode enum name and exact wire variant to Serde. | authority::source_wire
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (index, name) = authority::source_wire(*self);
+        serializer.serialize_unit_variant("SourceMode", index, name)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

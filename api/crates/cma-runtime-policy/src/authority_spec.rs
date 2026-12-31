@@ -89,6 +89,14 @@ pub open spec fn environment_source_rule(source: SourceMode, result: bool) -> bo
     result <==> source is Environment
 }
 
+pub open spec fn source_wire_rule(source: SourceMode, wire: (u32, &'static str)) -> bool {
+    if source is Environment {
+        wire.0 == 0 && wire.1@ == "environment"@
+    } else {
+        wire.0 == 1 && wire.1@ == "platform"@
+    }
+}
+
 pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshness) -> bool {
     result == if stale || age > 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
 }

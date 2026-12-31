@@ -657,6 +657,13 @@ pub fn check_environment_mode_never_includes_platform() {
     assert(environment && !platform); // checks environment_source_rule as environment-source with check_environment_mode_never_includes_platform in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
 }
 
+pub fn check_source_wire_preserves_each_variant() {
+    use cma_runtime_policy::{SourceMode, proofs::source_wire};
+    let environment = source_wire(SourceMode::Environment);
+    let platform = source_wire(SourceMode::Platform);
+    assert(environment.0 == 0 && environment.1@ == "environment"@ && platform.0 == 1 && platform.1@ == "platform"@); // checks source_wire_rule as source-wire with check_source_wire_preserves_each_variant in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
 pub fn check_installed_freshness_at_last_admitted_time() {
     use cma_runtime_policy::{Freshness, proofs::installed_freshness};
     let fresh = installed_freshness(false, 30_000_000_000);
