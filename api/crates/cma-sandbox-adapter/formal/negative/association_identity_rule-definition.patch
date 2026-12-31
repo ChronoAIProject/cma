@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/association_spec.rs
++++ b/src/agent_sandbox/pool/association_spec.rs
+@@ -8,5 +8,5 @@
+ ) -> bool {
+     result <==> match observed {
+-        Some(value) => set![first@, second@].contains(value@),
++        Some(value) => value@ == first@ || (value@ == second@ && result),
+         None => false,
+     }

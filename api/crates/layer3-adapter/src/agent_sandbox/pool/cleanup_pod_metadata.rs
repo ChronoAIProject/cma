@@ -11,7 +11,7 @@ use kube::{
 use super::{
     super::{model::dns_label, pods},
     api_error,
-    association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
+    association::{associated, owners, warm_pool_label_matches, PoolAssociation, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
     management::INVENTORY_DISCOVERY_CONCURRENCY,
     model, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, Result, API_VERSION,
@@ -137,7 +137,16 @@ impl AgentSandboxPools {
     ) -> Result<()> {
         let uncertain = || unavailable("native Pod parent finality remains uncertain");
         let pool = &claim.request.pool;
-        let pool_match = associated(pod, pool)
+        let pool_match = associated(
+            pod,
+            &PoolAssociation {
+                name: &pool.name,
+                uid: &pool.uid,
+                template_name: &pool.template_name,
+                template_uid: &pool.template_uid,
+                config_sha256: &pool.config_sha256,
+            },
+        )
             || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name));
         let references = owners(pod);
         let mut has_parent = false;

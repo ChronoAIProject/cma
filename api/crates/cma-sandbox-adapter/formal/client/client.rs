@@ -6,6 +6,7 @@ mod hosted_identity_policy_client;
 mod kube_request_fields_client;
 mod native_connection_retry;
 mod native_pod_tracking;
+mod native_pool_association;
 mod native_pool_trace;
 mod observation_policy_client;
 mod readiness_observation;
