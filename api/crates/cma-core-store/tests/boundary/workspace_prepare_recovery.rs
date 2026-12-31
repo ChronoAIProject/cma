@@ -90,13 +90,9 @@ fn a_discarded_initialization_is_read_back_exactly() {
     let invalid = Err(SandboxStoreError::Corrupt(
         "invalid discarded Workspace initialization lease".into(),
     ));
-    for lease in [
-        ActiveOpLease {
-            op_fence: 0,
-            ..created
-        },
-        lease(MajorOpKind::RemoveWorkspace),
-    ] {
+    let mut unnumbered = created;
+    unnumbered.op_fence = 0;
+    for lease in [unnumbered, lease(MajorOpKind::RemoveWorkspace)] {
         let stored = row(serialize_to_bson(&lease).unwrap());
         assert_eq!(discarded_initialization_lease(&stored), invalid);
     }
