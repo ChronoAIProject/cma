@@ -1,0 +1,5 @@
+--- a/src/budget_period_storage_rules.rs
++++ b/src/budget_period_storage_rules.rs
+@@ -86,1 +86,1 @@
+-                return BudgetPeriodBatchRoot::Found(index);
++                return BudgetPeriodBatchRoot::Found(0);

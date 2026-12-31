@@ -1,0 +1,5 @@
+--- a/src/budget_period_storage_rules.rs
++++ b/src/budget_period_storage_rules.rs
+@@ -173,1 +173,1 @@
+-    } else if remaining == 0 {
++    } else if remaining <= 1 {

@@ -9,7 +9,7 @@ use super::{domain, ApplyError, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) use cma_usage::budget::PLATFORM_COUNTER_COUNT as COUNT;
 pub(super) use cma_usage::budget_counter_rules::BudgetCounterChange as Change;
-pub(super) use cma_usage::budget_counters::{key, keys, partition, Counter, LAYOUT};
+pub(super) use cma_usage::budget_counters::{key, keys, partition, Counter};
 
 // formal: core — Supply the original document schema version for the retained counter. | cma_usage::budget_counter_rules::budget_counter_key_bytes
 pub(super) fn document(counter: &Counter) -> Result<Document, ApplyError> {

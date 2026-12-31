@@ -1,0 +1,5 @@
+--- a/src/budget_period_storage_rules.rs
++++ b/src/budget_period_storage_rules.rs
+@@ -60,1 +60,1 @@
+-    actual == expected && (!distributed || spent == 0 && reserved == 0)
++    actual == expected && (!distributed || spent == 0 || reserved == 0)

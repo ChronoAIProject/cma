@@ -51,11 +51,10 @@ pub(super) async fn persist(
                         })
                 },
                 |ledger| {
-                    PeriodState {
+                    super::period_storage::document(&PeriodState {
                         ledger,
                         counters: state.counters.clone(),
-                    }
-                    .document()
+                    })
                 },
                 period_key,
             )

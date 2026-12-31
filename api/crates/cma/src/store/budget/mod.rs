@@ -37,6 +37,7 @@ mod parent_view {
     }
 }
 mod period;
+#[path = "period_storage_ports.rs"]
 mod period_storage;
 mod requests;
 mod source;

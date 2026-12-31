@@ -17,7 +17,7 @@ use crate::budget_counter_rules::{
     budget_counter_revision, budget_counter_row_admitted, BudgetCounterChange,
 };
 
-pub const LAYOUT: i32 = 1;
+pub use crate::budget_period_storage_rules::BUDGET_PERIOD_COUNTER_LAYOUT as LAYOUT;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
