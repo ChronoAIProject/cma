@@ -1,0 +1,7 @@
+--- a/src/measured_repair_cli_rules.rs
++++ b/src/measured_repair_cli_rules.rs
+@@ -45,2 +45,2 @@
+-        predecessor: arguments[4],
+-        apply,
++        predecessor: arguments[4],
++        apply: false,

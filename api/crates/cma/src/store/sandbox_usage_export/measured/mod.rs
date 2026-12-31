@@ -1,6 +1,6 @@
 #[path = "bridge_sources.rs"]
 mod bridge;
-mod cli;
+mod cli_ports;
 mod completeness_ports;
 mod delivery_sources;
 mod discovery_sources;
@@ -62,7 +62,7 @@ mod repair;
 #[path = "transaction_ports.rs"]
 mod transaction;
 pub(crate) use bridge::retain_binding_bridge;
-pub(crate) use cli::run_repair_command;
+pub(crate) use cli_ports::run_repair_command;
 pub(crate) use freeze_ports::FreezeMeasuredInput;
 pub(crate) use prepare_ports::MeasuredInput;
 pub(crate) use records::MeasuredLease;

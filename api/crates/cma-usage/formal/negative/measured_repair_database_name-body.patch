@@ -1,0 +1,9 @@
+--- a/src/measured_repair_cli_rules.rs
++++ b/src/measured_repair_cli_rules.rs
+@@ -91,3 +91,3 @@
+-            return false;
+-        }
+-    }
++            return true;
++        }
++    }

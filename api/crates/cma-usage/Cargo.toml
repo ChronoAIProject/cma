@@ -4009,3 +4009,32 @@ items = [
     "measured_repair_rules::MeasuredRepairAttempt::Pending",
     "measured_repair_rules::MeasuredRepairAttempt::Publish",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate and run the retained measured repair command with its original input and result rules."
+items = [
+    "measured_repair_cli",
+    "measured_repair_cli::run_measured_repair_command",
+    "measured_repair_cli_rules",
+    "measured_repair_cli_rules::measured_repair_command",
+    "measured_repair_cli_rules::measured_repair_minute_argument",
+    "measured_repair_cli_rules::measured_repair_database_name",
+    "measured_repair_cli_rules::measured_repair_producer",
+    "measured_repair_cli_rules::measured_repair_report",
+    "measured_repair_cli_rules::MeasuredRepairArguments",
+    "measured_repair_cli_rules::MeasuredRepairArguments::source",
+    "measured_repair_cli_rules::MeasuredRepairArguments::minute",
+    "measured_repair_cli_rules::MeasuredRepairArguments::evidence",
+    "measured_repair_cli_rules::MeasuredRepairArguments::predecessor",
+    "measured_repair_cli_rules::MeasuredRepairArguments::apply",
+    "measured_repair_cli_rules::MeasuredRepairCommand",
+    "measured_repair_cli_rules::MeasuredRepairCommand::Ignore",
+    "measured_repair_cli_rules::MeasuredRepairCommand::Refused",
+    "measured_repair_cli_rules::MeasuredRepairCommand::Refused::0",
+    "measured_repair_cli_rules::MeasuredRepairCommand::Repair",
+    "measured_repair_cli_rules::MeasuredRepairCommand::Repair::0",
+    "measured_repair_cli_rules::MeasuredRepairReport",
+    "measured_repair_cli_rules::MeasuredRepairReport::complete",
+    "measured_repair_cli_rules::MeasuredRepairReport::dry_run",
+]
