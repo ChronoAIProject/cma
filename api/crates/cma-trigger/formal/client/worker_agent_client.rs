@@ -30,6 +30,7 @@ use cma_trigger::rules::{
     worker_frozen_revision_observation, FrozenRevisionObservation,
     worker_poll_delay_floor,
     worker_source_launch_identity_matches,
+    worker_existing_agent_origin, ExistingAgentOrigin, ExistingAgentOriginAction,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -391,6 +392,22 @@ pub fn check_worker_source_launch_identity() {
     let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
     let observed = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
     assert(worker_source_launch_identity_matches("trigger", "trigger", source, observed));
+}
+
+pub fn check_worker_existing_agent_origin(origin: ExistingAgentOrigin, trigger: &str) {
+    proof {
+        reveal_strlit("expected");
+        reveal_strlit("foreign");
+    }
+    let foreign = worker_existing_agent_origin(ExistingAgentOrigin::Trigger { trigger: "foreign", launch: "origin" }, "expected");
+    let action = worker_existing_agent_origin(origin, trigger);
+    assert(foreign is Refuse && (action is Refuse ==> origin is Trigger)); // checks worker_existing_agent_origin_result with check_worker_existing_agent_origin in existing_origin_fetches_a_source_only_for_a_warm_workspace_agent
+    let warm = worker_existing_agent_origin(ExistingAgentOrigin::WorkspaceProfile { warm: true }, trigger);
+    assert(warm == ExistingAgentOriginAction::ReadSource);
+    let cold = worker_existing_agent_origin(ExistingAgentOrigin::WorkspaceProfile { warm: false }, trigger);
+    assert(cold is Skip);
+    let other = worker_existing_agent_origin(ExistingAgentOrigin::Other, trigger);
+    assert(other is Skip);
 }
 
 pub fn check_worker_frozen_context_key(expected: FrozenContextKeyView, observed: FrozenContextKeyView) {

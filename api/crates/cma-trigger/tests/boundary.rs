@@ -3078,6 +3078,51 @@ fn existing_source_launch_requires_the_original_trigger_and_hierarchy() {
 }
 
 #[test]
+fn existing_origin_fetches_a_source_only_for_a_warm_workspace_agent() {
+    use ExistingAgentOrigin::{Other, Trigger, WorkspaceProfile};
+    use ExistingAgentOriginAction::{ReadSource, Refuse, Skip, Validate};
+    assert_eq!(
+        worker_existing_agent_origin(WorkspaceProfile { warm: true }, "trigger"),
+        ReadSource
+    );
+    assert_eq!(
+        worker_existing_agent_origin(WorkspaceProfile { warm: false }, "trigger"),
+        Skip
+    );
+    assert_eq!(worker_existing_agent_origin(Other, "trigger"), Skip);
+    assert_eq!(
+        worker_existing_agent_origin(
+            Trigger {
+                trigger: "trigger",
+                launch: "prior"
+            },
+            "trigger"
+        ),
+        Validate
+    );
+    assert_eq!(
+        worker_existing_agent_origin(
+            Trigger {
+                trigger: "foreign",
+                launch: "prior"
+            },
+            "trigger"
+        ),
+        Refuse
+    );
+    assert_eq!(
+        worker_existing_agent_origin(
+            Trigger {
+                trigger: "trigger",
+                launch: " "
+            },
+            "trigger"
+        ),
+        Refuse
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

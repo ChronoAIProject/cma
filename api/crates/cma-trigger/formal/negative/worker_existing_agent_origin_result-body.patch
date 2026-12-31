@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1482,3 +1482,3 @@
+             } else {
+-                ExistingAgentOriginAction::Refuse
++                ExistingAgentOriginAction::Skip
+             }

@@ -392,6 +392,20 @@ pub open spec fn worker_source_launch_identity_result(
     &&& trigger@ == source_trigger@ && hierarchy ==> matches
 }
 
+pub open spec fn worker_existing_agent_origin_result(
+    origin: ExistingAgentOrigin, launch_trigger: &str, action: ExistingAgentOriginAction,
+) -> bool {
+    &&& (action is ReadSource) == (origin == ExistingAgentOrigin::WorkspaceProfile { warm: true })
+    &&& match origin {
+        ExistingAgentOrigin::Trigger { trigger, launch } => {
+            let admitted = trigger@ == launch_trigger@ && worker_origin_text_result(launch, true);
+            &&& (action is Validate) == admitted
+            &&& (action is Refuse) == !admitted
+        },
+        _ => !(action is Validate || action is Refuse),
+    }
+}
+
 pub open spec fn worker_profile_reference_result(
     expected: (&str, u32), loaded: (&str, u32), reuse: bool,
 ) -> bool {

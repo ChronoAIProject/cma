@@ -1453,6 +1453,42 @@ pub fn worker_source_launch_identity_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExistingAgentOrigin<'a> {
+    Trigger { trigger: &'a str, launch: &'a str },
+    WorkspaceProfile { warm: bool },
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExistingAgentOriginAction {
+    Validate,
+    ReadSource,
+    Refuse,
+    Skip,
+}
+
+// Rule — Check retained Trigger origin before admitting it, and read a stored source only for warm Workspace-profile reuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_existing_agent_origin_result(origin, launch_trigger, action)))]
+pub fn worker_existing_agent_origin(
+    origin: ExistingAgentOrigin<'_>,
+    launch_trigger: &str,
+) -> ExistingAgentOriginAction {
+    match origin {
+        ExistingAgentOrigin::Trigger { trigger, launch } => {
+            if worker_agent_origin(Some((trigger, launch)), true, launch_trigger, "") {
+                ExistingAgentOriginAction::Validate
+            } else {
+                ExistingAgentOriginAction::Refuse
+            }
+        }
+        ExistingAgentOrigin::WorkspaceProfile { warm: true } => ExistingAgentOriginAction::ReadSource,
+        _ => ExistingAgentOriginAction::Skip,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LaunchProfilePin<'a> {
     pub id: &'a str,
     pub revision: u32,

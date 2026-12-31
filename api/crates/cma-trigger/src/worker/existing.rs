@@ -5,8 +5,9 @@ use layer2_core::sandbox::AgentOrigin;
 use layer2_core::trigger_domain::{Launch, TriggerTarget};
 
 use crate::rules::{
-    launch_resource_identity_matches, worker_agent_origin, worker_profile_digest_matches,
-    worker_source_launch_identity_matches, LaunchResourceIdentity,
+    launch_resource_identity_matches, worker_existing_agent_origin, worker_profile_digest_matches,
+    worker_source_launch_identity_matches, ExistingAgentOrigin, ExistingAgentOriginAction,
+    LaunchResourceIdentity,
 };
 
 use super::agent::valid_creation_key;
@@ -40,46 +41,52 @@ impl LaunchWorker {
             workspace: Some(agent.workspace_id.as_str()),
             agent: Some(agent.id.as_str()),
         };
-        let origin_matches = match &agent.origin {
+        let origin = match &agent.origin {
             AgentOrigin::Trigger {
                 trigger_id,
                 launch_id,
-            } => worker_agent_origin(
-                Some((trigger_id, launch_id)),
-                true,
-                launch.trigger_id.as_str(),
-                launch.id.as_str(),
-            ),
-            AgentOrigin::WorkspaceProfile { .. } if agent.work.warm_conversation_id.is_some() => {
-                self.launches
-                    .source_launch(&launch.owner, &agent.id, Some(&launch.trigger_id))
-                    .await
-                    .map_err(|_| {
-                        LaunchResourceError::retryable(
-                            "launch_source_unavailable",
-                            "The existing conversation source could not be read",
-                        )
-                    })?
-                    .is_some_and(|source| {
-                        worker_source_launch_identity_matches(
-                            launch.trigger_id.as_str(),
-                            source.trigger_id.as_str(),
-                            LaunchResourceIdentity {
-                                owner: source.owner.as_str(),
-                                sandbox: source.resolution.sandbox.id().map(|id| id.as_str()),
-                                workspace: source.resolution.workspace.id().map(|id| id.as_str()),
-                                agent: source.resolution.agent.id().map(|id| id.as_str()),
-                            },
-                            LaunchResourceIdentity {
-                                owner: agent.owner.as_str(),
-                                sandbox: Some(agent.sandbox_id.as_str()),
-                                workspace: Some(agent.workspace_id.as_str()),
-                                agent: Some(agent.id.as_str()),
-                            },
-                        )
-                    })
-            }
-            _ => return Ok(None),
+            } => ExistingAgentOrigin::Trigger {
+                trigger: trigger_id,
+                launch: launch_id,
+            },
+            AgentOrigin::WorkspaceProfile { .. } => ExistingAgentOrigin::WorkspaceProfile {
+                warm: agent.work.warm_conversation_id.is_some(),
+            },
+            _ => ExistingAgentOrigin::Other,
+        };
+        let origin_matches = match worker_existing_agent_origin(origin, launch.trigger_id.as_str())
+        {
+            ExistingAgentOriginAction::Validate => true,
+            ExistingAgentOriginAction::ReadSource => self
+                .launches
+                .source_launch(&launch.owner, &agent.id, Some(&launch.trigger_id))
+                .await
+                .map_err(|_| {
+                    LaunchResourceError::retryable(
+                        "launch_source_unavailable",
+                        "The existing conversation source could not be read",
+                    )
+                })?
+                .is_some_and(|source| {
+                    worker_source_launch_identity_matches(
+                        launch.trigger_id.as_str(),
+                        source.trigger_id.as_str(),
+                        LaunchResourceIdentity {
+                            owner: source.owner.as_str(),
+                            sandbox: source.resolution.sandbox.id().map(|id| id.as_str()),
+                            workspace: source.resolution.workspace.id().map(|id| id.as_str()),
+                            agent: source.resolution.agent.id().map(|id| id.as_str()),
+                        },
+                        LaunchResourceIdentity {
+                            owner: agent.owner.as_str(),
+                            sandbox: Some(agent.sandbox_id.as_str()),
+                            workspace: Some(agent.workspace_id.as_str()),
+                            agent: Some(agent.id.as_str()),
+                        },
+                    )
+                }),
+            ExistingAgentOriginAction::Refuse => false,
+            ExistingAgentOriginAction::Skip => return Ok(None),
         };
         if !launch_resource_identity_matches(target, observed_agent)
             || !origin_matches

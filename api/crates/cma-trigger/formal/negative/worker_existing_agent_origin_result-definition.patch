@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -402,3 +402,3 @@
+             &&& (action is Validate) == admitted
+-            &&& (action is Refuse) == !admitted
++            &&& action is Refuse ==> !admitted
+         },
