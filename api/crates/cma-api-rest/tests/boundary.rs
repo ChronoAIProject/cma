@@ -2783,3 +2783,21 @@ fn agent_access_scope_refuses_duplicate_services() {
     ]));
     assert!(!access_services_distinct(&["".into(), "".into()]));
 }
+
+#[test]
+fn artifact_download_metadata_preserves_filename() {
+    use cma_api_rest::agent_artifact_rules::artifact_disposition;
+
+    assert_eq!(
+        artifact_disposition(""),
+        "attachment; filename=\"artifact-.bin\""
+    );
+    assert_eq!(
+        artifact_disposition("abc"),
+        "attachment; filename=\"artifact-abc.bin\""
+    );
+    assert_eq!(
+        artifact_disposition("á雪"),
+        "attachment; filename=\"artifact-á雪.bin\""
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_rules.rs
++++ b/src/agent_artifact_rules.rs
+@@ -12,3 +12,3 @@
+     value.push_str("attachment; filename=\"artifact-");
+-    value.push_str(identifier);
++    value.push_str("");
+     value.push_str(".bin\"");

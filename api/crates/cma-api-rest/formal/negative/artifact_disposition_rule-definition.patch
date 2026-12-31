@@ -1,0 +1,5 @@
+--- a/src/agent_artifact_rules_spec.rs
++++ b/src/agent_artifact_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    value@ == "attachment; filename=\"artifact-"@ + identifier@ + ".bin\""@
++    value@.len() == "attachment; filename=\"artifact-"@.len() + identifier@.len() + ".bin\""@.len()

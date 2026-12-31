@@ -8,6 +8,8 @@ pub mod agent_access_approval;
 #[doc(hidden)]
 pub mod agent_admission_rules;
 #[doc(hidden)]
+pub mod agent_artifact_rules;
+#[doc(hidden)]
 pub mod agent_share_link_rules;
 #[doc(hidden)]
 pub mod attachment_upload_rules;

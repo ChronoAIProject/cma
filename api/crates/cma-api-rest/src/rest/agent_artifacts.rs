@@ -1,5 +1,8 @@
 use super::idempotency::{IdempotencyKey, RequestBody};
-use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
+use crate::{
+    agent_artifact_rules::artifact_disposition, page_limit, AuthenticatedCaller,
+    AuthenticatedResourceCaller, DelegatedCredential,
+};
 use axum::{
     extract::{Path, Query, State},
     http::{header, StatusCode},
@@ -128,6 +131,7 @@ pub(crate) async fn publish(
 #[utoipa::path(get, path = "/api/v1/agents/{id}/artifacts", tag = "agents",
     params(("id" = String, Path), ("limit" = Option<u16>, Query), ("cursor" = Option<String>, Query)),
     responses((status = 200, body = AgentArtifactPageView)))]
+// formal: core — Use the explicit page limit when supplied and retain the cursor. | request_rules::page_limit
 pub(crate) async fn list(
     State(service): State<Arc<AgentArtifactService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -147,7 +151,7 @@ pub(crate) async fn list(
                 .map(DelegatedCredential::value),
             &AgentId(id),
             &ArtifactPageRequest {
-                limit: params.limit.unwrap_or(50),
+                limit: page_limit(params.limit, 50),
                 cursor: params.cursor,
             },
         )
@@ -183,6 +187,7 @@ pub(crate) async fn read(
 #[utoipa::path(get, path = "/api/v1/agents/{id}/artifacts/{artifact_id}/download", tag = "agents",
     params(("id" = String, Path), ("artifact_id" = String, Path)),
     responses((status = 200, body = String, content_type = "application/octet-stream")))]
+// formal: core — Render the original artifact identifier in the download filename. | agent_artifact_rules::artifact_disposition
 pub(crate) async fn download(
     State(service): State<Arc<AgentArtifactService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -206,7 +211,7 @@ pub(crate) async fn download(
             (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"artifact-{}.bin\"", metadata.sha256),
+                artifact_disposition(&metadata.sha256),
             ),
         ],
         bytes,

@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 mod agent_access_approval_client;
 mod agent_admission_client;
+mod agent_artifact_client;
 mod agent_share_link_client;
 mod attachment_upload_client;
 mod guild_permission_client;
