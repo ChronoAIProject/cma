@@ -45,14 +45,13 @@ pub use workspace_worker::{
     WorkspacePreparationCompletion, WorkspaceWorkerPolicy, WorkspaceWorkerStore,
 };
 
-mod agent_control;
 pub use cma_sandbox_domain::store::agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
     AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
-pub use agent_control::{
+pub use cma_sandbox_domain::store::agent_control::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest,
 };

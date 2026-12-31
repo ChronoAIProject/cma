@@ -222,7 +222,15 @@ mod retained_reopen_service;
 #[cfg(test)]
 mod retained_reopen_tests;
 mod retained_suspended_reopen;
-pub mod turn_timeout;
+pub mod turn_timeout {
+    //! Compatibility paths for retained turn timeout records and transactions.
+    mod publication;
+    mod settlement;
+
+    pub use cma_sandbox_domain::turn_timeout::*;
+    pub use publication::validate_ordinary_publication;
+    pub use settlement::TurnTimeoutSettlement;
+}
 pub use retained_reopen::{
     apply_retained_reopen, RetainedReopenAccepted, RetainedReopenHistory, RetainedReopenProof,
     RetainedReopenReceipt, RetainedReopenReplay, RetainedReopenRequest, RetainedReopenSnapshot,
