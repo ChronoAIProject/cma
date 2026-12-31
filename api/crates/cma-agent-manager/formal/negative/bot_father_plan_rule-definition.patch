@@ -1,0 +1,5 @@
+--- a/src/process_admission_decision_spec.rs
++++ b/src/process_admission_decision_spec.rs
+@@ -20,1 +20,1 @@
+-        BotFatherPlan::Invalid => !absent && !valid,
++        BotFatherPlan::Invalid => !absent,

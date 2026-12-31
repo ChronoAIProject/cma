@@ -1,0 +1,7 @@
+--- a/src/background_work_decision.rs
++++ b/src/background_work_decision.rs
+@@ -23,3 +23,3 @@
+     match result {
+-        Ok(result) => TimedOutcome::Finished(result),
++        Ok(_) => TimedOutcome::TimedOut,
+         Err(_) => TimedOutcome::TimedOut,

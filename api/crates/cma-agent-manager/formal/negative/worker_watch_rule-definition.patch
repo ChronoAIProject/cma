@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -37,1 +37,1 @@
+-        && plan.2 == ((if plan.0 is Some { plan.0->0@ } else { status@ }) == "running"@)
++        && true

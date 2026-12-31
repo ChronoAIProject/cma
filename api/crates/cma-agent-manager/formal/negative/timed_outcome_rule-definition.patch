@@ -1,0 +1,7 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -11,3 +11,3 @@
+         TimedOutcome::Finished(value) => result == Ok(value),
+-        TimedOutcome::TimedOut => result is Err,
++        TimedOutcome::TimedOut => true,
+     }

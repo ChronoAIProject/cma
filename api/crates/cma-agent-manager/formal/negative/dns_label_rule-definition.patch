@@ -1,0 +1,5 @@
+--- a/src/config/home_backup_spec.rs
++++ b/src/config/home_backup_spec.rs
+@@ -34,1 +34,1 @@
+-    accepted == (
++    (accepted && label.len() == 1 && label[0] == b'.') || accepted == (

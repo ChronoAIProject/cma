@@ -67,7 +67,7 @@ async fn closed_admission_recovers_only_expiring_and_drains_original_deletion_be
         uuid::Uuid::from_u128(1),
     )
     .unwrap();
-    let activity = crate::worker_supervision::Workers::new().get("home_backup_expiry");
+    let activity = crate::worker_supervision::Activity::new("home_backup_expiry", false);
     let (stop, signal) = tokio::sync::watch::channel(false);
     let mut task = crate::home_backup_expiry::spawn_supervised(worker, signal, activity.clone());
     let reached =

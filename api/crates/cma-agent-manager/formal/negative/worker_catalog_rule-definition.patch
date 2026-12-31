@@ -1,0 +1,7 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -19,3 +19,3 @@
+     &&& forall|i: int| 0 <= i < catalog.len() ==> (#[trigger] catalog[i]).1
+-        == !(5 <= i <= 8 || i == 12)
++        ==> !(5 <= i <= 8 || i == 12)
+ }

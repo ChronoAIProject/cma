@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -303,1 +303,1 @@
+-            return (value, Some(tail));
++            return (value, None);

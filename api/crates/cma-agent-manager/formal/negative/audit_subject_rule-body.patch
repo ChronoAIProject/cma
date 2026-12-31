@@ -1,0 +1,7 @@
+--- a/src/process_selector_decision.rs
++++ b/src/process_selector_decision.rs
+@@ -38,3 +38,3 @@
+             ::vstd::prelude::proof! { assert(seen == raw@.len()); }
+-            return !last_whitespace;
++            return true;
+         };

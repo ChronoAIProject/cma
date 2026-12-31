@@ -1,0 +1,5 @@
+--- a/src/process_config_decision_spec.rs
++++ b/src/process_config_decision_spec.rs
+@@ -62,1 +62,1 @@
+-    applies == (source@ == endpoint@ && exists|i: int| 0 <= i < bindings.len()
++    applies ==> (source@ == endpoint@ && exists|i: int| 0 <= i < bindings.len()

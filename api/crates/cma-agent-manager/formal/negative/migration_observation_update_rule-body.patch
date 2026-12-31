@@ -1,0 +1,5 @@
+--- a/src/migration_selection.rs
++++ b/src/migration_selection.rs
+@@ -146,1 +146,1 @@
+-            if evidence.sandbox == selected.sandbox && evidence.reference == reference =>
++            if evidence.sandbox == selected.sandbox =>

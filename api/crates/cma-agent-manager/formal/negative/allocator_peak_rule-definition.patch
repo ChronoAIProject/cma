@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -73,1 +73,1 @@
+-    peak >= current && peak >= measured_peak && (peak == current || peak == measured_peak)
++    peak >= current && peak >= measured_peak

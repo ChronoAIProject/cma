@@ -1,0 +1,100 @@
+//! A whole cohort result is replaced/rendered under one lock. Publishing many
+//! independent gauges can let a scrape mix two batches even on one replica.
+use crate::observation_decision::{cohort_reason_active, cohort_render_sample, cohort_update, CohortSample};
+use std::{
+    fmt::Write,
+    sync::{Arc, RwLock},
+};
+
+#[derive(Clone, Default)]
+pub struct Cache(Arc<RwLock<Option<CohortSample<f64>>>>);
+
+impl Cache {
+    // formal: blocked — Initialize a single sample under the cache write lock. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
+    pub fn initialize(&self) {
+        *self.0.write().expect("cohort cache lock") = Some(CohortSample::default());
+    }
+
+    // formal: core — Apply the proved whole-sample update to the locked cache. | observation_decision::cohort_update
+    pub fn update(&self, result: Result<String, &'static str>) {
+        let now = cma_kit_telemetry::timestamp();
+        let mut sample = self.0.write().expect("cohort cache lock");
+        let previous = sample.as_mut().and_then(|record| record.last_good.take());
+        *sample = Some(cohort_update(previous, now, result));
+    }
+
+    // formal: core — Use the proved projection of the locked sample before formatting the fixed metrics. | observation_decision::cohort_render_sample
+    pub fn render(&self) -> String {
+        let sample = self.0.read().expect("cohort cache lock");
+        let Some(sample) = cohort_render_sample(sample.as_ref(), 0.) else {
+            return String::new();
+        };
+        let mut text = String::new();
+        for (metric, help) in [
+            (
+                "tasks",
+                "Message command receipt states; public/native terminal evidence is separate",
+            ),
+            (
+                "accepted_tasks",
+                "Independent count of message receipts in the named admission interval",
+            ),
+            (
+                "classification_complete",
+                "One when every selected message has a recognized terminal or unfinished outcome",
+            ),
+            (
+                "audit_tasks",
+                "Disjoint message classifications from durable terminal evidence",
+            ),
+            (
+                "overdue_tasks",
+                "Messages without a verified terminal beyond the review threshold",
+            ),
+        ] {
+            writeln!(
+                text,
+                "# HELP cma_task_cohort_{metric} {help}\n# TYPE cma_task_cohort_{metric} gauge"
+            )
+            .unwrap();
+        }
+        let window = "release";
+        for (name, value) in [
+            ("sample_success", f64::from(sample.success)),
+            ("sample_timestamp_seconds", sample.attempted),
+            (
+                "sample_success_timestamp_seconds",
+                sample.success_at,
+            ),
+        ] {
+            writeln!(
+                text,
+                "cma_task_cohort_{name}{{window=\"{window}\"}} {value}"
+            )
+            .unwrap();
+        }
+        // Fixed vocabulary only. Do not expose driver errors, IDs or data.
+        for reason in [
+            "database",
+            "budget",
+            "invalid_snapshot",
+            "timeout",
+            "invalid_selection",
+            "not_started",
+        ] {
+            writeln!(
+                text,
+                "cma_task_cohort_sample_error{{window=\"{window}\",reason=\"{reason}\"}} {}",
+                cohort_reason_active(sample.error, reason)
+            )
+            .unwrap();
+        }
+        if let Some(result) = sample.payload {
+            text.push_str(result);
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,5 @@
+--- a/src/domain_config_decision_spec.rs
++++ b/src/domain_config_decision_spec.rs
+@@ -16,1 +16,1 @@
+-        Some((left, right)) => only_two_spaces(raw, left as int, right as int),
++        Some((left, right)) => left < right < raw.len() && raw[left as int] == 32 && raw[right as int] == 32,

@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -7,1 +7,1 @@
+-            && forall|j: int| 0 <= j < i ==> (#[trigger] workers[j]).0@ != name@,
++            && true,

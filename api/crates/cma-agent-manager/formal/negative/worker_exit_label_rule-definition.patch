@@ -1,0 +1,7 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -32,3 +32,3 @@
+         Err(stop) => (label@ == "shutdown"@ && stop is Shutdown)
+-            || (label@ == "stall"@ && stop is Stall),
++            || stop is Stall,
+     }
