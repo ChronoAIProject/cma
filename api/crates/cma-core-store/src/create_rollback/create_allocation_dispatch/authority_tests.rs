@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::SandboxId;
+use layer2_core::{sandbox::lifecycle::OpExecPhase, SandboxId};
 
 #[tokio::test]
 async fn live_and_returning_post_bson_diverge_after_takeover() {
@@ -166,6 +166,50 @@ fn send_update_encodes_exact_slot_and_strict_server_time_guards() {
             ]}}}]
         );
     }
+}
+
+#[tokio::test]
+async fn fenced_post_refuses_stale_custody_before_the_driver_read() {
+    let mut journal = fixture_journal().await;
+    let mut request = CreateAllocationRollback {
+        allocation: create_identity(&journal.context).unwrap(),
+        owner_member: "member-a".into(),
+        owner_epoch: 2,
+        write_fence: 6,
+        action_key: journal.context.quiescence_key().as_str().into(),
+        original_runtime: None,
+        native_claim: None,
+    };
+    let original_resource = journal.context.resource.clone();
+    journal.context.resource = OperationResource::Agent("not-a-sandbox".into());
+    assert!(journal
+        .fenced_post(&request, AllocationResource::Claim)
+        .await
+        .unwrap()
+        .is_none());
+
+    journal.context.lease.phase = OpExecPhase::FencingRollback;
+    assert!(matches!(
+        journal.fenced_post(&request, AllocationResource::Claim).await,
+        Err(AdapterError::Rejected(ref message))
+            if message == "Create provider dispatch has no matching durable authority"
+    ));
+
+    journal.context.resource = original_resource;
+    journal.context.lease.owner_member = "member-b".into();
+    assert!(journal
+        .fenced_post(&request, AllocationResource::Claim)
+        .await
+        .unwrap()
+        .is_none());
+
+    request.owner_member = "member-b".into();
+    request.action_key = "foreign-action".into();
+    assert!(journal
+        .fenced_post(&request, AllocationResource::Claim)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

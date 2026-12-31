@@ -3,13 +3,15 @@ use cma_core_store::{
         cold_allocation_dispatch, cold_allocation_dispatch_forms,
         journaled_cold_allocation_dispatch,
         rules::{
-            cold_allocation_name_matches, provider_journal_record_matches, provider_journal_slot,
+            cold_allocation_name_matches, fenced_post_custody_matches, fenced_post_phase_is_open,
+            fenced_post_runtime, provider_journal_record_matches, provider_journal_slot,
             provider_live_authority, provider_post_identity_matches, provider_post_read,
             provider_post_replay, provider_receipt_authority, provider_receipt_matches,
             provider_receipt_update, provider_receipt_write, provider_send_update,
             send_acknowledgement, send_phase_is_open, AllocationIdentity, ColdDispatch,
-            JournalSlot, ProviderPostIdentity, ProviderPostReplay, ProviderReceiptObservation,
-            ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality, SendAcknowledgement,
+            FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostReplay,
+            ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation,
+            ReceiptEquality, SendAcknowledgement,
         },
     },
     CoreStore,
@@ -471,4 +473,55 @@ fn provider_replay_preserves_stored_outcomes() {
             ProviderPostReplay::Observe { object },
         );
     }
+}
+
+#[test]
+fn fenced_post_requires_rollback_phase() {
+    assert!(!fenced_post_phase_is_open(OpExecPhase::Executing));
+    assert!(fenced_post_phase_is_open(OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn fenced_post_requires_the_current_rollback_custody() {
+    let current = FencedPostCustody {
+        allocation: post_allocation(7),
+        owner_member: "member-b",
+        owner_epoch: 4,
+        write_fence: 9,
+    };
+    assert!(fenced_post_custody_matches(&current, &current));
+    for requested in [
+        FencedPostCustody {
+            allocation: post_allocation(6),
+            ..current
+        },
+        FencedPostCustody {
+            allocation: post_allocation(7),
+            owner_member: "member-a",
+            ..current
+        },
+        FencedPostCustody {
+            allocation: post_allocation(7),
+            owner_epoch: 3,
+            ..current
+        },
+        FencedPostCustody {
+            allocation: post_allocation(7),
+            write_fence: 8,
+            ..current
+        },
+    ] {
+        assert!(!fenced_post_custody_matches(&current, &requested));
+    }
+}
+
+#[test]
+fn fenced_post_keeps_the_original_runtime_for_the_exact_action() {
+    let held = Some("runtime-original");
+    assert_eq!(
+        fenced_post_runtime("a", "a", &held),
+        Some(&Some("runtime-original"))
+    );
+    assert_eq!(fenced_post_runtime::<&str>("a", "a", &None), Some(&None));
+    assert_eq!(fenced_post_runtime("a", "b", &held), None);
 }

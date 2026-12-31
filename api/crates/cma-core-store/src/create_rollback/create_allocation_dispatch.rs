@@ -2,10 +2,7 @@
 use std::{sync::Arc, time::Duration};
 
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, OpExecPhase},
-    store::SandboxStoreError,
-};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError};
 use layer3_adapter::create_allocation::{
     AllocationDispatchJournal, AllocationObject, AllocationPost, AllocationResource,
     AllocationRollbackJournal, AllocationSend, CreateAllocation, CreateAllocationRollback,
@@ -27,15 +24,16 @@ pub mod rules;
 mod authority_tests;
 
 use rules::{
-    allocation_marker_forms, cold_dispatch_identity, journaled_marker,
+    allocation_marker_forms, cold_dispatch_identity, fenced_post_custody_matches,
+    fenced_post_phase_is_open, fenced_post_runtime, journaled_marker,
     provider_journal_record_matches, provider_journal_slot, provider_live_authority,
     provider_post_identity_matches, provider_post_read, provider_post_replay,
     provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
     provider_receipt_write, provider_send_update, send_acknowledgement, send_phase_is_open,
     AllocationIdentity, AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext,
-    ColdDispatchRefusal, JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderPostReplay,
-    ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality,
-    SendAcknowledgement,
+    ColdDispatchRefusal, FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostRead,
+    ProviderPostReplay, ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation,
+    ReceiptEquality, SendAcknowledgement,
 };
 
 struct MongoAllocationDispatch {
@@ -288,23 +286,41 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
 
 #[async_trait::async_trait]
 impl AllocationRollbackJournal for MongoAllocationDispatch {
-    // formal: open — Recover a POST only during the exact fenced rollback of its original allocation.
+    // formal: core — Recover the original POST under exact numbered rollback custody. | MongoDB, BSON and derived operation key | fenced_post_phase_is_open, fenced_post_custody_matches and fenced_post_runtime guard the existing read.
     async fn fenced_post(
         &self,
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
     ) -> Result<Option<RecordedAllocationPost>> {
-        if self.context.lease.phase != OpExecPhase::FencingRollback
-            || rollback.allocation != create_identity(&self.context)?
-            || rollback.owner_member != self.context.lease.owner_member
-            || rollback.owner_epoch != self.context.owner_epoch
-            || rollback.write_fence != self.context.lease.op_fence
-            || rollback.action_key != self.context.quiescence_key().as_str()
-        {
+        if !fenced_post_phase_is_open(self.context.lease.phase) {
             return Ok(None);
         }
+        let dispatch = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
+        let current = FencedPostCustody {
+            allocation: dispatch_identity(&dispatch),
+            owner_member: &self.context.lease.owner_member,
+            owner_epoch: self.context.owner_epoch,
+            write_fence: self.context.lease.op_fence,
+        };
+        let requested = FencedPostCustody {
+            allocation: allocation_identity(&rollback.allocation),
+            owner_member: &rollback.owner_member,
+            owner_epoch: rollback.owner_epoch,
+            write_fence: rollback.write_fence,
+        };
+        if !fenced_post_custody_matches(&current, &requested) {
+            return Ok(None);
+        }
+        let action_key = self.context.quiescence_key();
+        let Some(original_runtime) = fenced_post_runtime(
+            action_key.as_str(),
+            &rollback.action_key,
+            &rollback.original_runtime,
+        ) else {
+            return Ok(None);
+        };
         Ok(self
-            .read_resource(resource, Some(&rollback.original_runtime))
+            .read_resource(resource, Some(original_runtime))
             .await?
             .map(|record| RecordedAllocationPost {
                 post: record.post,

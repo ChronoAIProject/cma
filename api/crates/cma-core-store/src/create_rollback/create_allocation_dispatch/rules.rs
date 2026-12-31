@@ -527,3 +527,43 @@ pub fn provider_post_replay<T>(
         Some(ProviderSendObservation { object, .. }) => ProviderPostReplay::Observe { object },
     }
 }
+
+/// Read rollback evidence only once the operation is fencing its original effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures fenced_post_phase_rule(phase, open)))]
+pub fn fenced_post_phase_is_open(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::FencingRollback)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FencedPostCustody<'a> {
+    pub allocation: AllocationIdentity<'a>,
+    pub owner_member: &'a str,
+    pub owner_epoch: u64,
+    pub write_fence: u64,
+}
+
+/// Require both the original allocation and the currently held rollback fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures fenced_post_custody_rule(current, requested, matches)))]
+pub fn fenced_post_custody_matches(
+    current: &FencedPostCustody<'_>,
+    requested: &FencedPostCustody<'_>,
+) -> bool {
+    allocation_identity_matches(&current.allocation, &requested.allocation)
+        && current.owner_member == requested.owner_member
+        && current.owner_epoch == requested.owner_epoch
+        && current.write_fence == requested.write_fence
+}
+
+/// On the original action key, require the exact runtime from the rollback request, including absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(runtime => ensures fenced_post_runtime_rule(current_key, request_key, original, runtime)))]
+pub fn fenced_post_runtime<'a, T>(
+    current_key: &str,
+    request_key: &str,
+    original: &'a Option<T>,
+) -> Option<&'a Option<T>> {
+    if current_key == request_key {
+        Some(original)
+    } else {
+        None
+    }
+}

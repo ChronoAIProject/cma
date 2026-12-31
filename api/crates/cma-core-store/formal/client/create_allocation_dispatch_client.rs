@@ -7,6 +7,7 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     provider_receipt_matches, ProviderReceiptObservation, ProviderReceiptWrite,
     provider_post_replay, provider_send_update, send_acknowledgement, send_phase_is_open,
     ProviderPostReplay, ProviderSendObservation,
+    fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime, FencedPostCustody,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -328,5 +329,51 @@ verus! {
             && refused is Refused && absent is Closed
             && (pending matches ProviderPostReplay::Observe { object: None });
         assert(exact); // checks provider_post_replay_rule with create_allocation_dispatch_client::linked_provider_post_replay in create_allocation_dispatch::provider_replay_preserves_stored_outcomes
+    }
+
+    pub fn linked_fenced_post_phase(phase: OpExecPhase) {
+        let open = fenced_post_phase_is_open(phase);
+        let fenced = fenced_post_phase_is_open(OpExecPhase::FencingRollback);
+        let executing = fenced_post_phase_is_open(OpExecPhase::Executing);
+        assert(open == (phase is FencingRollback) && fenced && !executing); // checks fenced_post_phase_rule with create_allocation_dispatch_client::linked_fenced_post_phase in create_allocation_dispatch::fenced_post_requires_rollback_phase
+    }
+
+    pub fn linked_fenced_post_custody(current: &FencedPostCustody<'_>, request: &FencedPostCustody<'_>) {
+        let exact = fenced_post_custody_matches(current, request);
+        let admitted = FencedPostCustody {
+            allocation: AllocationIdentity {
+                sandbox_id: "sbx-a", allocation_id: "sbx-sbx-a", operation_id: "create-a",
+                originating_fence: 6, runtime_generation: 7,
+            },
+            owner_member: "member-b", owner_epoch: 4, write_fence: 9,
+        };
+        let stale = FencedPostCustody {
+            allocation: AllocationIdentity {
+                sandbox_id: "sbx-a", allocation_id: "sbx-sbx-a", operation_id: "create-a",
+                originating_fence: 6, runtime_generation: 7,
+            },
+            owner_member: "member-b", owner_epoch: 4, write_fence: 8,
+        };
+        let same = fenced_post_custody_matches(&admitted, &admitted);
+        let predecessor = fenced_post_custody_matches(&admitted, &stale);
+        let ghost matches = current.allocation.sandbox_id@ == request.allocation.sandbox_id@
+            && current.allocation.allocation_id@ == request.allocation.allocation_id@
+            && current.allocation.operation_id@ == request.allocation.operation_id@
+            && current.allocation.originating_fence == request.allocation.originating_fence
+            && current.allocation.runtime_generation == request.allocation.runtime_generation
+            && current.owner_member@ == request.owner_member@
+            && current.owner_epoch == request.owner_epoch && current.write_fence == request.write_fence;
+        assert(exact == matches && same && !predecessor); // checks fenced_post_custody_rule with create_allocation_dispatch_client::linked_fenced_post_custody in create_allocation_dispatch::fenced_post_requires_the_current_rollback_custody
+    }
+
+    pub fn linked_fenced_post_runtime(expected_key: &str, request_key: &str, original: &Option<u64>) {
+        let observed = fenced_post_runtime(expected_key, request_key, original);
+        let absent: Option<u64> = None;
+        let held = fenced_post_runtime("action-a", "action-a", &absent);
+        let other = fenced_post_runtime("action-a", "action-b", original);
+        let ghost exact = (observed is Some) == (expected_key@ == request_key@)
+            && (observed is Some ==> observed->0 == original)
+            && held == Some(&absent) && other == None;
+        assert(exact); // checks fenced_post_runtime_rule with create_allocation_dispatch_client::linked_fenced_post_runtime in create_allocation_dispatch::fenced_post_keeps_the_original_runtime_for_the_exact_action
     }
 }
