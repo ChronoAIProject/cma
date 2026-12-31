@@ -2,7 +2,7 @@
 use super::{binding_driver_error, require_unique_index};
 use crate::rules::binding_key_rules::{
     binding_key_barrier_query, binding_key_deadline, binding_key_presence, fresh_session,
-    history_barrier, key_read_outcome, live_binding_key, BindingKeyBarrierQuery, BindingKeyRead,
+    history_barrier, key_read_outcome, live_binding_key, BindingKeyRead,
     KeyRead,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -34,7 +34,7 @@ impl<'a> BindingKeyReader<'a> {
     }
 
     /// Check the stored current and historical key fields without taking a worker-classification barrier.
-    // formal: core — Read the presence of the exact key in either proved BSON field. | binding_key_rules::binding_key_presence
+    // formal: core — Read the presence of the exact key in either proved BSON field. | rules::binding_key_rules::binding_key_presence
     pub async fn contains(&self, hash: &str) -> Result<bool, SandboxStoreError> {
         let query = binding_key_presence(hash);
         Ok(self
@@ -46,7 +46,7 @@ impl<'a> BindingKeyReader<'a> {
     }
 
     /// Return the stored row for an exactly matching live key after startup verified uniqueness.
-    // formal: core — Require the unique index and read the exact current key with the retired-state exclusion. | binding_key_rules::{unique_index, live_binding_key}
+    // formal: core — Require the unique index and read the exact current key with the retired-state exclusion. | rules::binding_key_rules::live_binding_key
     pub async fn find_live(&self, hash: &str) -> Result<Option<Document>, SandboxStoreError> {
         require_unique_index(self.unique_index_verified)?;
         let query = live_binding_key(hash);
@@ -59,7 +59,7 @@ impl<'a> BindingKeyReader<'a> {
     }
 
     /// Classify a worker key using one bounded causal session for the barrier and the history read.
-    // formal: core — Apply the classification deadline and use the current or history result authorized by the barrier. | binding_key_rules::{binding_key_deadline, key_read_outcome}
+    // formal: core — Apply the classification deadline and use the current or history result authorized by the barrier. | rules::binding_key_rules::binding_key_deadline
     pub async fn classify(&self, hash: &str) -> Result<bool, SandboxStoreError> {
         let (millis, expired) = binding_key_deadline();
         tokio::time::timeout(Duration::from_millis(millis), async {
@@ -73,7 +73,7 @@ impl<'a> BindingKeyReader<'a> {
     }
 
     /// Observe the current key or obtain a history read tied to this collection and key.
-    // formal: core — Observe a fresh causal session, read the exact current key, and apply the proved presence and operation-time precedence. | binding_key_rules::{fresh_session, binding_key_barrier_query, key_read_outcome}
+    // formal: core — Observe a fresh causal session, read the exact current key, and apply the proved presence and operation-time precedence. | rules::binding_key_rules::key_read_outcome
     #[doc(hidden)]
     pub async fn current_or_barrier<'read>(
         &'read self,
@@ -96,7 +96,8 @@ impl<'a> BindingKeyReader<'a> {
         let current = read_barrier_key(
             self.records,
             &mut session,
-            binding_key_barrier_query(BindingKeyRead::Current, hash),
+            BindingKeyRead::Current,
+            hash,
         )
         .await?;
         match key_read_outcome(current, session.operation_time().is_some()) {
@@ -130,7 +131,7 @@ impl BindingKeyHistory<'_> {
         self.session.operation_time()
     }
 
-    // formal: core — Apply the proved history query only after observing operation time in the same causal session. | binding_key_rules::{history_barrier, binding_key_barrier_query}
+    // formal: core — Apply the proved history query only after observing operation time in the same causal session. | rules::binding_key_rules::history_barrier
     pub async fn read(mut self) -> Result<bool, SandboxStoreError> {
         require_history_barrier(&self.session)?;
         // mongodb 3.9.1 carries the first response's operationTime in this same
@@ -140,13 +141,14 @@ impl BindingKeyHistory<'_> {
         read_barrier_key(
             self.records,
             &mut self.session,
-            binding_key_barrier_query(BindingKeyRead::History, self.hash),
+            BindingKeyRead::History,
+            self.hash,
         )
         .await
     }
 }
 
-// formal: core — Observe the driver's operation time and apply the exact refusal. | binding_key_rules::history_barrier
+// formal: core — Observe the driver's operation time and apply the exact refusal. | rules::binding_key_rules::history_barrier
 #[doc(hidden)]
 pub fn require_history_barrier(session: &ClientSession) -> Result<(), SandboxStoreError> {
     history_barrier(session.operation_time().is_some())
@@ -154,12 +156,14 @@ pub fn require_history_barrier(session: &ClientSession) -> Result<(), SandboxSto
 }
 
 
-// formal: core — Apply the proved key, projection, time limit and read phase in the caller's primary session. | binding_key_rules::binding_key_barrier_query
+// formal: core — Apply the proved key, projection, time limit and read phase in the caller's primary session. | rules::binding_key_rules::binding_key_barrier_query
 async fn read_barrier_key(
     records: &Collection<Document>,
     session: &mut ClientSession,
-    query: BindingKeyBarrierQuery<'_>,
+    read: BindingKeyRead,
+    hash: &str,
 ) -> Result<bool, SandboxStoreError> {
+    let query = binding_key_barrier_query(read, hash);
     let concern = match query.read {
         BindingKeyRead::Current => ReadConcern::linearizable(),
         BindingKeyRead::History => ReadConcern::majority(),
