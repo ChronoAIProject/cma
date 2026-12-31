@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -88,3 +88,3 @@
+     match result {
+-        Ok(retained) => second is None && retained == first,
++        Ok(_) => second is None,
+         Err(()) => second is Some,

@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -201,3 +201,3 @@
+     } else {
+-        Ok(first)
++        Ok(None)
+     }

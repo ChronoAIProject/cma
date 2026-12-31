@@ -192,3 +192,16 @@ pub fn provider_tool_json_media(token: &[u8]) -> bool {
     }
     true
 }
+
+// Rule — Preserve the first optional header only when a second value is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_tool_single_header_rule(&first, &second, &result)))]
+pub fn provider_tool_single_header<T, U>(
+    first: Option<T>,
+    second: Option<U>,
+) -> Result<Option<T>, ()> {
+    if second.is_some() {
+        Err(())
+    } else {
+        Ok(first)
+    }
+}

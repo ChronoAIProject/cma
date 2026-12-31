@@ -1,7 +1,7 @@
 use cma_conversation_service::provider_tool_policy::{
     provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
     provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
-    provider_tool_target,
+    provider_tool_single_header, provider_tool_target,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -99,6 +99,15 @@ pub fn check_provider_tool_json_media(token: &[u8]) {
     let wrong_token = [b'j', b's', b'o', b'n'];
     let wrong = provider_tool_json_media(&wrong_token);
     assert(!wrong);
+}
+
+pub fn check_provider_tool_single_header(first: u32) {
+    let single = provider_tool_single_header(Some(first), None::<u8>);
+    assert(single == Ok(Some(first))); // checks provider_tool_single_header_rule with check_provider_tool_single_header in provider_tool_headers_refuse_duplicates_and_preserve_the_first
+    let missing = provider_tool_single_header(None::<u32>, None::<u8>);
+    assert(missing == Ok(None));
+    let repeated = provider_tool_single_header(Some(first), Some(1u8));
+    assert(repeated is Err);
 }
 
 }

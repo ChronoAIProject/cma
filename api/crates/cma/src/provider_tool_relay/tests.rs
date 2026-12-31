@@ -202,6 +202,36 @@ async fn relay_rejects_bad_protocol_batches_destination_overrides_and_large_requ
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     task.abort();
 }
+
+#[tokio::test]
+async fn relay_refuses_repeated_headers_before_transport() {
+    let (upstream, calls, task) = remote(0).await;
+    let app = routes(Arc::new(Source {
+        upstream,
+        confirmed: true,
+    }));
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+
+    for (header, status) in [
+        (header::AUTHORIZATION, StatusCode::UNAUTHORIZED),
+        (header::CONTENT_TYPE, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (header::ACCEPT, StatusCode::BAD_REQUEST),
+    ] {
+        let mut request = request(body);
+        let first = request
+            .headers()
+            .get(&header)
+            .cloned()
+            .unwrap_or_else(|| HeaderValue::from_static("application/json"));
+        request.headers_mut().insert(header.clone(), first.clone());
+        request.headers_mut().append(header, first);
+        assert_eq!(app.clone().oneshot(request).await.unwrap().status(), status);
+    }
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    task.abort();
+}
+
 #[tokio::test]
 async fn relay_account_deletion_is_a_typed_forbidden_problem() {
     struct Erasing;

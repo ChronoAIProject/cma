@@ -80,4 +80,15 @@ pub open spec fn provider_tool_json_media_rule(token: Seq<u8>, allowed: bool) ->
         forall |i: int| 0 <= i < json.len() ==> provider_tool_media_byte(#[trigger] token[i], json[i]))
 }
 
+pub open spec fn provider_tool_single_header_rule<T, U>(
+    first: &Option<T>,
+    second: &Option<U>,
+    result: &Result<Option<T>, ()>,
+) -> bool {
+    match result {
+        Ok(retained) => second is None && retained == first,
+        Err(()) => second is Some,
+    }
+}
+
 }

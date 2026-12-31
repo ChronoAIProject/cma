@@ -3112,3 +3112,16 @@ fn provider_tool_media_type_uses_exact_ascii_case_folding() {
     assert!(!provider_tool_json_media(b"application/xml"));
     assert!(!provider_tool_json_media("applicatiön/json".as_bytes()));
 }
+
+#[test]
+fn provider_tool_headers_refuse_duplicates_and_preserve_the_first() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_single_header;
+
+    assert_eq!(provider_tool_single_header(None::<&str>, None::<&str>), Ok(None));
+    assert_eq!(
+        provider_tool_single_header(Some("original"), None::<&str>),
+        Ok(Some("original"))
+    );
+    assert_eq!(provider_tool_single_header(Some("same"), Some("same")), Err(()));
+    assert_eq!(provider_tool_single_header(Some("original"), Some("later")), Err(()));
+}

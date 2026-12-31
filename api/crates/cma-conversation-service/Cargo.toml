@@ -57,6 +57,7 @@ items = [
     "provider_tool_policy::provider_tool_response_chunk",
     "provider_tool_policy::provider_tool_response_head",
     "provider_tool_policy::provider_tool_setup",
+    "provider_tool_policy::provider_tool_single_header",
     "provider_tool_policy::provider_tool_target",
 ]
 

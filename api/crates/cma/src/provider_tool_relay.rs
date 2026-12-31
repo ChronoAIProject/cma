@@ -13,7 +13,7 @@ use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
 use cma_conversation_service::provider_tool_policy::{
     provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
     provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
-    provider_tool_target,
+    provider_tool_single_header, provider_tool_target,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -88,25 +88,28 @@ async fn accept(state: RelayState, request: Request) -> Response {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let mut authorizations = request.headers().get_all(header::AUTHORIZATION).iter();
-    let Some(capability) = authorizations
+    let capability = authorizations
         .next()
         .and_then(|v| v.to_str().ok())
-        .and_then(provider_tool_capability)
-        .map(str::to_owned)
+        .and_then(provider_tool_capability);
+    let Some(capability) = capability else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(Some(capability)) =
+        provider_tool_single_header(Some(capability.to_owned()), authorizations.next())
     else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if authorizations.next().is_some() {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
     let mut content_types = request.headers().get_all(header::CONTENT_TYPE).iter();
-    if content_types
-        .next()
+    let first = content_types.next();
+    let media_type_allowed = first
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
-        .is_none_or(|v| !provider_tool_json_media(v.trim().as_bytes()))
-        || content_types.next().is_some()
-    {
+        .is_some_and(|v| provider_tool_json_media(v.trim().as_bytes()));
+    if !media_type_allowed {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    if provider_tool_single_header(first, content_types.next()).is_err() {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let (parts, body) = request.into_parts();
@@ -169,10 +172,10 @@ async fn forward(
     let mut outbound = reqwest::Request::new(reqwest::Method::POST, upstream);
     for name in ["content-type", "accept", "mcp-protocol-version"] {
         let mut values = headers.get_all(name).iter();
-        if let Some(value) = values.next() {
-            if values.next().is_some() {
-                return StatusCode::BAD_REQUEST.into_response();
-            }
+        let Ok(value) = provider_tool_single_header(values.next(), values.next()) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if let Some(value) = value {
             outbound
                 .headers_mut()
                 .insert(axum::http::HeaderName::from_static(name), value.clone());
