@@ -98,16 +98,14 @@ export function AccessRequestDialog({
   const [selection, setSelection] = useState<GithubConnectionApproval>();
   const approval = request.github_approval;
   const source = useProfileViewsClient()?.authoring;
-  const catalog = usePickerServices(
-    open && request.status === 'pending' ? source : undefined,
-    'requestable',
-    request.agent_id,
-  );
+  const currentSource = open && request.status === 'pending' ? source : undefined;
+  const catalog = usePickerServices(currentSource, 'requestable', request.agent_id);
   const listing = source?.listRequestableServices
     ? catalogDecision(catalog.catalog, request, confirmedGrants)
     : 'unsupported';
   const scope = accessServiceScope({
     proposed: services,
+    requested: intent ? [] : request.services,
     confirmedGrants,
     catalog: catalog.data,
     reviewGithubConnection: approval !== undefined,
@@ -347,7 +345,7 @@ export function AccessRequestDialog({
     if (saved.error || storageFailed) review = { kind: 'storage' };
     else if (intent) review = { kind: pending ? 'saving' : 'uncertain', choice: intent.action };
     else if (listing === 'unlisted' || (listing === 'listed' && scope.unnamedAddition))
-      review = { kind: 'unlisted' };
+      review = { kind: 'unlisted', message: scope.missingServices?.message };
     else if (listing === 'unavailable' || preflight.error) review = { kind: 'unavailable' };
     else if (listing === 'checking' || preflight.checking) review = { kind: 'checking' };
     else if (preflight.needsConnection) review = { kind: 'connect' };
@@ -372,7 +370,8 @@ export function AccessRequestDialog({
   return (
     <Modal
       open
-      title="Agent key access"
+      title={scope.missingServices?.title ?? 'Agent key access'}
+      description={scope.missingServices?.message}
       onClose={onClose}
       dismissible={!pending}
       focusHeadingOnOpen={pending}
@@ -396,7 +395,7 @@ export function AccessRequestDialog({
         </>
       }
     >
-      <p>Your Agent requested service access to continue its task.</p>
+      {!scope.missingServices && <p>Your Agent requested service access to continue its task.</p>}
       <p>
         Approving updates service access without restarting this Sandbox or interrupting its Agents.
         If the Sandbox is already paused, the request waits until you resume it.
@@ -468,7 +467,7 @@ export function AccessRequestDialog({
       ) : null}
       <AccessScopeReview scope={scope} />
       {reachStatus}
-      {scope.unnamedAddition && !catalog.loading ? (
+      {scope.unnamedAddition && !scope.missingServices && !catalog.loading ? (
         <AsyncStatus as="p" live="polite">
           Service names could not be verified.
         </AsyncStatus>
@@ -478,7 +477,7 @@ export function AccessRequestDialog({
           <summary>Add services</summary>
           <AdditionalAccessServices
             catalog={source}
-            agentId={request.agent_id}
+            services={catalog}
             excluded={fixedServices}
             value={extras}
             onChange={(value) => {

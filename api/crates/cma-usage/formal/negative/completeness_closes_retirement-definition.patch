@@ -1,0 +1,9 @@
+--- a/src/completeness_prefix_spec.rs
++++ b/src/completeness_prefix_spec.rs
+@@ -47,3 +47,3 @@
+-    result <==> (e.complete == Some(true) && !e.projection_hold && !e.source_gap
+-        && e.ended_at == through && e.status@ == "retired"@
+-        && e.terminated && !e.running && e.disk_gib == 0)
++    let retired = e.complete == Some(true) && !e.projection_hold && e.ended_at == through
++        && e.status@ == "retired"@ && e.terminated && !e.running && e.disk_gib == 0;
++    (result ==> retired) && ((retired && !e.source_gap) ==> result)

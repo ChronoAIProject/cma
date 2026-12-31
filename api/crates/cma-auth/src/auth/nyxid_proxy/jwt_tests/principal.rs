@@ -185,15 +185,6 @@ impl GuildShareAgents for NoAgents {
     }
 }
 
-struct UnreadQuota;
-
-#[async_trait::async_trait]
-impl layer1_public::rest::account_quota::AccountQuotaReader for UnreadQuota {
-    async fn read(&self, _: &Caller) -> layer1_public::rest::account_quota::AccountQuota {
-        panic!("the account quota was read without an owner session")
-    }
-}
-
 /// Reports which personal evidence authentication attached to the request.
 async fn evidence(
     Extension(caller): Extension<AuthenticatedSubject>,
@@ -274,7 +265,7 @@ fn app(require_request_proof: bool) -> Router {
             consent,
         ))
         .merge(layer1_public::rest::account_quota::router(Arc::new(
-            UnreadQuota,
+            quota::AccountLimits,
         )))
         .route("/api/v1/account/privacy-export", get(evidence))
         .route("/api/v1/agents", get(evidence))
@@ -393,16 +384,14 @@ async fn a_person_assertion_is_no_owner_session_anywhere_else() {
             "/api/v1/account/legal-consent",
             "legal_consent_requires_owner_session",
         ),
-        (
-            "GET",
-            "/api/v1/account/quota",
-            "account_quota_requires_owner_session",
-        ),
     ] {
         let (status, body) = send(&app, method, path, Some(&person)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
         assert_eq!(code(&body), refusal, "{method} {path}");
     }
+    // The limits are the one account route that the assertion may read.
+    let (status, body) = send(&app, "GET", "/api/v1/account/quota", Some(&person)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     // Neither the owner session nor the Guild evidence is attached outside
     // the Guild share routes, a path that merely begins like them included.
     for path in [
@@ -493,3 +482,5 @@ async fn proxy_approval_person_proof_is_explicit_and_limited_to_approval() {
 
 #[path = "approval_origin_tests.rs"]
 mod approval_origin;
+#[path = "quota_tests.rs"]
+mod quota;

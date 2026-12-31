@@ -271,7 +271,9 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     expect(commands[2]).toEqual(commands[1]);
     await page.reload();
     await expect(
-      page.locator(surface === 'sandbox' ? '.sandbox-page' : '.public-progress'),
+      surface === 'sandbox'
+        ? page.getByRole('heading', { level: 1, name: boundary.sandbox.name, exact: true })
+        : page.locator('.public-progress'),
     ).toBeVisible();
     expect(commands).toHaveLength(3);
     expect(boundary.writes).toEqual([]);

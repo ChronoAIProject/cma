@@ -32,6 +32,29 @@ pub(super) fn is_ready_observation(
         && expected == commit.launch
 }
 
+// formal: blocked — Launch's derived PartialEq checks the complete aggregate reconstructed by the fenced domain deferral. | unchanged_sandbox_wait_survives_store_restart
+pub(super) fn is_unchanged_sandbox_wait(
+    current: &Launch,
+    commit: &layer2_core::trigger_domain::LaunchCommit,
+) -> bool {
+    if commit.expected_revision != current.revision || !commit.events.is_empty() {
+        return false;
+    }
+    let Some(lease) = &current.work.lease else {
+        return false;
+    };
+    let mut expected = current.clone();
+    expected
+        .defer_worker_sandbox_wait(
+            &lease.holder,
+            lease.fence,
+            commit.launch.work.ready_at.clone(),
+            commit.event_at.clone(),
+        )
+        .is_ok()
+        && expected == commit.launch
+}
+
 pub(super) fn admission(admission: &LaunchAdmission) -> Result<(), LaunchStoreError> {
     admission.launch.validate()?;
     if admission.trigger.availability != TriggerAvailability::Published {

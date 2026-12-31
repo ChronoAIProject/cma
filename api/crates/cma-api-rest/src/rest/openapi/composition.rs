@@ -5,6 +5,34 @@ mod capacity;
 #[path = "create_refusal.rs"]
 mod create_refusal;
 
+pub(super) const OWNER_LINKS: &str = r#"### Owner links for direct personal Agent Keys
+
+A key with Sandbox use permission (`cma:sandbox:use`) can request links for its own
+owner, including from a Sandbox. Links confer no access. `GET /auth/session` can
+return `model_credits_management_url`, the configured billing page.
+
+Service authorization also needs the owner's current CMA sign-in with Sandbox use
+permission. Ask the owner to sign in again and check access on `account_changed`.
+
+1. `GET /auth/service-authorization` returns `owner` and account-wide `status`
+   (`authorized`, `partial`, `expired`, `not_granted` or `unknown`). Show the owner
+   `management_url` when present. If `management_access` is `unsupported_credential`,
+   CMA cannot verify consent with the held sign-in.
+2. To request or renew access, send JSON to `POST /auth/service-authorization/start`,
+   for example `{"target":{"type":"agent","id":"<agent_id>"}}`. Use a permitted
+   `ConnectionTarget`. To request only the skills catalog for an owned Agent, include
+   `"purpose":"skill_catalog"`. The key receives only `status` and a CMA `owner_url`.
+   Show this link to the owner. Only the signed-in owner's explicit confirmation
+   after reviewing the services starts consent. The key cannot choose a return URL.
+   The link is a reusable review page. It has no expiry and does not end with the key.
+   Each confirmation starts its own consent attempt, which works once within 10 minutes.
+3. To follow the same request, repeat the POST with the same target and purpose and
+   include the previous `owner_url` unchanged in the JSON. Omitting it checks the
+   current selection. On 409 `authorization_changed`, request a fresh review.
+   Only `authorized` confirms all requested services. `authorization_required` means
+   at least one is missing. `unknown` or 503 `authorization_unknown` leaves the
+   result unverified. Consent alone does not update existing Sandbox keys."#;
+
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
@@ -31,6 +59,11 @@ pub fn assemble(
     let mut document = super::ApiDoc::openapi();
     document.merge(terminal);
     document.merge(AgentHistoryReads::openapi());
+    let description = document.info.description.get_or_insert_with(String::new);
+    if !description.is_empty() {
+        description.push_str("\n\n");
+    }
+    description.push_str(OWNER_LINKS);
     document
         .extensions
         .get_or_insert_with(Default::default)

@@ -230,7 +230,7 @@ impl ProviderHostedControlTransport {
         }
     }
 
-    async fn prepare_native_http(
+    pub(super) async fn prepare_native_http(
         &self,
         endpoint: &RuntimeEndpoint,
         policy: (native_pool::NativeHttpLane, RuntimeWorkloadClass),
@@ -427,6 +427,55 @@ impl ProviderHostedControlTransport {
             desktop_state: sent.desktop_state,
             lease,
         })
+    }
+
+    // formal: blocked — HTTP and transport locks keep a request on the exclusive stream without reconnecting. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_never_reconnects_after_its_challenge
+    pub(super) async fn native_http_on_checked_out(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        lease: &mut NativeLease,
+        url: url::Url,
+        body: Vec<u8>,
+        limit: usize,
+        allow_readiness_wait: bool,
+        authorize_send: impl FnOnce() -> crate::Result<()> + Send,
+    ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
+        if allow_readiness_wait {
+            lease.current().await?;
+        } else {
+            use futures_util::FutureExt;
+            lease
+                .current()
+                .now_or_never()
+                .ok_or_else(native_pool::retired)??;
+        }
+        let mut cancelled = lease.slot.cancellation();
+        let cancellation = async {
+            // Drop the watch read guard before the caller drops the stream.
+            let _ = cancelled.wait_for(|cancelled| *cancelled).await;
+        };
+        let sender = &mut lease
+            .connection
+            .as_mut()
+            .ok_or_else(native_pool::retired)?
+            .sender;
+        let sent = tokio::select! { biased;
+            _ = cancellation => return Err(cancelled_exchange()),
+            sent = async {
+                if allow_readiness_wait {
+                    sender.ready().await.map_err(|_| native_pool::retired())?;
+                } else if !sender.is_ready() {
+                    return Err(native_pool::retired());
+                }
+                authorize_send()?;
+                self.send_native_http(
+                    endpoint, http::Method::POST, url, body, limit,
+                    &lease.slot.binding.pod_uid, sender, false,
+                ).await
+            } => sent?,
+        };
+        lease.current().await?;
+        Ok((sent.status, sent.bytes))
     }
 }
 

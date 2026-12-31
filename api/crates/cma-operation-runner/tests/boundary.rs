@@ -288,3 +288,6 @@ mod writer;
 
 #[path = "boundary/agent_create_end.rs"]
 mod agent_create_end;
+
+#[path = "boundary/receiver_renewal.rs"]
+mod receiver_renewal;

@@ -207,6 +207,7 @@ async fn a_record_reads_back_as_each_change_leaves_it() {
     };
     let changes = [
         GuildRunChange::Taken(hold()),
+        GuildRunChange::CanWait,
         GuildRunChange::Kept,
         GuildRunChange::Unkept,
         GuildRunChange::Kept,
@@ -245,6 +246,7 @@ async fn a_record_reads_back_as_each_change_leaves_it() {
     }
     assert_eq!(claimed.phase, GuildRunPhase::Finishing);
     assert_eq!(claimed.hold, Some(hold()));
+    assert!(claimed.can_wait);
     assert_eq!(claimed.keep_due, None);
     let stored = row(&database, "gsh_a").await.unwrap();
     assert!(!stored.contains_key("keep_due"));
@@ -849,10 +851,8 @@ async fn an_ordinary_run_keeps_the_old_shape_without_a_question() {
         assert_eq!(store.change(&run, &change).await, Ok(true));
         run = store.get(&opening.share_id).await.unwrap().unwrap();
         assert_eq!(run.question, None);
-        assert!(!row(&database, "gsh_a")
-            .await
-            .unwrap()
-            .contains_key("question"));
+        let stored = row(&database, "gsh_a").await.unwrap();
+        assert!(!stored.contains_key("question") && !stored.contains_key("can_wait"));
     }
     assert_eq!(store.close(&run).await, Ok(true));
     database.drop().await.unwrap();

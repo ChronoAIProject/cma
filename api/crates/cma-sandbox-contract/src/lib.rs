@@ -24,6 +24,7 @@ pub mod owner_protocol;
 pub mod provider_selection;
 pub mod receiver_settlement;
 pub mod released_runtime;
+pub mod revive_receiver;
 pub mod runtime;
 pub mod runtime_recovery;
 pub mod runtime_request_audit;
