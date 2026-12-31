@@ -1,8 +1,10 @@
 use cma_operation_runner::agent_ownership::acquisition_ops::AcquisitionCasOutcome;
 use cma_operation_runner::work_telemetry::{
-    admission_outcome_label, cas_acquisition_outcome, describe_cas_counter, record_cas,
-    transaction_external_call_count, transaction_outcome_label, AdmissionMetrics, AdmissionOutcome,
-    CasOutcome, CasWorker, Transaction, TransactionOutcome, TransactionPhase,
+    admission_outcome_label, cas_acquisition_outcome, describe_cas_counter,
+    initialize_terminal_metrics, record_cas, record_terminal_publication, terminal_clock_covers,
+    terminal_observed_delay, transaction_external_call_count, transaction_outcome_label,
+    AdmissionMetrics, AdmissionOutcome, CasOutcome, CasWorker, TerminalOutcome, Transaction,
+    TransactionOutcome, TransactionPhase,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use mongodb::{
@@ -165,4 +167,80 @@ fn admission_metrics_use_the_last_exact_outcome() {
             }));
         }
     }
+}
+
+#[test]
+fn terminal_metrics_count_only_ordered_observation_delays() {
+    let epoch = "1970-01-01T00:00:00Z";
+    let later = "1970-01-01T00:00:05Z";
+    assert_eq!(terminal_observed_delay(later, 6.5), Some(1.5));
+    assert_eq!(terminal_observed_delay(later, 5.0), Some(0.0));
+    assert_eq!(terminal_observed_delay(later, 4.99), None);
+    assert_eq!(terminal_observed_delay(epoch, f64::NAN), None);
+    assert_eq!(
+        terminal_observed_delay(epoch, f64::INFINITY),
+        Some(f64::INFINITY)
+    );
+    assert_eq!(terminal_observed_delay("invalid", 6.5), None);
+    assert_eq!(
+        terminal_observed_delay(epoch, -0.0).unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert!(!terminal_clock_covers(
+        f64::INFINITY.to_bits(),
+        f64::INFINITY.to_bits()
+    ));
+    for observed in [0.0_f64, 1.0, 5.0, f64::MAX] {
+        for committed in [
+            f64::NAN,
+            f64::NEG_INFINITY,
+            -1.0,
+            -0.0,
+            0.0,
+            5.0,
+            6.5,
+            f64::INFINITY,
+        ] {
+            assert_eq!(
+                terminal_clock_covers(observed.to_bits(), committed.to_bits()),
+                committed >= observed
+            );
+        }
+    }
+
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    metrics::with_local_recorder(&recorder, || {
+        initialize_terminal_metrics();
+        record_terminal_publication(TerminalOutcome::Completed, later, "committed", 6.5);
+        record_terminal_publication(TerminalOutcome::Cancelled, "invalid", "reconciled", 6.5);
+        record_terminal_publication(TerminalOutcome::Failed, later, "committed", 4.9);
+    });
+    let output = handle.render();
+    for (label, confirmation) in [
+        ("completed", "committed"),
+        ("cancelled", "reconciled"),
+        ("failed", "committed"),
+    ] {
+        let outcome = format!("outcome=\"{label}\"");
+        assert!(output.lines().any(|line| {
+            line.starts_with("cma_terminal_publications_total{")
+                && line.contains(&outcome)
+                && line.contains(&format!("confirmation=\"{confirmation}\""))
+                && line.ends_with("} 1")
+        }));
+        assert!(output.lines().any(|line| {
+            line.starts_with("cma_terminal_native_timestamp_missing_total{")
+                && line.contains(&outcome)
+                && line.ends_with("} 1")
+        }));
+    }
+    assert!(output
+        .lines()
+        .any(|line| line == "cma_terminal_timestamp_invalid_total 2"));
+    assert!(output.lines().any(|line| {
+        line.starts_with("cma_terminal_observation_to_commit_seconds_count{")
+            && line.contains("outcome=\"completed\"")
+            && line.ends_with("} 1")
+    }));
 }

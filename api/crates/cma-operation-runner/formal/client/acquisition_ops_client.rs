@@ -4,7 +4,7 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
 };
 use cma_operation_runner::work_telemetry::{
     admission_outcome_label, cas_acquisition_outcome, transaction_external_call_count,
-    transaction_outcome_label, AdmissionOutcome, TransactionOutcome,
+    terminal_clock_covers, transaction_outcome_label, AdmissionOutcome, TransactionOutcome,
 };
 
 verus! {
@@ -83,6 +83,19 @@ pub fn check_admission_outcome_label(code: &'static str) {
     assert(existing@ == "existing"@ && existing@ != "confirmed"@);
     let rejected = admission_outcome_label(AdmissionOutcome::Rejected(code));
     assert(rejected@ == code@);
+}
+
+pub fn check_terminal_clock_covers(observed_bits: u64, committed_bits: u64) {
+    let nan = terminal_clock_covers(0, 0x7ff8_0000_0000_0000);
+    assert(!nan); // checks terminal_clock_covers_result with check_terminal_clock_covers in work_telemetry::terminal_metrics_count_only_ordered_observation_delays
+    let negative_zero = terminal_clock_covers(0, 0x8000_0000_0000_0000);
+    assert(negative_zero);
+    let equal = terminal_clock_covers(0x3ff0_0000_0000_0000, 0x3ff0_0000_0000_0000);
+    assert(equal);
+    let earlier = terminal_clock_covers(0x3ff0_0000_0000_0000, 0x3fef_ffff_ffff_ffff);
+    assert(!earlier);
+    let covered = terminal_clock_covers(observed_bits, committed_bits);
+    assert(covered && committed_bits != 0x8000_0000_0000_0000 ==> observed_bits <= committed_bits);
 }
 
 }

@@ -1,5 +1,8 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
-use cma_operation_runner::work_telemetry::{AdmissionMetrics, AdmissionOutcome};
+use cma_operation_runner::work_telemetry::{
+    initialize_terminal_metrics, record_terminal_publication, AdmissionMetrics, AdmissionOutcome,
+    TerminalOutcome,
+};
 use cma_operation_runner::writer::committed_revision_follows;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
@@ -7,16 +10,7 @@ use sha2::{Digest, Sha256};
 
 pub(crate) fn initialize() {
     lifecycle::initialize();
-    for outcome in ["completed", "failed", "cancelled"] {
-        for confirmation in ["committed", "reconciled"] {
-            metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).absolute(0);
-        }
-        metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
-            .absolute(0);
-        let _ =
-            metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome);
-    }
-    metrics::counter!("cma_terminal_timestamp_invalid_total").absolute(0);
+    initialize_terminal_metrics();
 }
 
 // Producers bind these contracts when the lifecycle transaction and shard workers land.
@@ -115,19 +109,9 @@ impl Admission {
 pub(crate) fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
     let now = super::timestamp();
     for entry in entries {
-        let Some(outcome) = terminal(&entry.kind) else {
-            continue;
-        };
-        metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).increment(1);
-        // appended_at is AM observation/preparation time, NOT native completion.
-        if let Some(delay) = observed_delay(&entry.appended_at, now) {
-            metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome)
-                .record(delay);
-        } else {
-            metrics::counter!("cma_terminal_timestamp_invalid_total").increment(1);
+        if let Some(outcome) = terminal(&entry.kind) {
+            record_terminal_publication(outcome, &entry.appended_at, confirmation, now);
         }
-        metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
-            .increment(1);
     }
 }
 
@@ -209,17 +193,14 @@ fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static st
         _ => None,
     }
 }
-fn terminal(kind: &AgentLogKind) -> Option<&'static str> {
+// formal: no decision — Project the terminal log tags for the publication recorder.
+fn terminal(kind: &AgentLogKind) -> Option<TerminalOutcome> {
     match kind {
-        AgentLogKind::TurnCompleted { .. } => Some("completed"),
-        AgentLogKind::TurnFailed { .. } => Some("failed"),
-        AgentLogKind::TurnInterrupted { .. } => Some("cancelled"),
+        AgentLogKind::TurnCompleted { .. } => Some(TerminalOutcome::Completed),
+        AgentLogKind::TurnFailed { .. } => Some(TerminalOutcome::Failed),
+        AgentLogKind::TurnInterrupted { .. } => Some(TerminalOutcome::Cancelled),
         _ => None,
     }
-}
-fn observed_delay(at: &str, now: f64) -> Option<f64> {
-    let at = layer2_core::seconds_from_rfc3339(at)? as f64;
-    (now >= at).then_some(now - at)
 }
 
 #[cfg(test)]
@@ -318,14 +299,20 @@ mod tests {
 
     #[test]
     fn only_real_terminal_kinds_and_valid_clock_order_produce_samples() {
+        use cma_operation_runner::work_telemetry::terminal_observed_delay as d;
         use AgentLogKind::{AgentMessage, TurnCompleted, TurnInterrupted};
-        let (t, d) = (terminal, observed_delay);
-        assert_eq!(t(&TurnCompleted { turn_sequence: 1 }), Some("completed"));
-        assert_eq!(t(&TurnInterrupted { turn_sequence: 1 }), Some("cancelled"));
+        assert!(matches!(
+            terminal(&TurnCompleted { turn_sequence: 1 }),
+            Some(TerminalOutcome::Completed)
+        ));
+        assert!(matches!(
+            terminal(&TurnInterrupted { turn_sequence: 1 }),
+            Some(TerminalOutcome::Cancelled)
+        ));
         let msg = AgentMessage {
             content: "private".into(),
         };
-        assert_eq!(t(&msg), None);
+        assert!(terminal(&msg).is_none());
         assert_eq!(d("2026-11-11T00:00:00Z", 1794355205.), Some(5.));
         assert_eq!(d("2026-11-11T00:00:00Z", 0.), None);
         assert_eq!(d("invalid", 1794355205.), None);

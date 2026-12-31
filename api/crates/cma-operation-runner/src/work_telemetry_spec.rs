@@ -32,4 +32,11 @@ pub open spec fn admission_outcome_label_result(outcome: AdmissionOutcome, resul
     &&& (outcome matches AdmissionOutcome::Rejected(code) ==> result@ == code@)
 }
 
+pub open spec fn terminal_clock_covers_result(observed_bits: u64, committed_bits: u64, result: bool) -> bool {
+    let positive_infinity = 0x7ff0_0000_0000_0000u64;
+    let ordered = committed_bits <= positive_infinity || committed_bits == 0x8000_0000_0000_0000u64;
+    let committed_magnitude = if committed_bits == 0x8000_0000_0000_0000u64 { 0 } else { committed_bits };
+    result <==> (observed_bits < positive_infinity && ordered && committed_magnitude >= observed_bits)
+}
+
 }

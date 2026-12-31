@@ -4,6 +4,7 @@ use crate::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, statement_observation, AcquisitionCasOutcome,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_types::seconds_from_rfc3339;
 use mongodb::error::Error;
 use std::time::Instant;
 
@@ -290,4 +291,83 @@ impl Drop for AdmissionMetrics {
         metrics::counter!("cma_admission_attempts_total", "operation" => self.operation, "outcome" => outcome).increment(1);
         metrics::histogram!("cma_admission_seconds", "operation" => self.operation, "outcome" => outcome).record(self.started.elapsed().as_secs_f64());
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum TerminalOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl TerminalOutcome {
+    // formal: no decision — Project the terminal tag to its distinct metric label.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+// formal: no decision — Register the fixed terminal metric series with their original zero samples.
+pub fn initialize_terminal_metrics() {
+    for outcome in [
+        TerminalOutcome::Completed,
+        TerminalOutcome::Failed,
+        TerminalOutcome::Cancelled,
+    ] {
+        let outcome = outcome.label();
+        for confirmation in ["committed", "reconciled"] {
+            metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).absolute(0);
+        }
+        metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
+            .absolute(0);
+        let _ =
+            metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome);
+    }
+    metrics::counter!("cma_terminal_timestamp_invalid_total").absolute(0);
+}
+
+// formal: core — Record each terminal publication and sample only a timestamp in the checked clock window. | work_telemetry::terminal_clock_covers
+pub fn record_terminal_publication(
+    outcome: TerminalOutcome,
+    appended_at: &str,
+    confirmation: &'static str,
+    committed_at: f64,
+) {
+    let outcome = outcome.label();
+    metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).increment(1);
+    // appended_at is AM observation/preparation time, not native completion.
+    if let Some(delay) = terminal_observed_delay(appended_at, committed_at) {
+        metrics::histogram!("cma_terminal_observation_to_commit_seconds", "outcome" => outcome)
+            .record(delay);
+    } else {
+        metrics::counter!("cma_terminal_timestamp_invalid_total").increment(1);
+    }
+    metrics::counter!("cma_terminal_native_timestamp_missing_total", "outcome" => outcome)
+        .increment(1);
+}
+
+// formal: core — Parse the stored UTC observation and apply the exact clock ordering before subtracting. | work_telemetry::terminal_clock_covers
+pub fn terminal_observed_delay(appended_at: &str, committed_at: f64) -> Option<f64> {
+    let observed_at = seconds_from_rfc3339(appended_at)? as f64;
+    terminal_clock_covers(observed_at.to_bits(), committed_at.to_bits())
+        .then_some(committed_at - observed_at)
+}
+
+// IEEE 754 binary64 orders nonnegative, non-NaN values by their unsigned bits.
+// Negative zero compares equal to positive zero.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const POSITIVE_INFINITY_BITS: u64 = 0x7ff0_0000_0000_0000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const NEGATIVE_ZERO_BITS: u64 = 0x8000_0000_0000_0000;
+
+/// Rule — The finite nonnegative observation is covered by an ordered committed clock value at or after it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_clock_covers_result(observed_bits, committed_bits, result)))]
+pub fn terminal_clock_covers(observed_bits: u64, committed_bits: u64) -> bool {
+    observed_bits < POSITIVE_INFINITY_BITS
+        && (observed_bits <= committed_bits && committed_bits <= POSITIVE_INFINITY_BITS
+            || observed_bits == 0 && committed_bits == NEGATIVE_ZERO_BITS)
 }
