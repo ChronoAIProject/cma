@@ -97,7 +97,107 @@ pub async fn finish(coordinator: &OwnershipCoordinator, result: Result<(), Renew
     }
 }
 
-// formal: core — Keep the four futures biased, publish the newest candidates and apply proved wake and failure rules at the original samples. | manager_renewal::renewal_stop
+// formal: core — Renew under the failure policy at the original cadence, publish only the newest candidates and end through the drain gate. | manager_renewal::renewal_stop
+async fn renew_ownership(
+    coordinator: &OwnershipCoordinator,
+    latest: &tokio::sync::watch::Sender<Vec<Arc<Authority>>>,
+    confirmed: &impl Fn(Instant),
+) -> Result<(), RenewalFailure> {
+    let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    // A store timeout can coincide with membership expiry. The supervisor
+    // must report lost ownership once the local lease no longer permits work.
+    let failure = |error| RenewalFailure {
+        phase: "ownership_maintenance",
+        error: observe_maintenance_failure(error, || coordinator.membership_expired()),
+    };
+    if coordinator.contains_failures() {
+        let mut next_at = Instant::now() + period;
+        loop {
+            tokio::select! {
+                biased;
+                _ = coordinator.maintenance_stopped() => {
+                    return renewal_stop("ownership_maintenance", coordinator.is_draining());
+                }
+                _ = tokio::time::sleep_until(next_at) => (),
+            }
+            let started = Instant::now();
+            match coordinator.maintain_step().await.map_err(failure)? {
+                MaintenanceStep::Confirmed {
+                    hints,
+                    next_at: next,
+                } => {
+                    confirmed(started);
+                    latest.send_replace(hints);
+                    next_at = next;
+                }
+                MaintenanceStep::RetryAt(next) => next_at = next,
+                MaintenanceStep::Draining => return Ok(()),
+            }
+        }
+    }
+    let mut ticks = tokio::time::interval_at(Instant::now() + period, period);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        if coordinator.is_draining() {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let candidates = match coordinator
+            .maintain_legacy_confirmed()
+            .await
+            .map_err(failure)?
+        {
+            Some(candidates) => {
+                confirmed(started);
+                candidates
+            }
+            None => Vec::new(),
+        };
+        latest.send_replace(candidates);
+    }
+}
+
+/// Receiver housekeeping ends with its renewal or as soon as the process drains.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_housekeeping_result(open, draining, result)))]
+pub fn receiver_housekeeping_ends(open: bool, draining: bool) -> bool {
+    !open || draining
+}
+
+// formal: core — Wait for new candidates or the retry tick, then hand only the newest ones to the receiver work. | manager_renewal::receiver_housekeeping_ends
+async fn keep_receivers<F, Work>(
+    coordinator: &OwnershipCoordinator,
+    changes: &mut tokio::sync::watch::Receiver<Vec<Arc<Authority>>>,
+    work: &mut F,
+) -> Result<(), RenewalFailure>
+where
+    F: FnMut(Vec<Arc<Authority>>) -> Work,
+    Work: Future<Output = Result<(), OwnershipError>>,
+{
+    let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    let mut ticks = tokio::time::interval_at(Instant::now() + period, period);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let open = tokio::select! {
+            changed = changes.changed() => changed.is_ok(),
+            _ = ticks.tick(), if coordinator.contains_failures() => true,
+        };
+        if receiver_housekeeping_ends(open, coordinator.is_draining()) {
+            break;
+        }
+        let candidates = {
+            let latest = changes.borrow_and_update();
+            (*latest).clone()
+        };
+        work(candidates).await.map_err(|error| RenewalFailure {
+            phase: "receiver_housekeeping",
+            error,
+        })?;
+    }
+    Ok(())
+}
+
+// formal: blocked — Keep the renewal first among four concurrent loops and end with the first result. | manager_renewal::tests::the_renewal_ends_first_and_every_loop_keeps_its_phase
 pub async fn run_observed<F, Work>(
     coordinator: Arc<OwnershipCoordinator>,
     mut work: F,
@@ -110,81 +210,8 @@ where
     // Retain only the newest bounded candidate set while housekeeping is busy.
     // No receiver operation runs on the renewal future's critical path.
     let (latest, mut changes) = tokio::sync::watch::channel(Vec::new());
-    let renewing = async {
-        let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
-        // A store timeout can coincide with membership expiry. The supervisor
-        // must report lost ownership once the local lease no longer permits work.
-        let failure = |error| RenewalFailure {
-            phase: "ownership_maintenance",
-            error: observe_maintenance_failure(error, || coordinator.membership_expired()),
-        };
-        if coordinator.contains_failures() {
-            let mut next_at = Instant::now() + period;
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = coordinator.maintenance_stopped() => {
-                        return renewal_stop("ownership_maintenance", coordinator.is_draining());
-                    }
-                    _ = tokio::time::sleep_until(next_at) => (),
-                }
-                let started = Instant::now();
-                match coordinator.maintain_step().await.map_err(failure)? {
-                    MaintenanceStep::Confirmed {
-                        hints,
-                        next_at: next,
-                    } => {
-                        confirmed(started);
-                        latest.send_replace(hints);
-                        next_at = next;
-                    }
-                    MaintenanceStep::RetryAt(next) => next_at = next,
-                    MaintenanceStep::Draining => return Ok(()),
-                }
-            }
-        }
-        let mut ticks = tokio::time::interval_at(Instant::now() + period, period);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticks.tick().await;
-            if coordinator.is_draining() {
-                return Ok(());
-            }
-            let started = Instant::now();
-            let candidates = match coordinator
-                .maintain_legacy_confirmed()
-                .await
-                .map_err(failure)?
-            {
-                Some(candidates) => {
-                    confirmed(started);
-                    candidates
-                }
-                None => Vec::new(),
-            };
-            latest.send_replace(candidates);
-        }
-    };
-    let housekeeping = async {
-        let period = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
-        let mut ticks = tokio::time::interval_at(Instant::now() + period, period);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                changed = changes.changed() => if changed.is_err() { break; },
-                _ = ticks.tick(), if coordinator.contains_failures() => (),
-            }
-            if coordinator.is_draining() {
-                break;
-            }
-            let candidates = changes.borrow_and_update().clone();
-            work(candidates).await.map_err(|error| RenewalFailure {
-                phase: "receiver_housekeeping",
-                error,
-            })?;
-        }
-        Ok(())
-    };
+    let renewing = renew_ownership(&coordinator, &latest, &confirmed);
+    let housekeeping = keep_receivers(&coordinator, &mut changes, &mut work);
     tokio::select! {
         biased;
         result = renewing => result,

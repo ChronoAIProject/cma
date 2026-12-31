@@ -47,4 +47,8 @@ pub open spec fn renewal_refresh_view_result(
     (confirmed && result is Confirmed) || (!confirmed && result is Unconfirmed)
 }
 
+pub open spec fn receiver_housekeeping_result(open: bool, draining: bool, result: bool) -> bool {
+    result <==> (!open || draining)
+}
+
 }

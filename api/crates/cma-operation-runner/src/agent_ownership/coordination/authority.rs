@@ -212,7 +212,7 @@ impl Authority {
         *self.active_work.borrow()
     }
 
-    // formal: core — The watch holds its lock around the clock sample and applies the exact observation and change decision. | agent_ownership::validity::validity_observe_at_span
+    // formal: blocked — Tokio calls back under the lock of the watch. The callback takes one clock sample and applies observe_changed. | agent_ownership::coordination::authority::tests::observe_validity_notifies_once_at_the_exact_deadline
     fn observe_validity(&self) -> Validity {
         let mut observed = Validity::Unpublished;
         self.validity.send_if_modified(|state| {
@@ -376,10 +376,11 @@ impl Authority {
         operation: F,
     ) -> Result<F::Output, OwnershipError> {
         let _work = self.admit_work()?;
+        let bound = self.clone();
         tokio::select! {
             biased;
             _ = self.revoked() => Err(OwnershipError::Stale),
-            result = EXECUTION_AUTHORITY.scope(self.clone(), cma_sandbox_adapter::owner_protocol::scope(self.clone(), operation)) => {
+            result = EXECUTION_AUTHORITY.scope(self.clone(), cma_sandbox_adapter::owner_protocol::scope(bound, operation)) => {
                 complete_local_work(self.established_deadline(), result)
             }
         }

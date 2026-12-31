@@ -89,11 +89,22 @@ impl IntentTimes {
 
     // formal: core — Keep timer entries that still belong to the observed ownership set. | ownership::same_owner
     pub fn retain(&mut self, owned: &[Arc<Authority>]) {
-        self.entries.retain(|_, entry| {
-            owned.iter().any(|authority| {
-                same_owner(authority.token.identity(), entry.token.identity())
-            })
-        });
+        let mut ended = Vec::new();
+        for (agent, entry) in &self.entries {
+            let mut still_owned = false;
+            for authority in owned {
+                if same_owner(authority.token.identity(), entry.token.identity()) {
+                    still_owned = true;
+                    break;
+                }
+            }
+            if !still_owned {
+                ended.push(agent.clone());
+            }
+        }
+        for agent in &ended {
+            self.entries.remove(agent);
+        }
     }
 }
 
@@ -171,7 +182,93 @@ pub trait ContainmentRetirementPort: InactiveRetirementPort<Authority = Authorit
     ) -> impl Future<Output = ()> + Send;
 }
 
-// formal: core — Service cancelled and live receiver custody concurrently with acquisition polling. Apply the exact selected start and detach only after admission. | containment::retirement_start
+// formal: core — Detach a cancelled owner, await its background retirement and apply the exact handoff answer to its timing. | retirement::inactive_handoff
+async fn settle_cancelled<Port: ContainmentRetirementPort>(
+    port: &Port,
+    coordinator: &OwnershipCoordinator,
+    authority: Arc<Authority>,
+) {
+    port.detach_owner(&authority);
+    let receipt = coordinator.retirement_background(&authority).await;
+    match inactive_handoff(receipt.map(|settlement| settlement.is_some())) {
+        InactiveHandoff::ClearTiming => port.clear_timing(&authority),
+        InactiveHandoff::KeepTiming => {}
+        InactiveHandoff::Contain(error) => authority.log_retirement_pending(&error),
+    }
+}
+
+// formal: core — Read the Agent of a current owner within its deadline, apply the exact selected start and detach only after admission. | containment::retirement_start
+async fn inspect_retirement<Port: ContainmentRetirementPort>(
+    port: &Port,
+    authority: Arc<Authority>,
+    intent: RetirementIntent,
+) {
+    if !authority.is_current() {
+        return;
+    }
+    let observed = tokio::time::timeout(
+        Duration::from_secs(2),
+        port.read_agent(port.agent_id(&authority)),
+    )
+    .await;
+    let Ok(Ok(agent)) = observed else {
+        return;
+    };
+    let eligible = match intent {
+        RetirementIntent::Inactive => {
+            let inactive = agent
+                .as_ref()
+                .is_none_or(|agent| inactive_retirement_eligible(port.retirement_facts(agent)));
+            port.retirement_due(&authority, inactive)
+        }
+        RetirementIntent::Cooperative => port.cooperative_eligible(&authority, agent.as_ref()),
+    };
+    let intent = match retirement_start(eligible, intent) {
+        RetirementStart::Keep => return,
+        RetirementStart::Inactive => RetirementIntent::Inactive,
+        RetirementStart::ReleaseDisplacedThenCooperate => {
+            port.release_displaced(&authority, agent.as_ref()).await;
+            RetirementIntent::Cooperative
+        }
+    };
+    match authority.begin_retirement(intent) {
+        Ok(()) => port.detach_owner(&authority),
+        Err(error) => authority.log_retirement_pending(&error),
+    }
+}
+
+// formal: core — Advance the cursor and visit the exact rotating batch of owners, followed by the hinted ones. | receiver::receiver_retry_batch
+async fn discover_retirements<Port: ContainmentRetirementPort>(
+    port: &Port,
+    owned: &[Arc<Authority>],
+    cursor: &AtomicUsize,
+    hints: Vec<Arc<Authority>>,
+) {
+    let cursor = cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
+    let ordered = receiver_retry_batch(cursor, owned.len())
+        .into_iter()
+        .flat_map(|plan| {
+            let (earlier, later) = owned.split_at(plan.start);
+            later.iter().chain(earlier).take(plan.count)
+        });
+    // Collected before the first await, so the future borrows no list and stays Send.
+    let inspections: Vec<_> = ordered
+        .map(|authority| (authority.clone(), RetirementIntent::Inactive))
+        .chain(
+            hints
+                .into_iter()
+                .take(RETRIES_PER_PASS)
+                .map(|authority| (authority, RetirementIntent::Cooperative)),
+        )
+        .collect();
+    stream::iter(inspections)
+        .map(|(authority, intent)| inspect_retirement(port, authority, intent))
+        .buffer_unordered(RETRIES_PER_PASS)
+        .collect::<()>()
+        .await;
+}
+
+// formal: core — Service the cancelled receivers that are due concurrently with live receiver custody and acquisition polling. | agent_ownership::coordinator_rules::cleanup_is_due
 pub async fn service_retirements<Port: ContainmentRetirementPort>(
     port: &Port,
     coordinator: &OwnershipCoordinator,
@@ -182,69 +279,10 @@ pub async fn service_retirements<Port: ContainmentRetirementPort>(
     port.retain_timings(&owned);
     let pending = coordinator.cancelled_receivers().await;
     let cleanup = stream::iter(pending)
-        .map(|authority| async move {
-            port.detach_owner(&authority);
-            let receipt = coordinator.retirement_background(&authority).await;
-            match inactive_handoff(receipt.map(|settlement| settlement.is_some())) {
-                InactiveHandoff::ClearTiming => port.clear_timing(&authority),
-                InactiveHandoff::KeepTiming => {}
-                InactiveHandoff::Contain(error) => authority.log_retirement_pending(&error),
-            }
-        })
+        .map(|authority| settle_cancelled(port, coordinator, authority))
         .buffer_unordered(RETRIES_PER_PASS)
         .collect::<()>();
-    let discovery = async {
-        let cursor = cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
-        let ordered = receiver_retry_batch(cursor, owned.len()).into_iter().flat_map(|plan| {
-            let (earlier, later) = owned.split_at(plan.start);
-            later.iter().chain(earlier).take(plan.count)
-        });
-        // Collected before the first await, so the future borrows no list and stays Send.
-        let inspections: Vec<_> = ordered
-            .map(|authority| (authority.clone(), RetirementIntent::Inactive))
-            .chain(
-                hints.into_iter().take(RETRIES_PER_PASS)
-                    .map(|authority| (authority, RetirementIntent::Cooperative)),
-            )
-            .collect();
-        stream::iter(inspections)
-            .map(|(authority, intent)| async move {
-                if !authority.is_current() {
-                    return;
-                }
-                let observed = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    port.read_agent(port.agent_id(&authority)),
-                ).await;
-                let Ok(Ok(agent)) = observed else {
-                    return;
-                };
-                let eligible = match intent {
-                    RetirementIntent::Inactive => {
-                        let inactive = agent.as_ref().is_none_or(|agent| {
-                            inactive_retirement_eligible(port.retirement_facts(agent))
-                        });
-                        port.retirement_due(&authority, inactive)
-                    }
-                    RetirementIntent::Cooperative => port.cooperative_eligible(&authority, agent.as_ref()),
-                };
-                let intent = match retirement_start(eligible, intent) {
-                    RetirementStart::Keep => return,
-                    RetirementStart::Inactive => RetirementIntent::Inactive,
-                    RetirementStart::ReleaseDisplacedThenCooperate => {
-                        port.release_displaced(&authority, agent.as_ref()).await;
-                        RetirementIntent::Cooperative
-                    }
-                };
-                match authority.begin_retirement(intent) {
-                    Ok(()) => port.detach_owner(&authority),
-                    Err(error) => authority.log_retirement_pending(&error),
-                }
-            })
-            .buffer_unordered(RETRIES_PER_PASS)
-            .collect::<()>()
-            .await;
-    };
+    let discovery = discover_retirements(port, &owned, cursor, hints);
     let (_, _, acquisitions) =
         tokio::join!(cleanup, discovery, coordinator.poll_acquisitions());
     acquisitions

@@ -1123,6 +1123,7 @@ items = [
     "manager_renewal::RenewalRefreshReceipt::Failed::0",
     "manager_renewal::renewal_refresh_receipt",
     "manager_renewal::renewal_refresh_view",
+    "manager_renewal::receiver_housekeeping_ends",
     "manager_renewal::finish",
     "manager_renewal::run_observed",
     "manager_renewal::membership_stream_action",

@@ -114,7 +114,7 @@ pub async fn join_supervisor(
     outcome
 }
 
-// formal: core — Keep withdrawal, supervisor, custody, lifecycle and receiver effects ordered, then return the proved contained confirmation. | contained_drain::contained_drain_confirmation
+// formal: core — Confirm an expired membership before anything drains, run the drain once in its shared episode and stop the process member when it fails. | agent_ownership::local_custody_rules::expiry_may_be_confirmed
 pub async fn drain_with_membership<Lifecycle, Legacy>(
     state: DrainState<'_>,
     process_until: Instant,
@@ -151,32 +151,15 @@ where
         episode
     });
     let result = episode
-        .run(async {
-            if matches!(membership, DrainMembership::Live(_)) {
-                episode
-                    .membership_withdrawn
-                    .get_or_try_init(|| coordinator.confirm_draining(episode.until))
-                    .await
-                    .map_err(|error| {
-                        format!("Agent Manager draining membership was not confirmed: {error}")
-                    })?;
-            }
-            let contains_failures = coordinator.contains_failures();
-            let supervisor = join_supervisor(supervisor, episode.until, false, || false).await;
-            if contains_failures {
-                finish_contained_drain(
-                    coordinator,
-                    episode.until,
-                    supervisor,
-                    drain_lifecycle,
-                    detach_owner,
-                )
-                .await
-            } else {
-                let custody = drain_legacy(episode.until).await;
-                supervisor.and(custody)
-            }
-        })
+        .run(withdraw_and_drain(
+            coordinator,
+            episode,
+            supervisor,
+            membership,
+            drain_lifecycle,
+            drain_legacy,
+            detach_owner,
+        ))
         .await;
     if result.is_err() {
         coordinator.fail().await;
@@ -184,6 +167,46 @@ where
         let _ = coordinator.abort_operations_until(episode.until).await;
     }
     result
+}
+
+// formal: core — Withdraw a live membership once, join the supervisor and finish through the drain of the failure policy. | contained_drain::contained_drain_confirmation
+async fn withdraw_and_drain<Lifecycle, Legacy>(
+    coordinator: &OwnershipCoordinator,
+    episode: &DrainEpisode,
+    supervisor: DrainSupervisor<'_>,
+    membership: DrainMembership,
+    drain_lifecycle: impl FnOnce(Instant) -> Lifecycle,
+    drain_legacy: impl FnOnce(Instant) -> Legacy,
+    detach_owner: impl Fn(&OwnershipToken),
+) -> Result<(), String>
+where
+    Lifecycle: Future<Output = Result<(), String>>,
+    Legacy: Future<Output = Result<(), String>>,
+{
+    if matches!(membership, DrainMembership::Live(_)) {
+        episode
+            .membership_withdrawn
+            .get_or_try_init(|| coordinator.confirm_draining(episode.until))
+            .await
+            .map_err(|error| {
+                format!("Agent Manager draining membership was not confirmed: {error}")
+            })?;
+    }
+    let contains_failures = coordinator.contains_failures();
+    let supervisor = join_supervisor(supervisor, episode.until, false, || false).await;
+    if contains_failures {
+        finish_contained_drain(
+            coordinator,
+            episode.until,
+            supervisor,
+            drain_lifecycle,
+            detach_owner,
+        )
+        .await
+    } else {
+        let custody = drain_legacy(episode.until).await;
+        supervisor.and(custody)
+    }
 }
 
 // formal: core — Await bounded lifecycle completion and exact receiver handoffs before applying the checked refusal precedence. | contained_drain::contained_drain_confirmation

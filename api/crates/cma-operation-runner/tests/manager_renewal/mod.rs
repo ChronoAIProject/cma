@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::OwnershipError;
 use cma_operation_runner::manager_renewal::{
-    renewal_failure_effects, renewal_refresh_receipt, renewal_refresh_view, renewal_stop,
-    RenewalRefreshReceipt,
+    receiver_housekeeping_ends, renewal_failure_effects, renewal_refresh_receipt,
+    renewal_refresh_view, renewal_stop, RenewalRefreshReceipt,
 };
 use cma_operation_runner::receiver_maintenance::MembershipRefresh;
 
@@ -63,4 +63,12 @@ fn membership_stream_routes_every_observation() {
     ] {
         assert_eq!(membership_stream_action(evidence), expected);
     }
+}
+
+#[test]
+fn receiver_housekeeping_ends_with_its_renewal_or_the_drain() {
+    assert!(!receiver_housekeeping_ends(true, false));
+    assert!(receiver_housekeeping_ends(false, false));
+    assert!(receiver_housekeeping_ends(true, true));
+    assert!(receiver_housekeeping_ends(false, true));
 }

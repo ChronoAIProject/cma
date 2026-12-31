@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::OwnershipError;
 use cma_operation_runner::manager_renewal::{
-    membership_stream_action, renewal_failure_effects, renewal_refresh_receipt, renewal_refresh_view,
-    renewal_stop, MembershipStreamAction, MembershipStreamEvidence, RenewalRefreshReceipt,
+    membership_stream_action, receiver_housekeeping_ends, renewal_failure_effects,
+    renewal_refresh_receipt, renewal_refresh_view, renewal_stop, MembershipStreamAction, MembershipStreamEvidence, RenewalRefreshReceipt,
 };
 use vstd::prelude::*;
 
@@ -56,6 +56,16 @@ pub fn check_renewal_refresh_view() {
     assert(confirmed is Confirmed); // checks renewal_refresh_view_result with check_renewal_refresh_view in manager_renewal::renewal_refresh_keeps_the_observed_view_state
     let unconfirmed = renewal_refresh_view(false);
     assert(unconfirmed is Unconfirmed);
+}
+
+pub fn check_receiver_housekeeping(open: bool, draining: bool) {
+    let serving = receiver_housekeeping_ends(true, false);
+    assert(!serving); // checks receiver_housekeeping_result with check_receiver_housekeeping in manager_renewal::receiver_housekeeping_ends_with_its_renewal_or_the_drain
+    let closed = receiver_housekeeping_ends(false, false);
+    let drained = receiver_housekeeping_ends(true, true);
+    assert(closed && drained);
+    let actual = receiver_housekeeping_ends(open, draining);
+    assert(!actual ==> open && !draining);
 }
 
 }

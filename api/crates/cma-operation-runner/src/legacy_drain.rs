@@ -16,7 +16,20 @@ pub struct HandoffFailure {
     error: OwnershipError,
 }
 
-// formal: core — Await revocation and its admitted retry before release, then attribute any failure through drain_failure_phase. | receiver::drain_revocation
+// formal: core — Await revocation, repeat it once for an unconfirmed result and return any other refusal unchanged. | receiver::drain_revocation
+async fn revoke_receivers<F: Future<Output = Result<(), OwnershipError>>>(
+    revoke: &mut impl FnMut() -> F,
+) -> Result<(), OwnershipError> {
+    // Revoke carries the exact owner token. A retry after an
+    // unconfirmed result revisits only unsettled receivers.
+    match drain_revocation(revoke().await) {
+        DrainRevocation::Confirmed => Ok(()),
+        DrainRevocation::Retry => revoke().await,
+        DrainRevocation::Refused(error) => Err(error),
+    }
+}
+
+// formal: core — Settle the receivers before the release and attribute any failure to the step that it ended. | receiver::drain_failure_phase
 pub async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
     coordinator: &OwnershipCoordinator,
     authority: &Arc<Authority>,
@@ -28,13 +41,7 @@ pub async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
         .handoff_during_drain(
             authority,
             async {
-                // Revoke carries the exact owner token. A retry after an
-                // unconfirmed result revisits only unsettled receivers.
-                match drain_revocation(revoke().await) {
-                    DrainRevocation::Confirmed => {}
-                    DrainRevocation::Retry => revoke().await?,
-                    DrainRevocation::Refused(error) => return Err(error),
-                }
+                revoke_receivers(&mut revoke).await?;
                 receivers_settled = true;
                 Ok(())
             },
@@ -47,18 +54,19 @@ pub async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
             agent_sha256 = %correlation.agent_sha256, instance_sha256 = %correlation.instance_sha256,
             epoch = authority.token.epoch, "Agent Manager drain handoff confirmed");
     }
-    result.map_err(|error| {
-        let failure = HandoffFailure {
-            phase: drain_failure_phase(receivers_settled),
-            error,
-        };
-        authority.log_receiver_handoff_failure(
-            failure.phase,
-            &failure.error,
-            "Agent Manager drain handoff failed",
-        );
-        failure
-    })
+    let Err(error) = result else {
+        return Ok(());
+    };
+    let failure = HandoffFailure {
+        phase: drain_failure_phase(receivers_settled),
+        error,
+    };
+    authority.log_receiver_handoff_failure(
+        failure.phase,
+        &failure.error,
+        "Agent Manager drain handoff failed",
+    );
+    Err(failure)
 }
 
 /// Cap lifecycle shutdown at five seconds and retain every shorter sampled budget.

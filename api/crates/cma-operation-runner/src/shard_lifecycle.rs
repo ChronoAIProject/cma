@@ -230,7 +230,10 @@ pub async fn run_membership_updates<Port: ShardLifecyclePort>(
         if *shutdown.borrow() {
             break;
         }
-        let update = updates.borrow_and_update().clone();
+        let update = {
+            let latest = updates.borrow_and_update();
+            (*latest).clone()
+        };
         let now = Instant::now();
         let change = port.replace_membership(&update, now);
         let current = port.snapshot(now);
