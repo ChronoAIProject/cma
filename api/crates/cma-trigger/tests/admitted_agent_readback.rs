@@ -67,7 +67,7 @@ fn admitted_agent_readback_requires_exact_receipt_and_hierarchy() {
         );
     }
     use AdmissionAgentOrigin::*;
-    for (expected, actual, accepted) in [
+    for (origin, retained, accepted) in [
         (Manual, Manual, true),
         (Manual, WorkspaceProfile(1), false),
         (Lifecycle("one"), Lifecycle("two"), false),
@@ -77,7 +77,27 @@ fn admitted_agent_readback_requires_exact_receipt_and_hierarchy() {
         (Trigger("a", "b"), Trigger("a", "c"), false),
         (Trigger("a", "b"), Trigger("z", "b"), false),
     ] {
-        assert_eq!(same_admission_origin(expected, actual), accepted);
+        assert_eq!(
+            admitted_agent_lineage(
+                AdmissionAgentParent {
+                    owner: "owner",
+                    sandbox: Some("sandbox"),
+                    workspace: Some("workspace")
+                },
+                AdmissionAgentIdentity {
+                    id: "agent",
+                    owner: "owner",
+                    sandbox: "sandbox",
+                    workspace: "workspace",
+                    key: "key",
+                    origin: retained
+                },
+                None,
+                origin,
+                "key",
+            ),
+            accepted
+        );
     }
 
     let agent = || AdmissionAgentIdentity {

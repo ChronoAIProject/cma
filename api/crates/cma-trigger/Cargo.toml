@@ -2492,7 +2492,6 @@ items = [
     "admitted_agent_readback_rules::AdmissionAgentOrigin::Trigger::0",
     "admitted_agent_readback_rules::AdmissionAgentOrigin::Trigger::1",
     "admitted_agent_readback_rules::admitted_agent_receipt",
-    "admitted_agent_readback_rules::same_admission_origin",
     "admitted_agent_readback_rules::admitted_agent_lineage",
     "admitted_agent_readback_rules::require_admitted_agent",
 ]

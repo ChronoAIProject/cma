@@ -12,11 +12,11 @@ pub open spec fn admitted_agent_receipt_result(
             (b'0' <= #[trigger] bytes[i] <= b'9' || b'a' <= bytes[i] <= b'f'))
 }
 
-pub open spec fn same_admission_origin_result(
-    expected: AdmissionAgentOrigin, actual: AdmissionAgentOrigin, result: bool,
+pub open spec fn admission_origin_equal(
+    expected: AdmissionAgentOrigin, actual: AdmissionAgentOrigin,
 ) -> bool {
     use AdmissionAgentOrigin::*;
-    result == match (expected, actual) {
+    match (expected, actual) {
         (Manual, Manual) => true,
         (Lifecycle(a), Lifecycle(b)) => a@ == b@,
         (WorkspaceProfile(a), WorkspaceProfile(b)) => a == b,
@@ -38,7 +38,7 @@ pub open spec fn admitted_agent_lineage_result(
         row.sandbox is Some && row.sandbox->0@ == agent.sandbox@
     };
     let direct = receipt is None && key@ == agent.key@ &&
-        same_admission_origin_result(origin, agent.origin, true);
+        admission_origin_equal(origin, agent.origin);
     result == (parent && (bound || direct))
 }
 

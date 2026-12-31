@@ -68,22 +68,6 @@ pub fn admitted_agent_receipt(
     )
 }
 
-// Rule — Keep the original origin kind and every payload field.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_admission_origin_result(expected, actual, result)))]
-pub fn same_admission_origin(
-    expected: AdmissionAgentOrigin<'_>,
-    actual: AdmissionAgentOrigin<'_>,
-) -> bool {
-    use AdmissionAgentOrigin::*;
-    match (expected, actual) {
-        (Manual, Manual) => true,
-        (Lifecycle(a), Lifecycle(b)) => a == b,
-        (WorkspaceProfile(a), WorkspaceProfile(b)) => a == b,
-        (Trigger(a, b), Trigger(c, d)) => a == c && b == d,
-        _ => false,
-    }
-}
-
 // Rule — Match the exact owner and parent IDs. A present receipt also requires the original Agent and Sandbox IDs. Without a receipt, require the exact origin and key.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_agent_lineage_result(expected, agent, receipt, origin, key, result)))]
 pub fn admitted_agent_lineage(
@@ -101,7 +85,17 @@ pub fn admitted_agent_lineage(
     }
     match receipt {
         Some(row) => row.agent == Some(agent.id) && row.sandbox == Some(agent.sandbox),
-        None => agent.key == key && same_admission_origin(origin, agent.origin),
+        None => {
+            use AdmissionAgentOrigin::*;
+            let same_origin = match (origin, agent.origin) {
+                (Manual, Manual) => true,
+                (Lifecycle(a), Lifecycle(b)) => a == b,
+                (WorkspaceProfile(a), WorkspaceProfile(b)) => a == b,
+                (Trigger(a, b), Trigger(c, d)) => a == c && b == d,
+                _ => false,
+            };
+            agent.key == key && same_origin
+        }
     }
 }
 
