@@ -62,6 +62,24 @@ it.each(['bob', undefined])(
   },
 );
 
+it('rejects an early opening account read across a new sign-in for the same owner', async () => {
+  const h = harness();
+  const transport = h.client.agentTransport!;
+  agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const account = transport.readOpeningAccount(new AbortController().signal);
+  await account;
+  clearAgentTransport(sessionStorage);
+  const current = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  transport.prepareOpening('agt_1', 'alice', account).handoff();
+
+  await expect(transport.openForLoad('agt_1')).rejects.toBeInstanceOf(IdentityChangedError);
+  expect(current.selected()).toBeUndefined();
+  expect(h.eligibility).not.toHaveBeenCalled();
+  expect(h.head).not.toHaveBeenCalled();
+  expect(h.snapshot).not.toHaveBeenCalled();
+  expect(h.post).not.toHaveBeenCalled();
+});
+
 it.each(['different owner', 'new epoch'] as const)(
   'does not let the first account lookup replace a newer %s journal',
   async (change) => {

@@ -1,7 +1,7 @@
 import { useTransientRead } from '../data/transientRead';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
-import type { AgentOpeningPreparation } from './transport/preparation';
+import type { AgentOpeningPreparation, OpeningAccountRead } from './transport/preparation';
 import type { AgentLoadLineage } from './loadAgent';
 import { prepareOpeningReads } from './transport/openingReads';
 import { readCooldown } from './readCooldown';
@@ -15,9 +15,31 @@ export function useOpeningPreparation(
   refused: boolean,
   lineage?: AgentLoadLineage,
   epoch = 0,
+  checkingAccess = false,
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
+  const early = useRef<{
+    readonly request: AbortController;
+    readonly account: OpeningAccountRead;
+    transferred: boolean;
+  }>(undefined);
+  useLayoutEffect(
+    () => () => {
+      early.current?.request.abort();
+      early.current = undefined;
+    },
+    [client, owner, agentId, epoch],
+  );
+  useLayoutEffect(() => {
+    if (!checkingAccess || !transport || !agentId || early.current) return;
+    if (readCooldown(client, owner, agentId) > Date.now()) return;
+    const request = new AbortController();
+    const account = transport.readOpeningAccount(request.signal);
+    // Access may settle as shared or refused without a transport consumer.
+    void account.catch(() => undefined);
+    early.current = { request, account, transferred: false };
+  }, [client, transport, owner, agentId, epoch, checkingAccess]);
   // Access revalidation can return a new object for the same resource hierarchy.
   const { agentId: lineageAgentId, workspaceId, sandboxId } = lineage ?? {};
   const scope = useMemo(
@@ -35,17 +57,24 @@ export function useOpeningPreparation(
   );
   const handedOff = useRef<typeof scope>(undefined);
   useLayoutEffect(() => {
+    if (refused && !checkingAccess) early.current?.request.abort();
     if (!transport || !agentId || refused || handedOff.current === scope) return;
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
     if (readCooldown(client, owner, agentId) > Date.now()) return;
-    const preparation = transport.prepareOpening(agentId, owner);
+    const pending = early.current;
+    const account =
+      pending && !pending.transferred && !pending.request.signal.aborted
+        ? pending.account
+        : undefined;
+    if (pending) pending.transferred = true;
+    const preparation = transport.prepareOpening(agentId, owner, account);
     active.current = preparation;
     return () => {
       preparation.release();
       if (active.current === preparation) active.current = undefined;
     };
-  }, [client, transport, agentId, owner, refused, scope]);
+  }, [client, transport, agentId, owner, refused, scope, checkingAccess]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
   useLayoutEffect(() => {

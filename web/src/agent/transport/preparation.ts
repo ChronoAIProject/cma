@@ -10,6 +10,11 @@ export interface AgentTransportPreparation {
   readonly release: () => void;
 }
 
+export type OpeningAccountRead = Promise<{
+  readonly user: string | undefined;
+  readonly assertCurrent: () => void;
+}>;
+
 export interface AgentOpeningPreparation extends AgentTransportPreparation {
   /** Speculative reads can transfer only with their exact transport selection. */
   readonly canAdoptNavigation?: () => boolean;
@@ -44,6 +49,7 @@ export function createTransportPreparation(
     owner: string,
     onIdentity: (session: AgentV2Session) => void,
     onFinalCheck: () => void,
+    account?: OpeningAccountRead,
   ) => Promise<AgentV2Session | undefined>,
   open: (agent: string, read: ReadOptions) => Promise<AgentV2Session | undefined>,
   check: CurrentUser,
@@ -115,7 +121,7 @@ export function createTransportPreparation(
       },
     };
   };
-  const create = (agent: string, owner: string) => {
+  const create = (agent: string, owner: string, account?: OpeningAccountRead) => {
     prepared?.request.abort();
     const request = new AbortController();
     let identified!: (session: AgentV2Session) => void;
@@ -132,9 +138,16 @@ export function createTransportPreparation(
       owner,
       request,
       finalCheck,
-      result: select(agent, { signal: request.signal }, owner, identified, () => {
-        finalCheck.started = true;
-      }).catch((error: unknown) => {
+      result: select(
+        agent,
+        { signal: request.signal },
+        owner,
+        identified,
+        () => {
+          finalCheck.started = true;
+        },
+        account,
+      ).catch((error: unknown) => {
         failed(error);
         throw error;
       }),
@@ -165,11 +178,15 @@ export function createTransportPreparation(
       return retain(value, 'navigation');
     },
     /** Overlap route classification without replacing an exact creation handoff. */
-    prepareOpening(agent: string, owner: string): AgentOpeningPreparation {
+    prepareOpening(
+      agent: string,
+      owner: string,
+      account?: OpeningAccountRead,
+    ): AgentOpeningPreparation {
       const value =
         prepared?.agent === agent && prepared.owner === owner && !prepared.request.signal.aborted
           ? prepared
-          : create(agent, owner);
+          : create(agent, owner, account);
       return retain(value, 'opening');
     },
     async openForLoad(agent: string, read: ReadOptions = {}): Promise<AgentV2Session | undefined> {
