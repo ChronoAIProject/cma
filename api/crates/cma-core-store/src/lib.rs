@@ -93,6 +93,7 @@ pub mod workspace_removal_admission;
 pub mod workspace_removal_child_finality;
 pub mod workspace_removal_children;
 pub mod workspace_worker_store;
+pub mod workspaces;
 pub mod worktrees;
 
 pub use core_store::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};

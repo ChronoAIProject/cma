@@ -1,14 +1,8 @@
 //! Preserve the application publication guard and the original Work Schema versions.
-use cma_core_store::work_lease_update::{self as lease_update, OwnRuntimeVersions};
+use cma_core_store::work_lease_update::{self as lease_update, OWN_RUNTIME_VERSIONS};
 use mongodb::{bson::Document, results::UpdateResult, ClientSession, Collection};
 
 pub(super) use lease_update::{sandbox_matches, workspace_matches};
-
-const OWN_RUNTIME_VERSIONS: OwnRuntimeVersions = OwnRuntimeVersions {
-    migration: super::work_schema::RUNTIME_MIGRATION_VERSION,
-    image_origin: super::work_schema::RUNTIME_IMAGE_ORIGIN_VERSION,
-    managed_machine: super::work_schema::MANAGED_MACHINE_ORIGIN_VERSION,
-};
 
 pub(super) async fn with_fence(
     rows: &Collection<Document>,

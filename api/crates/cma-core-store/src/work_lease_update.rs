@@ -2,6 +2,7 @@
 
 use mongodb::bson::{doc, Bson, Document};
 
+use crate::work_schema::envelope;
 use crate::worktrees::rules::cas_matched_one;
 
 pub mod rules;
@@ -18,6 +19,13 @@ pub struct OwnRuntimeVersions {
     pub image_origin: i64,
     pub managed_machine: i64,
 }
+
+/// The versions of the envelopes whose runtime fields a replacement preserves.
+pub const OWN_RUNTIME_VERSIONS: OwnRuntimeVersions = OwnRuntimeVersions {
+    migration: envelope::RUNTIME_MIGRATION_VERSION,
+    image_origin: envelope::RUNTIME_IMAGE_ORIGIN_VERSION,
+    managed_machine: envelope::MANAGED_MACHINE_ORIGIN_VERSION,
+};
 
 /// Keep the driver's existing increment validation and overflow behavior.
 /// Both writes belong to the caller's transaction; no intermediate state is

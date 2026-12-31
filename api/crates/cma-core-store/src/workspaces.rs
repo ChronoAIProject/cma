@@ -3,22 +3,19 @@
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::ids::{SandboxId, WorkspaceId};
-use layer2_core::sandbox::store::{
-    Page, PageRequest, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
-    WorkspaceStore, MAX_PAGE_SIZE,
-};
-use layer2_core::sandbox::{SandboxEventKind, Workspace, WorkspaceOrigin, WorkspaceStatus};
+use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
+use layer2_core::sandbox::{ProvisioningExecution, Workspace, WorkspaceOrigin, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
-use super::sandbox_mongo::{
-    i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
+use cma_kit_mongo::transactions::is_duplicate_key;
+use cma_kit_mongo::{record_bson, signed};
 
-#[cfg(test)]
-mod mongo_integration_tests;
+use crate::sandbox_storage::records::{i64_field_matches, nullable, string_field_matches};
+use crate::work_lease_update::{replacement, OWN_RUNTIME_VERSIONS};
+use crate::work_schema::envelope;
+use crate::{work_claim_authority, CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 // The existing unique index and capacity query both use the top-level
 // removed_at projection. Keep the Failed record and its lifecycle history.
@@ -34,7 +31,7 @@ fn reservation_release(workspace: &Workspace) -> Bson {
     nullable(release)
 }
 
-pub(super) fn workspace_indexes() -> Vec<IndexModel> {
+pub fn workspace_indexes() -> Vec<IndexModel> {
     vec![
         IndexModel::builder()
             .keys(doc! { "sandbox_id": 1, "name": 1 })
@@ -105,23 +102,12 @@ pub(super) fn workspace_indexes() -> Vec<IndexModel> {
     ]
 }
 
-pub(super) async fn ensure_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(collection, workspace_indexes())
-        .await
-        .map(|_| ())
-        .map_err(|error| {
-            layer2_core::StoreError::Unavailable(format!("workspace indexes: {error}"))
-        })
-}
-
-pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
+pub fn workspace_document(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     let (origin_type, origin_index, origin_launch_id) = origin_fields(&workspace.origin);
     let lease_expires_at = workspace.work.lease.as_ref().map(|lease| &lease.expires_at);
     Ok(doc! {
         "_id": workspace.id.as_str(),
-        "document_schema_version": super::work_schema::version(workspace.work.authority_protocol, false),
+        "document_schema_version": envelope::version(workspace.work.authority_protocol, false),
         "sandbox_id": workspace.sandbox_id.as_str(),
         "shard_id": i32::from(layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str())),
         "owner": workspace.owner.as_str(),
@@ -146,15 +132,13 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
     })
 }
 
-pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxStoreError> {
-    let workspace: Workspace =
-        super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+pub fn read_workspace(document: &Document) -> Result<Workspace, SandboxStoreError> {
+    let workspace: Workspace = envelope::read(document).map_err(SandboxStoreError::Corrupt)?;
     validate_workspace_record(document, workspace)
 }
 
-pub(super) fn read_list_workspace(document: &mut Document) -> Result<Workspace, SandboxStoreError> {
-    let workspace =
-        super::work_schema::take_record(document).map_err(SandboxStoreError::Corrupt)?;
+pub fn read_list_workspace(document: &mut Document) -> Result<Workspace, SandboxStoreError> {
+    let workspace = envelope::take_record(document).map_err(SandboxStoreError::Corrupt)?;
     validate_workspace_record(document, workspace)
 }
 
@@ -206,15 +190,13 @@ fn validate_workspace_record(
     Ok(workspace)
 }
 
-pub(super) fn workspace_replacement_fields(
-    workspace: &Workspace,
-) -> Result<Document, SandboxStoreError> {
+pub fn workspace_replacement_fields(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     let mut document = workspace_document(workspace)?;
     document.remove("_id");
     Ok(document)
 }
 
-pub(super) fn scoped_claim_filter(
+pub fn scoped_claim_filter(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<Workspace>,
     lease_expires_at: &str,
@@ -222,8 +204,8 @@ pub(super) fn scoped_claim_filter(
     let expected = &candidate.id;
     let revision =
         signed(expected.revision, "Workspace revision").map_err(SandboxStoreError::Corrupt)?;
-    let envelope = workspace_replacement_fields(expected)?;
-    let record = envelope
+    let fields = workspace_replacement_fields(expected)?;
+    let record = fields
         .get_document("record")
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let work = record
@@ -231,7 +213,7 @@ pub(super) fn scoped_claim_filter(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let parent = candidate.sandbox_id.as_str();
     let shard = i32::from(candidate.shard_id);
-    Ok(super::work_schema::query(doc! {"$and":[
+    Ok(envelope::query(doc! {"$and":[
         {
             "_id": expected.id.as_str(),
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -239,7 +221,7 @@ pub(super) fn scoped_claim_filter(
             "sandbox_id": parent,
             "owner": expected.owner.as_str(),
             "revision": revision,
-            "status": envelope.get("status").cloned().unwrap_or(Bson::Null),
+            "status": fields.get("status").cloned().unwrap_or(Bson::Null),
             "channel_reuse_cleanup_execution": {"$exists": false},
             "owned_workspace_cleanup_admission_v1": {"$exists": false},
             "$expr": {"$and":[
@@ -251,11 +233,11 @@ pub(super) fn scoped_claim_filter(
                 {"$eq":["$record.work", {"$literal": work.clone()}]},
             ]},
         },
-        super::work_claim_authority::eligible(lease_expires_at)?,
+        work_claim_authority::eligible(lease_expires_at)?,
     ]}))
 }
 
-pub(super) fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
+pub fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
     scope.buckets.iter().copied().map(i32::from).collect()
 }
 
@@ -293,32 +275,79 @@ async fn classify_miss(
     {
         None => Ok(SandboxStoreError::NotFound),
         Some(document) => {
-            super::work_schema::require(&document).map_err(SandboxStoreError::Corrupt)?;
+            envelope::require(&document).map_err(SandboxStoreError::Corrupt)?;
             Ok(SandboxStoreError::Conflict)
         }
     }
 }
 
-#[async_trait::async_trait]
-impl WorkspaceStore for MongoSandboxStore {
-    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
-        if workspace.revision != 1 {
+/// The write that applies to an admitted save.
+#[derive(Debug)]
+pub enum WorkspaceWrite {
+    /// The first Ready is committed together with its event.
+    AppendReady {
+        event_at: String,
+        resolved_commit: String,
+    },
+    /// The active work authority publishes the change from the stored Workspace.
+    Publish(Box<Workspace>),
+    Replace,
+}
+
+/// Build the row of a new Workspace, which starts at revision one.
+pub fn new_workspace_document(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
+    if workspace.revision != 1 {
+        return Err(SandboxStoreError::Conflict);
+    }
+    workspace_document(workspace)
+}
+
+/// Select the write for one save against the stored Workspace.
+pub fn select_workspace_write(
+    expected_revision: u64,
+    current: Workspace,
+    workspace: &Workspace,
+    authority: bool,
+) -> Result<WorkspaceWrite, SandboxStoreError> {
+    if current.revision != expected_revision {
+        return Err(SandboxStoreError::Conflict);
+    }
+    ProvisioningExecution::validate_successor(current.work.execution, workspace.work.execution)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    if workspace.revision
+        != expected_revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if workspace.status == WorkspaceStatus::Ready {
+        if workspace.owner != current.owner || workspace.sandbox_id != current.sandbox_id {
             return Err(SandboxStoreError::Conflict);
         }
-        super::native_retirement_action::insert_child(
-            self,
-            &self.workspaces,
-            &workspace.sandbox_id,
-            workspace_document(&workspace)?,
-        )
-        .await
+        if current.status != WorkspaceStatus::Ready {
+            return Ok(WorkspaceWrite::AppendReady {
+                event_at: workspace.ready_at.clone().ok_or(
+                    SandboxStoreError::InvalidTransaction("ready workspace timestamp missing"),
+                )?,
+                resolved_commit: workspace.resolved_commit.clone().ok_or(
+                    SandboxStoreError::InvalidTransaction("ready workspace commit missing"),
+                )?,
+            });
+        }
     }
+    if authority {
+        return Ok(WorkspaceWrite::Publish(Box::new(current)));
+    }
+    Ok(WorkspaceWrite::Replace)
+}
 
-    async fn get_workspace(
+impl CoreStore {
+    pub async fn get_workspace(
         &self,
         id: &WorkspaceId,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
-        self.workspaces
+        self.workspace_rows()
             .find_one(doc! { "_id": id.as_str() })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
@@ -327,76 +356,32 @@ impl WorkspaceStore for MongoSandboxStore {
             .transpose()
     }
 
-    async fn save_workspace(
+    pub async fn workspace_write(
         &self,
         expected_revision: u64,
-        workspace: Workspace,
-    ) -> Result<(), SandboxStoreError> {
+        workspace: &Workspace,
+        authority: bool,
+    ) -> Result<WorkspaceWrite, SandboxStoreError> {
         let current = self
             .get_workspace(&workspace.id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        if current.revision != expected_revision {
-            return Err(SandboxStoreError::Conflict);
-        }
-        layer2_core::sandbox::ProvisioningExecution::validate_successor(
-            current.work.execution,
-            workspace.work.execution,
-        )
-        .map_err(|_| SandboxStoreError::Conflict)?;
-        if workspace.revision
-            != expected_revision
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if workspace.status == WorkspaceStatus::Ready {
-            if workspace.owner != current.owner || workspace.sandbox_id != current.sandbox_id {
-                return Err(SandboxStoreError::Conflict);
-            }
-            if current.status != WorkspaceStatus::Ready {
-                let event_at =
-                    workspace
-                        .ready_at
-                        .clone()
-                        .ok_or(SandboxStoreError::InvalidTransaction(
-                            "ready workspace timestamp missing",
-                        ))?;
-                let resolved_commit = workspace.resolved_commit.clone().ok_or(
-                    SandboxStoreError::InvalidTransaction("ready workspace commit missing"),
-                )?;
-                return self
-                    .commit(SandboxTransaction::SaveWorkspaceAndAppend {
-                        repository_runtime: None,
-                        expected_revision,
-                        event_at,
-                        event: SandboxEventKind::WorkspaceReady {
-                            workspace_id: workspace.id.clone(),
-                            resolved_commit,
-                        },
-                        workspace: Box::new(workspace),
-                    })
-                    .await;
-            }
-        }
-        if layer2_core::sandbox::store::WorkAuthority::active() {
-            return super::work_publication::workspace::save(self, &current, &workspace).await;
-        }
-        let result = self
-            .workspaces
+        select_workspace_write(expected_revision, current, workspace, authority)
+    }
+
+    pub async fn replace_workspace(
+        &self,
+        expected_revision: u64,
+        workspace: &Workspace,
+    ) -> Result<(), SandboxStoreError> {
+        let workspaces = self.workspace_rows();
+        let result = workspaces
             .update_one(
-                crate::store::work_schema::query(doc! {
-                    "_id": workspace.id.as_str(),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "channel_reuse_cleanup_execution": { "$exists": false },
-                "owned_workspace_cleanup_admission_v1": { "$exists": false },
-                    "revision": signed(expected_revision, "expected workspace revision")
-                        .map_err(|_| SandboxStoreError::Conflict)?,
-                }),
-                crate::store::work_lease_update::replacement(workspace_replacement_fields(
-                    &workspace,
-                )?),
+                workspace_replacement_filter(expected_revision, workspace)?,
+                replacement(
+                    workspace_replacement_fields(workspace)?,
+                    OWN_RUNTIME_VERSIONS,
+                ),
             )
             .await
             .map_err(|error| {
@@ -409,11 +394,11 @@ impl WorkspaceStore for MongoSandboxStore {
         if result.matched_count == 1 {
             Ok(())
         } else {
-            Err(classify_miss(&self.workspaces, &workspace.id).await?)
+            Err(classify_miss(&workspaces, &workspace.id).await?)
         }
     }
 
-    async fn list_workspaces(
+    pub async fn list_workspaces(
         &self,
         sandbox_id: &SandboxId,
         page: &PageRequest,
@@ -426,8 +411,8 @@ impl WorkspaceStore for MongoSandboxStore {
             filter.insert("_id", doc! { "$gt": cursor });
         }
         let mut cursor = self
-            .workspaces
-            .find(crate::store::work_schema::query(filter))
+            .workspace_rows()
+            .find(envelope::query(filter))
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await
@@ -454,6 +439,21 @@ impl WorkspaceStore for MongoSandboxStore {
         });
         Ok(Page { items, next })
     }
+}
+
+/// Select the stored row at its expected revision, outside both retained cleanup admissions.
+pub fn workspace_replacement_filter(
+    expected_revision: u64,
+    workspace: &Workspace,
+) -> Result<Document, SandboxStoreError> {
+    Ok(envelope::query(doc! {
+        "_id": workspace.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "channel_reuse_cleanup_execution": { "$exists": false },
+        "owned_workspace_cleanup_admission_v1": { "$exists": false },
+        "revision": signed(expected_revision, "expected workspace revision")
+            .map_err(|_| SandboxStoreError::Conflict)?,
+    }))
 }
 
 #[cfg(test)]
