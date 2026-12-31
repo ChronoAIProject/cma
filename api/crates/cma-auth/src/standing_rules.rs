@@ -427,3 +427,29 @@ pub fn request_evidence_needed<B, K, R, O, D>(
         || opening.is_some()
         || deferred.is_some()
 }
+
+// Rule — Only the same subject and incarnation may retry with a strictly newer credential generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures browser_successor_rule(previous_subject, subject, previous_incarnation, incarnation,
+        previous_generation, generation, allowed),
+))]
+pub fn browser_successor_allowed(
+    previous_subject: &str,
+    subject: &str,
+    previous_incarnation: &str,
+    incarnation: &str,
+    previous_generation: u64,
+    generation: u64,
+) -> bool {
+    subject == previous_subject
+        && incarnation == previous_incarnation
+        && generation > previous_generation
+}
+
+// Rule — A usable browser credential has a nonblank access token and a strictly future expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(usable =>
+    ensures browser_usable_token_rule(token, remaining, usable),
+))]
+pub fn browser_token_is_usable(token: &str, remaining: Option<u128>) -> bool {
+    matches!(remaining, Some(nanos) if nanos > 0) && cma_types::nonblank(token)
+}

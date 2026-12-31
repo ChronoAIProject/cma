@@ -212,4 +212,17 @@ pub open spec fn request_evidence_needed_rule<B, K, R, O, D>(
         && opening is None && deferred is None
 }
 
+pub open spec fn browser_successor_rule(
+    previous_subject: &str, subject: &str, previous_incarnation: &str, incarnation: &str,
+    previous_generation: u64, generation: u64, allowed: bool,
+) -> bool {
+    !allowed <==> !(subject@ =~= previous_subject@) || !(incarnation@ =~= previous_incarnation@)
+        || generation <= previous_generation
+}
+
+pub open spec fn browser_usable_token_rule(token: &str, remaining: Option<u128>, usable: bool) -> bool {
+    usable <==> (remaining matches Some(nanos) && nanos > 0)
+        && cma_types::resource_access::has_non_whitespace(token@)
+}
+
 }

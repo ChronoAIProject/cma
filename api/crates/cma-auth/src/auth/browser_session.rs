@@ -285,11 +285,16 @@ fn expiry_is_live(expires_at: SystemTime, now: SystemTime) -> bool {
     )
 }
 
+// formal: core — Check the original custody fence before reading the clock and testing the observed credential. | standing_rules::browser_successor_allowed
 fn usable_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {
-    current.subject == previous.subject
-        && current.incarnation == previous.incarnation
-        && current.token_generation > previous.token_generation
-        && current.usable_tokens(SystemTime::now()).is_some()
+    crate::standing_rules::browser_successor_allowed(
+        previous.subject.as_str(),
+        current.subject.as_str(),
+        &previous.incarnation,
+        &current.incarnation,
+        previous.token_generation,
+        current.token_generation,
+    ) && current.usable_tokens(SystemTime::now()).is_some()
 }
 
 #[cfg(test)]

@@ -304,3 +304,23 @@ fn request_evidence_keeps_any_original_receipt_or_standing_check() {
         );
     }
 }
+
+#[test]
+fn browser_successor_keeps_the_original_custody_fence() {
+    use cma_auth::standing_rules::browser_successor_allowed;
+    assert!(browser_successor_allowed("a", "a", "old", "old", 13, 14));
+    assert!(!browser_successor_allowed("a", "a", "old", "old", 13, 13));
+    assert!(!browser_successor_allowed("a", "a", "old", "old", 13, 12));
+    assert!(!browser_successor_allowed("a", "b", "old", "old", 13, 14));
+    assert!(!browser_successor_allowed("a", "a", "old", "new", 13, 14));
+}
+
+#[test]
+fn browser_tokens_require_nonblank_text_and_strict_expiry() {
+    use cma_auth::standing_rules::browser_token_is_usable;
+    assert!(browser_token_is_usable(" \u{2003}token ", Some(1)));
+    assert!(!browser_token_is_usable(" \u{2003}\t", Some(1)));
+    assert!(!browser_token_is_usable("", Some(1)));
+    assert!(!browser_token_is_usable("token", Some(0)));
+    assert!(!browser_token_is_usable("token", None));
+}

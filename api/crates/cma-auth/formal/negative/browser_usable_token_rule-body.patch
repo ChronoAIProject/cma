@@ -1,0 +1,9 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -452,4 +452,4 @@
+ ))]
+ pub fn browser_token_is_usable(token: &str, remaining: Option<u128>) -> bool {
+-    matches!(remaining, Some(nanos) if nanos > 0) && cma_types::nonblank(token)
+-}
++    matches!(remaining, Some(nanos) if nanos > 0)
++}

@@ -98,9 +98,17 @@ pub struct SubjectAuthState {
 }
 
 impl SubjectAuthState {
+    // formal: core — Read the original clock and access text and return the exact token only on acceptance. | standing_rules::browser_token_is_usable
     pub(crate) fn usable_tokens(&self, now: SystemTime) -> Option<&DurableSubjectTokens> {
         self.tokens.as_ref().filter(|tokens| {
-            tokens.expires_at > now && !tokens.access_token.expose().trim().is_empty()
+            crate::standing_rules::browser_token_is_usable(
+                tokens.access_token.expose(),
+                tokens
+                    .expires_at
+                    .duration_since(now)
+                    .ok()
+                    .map(|left| left.as_nanos()),
+            )
         })
     }
 

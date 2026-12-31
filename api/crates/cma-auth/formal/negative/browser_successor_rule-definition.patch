@@ -1,0 +1,9 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -217,5 +217,5 @@
+     previous_generation: u64, generation: u64, allowed: bool,
+ ) -> bool {
+-    !allowed <==> !(subject@ =~= previous_subject@) || !(incarnation@ =~= previous_incarnation@)
++    !allowed <==> !(subject@ =~= previous_subject@)
+         || generation <= previous_generation
+ }

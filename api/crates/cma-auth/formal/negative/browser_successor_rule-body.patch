@@ -1,0 +1,8 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -444,4 +444,4 @@
+     subject == previous_subject
+         && incarnation == previous_incarnation
+-        && generation > previous_generation
++        && generation >= previous_generation
+ }

@@ -156,4 +156,44 @@ pub fn check_request_evidence_needed(
         && !empty && pending); // checks request_evidence_needed_rule with check_request_evidence_needed in standing_selection::request_evidence_keeps_any_original_receipt_or_standing_check
 }
 
+pub fn check_browser_successor(
+    previous_subject: &str, subject: &str, previous_incarnation: &str, incarnation: &str,
+    previous: u64, current: u64,
+) {
+    let allowed = browser_successor_allowed(
+        previous_subject, subject, previous_incarnation, incarnation, previous, current,
+    );
+    let successor = browser_successor_allowed("a", "a", "old", "old", 13, 14);
+    let same = browser_successor_allowed("a", "a", "old", "old", 13, 13);
+    let other_owner = browser_successor_allowed("a", "b", "old", "old", 13, 14);
+    let other_record = browser_successor_allowed("a", "a", "old", "new", 13, 14);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("old");
+        reveal_strlit("new");
+    }
+    assert((allowed <==> current > previous && previous_subject@ =~= subject@
+        && previous_incarnation@ =~= incarnation@)
+        && successor && !same && !other_owner && !other_record); // checks browser_successor_rule with check_browser_successor in standing_selection::browser_successor_keeps_the_original_custody_fence
+}
+
+pub fn check_browser_usable_token(token: &str, remaining: Option<u128>) {
+    let actual = browser_token_is_usable(token, remaining);
+    let valid = browser_token_is_usable("x", Some(1));
+    let blank = browser_token_is_usable("", Some(1));
+    let deadline = browser_token_is_usable("x", Some(0));
+    let elapsed = browser_token_is_usable("x", None);
+    proof {
+        reveal_strlit("x");
+        reveal_strlit("");
+        assert("x"@.len() == 1 && "x"@[0] == 'x');
+        assert(!'x'.is_whitespace());
+        assert(cma_types::resource_access::has_non_whitespace("x"@));
+        assert(""@.len() == 0);
+    }
+    assert((actual ==> remaining matches Some(nanos) && nanos >= 1)
+        && valid && !blank && !deadline && !elapsed); // checks browser_usable_token_rule with check_browser_usable_token in standing_selection::browser_tokens_require_nonblank_text_and_strict_expiry
+}
+
 }
