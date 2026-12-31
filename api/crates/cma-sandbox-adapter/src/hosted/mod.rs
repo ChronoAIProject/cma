@@ -55,3 +55,7 @@ pub mod context_policy;
 #[path = "home.rs"]
 pub mod hosted_home;
 pub mod home_mount_policy;
+
+#[path = "adapter_provider_tools.rs"]
+pub mod hosted_provider_tools;
+pub mod provider_tool_policy;

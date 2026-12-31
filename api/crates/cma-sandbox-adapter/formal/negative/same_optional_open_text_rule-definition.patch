@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy_spec.rs
++++ b/src/hosted/provider_tool_policy_spec.rs
+@@ -5,3 +5,3 @@
+         (Some(left), Some(right)) => left@ == right@,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy.rs
++++ b/src/hosted/provider_tool_policy.rs
+@@ -63,3 +63,3 @@
+         (Some(left), Some(right)) => left.as_str() == right.as_str(),
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy_spec.rs
++++ b/src/hosted/provider_tool_policy_spec.rs
+@@ -19,3 +19,3 @@
+         &&& left.options.own_credential == right.options.own_credential
+-        &&& left.options.isolated_agent == right.options.isolated_agent
++        &&& true
+         &&& left.options.working_directory@ == right.options.working_directory@

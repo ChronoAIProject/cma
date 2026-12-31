@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy_spec.rs
++++ b/src/hosted/provider_tool_policy_spec.rs
+@@ -31,3 +31,3 @@
+         &&& bound.fence == requested.fence
+-        &&& bound.sandbox@ == requested.sandbox@
++        &&& true
+         &&& bound.generation == requested.generation

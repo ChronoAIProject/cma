@@ -1496,3 +1496,17 @@ items = [
     "home_mount_policy::HomeMount::name", "home_mount_policy::HomeMount::mount_path",
     "home_mount_policy::HomeMount::sub_path",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve the bound Hosted provider tool and verify the original runtime and request scope before observing its endpoint."
+items = [
+    "hosted_provider_tools", "hosted_provider_tools::resolve_provider_tools",
+    "hosted_provider_tools::ProviderToolRefusal", "hosted_provider_tools::ProviderToolRefusal::ChangedScope",
+    "hosted_provider_tools::ProviderToolRefusal::UnexpectedReply",
+    "provider_tool_policy", "provider_tool_policy::ProviderToolScope",
+    "provider_tool_policy::ProviderToolScope::runtime", "provider_tool_policy::ProviderToolScope::request",
+    "provider_tool_policy::ProviderToolScope::fence", "provider_tool_policy::ProviderToolScope::sandbox",
+    "provider_tool_policy::ProviderToolScope::generation", "provider_tool_policy::provider_tool_input",
+    "provider_tool_policy::provider_tool_scope_matches", "provider_tool_policy::same_agent_open_request",
+]

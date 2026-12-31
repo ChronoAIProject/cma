@@ -540,3 +540,5 @@ mod hosted_hydration;
 mod hosted_context;
 
 mod hosted_home;
+
+mod hosted_provider_tools;

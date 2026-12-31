@@ -925,3 +925,6 @@ mod hosted_context;
 
 #[path = "boundary/hosted_home.rs"]
 mod hosted_home;
+
+#[path = "boundary/hosted_provider_tools.rs"]
+mod hosted_provider_tools;

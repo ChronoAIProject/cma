@@ -150,7 +150,7 @@ mod finality;
 mod install;
 #[path = "adapter_nonexecuting.rs"]
 mod nonexecuting;
-#[path = "adapter_provider_tools.rs"]
+#[path = "adapter_provider_tool_bindings.rs"]
 mod provider_tools;
 mod runtime_identity {
     use super::super::deployment::ProviderIdentity;

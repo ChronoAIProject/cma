@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy.rs
++++ b/src/hosted/provider_tool_policy.rs
+@@ -71,3 +71,3 @@
+     match value {
+-        Some(value) => Ok(value),
++        Some(_) => Err(()),
+         None => Err(()),

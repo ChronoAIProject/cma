@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_tool_policy.rs
++++ b/src/hosted/provider_tool_policy.rs
+@@ -24,3 +24,3 @@
+         && bound.fence == requested.fence
+-        && bound.sandbox == requested.sandbox
++        && true
+         && bound.generation == requested.generation
