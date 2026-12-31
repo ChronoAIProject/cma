@@ -77,26 +77,28 @@ impl StaleTurnSettlement {
     /// qualifies this exact operation for a refusal by the original producer.
     // formal: core — Hand both durable records to the rule. | sandbox::store::open_send_rules::asks_runtime
     pub fn awaiting_input(agent: &Agent, command: &AdmittedAgentCommand) -> bool {
-        command.work.dispatch.as_ref().is_some_and(|dispatch| {
-            let (recorded, operation) = Self::records(agent, command, dispatch);
-            asks_runtime(recorded, operation)
-        })
+        let Some(dispatch) = &command.work.dispatch else {
+            return false;
+        };
+        let (recorded, operation) = Self::records(agent, command, dispatch);
+        asks_runtime(recorded, operation)
     }
 
     /// The same question for a check that would ask the runtime at `now`.
     // formal: core — Hand both durable records, the end of the claim and the clock to the rule. | sandbox::store::open_send_rules::asks_now
     pub fn may_ask_now(agent: &Agent, command: &AdmittedAgentCommand, now: &str) -> bool {
-        command.work.dispatch.as_ref().is_some_and(|dispatch| {
-            let (recorded, operation) = Self::records(agent, command, dispatch);
-            // A time that cannot be read counts as a live claim.
-            let claimed_until = command
-                .work
-                .lease
-                .as_ref()
-                .map(|lease| seconds_from_rfc3339(&lease.expires_at).unwrap_or(u64::MAX));
-            let now = seconds_from_rfc3339(now).unwrap_or(0);
-            asks_now(recorded, operation, claimed_until, now)
-        })
+        let Some(dispatch) = &command.work.dispatch else {
+            return false;
+        };
+        let (recorded, operation) = Self::records(agent, command, dispatch);
+        // A time that cannot be read counts as a live claim.
+        let claimed_until = command
+            .work
+            .lease
+            .as_ref()
+            .map(|lease| seconds_from_rfc3339(&lease.expires_at).unwrap_or(u64::MAX));
+        let now = seconds_from_rfc3339(now).unwrap_or(0);
+        asks_now(recorded, operation, claimed_until, now)
     }
 
     /// The original runtime proved that it never admitted this input.

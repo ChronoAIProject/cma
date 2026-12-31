@@ -54,17 +54,13 @@ mod agent_log_integrity {
     #[cfg(test)]
     use mongodb::bson::RawDocumentBuf;
 
+    #[cfg(test)]
     pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
 
-    #[cfg(test)]
-    pub(super) use cma_core_store::{
-        agent_log_segments::DELETE_RESERVE_BYTES,
-        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
-    };
     pub(super) use cma_core_store::{
         agent_log_segments::{
             writer_plan::{ensure_append_batch_size, AppendCapacity},
-            TransactionLogError, NORMAL_AGENT_LOG_BYTES, STOP_RESERVE_BYTES,
+            TransactionLogError, NORMAL_AGENT_LOG_BYTES,
         },
         agent_log_storage::{
             legacy_append::{
@@ -79,13 +75,18 @@ mod agent_log_integrity {
         },
     };
     #[cfg(test)]
+    pub(super) use cma_core_store::{
+        agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES},
+        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
+    };
+    #[cfg(test)]
     pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
     pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
     pub(super) use proof::trusted_summary;
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,
         scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
-        scan_complete_log_with_snapshot_session, Audit, IntegrityFailurePolicy, ScanOptions,
+        scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
     };
 
     #[cfg(not(test))]

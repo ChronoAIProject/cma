@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::{AgentId, Caller, RuntimeCapability};
 
 use super::model_credit::{AgentTurnFunding, FundedAgentMessage};
+use super::store::open_send_rules::SendState;
 use super::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
     SandboxMutationGuard, SandboxStore, SandboxStoreError,
@@ -353,27 +354,23 @@ impl AgentOperationService {
 
     /// A Stop cannot reach a turn whose send is unclear, and it is not claimed
     /// while that lasts. Ask for the runtime's own answer, which can end it.
-    // formal: no decision — Pass on a hint. The durable records decide the check.
+    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | sandbox::store::open_send_rules::AgentOperationDelivery::send_state
     pub fn request_send_proof(&self, agent: &Agent) {
-        if agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_some_and(|send| send.state == AgentOperationDelivery::RecoveryRequired)
-        {
+        let Some(send) = &agent.conversation.operation else {
+            return;
+        };
+        if let SendState::Unclear = send.state.send_state() {
             self.runtimes.report_unclear_send(&agent.id);
         }
     }
 
     /// The ledger shows a send without a result. Ask for the runtime's answer.
-    // formal: no decision — Pass on a hint. The durable records decide the check.
+    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | sandbox::store::open_send_rules::AgentOperationDelivery::send_state
     pub fn request_command_proof(&self, command: &super::agent_io::AdmittedAgentCommand) {
-        if command
-            .work
-            .observation
-            .as_ref()
-            .is_some_and(|observed| observed.delivery == AgentOperationDelivery::RecoveryRequired)
-        {
+        let Some(observed) = &command.work.observation else {
+            return;
+        };
+        if let SendState::Unclear = observed.delivery.send_state() {
             self.runtimes
                 .report_unclear_send(&command.receipt.envelope.agent_id);
         }
