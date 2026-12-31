@@ -1,6 +1,6 @@
 --- a/src/agent_worker_capacity/rules.rs
 +++ b/src/agent_worker_capacity/rules.rs
-@@ -271,3 +271,2 @@
+@@ -299,3 +299,2 @@
          if matches!(debt.effect, CapacityEffect::OpenConversation)
 -            && debt.operation == operation
              && lower_hex_64(debt.request)

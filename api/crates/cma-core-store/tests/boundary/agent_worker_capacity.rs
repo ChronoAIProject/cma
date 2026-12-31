@@ -6,9 +6,10 @@ use cma_core_store::{
 };
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
-    store::AgentWorkMutation,
-    Agent, AgentCleanupDebt, AgentEffect, AgentLogKind, AgentPreparationStage, AgentStatus,
-    AgentStopReason, AgentWorkReceipt, FirstMessageDelivery, SandboxEventKind, TypedFailure,
+    store::{agent_cleanup_capacity_retry, AgentWorkMutation},
+    Agent, AgentCleanupDebt, AgentEffect, AgentLogKind, AgentOrigin, AgentPreparationStage,
+    AgentSkillInstallStatus, AgentSkillInstallation, AgentStatus, AgentStopReason,
+    AgentWorkReceipt, FirstMessageDelivery, SandboxEventKind, TypedFailure,
 };
 
 const BEFORE: &str = "2026-09-05T00:30:01Z";
@@ -349,6 +350,143 @@ fn a_turn_may_end_on_the_exact_capacity_failure() {
     ));
 }
 
+fn installation(status: AgentSkillInstallStatus) -> AgentSkillInstallation {
+    let reference = serde_json::from_value(serde_json::json!({
+        "source": "ornn", "id": "skill", "version": "1.0"
+    }))
+    .unwrap();
+    AgentSkillInstallation {
+        status,
+        ..AgentSkillInstallation::new(reference)
+    }
+}
+
+#[test]
+fn settled_work_has_nothing_left_to_do() {
+    let current = stored(AgentStatus::Working, MajorOpKind::Turn);
+    let failure = TypedFailure {
+        class: "agent_log_capacity_exceeded".into(),
+        detail: "history limit".into(),
+    };
+    let mut next = current.clone();
+    next.work.settle(AT.into());
+    next.hydrate_operation_lease(None);
+    next.status = AgentStatus::Failed;
+    next.failure = Some(failure.clone());
+    next.updated_at = AT.into();
+    let mutation = publish(
+        &current,
+        next,
+        vec![AgentLogKind::LifecycleCapacityExhausted { failure }],
+    );
+    use AgentSkillInstallStatus::*;
+    let edits: [(bool, fn(&mut Agent)); 8] = [
+        (true, |_| {}),
+        (true, |next| {
+            next.work.live_skills = vec![installation(Installed)]
+        }),
+        (true, |next| {
+            next.work.live_skills = vec![installation(Failed)]
+        }),
+        (true, |next| {
+            next.work.live_skills = vec![installation(Pending), installation(Installed)];
+        }),
+        (false, |next| {
+            next.work.live_skills = vec![installation(Installed), installation(Pending)];
+        }),
+        (false, |next| {
+            next.work.cleanup_debt = vec![AgentCleanupDebt::open("effect".into(), "a".repeat(64))];
+        }),
+        (false, |next| next.work.cleanup_not_before = Some(AT.into())),
+        (false, |next| {
+            let held = stored(AgentStatus::Working, MajorOpKind::Turn);
+            next.hydrate_operation_lease(held.operation_lease().cloned());
+        }),
+    ];
+    for (index, (settled, edit)) in edits.into_iter().enumerate() {
+        let mutation = changed(&mutation, |next| edit(&mut next.agent));
+        assert_eq!(mutation.agent.work.is_settled(), settled, "case {index}");
+        let accepted =
+            capacity_failure_evidence_matches(&current, &mutation, Some(MajorOpKind::Turn));
+        assert_eq!(accepted, settled, "case {index}");
+    }
+}
+
+#[test]
+fn an_untouched_reservation_has_no_effect_at_all() {
+    let mut fresh = stored(AgentStatus::Starting, MajorOpKind::StartAgent);
+    let retained = fresh.clone();
+    fresh.origin = AgentOrigin::Lifecycle {
+        operation_id: "launch".into(),
+    };
+    fresh.work.receipts.clear();
+    fresh.work.cleanup_debt.clear();
+    fresh.work.resolved_skills = None;
+    fresh.work.warm_conversation_id = None;
+    fresh.work.live_skills.clear();
+    fresh.work.original_open = None;
+    fresh.conversation.conversation_id = None;
+    fresh.conversation.runtime_generation = None;
+    fresh.conversation.active_turn = None;
+    fresh.conversation.operation = None;
+    fresh.conversation.queued_messages.clear();
+    fresh.ready_at = None;
+    let edits: [(bool, fn(&mut Agent)); 10] = [
+        (true, |_| {}),
+        (false, |agent| agent.origin = AgentOrigin::Manual),
+        (false, |agent| {
+            agent.work.receipts = vec![receipt(AgentEffect::AddWorktree, BEFORE)];
+        }),
+        (false, |agent| {
+            agent.work.cleanup_debt = vec![AgentCleanupDebt::open("effect".into(), "a".repeat(64))];
+        }),
+        (false, |agent| agent.work.resolved_skills = Some(vec![])),
+        (false, |agent| {
+            agent.work.warm_conversation_id = Some("warm".into())
+        }),
+        (false, |agent| {
+            agent.work.live_skills = vec![installation(AgentSkillInstallStatus::Installed)];
+        }),
+        (false, |agent| {
+            agent.conversation.conversation_id = Some("thread".into())
+        }),
+        (false, |agent| agent.conversation.active_turn = Some(1)),
+        (false, |agent| agent.ready_at = Some(BEFORE.into())),
+    ];
+    let reserve = |current: &Agent| {
+        let failure = TypedFailure {
+            class: "startup_failed".into(),
+            detail: "no workspace".into(),
+        };
+        let mut next = current.clone();
+        next.work.settle(AT.into());
+        next.hydrate_operation_lease(None);
+        next.status = AgentStatus::Failed;
+        next.failure = Some(failure.clone());
+        next.updated_at = AT.into();
+        let stage = AgentPreparationStage::WaitForWorkspace;
+        let logs = vec![AgentLogKind::InitialPreparationFailed { stage, failure }];
+        publication_capacity(current, &publish(current, next, logs))
+    };
+    for (index, (untouched, edit)) in edits.into_iter().enumerate() {
+        let mut current = fresh.clone();
+        edit(&mut current);
+        assert_eq!(current.has_no_runtime_effects(), untouched, "case {index}");
+        let expected = if untouched {
+            AppendCapacity::StopOrFailure
+        } else {
+            AppendCapacity::Normal
+        };
+        assert_eq!(reserve(&current), expected, "case {index}");
+    }
+    let mut generation = fresh.clone();
+    generation.conversation.runtime_generation = Some(1);
+    assert!(!generation.has_no_runtime_effects());
+    assert_eq!(reserve(&generation), AppendCapacity::Normal);
+    assert!(!retained.has_no_runtime_effects());
+    assert_eq!(reserve(&retained), AppendCapacity::Normal);
+}
+
 #[test]
 fn a_cleanup_step_adds_one_new_receipt() {
     let mut current = stored(AgentStatus::Deleting, MajorOpKind::DeleteAgent);
@@ -440,6 +578,65 @@ fn only_a_requested_stop_crosses_its_ceiling() {
     ));
     let (deleting, completion) = deleted();
     assert!(!stop_can_use_delete_reserve(&deleting, &completion));
+}
+
+#[test]
+fn an_empty_retry_keeps_its_operation_and_counts_once() {
+    use MajorOpKind::*;
+    for (kind, status, reserve) in [
+        (StartAgent, AgentStatus::Starting, AppendCapacity::Delete),
+        (
+            StopAgent,
+            AgentStatus::Stopping,
+            AppendCapacity::StopOrFailure,
+        ),
+        (DeleteAgent, AgentStatus::Deleting, AppendCapacity::Delete),
+        (Turn, AgentStatus::Working, AppendCapacity::Normal),
+        (RestartAgent, AgentStatus::Restarting, AppendCapacity::Normal),
+    ] {
+        let mut current = stored(status, kind);
+        current.work.attempts = 4;
+        let mut retry = publish(&current, current.clone(), vec![]);
+        retry.agent.work.attempts = 5;
+        let edits: [(bool, fn(&mut AgentWorkMutation)); 7] = [
+            (true, |_| {}),
+            (false, |next| next.agent.work.attempts = 4),
+            (false, |next| next.agent.work.attempts = 6),
+            (false, |next| next.agent.status = AgentStatus::Failed),
+            (false, |next| next.agent.hydrate_operation_lease(None)),
+            (false, |next| {
+                let mut lease = next.agent.operation_lease().unwrap().clone();
+                lease.lease_until_ms += 1;
+                next.agent.hydrate_operation_lease(Some(lease));
+            }),
+            (false, |next| {
+                next.agent_logs = vec![AgentLogKind::ConversationGap { frames: 1 }];
+            }),
+        ];
+        for (index, (counts, edit)) in edits.into_iter().enumerate() {
+            let mutation = changed(&retry, edit);
+            let lifecycle = !matches!(kind, Turn | RestartAgent);
+            assert_eq!(
+                agent_cleanup_capacity_retry(&current, &mutation),
+                counts && lifecycle,
+                "{kind:?} case {index}"
+            );
+            let expected = if counts {
+                reserve
+            } else {
+                AppendCapacity::Normal
+            };
+            assert_eq!(
+                publication_capacity(&current, &mutation),
+                expected,
+                "{kind:?} case {index}"
+            );
+        }
+        // The counter stops at its largest value and the retry stays the same decision.
+        current.work.attempts = u32::MAX;
+        let last = publish(&current, current.clone(), vec![]);
+        assert_eq!(publication_capacity(&current, &last), reserve);
+    }
 }
 
 #[test]

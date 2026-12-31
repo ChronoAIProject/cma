@@ -45,7 +45,7 @@ pub open spec fn capacity_stop_batch(logs: Seq<CapacityLog>, reason: Seq<char>) 
     &&& 1 <= logs.len() <= 3
     &&& logs.last() matches CapacityLog::Stopped { reason: logged } && logged@ == reason
     &&& (logs.len() > 1 ==> logs[0] is TurnInterrupted)
-    &&& (logs.len() > 2 ==> logs[1] is FirstMessageFailed)
+    &&& (logs.len() > 2 ==> logs[1] == (CapacityLog::FirstMessageChanged { state: FirstMessageDelivery::Failed }))
 }
 
 pub open spec fn capacity_stop_evidence_rule(p: &CapacityPublication, valid: bool) -> bool {
@@ -88,6 +88,18 @@ pub open spec fn capacity_effect_recorded_rule(
     found <==> exists |i: int| 0 <= i < receipts@.len() && (#[trigger] receipts@[i]).effect == effect
 }
 
+// Every runtime effect leaves a receipt, a debt or one of these observations.
+pub open spec fn capacity_untouched_rule(p: &CapacityPublication, untouched: bool) -> bool {
+    let stored = p.preparation;
+    untouched <==> {
+        &&& stored.lifecycle_origin && !stored.ready
+        &&& p.receipts@.len() == 0 && stored.debts@.len() == 0
+        &&& stored.resolved_skills is None && stored.live_skills == 0
+        &&& !stored.warm_conversation && !stored.conversation && stored.runtime_generation is None
+        &&& stored.active_turn is None && !stored.operation && stored.queued_messages == 0
+    }
+}
+
 // Open intent and the Open receipt end every earlier preparation step.
 pub open spec fn capacity_preparation_stage_rule(
     p: &CapacityPublication, stage: CapacityStage, valid: bool,
@@ -95,7 +107,7 @@ pub open spec fn capacity_preparation_stage_rule(
     let intent = capacity_open_intent_rule(p, true);
     let before_open = !p.preparation.opened && !intent;
     valid <==> p.status is Starting && match stage {
-        CapacityStage::WaitForWorkspace => p.preparation.untouched,
+        CapacityStage::WaitForWorkspace => capacity_untouched_rule(p, true),
         CapacityStage::OpenConversation => intent,
         CapacityStage::PublishReady => p.preparation.opened,
         CapacityStage::InstallSkill => before_open && (p.preparation.resolved_skills matches Some(count) && count > 0),
@@ -137,12 +149,18 @@ pub open spec fn capacity_startup_failure_rule(p: &CapacityPublication, valid: b
     }
 }
 
+pub open spec fn capacity_settled_rule(p: &CapacityPublication, settled: bool) -> bool {
+    settled <==> p.next_lease is None && p.next_debts == 0 && !p.next_cleanup_deferred
+        && p.next_last_skill != Some(CapacitySkill::Pending)
+}
+
 pub open spec fn capacity_exhaustion_rule(
     p: &CapacityPublication, operation: Option<MajorOpKind>, class: &str, valid: bool,
 ) -> bool {
     valid <==> {
         &&& agent_live(p.status, true) && p.requested_stop is None
-        &&& p.next_status is Failed && p.next_settled && !p.next_work_leased && p.updated_at@ == p.appended_at@
+        &&& p.next_status is Failed && capacity_settled_rule(p, true) && !p.next_work_leased
+        &&& p.updated_at@ == p.appended_at@
         &&& p.next_failure matches Some(kept) && kept.class@ == class@
         &&& capacity_failure_retained_rule(p, operation, true)
         &&& capacity_transition_event_rule(p, AgentStatus::Failed, true)
@@ -193,14 +211,26 @@ pub open spec fn capacity_cleanup_step_rule(p: &CapacityPublication, reserve: Op
     reserve == if unchanged && recorded { capacity_cleanup_effect(p, last.effect) } else { None }
 }
 
+// The attempt counter stops at its largest value. A retry there keeps that value.
+pub open spec fn capacity_empty_retry_rule(p: &CapacityPublication, retry: bool) -> bool {
+    retry <==> {
+        &&& p.lease matches Some(before) && p.next_lease matches Some(after) && lease_facts(before) == lease_facts(after)
+            && (lease_facts(before).1 is StartAgent || lease_facts(before).1 is StopAgent
+                || lease_facts(before).1 is DeleteAgent)
+        &&& p.next_status == p.status && p.logs@.len() == 0
+        &&& p.next_attempts == if p.attempts < u32::MAX { p.attempts + 1 } else { u32::MAX as int }
+    }
+}
+
 // Retries add no entry. Any other publication needs evidence for the reserve that it uses.
 pub open spec fn capacity_publication_rule(p: &CapacityPublication, class: &str, reserve: AppendCapacity) -> bool {
-    let stopping = if p.retry { p.status is Stopping } else {
+    let retry = capacity_empty_retry_rule(p, true);
+    let stopping = if retry { p.status is Stopping } else {
         capacity_stop_evidence_rule(p, true) || capacity_startup_failure_rule(p, true)
             || capacity_exhaustion_rule(p, capacity_kind(p.lease), class, true)
             || capacity_cleanup_step_rule(p, Some(AppendCapacity::StopOrFailure))
     };
-    let deleting = if p.retry { !(p.status is Stopping) } else {
+    let deleting = if retry { !(p.status is Stopping) } else {
         capacity_delete_evidence_rule(p, true) || capacity_cleanup_step_rule(p, Some(AppendCapacity::Delete))
     };
     match reserve {
@@ -213,7 +243,7 @@ pub open spec fn capacity_publication_rule(p: &CapacityPublication, class: &str,
 pub open spec fn capacity_stop_overflow_rule(p: &CapacityPublication, allowed: bool) -> bool {
     allowed <==> {
         &&& p.status is Stopping && p.requested_stop is Some && capacity_operation(p, MajorOpKind::StopAgent)
-        &&& p.retry || capacity_stop_evidence_rule(p, true)
+        &&& capacity_empty_retry_rule(p, true) || capacity_stop_evidence_rule(p, true)
             || capacity_cleanup_step_rule(p, Some(AppendCapacity::StopOrFailure))
     }
 }

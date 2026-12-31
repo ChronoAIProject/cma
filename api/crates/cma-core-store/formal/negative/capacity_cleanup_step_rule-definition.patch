@@ -1,6 +1,6 @@
 --- a/src/agent_worker_capacity/rules_spec.rs
 +++ b/src/agent_worker_capacity/rules_spec.rs
-@@ -186,3 +186,3 @@
+@@ -204,3 +204,3 @@
  pub open spec fn capacity_cleanup_step_rule(p: &CapacityPublication, reserve: Option<AppendCapacity>) -> bool {
 -    let unchanged = p.logs@.len() == 0 && p.updated_at@ == p.appended_at@
 +    let unchanged = p.updated_at@ == p.appended_at@

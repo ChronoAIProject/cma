@@ -1,11 +1,11 @@
 //! Evidence-gated access to the agent log's terminal reserves.
 
-use layer2_core::sandbox::store::{
-    agent_cleanup_capacity_retry, AgentWorkMutation, AGENT_LOG_CAPACITY_FAILURE,
-};
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as Delivery;
+use layer2_core::sandbox::store::{AgentWorkMutation, AGENT_LOG_CAPACITY_FAILURE};
 use layer2_core::sandbox::{
-    lifecycle::MajorOpKind, Agent, AgentEffect, AgentLogKind, AgentPreparationStage,
-    AgentWorkReceipt, FirstMessageDelivery, SandboxEventKind, TypedFailure,
+    lifecycle::MajorOpKind, Agent, AgentEffect, AgentLogKind, AgentOrigin, AgentPreparationStage,
+    AgentSkillInstallStatus, AgentWorkReceipt, FirstMessageDelivery, SandboxEventKind,
+    TypedFailure,
 };
 
 use crate::agent_log_segments::writer_plan::AppendCapacity;
@@ -14,7 +14,7 @@ pub mod rules;
 use rules::{
     capacity_failure_evidence, publication_reserve, stop_may_use_delete, CapacityDebt,
     CapacityEffect, CapacityEvent, CapacityFailure, CapacityLog, CapacityPreparation,
-    CapacityPublication, CapacityReceipt, CapacityStage,
+    CapacityPublication, CapacityReceipt, CapacitySkill, CapacityStage,
 };
 
 /// Plain evidence copied once from the stored Agent and the proposed mutation.
@@ -61,13 +61,21 @@ impl<'a> Evidence<'a> {
     ) -> CapacityPublication<'a> {
         let next = &mutation.agent;
         CapacityPublication {
-            retry: agent_cleanup_capacity_retry(current, mutation),
             status: current.status,
+            attempts: current.work.attempts,
             lease: current.operation_lease(),
             requested_stop: current.requested_stop_reason.as_ref().map(|r| r.as_str()),
             receipts: &self.receipts,
             preparation: CapacityPreparation {
-                untouched: current.has_no_runtime_effects(),
+                lifecycle_origin: matches!(current.origin, AgentOrigin::Lifecycle { .. }),
+                warm_conversation: current.work.warm_conversation_id.is_some(),
+                live_skills: current.work.live_skills.len(),
+                conversation: current.conversation.conversation_id.is_some(),
+                runtime_generation: current.conversation.runtime_generation,
+                active_turn: current.conversation.active_turn,
+                operation: current.conversation.operation.is_some(),
+                queued_messages: current.conversation.queued_messages.len(),
+                ready: current.ready_at.is_some(),
                 open_operation: self.open_operation.as_deref(),
                 debts: &self.debts,
                 opened: current.work.original_open.is_some(),
@@ -75,11 +83,14 @@ impl<'a> Evidence<'a> {
             },
             agent: next.id.as_str(),
             next_status: next.status,
+            next_attempts: next.work.attempts,
             next_lease: next.operation_lease(),
             next_requested_stop: next.requested_stop_reason.as_ref().map(|r| r.as_str()),
             next_receipts: &self.next_receipts,
             next_failure: next.failure.as_ref().map(failure),
-            next_settled: next.work.is_settled(),
+            next_debts: next.work.cleanup_debt.len(),
+            next_cleanup_deferred: next.work.cleanup_not_before.is_some(),
+            next_last_skill: next.work.live_skills.last().map(|last| skill(last.status)),
             next_work_leased: next.work.lease.is_some(),
             updated_at: &next.updated_at,
             stop_reason: next.stop_reason.as_ref().map(|reason| reason.as_str()),
@@ -176,7 +187,29 @@ fn stage(stage: AgentPreparationStage) -> CapacityStage {
     }
 }
 
-// formal: no decision — Rename the six terminal log kinds and mark every other kind as carrying no terminal evidence.
+// formal: no decision — Rename each skill installation status to its proof variant.
+fn skill(status: AgentSkillInstallStatus) -> CapacitySkill {
+    match status {
+        AgentSkillInstallStatus::Pending => CapacitySkill::Pending,
+        AgentSkillInstallStatus::Installed => CapacitySkill::Installed,
+        AgentSkillInstallStatus::Failed => CapacitySkill::Failed,
+    }
+}
+
+// formal: no decision — Rename each first-message delivery state to its proof variant.
+fn delivery(state: FirstMessageDelivery) -> Delivery {
+    match state {
+        FirstMessageDelivery::Queued => Delivery::Queued,
+        FirstMessageDelivery::DispatchFenced => Delivery::DispatchFenced,
+        FirstMessageDelivery::WriteConfirmed => Delivery::WriteConfirmed,
+        FirstMessageDelivery::ExecutionObserved => Delivery::ExecutionObserved,
+        FirstMessageDelivery::Completed => Delivery::Completed,
+        FirstMessageDelivery::Failed => Delivery::Failed,
+        FirstMessageDelivery::RecoveryRequired => Delivery::RecoveryRequired,
+    }
+}
+
+// formal: no decision — Rename the compared log kinds with their stored fields and mark every other kind as foreign.
 fn log(kind: &AgentLogKind) -> CapacityLog<'_> {
     match kind {
         AgentLogKind::InitialPreparationFailed {
@@ -192,10 +225,9 @@ fn log(kind: &AgentLogKind) -> CapacityLog<'_> {
             }
         }
         AgentLogKind::TurnInterrupted { .. } => CapacityLog::TurnInterrupted,
-        AgentLogKind::FirstMessageChanged {
-            state: FirstMessageDelivery::Failed,
-            ..
-        } => CapacityLog::FirstMessageFailed,
+        AgentLogKind::FirstMessageChanged { state, .. } => CapacityLog::FirstMessageChanged {
+            state: delivery(*state),
+        },
         AgentLogKind::Stopped { reason } => CapacityLog::Stopped { reason },
         AgentLogKind::Deleted => CapacityLog::Deleted,
         _ => CapacityLog::Other,

@@ -1,6 +1,6 @@
 --- a/src/agent_worker_capacity/rules_spec.rs
 +++ b/src/agent_worker_capacity/rules_spec.rs
-@@ -133,3 +133,3 @@
+@@ -145,3 +145,3 @@
      valid <==> {
 -        &&& p.status is Starting && p.next_status is Failed && p.updated_at@ == p.appended_at@
 +        &&& p.status is Starting && p.next_status is Failed

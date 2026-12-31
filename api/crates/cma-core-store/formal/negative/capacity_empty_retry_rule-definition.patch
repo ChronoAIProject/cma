@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -220,3 +220,3 @@
+         &&& p.next_status == p.status && p.logs@.len() == 0
+-        &&& p.next_attempts == if p.attempts < u32::MAX { p.attempts + 1 } else { u32::MAX as int }
++        &&& p.next_attempts == p.attempts + 1
+     }

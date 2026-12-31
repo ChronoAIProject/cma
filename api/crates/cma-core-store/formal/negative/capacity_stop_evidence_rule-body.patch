@@ -1,7 +1,7 @@
 --- a/src/agent_worker_capacity/rules.rs
 +++ b/src/agent_worker_capacity/rules.rs
-@@ -223,3 +223,3 @@
-         && matches!(p.next_status, AgentStatus::Stopped)
--        && p.stopped_at == Some(p.appended_at)
-+        && p.stopped_at.is_some()
-         && p.updated_at == p.appended_at
+@@ -240,3 +240,3 @@
+                     CapacityLog::FirstMessageChanged {
+-                        state: FirstMessageDelivery::Failed
++                        ..
+                     }

@@ -1,6 +1,6 @@
 --- a/src/agent_worker_capacity/rules.rs
 +++ b/src/agent_worker_capacity/rules.rs
-@@ -426,3 +426,3 @@
+@@ -481,3 +481,3 @@
          {
 -            return None;
 +            return Some(new);

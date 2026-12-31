@@ -2,6 +2,7 @@
 
 use crate::agent_log_segments::writer_plan::capacity::AppendCapacity;
 use crate::rules::lower_hex_64;
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::AgentStatus;
 use cma_sandbox_domain::OpExecPhase;
@@ -71,7 +72,9 @@ pub enum CapacityLog<'a> {
         failure: CapacityFailure<'a>,
     },
     TurnInterrupted,
-    FirstMessageFailed,
+    FirstMessageChanged {
+        state: FirstMessageDelivery,
+    },
     Stopped {
         reason: &'a str,
     },
@@ -94,11 +97,29 @@ pub enum CapacityEvent<'a> {
     Other,
 }
 
+/// Status of the last skill installation that an Agent still records.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapacitySkill {
+    Pending,
+    Installed,
+    Failed,
+}
+
 /// The stored Agent's preparation evidence before this publication.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct CapacityPreparation<'a> {
-    pub untouched: bool,
+    /// The Agent was reserved by a lifecycle request.
+    pub lifecycle_origin: bool,
+    pub warm_conversation: bool,
+    pub live_skills: usize,
+    pub conversation: bool,
+    pub runtime_generation: Option<u64>,
+    pub active_turn: Option<u64>,
+    pub operation: bool,
+    pub queued_messages: usize,
+    pub ready: bool,
     /// Supervisor key derived from the stored operation lease.
     pub open_operation: Option<&'a str>,
     pub debts: &'a [CapacityDebt<'a>],
@@ -110,20 +131,22 @@ pub struct CapacityPreparation<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct CapacityPublication<'a> {
-    /// The Layer 2 shape of a retry that keeps status and custody and adds no entry.
-    pub retry: bool,
     pub status: AgentStatus,
+    pub attempts: u32,
     pub lease: Option<&'a ActiveOpLease>,
     pub requested_stop: Option<&'a str>,
     pub receipts: &'a [CapacityReceipt<'a>],
     pub preparation: CapacityPreparation<'a>,
     pub agent: &'a str,
     pub next_status: AgentStatus,
+    pub next_attempts: u32,
     pub next_lease: Option<&'a ActiveOpLease>,
     pub next_requested_stop: Option<&'a str>,
     pub next_receipts: &'a [CapacityReceipt<'a>],
     pub next_failure: Option<CapacityFailure<'a>>,
-    pub next_settled: bool,
+    pub next_debts: usize,
+    pub next_cleanup_deferred: bool,
+    pub next_last_skill: Option<CapacitySkill>,
     pub next_work_leased: bool,
     pub updated_at: &'a str,
     pub stop_reason: Option<&'a str>,
@@ -212,7 +235,12 @@ pub fn stop_evidence(p: &CapacityPublication<'_>) -> bool {
         2 => matches!(p.logs[0], CapacityLog::TurnInterrupted),
         3 => {
             matches!(p.logs[0], CapacityLog::TurnInterrupted)
-                && matches!(p.logs[1], CapacityLog::FirstMessageFailed)
+                && matches!(
+                    p.logs[1],
+                    CapacityLog::FirstMessageChanged {
+                        state: FirstMessageDelivery::Failed
+                    }
+                )
         }
         _ => false,
     };
@@ -297,6 +325,24 @@ pub fn effect_recorded(receipts: &[CapacityReceipt<'_>], effect: CapacityEffect)
     false
 }
 
+// Rule — A lifecycle reservation without any recorded or observed runtime effect has nothing to remove.
+#[cfg_attr(verus_keep_ghost, verus_spec(untouched => ensures capacity_untouched_rule(p, untouched)))]
+pub fn preparation_untouched(p: &CapacityPublication<'_>) -> bool {
+    let stored = &p.preparation;
+    stored.lifecycle_origin
+        && p.receipts.len() == 0
+        && stored.debts.len() == 0
+        && stored.resolved_skills.is_none()
+        && !stored.warm_conversation
+        && stored.live_skills == 0
+        && !stored.conversation
+        && stored.runtime_generation.is_none()
+        && stored.active_turn.is_none()
+        && !stored.operation
+        && stored.queued_messages == 0
+        && !stored.ready
+}
+
 // Rule — A startup failure may name only the step that the stored preparation evidence reached.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures capacity_preparation_stage_rule(p, stage, valid)))]
 pub fn preparation_stage(p: &CapacityPublication<'_>, stage: CapacityStage) -> bool {
@@ -306,7 +352,7 @@ pub fn preparation_stage(p: &CapacityPublication<'_>, stage: CapacityStage) -> b
     let intent = open_intent(p);
     let before_open = !p.preparation.opened && !intent;
     match stage {
-        CapacityStage::WaitForWorkspace => p.preparation.untouched,
+        CapacityStage::WaitForWorkspace => preparation_untouched(p),
         CapacityStage::OpenConversation => intent,
         CapacityStage::PublishReady => p.preparation.opened,
         CapacityStage::InstallSkill => {
@@ -368,6 +414,15 @@ pub fn startup_failure_evidence(p: &CapacityPublication<'_>) -> bool {
         && transition_event(p, AgentStatus::Failed)
 }
 
+// Rule — Work is settled only without an operation, cleanup debt, deferred cleanup or pending skill.
+#[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures capacity_settled_rule(p, settled)))]
+pub fn work_settled(p: &CapacityPublication<'_>) -> bool {
+    p.next_lease.is_none()
+        && p.next_debts == 0
+        && !p.next_cleanup_deferred
+        && !matches!(p.next_last_skill, Some(CapacitySkill::Pending))
+}
+
 // Rule — A live Agent without a Stop request may end on the exact capacity failure after all work settled.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures capacity_exhaustion_rule(p, operation, class, valid)))]
 pub fn capacity_failure_evidence(
@@ -378,7 +433,7 @@ pub fn capacity_failure_evidence(
     p.status.is_live()
         && p.requested_stop.is_none()
         && matches!(p.next_status, AgentStatus::Failed)
-        && p.next_settled
+        && work_settled(p)
         && !p.next_work_leased
         && p.updated_at == p.appended_at
         && failure_retained(p, operation)
@@ -468,10 +523,26 @@ pub fn cleanup_step(p: &CapacityPublication<'_>) -> Option<AppendCapacity> {
     }
 }
 
+// Rule — An empty retry keeps status and lifecycle custody, counts one attempt and adds no entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures capacity_empty_retry_rule(p, retry)))]
+pub fn empty_retry(p: &CapacityPublication<'_>) -> bool {
+    let (Some(current), Some(next)) = (p.lease, p.next_lease) else {
+        return false;
+    };
+    matches!(
+        current.observe().kind,
+        MajorOpKind::StartAgent | MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+    ) && next.renews(current)
+        && current.renews(next)
+        && same_status(p.next_status, p.status)
+        && p.next_attempts == p.attempts.saturating_add(1)
+        && p.logs.len() == 0
+}
+
 // Rule — Select a reserve only for its own terminal evidence, cleanup step or empty retry.
 #[cfg_attr(verus_keep_ghost, verus_spec(reserve => ensures capacity_publication_rule(p, class, reserve)))]
 pub fn publication_reserve(p: &CapacityPublication<'_>, class: &str) -> AppendCapacity {
-    if p.retry {
+    if empty_retry(p) {
         return if matches!(p.status, AgentStatus::Stopping) {
             AppendCapacity::StopOrFailure
         } else {
@@ -503,7 +574,7 @@ pub fn stop_may_use_delete(p: &CapacityPublication<'_>) -> bool {
     matches!(p.status, AgentStatus::Stopping)
         && p.requested_stop.is_some()
         && holds_operation(p, true)
-        && (p.retry
+        && (empty_retry(p)
             || stop_evidence(p)
             || matches!(cleanup_step(p), Some(AppendCapacity::StopOrFailure)))
 }
