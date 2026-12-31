@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -391,1 +391,1 @@
+-        StagingOwner::Same { task_finished } if reuse && task_finished == Some(false) => {
++        StagingOwner::Same { task_finished } if reuse && task_finished == Some(true) => {

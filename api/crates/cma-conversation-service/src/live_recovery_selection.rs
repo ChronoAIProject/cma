@@ -354,3 +354,47 @@ pub fn retirement_action(
         RetirementAction::Keep
     }
 }
+
+// Rule — A retained runtime placement must name the exact Agent and Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures runtime_placement_matches_rule(expected, observed, matched)))]
+pub fn runtime_placement_matches(expected: (&str, &str), observed: Option<(&str, &str)>) -> bool {
+    match observed {
+        Some((agent, sandbox)) => agent == expected.0 && sandbox == expected.1,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagingOwner {
+    Local,
+    Adopting,
+    Same { task_finished: Option<bool> },
+    Different { former_current: bool, same_token: bool },
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagingAction {
+    Insert,
+    Reuse,
+    Refuse,
+}
+
+// Rule — Reuse an admitted owner and its open task, or replace only when owner authority permits.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures staging_action_rule(reuse, owner, action)))]
+pub fn staging_action(reuse: bool, owner: StagingOwner) -> StagingAction {
+    match owner {
+        StagingOwner::Local if reuse => StagingAction::Reuse,
+        StagingOwner::Adopting => StagingAction::Insert,
+        StagingOwner::Same { task_finished } if reuse && task_finished == Some(false) => {
+            StagingAction::Reuse
+        }
+        StagingOwner::Same { .. } => StagingAction::Insert,
+        StagingOwner::Different { former_current: false, same_token: false } => {
+            StagingAction::Insert
+        }
+        _ => StagingAction::Refuse,
+    }
+}

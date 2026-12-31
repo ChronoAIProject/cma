@@ -188,4 +188,25 @@ pub open spec fn retirement_action_rule(
     }
 }
 
+
+pub open spec fn runtime_placement_matches_rule(
+    expected: (&str, &str),
+    observed: Option<(&str, &str)>,
+    matched: bool,
+) -> bool {
+    matched <==> (observed matches Some((agent, sandbox)) && (agent@, sandbox@) == (expected.0@, expected.1@))
+}
+
+pub open spec fn staging_action_rule(reuse: bool, owner: StagingOwner, action: StagingAction) -> bool {
+    let reusable = reuse && (owner is Local || (owner matches StagingOwner::Same { task_finished }
+        && task_finished == Some(false)));
+    let replaceable = owner is Adopting || owner is Same
+        || owner matches StagingOwner::Different { former_current: false, same_token: false };
+    match action {
+        StagingAction::Reuse => reusable,
+        StagingAction::Insert => !reusable && replaceable,
+        StagingAction::Refuse => !reusable && !replaceable,
+    }
+}
+
 }

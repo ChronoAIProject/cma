@@ -5,7 +5,7 @@ use cma_conversation_service::live_recovery_selection::{
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
     durable_recovery_fence, prune_attachment_demand, retained_recovery_candidate, retirement_action, staged_publication_ready,
     unresolved_receiver, ConnectionEnd, ReceiverObservation, RecoveryCandidateFields,
-    RegistryWatermarkOrder,
+    runtime_placement_matches, staging_action, RegistryWatermarkOrder, StagingOwner,
 };
 
 verus! {
@@ -274,6 +274,34 @@ pub fn check_retirement_action(published: bool, staged: bool, current: bool, sou
     assert(reconnect is FenceReconnect && stale is RemovePublished && opening is RemoveStaged && missing is Keep);
     let selected = retirement_action(published, staged, current, source);
     assert((selected is FenceRecorder || selected is FenceReconnect) <==> published && current);
+}
+
+
+pub fn check_runtime_placement_matches(expected: (&str, &str), agent: &str, sandbox: &str) {
+    let exact = runtime_placement_matches(("agent", "box"), Some(("agent", "box")));
+    let wrong_sandbox = runtime_placement_matches(("agent", "box"), Some(("agent", "foreign")));
+    assert(exact && !wrong_sandbox); // checks runtime_placement_matches_rule with check_runtime_placement_matches in live_recovery_selection::verified_runtime_placement_checks_agent_and_sandbox
+    let wrong_agent = runtime_placement_matches(("agent", "box"), Some(("foreign", "box")));
+    let missing = runtime_placement_matches(("agent", "box"), None);
+    assert(!wrong_agent && !missing);
+    let actual = runtime_placement_matches(expected, Some((agent, sandbox)));
+    assert(actual <==> agent@ == expected.0@ && sandbox@ == expected.1@);
+}
+
+pub fn check_staging_action(reuse: bool, former_current: bool, same_token: bool) {
+    let reuse_owned = staging_action(true, StagingOwner::Same { task_finished: Some(false) });
+    let closed_owned = staging_action(true, StagingOwner::Same { task_finished: Some(true) });
+    assert(reuse_owned is Reuse && closed_owned is Insert); // checks staging_action_rule with check_staging_action in live_recovery_selection::staged_writer_reuse_keeps_original_authority_precedence
+    let local = staging_action(true, StagingOwner::Local);
+    let no_local = staging_action(false, StagingOwner::Local);
+    let adopts = staging_action(false, StagingOwner::Adopting);
+    let unavailable = staging_action(true, StagingOwner::Unavailable);
+    assert(local is Reuse && no_local is Refuse && adopts is Insert && unavailable is Refuse);
+    let no_reuse = staging_action(false, StagingOwner::Same { task_finished: None });
+    assert(no_reuse is Insert);
+    let different = staging_action(reuse, StagingOwner::Different { former_current, same_token });
+    assert((different is Insert) <==> !former_current && !same_token);
+    assert((different is Refuse) <==> former_current || same_token);
 }
 
 }

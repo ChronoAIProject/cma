@@ -2,7 +2,7 @@ use super::*;
 use crate::store::agent_runtime_attachment::RuntimeAttachmentWitness;
 use cma_conversation_service::live_recovery_selection::{
     live_recovery_watermark, lost_recording, registry_authority_admitted, registry_watermark_order,
-    RegistryWatermarkOrder,
+    runtime_placement_matches, staging_action, RegistryWatermarkOrder, StagingAction, StagingOwner,
 };
 use layer2_core::agent_ownership::Authority;
 
@@ -160,10 +160,12 @@ impl LiveAgentRegistry {
         let manager_authority = self
             .attachment_owner(&target.agent_id)?
             .filter(|owner| {
-                owner.placement_target().is_some_and(|placement| {
-                    placement.agent_id == target.agent_id
-                        && placement.sandbox_id == witness.sandbox.id
-                })
+                runtime_placement_matches(
+                    (target.agent_id.as_str(), witness.sandbox.id.as_str()),
+                    owner.placement_target().map(|placement| {
+                        (placement.agent_id.as_str(), placement.sandbox_id.as_str())
+                    }),
+                )
             })
             .ok_or(LiveAgentRegistryError::StaleGeneration)?;
         let fence = witness.attachment.authority_fence;
@@ -226,21 +228,29 @@ impl LiveAgentRegistry {
             if !exact_authority(existing, runtime_generation, authority_fence) {
                 continue;
             }
-            match (&existing.manager_authority, &manager_authority) {
+            let owner = match (&existing.manager_authority, &manager_authority) {
                 (Some(old), Some(new)) if new.is_current() => {
-                    let same_owner = Arc::ptr_eq(old, new);
-                    if connection.reuse_existing && same_owner && !existing.task.is_finished() {
-                        return Ok(attachment(&agent_id, existing, false));
-                    }
-                    if !same_owner && (old.is_current() || old.token == new.token) {
-                        return Err(LiveAgentRegistryError::StaleGeneration);
+                    if Arc::ptr_eq(old, new) {
+                        StagingOwner::Same {
+                            task_finished: connection.reuse_existing.then(|| existing.task.is_finished()),
+                        }
+                    } else {
+                        let former_current = old.is_current();
+                        StagingOwner::Different {
+                            former_current,
+                            same_token: !former_current
+                                && ownership::exact_ownership_token(&old.token, Some(&new.token)),
+                        }
                     }
                 }
-                (None, Some(new)) if new.is_current() => {}
-                (None, None) if connection.reuse_existing => {
-                    return Ok(attachment(&agent_id, existing, false));
-                }
-                _ => return Err(LiveAgentRegistryError::StaleGeneration),
+                (None, Some(new)) if new.is_current() => StagingOwner::Adopting,
+                (None, None) => StagingOwner::Local,
+                _ => StagingOwner::Unavailable,
+            };
+            match staging_action(connection.reuse_existing, owner) {
+                StagingAction::Reuse => return Ok(attachment(&agent_id, existing, false)),
+                StagingAction::Insert => {}
+                StagingAction::Refuse => return Err(LiveAgentRegistryError::StaleGeneration),
             }
         }
         accept_authority(state, &agent_id, runtime_generation, authority_fence);

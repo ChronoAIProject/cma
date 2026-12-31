@@ -275,3 +275,35 @@ fn retirement_prefers_the_exact_published_receipt() {
     assert_eq!(retirement_action(false, true, true, Recorder), RemoveStaged);
     assert_eq!(retirement_action(false, false, true, ReconnectRequest), Keep);
 }
+
+#[test]
+fn verified_runtime_placement_checks_agent_and_sandbox() {
+    use cma_conversation_service::live_recovery_selection::runtime_placement_matches;
+    let expected = ("agent", "box");
+    assert!(runtime_placement_matches(expected, Some(("agent", "box"))));
+    assert!(!runtime_placement_matches(expected, Some(("agent", "foreign"))));
+    assert!(!runtime_placement_matches(expected, Some(("foreign", "box"))));
+    assert!(!runtime_placement_matches(expected, None));
+}
+
+#[test]
+fn staged_writer_reuse_keeps_original_authority_precedence() {
+    use cma_conversation_service::live_recovery_selection::{
+        staging_action, StagingAction::{Insert, Refuse, Reuse}, StagingOwner,
+    };
+    assert_eq!(staging_action(true, StagingOwner::Local), Reuse);
+    assert_eq!(staging_action(false, StagingOwner::Local), Refuse);
+    assert_eq!(staging_action(false, StagingOwner::Adopting), Insert);
+    assert_eq!(staging_action(true, StagingOwner::Unavailable), Refuse);
+    assert_eq!(staging_action(true, StagingOwner::Same { task_finished: Some(false) }), Reuse);
+    assert_eq!(staging_action(true, StagingOwner::Same { task_finished: Some(true) }), Insert);
+    assert_eq!(staging_action(false, StagingOwner::Same { task_finished: None }), Insert);
+    for (former_current, same_token, expected) in [
+        (true, false, Refuse),
+        (false, true, Refuse),
+        (true, true, Refuse),
+        (false, false, Insert),
+    ] {
+        assert_eq!(staging_action(true, StagingOwner::Different { former_current, same_token }), expected);
+    }
+}
