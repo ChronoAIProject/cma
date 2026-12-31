@@ -10,6 +10,7 @@ const MINUTE: &str = "2026-09-05T00:01:00Z";
 const TWO_MINUTES: &str = "2026-09-05T00:02:00Z";
 
 mod capacity_tests;
+mod pause_fence_tests;
 mod repeated_failures;
 mod startup_hold_tests;
 
