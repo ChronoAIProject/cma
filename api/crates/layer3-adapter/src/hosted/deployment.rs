@@ -12,7 +12,7 @@ use crate::{
 };
 
 pub const PLACEHOLDER_CREDENTIAL: &str = "local-proxy-no-credential-needed";
-pub const MODEL_PROXY_BASE_URL: &str = "http://127.0.0.1:9091";
+pub use cma_sandbox_adapter::codex_config::MODEL_PROXY_BASE_URL;
 pub const NYXID_PROXY_BASE_URL: &str = "http://127.0.0.2:9092";
 const MODEL_PROXY_BIND: &str = "127.0.0.1:9091";
 const NYXID_PROXY_BIND: &str = "127.0.0.2:9092";

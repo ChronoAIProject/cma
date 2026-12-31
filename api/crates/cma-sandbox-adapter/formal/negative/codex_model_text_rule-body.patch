@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy.rs
++++ b/src/codex/config_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn codex_model_has_text(trimmed: &str) -> bool {
+-    !trimmed.is_empty()
++    true
+ }

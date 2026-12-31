@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy.rs
++++ b/src/codex/config_policy.rs
+@@ -18,3 +18,3 @@
+     match requested {
+-        Some(model) => model,
++        Some(_) => default,
+         None => default,

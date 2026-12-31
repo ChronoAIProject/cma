@@ -15,6 +15,7 @@ mod agent_sandbox;
 mod hosted;
 pub mod hosted_identity_policy;
 mod codex;
+pub use codex::{config as codex_config, config_policy as codex_config_policy};
 mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;

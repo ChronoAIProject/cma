@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy_spec.rs
++++ b/src/codex/config_policy_spec.rs
+@@ -21,3 +21,3 @@
+     match permission {
+-        PermissionLevel::Guarded => settings.0@ == "on-request"@ && settings.1@ == "read-only"@,
++        PermissionLevel::Guarded => settings.1@ == "read-only"@,
+         PermissionLevel::Autonomous => settings.0@ == "never"@ && settings.1@ == "danger-full-access"@,

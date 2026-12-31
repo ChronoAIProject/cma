@@ -1,6 +1,6 @@
 //! Codex-specific configuration, home layout, and bridge launch.
 
-mod config;
+use cma_sandbox_adapter::codex_config as config;
 mod connections;
 mod construction;
 pub(crate) mod deliverable_output;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-pub use config::{render_config, CodexConfig};
+pub use config::CodexConfig;
 pub use connections::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE};
 pub use home::{
     checkpoint_exclusions, render_agent_home, render_launch, AGENT_HOME_ROOT, BRIDGE_PROGRAM,
@@ -31,6 +31,10 @@ use crate::{
     AgentSlot, ConversationChannel, ConversationUpdate, ResourceReading, RuntimeAdoptionRequest,
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
+
+pub fn render_config(options: &crate::RuntimeOptions, config: &CodexConfig) -> crate::Result<String> {
+    config::render_config(options, config).map_err(Into::into)
+}
 
 /// Render the admitted Agent home and bridge startup in one v4 open payload.
 pub fn render_open_agent_plan(

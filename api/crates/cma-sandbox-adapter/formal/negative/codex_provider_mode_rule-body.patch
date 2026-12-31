@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy.rs
++++ b/src/codex/config_policy.rs
+@@ -38,3 +38,3 @@
+         CodexProviderMode::OwnCredential
+-    } else if trimmed_base_url.is_empty() || trimmed_wire_api.is_empty() {
++    } else if trimmed_base_url.is_empty() && trimmed_wire_api.is_empty() {
+         CodexProviderMode::MissingManagedSettings

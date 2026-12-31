@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy.rs
++++ b/src/codex/config_policy.rs
+@@ -48,3 +48,3 @@
+     match permission {
+-        PermissionLevel::Guarded => ("on-request", "read-only"),
++        PermissionLevel::Guarded => ("never", "read-only"),
+         PermissionLevel::Autonomous => ("never", "danger-full-access"),

@@ -441,3 +441,18 @@ items = ["read_archive_attributes"]
 check = "exports"
 text = "Preserve native provider metadata identities while framing label text."
 items = ["provider_metadata", "provider_metadata::encode", "provider_metadata::decode", "provider_metadata::provider_metadata_label_rewrite"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the exact Codex model, permission and provider configuration."
+items = [
+    "codex_config", "codex_config::CodexConfig", "codex_config::CodexConfig::default_model",
+    "codex_config::CodexConfig::managed_base_url", "codex_config::CodexConfig::managed_wire_api",
+    "codex_config::render_config", "codex_config::MODEL_PROXY_BASE_URL",
+    "codex_config::MANAGED_STREAM_IDLE_TIMEOUT_MS", "codex_config::MANAGED_STREAM_MAX_RETRIES",
+    "codex_config::MANAGED_REQUEST_MAX_RETRIES", "codex_config_policy",
+    "codex_config_policy::CodexProviderMode", "codex_config_policy::CodexProviderMode::OwnCredential",
+    "codex_config_policy::CodexProviderMode::Managed", "codex_config_policy::CodexProviderMode::MissingManagedSettings",
+    "codex_config_policy::select_codex_model", "codex_config_policy::codex_model_has_text",
+    "codex_config_policy::codex_provider_mode", "codex_config_policy::codex_permission_settings",
+]

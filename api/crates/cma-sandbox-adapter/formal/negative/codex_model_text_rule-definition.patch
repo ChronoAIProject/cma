@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy_spec.rs
++++ b/src/codex/config_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn codex_model_text_rule(trimmed: &str, valid: bool) -> bool {
+-    valid == (trimmed@.len() > 0)
++    valid ==> trimmed@.len() > 0
+ }

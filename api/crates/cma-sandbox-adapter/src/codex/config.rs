@@ -1,4 +1,11 @@
-use crate::{AdapterError, PermissionLevel, RuntimeOptions};
+use cma_runtime_wire::{agent::RuntimeOptions, runtime_failure::WireValueError};
+use super::config_policy::{
+    codex_model_has_text, codex_permission_settings, codex_provider_mode, select_codex_model,
+    CodexProviderMode,
+};
+
+type Result<T> = std::result::Result<T, WireValueError>;
+pub const MODEL_PROXY_BASE_URL: &str = "http://127.0.0.1:9091";
 
 /// Inputs to the Codex configuration renderer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,10 +16,11 @@ pub struct CodexConfig {
 }
 
 impl Default for CodexConfig {
+    // formal: no decision — Return the fixed managed Codex defaults.
     fn default() -> Self {
         Self {
             default_model: "gpt-5.6-sol".into(),
-            managed_base_url: crate::hosted::MODEL_PROXY_BASE_URL.into(),
+            managed_base_url: MODEL_PROXY_BASE_URL.into(),
             managed_wire_api: "responses".into(),
         }
     }
@@ -39,28 +47,35 @@ pub const MANAGED_REQUEST_MAX_RETRIES: u64 = 2;
 /// never resubmitted. Changing these bytes changes the rendered home, so a
 /// caller that replays a prepared home must give it a new preparation
 /// identity.
-pub fn render_config(options: &RuntimeOptions, config: &CodexConfig) -> crate::Result<String> {
-    let model = options.model.as_deref().unwrap_or(&config.default_model);
-    if model.trim().is_empty() {
-        return Err(AdapterError::Rejected("Codex model is empty".into()));
+// formal: core — Apply the checked model, permission and provider choices before rendering the fixed TOML. | codex::config_policy::codex_provider_mode
+pub fn render_config(options: &RuntimeOptions, config: &CodexConfig) -> Result<String> {
+    let model = select_codex_model(options.model.as_deref(), &config.default_model);
+    if !codex_model_has_text(model.trim()) {
+        return Err(WireValueError::Rejected("Codex model is empty".into()));
     }
     let model = toml_string(model)?;
     let effort = options.reasoning_effort.as_str();
-    let (approval, sandbox) = permission_settings(options.permission);
+    let (approval, sandbox) = codex_permission_settings(options.permission);
 
-    if options.own_credential {
-        return Ok(format!(
-            "model = {model}\n\
-             model_reasoning_effort = \"{effort}\"\n\
-             approval_policy = \"{approval}\"\n\
-             sandbox_mode = \"{sandbox}\"\n"
-        ));
-    }
-
-    if config.managed_base_url.trim().is_empty() || config.managed_wire_api.trim().is_empty() {
-        return Err(AdapterError::Rejected(
-            "managed model access requires a loopback provider configuration".into(),
-        ));
+    match codex_provider_mode(
+        options.own_credential,
+        config.managed_base_url.trim(),
+        config.managed_wire_api.trim(),
+    ) {
+        CodexProviderMode::OwnCredential => {
+            return Ok(format!(
+                "model = {model}\n\
+                 model_reasoning_effort = \"{effort}\"\n\
+                 approval_policy = \"{approval}\"\n\
+                 sandbox_mode = \"{sandbox}\"\n"
+            ));
+        }
+        CodexProviderMode::MissingManagedSettings => {
+            return Err(WireValueError::Rejected(
+                "managed model access requires a loopback provider configuration".into(),
+            ));
+        }
+        CodexProviderMode::Managed => {}
     }
     let base_url = toml_string(config.managed_base_url.trim_end_matches('/'))?;
     let wire_api = toml_string(&config.managed_wire_api);
@@ -84,14 +99,8 @@ pub fn render_config(options: &RuntimeOptions, config: &CodexConfig) -> crate::R
     ))
 }
 
-fn permission_settings(permission: PermissionLevel) -> (&'static str, &'static str) {
-    match permission {
-        PermissionLevel::Guarded => ("on-request", "read-only"),
-        PermissionLevel::Autonomous => ("never", "danger-full-access"),
-    }
-}
-
-fn toml_string(value: &str) -> crate::Result<String> {
+// formal: no decision — Quote the selected setting and map the Serde formatter's error.
+fn toml_string(value: &str) -> Result<String> {
     serde_json::to_string(value)
-        .map_err(|error| AdapterError::Rejected(format!("could not quote Codex setting: {error}")))
+        .map_err(|error| WireValueError::Rejected(format!("could not quote Codex setting: {error}")))
 }

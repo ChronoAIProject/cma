@@ -1,0 +1,7 @@
+--- a/src/codex/config_policy_spec.rs
++++ b/src/codex/config_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn codex_model_rule(requested: Option<&str>, default: &str, model: &str) -> bool {
+-    model@ == match requested { Some(requested) => requested@, None => default@ }
++    requested is None ==> model@ == default@
+ }
