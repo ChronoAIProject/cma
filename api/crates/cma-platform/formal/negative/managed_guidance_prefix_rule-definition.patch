@@ -1,0 +1,7 @@
+--- a/src/managed_prompt_spec.rs
++++ b/src/managed_prompt_spec.rs
+@@ -23,3 +23,3 @@
+         Some(end) => guidance_end(prompt@, prefix@, end as int),
+-        None => !(exists|end: int| #[trigger] guidance_end(prompt@, prefix@, end)),
++        None => true,
+     }

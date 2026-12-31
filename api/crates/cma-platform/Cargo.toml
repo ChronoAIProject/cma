@@ -963,6 +963,15 @@ items = [
     "switch_storage::rows::stored",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recover the original owner text when confirming retained managed Agent instructions."
+items = [
+    "managed_prompt",
+    "managed_prompt::managed_guidance_prefix",
+    "managed_prompt::managed_prompt_owner_start",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep credentials and provider authority, MongoDB transactions across resource stores, and HTTP route projection with their callers."

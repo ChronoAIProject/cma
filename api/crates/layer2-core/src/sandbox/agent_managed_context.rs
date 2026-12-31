@@ -81,6 +81,7 @@ pub(super) fn validate_mutation(
 
 /// Derive only the managed prefix from the exact retained operation. Owner text,
 /// model, effort and permission remain unchanged; replay never uses new policy.
+// formal: core — Keep the original owner suffix under the verified managed prefix and validate the resulting settings. | cma_platform::managed_prompt::managed_prompt_owner_start
 pub fn confirmed_settings(
     agent: &Agent,
     intent: &AgentOperationIntent,
@@ -98,22 +99,12 @@ pub fn confirmed_settings(
     };
     if let Some(settings) = configured.as_mut() {
         if let Some(original) = settings.system_prompt.as_ref() {
-            let owner = previous_guidance
-                .iter()
-                .map(String::as_str)
-                .chain(std::iter::once(guidance.as_str()))
-                .filter_map(|prefix| {
-                    if original == prefix {
-                        Some((prefix.len(), ""))
-                    } else {
-                        original
-                            .strip_prefix(prefix)
-                            .and_then(|suffix| suffix.strip_prefix("\n\n"))
-                            .map(|owner| (prefix.len(), owner))
-                    }
-                })
-                .max_by_key(|(length, _)| *length)
-                .map_or(original.as_str(), |(_, owner)| owner);
+            let start = cma_platform::managed_prompt::managed_prompt_owner_start(
+                original.as_bytes(),
+                guidance.as_bytes(),
+                previous_guidance,
+            );
+            let owner = &original[start..];
             settings.system_prompt = Some(if owner.is_empty() {
                 guidance.clone()
             } else {
