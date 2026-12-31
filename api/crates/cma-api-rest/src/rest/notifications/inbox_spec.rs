@@ -15,8 +15,8 @@ pub open spec fn request_owner_result(
 pub open spec fn mutation_result<T>(
     observed: Result<Option<T>, SendError>, result: Result<(), Option<SendError>>,
 ) -> bool {
-    &&& ((result is Ok) <==> (observed is Ok && observed->Ok_0 is Some))
-    &&& ((result == Err(None)) <==> observed == Ok(None))
+    &&& (observed is Ok && observed->Ok_0 is Some ==> result == Ok(()))
+    &&& (observed == Ok(None) ==> result == Err(None))
     &&& (observed is Err ==> result == Err(Some(observed->Err_0)))
 }
 
