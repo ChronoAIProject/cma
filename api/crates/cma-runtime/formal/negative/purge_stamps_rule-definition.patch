@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn purge_stamps_rule(recorded: u64, request: u64, observed: u64, result: bool) -> bool {
+-    result <==> (0 < recorded <= observed && request == recorded)
++    result ==> (0 < recorded <= observed && request == recorded)
+ }

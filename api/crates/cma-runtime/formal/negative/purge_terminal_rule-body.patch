@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -33,3 +33,3 @@
+ pub fn purge_terminal(generation: u64, rank: u64, revision: u64) -> bool {
+-    generation != 0 && rank != 0 && revision != 0
++    generation != 0 && rank == 0 && revision != 0
+ }

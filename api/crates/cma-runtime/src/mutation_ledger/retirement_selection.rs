@@ -1,5 +1,6 @@
 //! Bounded, settled source selection from a verified retained archive.
 
+use cma_runtime::retirement_evidence::{disappearance_pair, source_order};
 use cma_runtime::retirement_guard::{
     charge_source, classify_group, debit_counters, selectable_row, selection_sealed,
     selection_size, snapshot_subject, GroupRelation, ReadLimit,
@@ -109,13 +110,18 @@ impl Selection {
         let mut full = Sha256::new();
         result.context.hash_into(&mut full);
         let mut bytes = result.context.bytes();
-        let mut previous = None;
+        let mut previous: Option<(u8, Vec<u8>, String)> = None;
         for row in &result.rows {
             bytes =
                 charge_source(ReadLimit::Selection, 0, bytes, row.bytes()).ok_or_else(invalid)?;
             validate(config, row)?;
             let ordering = row.ordering();
-            if previous.as_ref().is_some_and(|p| p >= &ordering) {
+            if previous.as_ref().is_some_and(|prior| {
+                !source_order(
+                    (prior.0, &prior.1, prior.2.as_bytes()),
+                    (ordering.0, &ordering.1, ordering.2.as_bytes()),
+                )
+            }) {
                 return Err(invalid());
             }
             previous = Some(ordering);
@@ -188,7 +194,11 @@ impl Selection {
             } else {
                 resource
             };
-            absent.contains(resource) && completed.contains(resource)
+            disappearance_pair(
+                resource.0,
+                absent.get(resource).map(|row| row.0),
+                completed.get(resource).map(|row| row.0),
+            )
         }) {
             return Err(invalid());
         }

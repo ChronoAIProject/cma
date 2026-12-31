@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn purge_boot_rule(saved: Option<&str>, bound: Option<&str>, result: bool) -> bool {
+-    result <==> ((saved is None && bound is None) || (saved is Some && bound is Some && saved->Some_0@ == bound->Some_0@))
++    result ==> ((saved is None && bound is None) || (saved is Some && bound is Some && saved->Some_0@ == bound->Some_0@))
+ }

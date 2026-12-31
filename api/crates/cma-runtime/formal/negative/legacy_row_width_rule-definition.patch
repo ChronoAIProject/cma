@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn legacy_row_width_rule(bytes: usize, result: bool) -> bool {
+-    result <==> (bytes < 8388609)
++    result ==> (bytes < 8388609)
+ }

@@ -827,6 +827,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate source order, bounded purge authority and archived ledger record dimensions."
+items = [
+    "retirement_evidence",
+    "retirement_evidence::bounded_receipt",
+    "retirement_evidence::purge_owner",
+    "retirement_evidence::purge_subject",
+    "retirement_evidence::purge_stamps",
+    "retirement_evidence::purge_terminal",
+    "retirement_evidence::purge_boot",
+    "retirement_evidence::bounded_sources",
+    "retirement_evidence::source_order",
+    "retirement_evidence::raw_source_width",
+    "retirement_evidence::legacy_row_width",
+    "retirement_evidence::archive_row_room",
+    "retirement_evidence::compact_field_width",
+    "retirement_evidence::decoded_field_width",
+    "retirement_evidence::disappearance_pair",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

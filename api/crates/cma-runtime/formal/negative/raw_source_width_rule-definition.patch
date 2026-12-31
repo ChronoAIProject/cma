@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn raw_source_width_rule(bytes: usize, result: bool) -> bool {
+-    result <==> (bytes < 2097153)
++    result ==> (bytes < 2097153)
+ }

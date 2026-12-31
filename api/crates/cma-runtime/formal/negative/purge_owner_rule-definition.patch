@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn purge_owner_rule(action: &str, recorded: &str, requested: &str, result: bool) -> bool {
+-    result <==> (action@ == "purge_agent_slot"@ && recorded@ == requested@)
++    result ==> (action@ == "purge_agent_slot"@ && recorded@ == requested@)
+ }

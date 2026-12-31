@@ -5,17 +5,20 @@ use super::{
     invalid, validate, Auxiliary, Context, Operation, ResourceKey, Result, RuntimeConfig,
     SourceRow, BYTES,
 };
+use cma_runtime::ledger_format_checks::ledger_epoch;
+use cma_runtime::retirement_evidence::{archive_row_room, legacy_row_width, raw_source_width};
 use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key,
 };
 
 // Earlier held preparations used numeric arrays. Retain their read budget;
 // new writes must also fit SQLite's complete row, including keys and headers.
-const ENCODED_LIMIT: usize = 8 * 1024 * 1024;
+const _: () = assert!(BYTES == 2 * 1024 * 1024);
 
 impl SourceRow {
+    // formal: core — Charge the raw payload, serialized value and separately held keys before storing a row. | retirement_evidence::archive_row_room
     pub(crate) fn encode(&self, config: &RuntimeConfig) -> Result<Vec<u8>> {
-        if self.bytes() > BYTES {
+        if !raw_source_width(self.bytes()) {
             return Err(invalid());
         }
         validate(config, self)?;
@@ -23,20 +26,24 @@ impl SourceRow {
         let (scope, key) = self.key();
         // Two 64-byte digests, the integer kind and six SQLite serial/length
         // headers fit in 256 bytes; scope and source key are stored separately.
-        if bytes.len() + scope.len() + key.len() + 256
-            > crate::ledger_storage::MAX_VALUE_BYTES as usize
-        {
+        if !archive_row_room(
+            bytes.len(),
+            scope.len(),
+            key.len(),
+            crate::ledger_storage::MAX_VALUE_BYTES as usize,
+        ) {
             return Err(invalid());
         }
         Ok(bytes)
     }
 
+    // formal: core — Apply both the legacy encoded cap and the decoded source cap before validation. | retirement_evidence::legacy_row_width
     pub(crate) fn decode(bytes: &[u8], config: &RuntimeConfig) -> Result<Self> {
-        if bytes.len() > ENCODED_LIMIT {
+        if !legacy_row_width(bytes.len()) {
             return Err(invalid());
         }
         let row: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-        if row.bytes() > BYTES {
+        if !raw_source_width(row.bytes()) {
             return Err(invalid());
         }
         validate(config, &row)?;
@@ -100,17 +107,19 @@ impl SourceRow {
 }
 
 impl Context {
+    // formal: core — Serialize a scoped context and limit its stored size. | retirement_evidence::raw_source_width
     pub(crate) fn encode(&self, config: &RuntimeConfig) -> Result<Vec<u8>> {
         self.scoped_config(config)?;
         let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
-        if bytes.len() > BYTES {
+        if !raw_source_width(bytes.len()) {
             return Err(invalid());
         }
         Ok(bytes)
     }
 
+    // formal: core — Check the context byte limit before decoding and validating against its retained generation. | retirement_evidence::raw_source_width
     pub(crate) fn decode(bytes: &[u8], config: &RuntimeConfig) -> Result<Self> {
-        if bytes.len() > BYTES {
+        if !raw_source_width(bytes.len()) {
             return Err(invalid());
         }
         let context: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
@@ -118,10 +127,11 @@ impl Context {
         Ok(context)
     }
 
+    // formal: core — Decode the retained generation and require it at or below the current configuration. | ledger_format_checks::ledger_epoch
     pub(crate) fn scoped_config(&self, config: &RuntimeConfig) -> Result<RuntimeConfig> {
         let mut scoped = config.clone();
         scoped.generation = super::fence::decode(&self.generation)?;
-        if scoped.generation > config.generation {
+        if !ledger_epoch(scoped.generation, config.generation) {
             return Err(invalid());
         }
         self.validate(&scoped)?;

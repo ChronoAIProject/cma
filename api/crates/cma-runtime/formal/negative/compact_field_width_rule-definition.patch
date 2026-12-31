@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn compact_field_width_rule(length: usize, result: bool) -> bool {
+-    result <==> (length <= 349526 * 4)
++    result ==> (length <= 349526 * 4)
+ }

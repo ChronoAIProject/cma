@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn bounded_sources_rule(rows: usize, total: Option<usize>, result: bool) -> bool {
+-    result <==> (1 <= rows <= 64 && total is Some && total->Some_0 <= 2 * 1024 * 1024)
++    result ==> (1 <= rows <= 64 && total is Some && total->Some_0 <= 2 * 1024 * 1024)
+ }

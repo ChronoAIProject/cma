@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn bounded_receipt_rule(length: usize, result: bool) -> bool {
+-    result <==> (length < 4097)
++    result ==> (length < 4097)
+ }

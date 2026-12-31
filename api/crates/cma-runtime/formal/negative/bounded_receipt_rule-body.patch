@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -9,3 +9,3 @@
+ pub fn bounded_receipt(length: usize) -> bool {
+-    length <= 4096
++    length < 4096
+ }

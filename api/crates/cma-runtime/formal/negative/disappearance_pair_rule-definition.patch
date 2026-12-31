@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn disappearance_pair_rule(generation: u64, authority: Option<u64>, operation: Option<u64>, result: bool) -> bool {
+-    result <==> (authority is Some && operation is Some && authority->Some_0 == generation && operation->Some_0 == generation)
++    result ==> (authority is Some && operation is Some && authority->Some_0 == generation && operation->Some_0 == generation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn archive_row_room_rule(payload: usize, scope: usize, key: usize, ceiling: usize, result: bool) -> bool {
+-    result <==> (payload as int + scope + key + 256 <= ceiling)
++    result ==> (payload as int + scope + key + 256 <= ceiling)
+ }

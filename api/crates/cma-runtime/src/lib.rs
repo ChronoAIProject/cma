@@ -34,6 +34,7 @@ pub mod skill_destination;
 pub mod skill_exchange;
 pub mod skill_archive;
 pub mod retirement_intake;
+pub mod retirement_evidence;
 pub mod journal_recovery;
 pub mod skill_custody;
 pub mod skill_install_policy;

@@ -3,6 +3,10 @@
 use cma_runtime::conflict_lineage::purge_identity;
 use cma_runtime::indexed_deactivation_rules::inventory_context_matches;
 use cma_runtime::mutation_receipt::started_receipt;
+use cma_runtime::retirement_evidence::{
+    bounded_receipt, bounded_sources, purge_boot, purge_owner, purge_stamps, purge_subject,
+    purge_terminal, source_order,
+};
 use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -13,7 +17,7 @@ use crate::mutation_ledger::{
     MutationScope,
 };
 
-use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, BYTES, ROWS};
+use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, ROWS};
 
 impl Ledger {
     /// Corroborate absence with the last completed child effect under the
@@ -21,6 +25,7 @@ impl Ledger {
     /// with surviving uncertainty disqualify the receipt. Unpublished
     /// worktree-conflict losers without a completed Purge receipt are verified
     /// separately via `Ledger::workspace_slot_conflict_absent`.
+    // formal: core — Check the current Workspace removal and the exact retained purge receipt. | conflict_lineage::purge_identity
     pub(crate) async fn workspace_slot_absent(
         &self,
         permit: &MutationPermit,
@@ -88,13 +93,13 @@ impl Ledger {
         rows: Vec<SourceRow>,
     ) -> Result<()> {
         self.verify()?;
-        if rows.is_empty() || rows.len() > ROWS {
+        if rows.len() > ROWS {
             return Err(invalid());
         }
-        let bytes = rows.iter().try_fold(expected.bytes(), |total, row| {
-            total.checked_add(row.bytes()).ok_or_else(invalid)
-        })?;
-        if bytes > BYTES {
+        let bytes = rows
+            .iter()
+            .try_fold(expected.bytes(), |total, row| total.checked_add(row.bytes()));
+        if !bounded_sources(rows.len(), bytes) {
             return Err(invalid());
         }
         let config = self.config.clone();
@@ -107,13 +112,16 @@ impl Ledger {
                 if !inventory_context_matches(current.observed_fields(), expected.observed_fields()) {
                     return Err(invalid());
                 }
-                let mut previous = None;
+                let mut previous: Option<(u8, Vec<u8>, String)> = None;
                 for row in rows {
                     validate(&config, &row)?;
                     let ordering = row.ordering();
-                    if previous.as_ref().is_some_and(|prior| prior >= &ordering)
-                        || !matches(&tx, &row)?
-                    {
+                    if previous.as_ref().is_some_and(|prior| {
+                        !source_order(
+                            (prior.0, &prior.1, prior.2.as_bytes()),
+                            (ordering.0, &ordering.1, ordering.2.as_bytes()),
+                        )
+                    }) || !matches(&tx, &row)? {
                         return Err(invalid());
                     }
                     previous = Some(ordering);
@@ -153,8 +161,6 @@ pub(super) fn matches(db: &Connection, row: &SourceRow) -> Result<bool> {
 #[path = "retirement_source_tests.rs"]
 mod tests;
 
-const MAX_BOUNDED_EVIDENCE_BYTES: usize = 4096;
-
 /// A committed purge receipt and the authority observed in its SQLite snapshot.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,9 +188,10 @@ impl BoundedRetirementEvidence {
         self.active_revision
     }
 
+    // formal: core — Apply the compact receipt size bound after encoding. | retirement_evidence::bounded_receipt
     pub(crate) fn encode(&self) -> Result<Vec<u8>> {
         let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
-        if bytes.len() > MAX_BOUNDED_EVIDENCE_BYTES {
+        if !bounded_receipt(bytes.len()) {
             return Err(invalid());
         }
         Ok(bytes)
@@ -192,14 +199,18 @@ impl BoundedRetirementEvidence {
 
     /// Recheck immutable archive bytes against the independently pinned digest
     /// and operation binding after the source receipt has left the ring.
+    // formal: core — Check length first, then compare every byte of the pinned digest and validate the decoded subject. | retirement_evidence::bounded_receipt
     pub(crate) fn decode_verified(
         bytes: &[u8],
         expected_sha256: &str,
         store_id: &str,
         mutation: &Mutation,
     ) -> Result<Self> {
-        if bytes.len() > MAX_BOUNDED_EVIDENCE_BYTES
-            || format!("{:x}", Sha256::digest(bytes)) != expected_sha256
+        if !bounded_receipt(bytes.len())
+            || !cma_runtime::enforcement::exact_bytes(
+                format!("{:x}", Sha256::digest(bytes)).as_bytes(),
+                expected_sha256.as_bytes(),
+            )
         {
             return Err(invalid());
         }
@@ -208,28 +219,28 @@ impl BoundedRetirementEvidence {
         Ok(evidence)
     }
 
+    // formal: core — Require the exact mutation and slot, current origin, terminal coordinates and boot binding. | retirement_evidence::purge_stamps
     fn validate(&self, store_id: &str, mutation: &Mutation) -> Result<()> {
         let MutationScope::AgentSlot { slot, .. } = &mutation.scope else {
             return Err(invalid());
         };
         let (_, boot_id) = mutation.lifetime.binding(fence::encode(self.generation))?;
-        if mutation.action != "purge_agent_slot"
-            || self.store_id != store_id
-            || self.scope != mutation.scope.key()?
+        if !purge_owner(mutation.action, &self.store_id, store_id)
+            || !purge_subject(&self.scope, &mutation.scope.key()?)
             || !purge_identity(
                 &self.receipt.rt_op_id,
                 &mutation.rt_op_id,
                 self.receipt.slot.as_str(),
                 slot,
             )
-            || self.fingerprint != mutation.fingerprint
-            || self.originating_fence != mutation.originating_fence
-            || self.originating_fence == 0
-            || self.observed_fence < self.originating_fence
-            || self.generation == 0
-            || self.terminal_rank == 0
-            || self.active_revision == 0
-            || self.boot_id.as_deref() != boot_id
+            || !cma_runtime::enforcement::exact_bytes(&self.fingerprint, &mutation.fingerprint)
+            || !purge_stamps(
+                self.originating_fence,
+                mutation.originating_fence,
+                self.observed_fence,
+            )
+            || !purge_terminal(self.generation, self.terminal_rank, self.active_revision)
+            || !purge_boot(self.boot_id.as_deref(), boot_id)
         {
             return Err(invalid());
         }
@@ -241,6 +252,7 @@ impl Ledger {
     /// Inspect a retained terminal in one read-only transaction. The caller
     /// pins the original source store and request. Archive the encoded result
     /// and its digest before the operation's receipt can be evicted.
+    // formal: core — Read the completed purge in one snapshot and validate its independent coordinates before commit. | retirement_evidence::purge_terminal
     pub(crate) async fn read_bounded_retirement_evidence(
         &self,
         store_id: String,

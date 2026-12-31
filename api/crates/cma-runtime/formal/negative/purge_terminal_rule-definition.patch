@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn purge_terminal_rule(generation: u64, rank: u64, revision: u64, result: bool) -> bool {
+-    result <==> (generation > 0 && rank > 0 && revision > 0)
++    result ==> (generation > 0 && rank > 0 && revision > 0)
+ }

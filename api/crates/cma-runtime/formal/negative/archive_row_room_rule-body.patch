@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -76,3 +76,3 @@
+     let remaining = ceiling - 256 - key;
+-    scope <= remaining && payload <= remaining - scope
++    scope <= remaining && payload < remaining - scope
+ }

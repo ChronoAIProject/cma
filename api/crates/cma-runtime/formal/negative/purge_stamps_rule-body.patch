@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -27,3 +27,3 @@
+ pub fn purge_stamps(recorded: u64, request: u64, observed: u64) -> bool {
+-    recorded == request && recorded != 0 && recorded <= observed
++    recorded == request && recorded != 0 && recorded < observed
+ }

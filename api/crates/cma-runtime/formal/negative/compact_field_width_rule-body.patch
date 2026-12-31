@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -82,3 +82,3 @@
+ pub fn compact_field_width(length: usize) -> bool {
+-    length <= 1398104
++    length < 1398104
+ }

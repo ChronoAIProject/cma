@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -88,3 +88,3 @@
+ pub fn decoded_field_width(length: usize) -> bool {
+-    length <= 1048576
++    length < 1048576
+ }

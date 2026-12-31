@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -39,3 +39,3 @@
+ pub fn purge_boot(saved: Option<&str>, bound: Option<&str>) -> bool {
+-    match (saved,bound) { (None,None) => true, (Some(a),Some(b)) => a == b, _ => false }
++    match (saved,bound) { (None,None) => true, (Some(a),Some(b)) => a != b, _ => false }
+ }

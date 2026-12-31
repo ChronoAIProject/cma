@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -15,3 +15,3 @@
+ pub fn purge_owner(action: &str, recorded: &str, requested: &str) -> bool {
+-    action == "purge_agent_slot" && recorded == requested
++    action == "purge_agent_slot" || recorded == requested
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -94,3 +94,3 @@
+ pub fn disappearance_pair(generation: u64, authority: Option<u64>, operation: Option<u64>) -> bool {
+-    match (authority, operation) { (Some(a), Some(b)) => a == generation && b == generation, _ => false }
++    match (authority, operation) { (Some(a), Some(b)) => a == generation || b == generation, _ => false }
+ }

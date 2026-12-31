@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -21,3 +21,3 @@
+ pub fn purge_subject(recorded: &str, current: &str) -> bool {
+-    recorded == current
++    recorded != current
+ }

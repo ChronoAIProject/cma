@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_spec.rs
++++ b/src/retirement_evidence_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn purge_subject_rule(recorded: &str, current: &str, result: bool) -> bool {
+-    result <==> (recorded@ == current@)
++    result ==> (recorded@ == current@)
+ }

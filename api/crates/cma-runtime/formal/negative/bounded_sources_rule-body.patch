@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -45,3 +45,3 @@
+ pub fn bounded_sources(rows: usize, total: Option<usize>) -> bool {
+-    rows > 0 && rows <= 64 && match total { Some(size) => size <= 2097152, None => false }
++    rows >= 0 && rows <= 64 && match total { Some(size) => size <= 2097152, None => false }
+ }

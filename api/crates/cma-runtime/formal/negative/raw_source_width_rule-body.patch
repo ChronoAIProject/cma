@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence.rs
++++ b/src/retirement_evidence.rs
+@@ -60,3 +60,3 @@
+ pub fn raw_source_width(bytes: usize) -> bool {
+-    bytes <= 2097152
++    bytes < 2097152
+ }
