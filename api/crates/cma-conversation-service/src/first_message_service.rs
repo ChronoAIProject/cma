@@ -3,6 +3,7 @@ use crate::first_message::rules::{
     Dispatch, DispatchPlan, Lease, RecoveryTurn, SequencePlan, Worker,
 };
 use crate::operation_outcome::rules::operation_failure_detail;
+pub(super) use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
 
 fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
     Worker {
@@ -36,33 +37,6 @@ use super::{
 
 #[path = "first_message_budget.rs"]
 mod budget;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentWorkAuthority {
-    pub holder: String,
-    pub fence: u64,
-}
-
-impl AgentWorkAuthority {
-    pub fn new(holder: String, fence: u64) -> Result<Self, AgentOperationError> {
-        if holder.trim().is_empty() || fence == 0 {
-            return Err(AgentOperationError::InvalidRequest(
-                "agent work authority is invalid".into(),
-            ));
-        }
-        Ok(Self { holder, fence })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FirstMessageDispatchOutcome {
-    NotConfigured,
-    CommonCommand(FirstMessageRecord),
-    Accepted(FirstMessageRecord),
-    Retryable(FirstMessageRecord),
-    InProgress(FirstMessageRecord),
-    RecoveryRequired(FirstMessageRecord),
-}
 
 impl AgentOperationService {
     pub async fn dispatch_queued_first_message(
