@@ -2,7 +2,7 @@
 //! Every row comes from the production writers, and no case ends a claim early.
 use super::*;
 use crate::sandbox::UnclearSendCheck;
-use layer2_core::agent_ownership::Authority as Ownership;
+use layer2_core::agent_ownership::{Authority as Ownership, HEARTBEAT_INTERVAL_MS};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandPolicy as _, CommandFailureCode,
 };
@@ -21,6 +21,8 @@ struct Owned {
     agent: Agent,
     parent: Sandbox,
     output: RuntimeOutputSource,
+    /// Keeps the member and its Agent, as every serving replica does.
+    heartbeat: tokio::task::JoinHandle<()>,
 }
 
 impl Owned {
@@ -65,6 +67,13 @@ impl Owned {
         .await
         .unwrap();
         let owner = manager.acquire(&agent.id).await.unwrap().unwrap();
+        let member = manager.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
+                member.maintain().await.unwrap();
+            }
+        });
         let output = RuntimeOutputSource {
             stream_id: "b7111111-1111-4111-8111-111111111111".into(),
             cursor: 1,
@@ -101,7 +110,14 @@ impl Owned {
             agent,
             parent,
             output,
+            heartbeat,
         }
+    }
+
+    async fn finish(self) {
+        self.heartbeat.abort();
+        assert!(self.heartbeat.await.unwrap_err().is_cancelled());
+        self.client.database(&self.name).drop().await.unwrap();
     }
 
     async fn check(&self, input: ConversationInputSender, automatic: bool) -> UnclearSendCheck {
@@ -289,7 +305,7 @@ async fn ends_on_proof(automatic_stops: bool) {
     case.run(&case.worker(&relinked), &next).await;
     assert_eq!(later.load(Ordering::SeqCst), 1);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
-    case.client.database(&case.name).drop().await.unwrap();
+    case.finish().await;
 }
 
 async fn reserve_stop(case: &Owned, message: &AdmittedAgentCommand, turn: u64) -> AgentCommandId {
@@ -345,7 +361,7 @@ async fn stale_turn_unclear_send_is_asked_about_by_the_running_loop() {
     case.assert_not_received(&id).await;
     assert_eq!(writes.load(Ordering::SeqCst), 1);
     running.stop().await;
-    case.client.database(&case.name).drop().await.unwrap();
+    case.finish().await;
 }
 
 /// A write that is still running is not asked about. If its writer disappears,
@@ -392,18 +408,22 @@ async fn stale_turn_running_send_is_asked_about_only_after_its_claim() {
     let claimed_until = open.work.lease.as_ref().unwrap().expires_at.clone();
     let running = check.start();
     // The grace of a fenced send is over after 15 seconds, its claim is not.
-    while claim_is_live(&open) {
-        assert_eq!(running.calls(), (0, 0));
+    loop {
+        let calls = running.calls();
+        if !claim_is_live(&open) {
+            break;
+        }
+        assert_eq!(calls, (0, 0));
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let waited = case.until_closed().await;
     println!("a send without its writer was closed {waited:?} after its claim ended");
     assert!(waited < Duration::from_secs(70), "closed after {waited:?}");
-    let closed = seconds_from_rfc3339(&layer2_core::now_rfc3339());
-    assert!(closed > seconds_from_rfc3339(&claimed_until));
+    let asked = running.asked_at().as_deref().and_then(seconds_from_rfc3339);
+    assert!(asked >= seconds_from_rfc3339(&claimed_until), "{asked:?}");
     assert_eq!(running.calls(), (1, 0));
     case.assert_not_received(&id).await;
     drop(finish);
     running.stop().await;
-    case.client.database(&case.name).drop().await.unwrap();
+    Arc::into_inner(case).unwrap().finish().await;
 }

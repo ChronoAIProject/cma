@@ -1,5 +1,6 @@
 //! Drive the production check over one send whose result is open.
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use layer2_core::agent_ownership::Authority;
 use layer2_core::sandbox::{Agent, DurableAgentUpdateRecorder};
@@ -24,6 +25,8 @@ struct OriginalRuntime {
     output: RuntimeOutputSource,
     answers: AtomicBool,
     declines: AtomicUsize,
+    /// When the last question arrived.
+    asked_at: Mutex<Option<String>>,
     reads: AtomicUsize,
     stops: AtomicUsize,
 }
@@ -43,6 +46,7 @@ impl StaleTurnProducer for OriginalRuntime {
         _: usize,
     ) -> Result<StaleTurnEvidence, StaleTurnHold> {
         self.declines.fetch_add(1, Ordering::SeqCst);
+        *self.asked_at.lock().unwrap() = Some(layer2_core::now_rfc3339());
         if !self.answers.load(Ordering::SeqCst) {
             return Err(StaleTurnHold::Unconfirmed);
         }
@@ -181,6 +185,7 @@ impl UnclearSendCheck {
             output,
             answers: AtomicBool::new(false),
             declines: 0.into(),
+            asked_at: Mutex::default(),
             reads: 0.into(),
             stops: 0.into(),
         });
@@ -261,6 +266,10 @@ pub(crate) struct RunningCheck {
 impl RunningCheck {
     pub(crate) fn calls(&self) -> (usize, usize) {
         self.runtime.calls()
+    }
+
+    pub(crate) fn asked_at(&self) -> Option<String> {
+        self.runtime.asked_at.lock().unwrap().clone()
     }
 
     pub(crate) async fn stop(self) {
