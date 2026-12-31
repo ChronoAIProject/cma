@@ -100,7 +100,7 @@ where
     unreachable!("the final transaction attempt returns its result")
 }
 
-// formal: no decision — Exclude rows under ledger maintenance and apply the current claims. work_publication::rules::claim_applies decides in constrain.
+// formal: core — Exclude rows under ledger maintenance and apply the current claims. | BSON Document and work authority chain | The rule decides in constrain. | work_publication::rules::claim_applies
 pub fn sandbox(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     constrain(
         without_ledger_maintenance(filter),
@@ -109,7 +109,7 @@ pub fn sandbox(filter: Document, id: &str) -> Result<Document, SandboxStoreError
     )
 }
 
-// formal: no decision — Apply the current claims to one Workspace row. work_publication::rules::claim_applies decides in constrain.
+// formal: core — Apply the current claims to one Workspace row. | BSON Document and work authority chain | The rule decides in constrain. | work_publication::rules::claim_applies
 pub fn workspace(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     constrain(filter, id, ClaimedCollection::Workspaces)
 }
@@ -305,7 +305,7 @@ pub async fn fence_transaction(
 }
 
 /// The selector of the parent that a claimed Workspace fences.
-// formal: no decision — Join the claim, the captured parent and the accepted envelope versions in one selector.
+// formal: core — Join the claim, the captured parent and the accepted envelope versions in one selector. | BSON Document and work authority chain | Pass a refusal on. Also decided by work_schema::envelope::rules::version_is_widened. | work_publication::rules::claim_applies
 pub fn constrain_parent(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     let filter = sandbox(filter, id)?;
     let filter = parent(filter, id)?;

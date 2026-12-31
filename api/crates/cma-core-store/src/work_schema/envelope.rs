@@ -256,7 +256,7 @@ fn checked_record(document: &Document) -> Result<&Document, String> {
     }
 }
 
-// formal: no decision — Apply the two retained record corrections and decode the record.
+// formal: core — Apply the two retained record corrections and decode the record. | BSON Document and Serde | Pass a refusal on. Also decided by work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle. | work_schema::checkpoint_capture::rules::retained_checkpoint_generation
 fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
     normalize_checkpoint_capture(&mut record)?;
     strip_historical_sandbox_work_step(&mut record)?;

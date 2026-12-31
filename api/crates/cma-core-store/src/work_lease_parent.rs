@@ -63,7 +63,7 @@ pub fn advancing_fence(field: &str) -> Vec<Bson> {
             Bson::Document(doc! {(field): {"$type": "long", "$lt": limit}})
         }
     };
-    next_fence_step().accepted.map(term).to_vec()
+    Vec::from(next_fence_step().accepted.map(term))
 }
 
 // formal: core — Advance the named fence by the proved step. | BSON Document | Write one `$inc`. | work_lease_parent::rules::next_fence_step

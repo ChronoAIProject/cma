@@ -166,18 +166,20 @@ impl CoreStore {
             })
     }
 
-    // formal: no decision — Read one row by its identity and decode it with read_worktree.
+    // formal: core — Read one row by its identity and decode it with read_worktree. | MongoDB driver | An absent row stays absent. | worktrees::rules::record_mirrors_match
     pub async fn get_worktree(
         &self,
         id: &WorktreeId,
     ) -> Result<Option<Worktree>, SandboxStoreError> {
-        self.worktree_rows()
+        let row = self
+            .worktree_rows()
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_worktree)
-            .transpose()
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        match &row {
+            Some(row) => read_worktree(row).map(Some),
+            None => Ok(None),
+        }
     }
 
     // formal: core — Check the revision, perform the existing CAS and classify its result. | MongoDB driver | Check the successor before the write. Also decided by worktrees::rules::cas_matched_one, worktrees::rules::classify_unmatched_write. | worktrees::rules::permits_save

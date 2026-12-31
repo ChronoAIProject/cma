@@ -450,7 +450,7 @@ pub fn replaceable_receiver() -> Document {
         ReceiverForm::EpochInteger => exact_integer("$active_credential_receiver.epoch"),
         ReceiverForm::ExpiryInteger => exact_integer("$active_credential_receiver.expires_at_ms"),
     };
-    let mut replaceable = plan.forms.map(form).to_vec();
+    let mut replaceable = Vec::from(plan.forms.map(form));
     replaceable.push(doc! { "$or": [
         { (plan.ended_operator): ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
         { "$ne": ["$active_credential_receiver.runtime", "$record.runtime"] },
@@ -493,7 +493,7 @@ pub fn credential_delivery_due(
             { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
             { "$and": [
                 { "$in": [{ "$ifNull": ["$record.credential.source.kind", plan.default_source] }, plan.managed_sources.to_vec()] },
-                { "$or": plan.reasons.map(reason).to_vec() },
+                { "$or": Vec::from(plan.reasons.map(reason)) },
             ] },
         ] },
         { "$lte": [

@@ -26,7 +26,7 @@ pub async fn verify<'a>(
     machine_origin_version: i64,
     any_version: impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
 ) -> Result<(), StoreError> {
-    let ids = known_floor_ids().to_vec();
+    let ids = Vec::from(known_floor_ids());
     if any_version(
         COLLECTION,
         doc! {"document_schema_version":renewed_version,"_id":{"$nin":ids}},

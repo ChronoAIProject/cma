@@ -22,8 +22,8 @@ use rules::{
     ClaimTest, RenewalGate,
 };
 
-// formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. Also decided by workspace_numbered_renewal::rules::claim_binding, workspace_numbered_renewal::rules::live_claim, workspace_numbered_renewal::rules::numbered_renewal. | work_lease_renewal::rules::renewal_expiry_millis
 #[allow(clippy::too_many_arguments)]
+// formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. Also decided by workspace_numbered_renewal::rules::claim_binding, workspace_numbered_renewal::rules::live_claim, workspace_numbered_renewal::rules::numbered_renewal. | work_lease_renewal::rules::renewal_expiry_millis
 pub async fn renew_workspace_operation(
     rows: &Collection<Document>,
     claimed: &Workspace,
@@ -188,8 +188,8 @@ pub fn operation_binding_matches() -> Document {
         }
         ClaimTest::PhaseIn(phases) => doc! {"$in": [path(ClaimField::Phase), phases.to_vec()]},
     };
-    let mut tests = binding.shape.map(write).to_vec();
-    tests.push(doc! {"$and": binding.fences.map(write).to_vec()});
+    let mut tests = Vec::from(binding.shape.map(write));
+    tests.push(doc! {"$and": Vec::from(binding.fences.map(write))});
     tests.extend(binding.custody.map(write));
     doc! {"$and": tests}
 }

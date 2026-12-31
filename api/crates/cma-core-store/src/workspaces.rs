@@ -266,7 +266,7 @@ fn shard_matches(document: &Document, sandbox: &str) -> bool {
     workspace_shard_agrees(stored, layer2_core::sandbox_shard_id(sandbox))
 }
 
-// formal: no decision — Render the same columns without the row identity.
+// formal: core — Render the same columns without the row identity. | BSON Document | The rule decides in workspace_document. | workspaces::rules::name_release
 pub fn workspace_replacement_fields(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     let mut document = workspace_document(workspace)?;
     document.remove("_id");
@@ -470,18 +470,20 @@ pub fn select_workspace_write(
 }
 
 impl CoreStore {
-    // formal: no decision — Read one row by its identity and decode it with read_workspace.
+    // formal: core — Read one row by its identity and decode it with read_workspace. | MongoDB driver | An absent row stays absent. | workspaces::rules::workspace_texts_agree
     pub async fn get_workspace(
         &self,
         id: &WorkspaceId,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
-        self.workspace_rows()
+        let row = self
+            .workspace_rows()
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(read_workspace)
-            .transpose()
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        match &row {
+            Some(row) => read_workspace(row).map(Some),
+            None => Ok(None),
+        }
     }
 
     // formal: core — Read the stored Workspace and select the write of a save. | MongoDB driver | Refuse an absent row before the save is admitted. | workspaces::rules::save_route
