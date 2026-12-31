@@ -664,6 +664,7 @@ items = [
     "sandbox::AgentOperationDelivery::RuntimeLost",
     "sandbox::AgentOperationDelivery::WriteConfirmed",
     "sandbox::AgentOperationError",
+    "sandbox::operation_store_error",
     "sandbox::AgentOperationError::AdmissionPaused",
     "sandbox::AgentOperationError::ApprovalNotPending",
     "sandbox::AgentOperationError::ApprovalNotPending::approval_id",

@@ -11,7 +11,7 @@ use crate::{AgentId, Caller, RuntimeCapability};
 use super::model_credit::{AgentTurnFunding, FundedAgentMessage};
 use super::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
-    SandboxMutationGuard, SandboxStore, SandboxStoreError,
+    SandboxMutationGuard, SandboxStore,
 };
 use super::{
     Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry, AgentStatus,
@@ -58,6 +58,7 @@ pub enum AgentMessageOutcome {
 }
 
 use layer2_core::sandbox::{AgentOperationError, SettingsInputStore};
+pub(super) use layer2_core::sandbox::operation_store_error;
 
 #[derive(Clone)]
 pub struct AgentOperationService {
@@ -445,24 +446,4 @@ fn require_granted(
         .capabilities
         .require(required)
         .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })
-}
-
-pub(super) fn operation_store_error(error: SandboxStoreError) -> AgentOperationError {
-    match error {
-        SandboxStoreError::NotFound => AgentOperationError::NotFound,
-        SandboxStoreError::Budget(reason) => AgentOperationError::Budget(reason),
-        SandboxStoreError::AdmissionPaused => AgentOperationError::AdmissionPaused,
-        SandboxStoreError::SessionCapacityUnavailable => {
-            AgentOperationError::SessionCapacityUnavailable
-        }
-        SandboxStoreError::Conflict => AgentOperationError::Conflict,
-        SandboxStoreError::AuthorityEnded => AgentOperationError::Forbidden,
-        SandboxStoreError::CheckpointInProgress => AgentOperationError::CheckpointInProgress,
-        SandboxStoreError::SequenceConflict => {
-            AgentOperationError::Corrupt("agent log sequence is inconsistent".into())
-        }
-        SandboxStoreError::AgentLogCapacityExceeded => AgentOperationError::LogCapacityExceeded,
-        SandboxStoreError::Corrupt(detail) => AgentOperationError::Corrupt(detail),
-        other => AgentOperationError::Unavailable(other.to_string()),
-    }
 }

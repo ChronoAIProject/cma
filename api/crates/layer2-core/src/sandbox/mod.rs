@@ -31,6 +31,7 @@ pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
 mod agent_operation;
+mod agent_operation_error;
 pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
@@ -294,8 +295,9 @@ pub use agent_operation::{
     AgentApprovalDecision, AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent,
     AgentOperationKind, AgentOperationRecord,
 };
+pub use agent_operation_error::{operation_store_error, AgentOperationError};
 pub use agent_operation_service::{
-    AgentMessageOutcome, AgentOperationError, AgentOperationReceipt, AgentOperationService,
+    AgentMessageOutcome, AgentOperationReceipt, AgentOperationService,
     AgentOperationStore,
 };
 pub use agent_read_types::{

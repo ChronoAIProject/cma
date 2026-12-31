@@ -87,7 +87,7 @@ pub(super) struct ReconnectOnDrop {
 }
 
 pub(super) struct SettingsAdmission {
-    pub(super) store: std::sync::Arc<dyn super::AgentOperationStore>,
+    pub(super) store: std::sync::Arc<dyn super::store::AgentStore>,
     pub(super) operation: super::AgentOperationRecord,
 }
 
