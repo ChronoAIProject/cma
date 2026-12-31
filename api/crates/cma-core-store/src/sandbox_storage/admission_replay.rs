@@ -9,11 +9,10 @@ use mongodb::bson::{doc, Document};
 
 pub mod rules;
 use rules::{
-    decode_unique_replay, origin_query, replay_fingerprint, unique_candidate, ReplayDecodeError,
-    ReplayOrigin,
+    decode_unique_replay, origin_query, replay_fingerprint, replay_lookup_plan,
+    required_replay_filter, unique_candidate, ReplayDecodeError, ReplayOrigin,
 };
 
-const REPLAY_CANDIDATE_LIMIT: i64 = 2;
 type WorkQuery = fn(Document) -> Document;
 type Decoder = fn(&Document) -> Result<SandboxAdmissionReplay, SandboxStoreError>;
 
@@ -23,7 +22,7 @@ pub enum AdmissionReplayError {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB reads the proved origin filter under the supplied session and decodes only the candidate selected by unique_candidate.
+    // formal: core — Read the checked origin and candidate limit using the supplied session, then apply exact replay classification. | MongoDB cursor and BSON decoder | Preserve driver errors before decoding and fingerprint validation. | rules::origin_query, rules::replay_lookup_plan, rules::decode_unique_replay, rules::replay_fingerprint
     pub async fn replay_sandbox_admission_in(
         &self,
         admission: &SandboxAdmission,
@@ -36,10 +35,11 @@ impl CoreStore {
         else {
             return Ok(None);
         };
+        let (filter, limit) = replay_lookup_plan(work_query(filter));
         let mut cursor = self
             .sandboxes()
-            .find(work_query(filter))
-            .limit(REPLAY_CANDIDATE_LIMIT)
+            .find(filter)
+            .limit(limit)
             .session(&mut *session)
             .await
             .map_err(AdmissionReplayError::Driver)?;
@@ -56,7 +56,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: blocked — MongoDB and the supplied decoder read the origin selected by origin_query before the retained fingerprint check.
+    // formal: core — Read the original replay origin, then compare the original admission fingerprints. | MongoDB cursor and BSON decoder | An absent origin or row returns absence. | rules::origin_query, rules::replay_lookup_plan, rules::decode_unique_replay, rules::replay_fingerprint
     pub async fn read_sandbox_admission_replay(
         &self,
         admission: &SandboxAdmission,
@@ -74,7 +74,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: blocked — Render the origin_query result as BSON and query MongoDB or report the original manual-origin error.
+    // formal: core — Use the checked origin filter or the exact manual-origin refusal. | MongoDB cursor and BSON decoder | An invalid origin returns before the first read. | rules::origin_query, rules::required_replay_filter, rules::replay_lookup_plan, rules::decode_unique_replay
     pub async fn read_sandbox_admission_origin(
         &self,
         owner: &SubjectId,
@@ -82,24 +82,24 @@ impl CoreStore {
         work_query: WorkQuery,
         decode: Decoder,
     ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-        let filter = origin_filter(owner.as_str(), origin).ok_or(
-            SandboxStoreError::InvalidTransaction("manual origin has no replay identity"),
-        )?;
+        let filter = required_replay_filter(origin_filter(owner.as_str(), origin))
+            .map_err(SandboxStoreError::InvalidTransaction)?;
         self.read_sandbox_admission_filter(filter, work_query, decode)
             .await
     }
 
-    // formal: blocked — MongoDB observes the qualified BSON filter; unique_candidate checks which document reaches the supplied decoder.
+    // formal: core — Read the original replay filter within the checked duplicate-detection limit and decode only a sole candidate. | MongoDB cursor and BSON decoder | Propagate the original cursor error before decoding. | rules::replay_lookup_plan, rules::unique_candidate, rules::decode_unique_replay
     async fn read_sandbox_admission_filter(
         &self,
         filter: Document,
         work_query: WorkQuery,
         decode: Decoder,
     ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
+        let (filter, limit) = replay_lookup_plan(work_query(filter));
         let mut cursor = self
             .sandboxes()
-            .find(work_query(filter))
-            .limit(REPLAY_CANDIDATE_LIMIT)
+            .find(filter)
+            .limit(limit)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut documents = Vec::new();

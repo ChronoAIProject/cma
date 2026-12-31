@@ -89,3 +89,21 @@ fn replay_decoder_preserves_selected_success_and_error() {
         Err(ReplayDecodeError::Ambiguous),
     );
 }
+
+#[test]
+fn cursor_keeps_the_exact_filter_and_allows_duplicate_detection() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::replay_lookup_plan;
+    let filter = doc! { "owner": "owner", "origin_launch_id": "launch" };
+    assert_eq!(replay_lookup_plan(filter.clone()), (filter, 2));
+}
+
+#[test]
+fn only_a_durable_origin_has_an_explicit_replay_filter() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::required_replay_filter;
+    let filter = doc! { "owner": "owner", "origin_operation_id": "command" };
+    assert_eq!(required_replay_filter(Some(filter.clone())), Ok(filter));
+    assert_eq!(
+        required_replay_filter::<u32>(None),
+        Err("manual origin has no replay identity")
+    );
+}

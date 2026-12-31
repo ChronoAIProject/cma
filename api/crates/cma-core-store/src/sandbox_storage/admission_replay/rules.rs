@@ -94,3 +94,18 @@ pub fn decode_unique_replay<T, R, E>(
         },
     }
 }
+
+/// Query the original filter and retain enough rows to detect an ambiguous origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures replay_lookup_plan_rule(filter, plan)))]
+pub fn replay_lookup_plan<T>(filter: T) -> (T, i64) {
+    (filter, 2)
+}
+
+/// An explicit replay lookup requires a durable origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_replay_filter_rule(filter, result)))]
+pub fn required_replay_filter<T>(filter: Option<T>) -> Result<T, &'static str> {
+    match filter {
+        Some(filter) => Ok(filter),
+        None => Err("manual origin has no replay identity"),
+    }
+}

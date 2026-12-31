@@ -54,4 +54,16 @@ verus! {
                 },
         }
     }
+
+    pub open spec fn replay_lookup_plan_rule<T>(filter: T, plan: (T, i64)) -> bool {
+        plan.0 == filter && plan.1 == 2
+    }
+
+    pub open spec fn required_replay_filter_rule<T>(
+        filter: Option<T>, result: Result<T, &str>,
+    ) -> bool {
+        &&& (filter matches Some(value) ==> result == Ok(value))
+        &&& (filter is None ==> (result matches Err(reason)
+            && reason@ == "manual origin has no replay identity"@))
+    }
 }

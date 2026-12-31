@@ -1,6 +1,6 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
-    decode_unique_replay, origin_query, replay_fingerprint, unique_candidate, AmbiguousOrigin,
-    ReplayDecodeError, ReplayOrigin,
+    decode_unique_replay, origin_query, replay_fingerprint, replay_lookup_plan,
+    required_replay_filter, unique_candidate, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
@@ -57,5 +57,20 @@ verus! {
         let rejected = decode_unique_replay(Ok(Some(37u32)),
             |row: u32| -> (output: Result<u32, u32>) ensures output == Err(row), { Err(row) });
         assert(none == Ok(None) && many == Err(ReplayDecodeError::Ambiguous) && retained == Ok(Some(value)) && rejected == Err(ReplayDecodeError::Decode(37))); // checks decode_unique_replay_rule with admission_replay_client::linked_decode_unique_replay in admission_replay::replay_decoder_preserves_selected_success_and_error
+    }
+
+    pub fn linked_replay_lookup_plan(filter: u32) {
+        let plan = replay_lookup_plan(filter);
+        let example = replay_lookup_plan(37u32);
+        assert(plan.0 == filter && plan.1 == 2 && example == (37u32, 2i64)); // checks replay_lookup_plan_rule with admission_replay_client::linked_replay_lookup_plan in admission_replay::cursor_keeps_the_exact_filter_and_allows_duplicate_detection
+    }
+
+    pub fn linked_required_replay_filter(filter: u32) {
+        let kept = required_replay_filter(Some(filter));
+        let matched = required_replay_filter(Some(37u32));
+        let manual = required_replay_filter::<u32>(None);
+        let ghost exact = kept == Ok(filter) && matched == Ok(37)
+            && (manual matches Err(reason) && reason@ == "manual origin has no replay identity"@);
+        assert(exact); // checks required_replay_filter_rule with admission_replay_client::linked_required_replay_filter in admission_replay::only_a_durable_origin_has_an_explicit_replay_filter
     }
 }
