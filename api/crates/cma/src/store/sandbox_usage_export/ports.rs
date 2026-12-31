@@ -18,6 +18,7 @@ use cma_usage::{
     allocated_producer,
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
+    completeness_delivery,
 };
 use layer2_core::{
     sandbox::Sandbox,
@@ -353,6 +354,45 @@ impl CaptureStore {
         sequence: u64,
     ) -> Result<Option<String>, SandboxStoreError> {
         allocated_delivery::event_digest(self, stream, sequence)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+}
+
+impl CaptureStore {
+    // formal: core — Pass the existing switch, namespace and caller cursor. | completeness_delivery_rules::completeness_delivery_page
+    pub(crate) async fn completeness_delivery_page(
+        &self,
+        after: &str,
+    ) -> Result<Vec<String>, SandboxStoreError> {
+        completeness_delivery::delivery_page(
+            self,
+            self.completeness_enabled(),
+            self.namespace(),
+            after,
+        )
+        .await
+        .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Supply the original statement ID and destination to the verified custody path. | completeness_delivery_rules::completeness_claim_identity
+    pub(crate) async fn claim_completeness(
+        &self,
+        id: &str,
+        destination: &str,
+    ) -> Result<Option<CompletenessAttempt>, SandboxStoreError> {
+        completeness_delivery::claim(self, self.namespace(), id, destination)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Forward the exact attempt and outcome to the fenced finish. | completeness_delivery_rules::completeness_delivery_finish
+    pub(crate) async fn finish_completeness(
+        &self,
+        attempt: &CompletenessAttempt,
+        result: CompletenessResult,
+    ) -> Result<(), SandboxStoreError> {
+        completeness_delivery::finish(self, self.namespace(), attempt, result)
             .await
             .map_err(map_usage_transaction_error)
     }

@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules.rs
++++ b/src/completeness_delivery_rules.rs
+@@ -127,1 +127,1 @@
+-    true
++    false

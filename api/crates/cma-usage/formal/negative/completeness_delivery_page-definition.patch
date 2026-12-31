@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules_spec.rs
++++ b/src/completeness_delivery_rules_spec.rs
+@@ -32,1 +32,1 @@
+-        && page.after@ == after@ && page.separator == "/" && page.upper_suffix == "0" && page.limit == 32)
++        && page.after@ == after@ && page.separator == "/" && page.upper_suffix == "0")

@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules_spec.rs
++++ b/src/completeness_delivery_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    result == (actual_statement@ == statement@ && actual_namespace@ == namespace@
++    result ==> (actual_statement@ == statement@ && actual_namespace@ == namespace@

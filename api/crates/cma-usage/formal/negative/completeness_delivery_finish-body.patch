@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules.rs
++++ b/src/completeness_delivery_rules.rs
+@@ -159,1 +159,1 @@
+-            CompletenessFinish::DueAfter((seconds.clamp(1, 3600) * 1000) as u32)
++            CompletenessFinish::DueAfter((seconds.min(3600) * 1000) as u32)

@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules.rs
++++ b/src/completeness_delivery_rules.rs
+@@ -135,1 +135,1 @@
+-    now.checked_add(i64::from(delay))
++    now.checked_add(0)

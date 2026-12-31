@@ -4,11 +4,11 @@ use super::{
     *,
 };
 use crate::store::sandbox_events::TransactionEventError;
-use cma_usage::completeness_outcome_storage::{self as outcomes, OutcomeStoreError};
 use cma_usage::completeness_contract::{
     Basis, Boundary, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval,
     LifecycleSlice, Number, Owner, Position, Resource, Statement, MAX_ITEMS,
 };
+use cma_usage::completeness_outcome_storage::{self as outcomes, OutcomeStoreError};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
     bson::{spec::BinarySubtype, Binary},
@@ -17,8 +17,10 @@ use mongodb::{
 use serde_json::Value;
 
 mod backfill;
-mod delivery;
-pub(crate) use delivery::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
+use cma_usage::completeness_delivery::outbox_id;
+pub(crate) use cma_usage::completeness_delivery::{
+    CompletenessAttempt, CompletenessReceipt, CompletenessResult,
+};
 
 impl CaptureStore {
     // formal: core — Execute the verified outcome plan in the existing MongoDB session. | cma_usage::completeness_outcomes::outcome_write
@@ -68,10 +70,6 @@ impl CaptureStore {
 
 fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
     doc! {"usage_completeness_head_v1":format!("{}/{}/{minute:016x}/{basis:?}", hash(namespace.as_bytes()), stream)}
-}
-
-fn outbox_id(namespace: &str, id: &str) -> Document {
-    doc! {"usage_completeness_outbox_v1":format!("{}/{id}", hash(namespace.as_bytes()))}
 }
 
 fn statement_id(namespace: &str, source: &str, minute: u64, basis: Basis, revision: u64) -> String {

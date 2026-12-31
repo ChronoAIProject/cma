@@ -3154,6 +3154,62 @@ items = [
     "allocated_delivery_rules::DeliveryFinishPlan::delay",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Page, claim and finish completeness statements with retained receipt custody."
+items = [
+    "completeness_delivery",
+    "completeness_delivery::CompletenessAttempt",
+    "completeness_delivery::CompletenessAttempt::id",
+    "completeness_delivery::CompletenessAttempt::digest",
+    "completeness_delivery::CompletenessAttempt::payload",
+    "completeness_delivery::CompletenessAttempt::generation",
+    "completeness_delivery::CompletenessReceipt",
+    "completeness_delivery::CompletenessReceipt::statement_id",
+    "completeness_delivery::CompletenessReceipt::receipt_id",
+    "completeness_delivery::CompletenessReceipt::statement_digest",
+    "completeness_delivery::CompletenessReceipt::accepted_at_ms",
+    "completeness_delivery::CompletenessReceipt::custody",
+    "completeness_delivery::CompletenessReceipt::validates",
+    "completeness_delivery::CompletenessResult",
+    "completeness_delivery::outbox_id",
+    "completeness_delivery::delivery_page",
+    "completeness_delivery::claim",
+    "completeness_delivery::finish",
+    "completeness_delivery_rules",
+    "completeness_delivery_rules::completeness_receipt_custody",
+    "completeness_delivery_rules::completeness_claim_identity",
+    "completeness_delivery_rules::completeness_delivery_page",
+    "completeness_delivery_rules::completeness_scoped_id",
+    "completeness_delivery_rules::completeness_deadline",
+    "completeness_delivery_rules::completeness_delivery_finish",
+    "completeness_delivery_rules::COMPLETENESS_LEASE_MS",
+    "completeness_delivery_rules::CompletenessReceiptFields",
+    "completeness_delivery_rules::CompletenessReceiptFields::statement",
+    "completeness_delivery_rules::CompletenessReceiptFields::receipt",
+    "completeness_delivery_rules::CompletenessReceiptFields::digest",
+    "completeness_delivery_rules::CompletenessReceiptFields::accepted_at",
+    "completeness_delivery_rules::CompletenessReceiptFields::custody",
+    "completeness_delivery_rules::CompletenessDeliveryPage",
+    "completeness_delivery_rules::CompletenessDeliveryPage::namespace",
+    "completeness_delivery_rules::CompletenessDeliveryPage::after",
+    "completeness_delivery_rules::CompletenessDeliveryPage::separator",
+    "completeness_delivery_rules::CompletenessDeliveryPage::upper_suffix",
+    "completeness_delivery_rules::CompletenessDeliveryPage::limit",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome::Accepted",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome::Accepted::0",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome::Retry",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome::Retry::0",
+    "completeness_delivery_rules::CompletenessDeliveryOutcome::Hold",
+    "completeness_delivery_rules::CompletenessFinish",
+    "completeness_delivery_rules::CompletenessFinish::Accept",
+    "completeness_delivery_rules::CompletenessFinish::Accept::0",
+    "completeness_delivery_rules::CompletenessFinish::DueAfter",
+    "completeness_delivery_rules::CompletenessFinish::DueAfter::0",
+    "completeness_delivery_rules::CompletenessFinish::Hold",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."
