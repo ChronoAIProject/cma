@@ -6,21 +6,27 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use crate::store::schema::floor_indexes::{self, Index};
-
-pub(in crate::store) const COLLECTION: &str = "sandbox_credentials";
-const SANDBOX_CREDENTIALS: &str = COLLECTION;
+pub const COLLECTION: &str = "sandbox_credentials";
 const FLOOR: &str = "ordinary-work-writer-floor-v1";
 const RUNTIME_MIGRATION_FLOOR: &str = "runtime-migration-writer-floor-v1";
 const RUNTIME_IMAGE_ORIGIN_FLOOR: &str = "runtime-image-origin-writer-floor-v1";
 const MANAGED_MACHINE_ORIGIN_FLOOR: &str = "managed-machine-origin-writer-floor-v1";
 
-pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(), StoreError> {
-    let rows = database.collection::<Document>(SANDBOX_CREDENTIALS);
-    if floor_indexes::any(database, COLLECTION,
-        doc! {"document_schema_version":super::RENEWED_VERSION,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
-        Index::Versions,
-    ).await? {
+pub async fn verify(
+    database: &mongodb::Database,
+    renewed_version: i64,
+    migration_version: i64,
+    image_origin_version: i64,
+    machine_origin_version: i64,
+    any_version: impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
+) -> Result<(), StoreError> {
+    let rows = database.collection::<Document>(COLLECTION);
+    if any_version(
+        COLLECTION,
+        doc! {"document_schema_version":renewed_version,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
+    )
+    .await?
+    {
         return Err(StoreError::Malformed(
             "credential writer floor is not recognized".into(),
         ));
@@ -47,8 +53,8 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
             .await
             .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
         if issuance.is_some()
-            || has_version(database, "sandboxes", super::RENEWED_VERSION).await?
-            || has_version(database, "workspaces", super::RENEWED_VERSION).await?
+            || has_version(&any_version, "sandboxes", renewed_version).await?
+            || has_version(&any_version, "workspaces", renewed_version).await?
         {
             return Err(StoreError::Malformed(
                 "retained work writer floor is missing".into(),
@@ -69,7 +75,7 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
             ))
         }
         None => {
-            if has_version(database, "sandboxes", super::RUNTIME_MIGRATION_VERSION).await? {
+            if has_version(&any_version, "sandboxes", migration_version).await? {
                 return Err(StoreError::Malformed(
                     "runtime migration writer floor is missing".into(),
                 ));
@@ -79,36 +85,30 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
     for (id, envelope, expected) in [
         (
             RUNTIME_IMAGE_ORIGIN_FLOOR,
-            super::RUNTIME_IMAGE_ORIGIN_VERSION,
+            image_origin_version,
             runtime_image_origin_floor_document(),
         ),
         (
             MANAGED_MACHINE_ORIGIN_FLOOR,
-            super::MANAGED_MACHINE_ORIGIN_VERSION,
+            machine_origin_version,
             managed_machine_origin_floor_document(),
         ),
     ] {
-        verify_image_floor(database, &rows, id, envelope, expected).await?;
+        verify_image_floor(&any_version, &rows, id, envelope, expected).await?;
     }
     Ok(())
 }
 
 async fn has_version(
-    database: &mongodb::Database,
-    collection: &str,
+    any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
+    collection: &'static str,
     version: i64,
 ) -> Result<bool, StoreError> {
-    floor_indexes::any(
-        database,
-        collection,
-        doc! {"document_schema_version": version},
-        Index::Versions,
-    )
-    .await
+    any_version(collection, doc! {"document_schema_version": version}).await
 }
 
 async fn verify_image_floor(
-    database: &mongodb::Database,
+    any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
     rows: &Collection<Document>,
     id: &str,
     envelope: i64,
@@ -122,7 +122,7 @@ async fn verify_image_floor(
         Some(row) if row == expected => Ok(()),
         Some(_) => Err(StoreError::Malformed(format!("{id} is not recognized"))),
         None => {
-            if has_version(database, "sandboxes", envelope).await? {
+            if has_version(any_version, "sandboxes", envelope).await? {
                 return Err(StoreError::Malformed(format!("{id} is missing")));
             }
             Ok(())
@@ -140,18 +140,7 @@ fn floor_document() -> Document {
     doc! {"_id":FLOOR,"document_schema_version":3_i64,"protocol":"ordinary-work-renewed-v1"}
 }
 
-pub(in crate::store) async fn retain(
-    store: &crate::store::sandbox_mongo::MongoSandboxStore,
-    session: &mut ClientSession,
-) -> Result<(), mongodb::error::Error> {
-    let rows = store
-        .client
-        .database(&store.sandboxes.namespace().db)
-        .collection::<Document>(COLLECTION);
-    retain_rows(&rows, session).await
-}
-
-pub(in crate::store) async fn retain_rows(
+pub async fn retain_rows(
     rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
@@ -178,14 +167,10 @@ fn runtime_migration_floor_document() -> Document {
     "generation":-2_i64}
 }
 
-pub(in crate::store) async fn retain_runtime_migration(
-    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+pub async fn retain_runtime_migration(
+    rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    let rows = store
-        .client
-        .database(&store.sandboxes.namespace().db)
-        .collection::<Document>(COLLECTION);
     rows.update_one(
         runtime_migration_floor_document(),
         doc! {"$setOnInsert":runtime_migration_floor_document()},
@@ -206,29 +191,25 @@ fn managed_machine_origin_floor_document() -> Document {
     "protocol":"managed-machine-origin-v1","generation":-4_i64}
 }
 
-pub(in crate::store) async fn retain_runtime_image_origin(
-    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+pub async fn retain_runtime_image_origin(
+    rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    retain_image_floor(store, session, runtime_image_origin_floor_document()).await
+    retain_image_floor(rows, session, runtime_image_origin_floor_document()).await
 }
 
-pub(in crate::store) async fn retain_managed_machine_origin(
-    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+pub async fn retain_managed_machine_origin(
+    rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    retain_image_floor(store, session, managed_machine_origin_floor_document()).await
+    retain_image_floor(rows, session, managed_machine_origin_floor_document()).await
 }
 
 async fn retain_image_floor(
-    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+    rows: &Collection<Document>,
     session: &mut ClientSession,
     floor: Document,
 ) -> Result<(), mongodb::error::Error> {
-    let rows = store
-        .client
-        .database(&store.sandboxes.namespace().db)
-        .collection::<Document>(COLLECTION);
     if rows
         .find_one(floor.clone())
         .session(&mut *session)
