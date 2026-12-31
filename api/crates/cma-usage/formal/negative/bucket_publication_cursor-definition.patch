@@ -6,4 +6,4 @@
 -    } else {
 -        seq![BucketCursorKind::Summary]
 -    }
-+    result.len() == if has_partial { 2 } else { 1 }
++    result.len() == if has_partial { 2nat } else { 1nat }
