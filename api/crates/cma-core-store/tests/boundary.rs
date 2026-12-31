@@ -1029,3 +1029,22 @@ mod agent_log_seal_metadata;
 
 #[path = "boundary/agent_log_metadata_point.rs"]
 mod agent_log_metadata_point;
+
+#[test]
+fn isolated_epoch_record_keeps_client_and_reaper_custody() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::{epoch_record, ClientSource};
+
+    let owned = epoch_record(41, ClientSource::Isolated(("new client", "reaper")));
+    assert_eq!(owned.epoch, 41);
+    assert_eq!(owned.client, "new client");
+    assert!(owned.owns_client);
+    assert_eq!(owned.reaper, Some("reaper"));
+    assert!(!owned.retired);
+
+    let borrowed = epoch_record::<_, &str>(42, ClientSource::Fallback("shared client"));
+    assert_eq!(borrowed.epoch, 42);
+    assert_eq!(borrowed.client, "shared client");
+    assert!(!borrowed.owns_client);
+    assert_eq!(borrowed.reaper, None);
+    assert!(!borrowed.retired);
+}

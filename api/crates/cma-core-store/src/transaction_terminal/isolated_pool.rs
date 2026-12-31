@@ -15,9 +15,9 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    checkout_plan, epoch_build_source, handoff_retired_client, initial_pool_state, prebuild_epoch,
-    retired_queue_plan, retirement_access, rotation_plan, ClientSource, PoolState,
-    RetirementAccess,
+    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state,
+    prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan, ClientSource,
+    EpochRecord, PoolState, RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -265,24 +265,27 @@ pub struct IsolatedClientEpoch {
 }
 
 impl IsolatedClientEpoch {
+    // formal: core — Start the original isolated client and its reaper under the requested epoch. | MongoDB client | Apply the owned record with an empty session queue. | transaction_terminal::isolated_pool_rules::epoch_record
     fn isolated(epoch: u64, client: Client, reaper: Arc<RetiredClientReaper>) -> Self {
-        Self {
+        Self::from_record(epoch_record(
             epoch,
-            client: Some(client),
-            owns_client: true,
-            reaper: Some(reaper),
-            retired: AtomicBool::new(false),
-            retired_sessions: Mutex::new(Vec::new()),
-        }
+            ClientSource::Isolated((client, reaper)),
+        ))
     }
 
+    // formal: core — Start the original borrowed client without ownership or a reaper. | MongoDB client | Apply the fallback record with an empty session queue. | transaction_terminal::isolated_pool_rules::epoch_record
     fn fallback(epoch: u64, client: Client) -> Self {
+        Self::from_record(epoch_record(epoch, ClientSource::Fallback(client)))
+    }
+
+    // formal: no decision — Install the recorded values and create the empty retired session queue.
+    fn from_record(record: EpochRecord<Client, Arc<RetiredClientReaper>>) -> Self {
         Self {
-            epoch,
-            client: Some(client),
-            owns_client: false,
-            reaper: None,
-            retired: AtomicBool::new(false),
+            epoch: record.epoch,
+            client: Some(record.client),
+            owns_client: record.owns_client,
+            reaper: record.reaper,
+            retired: AtomicBool::new(record.retired),
             retired_sessions: Mutex::new(Vec::new()),
         }
     }

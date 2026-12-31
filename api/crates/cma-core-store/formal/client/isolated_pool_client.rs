@@ -1,10 +1,17 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    checkout_plan, epoch_build_source, handoff_retired_client, initial_pool_state, prebuild_epoch,
-    retired_queue_plan, retirement_access, rotation_plan, ClientSource,
+    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state,
+    prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan, ClientSource,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn initial_record_owns_only_the_isolated_client(epoch: u64, client: u64, reaper: u64) {
+    let isolated = epoch_record(epoch, ClientSource::Isolated((client, reaper)));
+    let borrowed = epoch_record::<u64, u64>(epoch, ClientSource::Fallback(client));
+    assert(isolated.epoch == epoch && isolated.client == client && !isolated.retired && isolated.owns_client && isolated.reaper == Some(reaper)); // checks epoch_record_rule with initial_record_owns_only_the_isolated_client in isolated_epoch_record_keeps_client_and_reaper_custody
+    assert(borrowed.epoch == epoch && borrowed.client == client && !borrowed.retired && !borrowed.owns_client && borrowed.reaper is None);
+}
 
 pub fn factory_dispatch_keeps_the_requested_epoch_and_source(epoch: u64, factory: u64, client: u64) {
     let isolated = ClientSource::<u64, u64>::Isolated(factory);

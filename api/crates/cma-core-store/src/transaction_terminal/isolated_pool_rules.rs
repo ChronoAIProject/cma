@@ -12,6 +12,30 @@ pub enum ClientSource<I, F> {
     Fallback(F),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct EpochRecord<C, R> {
+    pub epoch: u64,
+    pub client: C,
+    pub owns_client: bool,
+    pub reaper: Option<R>,
+    pub retired: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures epoch_record_rule(epoch, source, record)))]
+pub fn epoch_record<C, R>(epoch: u64, source: ClientSource<(C, R), C>) -> EpochRecord<C, R> {
+    let (client, owns_client, reaper) = match source {
+        ClientSource::Isolated((client, reaper)) => (client, true, Some(reaper)),
+        ClientSource::Fallback(client) => (client, false, None),
+    };
+    EpochRecord {
+        epoch,
+        client,
+        owns_client,
+        reaper,
+        retired: false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures epoch_build_source_rule(source, epoch, plan)))]
 pub fn epoch_build_source<I, F>(
     source: &ClientSource<I, F>,
