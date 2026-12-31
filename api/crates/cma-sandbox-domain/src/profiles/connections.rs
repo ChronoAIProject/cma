@@ -35,36 +35,20 @@ impl SandboxProfileContent {
 
     /// Existing sandboxes retain their admitted grants, including explicit
     /// integration additions and the legacy managed route until migrated.
+    // formal: core — Select and extend the actual granted scopes, then append the checked model route. | profiles::connection_rules::profile_grant_integrations
     pub fn connection_services_for_grants(&self, grants: &[ServiceId]) -> Vec<ServiceId> {
         let provider = self.agent_provider.connection_services();
-        let mut services = self
-            .integration_connection_services()
-            .into_iter()
-            .filter(|service| grants.contains(service))
-            .collect::<Vec<_>>();
-        for service in grants
-            .iter()
-            .filter(|service| !provider.contains(service.as_str()))
-        {
-            if !services.contains(service) {
-                services.push(service.clone());
-            }
-        }
-        use super::rules::{model_connection, ModelConnection};
-        let provider = match model_connection(
-            self.model_access == ModelAccess::OwnCredentials,
-            grants
-                .iter()
-                .any(|service| service.as_str() == provider.managed),
-            grants
-                .iter()
-                .any(|service| service.as_str() == provider.legacy_managed),
-        ) {
-            ModelConnection::Subscription => provider.subscription,
-            ModelConnection::Managed => provider.managed,
-            ModelConnection::LegacyManaged => provider.legacy_managed,
-        };
-        services.push(ServiceId::new(provider));
+        let mut services = super::connection_rules::profile_grant_integrations(
+            self.service_scopes(),
+            grants,
+            provider,
+        );
+        super::connection_rules::append_profile_grant_model_requirement(
+            &mut services,
+            self.model_access,
+            provider,
+            grants,
+        );
         services
     }
 

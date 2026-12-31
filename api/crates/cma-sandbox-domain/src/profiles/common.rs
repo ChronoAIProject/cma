@@ -5,15 +5,20 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("visibility_spec.rs");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ProfileVisibility {
     Private,
     Public,
 }
 
 impl ProfileVisibility {
+    #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures profile_visibility_tag(self, tag)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Private => "private",

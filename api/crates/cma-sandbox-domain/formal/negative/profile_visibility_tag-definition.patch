@@ -1,0 +1,11 @@
+--- a/src/profiles/visibility_spec.rs
++++ b/src/profiles/visibility_spec.rs
+@@ -2,7 +2,7 @@
+
+ pub open spec fn profile_visibility_tag(visibility: ProfileVisibility, tag: &str) -> bool {
+     match visibility {
+-        ProfileVisibility::Private => tag@ == "private"@,
++        ProfileVisibility::Private => true,
+         ProfileVisibility::Public => tag@ == "public"@,
+     }
+ }

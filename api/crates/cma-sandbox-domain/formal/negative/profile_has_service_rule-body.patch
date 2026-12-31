@@ -1,0 +1,7 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -71,3 +71,3 @@
+         if grants[index].as_str() == service {
+-            return true;
++            return false;
+         }

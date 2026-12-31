@@ -1,0 +1,7 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -93,3 +93,3 @@
+     ) {
+-        super::rules::ModelConnection::Subscription => provider.subscription,
++        super::rules::ModelConnection::Subscription => provider.managed,
+         super::rules::ModelConnection::Managed => provider.managed,

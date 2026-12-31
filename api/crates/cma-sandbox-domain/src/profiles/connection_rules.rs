@@ -56,3 +56,146 @@ pub fn append_profile_model_requirement(
     };
     services.push(ServiceId(service.to_owned()));
 }
+
+/// Check exact service text in the actual retained grant identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures profile_has_service_rule(grants@, service, found)))]
+pub fn profile_has_service(grants: &[ServiceId], service: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= grants.len(),
+            forall|prior: int| 0 <= prior < index ==> (#[trigger] grants@[prior]).0@ != service@,
+        decreases grants.len() - index,
+    ))]
+    while index < grants.len() {
+        if grants[index].as_str() == service {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Append the original provider route after interpreting actual historic grants.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures profile_grant_model_requirement_added(
+    old(services)@, access, provider, grants@, final(services)@
+)))]
+pub fn append_profile_grant_model_requirement(
+    services: &mut Vec<ServiceId>,
+    access: ModelAccess,
+    provider: ModelConnectionServices,
+    grants: &[ServiceId],
+) {
+    let model = match super::rules::model_connection(
+        matches!(access, ModelAccess::OwnCredentials),
+        profile_has_service(grants, provider.managed),
+        profile_has_service(grants, provider.legacy_managed),
+    ) {
+        super::rules::ModelConnection::Subscription => provider.subscription,
+        super::rules::ModelConnection::Managed => provider.managed,
+        super::rules::ModelConnection::LegacyManaged => provider.legacy_managed,
+    };
+    services.push(ServiceId(model.to_owned()));
+}
+
+/// Keep the authorized profile scopes, then add each remaining grant once in grant order.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures profile_grant_integrations_rule(
+    scopes@, grants@, provider, selected@
+)))]
+pub fn profile_grant_integrations(
+    scopes: &[ServiceId],
+    grants: &[ServiceId],
+    provider: ModelConnectionServices,
+) -> Vec<ServiceId> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= scopes.len(),
+            selected@.map_values(|service: ServiceId| service.0@)
+                == scoped_grant_names(scopes@.take(index as int), grants@, provider),
+        decreases scopes.len() - index,
+    ))]
+    while index < scopes.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = selected@; }
+        let service = scopes[index].as_str();
+        let include = !provider.contains(service) && profile_has_service(grants, service);
+        if include {
+            selected.push(ServiceId(service.to_owned()));
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let project = |row: ServiceId| row.0@;
+            let included = |row: ServiceId| !provider_service(provider, row.0@)
+                && service_in(grants@, row.0@);
+            let prefix = scopes@.take(index as int);
+            let row = scopes@[index as int];
+            let next = scopes@.take(index as int + 1);
+            assert(row.0@ == service@);
+            assert(include == included(row));
+            assert(next =~= prefix.push(row));
+            prefix.lemma_filter_push(row, included);
+            if include {
+                assert(next.filter(included) =~= prefix.filter(included).push(row));
+                assert(next.filter(included).map_values(project)
+                    =~= prefix.filter(included).map_values(project).push(service@));
+                assert(selected@.map_values(project) =~= before.map_values(project).push(service@));
+            } else {
+                assert(next.filter(included) =~= prefix.filter(included));
+                assert(selected@ == before);
+            }
+        }
+        index += 1;
+    }
+
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(scopes@.take(index as int) =~= scopes@); }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= grants.len(),
+            selected@.map_values(|service: ServiceId| service.0@)
+                == add_remaining_grants(scoped_grant_names(scopes@, grants@, provider),
+                    grants@.take(index as int), provider),
+        decreases grants.len() - index,
+    ))]
+    while index < grants.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = selected@; }
+        let service = grants[index].as_str();
+        let append = !provider.contains(service) && !profile_has_service(&selected, service);
+        if append {
+            selected.push(ServiceId(service.to_owned()));
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let project = |row: ServiceId| row.0@;
+            let initial = scoped_grant_names(scopes@, grants@, provider);
+            let prefix = grants@.take(index as int);
+            let next = grants@.take(index as int + 1);
+            let row = grants@[index as int];
+            assert(row.0@ == service@);
+            assert(next =~= prefix.push(row));
+            assert(next.drop_last() =~= prefix);
+            assert(next.last() == row);
+            service_projection_membership(before, service@);
+            assert(append == (!provider_service(provider, service@)
+                && !before.map_values(project).contains(service@)));
+            reveal_with_fuel(add_remaining_grants, 2);
+            if append {
+                assert(add_remaining_grants(initial, next, provider)
+                    =~= add_remaining_grants(initial, prefix, provider).push(service@));
+                assert(selected@.map_values(project) =~= before.map_values(project).push(service@));
+            } else {
+                assert(add_remaining_grants(initial, next, provider)
+                    == add_remaining_grants(initial, prefix, provider));
+                assert(selected@ == before);
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(grants@.take(index as int) =~= grants@); }
+    selected
+}
