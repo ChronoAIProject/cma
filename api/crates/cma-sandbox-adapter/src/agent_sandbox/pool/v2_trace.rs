@@ -163,7 +163,7 @@ impl PoolReconcileTrace {
         ))]
         for index in 0..writes.len() {
             #[cfg(verus_keep_ghost)]
-            let ghost previous = output@;
+            let previous: Ghost<Seq<char>> = verus_exec_expr!(Ghost(output@));
             if index > 0 {
                 output.push_str(",");
             }
@@ -176,9 +176,9 @@ impl PoolReconcileTrace {
                 reveal_with_fuel(pool_trace_labels, 2);
                 assert(label@ == pool_provider_label(writes@[index as int]));
                 if index == 0 {
-                    assert(previous =~= Seq::<char>::empty());
+                    assert(previous@ =~= Seq::<char>::empty());
                 } else {
-                    assert(previous == pool_trace_labels(writes@, index as int));
+                    assert(previous@ == pool_trace_labels(writes@, index as int));
                 }
                 assert(output@ =~= pool_trace_labels(writes@, index as int + 1));
             }
