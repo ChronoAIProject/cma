@@ -79,6 +79,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: no decision — Box the Agent creation future and forward its original arguments.
     fn create_agent<'a>(
         &'a self,
         launch: Launch,
@@ -167,6 +168,7 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Use rules::worker_fence with the current Launch, then record the supplied Agent ID and reuse tag before committing.
     async fn record_agent(
         &self,
         mut launch: Launch,
@@ -324,6 +326,7 @@ impl LaunchWorker {
         Ok(Some(agent))
     }
 
+    // formal: no decision — Forward the unchanged Launch and the fixed invalid-Agent refusal to settlement.
     async fn fail_invalid_agent(
         &self,
         launch: Launch,
