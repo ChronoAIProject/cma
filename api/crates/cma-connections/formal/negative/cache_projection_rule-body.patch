@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1905 +1905 @@
+-        CacheUpdate::Clear => Ok(CacheUpdate::Clear),
++        CacheUpdate::Clear => Ok(CacheUpdate::Keep),

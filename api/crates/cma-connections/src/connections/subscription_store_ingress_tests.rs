@@ -120,6 +120,10 @@ fn copied_record_and_secret_outlive_their_source_and_intermediate_clones() {
         .unwrap()
         .unwrap();
     assert_eq!(source.cache.as_ref().unwrap(), &*cache);
+    assert_eq!(
+        cache.requested_bytes(),
+        sizing::shared_owner_bytes::<SecretValue>() + 15_360
+    );
     assert_ne!(
         source.cache.as_ref().unwrap().expose().as_ptr(),
         cache.expose().as_ptr()

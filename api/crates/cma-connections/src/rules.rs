@@ -1880,3 +1880,56 @@ pub fn subscription_cache_changed(original: Option<&str>, current: &str) -> bool
         None => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_cache_copy_rule(owner, bytes, result)))]
+pub fn subscription_cache_copy_bytes(owner: usize, bytes: usize) -> Option<usize> {
+    allocation_bytes(owner as u128 + bytes as u128)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires cache_projection_available(change, project),
+    ensures cache_projection_rule(change, project, result),
+))]
+pub fn project_cache_update<'a, T, U, E, F>(
+    change: CacheUpdate<'a, T>,
+    project: F,
+) -> Result<CacheUpdate<'a, U>, E>
+where
+    F: FnOnce(&'a T) -> Result<&'a U, E>,
+{
+    match change {
+        CacheUpdate::Replace(cache) => match project(cache) {
+            Ok(payload) => Ok(CacheUpdate::Replace(payload)),
+            Err(error) => Err(error),
+        },
+        CacheUpdate::Clear => Ok(CacheUpdate::Clear),
+        CacheUpdate::Keep => Ok(CacheUpdate::Keep),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum RefreshSourceFailure<D, S> {
+    Domain(D),
+    Source(S),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmittedRefreshOutcome<T, D, S> {
+    Tokens(T),
+    Domain(D),
+    Source(S),
+    TimedOut,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preserve_refresh_result_rule(observed, result)))]
+pub fn preserve_refresh_result<T, D, S>(
+    observed: Option<Result<T, RefreshSourceFailure<D, S>>>,
+) -> AdmittedRefreshOutcome<T, D, S> {
+    match observed {
+        Some(Ok(tokens)) => AdmittedRefreshOutcome::Tokens(tokens),
+        Some(Err(RefreshSourceFailure::Domain(error))) => AdmittedRefreshOutcome::Domain(error),
+        Some(Err(RefreshSourceFailure::Source(error))) => AdmittedRefreshOutcome::Source(error),
+        None => AdmittedRefreshOutcome::TimedOut,
+    }
+}

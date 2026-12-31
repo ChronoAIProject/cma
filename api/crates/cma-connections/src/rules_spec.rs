@@ -1051,4 +1051,45 @@ pub open spec fn subscription_cache_changed_rule(
     result == (original is Some && original->Some_0@ != current@)
 }
 
+
+pub open spec fn subscription_cache_copy_rule(owner: usize, bytes: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(owner as int + bytes as int, result)
+}
+
+#[verifier::prophetic]
+pub open spec fn cache_projection_available<'a, T, U, E, F: FnOnce(&'a T) -> Result<&'a U, E>>(
+    change: CacheUpdate<'a, T>, project: F,
+) -> bool {
+    match change {
+        CacheUpdate::Replace(cache) => project.requires((cache,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn cache_projection_rule<'a, T, U, E, F: FnOnce(&'a T) -> Result<&'a U, E>>(
+    change: CacheUpdate<'a, T>, project: F, result: Result<CacheUpdate<'a, U>, E>,
+) -> bool {
+    &&& (change is Clear) ==> (result is Ok && result->Ok_0 is Clear)
+    &&& (change is Keep) ==> (result is Ok && result->Ok_0 is Keep)
+    &&& (change is Replace) ==> match result {
+        Ok(CacheUpdate::Replace(payload)) => project.ensures((change->Replace_0,), Ok(payload)),
+        Err(error) => project.ensures((change->Replace_0,), Err(error)),
+        _ => false,
+    }
+}
+
+pub open spec fn preserve_refresh_result_rule<T, D, S>(
+    observed: Option<Result<T, RefreshSourceFailure<D, S>>>, result: AdmittedRefreshOutcome<T, D, S>,
+) -> bool {
+    let completed = observed->Some_0;
+    &&& (result is TimedOut) <==> (observed is None)
+    &&& (observed is Some && completed is Ok)
+        ==> (result is Tokens && result->Tokens_0 == completed->Ok_0)
+    &&& (observed is Some && completed is Err && completed->Err_0 is Domain)
+        ==> (result is Domain && result->Domain_0 == completed->Err_0->Domain_0)
+    &&& (observed is Some && completed is Err && completed->Err_0 is Source)
+        ==> (result is Source && result->Source_0 == completed->Err_0->Source_0)
+}
+
 }

@@ -44,6 +44,7 @@ impl RecordChange<'_> {
 impl SubscriptionRecord {
     /// The caller owns unique holder generation; this admits only its new copy
     /// and candidate record. A candidate cannot authorize its own CAS write.
+    // formal: blocked — SharedOwned observes exact record and holder domains and retains the admitted candidate. admitted_refresh_claim checks both before the proved RecordChange plan or construction. | record_holder_and_replacement_cache_require_the_same_root_and_attachment
     pub(in crate::connections) fn claim_admitted(
         source: &SharedOwned<Self>,
         holder: &SharedOwned<String>,
@@ -63,20 +64,17 @@ impl SubscriptionRecord {
 
     /// The shared engine selects cache replacement, clearing or preservation
     /// only after its existing incarnation and holder checks.
+    // formal: blocked — SharedOwned opens the retained source and replacement after their exact domain checks. project_cache_update preserves Replace, Clear or Keep before the proved candidate transition. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
     pub(in crate::connections) fn finish_admitted(
         source: &SharedOwned<Self>,
         cache: CacheUpdate<'_, SharedOwned<SecretValue>>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<SharedOwned<Self>, AdmissionRefusal> {
         require_local(source.shares_custody_domain(policy))?;
-        let cache = match cache {
-            CacheUpdate::Replace(cache) => {
-                require_local(cache.shares_custody_domain(policy))?;
-                CacheUpdate::Replace(&**cache)
-            }
-            CacheUpdate::Clear => CacheUpdate::Clear,
-            CacheUpdate::Keep => CacheUpdate::Keep,
-        };
+        let cache = crate::rules::project_cache_update(cache, |cache| {
+            require_local(cache.shares_custody_domain(policy))?;
+            Ok::<_, AdmissionRefusal>(&**cache)
+        })?;
         RecordChange::Finish(cache).initialize(source, policy)
     }
 }
@@ -92,6 +90,7 @@ impl RecordChange<'_> {
     }
 }
 
+// formal: core — Refuse when the adapter domain observation does not match. | rules::owned_payload
 fn require_local(local: bool) -> Result<(), AdmissionRefusal> {
     crate::rules::owned_payload(local, ()).ok_or(AdmissionRefusal::InvalidPlan {
         phase: "subscription refresh candidate ownership",

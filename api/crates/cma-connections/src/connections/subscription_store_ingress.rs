@@ -6,11 +6,12 @@ use layer3_adapter::ingress_budget::{
 
 use super::SubscriptionRecord;
 use crate::connections::ingress_plan;
-use crate::rules::{record_copy_bytes, RecordCopySizes};
+use crate::rules::{record_copy_bytes, subscription_cache_copy_bytes, RecordCopySizes};
 use cma_auth::SecretValue;
 
 impl SubscriptionRecord {
     /// This admits only the new snapshot, never a preceding legacy store read.
+    // formal: blocked — SharedOwned exposes the source domain and initializes the record clone. owned_payload and record_copy_bytes gate same-domain admission at the record's peak. | admitted_record_copy_preserves_every_optional_field_and_authority
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "admitted subscription refresh integration")
@@ -26,6 +27,7 @@ impl SubscriptionRecord {
 
     /// The decoder receives a separately retained secret without extracting or
     /// prematurely releasing the record's cache. SecretValue keeps zeroization.
+    // formal: blocked — SharedOwned initializes an independently budgeted SecretValue. owned_payload and subscription_cache_copy_bytes verify the domain and exact present-cache charge. | foreign_root_and_sibling_attachment_refuse_even_an_absent_cache
     pub(in crate::connections) fn cache_admitted(
         source: &SharedOwned<Self>,
         policy: &IngressOwnershipPolicy,
@@ -37,12 +39,12 @@ impl SubscriptionRecord {
             .map(|cache| {
                 let storage = policy.admit(
                     IngressClass::Data,
-                    AllocationPlan::checked(
+                    ingress_plan(
                         "subscription cache copy",
-                        &[
+                        subscription_cache_copy_bytes(
                             sizing::shared_owner_bytes::<SecretValue>(),
                             cache.expose().len(),
-                        ],
+                        ),
                     )?,
                 )?;
                 Ok(storage.initialize(|| cache.clone()))
@@ -51,6 +53,7 @@ impl SubscriptionRecord {
     }
 }
 
+// formal: core — Accept the adapter root and attachment observation only when both match. | rules::owned_payload
 fn require_owner(
     source: &SharedOwned<SubscriptionRecord>,
     policy: &IngressOwnershipPolicy,

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1092,4 +1092,4 @@
+-        ==> (result is Source && result->Source_0 == completed->Err_0->Source_0)
+-}
+-
+-}
++        ==> (result is Source)
++}
++
++}

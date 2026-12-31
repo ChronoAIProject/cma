@@ -13,13 +13,12 @@ use crate::connections::{
 
 #[path = "subscriptions_refresh_custody.rs"]
 mod custody;
+use crate::rules::{
+    preserve_refresh_result, project_cache_update, AdmittedRefreshOutcome, RefreshSourceFailure,
+};
 use custody::{check, invalid, source, Retained};
 
-#[derive(Debug)]
-enum Error {
-    Domain(SubscriptionError),
-    Source(AdmittedError),
-}
+type Error = RefreshSourceFailure<SubscriptionError, AdmittedError>;
 
 impl From<SubscriptionError> for Error {
     fn from(error: SubscriptionError) -> Self {
@@ -51,6 +50,7 @@ struct Admitted<'a> {
     policy: IngressOwnershipPolicy,
 }
 
+// formal: blocked — AdmittedOperation and Tokio timeout allocate and run the original bounded refresh. The domain checks precede allocation, and preserve_refresh_result keeps both error categories and the original token owner. | input_domains_require_exact_root_and_optional_attachment
 pub(in crate::connections::subscriptions) fn tokens<'a>(
     manager: &'a CodexSubscriptions,
     owner: &'a SharedOwned<SubjectId>,
@@ -74,19 +74,21 @@ pub(in crate::connections::subscriptions) fn tokens<'a>(
         IngressClass::Data,
         AllocationPlan::checked("subscription refresh orchestration", &[0])?,
         move |scope| async move {
-            let result = tokio::time::timeout(
+            let completed = tokio::time::timeout(
                 super::super::REFRESH_BUDGET,
                 super::tokens_within(&port, owner, force, previous_account.map(|p| p.as_str())),
             )
-            .await
-            .unwrap_or(Err(Error::Domain(SubscriptionError::Unavailable)));
-            let result = match result {
-                Ok(tokens) => {
+            .await;
+            let result = match preserve_refresh_result(completed.ok()) {
+                AdmittedRefreshOutcome::Tokens(tokens) => {
                     check(&tokens.0, &port.policy)?;
                     Ok(tokens.0)
                 }
-                Err(Error::Domain(error)) => Err(error),
-                Err(Error::Source(error)) => return Err(custody::error(error, &port.policy)),
+                AdmittedRefreshOutcome::Domain(error) => Err(error),
+                AdmittedRefreshOutcome::Source(error) => {
+                    return Err(custody::error(error, &port.policy))
+                }
+                AdmittedRefreshOutcome::TimedOut => Err(SubscriptionError::Unavailable),
             };
             Ok(scope.initialize_owned(|| result))
         },
@@ -103,9 +105,10 @@ impl RefreshPort for Admitted<'_> {
         matches!(error, Error::Domain(SubscriptionError::SignInRequired))
     }
 
+    // formal: blocked — SharedOwned supplies the retained SubjectId and the async SubscriptionStore supplies its record. subscription_record_owner compares the exact subjects before polling; source and check preserve the envelope and retained record domains. | engine_owner_must_match_the_retained_owned_identity
     async fn get(&self, owner: &SubjectId) -> Result<Option<Self::Record>, Error> {
         check(self.owner, &self.policy)?;
-        if owner != &**self.owner {
+        if !crate::rules::subscription_record_owner(owner.as_str(), Some(self.owner.as_str())) {
             return Err(invalid().into());
         }
         let result = source(
@@ -129,18 +132,22 @@ impl RefreshPort for Admitted<'_> {
         self.decode_cache(&self.retain_cache(record)?)
     }
 
+    // formal: blocked — The budgeted cache allocation is checked by cache_admitted. refresh_cached_value returns the retained original payload or the existing sign-in refusal. | matching_envelopes_do_not_certify_nested_records_or_caches
     fn retain_cache(&self, record: &Self::Record) -> Result<Self::Cache, Error> {
-        SubscriptionRecord::cache_admitted(&record.0, &self.policy)?
-            .map(Retained)
-            .ok_or_else(|| SubscriptionError::SignInRequired.into())
+        crate::rules::refresh_cached_value(
+            SubscriptionRecord::cache_admitted(&record.0, &self.policy)?.map(Retained),
+            SubscriptionError::SignInRequired.into(),
+        )
     }
 
+    // formal: blocked — The Serde/Base64 decoder allocates the admitted tokens, and SharedOwned supplies their exact custody domain to owned_payload. | final_tokens_keep_the_attachment_after_inputs_and_source_drop
     fn decode_cache(&self, cache: &Self::Cache) -> Result<Self::Tokens, Error> {
         let tokens = SubscriptionTokens::from_native_cache_admitted(&cache.0, &self.policy)?;
         check(&tokens, &self.policy)?;
         Ok(Retained(tokens))
     }
 
+    // formal: blocked — SharedOwned, allocation admission and Uuid supply a checked source and admitted holder. The candidate delegates domain and authority preservation to claim_admitted. | pressure_refuses_holder_cache_candidate_and_decoder_before_effects
     fn claim(
         &self,
         record: &Self::Record,
@@ -165,16 +172,13 @@ impl RefreshPort for Admitted<'_> {
         )?))
     }
 
+    // formal: blocked — SharedOwned supplies the retained cache. project_cache_update preserves the action and passes the same cache to the checked candidate constructor. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
     fn finish(
         &self,
         record: &Self::Record,
         cache: CacheUpdate<'_, Self::Cache>,
     ) -> Result<Self::Record, Error> {
-        let cache = match cache {
-            CacheUpdate::Replace(value) => CacheUpdate::Replace(&value.0),
-            CacheUpdate::Clear => CacheUpdate::Clear,
-            CacheUpdate::Keep => CacheUpdate::Keep,
-        };
+        let cache = project_cache_update(cache, |value| Ok::<_, Error>(&value.0))?;
         Ok(Retained(SubscriptionRecord::finish_admitted(
             &record.0,
             cache,
@@ -182,6 +186,7 @@ impl RefreshPort for Admitted<'_> {
         )?))
     }
 
+    // formal: blocked — The async SubscriptionStore CAS and SharedOwned supply the two input domains and the result envelope. check and source gate polling and preserve the unclassified write result. | source_write_failures_keep_their_category_and_stop_after_one_attempt
     async fn replace(&self, expected: &Self::Record, next: Self::Record) -> Result<bool, Error> {
         check(&expected.0, &self.policy)?;
         check(&next.0, &self.policy)?;
@@ -195,6 +200,7 @@ impl RefreshPort for Admitted<'_> {
         (*result).map_err(Into::into)
     }
 
+    // formal: blocked — The native adapter supplies the returned cache and its SharedOwned domain. source and check gate polling and retain that exact cache, with domain errors passed back to the engine. | matching_envelopes_do_not_certify_nested_records_or_caches
     async fn refresh(&self, record: &Self::Record) -> Result<Self::Cache, Error> {
         let cache = self.retain_cache(record)?;
         let result = source(

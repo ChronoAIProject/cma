@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1932 +1932 @@
+-        Some(Err(RefreshSourceFailure::Source(error))) => AdmittedRefreshOutcome::Source(error),
++        Some(Err(RefreshSourceFailure::Source(_))) => AdmittedRefreshOutcome::TimedOut,
