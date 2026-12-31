@@ -8,8 +8,9 @@ use crate::failure::Result;
 use crate::mutation_journal::Record;
 use crate::mutation_ledger::import::HeldImport;
 use cma_runtime::retirement_stage_rules::{
-    artifact_file_unchanged, artifact_paths_overlap, stage_database_pair_unchanged,
-    stage_generation, staged_process_record,
+    artifact_file_unchanged, artifact_paths_overlap, stage_after_fill,
+    stage_database_pair_unchanged, stage_generation, stage_process_total, staged_process_record,
+    StageFill,
 };
 
 pub(super) const PAGES: u32 = 1024 * 1024 * 1024 / 4096;
@@ -34,6 +35,7 @@ pub(super) async fn create(
     create_checked(config, plan, expected, destination, PAGES, |_| Ok(())).await
 }
 
+// formal: core — Validate the input and output separation, abort on failed initialization and compare the retained identities at publication. | retirement_stage_rules::stage_after_fill
 pub(super) async fn create_checked(
     config: RuntimeConfig,
     plan_path: &Path,
@@ -81,10 +83,11 @@ pub(super) async fn create_checked(
         Ok((original_directory, original_file, expected_processes))
     }
     .await;
-    let (original_directory, original_file, expected_processes) = match initialized {
-        Ok(verified) => verified,
-        Err(error) => return store.abort(error).await,
-    };
+    let (original_directory, original_file, expected_processes) =
+        match stage_after_fill(initialized) {
+            StageFill::Finish(verified) => verified,
+            StageFill::Abort(error) => return store.abort(error).await,
+        };
     let mut summary = store.finish(expected_processes).await?;
     let inventory_digest = plan.inventory.digest.clone();
     drop(analysis);
@@ -151,6 +154,7 @@ pub(super) async fn create_checked(
     Ok(summary)
 }
 
+// formal: core — Replay the retained journal under its own scope and count only the process verifications selected by the rule. | retirement_stage_rules::staged_process_record
 async fn fill(
     store: &HeldImport,
     config: &RuntimeConfig,
@@ -189,7 +193,10 @@ async fn fill(
     let mut verification = Budget::new(budget.remaining_limits()?);
     for (scope, index) in processes {
         let bytes = plan.inventory.read(index, &mut verification)?;
-        expected_processes += u64::from(store.verify_process(scope, bytes).await?);
+        let verified = store.verify_process(scope, bytes).await?;
+        // The list is bounded by the retained inventory's entry budget.
+        expected_processes =
+            stage_process_total(expected_processes, verified).ok_or_else(invalid)?;
     }
     boundary(Boundary::Verified)?;
     Ok(expected_processes)

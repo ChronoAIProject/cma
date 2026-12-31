@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -133,3 +133,3 @@
+             Ok(value) => next == StageFill::Finish(value),
+-            Err(error) => next == StageFill::Abort(error),
++            Err(_) => next is Abort,
+         }

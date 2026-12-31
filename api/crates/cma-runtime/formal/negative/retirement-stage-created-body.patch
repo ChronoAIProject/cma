@@ -1,0 +1,8 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -302,3 +302,3 @@
+ pub fn artifact_directory_created(status: i32) -> bool {
+-    status == 0
+-}
++    status >= 0
++}

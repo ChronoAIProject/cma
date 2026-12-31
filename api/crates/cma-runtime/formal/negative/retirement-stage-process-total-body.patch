@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -296,3 +296,3 @@
+ pub fn stage_process_total(count: u64, verified: bool) -> Option<u64> {
+-    count.checked_add(if verified { 1 } else { 0 })
++    count.checked_add(if verified { 0 } else { 1 })
+ }

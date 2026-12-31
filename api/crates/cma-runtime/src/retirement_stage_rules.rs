@@ -277,3 +277,28 @@ pub fn manifest_capacity_error(error: ManifestWriteError, maximum: u64) -> Optio
         ManifestWriteError::Other => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StageFill<T, E> {
+    Finish(T),
+    Abort(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures stage_after_fill_rule(filled, next)))]
+pub fn stage_after_fill<T, E>(filled: Result<(T, T, u64), E>) -> StageFill<(T, T, u64), E> {
+    match filled {
+        Ok((directory, file, count)) => StageFill::Finish((directory, file, count)),
+        Err(error) => StageFill::Abort(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures stage_process_total_rule(count, verified, total)))]
+pub fn stage_process_total(count: u64, verified: bool) -> Option<u64> {
+    count.checked_add(if verified { 1 } else { 0 })
+}
+
+// POSIX mkdirat return values. https://pubs.opengroup.org/onlinepubs/9799919799/functions/mkdir.html
+#[cfg_attr(verus_keep_ghost, verus_spec(created => ensures artifact_created_rule(status, created)))]
+pub fn artifact_directory_created(status: i32) -> bool {
+    status == 0
+}

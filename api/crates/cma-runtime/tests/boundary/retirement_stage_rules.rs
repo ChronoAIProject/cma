@@ -3,6 +3,8 @@ use cma_runtime::retirement_stage_rules::*;
 
 #[test]
 fn retirement_artifact_contract() {
+    assert!(artifact_directory_created(0));
+    assert!(!artifact_directory_created(-1));
     let digest = [b'a'; 64];
     let summary = Summary {
         format: b"runtime-ledger-retirement-archive-v1",
@@ -118,6 +120,17 @@ fn retirement_artifact_contract() {
 
 #[test]
 fn retirement_stage_contract() {
+    assert!(matches!(
+        stage_after_fill::<u64, u64>(Ok((17, 18, 3))),
+        StageFill::Finish((17, 18, 3))
+    ));
+    assert!(matches!(
+        stage_after_fill::<u64, u64>(Err(19)),
+        StageFill::Abort(19)
+    ));
+    assert_eq!(stage_process_total(4, true), Some(5));
+    assert_eq!(stage_process_total(u64::MAX, false), Some(u64::MAX));
+    assert_eq!(stage_process_total(u64::MAX, true), None);
     assert_eq!(retirement_receipt_total(3, 20, false, 2, 43), Some((5, 63)));
     assert_eq!(retirement_receipt_total(3, 20, true, 2, 43), None);
     assert_eq!(retirement_receipt_total(u64::MAX, 20, false, 1, 43), None);

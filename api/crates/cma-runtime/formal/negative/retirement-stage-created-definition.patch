@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -144,3 +144,3 @@
+     pub open spec fn artifact_created_rule(status: i32, created: bool) -> bool {
+-        created <==> status == 0
++        created ==> status == 0
+     }

@@ -41,6 +41,7 @@ pub(super) async fn create(
     create_checked(config, input, destination, |_| Ok(())).await
 }
 
+// formal: core — Accumulate pending archive receipts, close the archive, and verify the retained identity before publication. | retirement_stage_rules::retirement_receipt_total
 pub(super) async fn create_checked(
     config: RuntimeConfig,
     input: Input<'_>,

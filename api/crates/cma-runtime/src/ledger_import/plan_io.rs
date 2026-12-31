@@ -14,8 +14,8 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use cma_runtime::held_storage_rules::same_held_file;
 use cma_runtime::retirement_stage_rules::{
-    manifest_capacity_error, retirement_private_directory, stage_remaining_bytes,
-    ManifestWriteError,
+    artifact_directory_created, manifest_capacity_error, retirement_private_directory,
+    stage_remaining_bytes, ManifestWriteError,
 };
 
 pub(super) struct Archive {
@@ -31,6 +31,7 @@ impl Archive {
         Self::create_protected(config, path, None)
     }
 
+    // formal: core — Create under the protected parent and check the observed creation, owner and mode before use. | retirement_stage_rules::retirement_private_directory
     pub(super) fn create_protected(
         config: &RuntimeConfig,
         path: &Path,
@@ -50,7 +51,8 @@ impl Archive {
             .ok_or_else(invalid)?;
         let name_c = CString::new(name).map_err(|_| invalid())?;
         // SAFETY: the parent fd and one NUL-terminated component are live.
-        if unsafe { libc::mkdirat(parent.0.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0 {
+        let status = unsafe { libc::mkdirat(parent.0.as_raw_fd(), name_c.as_ptr(), 0o700) };
+        if !artifact_directory_created(status) {
             return Err(storage());
         }
         parent.0.sync_all().map_err(|_| storage())?;

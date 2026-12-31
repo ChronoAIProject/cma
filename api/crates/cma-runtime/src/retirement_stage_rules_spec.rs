@@ -127,4 +127,21 @@ verus! {
         &&& (minimum is Some <==> error is FileTooLarge)
         &&& (minimum is Some ==> minimum.unwrap() as int == maximum as int + 1)
     }
+
+    pub open spec fn stage_after_fill_rule<T, E>(filled: Result<(T, T, u64), E>, next: StageFill<(T, T, u64), E>) -> bool {
+        match filled {
+            Ok(value) => next == StageFill::Finish(value),
+            Err(error) => next == StageFill::Abort(error),
+        }
+    }
+
+    pub open spec fn stage_process_total_rule(count: u64, verified: bool, total: Option<u64>) -> bool {
+        let expected = count as int + if verified { 1 } else { 0 };
+        &&& (total is Some <==> expected <= u64::MAX)
+        &&& (total is Some ==> total.unwrap() as int == expected)
+    }
+
+    pub open spec fn artifact_created_rule(status: i32, created: bool) -> bool {
+        created <==> status == 0
+    }
 }

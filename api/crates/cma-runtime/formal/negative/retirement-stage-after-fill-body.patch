@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -289,3 +289,3 @@
+     match filled {
+-        Ok((directory, file, count)) => StageFill::Finish((directory, file, count)),
++        Ok((directory, file, count)) => StageFill::Finish((file, directory, count)),
+         Err(error) => StageFill::Abort(error),

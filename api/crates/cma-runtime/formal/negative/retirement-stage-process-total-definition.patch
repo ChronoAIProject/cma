@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -140,3 +140,3 @@
+         &&& (total is Some <==> expected <= u64::MAX)
+-        &&& (total is Some ==> total.unwrap() as int == expected)
++        &&& (total is Some ==> total.unwrap() as int <= expected)
+     }

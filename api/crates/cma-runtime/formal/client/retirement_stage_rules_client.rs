@@ -197,4 +197,25 @@ verus! {
         let other = manifest_capacity_error(ManifestWriteError::Other, 1024);
         assert(minimum == Some(18_446_744_073_709_551_616u128) && other is None); // checks manifest_capacity_rule as retirement-stage-manifest-capacity with retirement_stage_rules_client::check_manifest_capacity in retirement_stage_rules::retirement_stage_contract
     }
+
+    pub fn check_stage_after_fill() {
+        let verified = stage_after_fill::<u64, u64>(Ok((17, 18, 3)));
+        let refused = stage_after_fill::<u64, u64>(Err(19));
+        assert(verified == StageFill::Finish((17u64, 18u64, 3u64)) && refused == StageFill::Abort(19u64)); // checks stage_after_fill_rule as retirement-stage-after-fill with retirement_stage_rules_client::check_stage_after_fill in retirement_stage_rules::retirement_stage_contract
+    }
+
+    pub fn check_stage_process_total() {
+        let increased = stage_process_total(4, true);
+        let unchanged = stage_process_total(u64::MAX, false);
+        let overflow = stage_process_total(u64::MAX, true);
+        assert(increased == Some(5u64) && unchanged == Some(u64::MAX) && overflow is None); // checks stage_process_total_rule as retirement-stage-process-total with retirement_stage_rules_client::check_stage_process_total in retirement_stage_rules::retirement_stage_contract
+    }
+
+    pub fn check_artifact_created(status: i32) {
+        let created = artifact_directory_created(status);
+        assert(created <==> status == 0); // checks artifact_created_rule as retirement-stage-created with retirement_stage_rules_client::check_artifact_created in retirement_stage_rules::retirement_artifact_contract
+        let success = artifact_directory_created(0);
+        let refusal = artifact_directory_created(-1);
+        assert(success && !refusal);
+    }
 }

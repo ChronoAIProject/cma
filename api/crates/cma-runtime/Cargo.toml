@@ -1028,6 +1028,12 @@ items = [
     "retirement_stage_rules::ManifestWriteError::FileTooLarge",
     "retirement_stage_rules::ManifestWriteError::Other",
     "retirement_stage_rules::manifest_capacity_error",
+    "retirement_stage_rules::StageFill",
+    "retirement_stage_rules::StageFill::Finish",
+    "retirement_stage_rules::StageFill::Abort",
+    "retirement_stage_rules::stage_after_fill",
+    "retirement_stage_rules::stage_process_total",
+    "retirement_stage_rules::artifact_directory_created",
 ]
 
 [[package.metadata.cma.does_not]]
