@@ -2,8 +2,9 @@ use cma_core_store::sandbox_storage::retirement_prefetch::{
     budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, matches_migrated_debt,
     retirement_prefetch_pipeline,
     rules::{
-        prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
-        prefetch_batch_field, prefetch_scope, AgentField, BatchField, MissingEvidence,
+        claim_evidence, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
+        prefetch_batch_field, prefetch_scope, single_prefetch_row, AgentField, BatchField,
+        ClaimEvidence, MissingEvidence, SecondSandbox,
     },
     sandbox_projection_stage, RetirementPrefetchNames, RetirementPrefetchRequest,
     SegmentedAgentPrefetch,
@@ -211,6 +212,33 @@ fn a_list_at_its_limit_is_not_used() {
 }
 
 #[test]
+fn the_claim_and_its_account_are_read_together() {
+    assert_eq!(single_prefetch_row(None::<u8>, false), Ok(None));
+    assert_eq!(single_prefetch_row(Some(1), false), Ok(Some(1)));
+    assert_eq!(single_prefetch_row(Some(1), true), Err(SecondSandbox));
+
+    for claim in [None, Some("claim")] {
+        for deletions in [vec![], vec!["deletion"], vec!["deletion", "other"]] {
+            let account_erasing = !deletions.is_empty();
+            assert_eq!(
+                claim_evidence(Some((claim, deletions))),
+                ClaimEvidence {
+                    operation_claim: claim,
+                    account_erasing
+                }
+            );
+        }
+    }
+    assert_eq!(
+        claim_evidence(None::<(Option<&str>, Vec<&str>)>),
+        ClaimEvidence {
+            operation_claim: None,
+            account_erasing: false
+        }
+    );
+}
+
+#[test]
 fn only_the_unscoped_predecessor_debt_matches() {
     let keys = ["revoke".to_owned(), "unbind".to_owned(), "home".to_owned()];
     for key in &keys {
@@ -325,6 +353,13 @@ fn optional_lookups_follow_the_request() {
     assert_eq!(lookups(None, false, true), plain);
     let segmented = [&first[..], &segments[..], &last[..]].concat();
     assert_eq!(lookups(None, true, false), segmented);
+    let claimed = [
+        &["operation_claim", "account_deletions"][..],
+        &first[..],
+        &last[..],
+    ]
+    .concat();
+    assert_eq!(lookups(Some(&claim), false, true), claimed);
     let active = [
         &["operation_claim", "account_deletions"][..],
         &first[..],

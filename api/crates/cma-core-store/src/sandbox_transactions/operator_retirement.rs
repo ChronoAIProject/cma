@@ -2,7 +2,8 @@
 
 use super::operator_retirement_rules::{
     adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
-    operator_predecessor_clear, CreateGuardFacts, CreateRollback, GuardEvidence, MintMarker,
+    operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
+    MintMarker, PredecessorRefusal,
 };
 use super::ApplyError;
 use crate::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
@@ -11,7 +12,7 @@ use crate::CoreStore;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialSource};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -62,13 +63,12 @@ pub async fn require_clear_create_effects(
     else {
         return Ok(());
     };
-    let in_flight = current.in_flight_operation().is_some();
     // Once rollback fences Create, the shared seal can transfer only the
     // adopted allocation. Its inventory validates the original Claim, Home
     // and dispatch together before committing the release debt.
     let dispatch = row.get_document(ALLOCATION_DISPATCH).ok();
     let adopted_rollback = adopted_create_rollback(&CreateRollback {
-        provisioning: current.status == SandboxStatus::Provisioning,
+        status: current.status,
         kind: create.op_kind,
         phase: create.phase,
         detached_authority: records.has_detached_authority(row),
@@ -77,10 +77,14 @@ pub async fn require_clear_create_effects(
         operation: &create.op_id,
         origin: create.originating_fence(),
     });
-    let dispatched = [ALLOCATION_DISPATCH, HOME_DISPATCH]
-        .iter()
-        .any(|field| row.get(*field).is_some_and(|value| *value != Bson::Null));
-    if !create_dispatch_clear(in_flight, adopted_rollback, dispatched) {
+    let retained = |field: &str| row.get(field).is_some_and(|value| *value != Bson::Null);
+    if !create_dispatch_clear(
+        current.status,
+        create.op_kind,
+        adopted_rollback,
+        retained(ALLOCATION_DISPATCH),
+        retained(HOME_DISPATCH),
+    ) {
         return Err(conflict());
     }
     let guard = records
@@ -104,8 +108,14 @@ pub async fn require_clear_create_effects(
             Some(Bson::String(key)) => MintMarker::Key(key),
             Some(_) => MintMarker::Invalid,
         },
-        in_flight,
-        managed_credential: current.credential.source.is_managed(),
+        status: current.status,
+        kind: create.op_kind,
+        credential: match &current.credential.source {
+            SandboxCredentialSource::Managed => CredentialOwner::Managed,
+            SandboxCredentialSource::ManagedConnection { .. } => CredentialOwner::ManagedConnection,
+            SandboxCredentialSource::Provided { .. } => CredentialOwner::Provided,
+            SandboxCredentialSource::Binding { .. } => CredentialOwner::Binding,
+        },
         adopted_rollback,
     });
     if clear {
@@ -137,18 +147,18 @@ impl CoreStore {
             .map_err(ApplyError::Driver)?
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
         let current = records.decode_sandbox(&row).map_err(ApplyError::Domain)?;
-        let clear = operator_predecessor_clear(
-            current == *expected,
+        operator_predecessor_clear(
+            &current,
+            expected,
+            |current: &Sandbox, expected: &Sandbox| current == expected,
             current.lifecycle.runtime_provision.is_some(),
             row.contains_key("channel_reuse_cleanup_execution"),
-        );
-        if !clear
-            || records
-                .has_retirement_action(&row)
-                .map_err(ApplyError::Domain)?
-        {
-            return Err(conflict());
-        }
+            || records.has_retirement_action(&row),
+        )
+        .map_err(|refusal| match refusal {
+            PredecessorRefusal::Conflict => conflict(),
+            PredecessorRefusal::Unreadable(error) => ApplyError::Domain(error),
+        })?;
         require_clear_create_effects(records, session, &row, &current).await
     }
 }

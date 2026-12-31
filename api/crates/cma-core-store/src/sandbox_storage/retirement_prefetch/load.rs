@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::rules::{
-    migrated_debt_matches, prefetch_scope, prefetched_audit_applies, MigratedDebt,
-    PREFETCH_UNFINISHED_COMMANDS_LIMIT,
+    claim_evidence, migrated_debt_matches, prefetch_scope, prefetched_audit_applies,
+    requested_lookups, single_prefetch_row, MigratedDebt, PREFETCH_UNFINISHED_COMMANDS_LIMIT,
 };
 use super::{budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage};
 use crate::agent_commands::records::UNFINISHED;
@@ -118,7 +118,7 @@ pub struct RetirePrefetch {
 
 impl CoreStore {
     /// Read the Sandbox and every row that its retirement checks in one command.
-    // formal: blocked — Refuse a second Sandbox row, decode the parent before the other evidence and keep only complete lists. | MongoDB driver and BSON aggregation batch | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_scope. | unanswered_reads::an_unread_parent_is_not_retired
+    // formal: blocked — Refuse a second Sandbox row, decode the parent before the other evidence and keep only complete lists. | MongoDB driver and BSON aggregation batch | Decided by sandbox_storage::retirement_prefetch::rules::single_prefetch_row, sandbox_storage::retirement_prefetch::rules::requested_lookups, sandbox_storage::retirement_prefetch::rules::claim_evidence and sandbox_storage::retirement_prefetch::rules::prefetch_scope. | unanswered_reads::an_unread_parent_is_not_retired
     pub async fn load_retirement_prefetch<P>(
         &self,
         names: &RetirementPrefetchNames,
@@ -135,32 +135,37 @@ impl CoreStore {
             .session(&mut *tx)
             .await
             .map_err(ApplyError::Driver)?;
-        if !cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+        let first = if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+            Some(cursor.current().to_owned())
+        } else {
+            None
+        };
+        let second =
+            first.is_some() && cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)?;
+        let Some(raw_batch) = single_prefetch_row(first, second)
+            .map_err(|_| corrupt("multiple sandbox rows matched retirement seal"))?
+        else {
             return Ok(None);
-        }
-        let raw_batch = cursor.current().to_owned();
-        if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
-            return Err(corrupt("multiple sandbox rows matched retirement seal"));
-        }
+        };
         let (mut batch, agents, legacy_tails) =
             decode_raw_batch(&raw_batch).map_err(ApplyError::Domain)?;
         let parent = decode_parent(take_doc(&mut batch, "sandbox")?)?;
-        let (operation_claim, account_erasing) = if request.claim.is_some() {
-            (
+        let requested = requested_lookups(request.claim, request.segmented, request.active_proofs);
+        let claimed = claim_evidence(match requested.claim_and_account {
+            Some(_) => Some((
                 take_first_doc(&mut batch, "operation_claim")?,
-                !take_docs(&mut batch, "account_deletions")?.is_empty(),
-            )
-        } else {
-            (None, false)
-        };
+                take_docs(&mut batch, "account_deletions")?,
+            )),
+            None => None,
+        });
         let unfinished = take_docs(&mut batch, "unfinished_commands")?;
         let command_orders = take_docs(&mut batch, "command_orders")?;
         let model_budgets = take_docs(&mut batch, "model_budgets")?;
         let scope = prefetch_scope(
             agents.len(),
             unfinished.len(),
-            request.segmented,
-            request.active_proofs,
+            requested.segmented,
+            requested.active_proofs,
         );
         let legacy_log_tails = scope.log_tails.then_some(legacy_tails);
         let command_settlement = if scope.commands {
@@ -197,8 +202,8 @@ impl CoreStore {
             None
         };
         let prefetch = RetirePrefetch {
-            operation_claim,
-            account_erasing,
+            operation_claim: claimed.operation_claim,
+            account_erasing: claimed.account_erasing,
             pool_claim_guards_to_activate: Vec::new(),
             outbox_debts: take_docs(&mut batch, "outbox_debts")?,
             issuance: take_first_doc(&mut batch, "issuance")?,
@@ -218,21 +223,20 @@ impl CoreStore {
 }
 
 /// The exact stages of the prefetch command.
-// formal: blocked — Add the claim, segment and active proof lookups only when they are requested. | BSON document builder | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_scope. | retirement_prefetch::optional_lookups_follow_the_request
+// formal: blocked — Add the claim, segment and active proof lookups only when they are requested. | BSON document builder | Decided by sandbox_storage::retirement_prefetch::rules::requested_lookups. | retirement_prefetch::optional_lookups_follow_the_request
 pub fn retirement_prefetch_pipeline(
     names: &RetirementPrefetchNames,
     request: RetirementPrefetchRequest<'_>,
 ) -> Vec<Document> {
     let sandbox_id = request.sandbox_id.as_str();
     let owner_str = request.owner.as_str();
-    // An empty batch is complete, so its scope is exactly what the caller requested.
-    let requested = prefetch_scope(0, 0, request.segmented, request.active_proofs);
+    let requested = requested_lookups(request.claim, request.segmented, request.active_proofs);
     let mut pipeline = vec![
         doc! { "$match": { "_id": sandbox_id, "owner": owner_str } },
         sandbox_projection_stage(),
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
     ];
-    if let Some(claim) = request.claim {
+    if let Some(claim) = requested.claim_and_account {
         lookup(
             &mut pipeline,
             OPERATION_CLAIMS,
@@ -479,7 +483,8 @@ pub fn matches_migrated_debt(row: &Document, keys: &[String; 3], fence: i64) -> 
                 _ => None,
             },
             names_operation: row.contains_key("op_id"),
-            names_resource: row.contains_key("resource_id") || row.contains_key("resource_kind"),
+            names_resource_id: row.contains_key("resource_id"),
+            names_resource_kind: row.contains_key("resource_kind"),
         },
         [&keys[0], &keys[1], &keys[2]],
         fence,

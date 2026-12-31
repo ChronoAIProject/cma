@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/operator_retirement_rules.rs
 +++ b/src/sandbox_transactions/operator_retirement_rules.rs
-@@ -11,5 +11,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures operator_predecessor_clear_rule(unchanged, provision, reuse_cleanup, clear)))]
- pub fn operator_predecessor_clear(unchanged: bool, provision: bool, reuse_cleanup: bool) -> bool {
--    unchanged && !provision && !reuse_cleanup
-+    unchanged && !provision
- }
- 
+@@ -40,5 +40,5 @@
+     match retiring() {
+         Ok(false) => Ok(()),
+-        Ok(true) => Err(PredecessorRefusal::Conflict),
++        Ok(true) => Ok(()),
+         Err(error) => Err(PredecessorRefusal::Unreadable(error)),
+     }

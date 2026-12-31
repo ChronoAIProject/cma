@@ -1,16 +1,47 @@
 //! Decide whether a Sandbox has nothing left to settle before an operator retires it.
 
-use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+#[cfg(verus_keep_ghost)]
+use cma_sandbox_domain::sandbox_operation::sandbox_operation_owns_work;
+use cma_sandbox_domain::{
+    lease::MajorOpKind, sandbox_operation::operation_owns_work, status::SandboxStatus, OpExecPhase,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 include!("operator_retirement_rules_spec.rs");
 
-/// Rule — Only the expected record without other provider work may be retired here.
-#[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures operator_predecessor_clear_rule(unchanged, provision, reuse_cleanup, clear)))]
-pub fn operator_predecessor_clear(unchanged: bool, provision: bool, reuse_cleanup: bool) -> bool {
-    unchanged && !provision && !reuse_cleanup
+/// Why the stored predecessor is not retired.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PredecessorRefusal<E> {
+    Conflict,
+    Unreadable(E),
+}
+
+/// Rule — Only the expected record without other provider work is retired. Its retirement action is read last, so a malformed one never replaces an earlier conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        same.requires((current, expected)),
+        same.ensures((current, expected), true) && !provision && !reuse_cleanup ==> retiring.requires(()),
+    ensures operator_predecessor_clear_rule(current, expected, same, provision, reuse_cleanup, retiring, result)
+))]
+pub fn operator_predecessor_clear<P, E>(
+    current: P,
+    expected: P,
+    same: impl FnOnce(P, P) -> bool,
+    provision: bool,
+    reuse_cleanup: bool,
+    retiring: impl FnOnce() -> Result<bool, E>,
+) -> Result<(), PredecessorRefusal<E>> {
+    if !same(current, expected) || provision || reuse_cleanup {
+        return Err(PredecessorRefusal::Conflict);
+    }
+    match retiring() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(PredecessorRefusal::Conflict),
+        Err(error) => Err(PredecessorRefusal::Unreadable(error)),
+    }
 }
 
 /// Rule — Provisioning and claiming a prepared Sandbox are the two Create operations.
@@ -25,7 +56,7 @@ pub fn creates_sandbox(kind: MajorOpKind) -> bool {
 /// The Create operation next to the dispatch that its row retains.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CreateRollback<'a> {
-    pub provisioning: bool,
+    pub status: SandboxStatus,
     pub kind: MajorOpKind,
     pub phase: OpExecPhase,
     pub detached_authority: bool,
@@ -38,7 +69,7 @@ pub struct CreateRollback<'a> {
 /// Rule — A rollback adopts only the allocation that this same Create dispatched.
 #[cfg_attr(verus_keep_ghost, verus_spec(adopted => ensures adopted_create_rollback_rule(create, adopted)))]
 pub fn adopted_create_rollback(create: &CreateRollback<'_>) -> bool {
-    create.provisioning
+    matches!(create.status, SandboxStatus::Provisioning)
         && matches!(create.kind, MajorOpKind::ProvisionSandbox)
         && matches!(create.phase, OpExecPhase::FencingRollback)
         && create.detached_authority
@@ -46,10 +77,18 @@ pub fn adopted_create_rollback(create: &CreateRollback<'_>) -> bool {
         && matches!(create.dispatch_origin, Some(fence) if fence >= 0 && fence as u64 == create.origin)
 }
 
-/// Rule — A running Create with a dispatch is refused unless its rollback adopted it.
-#[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures create_dispatch_clear_rule(in_flight, adopted_rollback, dispatched, clear)))]
-pub fn create_dispatch_clear(in_flight: bool, adopted_rollback: bool, dispatched: bool) -> bool {
-    !in_flight || adopted_rollback || !dispatched
+/// Rule — A running Create with either dispatch is refused unless its rollback adopted it.
+#[cfg_attr(verus_keep_ghost, verus_spec(clear => ensures create_dispatch_clear_rule(status, kind, adopted_rollback, allocation_dispatch, home_dispatch, clear)))]
+pub fn create_dispatch_clear(
+    status: SandboxStatus,
+    kind: MajorOpKind,
+    adopted_rollback: bool,
+    allocation_dispatch: bool,
+    home_dispatch: bool,
+) -> bool {
+    !operation_owns_work(status, kind)
+        || adopted_rollback
+        || !(allocation_dispatch || home_dispatch)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -71,12 +110,23 @@ pub enum MintMarker<'a> {
     Invalid,
 }
 
+/// Who owns the credential that this Sandbox uses.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialOwner {
+    Managed,
+    ManagedConnection,
+    Provided,
+    Binding,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CreateGuardFacts<'a> {
     pub guard: GuardEvidence<'a>,
     pub marker: MintMarker<'a>,
-    pub in_flight: bool,
-    pub managed_credential: bool,
+    pub status: SandboxStatus,
+    pub kind: MajorOpKind,
+    pub credential: CredentialOwner,
     pub adopted_rollback: bool,
 }
 
@@ -87,7 +137,11 @@ pub fn create_guard_clear(facts: &CreateGuardFacts<'_>) -> bool {
         GuardEvidence::Refused => false,
         GuardEvidence::Missing => {
             matches!(facts.marker, MintMarker::Absent)
-                && !(facts.in_flight && facts.managed_credential)
+                && !(operation_owns_work(facts.status, facts.kind)
+                    && matches!(
+                        facts.credential,
+                        CredentialOwner::Managed | CredentialOwner::ManagedConnection
+                    ))
         }
         GuardEvidence::Stored {
             debt_key,

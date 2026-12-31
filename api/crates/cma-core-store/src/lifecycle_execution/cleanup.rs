@@ -1,7 +1,9 @@
 //! Old cleanup journals never grant an ordinary restore authority to resurrect removed paths.
 
 use super::cleanup_rules::{
-    cleanup_aborts, cleanup_next, cleanup_parent_released, CleanupNext, CleanupResult,
+    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_read,
+    removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
+    RemovalRefusal, StartRefusal,
 };
 use crate::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
 use crate::sandbox_transactions::ApplyError as CleanupError;
@@ -61,12 +63,12 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
         Ok(session)
     }
 
-    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | Decided by lifecycle_execution::cleanup_rules::cleanup_parent_released and worktrees::rules::cas_matched_one. | lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
+    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | Decided by lifecycle_execution::cleanup_rules::cleanup_fences, lifecycle_execution::cleanup_rules::cleanup_parent_released, lifecycle_execution::cleanup_rules::removal_read, lifecycle_execution::cleanup_rules::removal_refusal and worktrees::rules::cas_matched_one. | lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
     async fn apply(&mut self, session: &mut Self::Session) -> Result<(), CleanupError> {
         let conflict = || CleanupError::Domain(SandboxStoreError::Conflict);
         // The start of a transaction already fences the claimed work inside a
         // publication scope. Fence here only outside it to avoid duplicate writes.
-        if !self.records.publication_scoped() {
+        if cleanup_fences(self.records.publication_scoped()) {
             self.records.fence(session).await?;
         }
         let sandboxes = self.store.sandboxes();
@@ -81,41 +83,53 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
             .decode_sandbox(&parent)
             .map_err(CleanupError::Domain)?;
         if !cleanup_parent_released(
-            sandbox_content_matches(Some(&current), self.sandbox),
+            &current,
+            self.sandbox,
+            |current: &Sandbox, expected: &Sandbox| {
+                sandbox_content_matches(Some(current), expected)
+            },
             parent.contains_key("channel_reuse_cleanup_execution"),
         ) {
             return Err(conflict());
         }
-        for name in [
-            "channel_reuse_cleanup_tombstones",
-            "owned_workspace_cleanup_tombstones_v1",
-        ] {
-            if self
-                .store
-                .database()
-                .collection::<Document>(name)
-                .find_one(removal_tombstones(self.sandbox.id.as_str()))
+        let sandbox = self.sandbox.id.as_str();
+        let mut done = 0;
+        while let Some(read) = removal_read(done) {
+            let (rows, filter) = match read {
+                RemovalRead::ReuseTombstones => (
+                    self.store
+                        .database()
+                        .collection::<Document>("channel_reuse_cleanup_tombstones"),
+                    removal_tombstones(sandbox),
+                ),
+                RemovalRead::WorkspaceTombstones => (
+                    self.store
+                        .database()
+                        .collection::<Document>("owned_workspace_cleanup_tombstones_v1"),
+                    removal_tombstones(sandbox),
+                ),
+                RemovalRead::Agents => (self.store.agents(), children_under_removal(sandbox)),
+                RemovalRead::Workspaces => {
+                    (self.store.workspaces(), children_under_removal(sandbox))
+                }
+            };
+            let found = rows
+                .find_one(filter)
                 .session(&mut *session)
                 .await
                 .map_err(CleanupError::Driver)?
-                .is_some()
-            {
-                return Err(CleanupError::Domain(SandboxStoreError::Unavailable(
-                    "retained legacy removal evidence requires explicit migration before restore"
-                        .into(),
-                )));
+                .is_some();
+            match removal_refusal(read, found) {
+                Some(RemovalRefusal::Unavailable) => {
+                    return Err(CleanupError::Domain(SandboxStoreError::Unavailable(
+                        "retained legacy removal evidence requires explicit migration before restore"
+                            .into(),
+                    )));
+                }
+                Some(RemovalRefusal::Conflict) => return Err(conflict()),
+                None => {}
             }
-        }
-        for rows in [self.store.agents(), self.store.workspaces()] {
-            if rows
-                .find_one(children_under_removal(self.sandbox.id.as_str()))
-                .session(&mut *session)
-                .await
-                .map_err(CleanupError::Driver)?
-                .is_some()
-            {
-                return Err(conflict());
-            }
+            done += 1;
         }
         let changed = sandboxes
             .update_one(
@@ -243,17 +257,21 @@ async fn attempt_paths<D: CleanupTransactionDriver>(
     (committed, SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Recover the conflict that the publication fence wrapped in the driver's custom error. | mongodb::error::ErrorKind and std::any::Any | The driver boxes the refusal without its type. Only a boxed conflict is taken out again. | unanswered_reads::an_unstarted_cleanup_restores_nothing
+// formal: blocked — Recover the conflict that the publication fence wrapped in the driver's custom error. | mongodb::error::ErrorKind and std::any::Any | Decided by lifecycle_execution::cleanup_rules::start_refusal. | unanswered_reads::an_unstarted_cleanup_restores_nothing
 fn start_error(error: mongodb::error::Error) -> SandboxStoreError {
-    if let mongodb::error::ErrorKind::Custom(custom) = error.kind.as_ref() {
-        if matches!(
-            custom.downcast_ref::<SandboxStoreError>(),
-            Some(SandboxStoreError::Conflict)
-        ) {
-            return SandboxStoreError::Conflict;
-        }
+    let boxed = match error.kind.as_ref() {
+        mongodb::error::ErrorKind::Custom(custom) => custom
+            .downcast_ref::<SandboxStoreError>()
+            .map(|refusal| match refusal {
+                SandboxStoreError::Conflict => BoxedRefusal::Conflict,
+                _ => BoxedRefusal::Other,
+            }),
+        _ => None,
+    };
+    match start_refusal(boxed) {
+        StartRefusal::Conflict => SandboxStoreError::Conflict,
+        StartRefusal::Unavailable => unavailable(error),
     }
-    unavailable(error)
 }
 
 // formal: no decision — Keep the driver's text in the store error.

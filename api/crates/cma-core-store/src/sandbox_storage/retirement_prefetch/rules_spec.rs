@@ -38,10 +38,38 @@ verus! {
         &&& scope.active_proofs == (agents < 64 && segmented && active_proofs)
     }
 
+    pub open spec fn single_prefetch_row_rule<R>(
+        first: Option<R>, second: bool, result: Result<Option<R>, SecondSandbox>,
+    ) -> bool {
+        match result {
+            Ok(row) => !second && row == first,
+            Err(_) => second && first is Some,
+        }
+    }
+
+    pub open spec fn requested_lookups_rule<C>(
+        claim: Option<C>, segmented: bool, active_proofs: bool, requested: RequestedLookups<C>,
+    ) -> bool {
+        &&& requested.claim_and_account == claim
+        &&& requested.segmented == segmented
+        &&& requested.active_proofs == (segmented && active_proofs)
+    }
+
+    pub open spec fn claim_evidence_rule<R, D>(
+        read: Option<(Option<R>, Vec<D>)>, evidence: ClaimEvidence<R>,
+    ) -> bool {
+        match read {
+            Some((claim, deletions)) => evidence.operation_claim == claim
+                && evidence.account_erasing == (deletions@.len() > 0),
+            None => evidence.operation_claim is None && !evidence.account_erasing,
+        }
+    }
+
     pub open spec fn migrated_debt_matches_rule(
         debt: MigratedDebt<'_>, keys: [&str; 3], fence: i64, matches: bool,
     ) -> bool {
-        matches == (debt.fence == Some(fence) && !debt.names_operation && !debt.names_resource
+        matches == (debt.fence == Some(fence) && !debt.names_operation
+            && !(debt.names_resource_id || debt.names_resource_kind)
             && debt.id is Some && (debt.id->0@ == keys@[0]@ || debt.id->0@ == keys@[1]@
                 || debt.id->0@ == keys@[2]@))
     }

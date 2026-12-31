@@ -1,14 +1,51 @@
 use cma_core_store::lifecycle_execution::cleanup_rules::{
-    cleanup_aborts, cleanup_next, cleanup_parent_released, CleanupNext, CleanupResult,
+    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_read,
+    removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
+    RemovalRefusal, StartRefusal,
 };
 use vstd::prelude::*;
 
 verus! {
-    pub fn only_the_expected_parent_is_released() {
-        let expected = cleanup_parent_released(true, false);
-        let changed = cleanup_parent_released(false, false);
-        let cleaning = cleanup_parent_released(true, true);
-        assert(expected && !changed && !cleaning); // checks cleanup_parent_released_rule with lifecycle_cleanup_client::only_the_expected_parent_is_released in lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
+    pub fn the_claimed_work_is_fenced_once() {
+        let unscoped = cleanup_fences(false);
+        let scoped = cleanup_fences(true);
+        assert(unscoped && !scoped); // checks cleanup_fences_rule with lifecycle_cleanup_client::the_claimed_work_is_fenced_once in lifecycle_cleanup::a_removal_is_refused_by_what_still_holds_it
+    }
+
+    pub fn only_the_expected_parent_is_released(current: u64, expected: u64, reuse: bool) {
+        let released = cleanup_parent_released(current, expected, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, reuse);
+        let changed = cleanup_parent_released(7u64, 8u64, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false);
+        let ghost exact = released == (current == expected && !reuse) && !changed;
+        assert(exact); // checks cleanup_parent_released_rule with lifecycle_cleanup_client::only_the_expected_parent_is_released in lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
+    }
+
+    pub fn tombstones_are_read_before_children(done: usize) {
+        let first = removal_read(0);
+        let second = removal_read(1);
+        let third = removal_read(2);
+        let fourth = removal_read(3);
+        let later = removal_read(done);
+        let ghost exact = first == Some(RemovalRead::ReuseTombstones) && second == Some(RemovalRead::WorkspaceTombstones)
+            && third == Some(RemovalRead::Agents) && fourth == Some(RemovalRead::Workspaces) && (done >= 4 ==> later is None);
+        assert(exact); // checks removal_read_rule with lifecycle_cleanup_client::tombstones_are_read_before_children in lifecycle_cleanup::a_removal_is_refused_by_what_still_holds_it
+    }
+
+    pub fn a_retained_removal_is_refused(read: RemovalRead) {
+        let absent = removal_refusal(read, false);
+        let reuse = removal_refusal(RemovalRead::ReuseTombstones, true);
+        let workspace_list = removal_refusal(RemovalRead::WorkspaceTombstones, true);
+        let agent = removal_refusal(RemovalRead::Agents, true);
+        let workspace = removal_refusal(RemovalRead::Workspaces, true);
+        let ghost exact = absent is None && reuse == Some(RemovalRefusal::Unavailable) && workspace_list == Some(RemovalRefusal::Unavailable)
+            && agent == Some(RemovalRefusal::Conflict) && workspace == Some(RemovalRefusal::Conflict);
+        assert(exact); // checks removal_refusal_rule with lifecycle_cleanup_client::a_retained_removal_is_refused in lifecycle_cleanup::a_removal_is_refused_by_what_still_holds_it
+    }
+
+    pub fn only_a_boxed_conflict_stays_a_conflict() {
+        let conflict = start_refusal(Some(BoxedRefusal::Conflict));
+        let other = start_refusal(Some(BoxedRefusal::Other));
+        let foreign = start_refusal(None);
+        assert(conflict is Conflict && other is Unavailable && foreign is Unavailable); // checks start_refusal_rule with lifecycle_cleanup_client::only_a_boxed_conflict_stays_a_conflict in lifecycle_cleanup::a_removal_is_refused_by_what_still_holds_it
     }
 
     pub fn only_a_known_abort_runs_again() {

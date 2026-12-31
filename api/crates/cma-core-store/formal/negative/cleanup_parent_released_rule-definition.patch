@@ -1,9 +1,9 @@
 --- a/src/lifecycle_execution/cleanup_rules_spec.rs
 +++ b/src/lifecycle_execution/cleanup_rules_spec.rs
-@@ -4,5 +4,5 @@
-     same_content: bool, reuse_cleanup: bool, released: bool,
- ) -> bool {
--    !released == (!same_content || reuse_cleanup)
-+    !released == (!same_content && reuse_cleanup)
+@@ -12,5 +12,5 @@
+         !reuse_cleanup && same.ensures((current, expected), true)
+     } else {
+-        reuse_cleanup || same.ensures((current, expected), false)
++        true
+     }
  }
- 

@@ -1,17 +1,24 @@
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
     adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
-    operator_predecessor_clear, CreateGuardFacts, CreateRollback, GuardEvidence, MintMarker,
+    operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
+    MintMarker, PredecessorRefusal,
 };
-use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
 use vstd::prelude::*;
 
 verus! {
-    pub fn only_the_expected_record_is_retired() {
-        let expected = operator_predecessor_clear(true, false, false);
-        let changed = operator_predecessor_clear(false, false, false);
-        let provisioning = operator_predecessor_clear(true, true, false);
-        let cleaning = operator_predecessor_clear(true, false, true);
-        assert(expected && !changed && !provisioning && !cleaning); // checks operator_predecessor_clear_rule with operator_retirement_client::only_the_expected_record_is_retired in operator_retirement::only_the_expected_record_without_other_work_is_clear
+    pub fn only_the_expected_record_is_retired(current: u64, expected: u64) {
+        let any = operator_predecessor_clear(current, expected, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false, false, || -> (found: Result<bool, u8>) ensures found == Ok::<bool, u8>(false), { Ok(false) });
+        let retiring = operator_predecessor_clear(current, current, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false, false, || -> (found: Result<bool, u8>) ensures found == Ok::<bool, u8>(true), { Ok(true) });
+        let malformed = operator_predecessor_clear(current, current, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false, false, || -> (found: Result<bool, u8>) ensures found == Err::<bool, u8>(9u8), { Err(9u8) });
+        let changed = operator_predecessor_clear(7u64, 8u64, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false, false, || -> (found: Result<bool, u8>) requires false, { Err(9u8) });
+        let provisioning = operator_predecessor_clear(current, current, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, true, false, || -> (found: Result<bool, u8>) requires false, { Err(9u8) });
+        let cleaning = operator_predecessor_clear(current, current, |l: u64, r: u64| -> (same: bool) ensures same == (l == r), { l == r }, false, true, || -> (found: Result<bool, u8>) requires false, { Err(9u8) });
+        let ghost conflict = Err::<(), PredecessorRefusal<u8>>(PredecessorRefusal::Conflict);
+        let ghost exact = (any is Ok) == (current == expected) && (current != expected ==> any == conflict)
+            && retiring == conflict && malformed == Err::<(), PredecessorRefusal<u8>>(PredecessorRefusal::Unreadable(9u8))
+            && changed == conflict && provisioning == conflict && cleaning == conflict;
+        assert(exact); // checks operator_predecessor_clear_rule with operator_retirement_client::only_the_expected_record_is_retired in operator_retirement::only_the_expected_record_without_other_work_is_clear
     }
 
     pub fn both_create_operations_are_checked() {
@@ -24,30 +31,37 @@ verus! {
     pub fn a_rollback_adopts_only_its_own_dispatch() {
         proof { reveal_strlit("create-a"); reveal_strlit("create-b"); }
         let own = adopted_create_rollback(&CreateRollback {
-            provisioning: true, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
             detached_authority: true, dispatch_operation: Some("create-a"), dispatch_origin: Some(5),
             operation: "create-a", origin: 5,
         });
         let other = adopted_create_rollback(&CreateRollback {
-            provisioning: true, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
             detached_authority: true, dispatch_operation: Some("create-b"), dispatch_origin: Some(5),
             operation: "create-a", origin: 5,
         });
         let negative = adopted_create_rollback(&CreateRollback {
-            provisioning: true, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
             detached_authority: true, dispatch_operation: Some("create-a"), dispatch_origin: Some(-1),
             operation: "create-a", origin: u64::MAX,
         });
+        let settled = adopted_create_rollback(&CreateRollback {
+            status: SandboxStatus::Active, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
+            detached_authority: true, dispatch_operation: Some("create-a"), dispatch_origin: Some(5),
+            operation: "create-a", origin: 5,
+        });
         assert("create-a"@[7] != "create-b"@[7]);
-        assert(own && !other && !negative); // checks adopted_create_rollback_rule with operator_retirement_client::a_rollback_adopts_only_its_own_dispatch in operator_retirement::a_rollback_adopts_only_its_own_allocation
+        assert(own && !other && !negative && !settled); // checks adopted_create_rollback_rule with operator_retirement_client::a_rollback_adopts_only_its_own_dispatch in operator_retirement::a_rollback_adopts_only_its_own_allocation
     }
 
-    pub fn a_running_dispatch_is_refused_until_adopted() {
-        let running = create_dispatch_clear(true, false, true);
-        let adopted = create_dispatch_clear(true, true, true);
-        let finished = create_dispatch_clear(false, false, true);
-        let unsent = create_dispatch_clear(true, false, false);
-        assert(!running && adopted && finished && unsent); // checks create_dispatch_clear_rule with operator_retirement_client::a_running_dispatch_is_refused_until_adopted in operator_retirement::a_rollback_adopts_only_its_own_allocation
+    pub fn a_running_dispatch_is_refused_until_adopted(allocation: bool, home: bool) {
+        let provisioning = SandboxStatus::Provisioning;
+        let running = create_dispatch_clear(provisioning, MajorOpKind::ProvisionSandbox, false, allocation, home);
+        let home_only = create_dispatch_clear(provisioning, MajorOpKind::ClaimPreparedSandbox, false, false, true);
+        let adopted = create_dispatch_clear(provisioning, MajorOpKind::ProvisionSandbox, true, true, true);
+        let finished = create_dispatch_clear(SandboxStatus::Active, MajorOpKind::ProvisionSandbox, false, true, true);
+        let ghost exact = running == (!allocation && !home) && !home_only && adopted && finished;
+        assert(exact); // checks create_dispatch_clear_rule with operator_retirement_client::a_running_dispatch_is_refused_until_adopted in operator_retirement::a_rollback_adopts_only_its_own_allocation
     }
 
     pub fn an_unsettled_mint_is_refused() {
@@ -57,30 +71,34 @@ verus! {
         }
         let settled = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Stored { debt_key: "debt-a", status: Some("settled"), prepared: true },
-            marker: MintMarker::Key("debt-a"), in_flight: true, managed_credential: true, adopted_rollback: false,
+            marker: MintMarker::Key("debt-a"), status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Managed, adopted_rollback: false,
         });
         let unsettled = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Stored { debt_key: "debt-a", status: Some("guard_pending"), prepared: true },
-            marker: MintMarker::Key("debt-a"), in_flight: true, managed_credential: true, adopted_rollback: false,
+            marker: MintMarker::Key("debt-a"), status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Managed, adopted_rollback: false,
         });
         let adopted = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Stored { debt_key: "debt-a", status: Some("guard_pending"), prepared: true },
-            marker: MintMarker::Key("debt-a"), in_flight: true, managed_credential: true, adopted_rollback: true,
+            marker: MintMarker::Key("debt-a"), status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Managed, adopted_rollback: true,
         });
         let other = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Stored { debt_key: "debt-a", status: Some("settled"), prepared: true },
-            marker: MintMarker::Key("debt-b"), in_flight: true, managed_credential: true, adopted_rollback: true,
+            marker: MintMarker::Key("debt-b"), status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Managed, adopted_rollback: true,
         });
         let lost = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Missing, marker: MintMarker::Absent,
-            in_flight: true, managed_credential: true, adopted_rollback: true,
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Managed, adopted_rollback: true,
         });
         let never_minted = create_guard_clear(&CreateGuardFacts {
             guard: GuardEvidence::Missing, marker: MintMarker::Absent,
-            in_flight: false, managed_credential: true, adopted_rollback: false,
+            status: SandboxStatus::Active, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::ManagedConnection, adopted_rollback: false,
+        });
+        let supplied = create_guard_clear(&CreateGuardFacts {
+            guard: GuardEvidence::Missing, marker: MintMarker::Absent,
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, credential: CredentialOwner::Provided, adopted_rollback: false,
         });
         assert("debt-a"@[5] != "debt-b"@[5]);
         assert("settled"@.len() != "guard_pending"@.len());
-        assert(settled && !unsettled && adopted && !other && !lost && never_minted); // checks create_guard_clear_rule with operator_retirement_client::an_unsettled_mint_is_refused in operator_retirement::a_minted_credential_must_be_settled_or_adopted
+        assert(settled && !unsettled && adopted && !other && !lost && never_minted && supplied); // checks create_guard_clear_rule with operator_retirement_client::an_unsettled_mint_is_refused in operator_retirement::a_minted_credential_must_be_settled_or_adopted
     }
 }

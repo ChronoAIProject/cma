@@ -1,9 +1,18 @@
 verus! {
 
-pub open spec fn operator_predecessor_clear_rule(
-    unchanged: bool, provision: bool, reuse_cleanup: bool, clear: bool,
+#[verifier::prophetic]
+pub open spec fn operator_predecessor_clear_rule<P, E, F: FnOnce(P, P) -> bool, G: FnOnce() -> Result<bool, E>>(
+    current: P, expected: P, same: F, provision: bool, reuse_cleanup: bool, retiring: G,
+    result: Result<(), PredecessorRefusal<E>>,
 ) -> bool {
-    clear == (unchanged && !(provision || reuse_cleanup))
+    let other_work = provision || reuse_cleanup;
+    let read = !other_work && same.ensures((current, expected), true);
+    match result {
+        Ok(_) => read && retiring.ensures((), Ok::<bool, E>(false)),
+        Err(PredecessorRefusal::Conflict) => other_work || same.ensures((current, expected), false)
+            || (read && retiring.ensures((), Ok::<bool, E>(true))),
+        Err(PredecessorRefusal::Unreadable(error)) => read && retiring.ensures((), Err::<bool, E>(error)),
+    }
 }
 
 pub open spec fn creates_sandbox_rule(kind: MajorOpKind, creates: bool) -> bool {
@@ -11,7 +20,7 @@ pub open spec fn creates_sandbox_rule(kind: MajorOpKind, creates: bool) -> bool 
 }
 
 pub open spec fn adopted_create_rollback_rule(create: &CreateRollback<'_>, adopted: bool) -> bool {
-    let rolling_back = create.provisioning && create.kind is ProvisionSandbox
+    let rolling_back = create.status is Provisioning && create.kind is ProvisionSandbox
         && create.phase is FencingRollback;
     let same_dispatch = (create.dispatch_operation matches Some(id) && id@ == create.operation@)
         && (create.dispatch_origin matches Some(fence) && fence as int == create.origin as int);
@@ -19,9 +28,11 @@ pub open spec fn adopted_create_rollback_rule(create: &CreateRollback<'_>, adopt
 }
 
 pub open spec fn create_dispatch_clear_rule(
-    in_flight: bool, adopted_rollback: bool, dispatched: bool, clear: bool,
+    status: SandboxStatus, kind: MajorOpKind, adopted_rollback: bool, allocation_dispatch: bool,
+    home_dispatch: bool, clear: bool,
 ) -> bool {
-    !clear == (in_flight && dispatched && !adopted_rollback)
+    !clear == (sandbox_operation_owns_work(status, kind, true) && !adopted_rollback
+        && (allocation_dispatch || home_dispatch))
 }
 
 pub open spec fn same_mint_dispatch(marker: MintMarker<'_>, debt_key: &str, prepared: bool) -> bool {
@@ -36,7 +47,8 @@ pub open spec fn create_guard_clear_rule(facts: &CreateGuardFacts<'_>, clear: bo
     match facts.guard {
         GuardEvidence::Refused => !clear,
         GuardEvidence::Missing => clear == (facts.marker is Absent
-            && (!facts.in_flight || !facts.managed_credential)),
+            && (sandbox_operation_owns_work(facts.status, facts.kind, false)
+                || facts.credential is Provided || facts.credential is Binding)),
         GuardEvidence::Stored { debt_key, status, prepared } => {
             let settled = status matches Some(status) && status@ == "settled"@;
             let pending = status matches Some(status) && status@ == "guard_pending"@;

@@ -1,9 +1,10 @@
 --- a/src/sandbox_transactions/operator_retirement_rules.rs
 +++ b/src/sandbox_transactions/operator_retirement_rules.rs
-@@ -43,5 +43,5 @@
+@@ -70,6 +70,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(adopted => ensures adopted_create_rollback_rule(create, adopted)))]
+ pub fn adopted_create_rollback(create: &CreateRollback<'_>) -> bool {
+-    matches!(create.status, SandboxStatus::Provisioning)
+-        && matches!(create.kind, MajorOpKind::ProvisionSandbox)
++    matches!(create.kind, MajorOpKind::ProvisionSandbox)
          && matches!(create.phase, OpExecPhase::FencingRollback)
          && create.detached_authority
--        && matches!(create.dispatch_operation, Some(id) if id == create.operation)
-+        && create.dispatch_operation.is_some()
-         && matches!(create.dispatch_origin, Some(fence) if fence >= 0 && fence as u64 == create.origin)
- }

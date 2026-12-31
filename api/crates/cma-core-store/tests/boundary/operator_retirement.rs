@@ -5,7 +5,8 @@ use cma_core_store::sandbox_transactions::operator_retirement::{
 };
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
     adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
-    operator_predecessor_clear, CreateGuardFacts, CreateRollback, GuardEvidence, MintMarker,
+    operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
+    MintMarker, PredecessorRefusal,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
@@ -20,10 +21,37 @@ fn only_the_expected_record_without_other_work_is_clear() {
     for unchanged in [false, true] {
         for provision in [false, true] {
             for cleanup in [false, true] {
-                assert_eq!(
-                    operator_predecessor_clear(unchanged, provision, cleanup),
-                    (unchanged, provision, cleanup) == (true, false, false)
-                );
+                let clear = |retiring: Result<bool, &'static str>| {
+                    let read = std::cell::Cell::new(false);
+                    let result = operator_predecessor_clear(
+                        1,
+                        if unchanged { 1 } else { 2 },
+                        |current, expected| current == expected,
+                        provision,
+                        cleanup,
+                        || {
+                            read.set(true);
+                            retiring
+                        },
+                    );
+                    (result, read.get())
+                };
+                // An earlier conflict wins, and the retirement action is not read.
+                let expected = (unchanged, provision, cleanup) == (true, false, false);
+                for (retiring, result) in [
+                    (Ok(false), Ok(())),
+                    (Ok(true), Err(PredecessorRefusal::Conflict)),
+                    (
+                        Err("malformed"),
+                        Err(PredecessorRefusal::Unreadable("malformed")),
+                    ),
+                ] {
+                    if expected {
+                        assert_eq!(clear(retiring), (result, true));
+                    } else {
+                        assert_eq!(clear(retiring), (Err(PredecessorRefusal::Conflict), false));
+                    }
+                }
             }
         }
     }
@@ -41,7 +69,7 @@ fn only_the_expected_record_without_other_work_is_clear() {
 
 fn rollback() -> CreateRollback<'static> {
     CreateRollback {
-        provisioning: true,
+        status: SandboxStatus::Provisioning,
         kind: MajorOpKind::ProvisionSandbox,
         phase: OpExecPhase::FencingRollback,
         detached_authority: true,
@@ -56,7 +84,7 @@ fn rollback() -> CreateRollback<'static> {
 fn a_rollback_adopts_only_its_own_allocation() {
     assert!(adopted_create_rollback(&rollback()));
     let changes: [fn(&mut CreateRollback<'static>); 9] = [
-        |create| create.provisioning = false,
+        |create| create.status = SandboxStatus::Active,
         |create| create.kind = MajorOpKind::ClaimPreparedSandbox,
         |create| create.phase = OpExecPhase::Executing,
         |create| create.detached_authority = false,
@@ -75,10 +103,42 @@ fn a_rollback_adopts_only_its_own_allocation() {
         assert!(!adopted_create_rollback(&create), "change {index}");
     }
 
-    assert!(!create_dispatch_clear(true, false, true));
-    assert!(create_dispatch_clear(true, true, true));
-    assert!(create_dispatch_clear(false, false, true));
-    assert!(create_dispatch_clear(true, false, false));
+    let provisioning = SandboxStatus::Provisioning;
+    for kind in [
+        MajorOpKind::ProvisionSandbox,
+        MajorOpKind::ClaimPreparedSandbox,
+    ] {
+        for (allocation, home) in [(false, true), (true, false), (true, true)] {
+            assert!(!create_dispatch_clear(
+                provisioning,
+                kind,
+                false,
+                allocation,
+                home
+            ));
+            assert!(create_dispatch_clear(
+                provisioning,
+                kind,
+                true,
+                allocation,
+                home
+            ));
+            assert!(create_dispatch_clear(
+                SandboxStatus::Active,
+                kind,
+                false,
+                allocation,
+                home
+            ));
+        }
+        assert!(create_dispatch_clear(
+            provisioning,
+            kind,
+            false,
+            false,
+            false
+        ));
+    }
 }
 
 #[test]
@@ -88,46 +148,62 @@ fn a_minted_credential_must_be_settled_or_adopted() {
         status,
         prepared,
     };
-    let clear = |guard, marker, in_flight, managed_credential, adopted_rollback| {
+    let clear = |guard, marker, in_flight, credential, adopted_rollback| {
         create_guard_clear(&CreateGuardFacts {
             guard,
             marker,
-            in_flight,
-            managed_credential,
+            status: if in_flight {
+                SandboxStatus::Provisioning
+            } else {
+                SandboxStatus::Active
+            },
+            kind: MajorOpKind::ProvisionSandbox,
+            credential,
             adopted_rollback,
         })
     };
+    let managed = CredentialOwner::Managed;
     // Nothing was minted.
     assert!(clear(
         GuardEvidence::Missing,
         MintMarker::Absent,
         false,
-        true,
+        managed,
         false
     ));
-    assert!(clear(
-        GuardEvidence::Missing,
-        MintMarker::Absent,
-        true,
-        false,
-        false
-    ));
+    for supplied in [CredentialOwner::Provided, CredentialOwner::Binding] {
+        assert!(clear(
+            GuardEvidence::Missing,
+            MintMarker::Absent,
+            true,
+            supplied,
+            false
+        ));
+    }
     // A running managed Create, or a recorded mint, needs its guard row.
-    assert!(!clear(
-        GuardEvidence::Missing,
-        MintMarker::Absent,
-        true,
-        true,
-        true
-    ));
+    for running in [managed, CredentialOwner::ManagedConnection] {
+        assert!(!clear(
+            GuardEvidence::Missing,
+            MintMarker::Absent,
+            true,
+            running,
+            true
+        ));
+    }
     for marker in [MintMarker::Key("debt-a"), MintMarker::Invalid] {
-        assert!(!clear(GuardEvidence::Missing, marker, false, false, true));
+        assert!(!clear(
+            GuardEvidence::Missing,
+            marker,
+            false,
+            CredentialOwner::Provided,
+            true
+        ));
     }
     assert!(!clear(
         GuardEvidence::Refused,
         MintMarker::Absent,
         false,
-        false,
+        CredentialOwner::Provided,
         true
     ));
 
@@ -147,7 +223,7 @@ fn a_minted_credential_must_be_settled_or_adopted() {
         (None, false, MintMarker::Absent, true, false),
     ] {
         assert_eq!(
-            clear(stored(status, prepared), marker, true, true, adopted),
+            clear(stored(status, prepared), marker, true, managed, adopted),
             expected
         );
     }

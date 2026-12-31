@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -139,5 +139,5 @@
+         claim_and_account: claim,
+         segmented,
+-        active_proofs: segmented && active_proofs,
++        active_proofs,
+     }
+ }

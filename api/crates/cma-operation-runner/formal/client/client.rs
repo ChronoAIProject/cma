@@ -638,6 +638,23 @@ pub fn check_renewal(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_>)
         && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))));
 }
 
+pub open spec fn extends_expiry(before: OrdinaryCustody<'_>, after: OrdinaryCustody<'_>) -> bool {
+    before.holder@ == after.holder@ && before.fence == after.fence
+        && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))
+}
+
+pub fn check_compared_expiry<'a>(stored: OrdinaryCustody<'a>, expected: OrdinaryCustody<'a>, absent: Option<OrdinaryCustody<'a>>) {
+    let ghost renews = extends_expiry(expected, stored);
+    let unreadable = compared_expiry(Some(OrdinaryCustody { ..stored }), None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let expected_unreadable = compared_expiry(None, Some(OrdinaryCustody { ..expected }), |stamp: &str| -> (read: bool) ensures !read, { false });
+    let without_lease = compared_expiry(None, None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let read = compared_expiry(Some(stored), Some(expected), |stamp: &str| -> (read: bool) ensures read, { true });
+    let single = compared_expiry(None, absent, |stamp: &str| -> (read: bool) ensures read, { true });
+    let ghost exact = unreadable is Unreadable && expected_unreadable is Unreadable && without_lease is Expected
+        && read == (if renews { ComparedExpiry::Stored } else { ComparedExpiry::Expected }) && single is Expected;
+    assert(exact); // checks compared_expiry_result with check_compared_expiry in writer::a_stored_expiry_counts_only_for_a_readable_renewal
+}
+
 pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {
     let missing = publication_records(None::<u8>, None::<u32>);
     assert(missing == Err::<(u8, u32), _>(PublicationLookupError::MissingEffect)); // checks publication_records_result with check_publication_records in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order

@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_storage::retirement_prefetch::rules::{
-    migrated_debt_matches, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
-    prefetch_batch_field, prefetch_scope, prefetched_audit_applies, AgentField, BatchField,
-    MigratedDebt, MissingEvidence,
+    claim_evidence, migrated_debt_matches, prefetch_agent_evidence, prefetch_agent_field,
+    prefetch_batch_evidence, prefetch_batch_field, prefetch_scope, prefetched_audit_applies,
+    requested_lookups, single_prefetch_row, AgentField, BatchField, MigratedDebt, MissingEvidence,
+    SecondSandbox,
 };
 use vstd::prelude::*;
 
@@ -54,6 +55,33 @@ verus! {
         assert(exact); // checks prefetch_scope_rule with retirement_prefetch_client::a_list_at_its_limit_is_not_used in retirement_prefetch::a_list_at_its_limit_is_not_used
     }
 
+    pub fn a_second_sandbox_row_is_refused(row: u64) {
+        let gone = single_prefetch_row(None::<u64>, false);
+        let one = single_prefetch_row(Some(row), false);
+        let two = single_prefetch_row(Some(row), true);
+        let ghost exact = gone == Ok::<Option<u64>, SecondSandbox>(None) && one == Ok::<Option<u64>, SecondSandbox>(Some(row))
+            && two is Err;
+        assert(exact); // checks single_prefetch_row_rule with retirement_prefetch_client::a_second_sandbox_row_is_refused in retirement_prefetch::the_claim_and_its_account_are_read_together
+    }
+
+    pub fn a_claim_is_looked_up_with_its_account(claim: u64, segmented: bool, active: bool) {
+        let claimed = requested_lookups(Some(claim), segmented, active);
+        let unclaimed = requested_lookups(None::<u64>, false, true);
+        let ghost exact = claimed.claim_and_account == Some(claim) && claimed.segmented == segmented
+            && claimed.active_proofs == (segmented && active)
+            && unclaimed.claim_and_account is None && !unclaimed.segmented && !unclaimed.active_proofs;
+        assert(exact); // checks requested_lookups_rule with retirement_prefetch_client::a_claim_is_looked_up_with_its_account in retirement_prefetch::optional_lookups_follow_the_request
+    }
+
+    pub fn a_deletion_row_means_that_the_account_is_erasing(row: u64, deletions: Vec<u8>) {
+        let ghost rows = deletions@.len();
+        let claimed = claim_evidence(Some((Some(row), deletions)));
+        let unread = claim_evidence(None::<(Option<u64>, Vec<u8>)>);
+        let ghost exact = claimed.operation_claim == Some(row) && claimed.account_erasing == (rows > 0)
+            && unread.operation_claim is None && !unread.account_erasing;
+        assert(exact); // checks claim_evidence_rule with retirement_prefetch_client::a_deletion_row_means_that_the_account_is_erasing in retirement_prefetch::the_claim_and_its_account_are_read_together
+    }
+
     pub fn only_the_unscoped_predecessor_debt_matches() {
         proof {
             reveal_strlit("a1");
@@ -63,14 +91,15 @@ verus! {
             assert("a1"@[0] != "b4"@[0] && "a2"@[0] != "b4"@[0] && "a3"@[0] != "b4"@[0]);
         }
         let keys = ["a1", "a2", "a3"];
-        let debt = MigratedDebt { id: Some("a3"), fence: Some(7), names_operation: false, names_resource: false };
+        let debt = MigratedDebt { id: Some("a3"), fence: Some(7), names_operation: false, names_resource_id: false, names_resource_kind: false };
         let same = migrated_debt_matches(debt, keys, 7);
         let other_fence = migrated_debt_matches(debt, keys, 8);
         let foreign = migrated_debt_matches(MigratedDebt { id: Some("b4"), ..debt }, keys, 7);
         let operation = migrated_debt_matches(MigratedDebt { names_operation: true, ..debt }, keys, 7);
-        let resource = migrated_debt_matches(MigratedDebt { names_resource: true, ..debt }, keys, 7);
+        let resource = migrated_debt_matches(MigratedDebt { names_resource_id: true, ..debt }, keys, 7);
+        let resource_kind = migrated_debt_matches(MigratedDebt { names_resource_kind: true, ..debt }, keys, 7);
         let unfenced = migrated_debt_matches(MigratedDebt { fence: None, ..debt }, keys, 7);
-        assert(same && !other_fence && !foreign && !operation && !resource && !unfenced); // checks migrated_debt_matches_rule with retirement_prefetch_client::only_the_unscoped_predecessor_debt_matches in retirement_prefetch::only_the_unscoped_predecessor_debt_matches
+        assert(same && !other_fence && !foreign && !operation && !resource && !resource_kind && !unfenced); // checks migrated_debt_matches_rule with retirement_prefetch_client::only_the_unscoped_predecessor_debt_matches in retirement_prefetch::only_the_unscoped_predecessor_debt_matches
     }
 
     pub fn an_audit_belongs_to_its_incarnation() {

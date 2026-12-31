@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
 +++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
-@@ -22,5 +22,5 @@
-     in_flight: bool, adopted_rollback: bool, dispatched: bool, clear: bool,
+@@ -33,5 +33,5 @@
  ) -> bool {
--    !clear == (in_flight && dispatched && !adopted_rollback)
-+    !clear ==> (in_flight && dispatched && !adopted_rollback)
+     !clear == (sandbox_operation_owns_work(status, kind, true) && !adopted_rollback
+-        && (allocation_dispatch || home_dispatch))
++        && allocation_dispatch)
  }
  

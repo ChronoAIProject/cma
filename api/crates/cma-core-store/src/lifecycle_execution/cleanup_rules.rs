@@ -6,10 +6,91 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("cleanup_rules_spec.rs");
 
+/// Rule — The cleanup fences the claimed work itself only when the start of its transaction has not.
+#[cfg_attr(verus_keep_ghost, verus_spec(fences => ensures cleanup_fences_rule(publication_scoped, fences)))]
+pub fn cleanup_fences(publication_scoped: bool) -> bool {
+    !publication_scoped
+}
+
 /// Rule — Only the expected Sandbox without a reuse cleanup may release its runtime paths.
-#[cfg_attr(verus_keep_ghost, verus_spec(released => ensures cleanup_parent_released_rule(same_content, reuse_cleanup, released)))]
-pub fn cleanup_parent_released(same_content: bool, reuse_cleanup: bool) -> bool {
-    same_content && !reuse_cleanup
+#[cfg_attr(verus_keep_ghost, verus_spec(released =>
+    requires same.requires((current, expected)),
+    ensures cleanup_parent_released_rule(current, expected, same, reuse_cleanup, released)
+))]
+pub fn cleanup_parent_released<P>(
+    current: P,
+    expected: P,
+    same: impl FnOnce(P, P) -> bool,
+    reuse_cleanup: bool,
+) -> bool {
+    same(current, expected) && !reuse_cleanup
+}
+
+/// One read for a removal that still holds a path of the Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalRead {
+    ReuseTombstones,
+    WorkspaceTombstones,
+    Agents,
+    Workspaces,
+}
+
+/// Rule — Both tombstone lists are read before the Agents and the Workspaces, each once.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures removal_read_rule(done, read)))]
+pub fn removal_read(done: usize) -> Option<RemovalRead> {
+    match done {
+        0 => Some(RemovalRead::ReuseTombstones),
+        1 => Some(RemovalRead::WorkspaceTombstones),
+        2 => Some(RemovalRead::Agents),
+        3 => Some(RemovalRead::Workspaces),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalRefusal {
+    Unavailable,
+    Conflict,
+}
+
+/// Rule — A retained tombstone needs a migration first. A child under removal is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures removal_refusal_rule(read, found, refusal)))]
+pub fn removal_refusal(read: RemovalRead, found: bool) -> Option<RemovalRefusal> {
+    if !found {
+        return None;
+    }
+    match read {
+        RemovalRead::ReuseTombstones | RemovalRead::WorkspaceTombstones => {
+            Some(RemovalRefusal::Unavailable)
+        }
+        RemovalRead::Agents | RemovalRead::Workspaces => Some(RemovalRefusal::Conflict),
+    }
+}
+
+/// The store refusal that the driver's custom error carries.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxedRefusal {
+    Conflict,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartRefusal {
+    Conflict,
+    Unavailable,
+}
+
+/// Rule — Only a boxed conflict stays a conflict. Another refusal, and an error without one, is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures start_refusal_rule(boxed, refusal)))]
+pub fn start_refusal(boxed: Option<BoxedRefusal>) -> StartRefusal {
+    match boxed {
+        Some(BoxedRefusal::Conflict) => StartRefusal::Conflict,
+        Some(BoxedRefusal::Other) | None => StartRefusal::Unavailable,
+    }
 }
 
 /// One result of the start, the body or the commit.
