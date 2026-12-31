@@ -1,12 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -230,5 +230,5 @@
+@@ -230,3 +230,3 @@
  ) -> bool {
 -    accepted <==> (observed matches Some(cookie) && cookie@ =~= expected@)
--}
--
--}
 +    accepted <==> observed is Some
-+}
-+
-+}
+ }
