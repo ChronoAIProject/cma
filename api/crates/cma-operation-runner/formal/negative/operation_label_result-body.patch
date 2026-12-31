@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -261,3 +261,3 @@
+     match operation {
+-        MajorOpKind::ClaimPreparedSandbox => "claim_prepared_sandbox",
++        MajorOpKind::ClaimPreparedSandbox => "provision_sandbox",
+         MajorOpKind::ProvisionSandbox => "provision_sandbox",

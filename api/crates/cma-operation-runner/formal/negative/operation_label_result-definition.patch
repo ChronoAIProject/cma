@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn operation_label_result(operation: MajorOpKind, result: &str) -> bool {
+-    &&& (result@ == "claim_prepared_sandbox"@ <==> operation is ClaimPreparedSandbox)
++    &&& (result@ == "claim_prepared_sandbox"@ ==> operation is ClaimPreparedSandbox)
+     &&& (result@ == "provision_sandbox"@ <==> operation is ProvisionSandbox)

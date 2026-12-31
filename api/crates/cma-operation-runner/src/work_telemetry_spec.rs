@@ -10,6 +10,52 @@ pub open spec fn cas_acquisition_outcome_result(outcome: AcquisitionCasOutcome, 
     &&& (result is Other <==> outcome is Other)
 }
 
+pub open spec fn cas_worker_label_result(worker: CasWorker, result: &str) -> bool {
+    &&& (result@ == "sandbox"@ <==> worker is Sandbox)
+    &&& (result@ == "workspace"@ <==> worker is Workspace)
+    &&& (result@ == "agent"@ <==> worker is Agent)
+    &&& (result@ == "outbox"@ <==> worker is Outbox)
+    &&& (result@ == "ownership"@ <==> worker is Ownership)
+    &&& (result@ == "reconciliation"@ <==> worker is Reconciliation)
+}
+
+pub open spec fn cas_outcome_label_result(outcome: CasOutcome, result: &str) -> bool {
+    &&& (result@ == "applied"@ <==> outcome is Applied)
+    &&& (result@ == "write_conflict"@ <==> outcome is WriteConflict)
+    &&& (result@ == "stale_fence"@ <==> outcome is StaleFence)
+    &&& (result@ == "superseded"@ <==> outcome is Superseded)
+    &&& (result@ == "unknown"@ <==> outcome is Unknown)
+    &&& (result@ == "other"@ <==> outcome is Other)
+}
+
+pub open spec fn transaction_phase_label_result(phase: TransactionPhase, result: &str) -> bool {
+    &&& (result@ == "a"@ <==> phase is Admission)
+    &&& (result@ == "c"@ <==> phase is Commit)
+    &&& (result@ == "r"@ <==> phase is Rollback)
+}
+
+pub open spec fn operation_label_result(operation: MajorOpKind, result: &str) -> bool {
+    &&& (result@ == "claim_prepared_sandbox"@ <==> operation is ClaimPreparedSandbox)
+    &&& (result@ == "provision_sandbox"@ <==> operation is ProvisionSandbox)
+    &&& (result@ == "create_workspace"@ <==> operation is CreateWorkspace)
+    &&& (result@ == "remove_workspace"@ <==> operation is RemoveWorkspace)
+    &&& (result@ == "start_agent"@ <==> operation is StartAgent)
+    &&& (result@ == "turn"@ <==> operation is Turn)
+    &&& (result@ == "stop_agent"@ <==> operation is StopAgent)
+    &&& (result@ == "restart_agent"@ <==> operation is RestartAgent)
+    &&& (result@ == "delete_agent"@ <==> operation is DeleteAgent)
+    &&& (result@ == "pause_sandbox"@ <==> operation is PauseSandbox)
+    &&& (result@ == "revive_sandbox"@ <==> operation is ReviveSandbox)
+    &&& (result@ == "update_sandbox_image"@ <==> operation is UpdateSandboxImage)
+    &&& (result@ == "retire_sandbox"@ <==> operation is RetireSandbox)
+}
+
+pub open spec fn terminal_outcome_label_result(outcome: TerminalOutcome, result: &str) -> bool {
+    &&& (result@ == "completed"@ <==> outcome is Completed)
+    &&& (result@ == "failed"@ <==> outcome is Failed)
+    &&& (result@ == "cancelled"@ <==> outcome is Cancelled)
+}
+
 pub open spec fn transaction_outcome_label_result(outcome: Option<TransactionOutcome>, result: &str) -> bool {
     &&& (result@ == "cancelled"@ <==> outcome is None)
     &&& (result@ == "committed"@ <==> outcome matches Some(TransactionOutcome::Committed))

@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -154,3 +154,3 @@
+     match phase {
+-        TransactionPhase::Admission => "a",
++        TransactionPhase::Admission => "c",
+         TransactionPhase::Commit => "c",

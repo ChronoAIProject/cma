@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -43,3 +43,3 @@
+     match worker {
+-        CasWorker::Sandbox => "sandbox",
++        CasWorker::Sandbox => "workspace",
+         CasWorker::Workspace => "workspace",

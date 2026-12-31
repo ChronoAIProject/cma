@@ -132,6 +132,53 @@ fn transaction_metrics_keep_every_outcome_and_count() {
 }
 
 #[test]
+fn transaction_operation_and_phase_keep_their_metric_labels() {
+    use MajorOpKind::*;
+    use TransactionPhase::{Admission, Commit, Rollback};
+
+    let operations = [
+        (ClaimPreparedSandbox, "claim_prepared_sandbox"),
+        (ProvisionSandbox, "provision_sandbox"),
+        (CreateWorkspace, "create_workspace"),
+        (RemoveWorkspace, "remove_workspace"),
+        (StartAgent, "start_agent"),
+        (Turn, "turn"),
+        (StopAgent, "stop_agent"),
+        (RestartAgent, "restart_agent"),
+        (DeleteAgent, "delete_agent"),
+        (PauseSandbox, "pause_sandbox"),
+        (ReviveSandbox, "revive_sandbox"),
+        (UpdateSandboxImage, "update_sandbox_image"),
+        (RetireSandbox, "retire_sandbox"),
+    ];
+    let phases = [(Admission, "a"), (Commit, "c"), (Rollback, "r")];
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    metrics::with_local_recorder(&recorder, || {
+        for (operation, _) in operations {
+            for (phase, _) in phases {
+                Transaction::begin(operation, phase).finish(TransactionOutcome::Committed);
+            }
+        }
+    });
+    let output = handle.render();
+    let series: Vec<_> = output
+        .lines()
+        .filter(|line| line.starts_with("cma_lifecycle_transaction_seconds_count{"))
+        .collect();
+    assert_eq!(series.len(), operations.len() * phases.len());
+    for (_, operation) in operations {
+        for (_, phase) in phases {
+            let operation = format!("operation=\"{operation}\"");
+            let phase = format!("phase=\"{phase}\"");
+            assert!(series.iter().any(|line| {
+                line.contains(&operation) && line.contains(&phase) && line.ends_with("} 1")
+            }));
+        }
+    }
+}
+
+#[test]
 fn admission_metrics_use_the_last_exact_outcome() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();

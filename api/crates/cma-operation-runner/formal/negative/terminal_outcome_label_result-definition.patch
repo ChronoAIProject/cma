@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn terminal_outcome_label_result(outcome: TerminalOutcome, result: &str) -> bool {
+-    &&& (result@ == "completed"@ <==> outcome is Completed)
++    &&& (result@ == "completed"@ ==> outcome is Completed)
+     &&& (result@ == "failed"@ <==> outcome is Failed)

@@ -18,6 +18,7 @@ include!("work_telemetry_spec.rs");
 const CAS_ATTEMPTS_TOTAL: &str = "cma_lifecycle_cas_attempts_total";
 
 #[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CasWorker {
     Sandbox,
     Workspace,
@@ -27,17 +28,25 @@ pub enum CasWorker {
     Reconciliation,
 }
 
-impl CasWorker {
-    // formal: no decision — Project the worker tag to its distinct metric label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Sandbox => "sandbox",
-            Self::Workspace => "workspace",
-            Self::Agent => "agent",
-            Self::Outbox => "outbox",
-            Self::Ownership => "ownership",
-            Self::Reconciliation => "reconciliation",
-        }
+/// Rule — The conditional-write metric retains the exact worker label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cas_worker_label_result(worker, result)))]
+pub fn cas_worker_label(worker: CasWorker) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("sandbox");
+        reveal_strlit("workspace");
+        reveal_strlit("agent");
+        reveal_strlit("outbox");
+        reveal_strlit("ownership");
+        reveal_strlit("reconciliation");
+    }
+    match worker {
+        CasWorker::Sandbox => "sandbox",
+        CasWorker::Workspace => "workspace",
+        CasWorker::Agent => "agent",
+        CasWorker::Outbox => "outbox",
+        CasWorker::Ownership => "ownership",
+        CasWorker::Reconciliation => "reconciliation",
     }
 }
 
@@ -52,19 +61,29 @@ pub enum CasOutcome {
     Other,
 }
 
-impl CasOutcome {
-    // formal: no decision — Project the outcome tag to its distinct metric label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Applied => "applied",
-            Self::WriteConflict => "write_conflict",
-            Self::StaleFence => "stale_fence",
-            Self::Superseded => "superseded",
-            Self::Unknown => "unknown",
-            Self::Other => "other",
-        }
+/// Rule — The conditional-write metric retains the exact outcome label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cas_outcome_label_result(outcome, result)))]
+pub fn cas_outcome_label(outcome: CasOutcome) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("applied");
+        reveal_strlit("write_conflict");
+        reveal_strlit("stale_fence");
+        reveal_strlit("superseded");
+        reveal_strlit("unknown");
+        reveal_strlit("other");
     }
+    match outcome {
+        CasOutcome::Applied => "applied",
+        CasOutcome::WriteConflict => "write_conflict",
+        CasOutcome::StaleFence => "stale_fence",
+        CasOutcome::Superseded => "superseded",
+        CasOutcome::Unknown => "unknown",
+        CasOutcome::Other => "other",
+    }
+}
 
+impl CasOutcome {
     // formal: core — Classify the exact driver statement observation with the shared CAS rule. | agent_ownership::acquisition_ops::classify_acquisition_cas
     pub fn from_mongo(error: &Error) -> Self {
         cas_acquisition_outcome(classify_acquisition_cas(statement_observation(error)))
@@ -92,10 +111,11 @@ pub fn describe_cas_counter() {
 }
 
 /// Count once at the actual conditional write boundary, including each issued retry.
-// formal: no decision — Increment once with the supplied worker and outcome labels.
+// formal: core — Increment once using the checked worker and outcome labels. | work_telemetry::cas_worker_label
 pub fn record_cas(worker: CasWorker, outcome: CasOutcome) {
-    metrics::counter!(CAS_ATTEMPTS_TOTAL, "worker" => worker.label(), "outcome" => outcome.label())
-        .increment(1);
+    let worker = cas_worker_label(worker);
+    let outcome = cas_outcome_label(outcome);
+    metrics::counter!(CAS_ATTEMPTS_TOTAL, "worker" => worker, "outcome" => outcome).increment(1);
 }
 
 const TRANSACTION_SECONDS: &str = "cma_lifecycle_transaction_seconds";
@@ -115,19 +135,25 @@ pub fn describe_lifecycle_metrics() {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TransactionPhase {
     Admission,
     Commit,
     Rollback,
 }
-impl TransactionPhase {
-    // formal: no decision — Project the phase to its distinct metric label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Admission => "a",
-            Self::Commit => "c",
-            Self::Rollback => "r",
-        }
+/// Rule — The transaction phase keeps its one-letter metric label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_phase_label_result(phase, result)))]
+pub fn transaction_phase_label(phase: TransactionPhase) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("a");
+        reveal_strlit("c");
+        reveal_strlit("r");
+    }
+    match phase {
+        TransactionPhase::Admission => "a",
+        TransactionPhase::Commit => "c",
+        TransactionPhase::Rollback => "r",
     }
 }
 
@@ -178,11 +204,11 @@ pub struct Transaction {
     external_calls: u64,
 }
 impl Transaction {
-    // formal: no decision — Sample the clock once and initialize the recorder with the supplied labels.
+    // formal: core — Initialize with the checked operation and phase labels, then sample the clock once. | work_telemetry::operation_label
     pub fn begin(operation: MajorOpKind, phase: TransactionPhase) -> Self {
         Self {
             operation: operation_label(operation),
-            phase: phase.label(),
+            phase: transaction_phase_label(phase),
             started: Instant::now(),
             outcome: None,
             external_calls: 0,
@@ -212,8 +238,25 @@ impl Drop for Transaction {
     }
 }
 
-// formal: no decision — Project the operation tag to its distinct metric label.
-fn operation_label(operation: MajorOpKind) -> &'static str {
+/// Rule — The transaction names the exact operation kind in snake case.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_label_result(operation, result)))]
+pub fn operation_label(operation: MajorOpKind) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("claim_prepared_sandbox");
+        reveal_strlit("provision_sandbox");
+        reveal_strlit("create_workspace");
+        reveal_strlit("remove_workspace");
+        reveal_strlit("start_agent");
+        reveal_strlit("turn");
+        reveal_strlit("stop_agent");
+        reveal_strlit("restart_agent");
+        reveal_strlit("delete_agent");
+        reveal_strlit("pause_sandbox");
+        reveal_strlit("revive_sandbox");
+        reveal_strlit("update_sandbox_image");
+        reveal_strlit("retire_sandbox");
+    }
     match operation {
         MajorOpKind::ClaimPreparedSandbox => "claim_prepared_sandbox",
         MajorOpKind::ProvisionSandbox => "provision_sandbox",
@@ -296,31 +339,37 @@ impl Drop for AdmissionMetrics {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TerminalOutcome {
     Completed,
     Failed,
     Cancelled,
 }
 
-impl TerminalOutcome {
-    // formal: no decision — Project the terminal tag to its distinct metric label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-        }
+/// Rule — The terminal metric retains the exact publication outcome label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_outcome_label_result(outcome, result)))]
+pub fn terminal_outcome_label(outcome: TerminalOutcome) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("completed");
+        reveal_strlit("failed");
+        reveal_strlit("cancelled");
+    }
+    match outcome {
+        TerminalOutcome::Completed => "completed",
+        TerminalOutcome::Failed => "failed",
+        TerminalOutcome::Cancelled => "cancelled",
     }
 }
 
-// formal: no decision — Register the fixed terminal metric series with their original zero samples.
+// formal: core — Register the fixed terminal metric series under the checked outcome labels. | work_telemetry::terminal_outcome_label
 pub fn initialize_terminal_metrics() {
     for outcome in [
         TerminalOutcome::Completed,
         TerminalOutcome::Failed,
         TerminalOutcome::Cancelled,
     ] {
-        let outcome = outcome.label();
+        let outcome = terminal_outcome_label(outcome);
         for confirmation in ["committed", "reconciled"] {
             metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).absolute(0);
         }
@@ -339,7 +388,7 @@ pub fn record_terminal_publication(
     confirmation: &'static str,
     committed_at: f64,
 ) {
-    let outcome = outcome.label();
+    let outcome = terminal_outcome_label(outcome);
     metrics::counter!("cma_terminal_publications_total", "outcome" => outcome, "confirmation" => confirmation).increment(1);
     // appended_at is AM observation/preparation time, not native completion.
     if let Some(delay) = terminal_observed_delay(appended_at, committed_at) {

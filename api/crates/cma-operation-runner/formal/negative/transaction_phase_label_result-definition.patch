@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn transaction_phase_label_result(phase: TransactionPhase, result: &str) -> bool {
+-    &&& (result@ == "a"@ <==> phase is Admission)
++    &&& (result@ == "a"@ ==> phase is Admission)
+     &&& (result@ == "c"@ <==> phase is Commit)

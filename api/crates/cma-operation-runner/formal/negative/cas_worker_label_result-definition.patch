@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn cas_worker_label_result(worker: CasWorker, result: &str) -> bool {
+-    &&& (result@ == "sandbox"@ <==> worker is Sandbox)
++    &&& (result@ == "sandbox"@ ==> worker is Sandbox)
+     &&& (result@ == "workspace"@ <==> worker is Workspace)

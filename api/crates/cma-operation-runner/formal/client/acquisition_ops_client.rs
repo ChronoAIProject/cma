@@ -4,10 +4,13 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
 };
 use cma_operation_runner::work_telemetry::{
     admission_outcome_label, admission_setup_origin_matches, admission_setup_writer,
-    admission_write_family, cas_acquisition_outcome, terminal_clock_covers,
-    transaction_external_call_count, transaction_outcome_label, AdmissionOutcome,
-    AdmissionWriteEvent, TransactionOutcome,
+    admission_write_family, cas_acquisition_outcome, cas_outcome_label, cas_worker_label,
+    operation_label, terminal_clock_covers, terminal_outcome_label,
+    transaction_external_call_count, transaction_outcome_label, transaction_phase_label,
+    AdmissionOutcome, AdmissionWriteEvent, CasOutcome, CasWorker, TerminalOutcome,
+    TransactionOutcome, TransactionPhase,
 };
+use cma_sandbox_domain::lease::MajorOpKind as TelemetryOperationKind;
 
 verus! {
 
@@ -47,6 +50,71 @@ pub fn check_cas_acquisition_outcome(outcome: AcquisitionCasOutcome) {
     let result = cas_acquisition_outcome(outcome);
     assert(result is StaleFence <==> outcome is StaleFence);
     assert(result is Applied <==> outcome is Applied);
+}
+
+pub fn check_cas_worker_label(worker: CasWorker) {
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("workspace");
+    }
+    let first = cas_worker_label(CasWorker::Sandbox);
+    assert(first@ == "sandbox"@); // checks cas_worker_label_result with check_cas_worker_label in work_telemetry::conditional_write_metrics_preserve_worker_and_driver_result
+    let second = cas_worker_label(CasWorker::Workspace);
+    assert(second@ == "workspace"@ && second@ != "sandbox"@);
+    let actual = cas_worker_label(worker);
+    assert(actual@ == "workspace"@ <==> worker is Workspace);
+}
+
+pub fn check_cas_outcome_label(outcome: CasOutcome) {
+    proof {
+        reveal_strlit("applied");
+        reveal_strlit("write_conflict");
+    }
+    let first = cas_outcome_label(CasOutcome::Applied);
+    assert(first@ == "applied"@); // checks cas_outcome_label_result with check_cas_outcome_label in work_telemetry::conditional_write_metrics_preserve_worker_and_driver_result
+    let second = cas_outcome_label(CasOutcome::WriteConflict);
+    assert(second@ == "write_conflict"@ && second@ != "applied"@);
+    let actual = cas_outcome_label(outcome);
+    assert(actual@ == "write_conflict"@ <==> outcome is WriteConflict);
+}
+
+pub fn check_transaction_phase_label(phase: TransactionPhase) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("c");
+    }
+    let first = transaction_phase_label(TransactionPhase::Admission);
+    assert(first@ == "a"@); // checks transaction_phase_label_result with check_transaction_phase_label in work_telemetry::transaction_metrics_keep_every_outcome_and_count
+    let second = transaction_phase_label(TransactionPhase::Commit);
+    assert(second@ == "c"@ && second@ != "a"@);
+    let actual = transaction_phase_label(phase);
+    assert(actual@ == "c"@ <==> phase is Commit);
+}
+
+pub fn check_operation_label(operation: TelemetryOperationKind) {
+    proof {
+        reveal_strlit("claim_prepared_sandbox");
+        reveal_strlit("provision_sandbox");
+    }
+    let first = operation_label(TelemetryOperationKind::ClaimPreparedSandbox);
+    assert(first@ == "claim_prepared_sandbox"@); // checks operation_label_result with check_operation_label in work_telemetry::transaction_operation_and_phase_keep_their_metric_labels
+    let second = operation_label(TelemetryOperationKind::ProvisionSandbox);
+    assert(second@ == "provision_sandbox"@ && second@ != "claim_prepared_sandbox"@);
+    let actual = operation_label(operation);
+    assert(actual@ == "provision_sandbox"@ <==> operation is ProvisionSandbox);
+}
+
+pub fn check_terminal_outcome_label(outcome: TerminalOutcome) {
+    proof {
+        reveal_strlit("completed");
+        reveal_strlit("failed");
+    }
+    let first = terminal_outcome_label(TerminalOutcome::Completed);
+    assert(first@ == "completed"@); // checks terminal_outcome_label_result with check_terminal_outcome_label in work_telemetry::terminal_metrics_count_only_ordered_observation_delays
+    let second = terminal_outcome_label(TerminalOutcome::Failed);
+    assert(second@ == "failed"@ && second@ != "completed"@);
+    let actual = terminal_outcome_label(outcome);
+    assert(actual@ == "failed"@ <==> outcome is Failed);
 }
 
 pub fn check_transaction_outcome_label(outcome: Option<TransactionOutcome>) {
