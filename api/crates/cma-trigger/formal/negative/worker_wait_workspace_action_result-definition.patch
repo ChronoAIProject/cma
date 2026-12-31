@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -837,4 +837,4 @@
+     &&& (action is Defer) == (status is Preparing)
+-    &&& (action is Replace) == (terminal && reused)
+-    &&& (action is Fail) == (terminal && !reused)
++    &&& action is Replace ==> terminal && reused
++    &&& terminal && !reused ==> action is Fail
+ }

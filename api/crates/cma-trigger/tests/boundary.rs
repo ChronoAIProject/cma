@@ -2424,6 +2424,74 @@ fn resource_creation_separates_initial_admission_and_replacement() {
 }
 
 #[test]
+fn workspace_resolution_prioritizes_the_retained_effect() {
+    use ResolveWorkspaceAction::{Create, ReadReused, Refuse};
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    assert_eq!(worker_resolve_workspace(None, Pending::<&str>), Create);
+    assert_eq!(
+        worker_resolve_workspace(None, Reused("original")),
+        ReadReused("original")
+    );
+    assert_eq!(worker_resolve_workspace(None, Created("created")), Refuse);
+    assert_eq!(
+        worker_resolve_workspace(Some(WorkerEffectKind::CreateWorkspace), Reused("original")),
+        Create
+    );
+    assert_eq!(
+        worker_resolve_workspace(Some(WorkerEffectKind::CreateAgent), Pending::<&str>),
+        Refuse
+    );
+}
+
+#[test]
+fn workspace_wait_reads_only_the_original_assignment() {
+    use WaitWorkspaceTarget::{Read, Refuse, Replace};
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    assert_eq!(worker_wait_workspace_target(None, Pending::<&str>), Refuse);
+    assert_eq!(
+        worker_wait_workspace_target(None, Reused("retained")),
+        Read {
+            id: "retained",
+            reused: true
+        }
+    );
+    assert_eq!(
+        worker_wait_workspace_target(None, Created("admitted")),
+        Read {
+            id: "admitted",
+            reused: false
+        }
+    );
+    assert_eq!(
+        worker_wait_workspace_target(Some(WorkerEffectKind::CreateWorkspace), Created("admitted")),
+        Replace
+    );
+    assert_eq!(
+        worker_wait_workspace_target(Some(WorkerEffectKind::ReviveSandbox), Reused("retained")),
+        Refuse
+    );
+}
+
+#[test]
+fn workspace_wait_replaces_only_terminal_reused_resources() {
+    use cma_sandbox_domain::status::WorkspaceStatus::{
+        Failed, Preparing, Ready, Removed, Removing,
+    };
+    use WaitWorkspaceAction::{Defer, Fail, Replace};
+    for reused in [true, false] {
+        assert_eq!(
+            worker_wait_workspace_action(Ready, reused),
+            WaitWorkspaceAction::Ready
+        );
+        assert_eq!(worker_wait_workspace_action(Preparing, reused), Defer);
+    }
+    for status in [Failed, Removing, Removed] {
+        assert_eq!(worker_wait_workspace_action(status, true), Replace);
+        assert_eq!(worker_wait_workspace_action(status, false), Fail);
+    }
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;
@@ -3143,7 +3211,6 @@ fn worker_legacy_refusal_requires_a_failed_zero_attempt_record() {
     ));
 }
 
-
 #[test]
 fn worker_origin_text_uses_utf8_width_and_rejects_blank_or_control_text() {
     let last = "é".repeat(64);
@@ -3364,7 +3431,11 @@ fn worker_agent_creation_preserves_message_and_reuse_policy() {
 #[test]
 fn worker_agent_profile_preserves_settings_and_ordered_skills() {
     let mut expected = AgentProfileContentView {
-        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
+        pin: LaunchProfilePin {
+            id: "agp_worker",
+            revision: 4,
+            digest: "profile-digest",
+        },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,
@@ -3373,7 +3444,11 @@ fn worker_agent_profile_preserves_settings_and_ordered_skills() {
         system_prompt: "inspect",
     };
     let mut observed = AgentProfileContentView {
-        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
+        pin: LaunchProfilePin {
+            id: "agp_worker",
+            revision: 4,
+            digest: "profile-digest",
+        },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,

@@ -1,4 +1,4 @@
-use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
+use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::{AgentStatus, WorkspaceStatus}};
 use cma_trigger::rules::{
     worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_route,
     worker_agent_creation_target,
@@ -15,6 +15,8 @@ use cma_trigger::rules::{
     worker_wait_sandbox_effect, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
     RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WorkerEffectKind,
     WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
+    worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
+    ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -189,6 +191,38 @@ pub fn check_worker_new_resource(assignment: WorkerResourceAssignment<u32>, repl
     let pending = worker_new_resource(WorkerResourceAssignment::<u32>::Pending, false);
     assert(pending == Ok(None));
     assert((result is Ok) == (replacing && assignment is Reused || !replacing && assignment is Pending));
+}
+
+pub fn check_worker_resolve_workspace(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {
+    let reused = worker_resolve_workspace(None, WorkerResourceAssignment::Reused(23u32));
+    let action = worker_resolve_workspace(recorded, assignment);
+    assert(reused == ResolveWorkspaceAction::ReadReused(23) && (recorded is None && assignment is Reused ==> action == ResolveWorkspaceAction::ReadReused(assignment->Reused_0))); // checks worker_resolve_workspace_result with check_worker_resolve_workspace in workspace_resolution_prioritizes_the_retained_effect
+    let recorded_create = worker_resolve_workspace(Some(WorkerEffectKind::CreateWorkspace), WorkerResourceAssignment::Created(17u32));
+    assert(recorded_create is Create);
+    let foreign = worker_resolve_workspace(Some(WorkerEffectKind::CreateAgent), WorkerResourceAssignment::<u32>::Pending);
+    assert(foreign is Refuse);
+    assert(recorded is None && assignment is Created ==> action is Refuse);
+}
+
+pub fn check_worker_wait_workspace_target(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {
+    let reused = worker_wait_workspace_target(None, WorkerResourceAssignment::Reused(23u32));
+    let target = worker_wait_workspace_target(recorded, assignment);
+    assert(reused == WaitWorkspaceTarget::Read { id: 23, reused: true } && (recorded is None && assignment is Reused ==> target == WaitWorkspaceTarget::Read { id: assignment->Reused_0, reused: true })); // checks worker_wait_workspace_target_result with check_worker_wait_workspace_target in workspace_wait_reads_only_the_original_assignment
+    let pending = worker_wait_workspace_target(None, WorkerResourceAssignment::<u32>::Pending);
+    assert(pending is Refuse);
+    let resume = worker_wait_workspace_target(Some(WorkerEffectKind::CreateWorkspace), WorkerResourceAssignment::Created(17u32));
+    assert(resume is Replace);
+    assert(recorded is None && assignment is Created ==> target == WaitWorkspaceTarget::Read { id: assignment->Created_0, reused: false });
+}
+
+pub fn check_worker_wait_workspace_action(status: WorkspaceStatus, reused: bool) {
+    let removed = worker_wait_workspace_action(WorkspaceStatus::Removed, true);
+    let action = worker_wait_workspace_action(status, reused);
+    assert(removed is Replace && ((status is Removing || status is Failed || status is Removed) ==> ((action is Replace) == reused))); // checks worker_wait_workspace_action_result with check_worker_wait_workspace_action in workspace_wait_replaces_only_terminal_reused_resources
+    let failed = worker_wait_workspace_action(WorkspaceStatus::Failed, false);
+    assert(failed is Fail);
+    assert((action is Ready) == (status is Ready));
+    assert((action is Defer) == (status is Preparing));
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

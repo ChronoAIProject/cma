@@ -806,6 +806,39 @@ pub open spec fn worker_new_resource_result<T>(
     }
 }
 
+pub open spec fn worker_resolve_workspace_result<T>(
+    recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<T>,
+    action: ResolveWorkspaceAction<T>,
+) -> bool {
+    &&& (action is Create) == (recorded == Some(WorkerEffectKind::CreateWorkspace)
+        || recorded is None && assignment is Pending)
+    &&& (action is ReadReused) == (recorded is None && assignment is Reused)
+    &&& recorded is None && assignment is Reused
+        ==> action == ResolveWorkspaceAction::ReadReused(assignment->Reused_0)
+}
+
+pub open spec fn worker_wait_workspace_target_result<T>(
+    recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<T>,
+    target: WaitWorkspaceTarget<T>,
+) -> bool {
+    &&& (target is Replace) == (recorded == Some(WorkerEffectKind::CreateWorkspace))
+    &&& (target is Read) == (recorded is None && !(assignment is Pending))
+    &&& recorded is None && assignment is Reused
+        ==> target == WaitWorkspaceTarget::Read { id: assignment->Reused_0, reused: true }
+    &&& recorded is None && assignment is Created
+        ==> target == WaitWorkspaceTarget::Read { id: assignment->Created_0, reused: false }
+}
+
+pub open spec fn worker_wait_workspace_action_result(
+    status: WorkspaceStatus, reused: bool, action: WaitWorkspaceAction,
+) -> bool {
+    let terminal = status is Failed || status is Removing || status is Removed;
+    &&& (action is Ready) == (status is Ready)
+    &&& (action is Defer) == (status is Preparing)
+    &&& (action is Replace) == (terminal && reused)
+    &&& (action is Fail) == (terminal && !reused)
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

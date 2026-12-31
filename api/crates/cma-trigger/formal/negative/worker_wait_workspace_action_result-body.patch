@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2528,3 +2528,3 @@
+         WorkspaceStatus::Failed | WorkspaceStatus::Removing | WorkspaceStatus::Removed => {
+-            if reused {
++            if !reused {
+                 WaitWorkspaceAction::Replace

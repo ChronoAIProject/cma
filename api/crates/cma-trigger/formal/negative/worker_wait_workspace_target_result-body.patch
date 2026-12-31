@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2506,3 +2506,3 @@
+         None => match worker_assigned_resource(assignment) {
+-            Some((id, reused)) => WaitWorkspaceTarget::Read { id, reused },
++            Some((id, _)) => WaitWorkspaceTarget::Read { id, reused: false },
+             None => WaitWorkspaceTarget::Refuse,

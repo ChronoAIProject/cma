@@ -5,7 +5,7 @@ use cma_sandbox_domain::first_message_shape::{
     FirstMessageRecordView,
 };
 
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::status::{AgentStatus, WorkspaceStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -2461,6 +2461,77 @@ pub fn worker_new_resource<T>(assignment: WorkerResourceAssignment<T>, replacing
         (false, WorkerResourceAssignment::Pending) => Ok(None),
         (true, WorkerResourceAssignment::Reused(previous)) => Ok(Some(previous)),
         _ => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveWorkspaceAction<T> {
+    Create,
+    ReadReused(T),
+    Refuse,
+}
+
+// Rule — An outstanding Workspace effect takes precedence. Otherwise only Pending can create and Reused must read its assigned ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_resolve_workspace_result(recorded, assignment, action)))]
+pub fn worker_resolve_workspace<T>(
+    recorded: Option<WorkerEffectKind>,
+    assignment: WorkerResourceAssignment<T>,
+) -> ResolveWorkspaceAction<T> {
+    match (recorded, assignment) {
+        (Some(WorkerEffectKind::CreateWorkspace), _)
+        | (None, WorkerResourceAssignment::Pending) => ResolveWorkspaceAction::Create,
+        (None, WorkerResourceAssignment::Reused(id)) => ResolveWorkspaceAction::ReadReused(id),
+        _ => ResolveWorkspaceAction::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitWorkspaceTarget<T> {
+    Replace,
+    Read { id: T, reused: bool },
+    Refuse,
+}
+
+// Rule — During wait, a retained Workspace create resumes replacement. With no effect, inspect the assigned Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_wait_workspace_target_result(recorded, assignment, target)))]
+pub fn worker_wait_workspace_target<T>(
+    recorded: Option<WorkerEffectKind>,
+    assignment: WorkerResourceAssignment<T>,
+) -> WaitWorkspaceTarget<T> {
+    match recorded {
+        Some(WorkerEffectKind::CreateWorkspace) => WaitWorkspaceTarget::Replace,
+        Some(_) => WaitWorkspaceTarget::Refuse,
+        None => match worker_assigned_resource(assignment) {
+            Some((id, reused)) => WaitWorkspaceTarget::Read { id, reused },
+            None => WaitWorkspaceTarget::Refuse,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitWorkspaceAction {
+    Ready,
+    Defer,
+    Replace,
+    Fail,
+}
+
+// Rule — Record a ready Workspace, defer while it prepares, and replace a terminal Workspace only if it was reused.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_wait_workspace_action_result(status, reused, action)))]
+pub fn worker_wait_workspace_action(status: WorkspaceStatus, reused: bool) -> WaitWorkspaceAction {
+    match status {
+        WorkspaceStatus::Ready => WaitWorkspaceAction::Ready,
+        WorkspaceStatus::Preparing => WaitWorkspaceAction::Defer,
+        WorkspaceStatus::Failed | WorkspaceStatus::Removing | WorkspaceStatus::Removed => {
+            if reused {
+                WaitWorkspaceAction::Replace
+            } else {
+                WaitWorkspaceAction::Fail
+            }
+        }
     }
 }
 

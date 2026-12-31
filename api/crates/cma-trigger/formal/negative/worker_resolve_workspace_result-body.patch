@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2483,3 +2483,3 @@
+         | (None, WorkerResourceAssignment::Pending) => ResolveWorkspaceAction::Create,
+-        (None, WorkerResourceAssignment::Reused(id)) => ResolveWorkspaceAction::ReadReused(id),
++        (None, WorkerResourceAssignment::Reused(_)) => ResolveWorkspaceAction::Create,
+         _ => ResolveWorkspaceAction::Refuse,

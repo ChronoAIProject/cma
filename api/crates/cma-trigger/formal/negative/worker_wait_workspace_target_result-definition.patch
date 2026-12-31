@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -826,3 +826,3 @@
+     &&& recorded is None && assignment is Reused
+-        ==> target == WaitWorkspaceTarget::Read { id: assignment->Reused_0, reused: true }
++        ==> target is Read && target->Read_id == assignment->Reused_0
+     &&& recorded is None && assignment is Created

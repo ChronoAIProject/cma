@@ -1,66 +1,73 @@
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin, WorkspaceStatus};
-use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
+use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin};
+use layer2_core::trigger_domain::Launch;
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, worker_assigned_resource,
-    worker_new_resource, worker_resource_origin, LaunchProfilePin, LaunchResourceIdentity,
-    WorkerResourceOrigin,
+    frozen_resource_pin_matches, launch_resource_identity_matches, worker_new_resource,
+    worker_resolve_workspace, worker_resource_origin, worker_wait_workspace_action,
+    worker_wait_workspace_target, LaunchProfilePin, LaunchResourceIdentity, ResolveWorkspaceAction,
+    WaitWorkspaceAction, WaitWorkspaceTarget, WorkerResourceOrigin,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::effects::EffectOutcome;
+use super::effects::{worker_effect_kind, EffectOutcome};
 use super::support::{
     domain_error, missing_resource, resource_assignment, valid_origin_id, validate_workspace_id,
 };
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
+    // formal: core — Use the retained effect or read the original reused Workspace selected by the rule. | rules::worker_resolve_workspace
     pub(super) async fn resolve_workspace(
         &self,
         launch: Launch,
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if let Some(effect) = launch.work.effect.as_ref() {
-            return if effect.kind == LaunchEffectKind::CreateWorkspace {
+        let recorded = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_kind(effect.kind));
+        match worker_resolve_workspace(recorded, resource_assignment(&launch.resolution.workspace))
+        {
+            ResolveWorkspaceAction::Create => {
                 self.create_workspace(launch, context, false, now).await
-            } else {
-                self.fail_invalid_workspace(launch, now).await
-            };
-        }
-        match &launch.resolution.workspace {
-            ResolvedResource::Pending => self.create_workspace(launch, context, false, now).await,
-            ResolvedResource::Reused(id) => {
+            }
+            ResolveWorkspaceAction::ReadReused(id) => {
                 let Some(workspace) = self.read_workspace(&launch, id, true, context, now).await?
                 else {
                     return Ok(());
                 };
                 self.record_workspace(launch, workspace.id, true, now).await
             }
-            ResolvedResource::Created(_) => self.fail_invalid_workspace(launch, now).await,
+            ResolveWorkspaceAction::Refuse => self.fail_invalid_workspace(launch, now).await,
         }
     }
 
+    // formal: core — Select the retained Workspace effect or assigned read, then act on its observed status. | rules::worker_wait_workspace_target
     pub(super) async fn wait_for_workspace(
         &self,
         launch: Launch,
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if let Some(effect) = launch.work.effect.as_ref() {
-            return if effect.kind == LaunchEffectKind::CreateWorkspace {
-                self.create_workspace(launch, context, true, now).await
-            } else {
-                self.fail_invalid_workspace(launch, now).await
-            };
-        }
-        let Some((id, reused)) =
-            worker_assigned_resource(resource_assignment(&launch.resolution.workspace))
-        else {
-            return self.fail_invalid_workspace(launch, now).await;
+        let recorded = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_kind(effect.kind));
+        let (id, reused) = match worker_wait_workspace_target(
+            recorded,
+            resource_assignment(&launch.resolution.workspace),
+        ) {
+            WaitWorkspaceTarget::Replace => {
+                return self.create_workspace(launch, context, true, now).await;
+            }
+            WaitWorkspaceTarget::Read { id, reused } => (id, reused),
+            WaitWorkspaceTarget::Refuse => return self.fail_invalid_workspace(launch, now).await,
         };
         let Some(workspace) = self
             .read_workspace(&launch, id, reused, context, now)
@@ -68,15 +75,11 @@ impl LaunchWorker {
         else {
             return Ok(());
         };
-        match workspace.status {
-            WorkspaceStatus::Ready => self.record_workspace_ready(launch, now).await,
-            WorkspaceStatus::Preparing => self.defer(launch, now).await,
-            WorkspaceStatus::Failed | WorkspaceStatus::Removing | WorkspaceStatus::Removed
-                if reused =>
-            {
-                self.create_workspace(launch, context, true, now).await
-            }
-            WorkspaceStatus::Failed | WorkspaceStatus::Removing | WorkspaceStatus::Removed => {
+        match worker_wait_workspace_action(workspace.status, reused) {
+            WaitWorkspaceAction::Ready => self.record_workspace_ready(launch, now).await,
+            WaitWorkspaceAction::Defer => self.defer(launch, now).await,
+            WaitWorkspaceAction::Replace => self.create_workspace(launch, context, true, now).await,
+            WaitWorkspaceAction::Fail => {
                 self.settle_resource_failure(launch, workspace_terminal(), now)
                     .await
             }
