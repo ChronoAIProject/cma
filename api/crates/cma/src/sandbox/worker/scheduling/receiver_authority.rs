@@ -4,10 +4,9 @@ use std::task::Poll;
 
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
-    renewed_receiver_deadline, renewed_receiver_matches, worker_claim_matches,
-    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
-    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
+    receiver_scope_identity_matches, receiver_send_action, renewed_receiver_deadline,
+    worker_claim_matches, worker_receiver_authorizes, worker_receiver_token,
+    worker_unbound_create_authorizes, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
     ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
@@ -223,14 +222,22 @@ impl ReceiverScope {
         ) {
             return Ok(None);
         }
-        let Some(committed) = self.read_matching_operation(claim).await? else {
+        let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+        let committed = if prepared {
+            self.refresh_revive_acquisition(claim).await?
+        } else {
+            self.read_matching_operation(claim).await?
+        };
+        let Some(committed) = committed else {
             return Ok(None);
         };
-        if let Some(receiver) = self
-            .take_initial_receiver(&committed, handle, identity)
-            .await?
-        {
-            return Ok(Some((receiver, committed)));
+        if !prepared {
+            if let Some(receiver) = self
+                .take_initial_receiver(&committed, handle, identity)
+                .await?
+            {
+                return Ok(Some((receiver, committed)));
+            }
         }
         let Some(receiver) = self
             .confirm_committed_receiver(&committed, handle, identity)
@@ -253,24 +260,25 @@ impl ReceiverScope {
             let Some(placement_until) = self.ensure_renewal_placement(previous).await else {
                 return self.renewal_ended(receiver, "placement or lease expired", None);
             };
-            // Confirmation observes the live operation under this pin. Read
-            // separately only to establish that a retry has a newer grant.
+            let view = self.routing.snapshot(Instant::now())?;
+            let scope = view.work_scope().filter(|scope| self.holds_shard(scope))?;
+            // The custody port rechecks the bound receiver on the live operation
+            // before and after the exchange. Read separately only when a retry
+            // needs to establish that the grant was extended.
             let current = retry.as_ref().unwrap_or(committed);
             let observed = self
-                .confirm_committed_receiver(
-                    current,
-                    &receiver.handle,
-                    &receiver.acknowledgement.owner.runtime,
-                )
+                .custody
+                .renew_operation_receiver(&scope, current, receiver, previous)
                 .await;
             match receiver_renewal_plan(observed, retry.is_some()) {
-                ReceiverRenewal::Validate(renewed) => {
-                    if let Some(until) = validate_renewed_receiver(
-                        receiver,
-                        &renewed,
-                        previous,
-                        self.accepts_placement(),
-                    ) {
+                ReceiverRenewal::Validate(until) => {
+                    let now = Instant::now();
+                    let live = renewed_receiver_deadline(
+                        previous.saturating_duration_since(now).as_nanos(),
+                        until.saturating_duration_since(now).as_nanos(),
+                        until,
+                    );
+                    if live.is_some() && self.accepts_placement() {
                         return Some(until);
                     }
                     return self.renewal_ended(
@@ -378,9 +386,17 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     let Ok(scope) = RECEIVER_SCOPE.try_with(Clone::clone) else {
         return Ok(None);
     };
+    let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+    if prepared {
+        let placed = scope.clone();
+        layer3_adapter::hosted::bind_prepared_revive_placement(move || placed.accepts_placement());
+    }
     let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
         return Ok(None);
     };
+    if prepared {
+        layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
+    }
     let (scope_ref, committed_ref, receiver_ref) = (&scope, &committed, &receiver);
     Ok(send_while_authorized(
         receiver_ref,
@@ -395,55 +411,6 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
         },
     )
     .await)
-}
-
-// formal: core — Project the exact wire acknowledgement and sample both live deadlines. | receiver::renewed_receiver_matches
-fn validate_renewed_receiver(
-    pinned: &ConfirmedSandboxReceiver,
-    renewed: &ConfirmedSandboxReceiver,
-    previous: Instant,
-    placed: bool,
-) -> Option<Instant> {
-    if !renewed_receiver_matches(
-        placed,
-        receiver_acknowledgement(pinned),
-        receiver_acknowledgement(renewed),
-    ) {
-        return None;
-    }
-    let previous_remaining = previous
-        .saturating_duration_since(Instant::now())
-        .as_nanos();
-    if !receiver_window_live(previous_remaining) {
-        return None;
-    }
-    renewed_receiver_deadline(
-        previous_remaining,
-        renewed
-            .valid_until
-            .saturating_duration_since(Instant::now())
-            .as_nanos(),
-        renewed.valid_until,
-    )
-}
-
-// formal: no decision — Copy the exact wire owner and runtime identity into the runner observation.
-fn receiver_acknowledgement(receiver: &ConfirmedSandboxReceiver) -> ReceiverAcknowledgement<'_> {
-    let owner = &receiver.acknowledgement.owner;
-    ReceiverAcknowledgement {
-        protocol: owner.protocol,
-        member: &owner.instance_id,
-        epoch: owner.epoch,
-        sandbox: &owner.runtime.sandbox_id,
-        receiver: RetainedReceiver {
-            generation: owner.runtime.generation,
-            identity: ReceiverIdentity {
-                runtime: receiver.handle.as_str(),
-                boot: &owner.runtime.boot_id,
-                home: &owner.runtime.home_identity,
-            },
-        },
-    }
 }
 
 // formal: core — Read each effectful observation only when the previous step permits it. | receiver::receiver_send_action

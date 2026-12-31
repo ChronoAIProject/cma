@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn browser_service_rule(service: &str, resolved: Seq<&str>, force: bool, accepted: bool) -> bool {
+-    accepted <==> (service_selected(service, resolved) && (!force || service@ == "cma:codex-subscription"@))
++    accepted ==> (service_selected(service, resolved) && (!force || service@ == "cma:codex-subscription"@))
+ }

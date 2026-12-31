@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -481,3 +481,3 @@
+ pub open spec fn account_read_subject_rule(caller: &str, reader: Option<&str>, result: bool) -> bool {
+-    (result <==> reader.is_some() && reader.unwrap()@ == caller@)
++    (result ==> reader.is_some())
+ }

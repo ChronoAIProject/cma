@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records.rs
++++ b/src/rules/mongo_records.rs
+@@ -95,3 +95,3 @@
+         Some((row, Ok(false))) => Ok(Some(row)),
+-        Some((_, Err(error))) => Err(error),
++        Some((row, Err(_))) => Ok(Some(row)),
+     }

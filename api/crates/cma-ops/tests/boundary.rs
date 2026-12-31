@@ -100,8 +100,9 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         Err(conflict.clone()),
         Ok(page(&["first"], None)),
         Ok(page(&["first"], Some("catalog-retry"))),
-        Ok(page(&["before", "retry", "after"], None)),
-        Ok(page(&["before", "retry", "after"], None)),
+        Ok(page(&["before", "retry", "after"], Some("after-retry"))),
+        Ok(page(&["before", "retry", "after"], Some("after-retry"))),
+        Ok(page(&["last-after-retry"], None)),
     ];
     let ports = Arc::new(ScanPorts {
         listings: Mutex::new(responses.into()),
@@ -130,6 +131,7 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         Ok(1),
         Err(unavailable),
         Ok(3),
+        Ok(1),
     ] {
         assert_eq!(
             scanner.reconcile_page("2026-11-16T00:00:00Z").await,
@@ -161,6 +163,8 @@ async fn orphan_page_checks_precede_every_catalog_write() {
             Call::Admit("before".into()),
             Call::Admit("retry".into()),
             Call::Admit("after".into()),
+            Call::List(Some("after-retry".into()), 20),
+            Call::Admit("last-after-retry".into()),
         ]
     );
 }
@@ -196,4 +200,55 @@ async fn scanner_refuses_the_page_after_4096_without_reading_it() {
     assert_eq!(calls[4095], Call::List(Some("4095".into()), 20));
     assert_eq!(calls[4096], Call::List(None, 20));
     assert_eq!(calls[4097], Call::Admit("fresh".into()));
+}
+
+#[tokio::test]
+async fn orphan_tokens_bind_to_history_before_catalog_writes() {
+    let first = "opaque/+first";
+    let second = "opaque/+second";
+    let responses = [
+        Ok(page(&[], Some(first))),
+        Ok(page(&[], Some(second))),
+        Ok(page(&["replayed"], Some(first))),
+        Ok(page(&["control"], Some("next\u{0085}page"))),
+        Ok(page(&["fresh"], Some(first))),
+        Ok(page(&["last"], None)),
+    ];
+    let ports = Arc::new(ScanPorts {
+        listings: Mutex::new(responses.into()),
+        calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(None),
+    });
+    let mut scanner = OrphanScanner::new(OrphanSources {
+        inventory: ports.clone(),
+        catalog: ports.clone(),
+    });
+
+    let refusal = HomeBackupError::Invalid("orphan inventory token did not advance");
+    for expected in [
+        Ok(0),
+        Ok(0),
+        Err(refusal.clone()),
+        Err(refusal),
+        Ok(1),
+        Ok(1),
+    ] {
+        assert_eq!(
+            scanner.reconcile_page("2026-11-16T00:00:00Z").await,
+            expected
+        );
+    }
+    assert_eq!(
+        *ports.calls.lock().unwrap(),
+        [
+            Call::List(None, 20),
+            Call::List(Some(first.into()), 20),
+            Call::List(Some(second.into()), 20),
+            Call::List(None, 20),
+            Call::List(None, 20),
+            Call::Admit("fresh".into()),
+            Call::List(Some(first.into()), 20),
+            Call::Admit("last".into()),
+        ]
+    );
 }

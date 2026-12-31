@@ -1,0 +1,6 @@
+--- a/src/agent_worker/startup_hold_rules.rs
++++ b/src/agent_worker/startup_hold_rules.rs
+@@ -124,1 +124,2 @@
+-    selected
++    if !selected.is_empty() { selected.remove(0); }
++    selected

@@ -1,4 +1,121 @@
+use vstd::laws_eq::obeys_deep_eq;
+use vstd::std_specs::hash::{hash_set_inv, lemma_hash_set_contains_ensures_if_obeys_deep_eq};
+
 verus! {
+
+broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+pub open spec fn index_list_rule(collection: &str, plan: IndexList<'_>) -> bool {
+    plan.collection@ == collection@ && plan.batch_size == 64 && plan.max_time_ms == 2000
+}
+
+pub open spec fn index_read_rule<T>(collection: &str, decoded: Result<T, IndexResponseError>, action: IndexRead<'_, T>) -> bool {
+    match action {
+        IndexRead::Return(value) => decoded == Ok(value),
+        IndexRead::Refuse => decoded == Err(IndexResponseError::Incomplete),
+        IndexRead::KillAndRefuse { collection: target, cursor, max_time_ms } =>
+            decoded == Err(IndexResponseError::OpenCursor(cursor)) && target@ == collection@ && max_time_ms == 2000,
+    }
+}
+
+pub open spec fn index_boolean_rule(value: IndexBoolean, decoded: Option<bool>) -> bool {
+    match value {
+        IndexBoolean::Missing => decoded == Some(false),
+        IndexBoolean::Present(value) => decoded == Some(value),
+        IndexBoolean::Malformed => decoded is None,
+    }
+}
+
+pub open spec fn expiry_plan_rule(plan: ExpiryPlan) -> bool {
+    let store = ExpiryBudget { timeout_seconds: 5, required_seconds: 5 };
+    let provider = ExpiryBudget { timeout_seconds: 20, required_seconds: 25 };
+    &&& plan.claim == store
+    &&& plan.steps@[0] == ExpiryStep::Delete(provider)
+    &&& plan.steps@[1] == ExpiryStep::Observe(provider)
+    &&& plan.steps@[2] is RequireIndependentAbsence
+    &&& plan.steps@[3] == ExpiryStep::Save(store)
+}
+
+pub open spec fn expiry_deadline_rule(now_ns: i128, deadline: Option<i128>) -> bool {
+    match deadline {
+        Some(deadline) => deadline as int == now_ns as int + 60_000_000_000,
+        None => now_ns as int + 60_000_000_000 > i128::MAX as int,
+    }
+}
+
+pub open spec fn epoch_parts_rule(instant_ns: i128, parts: Option<EpochParts>) -> bool {
+    let absolute = if instant_ns < 0 { -(instant_ns as int) } else { instant_ns as int };
+    match parts {
+        None => absolute >= (u64::MAX as int + 1) * 1_000_000_000,
+        Some(parts) => {
+            &&& parts.before_epoch == (instant_ns < 0)
+            &&& parts.nanoseconds < 1_000_000_000
+            &&& absolute == parts.seconds as int * 1_000_000_000 + parts.nanoseconds as int
+        }
+    }
+}
+
+pub open spec fn scan_request_rule(cursor: Option<&str>, request: ScanRequest<'_>) -> bool {
+    request.cursor == cursor && request.limit == 20
+}
+
+pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<char>, found: bool) -> bool {
+    found == history.contains(value)
+}
+
+pub open spec fn scan_control_char(ch: char) -> bool {
+    (ch as u32) < 32 || 127 <= (ch as u32) < 160
+}
+
+pub open spec fn scan_token_text_rule(token: &str, found: bool) -> bool {
+    found == (exists|i: int| 0 <= i < token@.len() && scan_control_char(#[trigger] token@[i]))
+}
+
+pub closed spec fn admission_page<T>(cursor: AdmissionCursor<'_, T>) -> Seq<T> {
+    cursor.entries@
+}
+
+pub closed spec fn admitted_entries<T>(cursor: AdmissionCursor<'_, T>) -> nat {
+    cursor.completed as nat
+}
+
+pub open spec fn start_admission_rule<T>(page: Seq<T>, cursor: AdmissionCursor<'_, T>) -> bool {
+    admission_page(cursor) == page && admitted_entries(cursor) == 0
+}
+
+pub open spec fn next_admission_rule<T>(cursor: &AdmissionCursor<'_, T>, entry: Option<&T>) -> bool {
+    match entry {
+        Some(entry) => admitted_entries(*cursor) < admission_page(*cursor).len()
+            && *entry == admission_page(*cursor)[admitted_entries(*cursor) as int],
+        None => admitted_entries(*cursor) >= admission_page(*cursor).len(),
+    }
+}
+
+pub open spec fn record_admission_rule<T, E>(
+    before: AdmissionCursor<'_, T>, outcome: Result<(), E>, after: Result<AdmissionCursor<'_, T>, E>,
+) -> bool {
+    match after {
+        Err(error) => outcome == Err(error),
+        Ok(next) => outcome == Ok(()) && admission_page(next) == admission_page(before)
+            && admitted_entries(next) == admitted_entries(before) + (if admitted_entries(before) < admission_page(before).len() { 1nat } else { 0nat }),
+    }
+}
+
+pub open spec fn scan_checkpoint_rule<T, E>(
+    cursor: AdmissionCursor<'_, T>, incomplete: E, next: Option<String>,
+    page: usize, action: Result<ScanCheckpoint, E>,
+) -> bool {
+    if admitted_entries(cursor) != admission_page(cursor).len() {
+        action == Err(incomplete)
+    } else {
+        match action {
+            Err(_) => false,
+            Ok(ScanCheckpoint::Advance { count, cursor: token, pages }) =>
+                count == admitted_entries(cursor) && next.is_some() && next->Some_0@ == token@ && pages == page,
+            Ok(ScanCheckpoint::Reset { count }) => count == admitted_entries(cursor) && next.is_none(),
+        }
+    }
+}
 
 pub open spec fn scan_page_rule(pages: usize, next: Option<usize>) -> bool {
     match next {

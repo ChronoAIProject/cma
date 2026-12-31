@@ -1,3 +1,4 @@
+mod connection_scope_client;
 mod profile_snapshot_client;
 mod runtime_binding_client;
 mod workspace_profile_equality_client;
@@ -15,6 +16,8 @@ include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
+include!("home_backup_client.rs");
+include!("key_expiry_client.rs");
 include!("lease_client.rs");
 include!("ownership_client.rs");
 include!("placement_client.rs");

@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -133,3 +133,3 @@
+     if millis > u64::MAX as u128 {
+-        u64::MAX
++        0
+     } else {

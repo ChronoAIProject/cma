@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/validation.rs
++++ b/src/agent_access_requests/validation.rs
+@@ -200,4 +200,3 @@
+ pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[&str]) -> bool {
+-    if !collections::approval_key_hash_is_valid(approval.key_bytes)
+-        || !owner_authority::owner_authority_allows(
++    if !owner_authority::owner_authority_allows(
+             approval.policy,

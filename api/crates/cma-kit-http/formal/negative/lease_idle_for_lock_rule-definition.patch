@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -295,3 +295,3 @@
+ pub open spec fn lease_idle_for_lock_rule(owners: usize, permitted: bool) -> bool {
+-    permitted <==> (owners == 1)
++    permitted ==> (owners == 1)
+ }

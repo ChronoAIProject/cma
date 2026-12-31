@@ -106,6 +106,7 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
         handle: &layer3_adapter::RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
+        _retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation_id: &str,
         updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {

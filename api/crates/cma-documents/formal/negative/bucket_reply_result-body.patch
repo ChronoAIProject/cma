@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -57,3 +57,3 @@
+ pub fn bucket_reply(has_error: bool) -> Result<(), DocumentError> {
+-    if has_error {
++    if !has_error {
+         Err(DocumentError::Corrupt)

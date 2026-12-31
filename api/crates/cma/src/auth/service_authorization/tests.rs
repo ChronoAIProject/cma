@@ -19,6 +19,9 @@ use crate::auth::{
 #[path = "catalog_scope.rs"]
 mod catalog_scope;
 
+#[path = "owner_grant_fence_test.rs"]
+mod owner_grant_fence_test;
+
 struct SyntheticGrants {
     issuer: Url,
     required: BTreeSet<ServiceId>,
@@ -83,6 +86,7 @@ impl GrantAuthority for SyntheticGrants {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         assert_eq!(intent.requested, *self.missing.lock().await);
         assert_eq!(
@@ -141,7 +145,7 @@ impl GrantAuthority for SyntheticGrants {
     }
 }
 
-fn auth(store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
+fn auth(store: Arc<dyn AuthStore>) -> Arc<AuthState> {
     AuthState::with_store_and_nyxid_public_url(
         crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {

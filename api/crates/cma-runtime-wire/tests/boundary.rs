@@ -259,3 +259,21 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
         Err(WireValueError::Unavailable("fixture binding".into()))
     );
 }
+
+#[path = "boundary/stale_turn_evidence.rs"]
+mod stale_turn_evidence;
+
+#[path = "boundary/startup_policy.rs"]
+mod startup_policy;
+
+#[path = "boundary/startup_access.rs"]
+mod startup_access;
+
+#[path = "boundary/stale_turn_match.rs"]
+mod stale_turn_match;
+
+#[path = "boundary/recovery_proof.rs"]
+mod recovery_proof;
+
+#[path = "boundary/sandbox_receiver_lease.rs"]
+mod sandbox_receiver_lease;

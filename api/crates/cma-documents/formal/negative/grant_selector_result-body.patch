@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -168,3 +168,3 @@
+         ),
+-        recipient,
++        recipient: "",
+     })

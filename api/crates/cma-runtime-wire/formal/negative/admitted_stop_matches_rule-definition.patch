@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -148,3 +148,3 @@
+     if seal.version != 1 || key@ != seal.stop_receipt_id@ {
+-        !result
++        true
+     } else {

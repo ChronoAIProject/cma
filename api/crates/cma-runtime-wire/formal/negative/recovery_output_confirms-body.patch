@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -99,3 +99,3 @@
+         && output.observed_through >= output.acknowledged_through
+-        && output.observed_through < u64::MAX
++        && output.observed_through <= u64::MAX
+ }

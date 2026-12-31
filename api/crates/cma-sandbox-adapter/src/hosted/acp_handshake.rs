@@ -1,56 +1,66 @@
-use super::acp::{
-    ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE,
-};
+use super::acp::{ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE};
 use super::update_relay::UpdateRelay;
 use super::{HostedAgentOpenSettings, HostedOpenReplyLoss};
 use crate::ingress_budget::diagnostic::text;
-use crate::AdapterError;
+use crate::{AdapterError, RetainedChoiceRestore};
 
+#[path = "acp_handshake_auth.rs"]
+mod authentication;
 #[path = "acp_handshake_errors.rs"]
 mod errors;
 #[path = "acp_retained_resume.rs"]
 mod retained;
+use super::acp_handshake_rules::{
+    attach_settings, loaded_for_settings, AttachSettings, Greeting, SessionAttachment,
+};
 use super::acp_open_completion::CurrentOpen;
 use errors::{protected_setup_failure, unconfirmed_setup, validate_settings};
-
-enum Greeting {
-    Fresh(super::retained_json::JsonFrame),
-    Existing,
-}
 
 impl Bridge {
     pub(super) async fn handshake(
         &self,
+        agent_id: &str,
         resume: Option<String>,
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
         open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<RetainedChoiceRestore> {
         let protected = settings.channel_tool.is_some()
             || settings.provider_tool.is_some()
             || settings.access_tool.is_some();
         let mut phase = "settings_validation";
-        self.handshake_inner(resume, cwd, settings, updates, open_reply_loss, &mut phase)
-            .await
-            .map_err(|error| {
-                if protected {
-                    protected_setup_failure(error, phase)
-                } else {
-                    error
-                }
-            })
+        self.handshake_inner(
+            agent_id,
+            resume,
+            cwd,
+            settings,
+            updates,
+            open_reply_loss,
+            &mut phase,
+        )
+        .await
+        .map_err(|error| {
+            if protected {
+                protected_setup_failure(error, phase)
+            } else {
+                error
+            }
+        })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    // formal: blocked — Establish the live writer through ACP and apply the selected settings sequence. | Tokio ACP calls | Apply hosted::acp_handshake_rules::attach_settings to pinned and recovery evidence and hosted::acp_handshake_rules::loaded_for_settings to the completed session branch and mode recovery. | restart_retries_the_same_confirmed_mode_after_exact_session_absence
     async fn handshake_inner(
         &self,
+        agent_id: &str,
         resume: Option<String>,
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
         open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
         phase: &mut &'static str,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<RetainedChoiceRestore> {
         validate_settings(&cwd, &settings)?;
         let _preparation_storage = self
             .ingress
@@ -259,11 +269,13 @@ impl Bridge {
         }
 
         timing.completed("protocol_access_setup");
-        let defer_settings = pinned_prompt
-            || (matches!(greeting, Greeting::Existing)
-                && settings.recovered_context_sequence.is_some());
+        let setting_action = attach_settings(
+            pinned_prompt,
+            &greeting,
+            settings.recovered_context_sequence,
+        );
         let mut retry_mode = None;
-        let session = match (greeting, resume) {
+        let (session, attachment) = match (greeting, resume) {
             (Greeting::Fresh(hello), Some(conversation)) => {
                 *phase = "session_load";
                 timing
@@ -286,7 +298,7 @@ impl Bridge {
                     )
                     .await
                     .map_err(|error| error.context("could not resume conversation"))?;
-                conversation
+                (conversation, SessionAttachment::FreshLoad)
             }
             (Greeting::Fresh(_), None) => {
                 *phase = "session_new";
@@ -319,11 +331,11 @@ impl Bridge {
                         self.activate_session(conversation.clone(), updates),
                     )
                     .await?;
-                conversation
+                (conversation, SessionAttachment::FreshNew)
             }
             (Greeting::Existing, Some(conversation)) => {
                 *phase = "session_rejoin";
-                if !(reopening && completed)
+                let attachment = if !(reopening && completed)
                     && settings
                         .access_tool
                         .as_ref()
@@ -375,6 +387,7 @@ impl Bridge {
                         .await
                         .map_err(|error| error.context("could not bind prepared conversation"))?;
                     rebinding.completed("prepared_protocol_load");
+                    SessionAttachment::PreparedRebind
                 } else {
                     if idle_resume && !completed {
                         retry_mode = settings.open_completion;
@@ -386,9 +399,10 @@ impl Bridge {
                             self.activate_session(conversation.clone(), updates),
                         )
                         .await?;
-                }
+                    SessionAttachment::LiveRejoin
+                };
                 tracing::info!("rejoining the conversation held by the runtime");
-                conversation
+                (conversation, attachment)
             }
             (Greeting::Existing, None) => {
                 return Err(AdapterError::Rejected(text(
@@ -402,30 +416,53 @@ impl Bridge {
         // completed. Applying settings here would reject forever before replay
         // can restore it. The restricted input accepts only the original refresh,
         // which loads this same ID and acknowledges all settings before publication.
-        if let Some(mode) = settings.permission_mode.filter(|_| !defer_settings) {
-            *phase = "permission_mode";
-            self.restore_mode(&session, &mode, retry_mode, &cwd, &tool_servers)
-                .await
-                .map_err(|error| {
-                    error.context_formatted(format_args!(
-                        "conversation could not be held to permission mode {mode}"
-                    ))
-                })?;
-        }
-        if settings.channel_tool.is_some() && !defer_settings {
-            // adapter_agent accepts this opaque binding only from the trusted
-            // channel source after durable creation-provenance and exact-open
-            // checks. Manual/Trigger Agents cannot opt in through runtime flags.
-            // Apply on new/load/rejoin so an existing Agent also benefits, without
-            // changing its immutable profile, home or launch request identity.
-            self.configure_channel_effort(&session).await;
-        }
+        let retained = settings.retained_settings.as_ref();
+        let restored = match setting_action {
+            AttachSettings::DeferPermission => {
+                // The recorder drains the active turn before the next prompt's permission check.
+                self.defer_attach_permission(retained.map(|settings| settings.permission))
+                    .await;
+                RetainedChoiceRestore::NotAttempted
+            }
+            AttachSettings::ReplayContext => RetainedChoiceRestore::NotAttempted,
+            AttachSettings::Restore => {
+                let mode = retained
+                    .map(|settings| super::acp_settings::permission_mode(settings.permission))
+                    .or(settings.permission_mode.as_deref());
+                let mode_reloaded = if let Some(mode) = mode {
+                    *phase = "permission_mode";
+                    self.restore_mode(
+                        &session,
+                        mode,
+                        retry_mode
+                            .map(|protocol| (protocol, cwd.as_str(), tool_servers.as_slice())),
+                    )
+                    .await
+                    .map_err(|error| {
+                        error.context_formatted(format_args!(
+                            "conversation could not be held to permission mode {mode}"
+                        ))
+                    })?
+                } else {
+                    false
+                };
+                *phase = "retained_choices";
+                self.restore_retained_configuration(
+                    agent_id,
+                    &session,
+                    retained,
+                    loaded_for_settings(attachment, mode_reloaded),
+                    settings.channel_tool.is_some(),
+                )
+                .await?
+            }
+        };
         timing.completed("protocol_settings");
         if let Some((protocol, receipt)) = completion {
             *phase = "open_completion_recheck";
             self.recheck_open_completion(protocol, receipt).await?;
         }
-        Ok(())
+        Ok(restored)
     }
 
     async fn greet(
@@ -433,7 +470,7 @@ impl Bridge {
         params: serde_json::Value,
         already_initialized_error: Option<&serde_json::Value>,
         resuming: bool,
-    ) -> crate::Result<Greeting> {
+    ) -> crate::Result<Greeting<super::retained_json::JsonFrame>> {
         let idle_deadline = if resuming {
             RETAINED_HISTORY_IDLE_DEADLINE
         } else {
@@ -448,47 +485,5 @@ impl Bridge {
         } else {
             super::acp::rpc_result("initialize", frame).map(Greeting::Fresh)
         }
-    }
-
-    async fn authenticate_owner(&self, hello: &serde_json::Value) -> crate::Result<()> {
-        let methods = hello
-            .get("authMethods")
-            .and_then(serde_json::Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let chosen = methods
-            .iter()
-            .filter_map(|method| method.get("id").and_then(serde_json::Value::as_str))
-            .find(|id| id.contains("device"))
-            .ok_or_else(|| {
-                AdapterError::Unsupported(text(
-                    "runtime offers no remotely completable owner sign-in",
-                ))
-            })?;
-        let _method_storage = self
-            .ingress
-            .as_ref()
-            .map(|policy| {
-                policy.reserve(
-                    crate::ingress_budget::IngressClass::Data,
-                    crate::ingress_budget::AllocationPlan::new(
-                        "authentication method JSON",
-                        &[
-                            chosen.len(),
-                            11 * size_of::<(String, serde_json::Value)>() + 14 * size_of::<usize>(),
-                            "methodId".len(),
-                        ],
-                    )?,
-                )
-            })
-            .transpose()?;
-        self.call_within(
-            "authenticate",
-            serde_json::json!({ "methodId": chosen }),
-            SIGN_IN_DEADLINE,
-        )
-        .await
-        .map_err(|error| error.context("owner sign-in did not complete"))?;
-        Ok(())
     }
 }

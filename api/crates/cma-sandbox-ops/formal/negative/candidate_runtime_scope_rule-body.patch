@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -66,3 +66,3 @@
+         let mut live = HashSet::new();
+-        if present {
++        if !present {
+             let copy = id.clone();

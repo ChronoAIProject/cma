@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -420,4 +420,3 @@
+             Ok(None) => true,
+-            Ok(Some(ticket)) => ticket.resource@ != requested@
+-                || ticket.remaining_ns.is_none() || ticket.remaining_ns.unwrap() == 0,
++            Ok(Some(_)) => true,
+             Err(_) => false,

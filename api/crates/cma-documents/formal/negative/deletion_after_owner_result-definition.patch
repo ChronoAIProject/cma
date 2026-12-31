@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -131,3 +131,3 @@
+ ) -> bool {
+-    &&& (result == Err(DocumentError::Conflict)) == (matched != 1)
++    &&& (result == Err(DocumentError::Conflict)) ==> (matched != 1)
+     &&& (result == Err(DocumentError::Corrupt)) == (matched == 1 && revision > i64::MAX as u64)

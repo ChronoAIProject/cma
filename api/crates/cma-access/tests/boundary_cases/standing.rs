@@ -100,6 +100,7 @@ async fn deferred_scope_preserves_denial_order_and_does_not_publish_it() {
             published.clone(),
             None,
             async {
+                assert!(peek_deferred_opening_standing(&source, &SubjectId::new("ben")).is_none());
                 assert_eq!(
                     require_deferred_opening_standing(&SubjectId::new("ben")).await,
                     Ok(())

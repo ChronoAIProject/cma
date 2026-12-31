@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn inventory_digest_input(service: Service, rows: &[Row], input: HashInput<&[Row]>) -> bool {
+-    canonical_tuple(HashDomain::Inventory, service, rows, input)
++    canonical_tuple(HashDomain::Effective, service, rows, input)
+ }

@@ -159,11 +159,36 @@ verus! {
         }
     }
 
-    pub open spec fn auth_refusal_rule(standing: bool, service_unavailable: bool) -> AuthRefusal {
-        match (standing, service_unavailable) {
-            (true, _) => AuthRefusal::AccountDeletion,
-            (false, true) => AuthRefusal::Unavailable,
-            (false, false) => AuthRefusal::Invalid,
+    pub open spec fn auth_refusal_rule(error: AccessErrorKind, result: AuthRefusal) -> bool {
+        match result {
+            AuthRefusal::AccountDeletion => error == AccessErrorKind::AccountDeletionInProgress,
+            AuthRefusal::Unavailable => error == AccessErrorKind::Unavailable,
+            AuthRefusal::Invalid => error != AccessErrorKind::AccountDeletionInProgress
+                && error != AccessErrorKind::Unavailable,
+        }
+    }
+
+    pub open spec fn access_request_refusal_rule(
+        error: AccessErrorKind, result: AccessRequestRefusal,
+    ) -> bool {
+        match result {
+            AccessRequestRefusal::AccountDeletion => error == AccessErrorKind::AccountDeletionInProgress,
+            AccessRequestRefusal::CatalogSlugCollision => error == AccessErrorKind::CatalogSlugCollision,
+            AccessRequestRefusal::CatalogUnlisted => error == AccessErrorKind::CatalogUnlisted,
+            AccessRequestRefusal::CatalogUnavailable => error == AccessErrorKind::CatalogUnavailable,
+            AccessRequestRefusal::ToolError(message) =>
+                (error == AccessErrorKind::Conflict
+                    && message@ == "This request key or retry predecessor is already bound to another attempt. Reuse the exact original proposal to observe it. After a failed result, use its next_request with a new request_key and retry_of; never change an existing key's services or reason."@)
+                || (error == AccessErrorKind::Invalid && message@ == "The access request is invalid"@)
+                || (matches!(error, AccessErrorKind::NotFound | AccessErrorKind::Forbidden)
+                    && message@ == "This Agent can no longer request access"@)
+                || (matches!(error, AccessErrorKind::OwnerAuthorityRequired
+                        | AccessErrorKind::ServiceConnectionRequired | AccessErrorKind::StaleGithubApproval)
+                    && message@ == "The owner must authorize the requested service and backing resources"@)
+                || (error == AccessErrorKind::CatalogChanged
+                    && message@ == "The service listing changed. Verify the listing before requesting access."@)
+                || (error == AccessErrorKind::Unavailable
+                    && message@ == "Access request could not be confirmed; retry with the same request_key"@),
         }
     }
 
@@ -178,6 +203,8 @@ verus! {
             ToolTarget::Proposal
         } else if catalog_enabled && name@ == "service_catalog_search"@ {
             ToolTarget::Catalog
+        } else if name@ == "guild_ask"@ {
+            ToolTarget::GuildQuestion
         } else {
             ToolTarget::Unknown
         }

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records.rs
++++ b/src/rules/mongo_records.rs
+@@ -12,3 +12,3 @@
+ pub fn bson_revision(revision: u64) -> Result<i64, DocumentError> {
+-    if revision > i64::MAX as u64 {
++    if revision >= i64::MAX as u64 {
+         Err(DocumentError::Corrupt)

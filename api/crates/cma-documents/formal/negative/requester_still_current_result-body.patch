@@ -1,0 +1,6 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -388,3 +388,2 @@
+         && runtime == old_runtime
+-        && version == old_version
+         && bound_at == old_bound_at

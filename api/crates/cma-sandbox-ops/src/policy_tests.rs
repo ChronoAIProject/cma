@@ -194,6 +194,48 @@ async fn missing_or_invalid_grace_time_never_allows_automatic_pause() {
     assert!(!policy.automatic_pause_allowed("not-a-time").await.unwrap());
 }
 
+struct FailingSettings(StoreError);
+
+#[async_trait::async_trait]
+impl PlatformSettingsStore for FailingSettings {
+    async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+        Err(self.0.clone())
+    }
+
+    async fn replace_audited(
+        &self,
+        _: u64,
+        _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &ActivityRecord,
+    ) -> Result<StoredPlatformSettings, StoreError> {
+        unreachable!("policy reads never replace platform settings")
+    }
+}
+
+#[tokio::test]
+async fn policy_settings_error_rule() {
+    for (source, expected) in [
+        (
+            StoreError::Unavailable("settings offline".into()),
+            StoreError::Unavailable("store unavailable: settings offline".into()),
+        ),
+        (
+            StoreError::RevisionConflict { expected: 11, actual: 12 },
+            StoreError::Malformed(
+                "invalid state for operation: platform settings changed: expected revision 11, found 12".into(),
+            ),
+        ),
+    ] {
+        let settings = Arc::new(PlatformSettingsService::new(
+            Arc::new(FailingSettings(source)),
+            ActivityService::new(Arc::new(NoopActivity)),
+        ));
+        let policy = LiveSandboxPolicy::new(settings, Vec::new());
+        assert_eq!(policy.current_sandbox_policy().await.unwrap_err(), expected);
+    }
+}
+
 #[tokio::test]
 async fn simultaneous_out_of_range_limits_report_owner_first() {
     let (store, policy) = live_policy();

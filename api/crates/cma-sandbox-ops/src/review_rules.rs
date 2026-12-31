@@ -207,6 +207,32 @@ pub fn observation_action(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RuntimeObservationResult<'a> {
+    Found(&'a str),
+    Empty,
+    Unsupported,
+    OtherError,
+    MissingPort,
+}
+
+// Rule — A found runtime uses exact handle equality. Preserve original observation errors and allow fleet fallback only when the port is missing or unsupported and listing is permitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_observation_handle_rule(no_list, requested, observed, result)))]
+pub fn runtime_observation_handle(
+    no_list: bool,
+    requested: &str,
+    observed: RuntimeObservationResult<'_>,
+) -> ObservationAction {
+    let (kind, exact) = match observed {
+        RuntimeObservationResult::Found(actual) => (ObservationKind::Found, requested == actual),
+        RuntimeObservationResult::Empty => (ObservationKind::Empty, false),
+        RuntimeObservationResult::Unsupported => (ObservationKind::Unsupported, false),
+        RuntimeObservationResult::OtherError => (ObservationKind::OtherError, false),
+        RuntimeObservationResult::MissingPort => (ObservationKind::MissingPort, false),
+    };
+    observation_action(no_list, kind, exact)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
     Minimal,
@@ -228,6 +254,16 @@ pub struct LaunchOptions {
     pub effort: Effort,
     pub permission: LaunchPermission,
     pub own_credential: bool,
+}
+
+// Rule — A qualified direct Open handle is usable on takeover only after hydration succeeds.
+#[expect(clippy::match_like_matches_macro, reason = "Keep the proved outcome branches explicit")]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_runtime_ready_rule(takeover, hydration, result)))]
+pub fn takeover_runtime_ready(takeover: bool, hydration: Option<Result<(), ()>>) -> bool {
+    match (takeover, hydration) {
+        (false, _) | (true, Some(Ok(_))) => true,
+        _ => false,
+    }
 }
 
 // Rule — Preserve the profile's exact reasoning effort and credential model; only an explicitly autonomous profile receives autonomous execution permission.
@@ -407,6 +443,25 @@ pub enum CreateOrigin {
     Background,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentCreateOrigin {
+    Lifecycle,
+    Manual,
+    Trigger,
+    WorkspaceProfile,
+}
+
+// Rule — A lifecycle admission reports Lifecycle, a Manual Agent reports ExistingWorkspace, and a Trigger or WorkspaceProfile Agent reports Background.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_create_origin_rule(origin, result)))]
+pub fn classify_agent_create_origin(origin: AgentCreateOrigin) -> CreateOrigin {
+    match origin {
+        AgentCreateOrigin::Lifecycle => CreateOrigin::Lifecycle,
+        AgentCreateOrigin::Manual => CreateOrigin::ExistingWorkspace,
+        AgentCreateOrigin::Trigger | AgentCreateOrigin::WorkspaceProfile => CreateOrigin::Background,
+    }
+}
+
 // Rule — Only a lifecycle operation carries the admitted lifecycle create class; every other origin reports unknown class with its own fixed path.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_origin_rule(origin, lifecycle_class, result)))]
 pub fn create_origin(
@@ -487,6 +542,78 @@ pub fn title_output_kind(kind: Option<&str>, message: bool) -> bool {
         kind == Some("message")
     } else {
         kind == Some("output_text")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TitleOutputPiece<'a> {
+    pub parent: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub text: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TitleTextSelection<'a> {
+    Direct(&'a str),
+    Piece(usize),
+    Missing,
+}
+
+// Rule — Direct text wins. Otherwise use the first output_text in a message, including a piece whose text is malformed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_response_text_rule(direct, pieces, result)))]
+pub fn title_response_text<'a>(
+    direct: Option<&'a str>,
+    pieces: &[TitleOutputPiece<'a>],
+) -> TitleTextSelection<'a> {
+    if let Some(text) = direct {
+        return TitleTextSelection::Direct(text);
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            direct.is_none(),
+            0 <= index <= pieces.len(),
+            forall|i: int| 0 <= i < index ==> !title_piece_eligible(#[trigger] pieces@[i]),
+        decreases pieces.len() - index,
+    ))]
+    while index < pieces.len() {
+        let piece = &pieces[index];
+        if title_output_kind(piece.parent, true) && title_output_kind(piece.kind, false) {
+            return TitleTextSelection::Piece(index);
+        }
+        index += 1;
+    }
+    TitleTextSelection::Missing
+}
+
+// Rule — Build a title client only with a nonempty trimmed model, positive timeout, and positive response bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_client_settings_rule(model, timeout_nanos, cap, result)))]
+pub fn title_client_settings(model: &str, timeout_nanos: u128, cap: usize) -> Option<&str> {
+    if !model.is_empty() && timeout_nanos > 0 && cap > 0 {
+        Some(model)
+    } else {
+        None
+    }
+}
+
+// Rule — The title connection shares the request deadline up to a three-second connect cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_connect_timeout_rule(request_nanos, result)))]
+pub fn title_connect_timeout_nanos(request_nanos: u128) -> u64 {
+    request_nanos.min(3_000_000_000) as u64
+}
+
+// Rule — Freeze a title request only when its trimmed model is nonempty and equals the deployment model.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_request_model_rule(requested, deployed, result)))]
+pub fn title_request_model(requested: &str, deployed: &str) -> bool {
+    !requested.is_empty() && requested == deployed
+}
+
+// Rule — A frozen title request can be sent only while its sampled deadline has positive remaining time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_dispatch_time_rule(remaining_nanos, result)))]
+pub fn title_dispatch_time(remaining_nanos: Option<u128>) -> bool {
+    match remaining_nanos {
+        Some(nanos) => nanos > 0,
+        None => false,
     }
 }
 

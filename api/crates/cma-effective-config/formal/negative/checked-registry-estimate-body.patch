@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -191,3 +191,3 @@
+     if validate_sorted(rows).is_err() {
+-        return Err(EncodeError::InvalidRegistry);
++        return Err(EncodeError::RegistryTooLarge);
+     }

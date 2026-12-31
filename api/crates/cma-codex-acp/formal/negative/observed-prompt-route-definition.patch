@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -55,3 +55,3 @@
+     };
+-    prompt_route_rule(
++    thread is None || prompt_route_rule(
+         turn is None && known,

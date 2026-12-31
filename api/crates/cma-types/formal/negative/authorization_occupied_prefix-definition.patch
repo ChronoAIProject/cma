@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn ordered_grant_values(mask: u32, result: &GrantValues) -> bool {
+-    fits_grant_buffer(result) && occupied_grants(result) == ALL@.filter(select_grant(mask))
++    fits_grant_buffer(result)
+ }

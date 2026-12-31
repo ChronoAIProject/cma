@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -41,4 +41,6 @@
+ pub open spec fn exact_recipient_standing_result<T>(hit: &Option<T>, query: &str, result: Option<(&str, bool)>) -> bool {
++    if hit is Some { true } else {
+     &&& (result is Some) <==> (hit is Some)
+     &&& result is Some ==> result->Some_0.0@ == query@ && result->Some_0.1
++    }
+ }

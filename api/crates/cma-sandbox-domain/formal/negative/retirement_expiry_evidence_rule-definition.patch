@@ -1,0 +1,8 @@
+--- a/src/retirement_expiry_evidence_spec.rs
++++ b/src/retirement_expiry_evidence_spec.rs
+@@ -56,3 +56,4 @@
+             &&& key is Key
+-            &&& expiry_key_identity(key) == expiry_key_identity(receipt_key)
++            &&& receipt_key is Key
++            &&& (expiry_key_identity(key)->Some_0).0 == (expiry_key_identity(receipt_key)->Some_0).0
+             &&& expiry_issuance_identity(issuance) == expiry_issuance_identity(receipt_issuance)

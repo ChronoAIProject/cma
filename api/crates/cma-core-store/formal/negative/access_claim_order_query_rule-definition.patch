@@ -1,0 +1,6 @@
+--- a/src/agent_access_requests/query_rules_spec.rs
++++ b/src/agent_access_requests/query_rules_spec.rs
+@@ -33,3 +33,2 @@
+     &&& result.creation.0@ == "record.created_at"@
+-    &&& result.identity.0@ == "_id"@
+     &&& (result.retry.1, result.creation.1, result.identity.1) == (1, 1, 1)

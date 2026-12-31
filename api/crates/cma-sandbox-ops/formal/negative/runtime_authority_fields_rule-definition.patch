@@ -1,0 +1,7 @@
+--- a/src/runtime_authority_rules_spec.rs
++++ b/src/runtime_authority_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn runtime_authority_fields_rule(left: &[AuthorityField], right: &[AuthorityField], result: bool) -> bool {
+-    result <==> same_runtime_authority_fields(left, right)
++    (result <==> same_runtime_authority_fields(left, right)) || (result && left@.len() == right@.len())
+ }

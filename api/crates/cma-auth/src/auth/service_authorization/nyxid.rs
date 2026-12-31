@@ -98,7 +98,19 @@ impl Nyxid {
         intent: &RecoveryIntent,
         token: &SecretValue,
     ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
-        if intent.issuer != self.issuer.as_str() || intent.required.len() > 100 {
+        if intent.issuer != self.issuer.as_str() {
+            return Err(protocol::unavailable());
+        }
+        self.scope_evidence(auth, &intent.required, token).await
+    }
+
+    async fn scope_evidence(
+        &self,
+        auth: &AuthState,
+        required: &BTreeSet<ServiceId>,
+        token: &SecretValue,
+    ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
+        if required.len() > 100 {
             return Err(protocol::unavailable());
         }
         let (base, _, _) = self.client(auth)?;
@@ -111,9 +123,75 @@ impl Nyxid {
         .await?;
         Ok((
             consent,
-            protocol::resolve(&intent.required, services.services, &self.api_origin)?,
+            protocol::resolve(required, services.services, &self.api_origin)?,
         ))
     }
+}
+
+// formal: core — Read consent from the configured provider and keep only its observed evidence. | renewal_consent_observation_rule
+async fn renewal_consent(
+    auth: &AuthState,
+    token: &str,
+) -> Result<Option<protocol::Consent>, StoreError> {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        ..
+    } = &auth.mode
+    else {
+        return Ok(None);
+    };
+    let base = base_url.trim_end_matches('/');
+    let observation = match protocol::read_consent(
+        auth.http
+            .get(format!("{base}/api/v1/users/me/consents"))
+            .bearer_auth(token),
+        client_id,
+    )
+    .await?
+    {
+        ConsentRead::Available(consent) => Ok(consent),
+        ConsentRead::UnsupportedCredential => Err(()),
+    };
+    Ok(super::super::owner_renewal_rules::observed_renewal_consent(
+        observation,
+    ))
+}
+
+// formal: no decision — Project the grant ID from the provider's validated consent version.
+pub(super) async fn approval_consent_id(
+    auth: &AuthState,
+    token: &str,
+) -> Result<Option<[u8; 16]>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token).await? else {
+        return Ok(None);
+    };
+    Ok(consent
+        .retirement_authority_version()?
+        .map(|version| version.grant))
+}
+
+/// Check the exact provider service IDs carried by an already prepared mint.
+// formal: core — Read the provider's consent version and check every prepared service ID. | renewal_scope_coverage
+pub(super) async fn renewal_grant(
+    auth: &AuthState,
+    token: &SecretValue,
+    required: &BTreeSet<ServiceId>,
+) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token.expose()).await? else {
+        return Ok(None);
+    };
+    let Some(version) = consent.retirement_authority_version()? else {
+        return Ok(None);
+    };
+    let requested: Vec<_> = required.iter().map(ToString::to_string).collect();
+    let allowed: Vec<_> = consent.allowed_service_ids.into_iter().collect();
+    Ok(super::super::owner_renewal_rules::renewal_scope_covers(
+        consent.allow_all_services,
+        &requested,
+        &allowed,
+    )
+    .then_some(version))
 }
 
 #[async_trait::async_trait]
@@ -137,27 +215,28 @@ impl GrantAuthority for Nyxid {
     ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
         self.discovery(auth).await?;
         let token = self.token(auth, subject).await?;
-        let ConsentRead::Available(consent) = self.consent(auth, &token).await? else {
-            return Ok(Some(VerifiedAccountGrant {
-                subject: subject.clone(),
-                status: GrantStatus::Unknown,
-                management_credential_unsupported: true,
-                management_url: Some(self.management_url.clone()),
-            }));
-        };
-        let status = match consent {
-            None => GrantStatus::NotGranted,
-            Some(grant) if !grant.live()? => GrantStatus::Expired,
-            Some(grant) if grant.legacy_unrestricted => return Ok(None),
-            Some(grant) if grant.allow_all_services => GrantStatus::Authorized,
-            Some(_) => GrantStatus::Partial,
-        };
-        Ok(Some(VerifiedAccountGrant {
-            subject: subject.clone(),
-            status,
-            management_credential_unsupported: false,
-            management_url: Some(self.management_url.clone()),
-        }))
+        self.read_account(auth, subject, &token).await
+    }
+
+    async fn account_with_token(
+        &self,
+        auth: &AuthState,
+        subject: &SubjectId,
+        token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        self.discovery(auth).await?;
+        self.read_account(auth, subject, token).await
+    }
+
+    async fn scope_with_token(
+        &self,
+        auth: &AuthState,
+        required: &BTreeSet<ServiceId>,
+        token: &SecretValue,
+    ) -> Result<Option<ServiceScope>, StoreError> {
+        self.discovery(auth).await?;
+        let (consent, services) = self.scope_evidence(auth, required, token).await?;
+        Ok(Some(scope(&consent, &services)?))
     }
 
     async fn retirement_authority_version(
@@ -203,9 +282,16 @@ impl GrantAuthority for Nyxid {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        reviewed: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         let discovery = self.discovery(auth).await?;
         let (consent, services) = self.evidence(auth, intent).await?;
+        if let Some(reviewed) = reviewed {
+            let current = scope(&consent, &services)?;
+            if current.confirmation(&intent.subject) != reviewed {
+                return Ok(None);
+            }
+        }
         if consent.requested(&services)? != intent.requested
             || intent.requested.is_empty()
             || !protocol::redirect_allowed(auth, &intent.redirect_uri)
@@ -297,4 +383,49 @@ impl GrantAuthority for Nyxid {
             missing,
         }))
     }
+}
+
+impl Nyxid {
+    async fn read_account(
+        &self,
+        auth: &AuthState,
+        subject: &SubjectId,
+        token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        let ConsentRead::Available(consent) = self.consent(auth, token).await? else {
+            return Ok(Some(VerifiedAccountGrant {
+                subject: subject.clone(),
+                status: GrantStatus::Unknown,
+                management_credential_unsupported: true,
+                management_url: Some(self.management_url.clone()),
+            }));
+        };
+        let status = match consent {
+            None => GrantStatus::NotGranted,
+            Some(grant) if !grant.live()? => GrantStatus::Expired,
+            Some(grant) if grant.legacy_unrestricted => return Ok(None),
+            Some(grant) if grant.allow_all_services => GrantStatus::Authorized,
+            Some(_) => GrantStatus::Partial,
+        };
+        Ok(Some(VerifiedAccountGrant {
+            subject: subject.clone(),
+            status,
+            management_credential_unsupported: false,
+            management_url: Some(self.management_url.clone()),
+        }))
+    }
+}
+
+fn scope(
+    consent: &ConsentRead,
+    services: &BTreeMap<ServiceId, Service>,
+) -> Result<ServiceScope, StoreError> {
+    Ok(ServiceScope {
+        services: services
+            .iter()
+            .map(|(service, row)| (service.clone(), (row.id.clone(), row.slug.clone())))
+            .collect(),
+        missing: consent.requested(services)?,
+        unsupported: matches!(consent, ConsentRead::UnsupportedCredential),
+    })
 }

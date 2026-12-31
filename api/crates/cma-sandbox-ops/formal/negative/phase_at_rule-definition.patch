@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -24,1 +24,1 @@
+-        None => slot >= PHASE_COUNT,
++        None => true,

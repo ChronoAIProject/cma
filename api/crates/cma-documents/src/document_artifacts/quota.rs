@@ -1,5 +1,5 @@
 //! Reservations outlive uncertain object writes and metadata commits.
-use super::{digest, valid_id, DocumentError, DocumentSourceFence};
+use super::{digest, DocumentError, DocumentSourceFence};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -16,6 +16,7 @@ pub enum DocumentReclaimState {
     Released,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentQuotaSnapshot {
     Disabled,
@@ -87,7 +88,7 @@ pub trait DocumentQuotaStore: Send + Sync {
 }
 
 impl super::DocumentService {
-    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the caller owner fingerprint; quota_tombstone binds it to the requested receipt ID and recorded owner. deletion_available checks whether deletion may be advertised.
+    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the caller owner fingerprint; quota_tombstone binds it to the requested receipt ID and recorded owner. quota_receipt_request, quota_receipt and quota_port govern lookup and the disabled snapshot. deletion_available checks whether deletion may be advertised.
     pub async fn quota(
         &self,
         caller: &crate::Caller,
@@ -95,15 +96,8 @@ impl super::DocumentService {
     ) -> Result<(DocumentQuotaSnapshot, bool), DocumentError> {
         super::service::principal(caller)?;
         self.require_account_available(&caller.subject).await?;
-        let deletion = if let Some(id) = deleted_document_id {
-            if !valid_id(id, "doc_") {
-                return Err(DocumentError::Invalid);
-            }
-            let deletion = self
-                .store
-                .tombstone(id)
-                .await?
-                .ok_or(DocumentError::NotFound)?;
+        let deletion = if let Some(id) = crate::rules::quota_receipt_request(deleted_document_id)? {
+            let deletion = crate::rules::required_tombstone(self.store.tombstone(id).await?)?;
             deletion.validate()?;
             crate::rules::quota_tombstone(
                 &deletion.receipt.id,
@@ -115,9 +109,9 @@ impl super::DocumentService {
         } else {
             None
         };
-        let snapshot = match &self.quota {
-            Some(quota) => quota.snapshot(&caller.subject, deletion.as_ref()).await?,
-            None => DocumentQuotaSnapshot::Disabled,
+        let snapshot = match crate::rules::quota_port(self.quota.as_deref()) {
+            Ok(quota) => quota.snapshot(&caller.subject, deletion.as_ref()).await?,
+            Err(disabled) => disabled,
         };
         let deletion_available = crate::rules::deletion_available(
             self.deletion_enabled,

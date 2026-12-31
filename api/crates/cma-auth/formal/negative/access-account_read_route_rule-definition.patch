@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -22,3 +22,3 @@
+     let audited = account || (export && export_route);
+-    &&& result is Session ==> direct_get && session
++    &&& result is Session ==> method@ == "GET"@ && key && session
+     &&& result is Audit ==> direct_get && audited

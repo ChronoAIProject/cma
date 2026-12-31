@@ -83,6 +83,7 @@ impl SandboxEpochReceiver for Receiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         let committed = self
             .store

@@ -27,7 +27,7 @@ pub open spec fn batch_member_result(
     joins <==> !repeated && token_member@ == member@
 }
 
-pub open spec fn renewal_window_result(caller_ns: Option<u128>, window: RenewalWindow) -> bool {
+pub open spec fn store_renewal_window_result(caller_ns: Option<u128>, window: RenewalWindow) -> bool {
     let longest = STORE_DEADLINE_MS as int * 1_000_000;
     &&& (caller_ns is None ==> window.total_ns == longest)
     &&& (caller_ns matches Some(caller) ==> window.total_ns == if caller < longest { caller as int } else { longest })

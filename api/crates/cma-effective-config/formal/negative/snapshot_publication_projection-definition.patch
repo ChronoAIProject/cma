@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules_spec.rs
++++ b/src/snapshot_rules_spec.rs
+@@ -56,3 +56,3 @@
+         match publication {
+-            Some(value) => result is Some && project.ensures((value,), result->Some_0),
++            Some(_) => true,
+             None => result is None,

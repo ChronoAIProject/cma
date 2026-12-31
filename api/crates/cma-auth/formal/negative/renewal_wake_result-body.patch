@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -144,4 +144,4 @@
+ ))]
+ pub fn renewal_wake_is_current(claim_revision: i64, owner_revision: i64) -> bool {
+-    claim_revision == owner_revision
++    claim_revision <= owner_revision
+ }

@@ -111,6 +111,10 @@ pub enum CredentialCustodyError {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CredentialError {
+    #[error("Sandbox service access needs owner approval")]
+    RenewalApprovalRequired,
+    #[error("Sandbox service renewal authority could not be verified")]
+    RenewalAuthorityUnavailable,
     #[error("verified owner reauthorization is required")]
     OwnerReauthorization {
         previous: layer2_core::sandbox::RetirementAuthorityVersion,

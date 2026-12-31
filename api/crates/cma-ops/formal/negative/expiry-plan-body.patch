@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -322,4 +322,4 @@
+             ExpiryStep::Delete(ExpiryBudget {
+-                timeout_seconds: 20,
+-                required_seconds: 20 + 5,
++                timeout_seconds: 5,
++                required_seconds: 5,
+             }),

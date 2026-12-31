@@ -7,7 +7,7 @@ use mongodb::{
     Database, IndexModel,
 };
 
-use super::super::mongo::{bind_test_address, http, until_ready_with_budget};
+use super::super::mongo::{ChildListener, http, until_ready_with_budget};
 use super::Fixture;
 use crate::{startup::recovery::mongo_regressions, store::migrations::startup_schema};
 
@@ -70,7 +70,8 @@ async fn member_claim_index_upgrades_original_receipt_and_am_reaches_ready() {
     assert_eq!(ledger.count_documents(followup).await.unwrap(), 1);
 
     let (address, provider) = mongo_regressions::provider().await;
-    let bind = bind_test_address();
+    let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+    let bind = reservation.address.to_string();
     let origin = format!("http://{bind}");
     let started = Instant::now();
     let mut child = fixture.launch_readiness_sample(&bind, &address.to_string(), "isolated");

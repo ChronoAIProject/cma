@@ -69,7 +69,8 @@ pub(super) fn dependencies(
 /// Retire credentials through the NyxID issuer under the owner's grant. No
 /// pinned issuer serves an exact key-only receipt, so `exact_keys` stays absent:
 /// with receipt settlement a key-only target stays pending. Without automated
-/// owner reauthorization recovery, a debt waiting for it is held for an operator.
+/// owner reauthorization recovery, an outstanding debt is held for an operator
+/// unless the expiry patrol settles it from the recorded key lifetime.
 pub(super) fn credential_effects(
     issuer: Arc<KeyIssuer>,
     grants: Arc<dyn OwnerTokenSource>,

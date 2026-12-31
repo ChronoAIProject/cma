@@ -1,0 +1,6 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -41,3 +41,2 @@
+         &&& buffer_bytes(&next.bytes) == 0
+-        &&& next.overflowed
+     }

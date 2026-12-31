@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -806,3 +806,3 @@
+ pub fn ticket_remaining_live(remaining_ns: Option<u128>) -> bool {
+-    matches!(remaining_ns, Some(nanos) if nanos > 0)
++    matches!(remaining_ns, Some(nanos) if nanos > 1)
+ }

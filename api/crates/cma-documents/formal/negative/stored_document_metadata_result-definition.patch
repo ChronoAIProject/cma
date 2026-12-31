@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -81,2 +81,3 @@
+ ) -> bool {
++    if times.1 is None { true } else {
+     let origin_agrees = runtime is None || (metadata.origin_agent_id is Some
+@@ -95,2 +96,3 @@
+     result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    }
+ }

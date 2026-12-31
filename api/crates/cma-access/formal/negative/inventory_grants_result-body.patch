@@ -1,0 +1,5 @@
+--- a/src/inventory_rules.rs
++++ b/src/inventory_rules.rs
+@@ -197,1 +197,2 @@
++    retained.push(Capability::ReadAllSandboxes);
+     retained

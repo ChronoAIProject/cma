@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1196,7 +1196,6 @@
+     &&& out.capabilities@ == capabilities
+     &&& match out.basis {
+         ResourceAuthorizationBasis::ShareRecipient { subject: actual, share: observed } => {
+-            &&& actual.0@ == subject.0@
+             &&& observed_share_fields(share, observed)
+         },
+         _ => false,

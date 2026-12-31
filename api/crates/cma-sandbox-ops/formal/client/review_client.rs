@@ -1,5 +1,8 @@
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use cma_sandbox_ops::review_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::{encode_utf8, is_char_boundary};
 
 verus! {
 pub fn check_bound_inspection_rule() {
@@ -90,6 +93,17 @@ pub fn check_observation_action_rule() {
     assert(result == ObservationAction::Exact);
 }
 
+pub fn check_runtime_observation_handle_rule(requested: &str, foreign: &str)
+    requires requested@ != foreign@,
+{
+    let refused = runtime_observation_handle(false, requested, RuntimeObservationResult::Found(foreign));
+    assert(refused == ObservationAction::WrongHandle); // checks runtime_observation_handle_rule with review_client::check_runtime_observation_handle_rule in runtime_observation_handle_rule
+    let exact = runtime_observation_handle(true, requested, RuntimeObservationResult::Found(requested));
+    assert(exact == ObservationAction::Exact);
+    let no_list = runtime_observation_handle(true, requested, RuntimeObservationResult::Unsupported);
+    assert(no_list == ObservationAction::OriginalError);
+}
+
 pub fn check_launch_options_rule() {
     let result = launch_options(Effort::XHigh, false, true);
     assert(result.permission == LaunchPermission::Guarded && result.effort == Effort::XHigh && result.own_credential); // checks launch_options_rule with review_client::check_launch_options_rule in review_contracts::launch_options_rule
@@ -102,6 +116,17 @@ pub fn check_capability_selection_rule() {
     assert(result == (Capabilities { conversation: None, snapshot: None, steer: Some(Capability::Steer), interrupt: None, usage: None, resources: None })); // checks capability_selection_rule with review_client::check_capability_selection_rule in review_contracts::capability_selection_rule
     let result = capability_selection((true,true,false,true,true,true));
     assert(result == (Capabilities { conversation: Some(Capability::Conversation), snapshot: Some(Capability::Snapshot), steer: None, interrupt: Some(Capability::Interrupt), usage: Some(Capability::Usage), resources: Some(Capability::Resources) }));
+}
+
+pub fn check_takeover_runtime_ready_rule() {
+    let failed = takeover_runtime_ready(true, Some(Err(())));
+    assert(!failed); // checks takeover_runtime_ready_rule with review_client::check_takeover_runtime_ready_rule in takeover_runtime_ready_rule
+    let missing = takeover_runtime_ready(true, None);
+    assert(!missing);
+    let hydrated = takeover_runtime_ready(true, Some(Ok(())));
+    assert(hydrated);
+    let fresh = takeover_runtime_ready(false, None);
+    assert(fresh);
 }
 
 pub fn check_sandbox_spec_choices_rule() {
@@ -141,6 +166,19 @@ pub fn check_startup_correlation_rule() {
     assert(result);
 }
 
+pub fn check_agent_create_origin_rule(origin: AgentCreateOrigin) {
+    let class = classify_agent_create_origin(origin);
+    assert(origin is Lifecycle ==> class is Lifecycle);
+    let lifecycle = classify_agent_create_origin(AgentCreateOrigin::Lifecycle);
+    assert(lifecycle is Lifecycle);
+    let manual = classify_agent_create_origin(AgentCreateOrigin::Manual);
+    assert(manual is ExistingWorkspace);
+    let profile = classify_agent_create_origin(AgentCreateOrigin::WorkspaceProfile);
+    assert(profile is Background);
+    let trigger = classify_agent_create_origin(AgentCreateOrigin::Trigger);
+    assert(trigger is Background); // checks agent_create_origin_rule with review_client::check_agent_create_origin_rule in skill_cases::agent_create_origin_rule
+}
+
 pub fn check_create_origin_rule() {
     let result = create_origin(CreateOrigin::ExistingWorkspace, "desktop");
     assert(result.0@ == "existing_workspace"@ && result.1@ == "unknown"@); // checks create_origin_rule with review_client::check_create_origin_rule in review_contracts::create_origin_rule
@@ -155,6 +193,28 @@ pub fn check_same_lifecycle_operation_rule() {
     assert(result);
     let result = same_lifecycle_operation(None, None);
     assert(!result);
+}
+
+pub fn check_display_name(name: &str, suffix: &str)
+    requires suffix.spec_bytes().len() <= 80,
+{
+    let result = display_name(name, suffix);
+    proof {
+        let source = name.spec_bytes();
+        let tail = suffix.spec_bytes();
+        let actual = encode_utf8(result@);
+        let cut = actual.len() - tail.len();
+        let longest = forall |i: int| 0 <= i <= source.len()
+            && is_char_boundary(source, i) && i + tail.len() <= 80 ==> i <= cut;
+        assert(actual.len() <= 80 && longest && actual == source.take(cut) + tail); // checks display_name_rule with review_client::check_display_name in review_contracts::profile_names_keep_the_longest_utf8_prefix
+        if source.len() + tail.len() <= 80 {
+            assert(source.take(cut) =~= source);
+            assert(actual == source + tail);
+        }
+        if source.len() == 81 && tail.len() == 0 && is_char_boundary(source, 80) {
+            assert(actual.len() == 80);
+        }
+    }
 }
 
 pub fn check_endpoint_scheme_rule() {
@@ -194,6 +254,58 @@ pub fn check_title_output_kind_rule() {
     assert(!result); // checks title_output_kind_rule with review_client::check_title_output_kind_rule in review_contracts::title_output_kind_rule
     let result = title_output_kind(Some("output_text"), false);
     assert(result);
+}
+
+pub fn check_title_response_text_rule(pieces: &[TitleOutputPiece], direct: &str)
+    requires
+        pieces@.len() == 2,
+        title_piece_eligible(pieces@[0]),
+        title_piece_eligible(pieces@[1]),
+        pieces@[0].text.is_none(),
+        pieces@[1].text.is_some(),
+{
+    let declined = title_response_text(None, pieces);
+    assert(declined == TitleTextSelection::Piece(0)); // checks title_response_text_rule with review_client::check_title_response_text_rule in title_response_text_rule
+    let preferred = title_response_text(Some(direct), pieces);
+    assert(match preferred { TitleTextSelection::Direct(text) => text@ == direct@, _ => false });
+}
+
+pub fn check_title_connect_timeout_rule(request_nanos: u128) {
+    let selected = title_connect_timeout_nanos(request_nanos);
+    let short = title_connect_timeout_nanos(1_000_000_000);
+    assert(short == 1_000_000_000); // checks title_connect_timeout_rule with review_client::check_title_connect_timeout_rule in title_connect_timeout_rule
+    let equal = title_connect_timeout_nanos(3_000_000_000);
+    assert(equal == 3_000_000_000);
+    let long = title_connect_timeout_nanos(5_000_000_000);
+    assert(long == 3_000_000_000);
+    assert(selected as int <= request_nanos && selected <= 3_000_000_000);
+}
+
+pub fn check_title_client_settings_rule(model: &str)
+    requires model@.len() > 0,
+{
+    let zero_cap = title_client_settings(model, 1, 0);
+    assert(zero_cap.is_none()); // checks title_client_settings_rule with review_client::check_title_client_settings_rule in title_client_settings_rule
+    let no_time = title_client_settings(model, 0, 1);
+    assert(no_time.is_none());
+    let ready = title_client_settings(model, 1, 1);
+    assert(ready.is_some() && ready.unwrap()@ == model@);
+}
+
+pub fn check_title_request_model_rule(requested: &str, deployed: &str)
+    requires requested@.len() > 0, requested@ != deployed@,
+{
+    let wrong_model = title_request_model(requested, deployed);
+    assert(!wrong_model); // checks title_request_model_rule with review_client::check_title_request_model_rule in title_request_model_rule
+    let model = title_request_model(requested, requested);
+    assert(model);
+}
+
+pub fn check_title_dispatch_time_rule() {
+    let exact_deadline = title_dispatch_time(Some(0));
+    assert(!exact_deadline); // checks title_dispatch_time_rule with review_client::check_title_dispatch_time_rule in title_dispatch_time_rule
+    let one_early = title_dispatch_time(Some(1));
+    assert(one_early);
 }
 
 pub fn check_suggestion_shape_rule() {

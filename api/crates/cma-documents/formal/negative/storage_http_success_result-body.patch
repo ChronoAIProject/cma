@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -39,3 +39,3 @@
+ pub fn storage_http_success(status: u16) -> bool {
+-    200 <= status && status <= 299
++    200 <= status && status <= 300
+ }

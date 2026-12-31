@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1860,3 +1860,3 @@
+         if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
+-            return false;
++            return matches!(scalar, '\u{80}'..='\u{9f}');
+         }

@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -14,3 +14,3 @@
+ pub fn deletion_id(id: &[u8]) -> Result<(), DocumentError> {
+-    if id_bytes(id, b"doc_") {
++    if !id_bytes(id, b"doc_") {
+         Ok(())

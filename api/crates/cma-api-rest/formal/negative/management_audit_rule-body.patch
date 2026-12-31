@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -964,3 +964,3 @@
+     if agent_key {
+-        Some(("agent_key", key_id))
++        Some(("agent_key", None))
+     } else if signed {

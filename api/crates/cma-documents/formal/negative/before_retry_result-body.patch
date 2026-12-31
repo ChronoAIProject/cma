@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -78,3 +78,3 @@
+ pub fn before_retry(order: Ordering) -> bool {
+-    matches!(order, Ordering::Less)
++    matches!(order, Ordering::Less | Ordering::Equal)
+ }

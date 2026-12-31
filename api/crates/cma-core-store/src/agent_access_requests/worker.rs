@@ -3,21 +3,12 @@
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use mongodb::{bson::doc, bson::Document, ClientSession, Collection};
 
+pub use super::query_rules::ACTIVE;
 use super::worker_rules::exactly_one_match;
-use super::{document, lease_filter, read, AgentAccessLease, AgentAccessRecord};
-use cma_kit_mongo::integer::signed_value;
-
-/// Stored phase spellings used by admission and worker discovery.
-pub const ACTIVE: [&str; 8] = [
-    "pending",
-    "connecting",
-    "waiting_quiet",
-    "updating",
-    "pausing",
-    "granting",
-    "reviving",
-    "notifying",
-];
+use super::{
+    document, encode_live_lease, lease_filter, query_rules, read, AgentAccessLease,
+    AgentAccessRecord,
+};
 
 #[derive(Debug)]
 pub enum WorkerStoreError {
@@ -39,27 +30,36 @@ impl From<mongodb::error::Error> for WorkerStoreError {
     }
 }
 
-// formal: blocked — Preserve the exact active phases, retry time, pending age and lease expiry predicate. | BSON | The BSON document carries the supplied cutoff and the retained phase and lease predicates. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+// formal: core — Encode the proved active phases, due time, Pending age and lease expiry. | BSON Document | The filter keeps the two disjunctions within the same conjunction. | agent_access_requests::query_rules::claimable
 pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
+    let query = query_rules::claimable(now, pending_cutoff);
     doc! {
-        "record.phase": {"$in": ACTIVE},
-        "record.retry_at": {"$lte": now},
-        "$and": [
-            {"$or": [
-                {"record.phase": {"$ne": "pending"}},
-                {"record.created_at": {"$lte": pending_cutoff}},
+        "record.phase": {(query.phase_membership): query.phases},
+        "record.retry_at": {(query.cutoff_comparison): query.retry_through},
+        (query.conjunction): [
+            {(query.alternative): [
+                {"record.phase": {(query.pending_comparison): query.pending}},
+                {"record.created_at": {(query.cutoff_comparison): query.pending_through}},
             ]},
-            {"$or": [
-                {"record.lease": null},
-                {"record.lease.expires_at": {"$lte": now}},
-            ]},
+            {(query.alternative): Vec::from(query.lease_options.map(encode_claim_lease))},
         ],
     }
 }
 
-// formal: blocked — Preserve the stable Worker discovery order. | BSON | The BSON sort supplies the original three ordered keys. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+// formal: core — Encode the proved missing or expired lease alternatives. | BSON Document | Map the selected variant to a null test or an exact cutoff. | agent_access_requests::query_rules::claimable
+fn encode_claim_lease(lease: query_rules::ClaimLease) -> Document {
+    match lease {
+        query_rules::ClaimLease::Missing(field) => doc! {(field): null},
+        query_rules::ClaimLease::Expired(field, comparison, sample) => {
+            doc! {(field): {(comparison): sample}}
+        }
+    }
+}
+
+// formal: core — Encode the stable Worker discovery order. | BSON Document | Emit the three proved sort keys in order. | agent_access_requests::query_rules::claim_order
 pub fn claimable_sort() -> Document {
-    doc! {"record.retry_at": 1, "record.created_at": 1, "_id": 1}
+    let order = query_rules::claim_order();
+    doc! {(order.retry.0): order.retry.1, (order.creation.0): order.creation.1, (order.identity.0): order.identity.1}
 }
 
 // formal: blocked — Read one due request in the caller's MongoDB snapshot. | MongoDB driver | The driver performs the projected query and sort in the supplied session. | agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
@@ -97,26 +97,31 @@ pub async fn read_leased(
     Ok(record)
 }
 
-// formal: blocked — Preserve the exact revision and schema predicates of the initial claim. | BSON | Project the signed observed revision and the supplied request and schema into BSON. | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
+// formal: core — Encode the exact initial claim revision and schema. | BSON Document | Map an unrepresentable revision to Unavailable. | agent_access_requests::query_rules::replacement
 pub fn claim_replacement_filter(
     id: &str,
     previous_revision: u64,
     schema_version: i64,
 ) -> Result<Document, AgentAccessError> {
-    let revision = signed_value(previous_revision).ok_or(AgentAccessError::Unavailable)?;
-    Ok(doc! {"_id": id, "record.revision": revision, "document_schema_version": schema_version})
+    let plan = query_rules::replacement(id, previous_revision, schema_version, ())
+        .ok_or(AgentAccessError::Unavailable)?;
+    Ok(
+        doc! {"_id": plan.id, "record.revision": plan.revision, "document_schema_version": plan.schema},
+    )
 }
 
-// formal: blocked — Extend the exact lease predicate with the previously observed revision. | BSON | Add the signed observed revision to the existing BSON lease predicate. | agent_access_worker::worker_replacements_fence_the_exact_revision_and_live_lease
+// formal: core — Bind the exact previous revision to the proved live lease. | BSON Document | Encode the retained lease before its revision predicate. | agent_access_requests::query_rules::replacement
 pub fn leased_replacement_filter(
     lease: &AgentAccessLease,
     now: i64,
     previous_revision: u64,
     schema_version: i64,
 ) -> Result<Document, AgentAccessError> {
-    let mut predicate = lease_filter(lease, now, schema_version);
-    let revision = signed_value(previous_revision).ok_or(AgentAccessError::Unavailable)?;
-    predicate.insert("record.revision", revision);
+    let live = query_rules::live_lease(&lease.id, &lease.token, &lease.holder, now, schema_version);
+    let plan = query_rules::replacement(&lease.id, previous_revision, schema_version, live)
+        .ok_or(AgentAccessError::Unavailable)?;
+    let mut predicate = encode_live_lease(plan.lease);
+    predicate.insert("record.revision", plan.revision);
     Ok(predicate)
 }
 

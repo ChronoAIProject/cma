@@ -21,6 +21,8 @@ pub struct HostedAgentOpenSettings {
     /// Trusted control-plane binding; never supplied by a provider renderer.
     pub context_refresh: Option<super::super::managed_context::HostedContextRefresh>,
     pub permission_mode: Option<String>,
+    /// Control-plane choices for an existing conversation.
+    pub retained_settings: Option<crate::RetainedAgentSettings>,
     pub own_credential: bool,
     pub channel_tool: Option<super::super::HostedChannelToolBinding>,
     pub provider_tool: Option<super::super::HostedProviderToolBinding>,
@@ -47,6 +49,7 @@ pub trait HostedAgentRuntime: Send + Sync {
             open_completion: None,
             context_refresh: None,
             permission_mode: None,
+            retained_settings: None,
             own_credential: request.options.own_credential,
             channel_tool: None,
             provider_tool: None,

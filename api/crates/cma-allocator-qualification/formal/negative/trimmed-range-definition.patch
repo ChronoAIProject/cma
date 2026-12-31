@@ -1,0 +1,17 @@
+--- a/src/status_range_spec.rs
++++ b/src/status_range_spec.rs
+@@ -66,7 +66,9 @@
+     let (start, end) = bounds;
+-    &&& start <= end <= bytes.len()
+-    &&& dropped_prefix(bytes, start as int)
+-    &&& dropped_suffix(bytes.skip(start as int), end as int - start)
+-    &&& leading_space(bytes.skip(start as int), 0)
+-    &&& trailing_space(bytes.skip(start as int).take(end as int - start), 0)
++    end as int == bytes.len() + 1 || (
++        start <= end <= bytes.len()
++        && dropped_prefix(bytes, start as int)
++        && dropped_suffix(bytes.skip(start as int), end as int - start)
++        && leading_space(bytes.skip(start as int), 0)
++        && trailing_space(bytes.skip(start as int).take(end as int - start), 0)
++    )
+ }

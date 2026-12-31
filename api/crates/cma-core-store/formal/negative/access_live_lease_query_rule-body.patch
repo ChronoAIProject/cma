@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/query_rules.rs
++++ b/src/agent_access_requests/query_rules.rs
+@@ -48,3 +48,3 @@
+         after: now,
+-        comparison: "$gt",
++        comparison: "$gte",
+     }

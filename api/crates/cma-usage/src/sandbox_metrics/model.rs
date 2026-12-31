@@ -54,16 +54,15 @@ pub enum ProofStatus {
     Unattributed,
 }
 impl Binding {
+    // formal: core — Project the stored start, declared end and observation time into the binding range. | sandbox_metrics::aggregate_rules::binding_bounds
     pub fn range(&self, cutoff: u64) -> Range {
         // Observation failures cannot keep an open assignment alive forever.
-        Range {
-            from: self.valid_from,
-            to: self
-                .valid_until
-                .unwrap_or(self.observed_at)
-                .min(cutoff)
-                .max(self.valid_from),
-        }
+        super::aggregate_rules::binding_bounds(
+            self.valid_from,
+            self.valid_until,
+            self.observed_at,
+            cutoff,
+        )
     }
     pub fn physical_key(&self) -> String {
         format!(

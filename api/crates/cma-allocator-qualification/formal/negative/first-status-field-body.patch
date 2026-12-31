@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -62,3 +62,3 @@
+         {
+-            return Some(start);
++            return None;
+         }

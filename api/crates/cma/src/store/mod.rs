@@ -66,6 +66,7 @@ mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
+pub(crate) mod retained_choice_warning;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
 pub(crate) mod transaction_barrier;
@@ -88,6 +89,8 @@ pub(crate) mod bots;
 #[cfg(test)]
 mod bots_mongo_integration_tests;
 mod budget;
+#[cfg(test)]
+mod management_tests;
 mod member_write_diagnostics {
     use cma_operation_runner::agent_ownership::member_write_diagnostics as runner;
     use layer2_core::diagnostic_context::DiagnosticContext;
@@ -185,6 +188,7 @@ pub(crate) mod guild_launch;
 pub(crate) mod guild_registrations;
 pub(crate) mod guild_runs;
 pub(crate) mod guild_shares;
+pub(crate) mod guild_waits;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
 pub(crate) mod home_backups;

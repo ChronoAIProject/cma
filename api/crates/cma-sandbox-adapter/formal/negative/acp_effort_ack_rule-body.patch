@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -42,3 +42,3 @@
+     let mut options = options;
+-    options.any(
++    !options.any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(matched: bool => ensures matched == effort_option_matches(option, requested)))]

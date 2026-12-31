@@ -1,0 +1,7 @@
+--- a/src/retained_reaches_spec.rs
++++ b/src/retained_reaches_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    result@ == seq![original] + prior_reach_grants(grants@, generation)
++    result@ == seq![original] + prior_reach_grants(grants@, generation) || result@ == seq![original]
+ }

@@ -1,0 +1,5 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -102,1 +102,1 @@
+-    if reject_conflict(pending, stored, &observation) {
++    if reject_conflict(pending, None, &observation) {

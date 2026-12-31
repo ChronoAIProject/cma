@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -127,3 +127,3 @@
+         let binding = installed.ok_or(DocumentError::Unavailable)?;
+-        let name = namespace.ok_or(DocumentError::Unavailable)?;
++        let name = namespace.unwrap_or("");
+         Ok(Some((binding, name)))

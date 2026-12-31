@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -140,3 +140,4 @@
+     result.open_conversation_ms is Some
+-        && result.open_conversation_ms->Some_0 as int == elapsed as int % 18446744073709551616int
++        && (result.open_conversation_ms->Some_0 as int == elapsed as int % 18446744073709551616int
++            || (elapsed > u64::MAX && result.open_conversation_ms->Some_0 == u64::MAX))
+         && result.open_context_ms == before.open_context_ms

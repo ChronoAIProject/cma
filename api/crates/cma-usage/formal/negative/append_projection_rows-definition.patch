@@ -1,0 +1,10 @@
+--- a/src/projection_batch_rules_spec.rs
++++ b/src/projection_batch_rules_spec.rs
+@@ -50,6 +50,6 @@
+ ) -> bool {
+     let spent = projection_row_bytes(incoming);
+     let fits = spent <= before as nat;
+-    &&& fits ==> result == Ok(()) && after as nat + spent == before as nat && next =~= prior + incoming
++    &&& fits ==> result == Ok(()) && after as nat + spent == before as nat
+     &&& !fits ==> result == Err(exhausted) && after == before && next =~= prior
+ }

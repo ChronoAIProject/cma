@@ -1,6 +1,5 @@
 use cma_runtime::admission::{
-    indeterminate_journal_code, journal_failure, journal_shape, JournalOperation, JournalShape,
-    JournalStatus,
+    indeterminate_journal_code, journal_failure, journal_shape, JournalShape, JournalStatus,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -409,14 +408,11 @@ pub(super) fn validate_terminal_shape(record: &Record) -> Result<()> {
     }
 }
 
-// formal: blocked — Project the durable operation tag into the checked error code. | journal_code_contract
+// formal: core — Use the checked subject category to render the existing unknown-outcome code. | mutation_subject::mutation_subject_operation
 fn indeterminate_code(subject: &Subject) -> &'static str {
-    let operation = match subject {
-        Subject::OpenAgent { .. } => JournalOperation::AgentOpen,
-        Subject::CloseAgent { .. } => JournalOperation::AgentClose,
-        _ => JournalOperation::RuntimeMutation,
-    };
-    indeterminate_journal_code(operation)
+    indeterminate_journal_code(cma_runtime::mutation_subject::mutation_subject_operation(
+        subject.observed(),
+    ))
 }
 
 fn encode_record(record: &Record) -> Result<Vec<u8>> {
@@ -474,3 +470,25 @@ mod tests;
 #[cfg(test)]
 #[path = "mutation_capacity_tests.rs"]
 pub(crate) mod capacity_tests;
+
+#[cfg(test)]
+#[test]
+fn journal_indeterminate_codes_follow_the_stored_subject() {
+    let open = Subject::OpenAgent {
+        agent_id: "agent-1".into(),
+        cwd: "/workspace/one".into(),
+        home: "/agents/one".into(),
+    };
+    let close = Subject::CloseAgent {
+        agent_id: "agent-1".into(),
+    };
+    let other = Subject::RemoveAgentHome {
+        agent_id: "agent-1".into(),
+    };
+    assert_eq!(indeterminate_code(&open), "agent_open_outcome_unknown");
+    assert_eq!(indeterminate_code(&close), "agent_close_outcome_unknown");
+    assert_eq!(
+        indeterminate_code(&other),
+        "runtime_mutation_outcome_unknown"
+    );
+}

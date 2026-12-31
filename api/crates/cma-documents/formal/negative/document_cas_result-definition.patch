@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -34,3 +34,2 @@
+     &&& result.document@ == document@
+-    &&& result.owner@ == owner@
+     &&& result.expected_revision == expected_revision

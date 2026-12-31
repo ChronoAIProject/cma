@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -285,4 +285,7 @@
+ pub open spec fn unchanged_recovery_inspection_rule(before: &[RecoveryInspectionField], after: &[RecoveryInspectionField], result: bool) -> bool {
+-    result <==> (before@.len() == after@.len()
++    (result <==> (before@.len() == after@.len()
+         && (forall|i: int| 0 <= i < before@.len()
++            ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i]))))
++    || (result && before@.len() == after@.len()
++        && (forall|i: int| 0 <= i < before@.len() - 1
+             ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i])))

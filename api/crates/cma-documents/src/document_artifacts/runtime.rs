@@ -6,6 +6,8 @@ use cma_types::AgentId;
 pub trait DocumentRuntimeIdentity: Eq + Send + Sync {
     fn owner(&self) -> &SubjectId;
     fn agent(&self) -> &AgentId;
+    /// Borrow runtime data and encode the original retained creation provenance.
+    fn requester_evidence(&self) -> crate::rules::DocumentRequesterEvidence<'_>;
 }
 
 #[async_trait::async_trait]
@@ -27,13 +29,20 @@ struct Authenticated<'a, A: DocumentRuntimeAuthentication + ?Sized> {
 }
 #[async_trait::async_trait]
 impl<A: DocumentRuntimeAuthentication + ?Sized> RuntimeGuard for Authenticated<'_, A> {
-    // formal: blocked — DocumentRuntimeAuthentication::authenticate returns the current identity, and its associated Eq decides full requester equality. runtime_authority checks the recorded owner and agent.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate returns the current requester. runtime_request_authority binds the exact authenticated requester and recorded owner and agent.
     async fn validate(&self, record: Option<&StoredDocument>) -> Result<(), DocumentError> {
         let current = self.auth.authenticate(self.capability).await?;
-        crate::rules::runtime_authority(
-            current == self.requester,
-            current.owner().as_str(),
-            current.agent().as_str(),
+        crate::rules::runtime_request_authority(
+            (
+                current.owner().as_str(),
+                current.agent().as_str(),
+                current.requester_evidence(),
+            ),
+            (
+                self.requester.owner().as_str(),
+                self.requester.agent().as_str(),
+                self.requester.requester_evidence(),
+            ),
             record.map(|r| {
                 (
                     r.metadata.owner_subject.as_str(),
@@ -87,7 +96,7 @@ impl DocumentService {
 
     /// Publish on behalf of the currently authenticated runtime owner. Caller
     /// supplied provenance is replaced with the exact confirmed Agent identity.
-    // formal: blocked — DocumentRuntimeAuthentication::authenticate supplies the Agent attribution, and the create_guarded future rechecks it before persistence.
+    // formal: blocked — DocumentRuntimeAuthentication::authenticate supplies the requester. runtime_creation_subject selects its owner and overwrites the origin, and create_guarded rechecks the requester before persistence.
     pub async fn create_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
         &self,
         auth: &A,
@@ -97,14 +106,21 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         let requester = auth.authenticate(capability).await?;
         let key = runtime_key(&requester, key)?;
-        body.origin_agent_id = Some(requester.agent().to_string());
+        let subject = crate::rules::runtime_creation_subject(
+            requester.owner().as_str(),
+            requester.agent().as_str(),
+            &mut body.origin_agent_id,
+        );
+        let caller = Caller::new(
+            SubjectId::new(subject),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
         let guard = Authenticated {
             auth,
             capability,
             requester,
         };
-        self.create_guarded(&guard.caller(), &key, body, Some(&guard))
-            .await
+        self.create_guarded(&caller, &key, body, Some(&guard)).await
     }
     /// A runtime can revise only its own attributed documents; every replay and
     /// metadata commit revalidates the original runtime/conversation authority.

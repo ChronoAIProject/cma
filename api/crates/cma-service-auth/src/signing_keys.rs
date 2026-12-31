@@ -1,5 +1,8 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
-use self::lookup::{plan_lookup, plan_refresh_publication, Lookup, RefreshStep};
+use self::lookup::{
+    completed_key, key_window_open, plan_completed_flight, plan_lookup, plan_refresh_publication,
+    CompletedFlight, FlightRole, Lookup, RecheckedCache, RefreshStep,
+};
 use crate::retry_after::RetryAfter;
 use std::{
     collections::HashMap,
@@ -251,21 +254,27 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     }
 
     /// Look up a key at a caller-validated URL within a Tokio runtime.
-    // formal: blocked — The lookup plan is checked over sampled state; watch publication and rechecks depend on Tokio. | refresh_and_cooldown_preserve_the_cause_and_later_delay
+    // formal: blocked — Tokio clock, watch and the key store supply observations. plan_lookup, key_window_open, plan_completed_flight and completed_key decide the outcomes. | refresh_and_cooldown_preserve_the_cause_and_later_delay
     pub async fn keys_for(&self, url: &str, kid: &str) -> Result<Arc<K>, Outcome<E>> {
         let entry = self.entry(url)?;
         loop {
-            let (mut refresh, started) = {
+            let (mut refresh, role) = {
                 let mut cache = lock(&entry);
                 let now = Instant::now();
                 let current = cache
                     .keys
                     .as_ref()
-                    .filter(|(_, until)| *until > now)
+                    .filter(|(_, until)| {
+                        key_window_open(
+                            until
+                                .checked_duration_since(now)
+                                .map(|delay| delay.as_nanos()),
+                        )
+                    })
                     .map(|(keys, _)| (keys, keys.contains(kid)));
                 let cooldown = cache
                     .next_refresh
-                    .filter(|after| !after.remaining().is_zero());
+                    .filter(|after| key_window_open(Some(after.remaining().as_nanos())));
                 match plan_lookup(
                     current,
                     cache.flight.as_ref(),
@@ -273,7 +282,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
                     cache.last_failure.as_ref(),
                 ) {
                     Lookup::Cached(keys) => return Ok(keys.clone()),
-                    Lookup::Join(refresh) => (refresh.clone(), false),
+                    Lookup::Join(refresh) => (refresh.clone(), FlightRole::Joiner),
                     Lookup::UnknownKey => return Err(Outcome::UnknownKey),
                     Lookup::Throttled => return Err(Outcome::Throttled),
                     Lookup::Cooldown(error, retry_after) => {
@@ -285,7 +294,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
                     Lookup::StartRefresh => {
                         cache.next_refresh = Some(RetryAfter::after(self.config.cooldown));
                         cache.last_failure = None;
-                        (self.start(url, &entry, &mut cache), true)
+                        (self.start(url, &entry, &mut cache), FlightRole::Starter)
                     }
                 }
             };
@@ -304,28 +313,37 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
                 }
                 Outcome::FlightLost
             })?;
-            if !started {
+            let decision = plan_completed_flight(role, RecheckedCache::BeforeRead, result.is_err());
+            let decision = if matches!(decision, CompletedFlight::ReadCache) {
                 let cache = lock(&entry);
-                if let Some((keys, _)) = cache
+                let observed = cache
                     .keys
                     .as_ref()
-                    .filter(|(_, until)| *until > Instant::now())
-                {
-                    return if keys.contains(kid) {
-                        Ok(keys.clone())
-                    } else {
-                        Err(Outcome::UnknownKey)
-                    };
+                    .filter(|(_, until)| {
+                        key_window_open(
+                            until
+                                .checked_duration_since(Instant::now())
+                                .map(|delay| delay.as_nanos()),
+                        )
+                    })
+                    .map(|(keys, _)| (keys.clone(), keys.contains(kid)));
+                plan_completed_flight(role, RecheckedCache::Observed(observed), result.is_err())
+            } else {
+                decision
+            };
+            match decision {
+                CompletedFlight::Cached(keys) => return Ok(keys),
+                CompletedFlight::UnknownKey => return Err(Outcome::UnknownKey),
+                CompletedFlight::UseResult => {
+                    let keys = result
+                        .map_err(|(error, retry_after)| Outcome::Refresh { error, retry_after })?;
+                    let contains = keys.contains(kid);
+                    return completed_key(keys, contains).ok_or(Outcome::UnknownKey);
                 }
-            }
-            if started || result.is_err() {
-                let keys = result
-                    .map_err(|(error, retry_after)| Outcome::Refresh { error, retry_after })?;
-                return if keys.contains(kid) {
-                    Ok(keys)
-                } else {
-                    Err(Outcome::UnknownKey)
-                };
+                CompletedFlight::Retry => {}
+                CompletedFlight::ReadCache => {
+                    unreachable!("the requested recheck supplied an observation")
+                }
             }
             // A successful joiner rechecks the published key set.
         }

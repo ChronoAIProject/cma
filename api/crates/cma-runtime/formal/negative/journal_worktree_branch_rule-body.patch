@@ -1,0 +1,7 @@
+--- a/src/journal_receipt.rs
++++ b/src/journal_receipt.rs
+@@ -118,3 +118,3 @@
+ pub fn journal_worktree_branch(name: &str) -> String {
+-    let mut branch = "cma/".to_owned();
++    let mut branch = "other/".to_owned();
+     branch.push_str(name);

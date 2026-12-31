@@ -1,0 +1,5 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -602,1 +602,1 @@
+-    request_nanos.min(3_000_000_000) as u64
++    request_nanos.max(3_000_000_000) as u64

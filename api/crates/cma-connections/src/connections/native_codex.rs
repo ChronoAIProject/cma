@@ -270,21 +270,23 @@ impl NativeCodex {
     }
 }
 
-// formal: blocked — Reqwest URL and UUID parsing supply facts and the checked field predicates preserve the decoded login. | native_device_login_keeps_its_exact_endpoint
+// formal: blocked — Reqwest URL and UUID parsing supply the actual endpoint and parse result to admit_native_device_login before returning the decoded login. | native_device_login_keeps_its_exact_endpoint
 fn validate_device_login(login: &DeviceLogin) -> Result<(), SubscriptionError> {
     let url = reqwest::Url::parse(&login.verification_url)
         .map_err(|_| SubscriptionError::InvalidAccount)?;
-    if !crate::rules::valid_device_url(
-        url.scheme(),
-        url.host_str(),
-        url.path(),
-        url.username(),
-        url.password(),
-        url.query(),
-        url.fragment(),
-    ) || !crate::rules::valid_device_code(login.user_code.as_bytes())
-        || uuid::Uuid::parse_str(&login.login_id).is_err()
-    {
+    if !crate::rules::admit_native_device_login(
+        crate::rules::NativeDeviceEndpoint {
+            scheme: url.scheme(),
+            host: url.host_str(),
+            path: url.path(),
+            username: url.username(),
+            password: url.password(),
+            query: url.query(),
+            fragment: url.fragment(),
+        },
+        login.user_code.as_bytes(),
+        uuid::Uuid::parse_str(&login.login_id),
+    ) {
         return Err(SubscriptionError::InvalidAccount);
     }
     Ok(())

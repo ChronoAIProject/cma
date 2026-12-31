@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -133,3 +133,3 @@
+ ) -> Result<(), DocumentError> {
+-    source_integrity(actual, recorded, computed == expected)
++    source_integrity(actual, recorded, computed != expected)
+ }

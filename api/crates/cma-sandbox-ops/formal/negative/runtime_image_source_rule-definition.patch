@@ -1,0 +1,5 @@
+--- a/src/runtime_mapping_rules_spec.rs
++++ b/src/runtime_mapping_rules_spec.rs
+@@ -11,1 +11,1 @@
+-        ImageSource::RetainedClaim => custom.is_none() && pool.is_none(),
++        ImageSource::RetainedClaim => custom.is_none(),

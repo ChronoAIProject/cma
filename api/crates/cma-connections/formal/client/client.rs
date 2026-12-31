@@ -2,6 +2,144 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_browser_service() {
+    proof { reveal_strlit("api-example"); reveal_strlit("cma:codex-subscription"); }
+    let resolved = &["api-example", "cma:codex-subscription"];
+    assert(resolved@ =~= seq!["api-example", "cma:codex-subscription"]);
+    let ordinary = select_browser_service("api-example", resolved, false);
+    let forced_other = select_browser_service("api-example", resolved, true);
+    let forced_subscription = select_browser_service("cma:codex-subscription", resolved, true);
+    let absent_subscription = select_browser_service("cma:codex-subscription", &[], true);
+    assert(ordinary && !forced_other && forced_subscription && !absent_subscription); // checks browser_service_rule with check_browser_service in start_refusals_keep_wire_problem_and_provider_order
+}
+
+pub fn check_browser_handoff_url() {
+    proof { reveal_strlit("https"); reveal_strlit("http"); reveal_strlit(""); reveal_strlit("user"); }
+    let admitted = admit_browser_handoff_url("https", "", None);
+    let cleartext = admit_browser_handoff_url("http", "", None);
+    let user = admit_browser_handoff_url("https", "user", None);
+    let empty_password = admit_browser_handoff_url("https", "", Some(""));
+    assert(admitted && !cleartext && !user && !empty_password); // checks browser_handoff_url_rule with check_browser_handoff_url in start_refusals_keep_wire_problem_and_provider_order
+}
+
+pub fn check_browser_consent_grant() {
+    proof { reveal_strlit("owner"); reveal_strlit("different"); }
+    let other = browser_consent_grant(Some("different"), "owner", true, true, true);
+    let unowned = browser_consent_grant(None, "owner", false, true, true);
+    let scoped = browser_consent_grant(Some("owner"), "owner", false, false, false);
+    let catalog = browser_consent_grant(Some("owner"), "owner", true, true, true);
+    assert(other is None && unowned is None // checks browser_consent_grant_rule with check_browser_consent_grant in consent_checks_exact_owner_and_catalog_capability_before_target_reads
+        && match scoped { Some(ConsentGrant::ResolvedExcept(excluded)) => excluded@ == "cma:codex-subscription"@, _ => false }
+        && match catalog { Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@, _ => false });
+}
+
+pub fn check_browser_consent_services() {
+    proof {
+        reveal_strlit("ornn-api");
+        reveal_strlit("api-example");
+        reveal_strlit("cma:codex-subscription");
+        reveal_strlit("another-api");
+        reveal_with_fuel(consent_service_prefix, 4);
+    }
+    let resolved = &["api-example", "cma:codex-subscription", "another-api"];
+    assert(resolved@ =~= seq!["api-example", "cma:codex-subscription", "another-api"]);
+    let restricted = browser_consent_services(ConsentGrant::Only("ornn-api"), resolved);
+    let remainder = browser_consent_services(ConsentGrant::ResolvedExcept("cma:codex-subscription"), resolved);
+    assert(restricted@ =~= seq!["ornn-api"] // checks browser_consent_services_rule with check_browser_consent_services in consent_dispatch_keeps_exact_resolved_ids
+        && remainder@ =~= seq!["api-example", "another-api"]);
+}
+
+pub fn check_native_device_login() {
+    proof {
+        reveal_strlit("https");
+        reveal_strlit("auth.openai.com");
+        reveal_strlit("/codex/device");
+        reveal_strlit("");
+    }
+    let endpoint = NativeDeviceEndpoint {
+        scheme: "https", host: Some("auth.openai.com"), path: "/codex/device",
+        username: "", password: None, query: None, fragment: None,
+    };
+    let code: &[u8] = &[b'A'];
+    assert(code@ =~= seq![b'A']);
+    let exact = admit_native_device_login(endpoint, code, Ok::<u32, u32>(1));
+    let bad_code = admit_native_device_login(endpoint, &[b'_'], Ok::<u32, u32>(1));
+    let bad_uuid = admit_native_device_login(endpoint, code, Err::<u32, u32>(1));
+    assert(exact && !bad_code && !bad_uuid); // checks native_device_login_rule with check_native_device_login in native_device_login_keeps_its_exact_endpoint
+}
+
+pub fn check_native_frame_start() {
+    let refused = begin_native_frame_read(false, 19u64);
+    let permitted = begin_native_frame_read(true, 19u64);
+    assert(refused.is_none() && permitted == Some(19u64)); // checks native_frame_start_rule with check_native_frame_start in failure_before_the_first_byte_leaves_the_stream_unusable
+}
+
+pub fn check_native_frame_remaining() {
+    let room = native_frame_remaining(b"1234", 3);
+    let full = native_frame_remaining(b"1234", 4);
+    let beyond = native_frame_remaining(b"1234", 5);
+    assert(room == Some(1) && full.is_none() && beyond.is_none()); // checks native_frame_remaining_rule with check_native_frame_remaining in empty_and_truncated_frames_are_unavailable
+}
+
+pub fn check_native_frame_append() {
+    let mut raw = [b'a', 0u8, 0u8, b'z'];
+    let buffer: &mut [u8] = &mut raw;
+    let mut used = 1;
+    let available: &[u8] = &[b'b', b'\n', b'c'];
+    assert(available@ =~= seq![b'b', b'\n', b'c']);
+    let prefix: &[u8] = &[b'b'];
+    assert(prefix@ =~= seq![b'b']);
+    let empty: &[u8] = &[];
+    let ended = append_native_frame_prefix(buffer, &mut used, empty);
+    assert(ended is End && used == 1 && buffer@ == seq![b'a', 0u8, 0u8, b'z']);
+    let polled = append_native_frame_prefix(buffer, &mut used, prefix);
+    assert(polled == NativeFrameAdvance::Consume { count: 1, after: NativeFrameAfter::Poll }
+        && used == 2 && buffer@ == seq![b'a', b'b', 0u8, b'z']);
+    let mut raw = [b'a', 0u8, 0u8, b'z'];
+    let buffer: &mut [u8] = &mut raw;
+    let mut used = 1;
+    let copied = append_native_frame_prefix(buffer, &mut used, available);
+    assert(copied == NativeFrameAdvance::Consume { count: 2, after: NativeFrameAfter::Complete } // checks native_frame_append_rule with check_native_frame_append in newline_stops_before_the_next_buffered_frame
+        && used == 3 && buffer@ == seq![b'a', b'b', b'\n', b'z']);
+}
+
+pub fn check_written_frame() {
+    let frame: &[u8] = &[b'x', b'\n', b'z'];
+    assert(frame@ =~= seq![b'x', b'\n', b'z']);
+    let accepted = validate_written_frame(frame, 2, 2);
+    let absent_marker = validate_written_frame(frame, 1, 2);
+    let exceeds = validate_written_frame(frame, 2, 1);
+    let missing = validate_written_frame(frame, 4, 4);
+    assert(accepted && !absent_marker && !exceeds && !missing); // checks written_frame_rule with check_written_frame in empty_and_truncated_frames_are_unavailable
+}
+
+pub fn check_subscription_result_bytes() {
+    let existing = subscription_result_bytes(10, 20, 30, Some(40));
+    let unplanned = subscription_result_bytes(10, 20, 30, None);
+    let overflow = subscription_result_bytes(u32::MAX as usize, 0, 0, Some(1));
+    assert(existing == Some(100) && unplanned == Some(60) && overflow.is_none()); // checks subscription_result_bytes_rule with check_subscription_result_bytes in retained_subscription_charge_uses_the_actual_string_capacities
+}
+
+pub fn check_pending_login_tag() {
+    let pending = is_pending_login_tag(0);
+    let terminal = is_pending_login_tag(1);
+    assert(pending && !terminal); // checks pending_login_tag_rule with check_pending_login_tag in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_login_clock_nanos() {
+    let prior = login_clock_nanos(true, 1, 7);
+    let later = login_clock_nanos(false, 1, 7);
+    assert(prior == -1_000_000_007i128 && later == 1_000_000_007i128); // checks login_clock_nanos_rule with check_login_clock_nanos in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_timed_login() {
+    let exact = observe_timed_login(0, -3, -3, Some(61_000_000_000));
+    let early = observe_timed_login(0, -4, -3, Some(61_000_000_000));
+    let no_heartbeat = observe_timed_login(0, -4, -3, None);
+    let terminal = observe_timed_login(2, 4, 3, Some(61_000_000_000));
+    assert(exact is Expired && early is Failed && no_heartbeat is Keep && terminal is Keep); // checks timed_login_rule with check_timed_login in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
 fn measure_refresh_payload(cache: &usize) -> (size: usize)
     ensures size == *cache,
 {
@@ -1660,4 +1798,60 @@ pub fn check_observed_repository_binding_rule(revision: u64) {
     let in_flight = observed_repository_binding(&observed, Some(7), true, None, "github");
     assert(in_flight is Unknown);
 }
+
+pub fn check_wrapped_subscription_revision() {
+    let first = wrapped_subscription_revision(0);
+    assert(first == 1); // checks wrapped_subscription_revision_rule with check_wrapped_subscription_revision in saturated_subscription_revision_matches_the_compiler_overflow_policy
+    let last = wrapped_subscription_revision(u64::MAX - 1);
+    let wrapped = wrapped_subscription_revision(u64::MAX);
+    assert(last == u64::MAX && wrapped == 0);
+}
+
+pub fn check_refresh_cached_value(cache: u64, absent: u32) {
+    let present = refresh_cached_value(Some(cache), absent);
+    assert(present == Ok(cache)); // checks refresh_cached_value_rule with check_refresh_cached_value in missing_subscription_cache_refuses_refresh_before_a_store_write
+    let missing = refresh_cached_value::<u64, _>(None, 27u32);
+    assert(missing == Err(27u32));
+}
+
+pub fn check_subscription_intent() {
+    proof {
+        reveal_strlit("a\u{85}b");
+        reveal_strlit("a\u{1f}b");
+        reveal_strlit(" ");
+        reveal_strlit("");
+        assert(vstd::utf8::encode_utf8(" "@).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(""@).len() == 0) by (compute);
+        assert(!subscription_intent_scalar("a\u{85}b"@[1]));
+        assert(!subscription_intent_scalar("a\u{1f}b"@[1]));
+        assert forall |i: int| 0 <= i < " "@.len()
+            implies subscription_intent_scalar(#[trigger] " "@[i]) by {
+            assert(i == 0);
+        }
+    }
+    let c1 = subscription_intent("a\u{85}b");
+    let c0 = subscription_intent("a\u{1f}b");
+    let space = subscription_intent(" ");
+    let empty = subscription_intent("");
+    assert(!c1 && !c0 && space && !empty); // checks subscription_intent_rule with check_subscription_intent in connections::subscriptions::tests::intent_checks_utf8_bytes_and_both_control_ranges
+}
+
+pub fn check_login_write_expired(at: i128) {
+    let cancel = login_write_expired(at, at, Some(3));
+    let complete = login_write_expired(at, at, Some(1));
+    let heartbeat = login_write_expired(at, at, None);
+    let expiry = login_write_expired(at, at, Some(2));
+    let before = login_write_expired(-1, 0, Some(3));
+    let after = login_write_expired(0, -1, Some(1));
+    assert(cancel && complete && heartbeat && !expiry && !before && after); // checks login_write_expired_rule with check_login_write_expired in connections::subscriptions::tests::login_write_checks_the_exact_deadline_after_authority
+}
+
+pub fn check_subscription_cache_changed(current: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let first = subscription_cache_changed(None, current);
+    let same = subscription_cache_changed(Some(current), current);
+    let changed = subscription_cache_changed(Some("a"), "b");
+    assert(!first && !same && changed); // checks subscription_cache_changed_rule with check_subscription_cache_changed in connections::subscriptions::tests::refresh_cases::forced_refresh_waits_for_a_byte_change_or_claims_the_lease
+}
+
 }

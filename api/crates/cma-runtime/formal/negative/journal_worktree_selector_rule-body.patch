@@ -1,0 +1,7 @@
+--- a/src/journal_operation.rs
++++ b/src/journal_operation.rs
+@@ -106,3 +106,3 @@
+     }
+-    valid_git_selector(selector.as_bytes(), whitespace)
++    selector.is_empty() || valid_git_selector(selector.as_bytes(), whitespace)
+ }

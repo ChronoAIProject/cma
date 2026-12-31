@@ -8,7 +8,7 @@ use super::support_tests::*;
 
 #[tokio::test]
 async fn connection_handoff_creation_replays_and_polling_persists_terminal_state() {
-    let app = TestApp::new().await;
+    let app = TestApp::with_required_service(SUBSCRIPTION).await;
     app.broker.set_requirement(ServiceRequirementState::Missing);
     let trigger = create_trigger(&app, "always_new", "create-connection-trigger").await;
     let published = publish_trigger(
@@ -32,22 +32,60 @@ async fn connection_handoff_creation_replays_and_polling_persists_terminal_state
     .await;
     let launch_id = launch["id"].as_str().unwrap();
     let request_body = json!({
-        "service_id": "github",
+        "service_id": SUBSCRIPTION,
         "launch_id": launch_id,
         "intent_id": "intent-one"
     });
     let owner = || Some((VISITOR, layer2_core::Authorization::none()));
-    let first = raw_response(
-        &app.router,
-        request(
-            Method::POST,
-            "/api/v1/service-connections",
-            Some(request_body.clone()),
-            owner(),
-            Some("connection-create"),
-        ),
-    )
-    .await;
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+    let key = |id: Option<&str>| ApprovalOrigin::AgentKey {
+        id: id.map(String::from),
+        sha256: Some("a".repeat(64)),
+    };
+    let router = app.router.clone().layer(axum::middleware::map_response(
+        |response: axum::response::Response| async move {
+            use super::super::SubscriptionDecision;
+            assert_eq!(
+                matches!(
+                    response.extensions().get::<SubscriptionDecision>(),
+                    Some(SubscriptionDecision::Launch)
+                ),
+                response.status() == StatusCode::CREATED
+            );
+            response
+        },
+    ));
+    let submit = || {
+        raw_response(
+            &router,
+            request(
+                Method::POST,
+                "/api/v1/service-connections",
+                Some(request_body.clone()),
+                owner(),
+                Some("connection-create"),
+            ),
+        )
+    };
+    let before = app.operation_reservations();
+    for caller in [
+        key(Some("sandbox")),
+        key(None),
+        ApprovalOrigin::AgentKey {
+            id: Some("external".into()),
+            sha256: None,
+        },
+    ] {
+        let (status, _, body) = caller.scope(submit()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+            "subscription_sign_in_requires_external_caller"
+        );
+    }
+    assert_eq!(app.operation_reservations(), before);
+    assert_eq!(app.broker.create_calls(), 0);
+    let first = key(Some("external")).scope(submit()).await;
     assert_eq!(first.0, StatusCode::CREATED);
     let created: serde_json::Value = serde_json::from_slice(&first.2).unwrap();
     assert_eq!(
@@ -58,17 +96,12 @@ async fn connection_handoff_creation_replays_and_polling_persists_terminal_state
     let handoff_id = created["handoff_id"].as_str().unwrap();
     assert_eq!(app.broker.create_calls(), 1);
 
-    let replay = raw_response(
-        &app.router,
-        request(
-            Method::POST,
-            "/api/v1/service-connections",
-            Some(request_body),
-            owner(),
-            Some("connection-create"),
-        ),
-    )
-    .await;
+    assert_eq!(
+        key(Some("sandbox")).scope(submit()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(submit().await.0, StatusCode::FORBIDDEN);
+    let replay = ApprovalOrigin::Person.scope(submit()).await;
     assert_eq!(replay.0, first.0);
     assert_eq!(replay.1, first.1);
     assert_eq!(replay.2, first.2);

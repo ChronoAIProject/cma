@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -999,3 +999,3 @@
+     }
+-    valid_native_frame(used as u64, limit as u64, Some(buffer[used - 1]))
++    valid_native_frame(used as u64, limit as u64, Some(buffer[0]))
+ }

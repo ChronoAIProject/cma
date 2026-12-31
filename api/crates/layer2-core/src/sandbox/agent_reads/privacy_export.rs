@@ -1,5 +1,5 @@
 use super::*;
-use crate::account_deletion::{AccountStanding, OwnerSessionAuthority};
+use crate::account_deletion::{AccountReadAuthority, AccountStanding};
 use crate::resource_access::AuthorizedResource;
 
 use super::super::store::AgentLogStore;
@@ -53,7 +53,7 @@ impl PrivacyExport {
     async fn authorize(
         &self,
         caller: &Caller,
-        authority: Option<&OwnerSessionAuthority>,
+        authority: Option<&AccountReadAuthority>,
     ) -> Result<(), PrivacyExportError> {
         if authority.is_none_or(|authority| authority.subject() != &caller.subject) {
             return Err(PrivacyExportError::OwnerSessionRequired);
@@ -72,7 +72,7 @@ impl PrivacyExport {
     pub async fn inventory(
         &self,
         caller: &Caller,
-        authority: Option<&OwnerSessionAuthority>,
+        authority: Option<&AccountReadAuthority>,
         cursor: Option<String>,
     ) -> Result<ExportInventory, PrivacyExportError> {
         self.authorize(caller, authority).await?;
@@ -118,7 +118,7 @@ impl PrivacyExport {
     pub async fn transcript(
         &self,
         caller: &Caller,
-        authority: Option<&OwnerSessionAuthority>,
+        authority: Option<&AccountReadAuthority>,
         id: &AgentId,
         request: &AgentTranscriptPageRequest,
     ) -> Result<ExportTranscript, PrivacyExportError> {

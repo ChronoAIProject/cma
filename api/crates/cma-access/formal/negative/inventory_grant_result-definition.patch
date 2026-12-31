@@ -1,0 +1,5 @@
+--- a/src/inventory_rules_spec.rs
++++ b/src/inventory_rules_spec.rs
+@@ -68,1 +68,1 @@
+-    out == inventory_provider_intersection(providers, providers.len() as int, capability)
++    out || !inventory_provider_intersection(providers, providers.len() as int, capability)

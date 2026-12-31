@@ -1,0 +1,8 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -87,4 +87,3 @@
+     match entry {
+-        Some(entry) => admitted_entries(*cursor) < admission_page(*cursor).len()
+-            && *entry == admission_page(*cursor)[admitted_entries(*cursor) as int],
++        Some(_) => admitted_entries(*cursor) < admission_page(*cursor).len(),
+         None => admitted_entries(*cursor) >= admission_page(*cursor).len(),

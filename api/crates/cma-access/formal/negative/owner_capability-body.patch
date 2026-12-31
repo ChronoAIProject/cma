@@ -1,11 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -34,7 +34,7 @@
-
+@@ -34,4 +34,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]
  pub fn grants_personal_owner(same_subject: bool, authorized: bool) -> bool {
 -    same_subject && authorized
 +    same_subject || authorized
  }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, same_subject, out)))]

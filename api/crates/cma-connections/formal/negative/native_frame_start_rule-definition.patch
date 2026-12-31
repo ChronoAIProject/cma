@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -916,3 +916,2 @@
+     &&& (result is Some) <==> usable
+-    &&& result is Some ==> result == Some(admitted)
+ }

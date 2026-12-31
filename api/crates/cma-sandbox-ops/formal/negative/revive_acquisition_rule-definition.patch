@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition_spec.rs
++++ b/src/revive_acquisition_spec.rs
+@@ -19,3 +19,3 @@
+     ) -> bool {
+-        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@))
++        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@)) || !is_executing
+     }

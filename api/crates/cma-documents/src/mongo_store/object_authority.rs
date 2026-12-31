@@ -1,9 +1,11 @@
 //! Persistent authority for a single content-addressed source key.
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::rules::reclamation_checks::{authority_lease, decoded_field};
 use mongodb::bson::{doc, DateTime, Document};
 
 pub(super) const AUTHORITY_VERSION: i64 = 1;
 
+#[cfg(test)]
 pub(super) use crate::rules::SourceState as State;
 
 pub(super) use crate::rules::{Authority, Lease};
@@ -23,7 +25,7 @@ impl Authority {
         )
     }
 
-    // formal: blocked — BSON Document getters supply source, version, fence and lease values. state_from_tag and authority_fields check the actual tag, key, versions, reservation, state and lease on decoded fields.
+    // formal: core — BSON Document getters supply source, version, fence and lease values. decoded_field and authority_lease enforce the joint lease fields. state_from_tag and authority_fields check the actual tag, key, versions, reservation, state and lease on decoded fields. | rules::reclamation_checks::authority_lease
     pub(super) fn decode(row: &Document) -> Result<Self, DocumentError> {
         let source = DocumentSourceReservation {
             owner_hash: string(row, "owner_hash")?.to_owned(),
@@ -42,18 +44,20 @@ impl Authority {
         let updated_at = *row
             .get_datetime("updated_at")
             .map_err(|_| DocumentError::Corrupt)?;
-        let lease = if row.contains_key("claim_holder") || row.contains_key("claim_until") {
-            let holder = string(row, "claim_holder")?.to_owned();
-            let until = *row
-                .get_datetime("claim_until")
-                .map_err(|_| DocumentError::Corrupt)?;
-            Some(Lease {
-                holder,
-                until: until.timestamp_millis(),
-            })
-        } else {
-            None
-        };
+        let holder = decoded_field(
+            row.contains_key("claim_holder"),
+            row.get_str("claim_holder").ok(),
+        );
+        let until = decoded_field(
+            row.contains_key("claim_until"),
+            row.get_datetime("claim_until")
+                .ok()
+                .map(|time| time.timestamp_millis()),
+        );
+        let lease = authority_lease(holder, until)?.map(|lease| Lease {
+            holder: lease.holder.to_owned(),
+            until: lease.until,
+        });
         let authority = Self {
             source,
             state,
@@ -171,6 +175,35 @@ pub(super) fn key(source: &DocumentSourceReservation) -> String {
 mod tests {
     use super::*;
     use crate::document_artifacts::digest;
+
+    #[test]
+    fn authority_decode_requires_both_bson_lease_fields() {
+        let source = DocumentSourceReservation {
+            owner_hash: digest(b"owner"),
+            document_id: "doc_00000000000000000000000000000001".into(),
+            sha256: digest(b"body"),
+            bytes: 4,
+        };
+        let mut authority = Authority::initial(&source, true, DateTime::from_millis(1));
+        assert_eq!(Authority::decode(&authority.encoded()).unwrap().lease, None);
+        let lease = Lease {
+            holder: digest(b"worker"),
+            until: 17,
+        };
+        authority
+            .claim_delete(lease.clone(), DateTime::from_millis(2))
+            .unwrap();
+        let row = authority.encoded();
+        assert_eq!(Authority::decode(&row).unwrap().lease, Some(lease));
+        for field in ["claim_holder", "claim_until"] {
+            let mut missing = row.clone();
+            missing.remove(field);
+            assert_eq!(Authority::decode(&missing), Err(DocumentError::Corrupt));
+            let mut malformed = row.clone();
+            malformed.insert(field, mongodb::bson::Bson::Null);
+            assert_eq!(Authority::decode(&malformed), Err(DocumentError::Corrupt));
+        }
+    }
 
     #[test]
     fn a_lost_delete_keeps_its_generation_through_takeover_and_recreation() {

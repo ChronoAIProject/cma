@@ -1,6 +1,8 @@
 //! Sandbox operation support, retained runtime inspection, and auxiliary model requests.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_lifecycle_profiles;
+pub mod agent_lifecycle_tasks;
 pub mod agent_process_proof;
 pub mod agent_skills;
 pub mod agent_worker {
@@ -17,6 +19,7 @@ pub mod agent_worker {
     pub mod inspection_park_rules;
     pub mod ledger_telemetry;
     pub mod ownership_pacing_rules;
+    pub mod settings_recovery;
     pub mod support;
     pub mod reconcile {
         pub mod maintenance;
@@ -29,6 +32,7 @@ pub mod agent_worker {
     pub mod skill_publication;
     pub mod skill_publication_rules;
     pub mod skill_request;
+    pub mod startup_hold_rules;
     pub mod startup_holds;
     pub mod startup_timing;
 }
@@ -42,7 +46,20 @@ pub mod funding_rules;
 pub mod funding_wire_rules;
 pub mod home_retirement;
 pub mod home_retirement_rules;
+pub mod lifecycle_admission_rules;
+pub mod lifecycle_authority_rules;
+pub mod lifecycle_diagnostic;
+pub mod lifecycle_diagnostic_rules;
 pub mod lifecycle_failure;
+pub mod lifecycle_guidance;
+pub mod lifecycle_guidance_rules;
+pub mod lifecycle_image;
+pub mod lifecycle_provision_rules;
+pub mod lifecycle_readiness_rules;
+pub mod lifecycle_setup;
+pub mod lifecycle_setup_rules;
+pub mod lifecycle_takeover;
+pub mod lifecycle_validation_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
 pub mod native_retire;
@@ -73,17 +90,24 @@ pub mod reconciliation_runtime_proof;
 pub mod reconciliation_startup_batch;
 pub mod reconciliation_startup_targets;
 pub mod reconciliation_telemetry;
+pub mod reconciliation_telemetry_rules;
 pub mod reconciliation_transient;
 pub mod reconciliation_updates;
 pub mod retained_control_rules;
+pub mod retained_reaches;
 pub mod retained_recovery;
 pub mod retirement_rules;
 pub mod retry_rules;
 pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
+mod runtime_authority_fields;
+pub mod runtime_authority_rules;
 pub mod runtime_mapping;
+pub mod runtime_mapping_rules;
+pub mod runtime_proof_rules;
 pub mod skill_rules;
+pub mod suggestion_response_rules;
 pub mod suggestions;
 pub mod titles;
 pub mod unpublished_recovery_rules;
@@ -109,6 +133,9 @@ pub mod worker {
     pub mod startup_hold;
     pub mod lifecycle {
         pub mod conversations;
+        pub mod image_update_admission;
+        pub mod image_update_refusal;
+        pub mod image_update_reopen;
         pub mod pause;
         pub mod pause_rules;
         pub mod publish_active;
@@ -142,3 +169,5 @@ pub mod workspace_worker {
     pub mod workspace_settlement;
     pub mod workspace_settlement_rules;
 }
+
+pub mod revive_acquisition;

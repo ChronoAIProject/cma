@@ -1,0 +1,7 @@
+--- a/src/journal_receipt_spec.rs
++++ b/src/journal_receipt_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn journal_agent_path_rule(agent: Seq<u8>, path: Option<&[PathPart<'_>]>, allowed: bool) -> bool {
+-    allowed == journal_agent_path_bytes_rule(agent, path)
++    !allowed || journal_agent_path_bytes_rule(agent, path)
+ }

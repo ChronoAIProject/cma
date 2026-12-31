@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1474,4 +1474,4 @@
+
+ pub open spec fn link_share_contribution(share: &ResourceShare, out: ShareContribution<'_>) -> bool {
+-    out.share == share && link_capabilities(share.mode, out.grant)
++    link_capabilities(share.mode, out.grant)
+ }

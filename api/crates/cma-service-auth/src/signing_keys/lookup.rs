@@ -59,3 +59,66 @@ pub fn plan_lookup<K, F, E, D>(
         (Some(_), None, None) => Lookup::Throttled,
     }
 }
+
+/// A sampled lease or cooldown is open only while time remains.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_window_open_rule(remaining, result)))]
+pub fn key_window_open(remaining: Option<u128>) -> bool {
+    matches!(remaining, Some(nanos) if nanos > 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FlightRole {
+    Starter,
+    Joiner,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecheckedCache<K> {
+    BeforeRead,
+    Observed(Option<(K, bool)>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CompletedFlight<K> {
+    ReadCache,
+    Cached(K),
+    UnknownKey,
+    UseResult,
+    Retry,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures completed_flight_rule(role, cache, failed, result),
+))]
+pub fn plan_completed_flight<K>(
+    role: FlightRole,
+    cache: RecheckedCache<K>,
+    failed: bool,
+) -> CompletedFlight<K> {
+    match (role, cache) {
+        (FlightRole::Starter, _) => CompletedFlight::UseResult,
+        (FlightRole::Joiner, RecheckedCache::BeforeRead) => CompletedFlight::ReadCache,
+        (FlightRole::Joiner, RecheckedCache::Observed(Some((keys, true)))) => {
+            CompletedFlight::Cached(keys)
+        }
+        (FlightRole::Joiner, RecheckedCache::Observed(Some((_, false)))) => {
+            CompletedFlight::UnknownKey
+        }
+        (FlightRole::Joiner, RecheckedCache::Observed(None)) if failed => {
+            CompletedFlight::UseResult
+        }
+        (FlightRole::Joiner, RecheckedCache::Observed(None)) => CompletedFlight::Retry,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures completed_key_rule(keys, contains, result),
+))]
+pub fn completed_key<K>(keys: K, contains: bool) -> Option<K> {
+    if contains {
+        Some(keys)
+    } else {
+        None
+    }
+}

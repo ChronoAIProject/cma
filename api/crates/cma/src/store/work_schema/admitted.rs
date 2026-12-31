@@ -411,6 +411,7 @@ fn credential_delivery_due() -> Result<Document, SandboxStoreError> {
                 ] },
             ] },
         ] },
+        super::credential_maintenance::renewal_due(),
         { "$lte": [
             { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
             { "$toLong": "$$NOW" },

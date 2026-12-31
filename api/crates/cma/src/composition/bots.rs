@@ -4,6 +4,7 @@ use crate::auth::AuthMode;
 use crate::store::warm_pools_v2::selection::capacity as pool_capacity;
 use axum::Router;
 use cma_gateway::bot_worker::BotWorker;
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
 use layer2_core::bots::BotError;
 use layer2_core::bots::{BotControl, BotService};
@@ -44,6 +45,7 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
         request: &CreateBot,
         delegated_credential: Option<&str>,
         key: &str,
+        scope: &layer2_core::bots::BotCreationScope,
     ) -> Result<BotProfiles, BotError> {
         let inline = request
             .inline_agent
@@ -129,12 +131,37 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             crate::config::REQUIRED_BASELINE_SERVICES,
         ))
         .map_err(|_| BotError::Unavailable)?;
+        let mut sandbox_content = SandboxProfileContent {
+            runtime_image,
+            cpu_millis: capacity.cpu_millis,
+            memory_mib: capacity.memory_mib,
+            service_scopes: inline
+                .permissions
+                .services
+                .iter()
+                .map(String::as_str)
+                .chain(crate::config::REQUIRED_BASELINE_SERVICES.iter().copied())
+                .map(layer2_core::ServiceId::new)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            agent_provider: AgentProvider::Codex,
+            model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: 16,
+            max_agents_per_workspace: 16,
+            workspace_profiles: Vec::new(),
+            software_install_commands: Vec::new(),
+            environment_variables: Vec::new(),
+        };
+        scope
+            .authorize(owner, delegated_credential, &sandbox_content)
+            .await?;
         let agent = self
             .profiles
             .create_agent_for_owner(
                 owner,
                 &format!("event-gateway:{key}:agent"),
-                request.name.clone(),
+                display_name(&request.name, ""),
                 "Inline Event Gateway consumer Agent configuration".into(),
                 agent_content,
             )
@@ -164,48 +191,23 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             .create_workspace_for_owner(
                 owner,
                 &format!("event-gateway:{key}:workspace"),
-                format!("{} workspace", request.name),
+                display_name(&request.name, " workspace"),
                 "Inline Event Gateway workspace".into(),
                 workspace_content,
             )
             .await
             .map_err(profile_error)?;
-        let sandbox_content = SandboxProfileContent {
-            runtime_image,
-            cpu_millis: capacity.cpu_millis,
-            memory_mib: capacity.memory_mib,
-            service_scopes: inline
-                .permissions
-                .services
-                .iter()
-                .cloned()
-                .chain(
-                    crate::config::REQUIRED_BASELINE_SERVICES
-                        .iter()
-                        .map(|id| (*id).to_owned()),
-                )
-                .map(layer2_core::ServiceId::new)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-            agent_provider: AgentProvider::Codex,
-            model_access: ModelAccess::ChronoaiManaged,
-            max_workspaces: 16,
-            max_agents_per_workspace: 16,
-            workspace_profiles: vec![WorkspaceProfileRef {
-                id: workspace.profile_id.clone(),
-                revision: workspace.revision,
-            }],
-            software_install_commands: Vec::new(),
-            environment_variables: Vec::new(),
-        };
+        sandbox_content.workspace_profiles = vec![WorkspaceProfileRef {
+            id: workspace.profile_id.clone(),
+            revision: workspace.revision,
+        }];
         let required_services = sandbox_content.connection_services();
         let sandbox = self
             .profiles
             .create_sandbox_for_owner(
                 owner,
                 &format!("event-gateway:{key}:sandbox"),
-                format!("{} sandbox", request.name),
+                display_name(&request.name, " sandbox"),
                 "Inline Event Gateway sandbox configuration".into(),
                 sandbox_content,
             )
@@ -323,6 +325,7 @@ impl BotComposition {
         let AuthMode::Provider { base_url, .. } = &config.auth_mode else {
             return Err("CMAEG bots require NyxID authentication".into());
         };
+        let scope = auth.clone();
         let external =
             crate::gateway::GatewayBots::new(gateway, auth, base_url, &config.deployment_id)?;
         let inline_profiles = Arc::new(InlineBotProfileResolver {
@@ -341,6 +344,8 @@ impl BotComposition {
             default_model: config.default_profiles.agent_model.clone(),
         });
         let service = BotService::new(stores.bots.clone(), profiles, "cma_codex".into())
+            .with_creation_scope(scope, config.baseline_services.clone())
+            .with_bindings(stores.sandbox_model.clone())
             .with_effect_reservations(config.features.bot_effect_reservations)
             .with_inline_profiles(inline_profiles);
         let router = rest::bot_router(BotControl::new(service.clone(), external.clone()));
@@ -429,7 +434,7 @@ fn due(bot: &layer2_core::bots::Bot) -> bool {
 
 #[cfg(test)]
 #[path = "bots_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 pub(super) struct BotSetupComposition {
     pub(super) router: Router,

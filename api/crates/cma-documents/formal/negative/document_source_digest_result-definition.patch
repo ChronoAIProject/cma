@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -67,4 +67,6 @@
+ pub open spec fn document_source_digest_result(actual: usize, recorded: u64, computed: &str, expected: &str, result: Result<(), DocumentError>) -> bool {
++    if computed@ != expected@ { true } else {
+     result == if actual == recorded && actual <= 1048576 && computed@ == expected@ { Ok(()) }
+         else { Err(DocumentError::Corrupt) }
++    }
+ }

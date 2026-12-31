@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -941,3 +941,3 @@
+ pub open spec fn pending_login_tag_rule(state: u8, pending: bool) -> bool {
+-    pending <==> (state == 0)
++    pending ==> (state == 0)
+ }

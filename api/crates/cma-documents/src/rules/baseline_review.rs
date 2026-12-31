@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use super::{activation_id, DocumentError};
 
 #[cfg(verus_keep_ghost)]
@@ -273,4 +275,148 @@ pub fn baseline_cli_status(
         installed_rows: installed_rows.unwrap_or(0),
         baseline_rows: baseline_rows.unwrap_or(0),
     })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BaselineAccounting {
+    pub documents: HashSet<(String, String)>,
+    pub owners: HashMap<String, [u64; 3]>,
+}
+
+/// Rule — Fold the manifest in order. Object identity includes the digest. Document
+/// identity is the owner and document pair, and each accepted object adds its full bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_accounting_result(sources@, result)))]
+pub fn baseline_accounting(
+    sources: &[super::DocumentSourceReservation],
+) -> Result<BaselineAccounting, DocumentError> {
+    let mut objects = HashSet::<(String, String, String)>::new();
+    let mut documents = HashSet::<(String, String)>::new();
+    let mut owners = HashMap::<String, [u64; 3]>::new();
+    let mut index = 0usize;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        use vstd::laws_eq::obeys_deep_eq;
+        broadcast use vstd::laws_eq::group_laws_eq;
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        assert(obeys_deep_eq::<(String, String)>());
+        assert(obeys_deep_eq::<(String, String, String)>());
+        reveal(vstd::std_specs::hash::hash_map_deep_view_impl);
+        assert(owners.deep_view() =~= Map::<Seq<char>, Seq<u64>>::empty());
+        assert(objects.deep_view() =~= Set::empty());
+        assert(documents.deep_view() =~= Set::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= sources.len(),
+        vstd::laws_eq::obeys_deep_eq::<String>(),
+        vstd::laws_eq::obeys_deep_eq::<(String, String)>(),
+        vstd::laws_eq::obeys_deep_eq::<(String, String, String)>(),
+        baseline_accounting_invariant(sources@, index as int, &objects, &documents, &owners),
+        decreases sources.len() - index
+    ))]
+    while index < sources.len() {
+        let source = &sources[index];
+        let validated = super::checked_source(source);
+        if let Err(error) = validated {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let at = index as int;
+                let before = baseline_prefix(sources@, at)->Ok_0;
+                assert(baseline_extend(before, sources@[at]) == Err(error));
+                assert(baseline_refusal_at(sources@, at, error));
+            }
+            return Err(error);
+        }
+        let owner = source.owner_hash.clone();
+        let document = source.document_id.as_str();
+        let digest = source.sha256.as_str();
+        let object_key = (owner.clone(), document.to_owned(), digest.to_owned());
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost previous_objects = objects;
+            let ghost previous_documents = documents;
+            let ghost previous_owners = owners;
+        }
+        let new_object = objects.insert(object_key);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq(
+                &previous_objects, &objects, object_key, new_object,
+            );
+            assert(object_key.deep_view() == (source.owner_hash@, source.document_id@, source.sha256@));
+        }
+        if !new_object {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let at = index as int;
+                let before = baseline_prefix(sources@, at)->Ok_0;
+                assert(baseline_extend(before, sources@[at]) == Err(DocumentError::Invalid));
+                assert(baseline_refusal_at(sources@, at, DocumentError::Invalid));
+            }
+            return Err(DocumentError::Invalid);
+        }
+        let document_key = (owner.clone(), document.to_owned());
+        let new_document = documents.insert(document_key);
+        let retained = owners.get(&owner);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq(
+                &previous_documents, &documents, document_key, new_document,
+            );
+            vstd::std_specs::hash::lemma_hash_map_get_ensures_if_obeys_deep_eq(&owners, &owner, retained);
+            assert(document_key.deep_view() == (source.owner_hash@, source.document_id@));
+        }
+        let retained = retained.copied();
+        let zero = [0, 0, 0];
+        let used = retained.unwrap_or(zero);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let before = baseline_prefix(sources@, index as int)->Ok_0;
+            assert(owner@ == source.owner_hash@);
+            assert(owners.deep_view() == before.owners);
+            assert(zero@ =~= seq![0u64, 0u64, 0u64]);
+            assert(used@ =~= used.deep_view());
+            assert(retained is Some ==> retained->Some_0.deep_view() =~= retained->Some_0@);
+            assert(used@ == if before.owners.contains_key(source.owner_hash@) {
+                before.owners[source.owner_hash@]
+            } else {
+                seq![0u64, 0u64, 0u64]
+            });
+            assert(new_document == !before.documents.contains((source.owner_hash@, source.document_id@)));
+        }
+        let next = baseline_owner_delta(used, source.bytes, new_document);
+        let next = match next {
+            Ok(next) => next,
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    let at = index as int;
+                    let before = baseline_prefix(sources@, at)->Ok_0;
+                    assert(baseline_extend(before, sources@[at]) == Err(error));
+                    assert(baseline_refusal_at(sources@, at, error));
+                }
+                return Err(error);
+            }
+        };
+        let _replaced = owners.insert(owner, next);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            vstd::std_specs::hash::lemma_hash_map_insert_ensures_if_obeys_deep_eq(
+                &previous_owners, &owners, owner, next, _replaced,
+            );
+            let before = baseline_prefix(sources@, index as int)->Ok_0;
+            assert(baseline_prefix(sources@, index as int + 1) == baseline_extend(before, *source)) by {
+                reveal_with_fuel(baseline_prefix, 2);
+            }
+            let updated = baseline_extend(before, *source);
+            assert(updated is Ok);
+            assert(next@ =~= next.deep_view());
+            assert(updated->Ok_0.owners[source.owner_hash@] =~= next@);
+            assert(objects.deep_view() =~= updated->Ok_0.objects);
+            assert(documents.deep_view() =~= updated->Ok_0.documents);
+            assert(owners.deep_view() =~= updated->Ok_0.owners);
+        }
+        index += 1;
+    }
+    Ok(BaselineAccounting { documents, owners })
 }

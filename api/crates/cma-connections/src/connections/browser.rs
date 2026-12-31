@@ -2,7 +2,6 @@
 //! native subscription intents are durable in CMA. No resource is allocated here.
 
 use std::{
-    collections::BTreeSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -18,15 +17,20 @@ use cma_sandbox_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVI
 use cma_types::{
     resource_access::CredentialSource, rfc3339_at, BrokerHandoffState, Caller, ServiceId, SubjectId,
 };
-use layer2_core::trigger_domain::{
-    ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
+use layer2_core::{
+    sandbox::SubscriptionDecision,
+    trigger_domain::{ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
-use cma_auth::auth::AuthState;
+use cma_auth::{
+    auth::{service_authorization, AuthState},
+    SecretValue,
+};
 
 use super::{
+    subscription_sign_in::{SubscriptionKeyStore, SubscriptionSignIn},
     targets::{ConnectionTarget, ConnectionTargets},
     CodexSubscriptions,
 };
@@ -39,7 +43,15 @@ pub use crate::rules::ConnectionError;
 impl IntoResponse for ConnectionError {
     // formal: core — Render the selected problem with the standard response headers and JSON fields. | rules::problem
     fn into_response(self) -> Response {
+        self.response(None)
+    }
+}
+
+impl ConnectionError {
+    /// Another caller needs other words than the browser that shows the problem.
+    fn response(self, guidance: Option<&str>) -> Response {
         let (status, code, detail) = crate::rules::problem(self);
+        let detail = guidance.unwrap_or(detail);
         let status = StatusCode::from_u16(status).expect("connection problem status is valid");
         (status, [(header::CONTENT_TYPE, "application/problem+json"), (header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({
             "type":format!("https://spec.chrono-ai.fun/cma/1.0/problems/{code}"),
@@ -107,6 +119,7 @@ struct StartedConnection {
 
 pub struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
+    sign_in: SubscriptionSignIn,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
     repository_access: Option<Arc<dyn RepositoryAccess>>,
@@ -118,6 +131,7 @@ impl BrowserConnections {
     // formal: no decision — Assemble the supplied browser route dependencies and feature settings.
     pub fn new(
         targets: Arc<dyn ConnectionTargets>,
+        keys: Arc<dyn SubscriptionKeyStore>,
         broker: Arc<dyn ServiceConnectionBroker>,
         subscriptions: Arc<CodexSubscriptions>,
         repository_access: Option<Arc<dyn RepositoryAccess>>,
@@ -125,6 +139,7 @@ impl BrowserConnections {
         github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sign_in: SubscriptionSignIn::new(CODEX_SUBSCRIPTION_CONNECTION, keys),
             targets,
             broker,
             subscriptions,
@@ -145,7 +160,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
-    // formal: open — Tokio join and broker futures govern observations. Ordered IDs, metadata uniqueness, row labels, active state masking and readiness are checked. The complete composition of provider types and wire rows remains open. | provider_metadata_rule
+    // formal: blocked — Tokio join! and the async target and broker traits supply observations. use_requirements_first, select_connection_metadata, active_subscription_intent, connection_row_labels and project_requirement_state govern the request plan and row projection. | ready_agent_and_active_handoff_have_distinct_provider_reads
     async fn check(
         &self,
         caller: &Caller,
@@ -287,7 +302,7 @@ impl BrowserConnections {
         })
     }
 
-    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply facts and effects to the checked service, first descriptor and handoff plan. | start_refusals_keep_wire_problem_and_provider_order
+    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply input to select_browser_service, first_service_index, handoff_plan and admit_browser_handoff_url. | start_refusals_keep_wire_problem_and_provider_order
     async fn start(
         &self,
         caller: &Caller,
@@ -298,12 +313,19 @@ impl BrowserConnections {
         }
         let services = self.targets.services(caller, &request.target).await?;
         let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
-        if !crate::rules::service_selection(
-            crate::rules::contains_service(request.service_id.as_str(), &services),
+        if !crate::rules::select_browser_service(
+            request.service_id.as_str(),
+            &services,
             request.force,
-            request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION,
         ) {
             return Err(ConnectionError::Invalid);
+        }
+        if !self
+            .sign_in
+            .permits(&caller.subject, request.service_id.as_str())
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
         }
         let metadata = self
             .broker
@@ -356,11 +378,7 @@ impl BrowserConnections {
             ),
         };
         let url = reqwest::Url::parse(&hosted_url).map_err(|_| ConnectionError::Unavailable)?;
-        if !crate::rules::handoff_url(
-            url.scheme() == "https",
-            !url.username().is_empty(),
-            url.password().is_some(),
-        ) {
+        if !crate::rules::admit_browser_handoff_url(url.scheme(), url.username(), url.password()) {
             return Err(ConnectionError::Unavailable);
         }
         Ok(StartedConnection {
@@ -379,6 +397,8 @@ pub struct ConsentCaller {
     pub caller: Caller,
     pub credential_source: CredentialSource,
     pub session_owner: Option<SubjectId>,
+    /// The browser's own sign-in. The owner review reads live grants with it.
+    pub credential: Option<SecretValue>,
 }
 
 // formal: no decision — Mount the existing handlers on their paths and install the supplied state and auth.
@@ -386,6 +406,8 @@ pub fn router<C, A>(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Rou
 where
     C: FromRequestParts<Arc<BrowserConnections>> + Into<Caller> + Send + 'static,
     A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller> + Send + 'static,
+    // The owner review explains a missing sign-in, so it receives the refusal.
+    A::Rejection: Send,
 {
     Router::new()
         .route("/auth/connections/check", post(check::<C>))
@@ -396,8 +418,8 @@ where
         .route("/auth/connections/start", post(start::<C>))
         .route("/auth/connections/cancel", post(cancel::<C>))
         .route(
-            "/auth/service-authorization/start",
-            post(authorization::start::<A>),
+            service_authorization::START_PATH,
+            post(authorization::start::<A>).get(authorization::page::<A>),
         )
         .with_state(state)
         .layer(Extension(auth))
@@ -433,7 +455,17 @@ where
     C: Into<Caller>,
 {
     let caller = caller.into();
-    Ok(no_store(state.start(&caller, request).await?))
+    let force = request.force;
+    let started = state.start(&caller, request).await?;
+    let mut response = no_store(&started);
+    if started.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        response.extensions_mut().insert(if force {
+            SubscriptionDecision::Reconnect
+        } else {
+            SubscriptionDecision::Start
+        });
+    }
+    Ok(response)
 }
 
 // formal: blocked — ConnectionTargets supplies the required services and CodexSubscriptions commits the checked cancellation intent. | cancel_requires_a_selected_service_before_cancelling_subscription
@@ -452,14 +484,25 @@ where
         .active
         .as_ref()
         .map(|active| (active.service_id.as_str(), active.intent_id.as_str()));
+    let mut response = no_store(serde_json::json!({"cancelled":true}));
     if let Some(intent) = crate::rules::cancel_subscription_intent(active, &services)? {
+        if !state
+            .sign_in
+            .permits(&caller.subject, CODEX_SUBSCRIPTION_CONNECTION)
+            .await
+        {
+            return Err(ConnectionError::SubscriptionCaller);
+        }
         state
             .subscriptions
             .cancel(&caller.subject, intent)
             .await
             .map_err(|_| ConnectionError::Changed)?;
+        response
+            .extensions_mut()
+            .insert(SubscriptionDecision::Cancel);
     }
-    Ok(no_store(serde_json::json!({"cancelled":true})))
+    Ok(response)
 }
 
 // formal: no decision — Serialize the supplied response with its fixed cache header.

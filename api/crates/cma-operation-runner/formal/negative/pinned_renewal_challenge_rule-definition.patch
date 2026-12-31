@@ -1,0 +1,9 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -10,4 +10,4 @@
+         &&& (result == Some(false) <==> installed is Standard)
+-        &&& (result == Some(true) <==> installed is Startup && covered)
+-        &&& (result is None <==> installed is Startup && !covered)
++        &&& (result == Some(true) ==> installed is Startup && covered)
++        &&& (installed is Startup && !covered ==> result is None)
+     }

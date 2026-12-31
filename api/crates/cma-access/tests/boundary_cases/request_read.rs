@@ -68,6 +68,15 @@ async fn short_read_authority_never_inherits_owner_write_capabilities_or_unbound
     )
     .unwrap();
     assert!(mutation.capabilities().next().is_none());
+    let at_expiry = AccessDecision::evaluate(
+        &context,
+        &scope,
+        &[],
+        AccessPurpose::Read,
+        now + Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(at_expiry.capabilities().next().is_none());
     let expired = AccessDecision::evaluate(
         &context,
         &scope,

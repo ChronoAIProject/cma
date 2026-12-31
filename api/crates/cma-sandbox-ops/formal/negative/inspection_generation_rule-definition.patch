@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -241,3 +241,3 @@
+     match result {
+-        InspectionGeneration::Recorded(generation) => recorded == Some(generation),
++        InspectionGeneration::Recorded(generation) => recorded == Some(generation) || recorded == Some(0),
+         InspectionGeneration::Discover { no_list } => recorded.is_none()

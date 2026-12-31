@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn namespace_mature_result(bound: i64, now: i64, result: bool) -> bool {
+-    result == (bound as int <= super::cutoff_at(now))
++    result ==> (bound as int <= super::cutoff_at(now))
+ }

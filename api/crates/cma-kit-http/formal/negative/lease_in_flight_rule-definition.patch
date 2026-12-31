@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -312,3 +312,3 @@
+     let waiting = if owners == 0 { 0int } else { owners as int - 1 };
+-    result as int == if waiting <= u32::MAX as int { waiting } else { u32::MAX as int }
++    result as int <= if waiting <= u32::MAX as int { waiting } else { u32::MAX as int }
+ }

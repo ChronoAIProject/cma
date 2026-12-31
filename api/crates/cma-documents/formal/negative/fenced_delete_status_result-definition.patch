@@ -1,0 +1,8 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -19,3 +19,5 @@
+ pub open spec fn fenced_delete_status_result(status: u16, result: bool) -> bool {
++    if status == 204 { true } else {
+     result <==> status == 200
++    }
+ }

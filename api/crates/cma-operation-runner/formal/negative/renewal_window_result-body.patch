@@ -1,5 +1,7 @@
---- a/src/agent_ownership/store_renewal_rules.rs
-+++ b/src/agent_ownership/store_renewal_rules.rs
-@@ -120,1 +120,1 @@
--                admission_ns: total_ns - total_ns / 4,
-+                admission_ns: total_ns,
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -35,3 +35,3 @@
+     let candidate_ns = start_ns + lease_ns;
+-    if now_ns >= candidate_ns || receipt_ns + lease_ns >= grant_ns {
++    if now_ns >= candidate_ns || start_ns + lease_ns >= grant_ns {
+         return None;

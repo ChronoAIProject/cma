@@ -19,6 +19,11 @@ use layer2_core::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::owner_grant_fence::{
+    open_owner_grant, owner_grant_standing, publish_owner_grant, OwnerGrantCredential,
+    OwnerGrantObservation,
+};
+
 use super::{
     flow::{code_challenge, return_target::app_return_target},
     persistence::{LoginAttempt, SecretDigest, SecretValue},
@@ -27,7 +32,11 @@ use super::{
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN, LOGIN_ATTEMPT_LIFETIME,
 };
 
+mod key;
+pub use key::KeyReader;
 mod nyxid;
+mod review;
+pub use review::{OwnerLink, ServiceScope, START_PATH};
 mod routes;
 pub use routes::router;
 pub const CALLBACK_PATH: &str = "/auth/service-authorization/callback";
@@ -90,6 +99,25 @@ pub trait GrantAuthority: Send + Sync {
         subject: &SubjectId,
     ) -> Result<Option<VerifiedAccountGrant>, StoreError>;
 
+    /// Read with this already verified credential only. Never refresh on behalf of a key.
+    async fn account_with_token(
+        &self,
+        _auth: &AuthState,
+        _subject: &SubjectId,
+        _token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        Ok(None)
+    }
+
+    async fn scope_with_token(
+        &self,
+        _auth: &AuthState,
+        _required: &BTreeSet<ServiceId>,
+        _token: &SecretValue,
+    ) -> Result<Option<ServiceScope>, StoreError> {
+        Ok(None)
+    }
+
     async fn retirement_authority_version(
         &self,
         _auth: &AuthState,
@@ -112,6 +140,7 @@ pub trait GrantAuthority: Send + Sync {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        reviewed: Option<&str>,
     ) -> Result<Option<Url>, StoreError>;
 
     /// Verify the code, issuer, subject, redirect URI and S256 proof. Recovery
@@ -155,6 +184,7 @@ impl GrantAuthority for Unsupported {
         _: &RecoveryIntent,
         _: &str,
         _: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         Ok(None)
     }
@@ -226,43 +256,96 @@ impl AuthState {
         let Some(provider) = self.service_authorization.as_ref() else {
             return Ok(None);
         };
-        let matches = |state: &super::persistence::SubjectAuthState| {
-            &state.subject == owner
-                && state
-                    .usable_tokens(SystemTime::now())
-                    .is_some_and(|current| current.access_token.expose() == token.expose())
-        };
-        if self
-            .standing
-            .authoritative(owner)
+        self.fenced_owner_grant(
+            owner,
+            token,
+            provider.retirement_authority_version(self, token, required),
+        )
+        .await
+    }
+
+    // formal: no decision — Forward the provider consent read under the existing time limit.
+    pub(super) async fn observe_sandbox_approval_consent(
+        &self,
+        token: &str,
+    ) -> Result<Option<[u8; 16]>, StoreError> {
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            nyxid::approval_consent_id(self, token),
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("service consent read timed out".into()))?
+    }
+
+    // formal: core — Fence the provider read with retained custody and use the exact service scope. | renewal_scope_coverage
+    pub(super) async fn sandbox_renewal_grant(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        required: &BTreeSet<ServiceId>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+        self.fenced_owner_grant(owner, token, nyxid::renewal_grant(self, token, required))
             .await
+    }
+
+    // formal: core — Apply owner_grant_standing, open_owner_grant and publish_owner_grant to the ordered standing, opening custody, provider and final custody observations. | owner_grant_fence::publish_owner_grant
+    async fn fenced_owner_grant(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        read: impl std::future::Future<Output = Result<Option<RetirementAuthorityVersion>, StoreError>>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+        if !owner_grant_standing(self.standing.authoritative(owner).await)
             .map_err(|_| StoreError::Unavailable("owner account standing is unavailable".into()))?
         {
             return Ok(None);
         }
-        let Some(before) = self.store.subject(owner).await?.filter(matches) else {
+        let Some(before) = self.store.subject(owner).await? else {
             return Ok(None);
         };
-        let observed = provider
-            .retirement_authority_version(self, token, required)
-            .await?;
-        if !self
-            .store
-            .subject(owner)
-            .await?
-            .as_ref()
-            .is_some_and(|after| {
-                matches(after)
-                    && after.incarnation == before.incarnation
-                    && after.token_generation == before.token_generation
-            })
-        {
+        let now = SystemTime::now();
+        let before = OwnerGrantObservation {
+            subject: before.subject.as_str(),
+            incarnation: &before.incarnation,
+            generation: before.token_generation,
+            credential: before.tokens.as_ref().map(|tokens| OwnerGrantCredential {
+                access_token: tokens.access_token.expose(),
+                remaining_nanos: tokens
+                    .expires_at
+                    .duration_since(now)
+                    .ok()
+                    .map(|remaining| remaining.as_nanos()),
+            }),
+        };
+        let Some(fence) = open_owner_grant(owner.as_str(), &before, token.expose()) else {
             return Ok(None);
-        }
-        Ok(observed.map(|version| RetirementAuthorityVersion {
-            token_generation: Some(before.token_generation),
-            ..version
-        }))
+        };
+        let observed = read.await?;
+        let after = self.store.subject(owner).await?;
+        let after = after.as_ref().map(|state| {
+            let now = SystemTime::now();
+            OwnerGrantObservation {
+                subject: state.subject.as_str(),
+                incarnation: &state.incarnation,
+                generation: state.token_generation,
+                credential: state.tokens.as_ref().map(|tokens| OwnerGrantCredential {
+                    access_token: tokens.access_token.expose(),
+                    remaining_nanos: tokens
+                        .expires_at
+                        .duration_since(now)
+                        .ok()
+                        .map(|remaining| remaining.as_nanos()),
+                }),
+            }
+        });
+        Ok(
+            publish_owner_grant(&fence, after.as_ref(), observed).map(|(version, generation)| {
+                RetirementAuthorityVersion {
+                    token_generation: Some(generation),
+                    ..version
+                }
+            }),
+        )
     }
 
     pub async fn retirement_token_generation(&self, owner: &SubjectId) -> Result<u64, StoreError> {
@@ -292,25 +375,6 @@ pub enum RecoveryError {
     Invalid,
     Changed,
     Unknown,
-}
-
-impl IntoResponse for RecoveryError {
-    fn into_response(self) -> Response {
-        let (status, code) = match self {
-            Self::Disabled => (StatusCode::NOT_FOUND, "disabled"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "account_changed"),
-            Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
-            Self::Changed => (StatusCode::CONFLICT, "authorization_changed"),
-            Self::Unknown => (StatusCode::SERVICE_UNAVAILABLE, "authorization_unknown"),
-        };
-        tracing::debug!(code, "Service authorization request did not complete");
-        (
-            status,
-            [(header::CACHE_CONTROL, "private, no-store")],
-            Json(serde_json::json!({"code": code})),
-        )
-            .into_response()
-    }
 }
 
 fn browser_key(headers: &HeaderMap) -> Result<SecretDigest, RecoveryError> {
@@ -401,6 +465,7 @@ pub async fn begin(
     subject: &SubjectId,
     required: BTreeSet<ServiceId>,
     return_to: &str,
+    reviewed: Option<&str>,
 ) -> Result<Response, RecoveryError> {
     let provider = auth
         .service_authorization
@@ -440,7 +505,7 @@ pub async fn begin(
     let challenge = code_challenge(&verifier);
     let url = provider_evidence(
         "incremental_consent",
-        provider.consent_url(auth, &intent, &state, &challenge),
+        provider.consent_url(auth, &intent, &state, &challenge, reviewed),
     )
     .await
     .filter(|url| {
@@ -471,6 +536,16 @@ pub async fn begin(
         .await
         .map_err(|_| RecoveryError::Unknown)?;
     tracing::debug!("Service authorization attempt opened");
+    if reviewed.is_some() {
+        return Ok((
+            [
+                (header::CACHE_CONTROL, "private, no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+            axum::response::Redirect::to(url.as_str()),
+        )
+            .into_response());
+    }
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({

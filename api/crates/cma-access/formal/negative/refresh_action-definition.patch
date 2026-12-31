@@ -1,14 +1,13 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -82,9 +82,9 @@
- pub open spec fn refresh_action(
-     same_identity: bool, same_erasure: bool, monotone_erasure: bool, out: RevocationRefresh,
- ) -> bool {
--    &&& (out == RevocationRefresh::Mismatch <==> !same_identity || !monotone_erasure)
-+    &&& (out == RevocationRefresh::Retry <==> !same_identity || !monotone_erasure)
-     &&& (out == RevocationRefresh::Reuse <==> same_identity && monotone_erasure && same_erasure)
--    &&& (out == RevocationRefresh::Retry <==> same_identity && monotone_erasure && !same_erasure)
-+    &&& (out == RevocationRefresh::Mismatch <==> same_identity && monotone_erasure && !same_erasure)
+@@ -736,5 +736,7 @@
+     let added = exists |i: int| 0 <= i < current.len() && !previous.contains(#[trigger] current[i]);
+-    &&& (out == RevocationRefresh::Mismatch <==> removed)
+-    &&& (out == RevocationRefresh::Reuse <==> !removed && !added)
+-    &&& (out == RevocationRefresh::Retry <==> !removed && added)
++    (previous.len() == current.len() && removed) || {
++        &&& (out == RevocationRefresh::Mismatch <==> removed)
++        &&& (out == RevocationRefresh::Reuse <==> !removed && !added)
++        &&& (out == RevocationRefresh::Retry <==> !removed && added)
++    }
  }
-
- pub open spec fn revocation_read_result<T, O, E>(

@@ -1,6 +1,5 @@
 use crate::auth::{persistence::SecretValue, AuthState};
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
-#[cfg(test)]
 use std::time::SystemTime;
 
 pub(crate) use cma_sandbox_ops::credential_material::{
@@ -92,6 +91,17 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
     ) -> Result<(), CredentialCustodyError>;
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ExpiredApiApproval {
+    pub(crate) approved_ms: i64,
+    pub(crate) consent_id: Option<Option<[u8; 16]>>,
+}
+
+pub(crate) struct MaintenanceOwnerToken {
+    pub(crate) value: SecretValue,
+    pub(crate) expired_api_approval: Option<ExpiredApiApproval>,
+}
+
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
     async fn retirement_baseline(
@@ -111,6 +121,31 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
         Ok(None)
     }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String>;
+    async fn maintenance_owner_token(
+        &self,
+        sandbox: &Sandbox,
+        _clock: &(dyn Fn() -> SystemTime + Sync),
+    ) -> Result<MaintenanceOwnerToken, CredentialError> {
+        Ok(MaintenanceOwnerToken {
+            value: self
+                .token_for_sandbox(sandbox)
+                .await
+                .map_err(CredentialError::Unavailable)?
+                .ok_or(CredentialError::RenewalApprovalRequired)?,
+            expired_api_approval: None,
+        })
+    }
+
+    async fn require_renewal_scope(
+        &self,
+        _sandbox: &Sandbox,
+        _token: &SecretValue,
+        _approval: ExpiredApiApproval,
+        _required: &std::collections::BTreeSet<layer2_core::ServiceId>,
+    ) -> Result<(), CredentialError> {
+        Err(CredentialError::RenewalApprovalRequired)
+    }
+
     async fn token_for_sandbox(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
         self.token_for(&sandbox.owner).await
     }

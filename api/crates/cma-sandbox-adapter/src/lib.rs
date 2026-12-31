@@ -9,16 +9,17 @@
 pub mod aborted_cleanup_rules;
 mod create;
 mod native_ownership;
+pub mod receiver_renewal;
 mod retry;
 mod scheduling;
 
-pub use native_ownership::cleanup_member::{
-    cleanup_member_action, cleanup_member_owned, CleanupMemberAction, NativeOwnerReference,
-    ObservedCleanupMember,
-};
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,
+};
+pub use native_ownership::cleanup_member::{
+    cleanup_member_action, cleanup_member_owned, CleanupMemberAction, NativeOwnerReference,
+    ObservedCleanupMember,
 };
 pub use native_ownership::direct_pod::{
     direct_pod_absence_version, direct_pod_disposition, DirectPodDisposition,
@@ -97,11 +98,11 @@ use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
-#[path = "hosted/retained_output_identity.rs"]
-pub mod retained_output_identity;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
+#[path = "hosted/retained_output_identity.rs"]
+pub mod retained_output_identity;
 mod runtime;
 pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
@@ -147,18 +148,19 @@ pub mod hosted;
 pub mod provider;
 pub mod wire;
 
-pub use adapter::SandboxAdapter;
+pub use adapter::{RetainedAgentSettings, RetainedChoiceRestore, SandboxAdapter};
 pub use agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
     AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,
     PermissionLevel, ReasoningEffort, RuntimeOptions, SkillArchive, ThinkingEffort,
 };
-pub use cma_sandbox_contract::agent_provider::ModelConnectionServices;
-pub use cma_sandbox_contract::provider_selection::AgentProvider;
 pub use capabilities::{
     AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 pub use checkpoint::{CheckpointReceipt, WriterState};
+pub use cma_sandbox_contract::agent_provider::ModelConnectionServices;
+pub use cma_sandbox_contract::provider_selection::AgentProvider;
+pub use cma_sandbox_contract::revive_receiver::PreparedReviveScope;
 pub use conversation::{
     has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
     reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
@@ -180,9 +182,9 @@ pub use home_snapshot::{
     HomeSnapshotStore,
 };
 pub use home_snapshot_export::{
-    decode_snapshot_export_input, same_snapshot_export_record,
-    HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
-    HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+    decode_snapshot_export_input, same_snapshot_export_record, HomeSnapshotConversationIdentity,
+    HomeSnapshotExportConversation, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
+    MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
 pub use home_snapshot_job::{
     HomeSnapshotExportJobInventoryEntry, HomeSnapshotExportJobObservation,

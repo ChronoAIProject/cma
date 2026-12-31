@@ -4,6 +4,11 @@ use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_usage::completeness_prefix::{
+    closed_minute, closes_retirement, completed_capture_end, multipart_predecessor,
+    projected_frontier, CaptureLink, ClosedMinute, CompletedCapture, ProjectedFrontier,
+    RetirementEvidence,
+};
 use futures_util::TryStreamExt;
 
 fn fence_key(namespace: &str, stream: &str) -> Document {
@@ -99,9 +104,51 @@ impl CaptureStore {
             return Ok(false);
         };
         let stream = Stream::read(&row).map_err(Domain)?;
-        if stream.projected_revision != Some(stream.last_revision) || stream.sequence == 0 {
-            return Ok(false);
-        }
+        let (projected_revision, caught_up, projected_through) = match projected_frontier(
+            stream.projected_revision,
+            stream.last_revision,
+            stream.sequence,
+        ) {
+            ProjectedFrontier::Wait => return Ok(false),
+            ProjectedFrontier::Invalid => return Err(Domain(corrupt())),
+            ProjectedFrontier::AtHead(revision) => (revision, true, stream.last_ended_at),
+            ProjectedFrontier::ReadCapture(projected_revision) => {
+                let projected = self.collection(CAPTURES).find_one(doc! {
+                "stream_id": &stream.id, "revision": number(projected_revision).map_err(Domain)?,
+                "complete": true,
+            }).session(&mut *session).await.map_err(Driver)?.ok_or_else(|| Domain(corrupt()))?;
+                let capture = super::super::project::read_capture(&projected).map_err(Domain)?;
+                let source = &capture.source;
+                let through = completed_capture_end(
+                    CompletedCapture {
+                        link: CaptureLink {
+                            stream: &capture.stream_id,
+                            owner: source.owner.as_str(),
+                            sandbox: source.sandbox_id.as_str(),
+                            revision: source.revision,
+                        },
+                        start: source.started_at,
+                        end: source.ended_at,
+                        next_second: projected
+                            .get_i64("next_second")
+                            .ok()
+                            .and_then(|value| value.try_into().ok()),
+                        complete: projected.get_bool("complete").ok() == Some(true),
+                        held: projected.contains_key("projection_hold"),
+                        gap: capture.source_gap,
+                    },
+                    CaptureLink {
+                        stream: &stream.id,
+                        owner: &stream.owner,
+                        sandbox: &stream.sandbox_id,
+                        revision: projected_revision,
+                    },
+                    (stream.capture_start, stream.last_ended_at),
+                )
+                .ok_or_else(|| Domain(corrupt()))?;
+                (projected_revision, false, through)
+            }
+        };
         let progress_id = progress_key(&stream.namespace, &stream.id);
         let progress = self
             .collection(INVENTORY)
@@ -120,35 +167,77 @@ impl CaptureStore {
             .unwrap_or(false);
         let retry = self.due_allocated_retry(session, &stream.id).await?;
         let retrying =
-            retry.is_some() && (prefer_retry || cursor.saturating_add(60) > stream.last_ended_at);
+            retry.is_some() && (prefer_retry || cursor.saturating_add(60) > projected_through);
         let minute = if retrying {
             retry.ok_or_else(|| Domain(corrupt()))?
         } else {
             cursor
         };
-        if !minute.is_multiple_of(60) || minute < stream.capture_start / 60 * 60 {
-            return Err(Domain(corrupt()));
-        }
-        let minute_end = minute.checked_add(60).ok_or_else(|| Domain(corrupt()))?;
-        if minute >= stream.last_ended_at {
+        let scope_start = minute.max(stream.capture_start);
+        let (scope_end, minute_end) = match closed_minute(
+            minute,
+            stream.capture_start,
+            projected_through,
+            caught_up,
+        ) {
+            ClosedMinute::Invalid => return Err(Domain(corrupt())),
+            ClosedMinute::Wait => return Ok(false),
+            ClosedMinute::Full { end } => (end, end),
+            ClosedMinute::CheckRetirement { end, next_minute } => {
+                let terminal = self.collection(CAPTURES).find_one(doc! {
+                    "stream_id": &stream.id, "revision": number(stream.last_revision).map_err(Domain)?,
+                }).session(&mut *session).await.map_err(Driver)?.ok_or_else(|| Domain(corrupt()))?;
+                let capture = super::super::project::read_capture(&terminal).map_err(Domain)?;
+                let source = &capture.source;
+                if !closes_retirement(
+                    RetirementEvidence {
+                        complete: terminal.get_bool("complete").ok(),
+                        projection_hold: terminal.contains_key("projection_hold"),
+                        source_gap: capture.source_gap,
+                        ended_at: source.ended_at,
+                        status: source.status.as_str(),
+                        terminated: matches!(
+                            source.kind,
+                            layer2_core::sandbox_usage::UsageEventKind::Terminated
+                        ),
+                        running: source.next_allocation.running,
+                        disk_gib: source.next_allocation.disk_gib,
+                    },
+                    end,
+                ) {
+                    return Ok(false);
+                }
+                (end, next_minute)
+            }
+        };
+        if !caught_up
+            && self
+                .collection(CAPTURES)
+                .find_one(doc! {
+                    "stream_id": &stream.id,
+                    "revision": {"$gt": number(projected_revision).map_err(Domain)?},
+                    "record.source.started_at": {"$lt": number(scope_end).map_err(Domain)?},
+                })
+                .projection(doc! {"_id": 1})
+                .max_time(std::time::Duration::from_secs(2))
+                .session(&mut *session)
+                .await
+                .map_err(Driver)?
+                .is_some()
+        {
             return Ok(false);
         }
-        let scope_start = minute.max(stream.capture_start);
-        let mut scope_end = minute_end;
-        if minute_end > stream.last_ended_at {
-            let terminal=self.collection(CAPTURES).find_one(doc! {"stream_id":&stream.id,"revision":number(stream.last_revision).map_err(Domain)?})
-                .session(&mut *session).await.map_err(Driver)?.ok_or_else(||Domain(corrupt()))?;
-            let capture = super::super::project::read_capture(&terminal).map_err(Domain)?;
-            if !matches!(
-                capture.source.kind,
-                layer2_core::sandbox_usage::UsageEventKind::Terminated
-            ) || capture.source.next_allocation.running
-                || capture.source.next_allocation.disk_gib != 0
-            {
-                return Ok(false);
-            }
-            scope_end = stream.last_ended_at;
-        }
+        let Some(position) = self
+            .allocated_prefix_position(session, &stream, projected_revision)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let prefix = ProjectedPrefix {
+            revision: projected_revision,
+            through: projected_through,
+            position,
+        };
         // This write serializes with both source writers, including initial fence
         // installation on a stream captured before the flag was enabled.
         self.fence_completeness_source(session, &stream).await?;
@@ -157,7 +246,7 @@ impl CaptureStore {
                 MinuteOutcome::Held("unproved_scope_start")
             } else {
                 match self
-                    .allocated_statement(session, &stream, minute, scope_start, scope_end)
+                    .allocated_statement(session, &stream, minute, scope_start..scope_end, &prefix)
                     .await?
                 {
                     AllocatedBuild::Ready(statement) => {
@@ -181,5 +270,64 @@ impl CaptureStore {
             .await
             .map_err(Driver)?;
         Ok(true)
+    }
+
+    async fn allocated_prefix_position(
+        &self,
+        session: &mut ClientSession,
+        stream: &Stream,
+        revision: u64,
+    ) -> Result<Option<Position>, TransactionEventError> {
+        use TransactionEventError::{Domain, Driver};
+        let mut sequence = stream.sequence;
+        let mut digest = stream
+            .previous_digest
+            .clone()
+            .ok_or_else(|| Domain(corrupt()))?;
+        if revision < stream.last_revision {
+            let Some(row) = self
+                .collection(CAPTURES)
+                .find_one(doc! {
+                    "stream_id": &stream.id, "revision": number(revision + 1).map_err(Domain)?,
+                })
+                .session(&mut *session)
+                .await
+                .map_err(Driver)?
+            else {
+                return Ok(None);
+            };
+            let pending = super::super::project::read_capture(&row).map_err(Domain)?;
+            if pending.previous_revision != Some(revision) {
+                return Ok(None);
+            }
+            // A multipart capture can append its first part before advancing the projected revision.
+            if let Some(first) = self.collection(OUTBOX).find_one(doc! {
+                "stream_id": &stream.id, "source_id": pending.source.transaction_id(), "part": 0_i64,
+            }).session(&mut *session).await.map_err(Driver)? {
+                let first = FrozenUsageEvent::read(&first).map_err(Domain)?;
+                sequence = first.sequence.checked_sub(1).filter(|value| *value >= 2)
+                    .ok_or_else(|| Domain(corrupt()))?;
+                let previous = self.collection(OUTBOX).find_one(doc! {
+                    "stream_id": &stream.id, "sequence": number(sequence).map_err(Domain)?,
+                }).session(&mut *session).await.map_err(Driver)?.ok_or_else(|| Domain(corrupt()))?;
+                let previous = FrozenUsageEvent::read(&previous).map_err(Domain)?;
+                let first_payload: Value = serde_json::from_slice(&first.payload).map_err(|_| Domain(corrupt()))?;
+                if first.namespace != stream.namespace || previous.namespace != stream.namespace
+                    || !multipart_predecessor(
+                        stream.sequence, first.sequence, previous.sequence,
+                        first_payload["previous_event_digest"].as_str(), &previous.digest,
+                    )
+                {
+                    return Err(Domain(corrupt()));
+                }
+                digest = previous.digest;
+            }
+        }
+        Ok(Some(Position {
+            basis: Basis::Allocated,
+            stream_id: stream.id.clone(),
+            sequence: Number(sequence),
+            digest,
+        }))
     }
 }

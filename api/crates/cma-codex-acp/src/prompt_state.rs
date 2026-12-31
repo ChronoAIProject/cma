@@ -4,31 +4,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use cma_codex_acp::{
-    matches_bound_turn, matching_fence, plan_stop, route_prompt_frame, FenceTarget,
-    PromptBufferBytes, PromptRoute, StopPlan,
+    matches_bound_turn, matching_fence, plan_stop, prompt_frame_size, push_prompt_frame,
+    route_observed_prompt, BufferedPrompt, FenceTarget, PromptBufferBytes, PromptRoute, StopPlan,
+    SESSION_METHODS,
 };
 use serde_json::{json, Value};
 
 use crate::codex_proc::{CodexNotification, CodexProc};
 use crate::jsonrpc::RpcError;
-
-pub const SESSION_METHODS: &[&str] = &[
-    "account/rateLimits/updated",
-    "configWarning",
-    "deprecationNotice",
-    "fuzzyFileSearch/sessionCompleted",
-    "fuzzyFileSearch/sessionUpdated",
-    "serverRequest/resolved",
-    "thread/archived",
-    "thread/closed",
-    "thread/goal/cleared",
-    "thread/goal/updated",
-    "thread/name/updated",
-    "thread/settings/updated",
-    "thread/status/changed",
-    "thread/unarchived",
-    "warning",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnIdentity {
@@ -70,19 +53,19 @@ impl PromptOutputBuffer {
         }
     }
 
-    // formal: blocked — Route a notification and update the buffer without releasing stale turn output. | prompt_buffer_routing_and_limits
+    // formal: blocked — Serde JSON supplies identity and encoded length observations. route_observed_prompt, prompt_frame_size and push_prompt_frame decide forwarding, append and overflow reset. | prompt_buffer_routing_and_limits
     pub fn route(&mut self, notif: CodexNotification) -> Vec<CodexNotification> {
         let identity = extract_turn_routing(&notif.params);
-        let bound_matches = self.bound_turn.as_ref().map(|(thread, turn)| {
-            matches_bound_turn(
-                (identity.thread_id.as_deref(), identity.turn_id.as_deref()),
-                (thread, turn),
-            )
-        });
-        match route_prompt_frame(
-            identity.turn_id.is_none() && SESSION_METHODS.contains(&notif.method.as_str()),
-            identity.thread_id.is_some() && identity.turn_id.is_some(),
-            bound_matches,
+        let bound = self
+            .bound_turn
+            .as_ref()
+            .map(|(thread, turn)| (thread.as_str(), turn.as_str()));
+        match route_observed_prompt(
+            &notif.method,
+            SESSION_METHODS,
+            identity.thread_id.as_deref(),
+            identity.turn_id.as_deref(),
+            bound,
             self.awaiting_start,
             self.overflowed,
         ) {
@@ -90,16 +73,19 @@ impl PromptOutputBuffer {
             PromptRoute::Drop => return Vec::new(),
             PromptRoute::Buffer => (),
         }
-        let frame_bytes =
-            serde_json::to_vec(&notif.params).map_or(0, |v| v.len()) + notif.method.len();
-        let Some(bytes) = self.bytes.admit_frame(self.pending.len(), frame_bytes) else {
-            self.pending.clear();
-            self.bytes = PromptBufferBytes::empty();
-            self.overflowed = true;
-            return Vec::new();
+        let params_bytes = serde_json::to_vec(&notif.params)
+            .ok()
+            .map(|bytes| bytes.len());
+        let frame_bytes = prompt_frame_size(params_bytes, notif.method.len());
+        let pending = BufferedPrompt {
+            frames: std::mem::take(&mut self.pending),
+            bytes: self.bytes,
+            overflowed: self.overflowed,
         };
-        self.bytes = bytes;
-        self.pending.push((identity, notif));
+        let next = push_prompt_frame(pending, frame_bytes, (identity, notif));
+        self.pending = next.frames;
+        self.bytes = next.bytes;
+        self.overflowed = next.overflowed;
         Vec::new()
     }
 

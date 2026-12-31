@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -543,3 +543,3 @@
+ pub fn exact_model_success(status: u16) -> bool {
+-    status == 200
++    status == 200 || status == 201
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1045,3 +1045,3 @@
+     while index < handles.len() {
+-        if handles[index] == requested {
++        if handles[index] == requested || index == 0 {
+             return Some(index);

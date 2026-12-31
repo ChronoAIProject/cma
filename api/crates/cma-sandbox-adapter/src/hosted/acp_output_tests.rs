@@ -397,3 +397,6 @@ mod json_budget_tests;
 
 #[path = "acp_owned_output_tests.rs"]
 mod owned;
+
+#[path = "acp_refused_open_tests.rs"]
+mod refused_open;

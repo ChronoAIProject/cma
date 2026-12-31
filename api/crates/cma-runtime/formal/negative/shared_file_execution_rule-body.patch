@@ -1,0 +1,8 @@
+--- a/src/serving_recovery.rs
++++ b/src/serving_recovery.rs
+@@ -110,4 +110,3 @@
+         None => HomeReadStep::InspectUnbound,
+-        Some(0) => HomeReadStep::Shared,
+-        Some(_) => HomeReadStep::Exclusive,
++        Some(_) => HomeReadStep::Shared,
+     }

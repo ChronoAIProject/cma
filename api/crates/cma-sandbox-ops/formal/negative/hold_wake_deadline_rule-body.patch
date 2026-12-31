@@ -1,0 +1,5 @@
+--- a/src/agent_worker/startup_hold_rules.rs
++++ b/src/agent_worker/startup_hold_rules.rs
+@@ -41,1 +41,1 @@
+-    if search >= probe && search >= reselect {
++    if search >= probe {

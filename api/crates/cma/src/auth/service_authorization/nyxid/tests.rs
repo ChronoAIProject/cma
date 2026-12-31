@@ -12,7 +12,9 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+mod owner_link_tests;
 mod relogin;
+mod renewal;
 mod resource_path;
 
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
@@ -21,11 +23,14 @@ struct Peer {
     discovery: Mutex<Value>,
     consents: Mutex<Value>,
     services: Mutex<Value>,
+    services_status: Mutex<StatusCode>,
     status: Mutex<StatusCode>,
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
     exchanged_access: Mutex<String>,
+    people: Mutex<Value>,
+    mints: Mutex<Vec<Value>>,
 }
 struct Fixture {
     auth: Arc<AuthState>,
@@ -61,6 +66,11 @@ async fn introspect(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> Json<Value> {
     assert_eq!(form["client_id"], "cma-fixture");
+    if form.get("token_type_hint").is_some_and(|v| v == "api_key") {
+        return Json(
+            json!({"active":true,"sub":"owner","jti":"sandbox","aud":"cma","scope":"proxy","token_type":"api_key","permissions":["cma:sandbox:use"]}),
+        );
+    }
     Json(if form["token"] == *peer.exchanged_access.lock().await {
         peer.identity.lock().await.clone()
     } else if form["token"] == "retained-fixture" || form["token"] == "refreshed-fixture" {
@@ -92,10 +102,13 @@ impl Fixture {
                 json!({"services":[service(DRIVE,"api-drive"),service(GITHUB,"api-github")]}),
             ),
             status: Mutex::new(StatusCode::OK),
+            services_status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
             identity: Mutex::new(verified_identity.clone()),
             retained_identity: Mutex::new(verified_identity),
             exchanged_access: Mutex::new("exchanged-fixture".into()),
+            people: Mutex::new(json!([{"subject":"owner","active":true}])),
+            mints: Mutex::new(Vec::new()),
         });
         let app =
             Router::new()
@@ -110,11 +123,40 @@ impl Fixture {
                     get(|| async { Json(json!({"sub":"owner"})) }),
                 )
                 .route("/oauth/introspect", post(introspect))
+                .route(
+                    "/oauth/organization-memberships",
+                    post(|State(peer): State<Arc<Peer>>, Json(body): Json<Value>| async move {
+                        assert_eq!(body["people"], json!(["owner"]));
+                        Json(json!({"people": peer.people.lock().await.clone()}))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys/scope-plan",
+                    post(|headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        Json(cma_auth::auth::keys::scope_plan_fixture("owner", &body, &[]))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys",
+                    post(|State(peer): State<Arc<Peer>>, headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        let response = json!({
+                            "id":"sandbox-renewal-key","full_key":"fixture-value",
+                            "scopes":body["scopes"], "state_version":1,
+                            "allowed_service_ids":body["allowed_service_ids"],
+                            "allowed_node_ids":body["allowed_node_ids"],
+                            "allow_all_services":false, "allow_all_nodes":false
+                        });
+                        peer.mints.lock().await.push(body);
+                        Json(response)
+                    }),
+                )
                 .route("/api/v1/users/me/consents", get(consents))
                 .route(
                     "/api/v1/user-services",
                     get(|State(peer): State<Arc<Peer>>| async move {
-                        Json(peer.services.lock().await.clone())
+                        (*peer.services_status.lock().await, Json(peer.services.lock().await.clone()))
                     }),
                 )
                 .route(
@@ -161,6 +203,7 @@ impl Fixture {
             store.clone(),
             Some(browser_origin.into()),
         )
+        .with_agent_key_service(Some("cma".into()))
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
@@ -230,7 +273,7 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
     );
     let url = f
         .authority()
-        .consent_url(&f.auth, &intent, "state", "challenge")
+        .consent_url(&f.auth, &intent, "state", "challenge", None)
         .await
         .unwrap()
         .unwrap();
@@ -287,7 +330,7 @@ async fn absent_and_expired_grants_use_resource_consent_and_never_report_revocat
         intent.requested = intent.required.clone();
         let url = f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .unwrap();
@@ -376,7 +419,7 @@ async fn changed_subject_client_issuer_and_redirect_cannot_complete_consent() {
             .is_none());
         assert!(f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .is_none());
@@ -390,7 +433,7 @@ async fn changed_or_legacy_grant_does_not_emit_a_stale_incremental_request() {
     *f.peer.consents.lock().await = json!({"consents":[grant(&[DRIVE,GITHUB],None)]});
     assert!(f
         .authority()
-        .consent_url(&f.auth, &f.intent(), "state", "challenge")
+        .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
         .await
         .unwrap()
         .is_none());
@@ -422,7 +465,7 @@ async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origin
         *f.peer.discovery.lock().await = changed;
         assert!(f
             .authority()
-            .consent_url(&f.auth, &f.intent(), "state", "challenge")
+            .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
             .await
             .is_err());
         assert!(f

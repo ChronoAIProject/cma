@@ -387,6 +387,40 @@ pub enum LaunchBlock {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxWaitAction {
+    RecordBlock,
+    Defer,
+    Resume,
+}
+
+// Rule — Defer an unchanged pause or revive wait only on the recorded Sandbox and owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_wait_result(blocked, sandbox, owner, observed, result)))]
+pub fn sandbox_wait_action(
+    blocked: LaunchBlock,
+    sandbox: &str,
+    owner: &str,
+    observed: Option<(&str, &str, &str)>,
+) -> SandboxWaitAction {
+    let Some((actual_sandbox, actual_owner, status)) = observed else {
+        return SandboxWaitAction::RecordBlock;
+    };
+    if !matches!(blocked, LaunchBlock::Reviving)
+        || sandbox != actual_sandbox
+        || owner != actual_owner
+    {
+        return SandboxWaitAction::RecordBlock;
+    }
+    if status == "active" || status == "failed" || status == "retiring" || status == "retired" {
+        SandboxWaitAction::Resume
+    } else if status == "paused" || status == "reviving" {
+        SandboxWaitAction::Defer
+    } else {
+        SandboxWaitAction::RecordBlock
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryAction {
     Continue,
     BlockPaused,
@@ -491,6 +525,32 @@ pub fn valid_origin_observation(
     root_path: bool,
 ) -> bool {
     length <= 512 && web_scheme && host && !credentials && !query && !fragment && root_path
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ParsedReferrerOrigin<'a> {
+    pub scheme: &'a str,
+    pub host: Option<&'a str>,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+    pub path: &'a str,
+}
+
+// Rule — The parsed referrer must carry a web scheme, a host, no user information
+// or suffix, and an empty or root path within the original input's byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parsed_referrer_origin_result(length, origin, result)))]
+pub fn valid_parsed_referrer_origin(length: usize, origin: ParsedReferrerOrigin<'_>) -> bool {
+    length <= 512
+        && (origin.scheme == "http" || origin.scheme == "https")
+        && origin.host.is_some()
+        && origin.username == ""
+        && origin.password.is_none()
+        && origin.query.is_none()
+        && origin.fragment.is_none()
+        && (origin.path == "" || origin.path == "/")
 }
 
 // Rule — A supplied trust digest consists of exactly 64 ASCII hexadecimal bytes (either case).
@@ -2691,6 +2751,93 @@ pub fn guild_open_use_binding(grant: &str, observed: Option<&str>) -> bool {
     match observed {
         Some(id) => id == grant,
         None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildAccessStep {
+    /// The turn decides how the ticket ends, as any other turn does.
+    Finish,
+    /// The ticket waits. Nothing the turn said is its result.
+    Wait,
+    /// The ticket goes on, and its Agent is told what became of the access.
+    Resume,
+}
+
+/// A ticket that waits already, with times in seconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuildAccessWait {
+    /// Its Agent may take no work from the workspace any more.
+    pub ended: bool,
+    pub now: u64,
+    pub until: u64,
+}
+
+// Rule — A turn never finishes a ticket while an answer about access is owed to its Agent, and a waiting ticket goes on as soon as every request has an answer, its Agent may take no more work, or its waiting time is reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_step_result(wait, undecided, untold, r)))]
+pub fn guild_access_step(
+    wait: Option<GuildAccessWait>,
+    undecided: bool,
+    untold: bool,
+) -> GuildAccessStep {
+    match wait {
+        Some(wait) if undecided && !wait.ended && wait.now < wait.until => GuildAccessStep::Wait,
+        Some(_) => GuildAccessStep::Resume,
+        None if undecided || untold => GuildAccessStep::Wait,
+        None => GuildAccessStep::Finish,
+    }
+}
+
+// Rule — A turn knows how its request came out only when the access is in place and the notice of it went to that very turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_told_result(granted, noticed, turn, r)))]
+pub fn guild_access_told(granted: bool, noticed: Option<u64>, turn: Option<u64>) -> bool {
+    match (noticed, turn) {
+        (Some(noticed), Some(turn)) => granted && noticed == turn,
+        _ => false,
+    }
+}
+
+// Rule — A turn made a request when the request adds access, was written while the turn's work ran, and names no earlier place in the conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_made_by_result(additive, sequence, turn, made, times, r)))]
+pub fn guild_access_made_by(
+    additive: bool,
+    sequence: Option<u64>,
+    turn: u64,
+    made: u64,
+    times: (u64, u64),
+) -> bool {
+    let placed = match sequence {
+        Some(sequence) => sequence >= turn,
+        None => true,
+    };
+    additive && placed && times.0 <= made && made <= times.1
+}
+
+// Rule — A waiting ticket names at least one request and at most sixteen.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_named_result(requests, r)))]
+pub fn guild_access_named(requests: usize) -> bool {
+    0 < requests && requests <= 16
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildResumeStanding {
+    /// The workspace has let the work go on.
+    Taken,
+    /// The workspace says that the work does not wait for this any more.
+    Superseded,
+    /// The workspace took nothing, or nothing is known.
+    Unknown,
+}
+
+// Rule — A waiting ticket is owed its continuation until the workspace has taken it, or says that the ticket does not wait for it any more.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_settled_result(said, r)))]
+pub fn guild_access_settled(said: GuildResumeStanding) -> bool {
+    match said {
+        GuildResumeStanding::Taken | GuildResumeStanding::Superseded => true,
+        GuildResumeStanding::Unknown => false,
     }
 }
 

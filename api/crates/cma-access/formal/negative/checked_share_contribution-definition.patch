@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1504,5 +1504,5 @@
+             &&& (out is Some <==> authorized)
+             &&& (authorized ==> out->Some_0.1 == Some(membership->Some_0.evidence)
+-                && link_share_contribution(checked.share, out->Some_0.0))
++                && out->Some_0.0.share == checked.share)
+         },
+         ShareRecipient::Organization(organization) => {

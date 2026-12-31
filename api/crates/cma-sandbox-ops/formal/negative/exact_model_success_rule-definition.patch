@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn exact_model_success_rule(status: u16, result: bool) -> bool {
+-    (result ==> status == 200) && (status == 200 ==> result)
++    (result ==> status == 200 || status == 201) && (status == 200 ==> result)
+ }

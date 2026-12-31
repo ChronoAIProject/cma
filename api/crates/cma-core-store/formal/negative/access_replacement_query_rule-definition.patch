@@ -1,0 +1,6 @@
+--- a/src/agent_access_requests/query_rules_spec.rs
++++ b/src/agent_access_requests/query_rules_spec.rs
+@@ -43,3 +43,2 @@
+             &&& plan.schema == schema
+-            &&& plan.revision as int == revision as int
+             &&& plan.lease == lease

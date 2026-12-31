@@ -1,7 +1,10 @@
 use std::sync::Mutex;
 
 use cma_sandbox_ops::worker::lifecycle::{
-    reopen_owned::{belongs_to_sandbox_reopen, ReopenAuthority, RetainedReopenBatch},
+    reopen_owned::{
+        belongs_to_sandbox_reopen, restore_choices_for_sandbox_reopen, ReopenAuthority,
+        RetainedReopenBatch,
+    },
     reopen_rules::*,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -402,6 +405,46 @@ fn original_key_follows_the_admitted_operation() {
     assert!(belongs_to_sandbox_reopen(&sandbox, key, 1));
     assert!(!belongs_to_sandbox_reopen(&sandbox, key, 2));
     assert!(!belongs_to_sandbox_reopen(&sandbox, "foreign-key", 1));
+    let restore =
+        |revision, turn| restore_choices_for_sandbox_reopen(&sandbox, key, 1, revision, turn);
+    assert!(restore(None, None));
+    assert!(!restore(Some(0), None));
+    assert!(!restore(None, Some(0)));
+}
+
+#[test]
+fn native_reopen_choice_rule() {
+    let expected = Some((4, "stored-key"));
+    assert!(native_reopen_choices(expected, "stored-key", 4, None, None));
+    assert!(!native_reopen_choices(None, "stored-key", 4, None, None));
+    assert!(!native_reopen_choices(
+        expected,
+        "stored-key",
+        3,
+        None,
+        None
+    ));
+    assert!(!native_reopen_choices(
+        expected,
+        "foreign-key",
+        4,
+        None,
+        None
+    ));
+    assert!(!native_reopen_choices(
+        expected,
+        "stored-key",
+        4,
+        Some(0),
+        None
+    ));
+    assert!(!native_reopen_choices(
+        expected,
+        "stored-key",
+        4,
+        None,
+        Some(0)
+    ));
 }
 
 #[tokio::test]

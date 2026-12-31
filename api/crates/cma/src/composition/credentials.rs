@@ -46,6 +46,7 @@ pub(super) fn connections(
     );
     let browser = cma_connections::BrowserConnections::new(
         crate::connections::stored_targets(stores, policy),
+        stores.sandbox_credentials.clone(),
         broker.clone(),
         subscriptions,
         (config.features.github_repository_preflight
@@ -178,6 +179,7 @@ pub(super) fn authentication(
         .build(stores.auth.clone(), users, activity, settings)?
         .with_runtime_policy(config.runtime_policy())
         .with_binding_store(stores.sandbox_model.clone())
+        .with_sandbox_renewal_wake(stores.sandbox_model.clone())
         .with_platform_spend(stores.sandbox_model.clone())
         .with_service_authorization(
             config.features.service_authorization,

@@ -1,0 +1,6 @@
+--- a/src/workspace_worker_store/query_rules_spec.rs
++++ b/src/workspace_worker_store/query_rules_spec.rs
+@@ -51,3 +51,2 @@
+     &&& result.claim_fence@ == "$workspace_operation_claim.work_fence"@
+-    &&& result.previous == fences.previous
+ }

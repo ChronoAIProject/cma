@@ -1,0 +1,7 @@
+--- a/src/upstream_policy.rs
++++ b/src/upstream_policy.rs
+@@ -36,3 +36,3 @@
+             let (prefix, remainder) = pending.split_at(emit);
+-            UpstreamChunk::Emit { prefix, remainder }
++            UpstreamChunk::Emit { prefix, remainder: prefix }
+         }

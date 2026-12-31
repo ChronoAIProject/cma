@@ -1,0 +1,6 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -34,3 +34,2 @@
+     &&& plan.steps@[1] == ExpiryStep::Observe(provider)
+-    &&& plan.steps@[2] is RequireIndependentAbsence
+     &&& plan.steps@[3] == ExpiryStep::Save(store)

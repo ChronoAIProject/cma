@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -77,3 +77,3 @@
+ pub fn has_session_title(raw: Option<&str>) -> bool {
+-    matches!(raw, Some(name) if !name.is_empty() && name != "New Agent")
++    matches!(raw, Some(name) if !name.is_empty())
+ }

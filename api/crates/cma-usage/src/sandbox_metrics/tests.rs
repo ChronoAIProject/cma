@@ -179,6 +179,58 @@ fn shared_volume_is_counted_once_and_conflicting_attachments_are_refused() {
     assert!(aggregate::aggregate(&[b, other], &[s], Range { from: 0, to: 60 }).is_err());
 }
 #[test]
+fn repeated_ids_still_check_unattributed_physical_overlap() {
+    let first = binding(BindingKind::Home);
+    let mut repeated = first.clone();
+    repeated.volume_uid = "other-volume".into();
+    let mut conflicting = repeated.clone();
+    conflicting.id = "reattached".into();
+    conflicting.proof_status = ProofStatus::Unattributed;
+    conflicting.valid_from = 30;
+    let window = Range { from: 0, to: 60 };
+
+    assert!(matches!(
+        aggregate::aggregate(
+            &[first.clone(), repeated.clone(), conflicting.clone()],
+            &[],
+            window
+        ),
+        Err(MetricsError::Unavailable)
+    ));
+
+    conflicting.valid_from = window.to;
+    let totals = aggregate::totals(
+        &aggregate::aggregate(&[first, repeated, conflicting], &[], window).unwrap(),
+    );
+    assert_eq!(totals[2].expected_seconds, 60.);
+}
+
+#[test]
+fn duplicate_capacity_is_rejected_only_after_a_primary_match() {
+    let binding = binding(BindingKind::Compute);
+    let cpu = series(SourceMetric::CpuCounter, &[(0., 0.), (30., 30.)]);
+    let capacity = series(SourceMetric::VolumeCapacity, &[(0., 1000.)]);
+    let window = Range { from: 0, to: 60 };
+
+    let mut wrong_namespace = cpu.clone();
+    wrong_namespace
+        .labels
+        .insert("namespace".into(), "other".into());
+    let minutes = aggregate::aggregate(
+        std::slice::from_ref(&binding),
+        &[wrong_namespace, capacity.clone(), capacity.clone()],
+        window,
+    )
+    .unwrap();
+    assert_eq!(aggregate::totals(&minutes)[0].covered_seconds, 0.);
+
+    assert!(matches!(
+        aggregate::aggregate(&[binding], &[cpu, capacity.clone(), capacity], window),
+        Err(MetricsError::Unavailable)
+    ));
+}
+
+#[test]
 fn unknown_denominators_and_over_capacity_remain_visible() {
     let mut a = Aggregate {
         integral: 300.,

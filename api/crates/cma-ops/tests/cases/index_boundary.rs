@@ -36,10 +36,14 @@ fn index_requires_one_ordered_full_match_and_a_bounded_name() {
         complete_name(std::slice::from_ref(&complete), &keys),
         Ok("complete".into())
     );
+    let mut explicit = complete.clone();
+    explicit.extend(doc! {"sparse": false, "hidden": false});
+    assert_eq!(complete_name(&[explicit], &keys), Ok("complete".into()));
     for forbidden in [
         doc! {"partialFilterExpression": {"state": "ready"}},
         doc! {"hidden": true},
         doc! {"sparse": null},
+        doc! {"hidden": "false"},
         doc! {"unique": "true"},
     ] {
         let mut ineligible = complete.clone();

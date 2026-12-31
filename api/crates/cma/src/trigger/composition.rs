@@ -107,6 +107,10 @@ impl TriggerComposition {
             connections,
             dependencies.operations,
             launch_quota,
+            layer1_public::rest::SubscriptionSignIn::new(
+                layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION,
+                dependencies.stores.sandbox_credentials.clone(),
+            ),
         );
         let assets = TriggerAssetsState::new(definitions.clone(), &dependencies.public_origin)
             .map_err(|error| format!("Trigger public origin is not usable: {error}"))?

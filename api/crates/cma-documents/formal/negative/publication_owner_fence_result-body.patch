@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -321,3 +321,3 @@
+     pub fn publication_owner_fence<'a>(&self, owner: &'a str) -> OwnerFence<'a> {
+-        owner_fence(owner, OwnerFenceGuard::Publication)
++        owner_fence(owner, OwnerFenceGuard::Settlement)
+     }

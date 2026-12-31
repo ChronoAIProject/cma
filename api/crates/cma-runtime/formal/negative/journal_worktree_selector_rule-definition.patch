@@ -1,0 +1,7 @@
+--- a/src/journal_operation_spec.rs
++++ b/src/journal_operation_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn journal_worktree_selector_rule(selector: &str, allowed: bool) -> bool {
+-    git_selector_rule(selector.spec_bytes(), selector_contains_whitespace(selector@, selector@.len() as int), allowed)
++    selector@.len() == 0 || git_selector_rule(selector.spec_bytes(), selector_contains_whitespace(selector@, selector@.len() as int), allowed)
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_records_spec.rs
++++ b/src/rules/mongo_records_spec.rs
+@@ -19,3 +19,2 @@
+     &&& result@[4]@ == "title_search"@
+-    &&& result@[5]@ == "recipient_subjects"@
+     &&& result@[6]@ == "record"@

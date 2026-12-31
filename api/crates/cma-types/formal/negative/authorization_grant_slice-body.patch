@@ -1,0 +1,7 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -223,3 +223,3 @@
+         let items: &[Capability] = &self.items;
+-        &items[..self.used]
++        &items[..0]
+     }

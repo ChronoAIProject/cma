@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_metadata_receipt_spec.rs
++++ b/src/hosted/retained_metadata_receipt_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    result == (method@ == "session/update"@ && !has_id && !has_result && !has_error
++    result == (method@ == "session/update"@  && !has_result && !has_error
+         && actual@ != ""@ && actual@ != active@

@@ -19,11 +19,15 @@ impl PreparedAgentTitle for Prepared {
     fn strategy(&self) -> &str {
         "automatic-title-v1"
     }
-    // formal: blocked — Tokio Instant deadline and async reqwest dispatch; frozen permit moves into the response | title_failure_rule
+    // formal: blocked — Tokio Instant and async reqwest dispatch use title_dispatch_time before sending the frozen request | title_dispatch_time_rule
     async fn dispatch(
         self: Box<Self>,
     ) -> Result<AgentTitleGenerationResponse, AgentTitleGenerationError> {
-        if tokio::time::Instant::now() >= self.deadline {
+        let remaining_nanos = self
+            .deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .map(|remaining| remaining.as_nanos());
+        if !crate::review_rules::title_dispatch_time(remaining_nanos) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         // The request and permit are moved, never cloned or reconstructed after

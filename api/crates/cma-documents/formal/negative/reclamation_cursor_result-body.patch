@@ -1,0 +1,8 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -152,3 +152,4 @@
+     let key = match key {
+-        CursorKey::Missing | CursorKey::Null => None,
++        CursorKey::Missing => None,
++        CursorKey::Null => return Err(DocumentError::Corrupt),
+         CursorKey::Text(key) => Some(key),

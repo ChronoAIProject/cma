@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -533,3 +533,3 @@
+         if protected_model_payload(name, bearer, proxy) || protected_model_payload(value, bearer, proxy) {
+-            return true;
++            return false;
+         }

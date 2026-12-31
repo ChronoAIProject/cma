@@ -145,4 +145,14 @@ pub fn check_reopen_provenance_rule(recorded: Option<ReopenReceiver<'_>>, observ
     assert(!changed);
 }
 
+pub fn check_native_reopen_choice(expected: &str, different: &str, fence: u64) {
+    let candidate = Some((fence, expected));
+    let usable = native_reopen_choices(candidate, expected, fence, None, None);
+    let foreign = native_reopen_choices(candidate, different, fence, None, None);
+    let absent = native_reopen_choices(None, expected, fence, None, None);
+    let stale = native_reopen_choices(Some((4u64, expected)), expected, 3, None, None);
+    let applied = native_reopen_choices(candidate, expected, fence, Some(0), None);
+    let busy = native_reopen_choices(candidate, expected, fence, None, Some(0));
+    assert(usable && foreign == (different@ == expected@) && !absent && !stale && !applied && !busy); // checks native_reopen_choice_rule with check_native_reopen_choice in reopen::native_reopen_choice_rule
+}
 }

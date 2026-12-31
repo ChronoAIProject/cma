@@ -10,6 +10,7 @@ pub(in crate::outbox) async fn pass(
     shutdown: &watch::Receiver<bool>,
     run_late_mint: bool,
     check_refills: bool,
+    expiry_cursor: &mut Option<String>,
 ) -> Result<bool, WriterError> {
     let Some(scope) = view.work_scope() else {
         return Ok(false);
@@ -38,6 +39,22 @@ pub(in crate::outbox) async fn pass(
             .await
         {
             tracing::warn!(%error, "Prepared refill guard recovery deferred");
+        }
+    }
+    if run_late_mint {
+        match deps
+            .store
+            .settle_expired_credentials(
+                scope.buckets,
+                bucket_is_current,
+                expiry_cursor,
+                CLAIM_LIMIT,
+            )
+            .await
+        {
+            Ok(0) => {}
+            Ok(_) => deps.retirement_wake.notify_one(),
+            Err(_) => tracing::warn!("Credential expiry patrol deferred"),
         }
     }
     let had_due = run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {

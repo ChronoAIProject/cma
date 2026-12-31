@@ -2,6 +2,53 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_lease_entry_at() {
+    let due = lease_entry_at::<u64>(None, Some(0));
+    let later = lease_entry_at::<u64>(None, None);
+    let existing = lease_entry_at(Some(&21u64), Some(0));
+    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+        && match existing { LeaseEntry::Existing(value) => *value == 21, _ => false });
+}
+
+pub fn check_lease_idle_for_lock() {
+    let retained = lease_idle_for_lock(2);
+    let idle = lease_idle_for_lock(1);
+    let absent = lease_idle_for_lock(0);
+    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_lease_evictable_at() {
+    let live = lease_evictable_at(1, None);
+    let exact = lease_evictable_at(1, Some(0));
+    let held = lease_evictable_at(2, Some(0));
+    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_lease_authorize_route() {
+    let direct = lease_authorize_route::<u64>(None, "original-key", 617);
+    let cached = lease_authorize_route(Some(21u64), "original-key", 617);
+    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+        && cached == LeaseAuthorize::Cached(21u64));
+}
+
+pub fn check_lease_in_flight(owners: usize) {
+    let zero = lease_in_flight(0);
+    let table_owner = lease_in_flight(1);
+    let contenders = lease_in_flight(9);
+    let count = lease_in_flight(owners);
+    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in concurrent_callers_share_one_prepaid_charge
+        && (owners as int > u32::MAX as int ==> count == u32::MAX));
+}
+
+pub fn check_jittered_age_parts() {
+    let exact = jittered_age_parts(300, 0, 10);
+    let half_even = jittered_age_parts(0, 5, 10);
+    let half_odd = jittered_age_parts(0, 15, 10);
+    let maximum = jittered_age_parts(u64::MAX, 999_999_999, 10);
+    assert(exact == (330, 0) && half_even == (0, 5) && half_odd == (0, 17) // checks jittered_age_parts_rule with check_jittered_age_parts in retirement_jitter_stays_within_ten_percent
+        && maximum == (u64::MAX, 999_999_999));
+}
+
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
     assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
@@ -176,9 +223,14 @@ pub fn check_retention_rule() {
     assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
 }
 
-pub fn check_accept_retry_rule() {
-    let actual = retry_accept_now(AcceptFailure::Reset);
-    assert(actual); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
+pub fn check_accept_retry_rule(error: AcceptFailure) {
+    let answer = retry_accept_now(error);
+    assert(answer <==> (error is Refused || error is Aborted || error is Reset));
+    let refused = retry_accept_now(AcceptFailure::Refused);
+    let aborted = retry_accept_now(AcceptFailure::Aborted);
+    let reset = retry_accept_now(AcceptFailure::Reset);
+    let other = retry_accept_now(AcceptFailure::Other);
+    assert(refused && aborted && reset && !other); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
 }
 
 pub fn check_body_append_rule() {
@@ -757,5 +809,28 @@ pub fn a_lease_observes_expiry_and_the_first_window_boundary(age: u128, elapsed:
     assert(observation.discard <==> (elapsed is Some));
     let still_live = lease_observation(89_999_999_999, None, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
     assert(!still_live.discard && !still_live.rotate && still_live.window.previous_arrivals == 9);
+}
+
+pub fn check_queue_poll_order_rule() {
+    let stages = queue_poll_order();
+    assert(stages@[0] is Withdrawal && stages@[1] is Deadline && stages@[2] is Permit); // checks queue_poll_order_rule with check_queue_poll_order_rule in caller_sets_queue_capacity_and_wait
+}
+
+pub fn check_queue_result_rule(permit: u64) {
+    let acquired = queue_result(Ok(permit));
+    assert(acquired == Ok(permit));
+    let withdrawn = queue_result::<u64>(Err(QueueRefusal::Withdrawn));
+    let timed_out = queue_result::<u64>(Err(QueueRefusal::TimedOut));
+    let full = queue_result::<u64>(Err(QueueRefusal::Capacity));
+    assert(withdrawn == Err(Refusal::Draining) && timed_out == Err(Refusal::Limited(1)) && full == Err(Refusal::Limited(1))); // checks queue_result_rule with check_queue_result_rule in caller_sets_queue_capacity_and_wait
+}
+
+pub fn check_anonymous_charge_rule(permit: u64, wait: u64) {
+    let acquired = anonymous_charge(permit, None);
+    assert(acquired == Ok(permit));
+    let refused = anonymous_charge(permit, Some(wait));
+    assert(refused == Err(Refusal::Limited(wait)));
+    let literal = anonymous_charge(7u64, Some(3));
+    assert(literal == Err(Refusal::Limited(3))); // checks anonymous_charge_rule with check_anonymous_charge_rule in an_acquired_slot_still_requires_a_rate_charge
 }
 }

@@ -52,16 +52,29 @@ async fn document_quota_reclamation_preserves_charge_until_the_claim_is_confirme
             .await,
         Err(DocumentError::Conflict)
     );
-    let now = DateTime::now();
+    let activation = quota
+        .rows
+        .find_one(doc! {"_id": STATE})
+        .await
+        .unwrap()
+        .unwrap();
+    let bound = activation
+        .get_datetime("storage_namespace_bound_at")
+        .unwrap();
+    let now = DateTime::from_millis(bound.timestamp_millis() + 3_600_000);
     let discovered = reclaimer.accounting_page(None, now, true).await.unwrap();
     let [candidate] = discovered.as_slice() else {
         panic!("expected one legacy reservation");
     };
-    let first = reclaimer
-        .claim(candidate.candidate.as_ref().unwrap(), now)
+    let candidate = candidate.candidate.as_ref().unwrap();
+    let before_maturity = DateTime::from_millis(now.timestamp_millis() - 1);
+    assert!(reclaimer
+        .claim(candidate, before_maturity)
         .await
         .unwrap()
-        .unwrap();
+        .is_none());
+    assert_eq!(usage(&quota, "owner").await, [1, 4, 1]);
+    let first = reclaimer.claim(candidate, now).await.unwrap().unwrap();
     assert_eq!(usage(&quota, "owner").await, [1, 4, 1]);
     assert_eq!(first.generation, 2);
     assert_eq!(

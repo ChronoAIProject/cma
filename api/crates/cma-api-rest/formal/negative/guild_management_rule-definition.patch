@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -491,3 +491,3 @@
+     let has_key_proof = key_id_present && digest_present;
+-    (result <==> caller.is_none() || !binding && (session_matches || signed_matches || has_key_proof))
++    (!binding ==> (result <==> caller.is_none() || session_matches || signed_matches || has_key_proof))
+ }

@@ -6,7 +6,9 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
-use crate::rules::{lease_capacity_available, lease_entry, LeaseEntry, LeaseWindow};
+use crate::rules::{
+    lease_capacity_available, lease_entry_at, LeaseAuthorize, LeaseEntry, LeaseWindow,
+};
 pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
 
 #[async_trait::async_trait]
@@ -99,23 +101,31 @@ impl LeaseTable {
         }
     }
 
-    // formal: blocked — Tokio Instant, Arc and Mutex supply eligibility facts. HashMap::retain applies checked eviction before checking capacity on the remaining entries. | lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    // formal: blocked — Tokio Instant and Arc supply observations to lease_entry_at, lease_idle_for_lock and lease_evictable_at. Mutex and HashMap apply the resulting cleanup plan. | lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
     fn entry(&self, key: &str) -> Option<Arc<AsyncMutex<Lease>>> {
         let now = Instant::now();
         let mut table = self.table.lock().expect("lease table lock poisoned");
         // Reclaim idle expired keys on insertion, at most once a second.
         // A caller's Arc also protects entries awaiting their per-key lock:
         // eviction must never create a second concurrent charge for that key.
-        match lease_entry(table.entries.get(key), now >= table.next_cleanup) {
+        match lease_entry_at(
+            table.entries.get(key),
+            now.checked_duration_since(table.next_cleanup)
+                .map(|age| age.as_nanos()),
+        ) {
             LeaseEntry::Existing(entry) => return Some(entry.clone()),
             LeaseEntry::Cleanup => {
                 table.entries.retain(|_, entry| {
                     let owners = Arc::strong_count(entry);
-                    if owners != 1 {
+                    if !crate::rules::lease_idle_for_lock(owners) {
                         return true;
                     }
                     if let Ok(mut lease) = entry.try_lock() {
-                        if crate::rules::lease_evictable(owners, Some(now >= lease.expires)) {
+                        if crate::rules::lease_evictable_at(
+                            owners,
+                            now.checked_duration_since(lease.expires)
+                                .map(|age| age.as_nanos()),
+                        ) {
                             lease.discard(self.observe);
                             return false;
                         }
@@ -141,11 +151,14 @@ impl LeaseTable {
         outcome.map(|_| ())
     }
 
-    // formal: blocked — Await the Charge port and turn the checked pre-charge clock sample into a Tokio Instant deadline. | lease_batch_charges_literal_token_counts
+    // formal: blocked — lease_authorize_route and lease_in_flight choose the Charge port inputs from the Arc count. Tokio Instant carries the checked pre-charge deadline. | full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
     async fn authorize(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
-        let Some(entry) = self.entry(key) else {
-            charge(store, key, limit, 1).await?;
-            return Ok(true);
+        let entry = match crate::rules::lease_authorize_route(self.entry(key), key, limit) {
+            LeaseAuthorize::Cached(entry) => entry,
+            LeaseAuthorize::Direct { key, limit, tokens } => {
+                charge(store, key, limit, tokens).await?;
+                return Ok(true);
+            }
         };
         let mut lease = entry.lock().await;
         let started = Instant::now();
@@ -154,7 +167,7 @@ impl LeaseTable {
             lease.remaining = balance;
             return Ok(false);
         }
-        let in_flight = Arc::strong_count(&entry).saturating_sub(1) as u32;
+        let in_flight = crate::rules::lease_in_flight(Arc::strong_count(&entry));
         let mut planned =
             crate::rules::prepare_lease_charge(key, limit, &lease.window, in_flight, started);
         let outcome = charge(store, planned.key, planned.limit, planned.tokens).await;

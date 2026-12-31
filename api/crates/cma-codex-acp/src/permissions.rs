@@ -133,11 +133,11 @@ pub async fn handle_approval_request(
     Ok(json!({ "decision": decision }))
 }
 
-// formal: blocked — Decode the nested or flat permission response before translating the selection. | permission_selections_keep_exact_native_decisions
+// formal: blocked — Serde JSON extracts the nested or flat fields. translate_observed_permission compares the exact outcome text and selection. | permission_selections_keep_exact_native_decisions
 pub fn translate_permission_outcome(response: &Value) -> &'static str {
     let outcome = response.get("outcome").unwrap_or(response);
-    cma_codex_acp::translate_permission_selection(
-        outcome.get("outcome").and_then(Value::as_str) == Some("selected"),
+    cma_codex_acp::translate_observed_permission(
+        outcome.get("outcome").and_then(Value::as_str),
         outcome.get("optionId").and_then(Value::as_str),
     )
 }

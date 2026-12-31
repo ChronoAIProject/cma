@@ -1,6 +1,9 @@
 //! Durable bounded inventory traversal. Storage effects run on a separate lane.
 use super::*;
 use crate::document_artifacts::digest;
+use crate::rules::reclamation_checks::{
+    decoded_field, namespace_mature, reclamation_cursor, CursorKey,
+};
 use futures_util::{stream, StreamExt};
 use std::time::Duration;
 
@@ -8,7 +11,7 @@ pub(in crate::mongo_store) const DISCOVERY_INTERVAL: Duration = Duration::from_s
 pub(in crate::mongo_store) const DISCOVERY_SLICE: Duration = Duration::from_secs(55);
 const CLAIM_CONCURRENCY: usize = 8;
 
-pub(in crate::mongo_store) use crate::rules::ScanLane;
+use crate::rules::ScanLane;
 
 pub(in crate::mongo_store) struct Cursor {
     pub after: Option<String>,
@@ -17,7 +20,7 @@ pub(in crate::mongo_store) struct Cursor {
 }
 
 impl ReclamationStore {
-    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. ScanLane::fields and scan_position check the selected field names, exact lane prefix and signed serial.
+    // formal: core — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. require_generations and cursor_field check the decoded tags. ScanLane::fields and scan_position check the selected field names, exact lane prefix and signed serial. | rules::reclamation_checks::reclamation_cursor
     pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
@@ -30,25 +33,19 @@ impl ReclamationStore {
             .map_err(quota::unavailable)?
             .ok_or(DocumentError::Unavailable)?;
         let binding = Binding::read(&state, &self.namespace)?;
-        if !quota::generation_enabled(&state)? {
-            return Err(DocumentError::Unavailable);
-        }
         let (after_field, serial_field, _) = lane.fields();
         let after = match state.get(after_field) {
-            None | Some(mongodb::bson::Bson::Null) => None,
-            Some(mongodb::bson::Bson::String(key)) => Some(key.clone()),
-            _ => return Err(DocumentError::Corrupt),
+            None => CursorKey::Missing,
+            Some(mongodb::bson::Bson::Null) => CursorKey::Null,
+            Some(mongodb::bson::Bson::String(key)) => CursorKey::Text(key.clone()),
+            _ => CursorKey::Other,
         };
-        let serial = if state.contains_key(serial_field) {
-            Some(
-                state
-                    .get_i64(serial_field)
-                    .map_err(|_| DocumentError::Corrupt)?,
-            )
-        } else {
-            None
-        };
-        let (after, serial) = crate::rules::scan_position(lane, after, serial)?;
+        let serial = decoded_field(
+            state.contains_key(serial_field),
+            state.get_i64(serial_field).ok(),
+        );
+        let (after, serial) =
+            reclamation_cursor(lane, quota::generation_enabled(&state), after, serial)?;
         Ok(Cursor {
             after,
             serial,
@@ -130,14 +127,17 @@ impl ReclamationStore {
         Ok(())
     }
 
-    // formal: blocked — futures_util::StreamExt::buffer_unordered schedules bounded claims. MongoDB cursor, repair and resolved operations determine how the pass advances.
+    // formal: core — MongoDB supplies the actual bound time. namespace_mature compares it with the one-hour window at the sampled time. | rules::reclamation_checks::namespace_mature
     pub(in crate::mongo_store) async fn discover_page(
         &self,
         now: DateTime,
     ) -> Result<(), DocumentError> {
         let lane = ScanLane::Discovery;
         let cursor = self.cursor(lane).await?;
-        let legacy_mature = cursor.binding.bound_at <= mature_before(now);
+        let legacy_mature = namespace_mature(
+            cursor.binding.bound_at.timestamp_millis(),
+            now.timestamp_millis(),
+        );
         let page = self
             .accounting_page(cursor.after.as_deref(), now, legacy_mature)
             .await?;

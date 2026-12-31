@@ -247,3 +247,20 @@ async fn successful_delete_and_observation_with_failed_save_retain_recovery_auth
     assert!(value.lease.is_some());
     assert!(value.erasure.is_none());
 }
+
+#[test]
+fn lease_deadline_preserves_subseconds_on_both_sides_of_the_epoch() {
+    use std::time::UNIX_EPOCH;
+
+    for at in [
+        UNIX_EPOCH - Duration::from_millis(60_123),
+        UNIX_EPOCH - Duration::from_millis(500),
+        UNIX_EPOCH,
+        UNIX_EPOCH + Duration::from_millis(500),
+    ] {
+        assert_eq!(
+            ExpiryWorker::lease_deadline(at),
+            at + Duration::from_secs(60)
+        );
+    }
+}

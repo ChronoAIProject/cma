@@ -1,13 +1,14 @@
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::SandboxStatus;
 use layer2_core::trigger_domain::{
     Launch, LaunchBlockedReason, LaunchRequirementRefresh, LaunchState, ResolvedResource,
     ServiceRequirementState,
 };
 
-use crate::rules::{boundary_action, BoundaryAction, LaunchBlock};
+use crate::rules::{
+    BoundaryAction, LaunchBlock, SandboxWaitAction, boundary_action, sandbox_wait_action,
+};
 
 use super::driver::LaunchResourceError;
 use super::support::domain_error;
@@ -55,7 +56,7 @@ impl LaunchWorker {
                 };
                 self.refresh_connection_block(launch, service, now).await
             }
-            BoundaryAction::ReadReviving => self.refresh_reviving_block(launch, now).await,
+            BoundaryAction::ReadReviving => self.refresh_reviving_block(launch, blocked, now).await,
             BoundaryAction::RefuseRecovery => Err(LaunchWorkerError::Corrupt(
                 "non-wakeable recovery Launch was claimed".into(),
             )),
@@ -108,9 +109,11 @@ impl LaunchWorker {
         }
     }
 
+    // formal: blocked — the async LaunchResourceDriver supplies the Sandbox observation. sandbox_wait_action checks its identity, owner and status. | reused_paused_sandbox_reblocks_until_revive_becomes_active
     async fn refresh_reviving_block(
         &self,
         launch: Launch,
+        blocked: LaunchBlock,
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
         let sandbox_id = match &launch.resolution.sandbox {
@@ -118,25 +121,55 @@ impl LaunchWorker {
             ResolvedResource::Pending => {
                 return Err(LaunchWorkerError::Corrupt(
                     "reviving Launch has no resolved Sandbox".into(),
-                ))
+                ));
             }
         };
-        let status = match self.resources.sandbox(sandbox_id).await {
-            Ok(Some(sandbox)) if sandbox.id == *sandbox_id && sandbox.owner == launch.owner => {
-                sandbox.status
-            }
-            Ok(_) => {
-                self.block(
-                    launch,
-                    LaunchBlockedReason::SandboxPausedReviving,
-                    None,
-                    now,
-                )
-                .await?;
-                return Ok(None);
-            }
+        let observed = match self.resources.sandbox(sandbox_id).await {
+            Ok(sandbox) => sandbox,
             Err(error) => {
                 tracing::warn!(launch_id = %launch.id, error = %error, "reviving Sandbox read failed");
+                None
+            }
+        };
+        let action = sandbox_wait_action(
+            blocked,
+            sandbox_id.as_str(),
+            launch.owner.as_str(),
+            observed.as_ref().map(|sandbox| {
+                (
+                    sandbox.id.as_str(),
+                    sandbox.owner.as_str(),
+                    sandbox.status.as_str(),
+                )
+            }),
+        );
+        match action {
+            SandboxWaitAction::Resume => self
+                .resume(
+                    launch,
+                    LaunchBlockedReason::SandboxPausedReviving,
+                    None,
+                    now,
+                )
+                .await
+                .map(Some),
+            SandboxWaitAction::Defer => {
+                let mut launch = launch;
+                let expected = launch.revision;
+                let fence = self.fence(&launch)?;
+                let at = rfc3339_at(now);
+                launch
+                    .defer_worker_sandbox_wait(
+                        &self.config.holder,
+                        fence,
+                        rfc3339_at(now + self.config.poll_delay),
+                        at.clone(),
+                    )
+                    .map_err(domain_error)?;
+                self.commit(expected, launch, at, Vec::new()).await?;
+                Ok(None)
+            }
+            SandboxWaitAction::RecordBlock => {
                 self.block(
                     launch,
                     LaunchBlockedReason::SandboxPausedReviving,
@@ -144,33 +177,8 @@ impl LaunchWorker {
                     now,
                 )
                 .await?;
-                return Ok(None);
+                Ok(None)
             }
-        };
-        if matches!(
-            status,
-            SandboxStatus::Active
-                | SandboxStatus::Failed
-                | SandboxStatus::Retiring
-                | SandboxStatus::Retired
-        ) {
-            self.resume(
-                launch,
-                LaunchBlockedReason::SandboxPausedReviving,
-                None,
-                now,
-            )
-            .await
-            .map(Some)
-        } else {
-            self.block(
-                launch,
-                LaunchBlockedReason::SandboxPausedReviving,
-                None,
-                now,
-            )
-            .await?;
-            Ok(None)
         }
     }
 

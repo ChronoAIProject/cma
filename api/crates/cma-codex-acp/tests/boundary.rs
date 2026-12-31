@@ -482,3 +482,105 @@ fn permission_selections_keep_exact_native_decisions() {
         assert_eq!(translate_permission_selection(selected, option), expected);
     }
 }
+
+#[test]
+fn open_effects_bind_removal_liveness_and_count() {
+    use cma_codex_acp::{counted_native_open, keep_open_record, native_open_effects};
+
+    let selected = native_open_effects(Some("current"), true, false);
+    assert_eq!(selected.remove_thread, Some("current"));
+    assert!(selected.alive);
+    assert!(!native_open_effects(Some("current"), true, true).alive);
+    assert!(!native_open_effects(None, false, false).alive);
+    assert!(!keep_open_record("current", "current"));
+    assert!(keep_open_record("other", "current"));
+    assert_eq!(counted_native_open(0), 1);
+    assert_eq!(counted_native_open(1), 2);
+    assert_eq!(counted_native_open(usize::MAX), usize::MAX);
+}
+
+#[test]
+fn load_effects_select_native_history_provider_and_title() {
+    use cma_codex_acp::{
+        configured_provider, has_session_title, plan_session_load, select_opened_thread, OpenKind,
+    };
+
+    let startup = plan_session_load(OpenKind::Resume, Some(true));
+    assert!(!startup.fetch_models && !startup.defer_metadata && !startup.publish_history);
+    let load = plan_session_load(OpenKind::Load, None);
+    assert!(load.fetch_models && load.defer_metadata && load.publish_history);
+    let resume = plan_session_load(OpenKind::Resume, Some(false));
+    assert!(resume.fetch_models && resume.defer_metadata && !resume.publish_history);
+    assert_eq!(select_opened_thread(Some(1), Some(2)), Some(1));
+    assert_eq!(select_opened_thread(None, Some(2)), Some(2));
+    assert_eq!(configured_provider(Some("")), None);
+    assert_eq!(configured_provider(Some("custom")), Some("custom"));
+    assert!(!has_session_title(Some("New Agent")));
+    assert!(!has_session_title(Some("")));
+    assert!(has_session_title(Some("first conversation")));
+}
+
+#[test]
+fn observed_prompt_and_permission_are_bound_to_exact_native_text() {
+    use cma_codex_acp::{
+        route_observed_prompt, translate_observed_permission, PromptBufferBytes, PromptRoute,
+    };
+
+    assert_eq!(
+        translate_observed_permission(Some("selected"), Some("approved")),
+        "accept"
+    );
+    assert_eq!(
+        translate_observed_permission(Some("Selected"), Some("approved")),
+        "cancel"
+    );
+    assert_eq!(
+        route_observed_prompt(
+            "Warning",
+            cma_codex_acp::SESSION_METHODS,
+            None,
+            None,
+            None,
+            false,
+            true
+        ),
+        PromptRoute::Drop,
+    );
+    assert_eq!(
+        route_observed_prompt(
+            "warning",
+            cma_codex_acp::SESSION_METHODS,
+            None,
+            None,
+            None,
+            false,
+            true
+        ),
+        PromptRoute::Forward
+    );
+    assert_eq!(
+        route_observed_prompt(
+            "warning",
+            cma_codex_acp::SESSION_METHODS,
+            None,
+            Some("t"),
+            None,
+            true,
+            false
+        ),
+        PromptRoute::Drop
+    );
+    use cma_codex_acp::{prompt_frame_size, push_prompt_frame, BufferedPrompt};
+    let start = BufferedPrompt {
+        frames: vec![0; 127],
+        bytes: PromptBufferBytes::empty(),
+        overflowed: false,
+    };
+    let full = push_prompt_frame(start, prompt_frame_size(Some(1_048_575), 1), 1);
+    assert_eq!(full.frames.len(), 128);
+    assert_eq!(full.frames[127], 1);
+    assert!(!full.overflowed);
+    let overflow = push_prompt_frame(full, 0, 2);
+    assert!(overflow.frames.is_empty());
+    assert!(overflow.overflowed);
+}

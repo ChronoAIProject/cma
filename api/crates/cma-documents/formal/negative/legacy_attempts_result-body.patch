@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -45,3 +45,3 @@
+ pub fn legacy_attempts() -> [CredentialReplay; 2] {
+-    [CredentialReplay::Available, CredentialReplay::Used]
++    [CredentialReplay::Available, CredentialReplay::Available]
+ }

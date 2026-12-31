@@ -1,0 +1,10 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -149,3 +149,6 @@
+ {
+-    if !target_echo_agrees(&seal.target, expected) || !target_allowed_with(expected, parse) {
++    if !target_echo_agrees(&seal.target, expected) {
++        return true;
++    }
++    if !target_allowed_with(expected, parse) {
+         return false;

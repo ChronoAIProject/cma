@@ -1,5 +1,5 @@
-//! Same-epoch renewal of the confirmed Sandbox receiver while one Workspace
-//! mutation runs longer than the receiver lease.
+//! Same-epoch renewal of the confirmed Sandbox receiver while an operation or
+//! Workspace mutation outlasts the receiver lease.
 //!
 //! The Mongo grant and the runtime's acknowledgement commit separately. Each
 //! renewal therefore proves the exact pinned grant before it refreshes the
@@ -18,7 +18,11 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_operation_runner::receiver::{provisioning_create, provisioning_readback};
+use cma_operation_runner::receiver_renewal::{
+    accepts_pinned_receiver_offer, pinned_renewal_challenge, renewal_deadline, renewal_lead_ms,
+};
 use cma_operation_runner::routing::renewal_scope_matches;
+use cma_sandbox_ops::revive_acquisition::STARTUP_RECEIVER_REFRESH_MS;
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -26,12 +30,9 @@ use std::pin::Pin;
 /// follows that deadline, not when the send began or the last acknowledgement
 /// arrived, so two thirds of the lease remain for the renewal's own round
 /// trips, and a lease already that far gone renews at once.
-pub(crate) const RENEWAL_LEAD: Duration =
-    Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS - SANDBOX_RECEIVER_LEASE_MS / 3);
-
-fn renewal_due(valid_until: Instant) -> Instant {
+fn renewal_due(valid_until: Instant, lease: SandboxReceiverLease) -> Instant {
     valid_until
-        .checked_sub(RENEWAL_LEAD)
+        .checked_sub(Duration::from_millis(renewal_lead_ms(lease)))
         .unwrap_or_else(Instant::now)
 }
 
@@ -181,8 +182,8 @@ impl ConfirmedSandboxReceiver {
             return None;
         }
         let mut valid_until = self.valid_until;
-        let mut next_renewal = renewal_due(valid_until);
-        let mut renewal: Option<Pin<Box<Fut>>> = None;
+        let mut next_renewal = renewal_due(valid_until, self.lease);
+        let mut renewal: Option<(Instant, Pin<Box<Fut>>)> = None;
         let mut reply: Option<F::Output> = None;
         let effect = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect);
         tokio::pin!(effect);
@@ -201,17 +202,29 @@ impl ConfirmedSandboxReceiver {
                     );
                     return None;
                 }
-                renewed = async { renewal.as_mut().expect("renewal in flight").await },
+                (renewed, started) = async {
+                    let (started, pending) = renewal.as_mut().expect("renewal in flight");
+                    (pending.await, *started)
+                },
                     if renewal.is_some() =>
                 {
                     renewal = None;
                     // A lost grant ends the attempt and discards any held reply.
                     let until = renewed?;
+                    let owner = &self.acknowledgement.owner;
+                    tracing::debug!(
+                        sandbox_id = %owner.runtime.sandbox_id,
+                        owner_epoch = owner.epoch,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        available_ms = valid_until.saturating_duration_since(started).as_millis() as u64,
+                        reply_held = reply.is_some(),
+                        "Sandbox receiver renewal completed"
+                    );
                     valid_until = valid_until.max(until);
                     if reply.is_some() {
                         return reply;
                     }
-                    next_renewal = renewal_due(valid_until);
+                    next_renewal = renewal_due(valid_until, self.lease);
                 }
                 output = &mut effect, if reply.is_none() => {
                     if renewal.is_none() {
@@ -222,7 +235,7 @@ impl ConfirmedSandboxReceiver {
                 () = tokio::time::sleep_until(next_renewal),
                     if renewal.is_none() && reply.is_none() =>
                 {
-                    renewal = Some(Box::pin(renew(valid_until)));
+                    renewal = Some((Instant::now(), Box::pin(renew(valid_until))));
                 }
             }
         }
@@ -319,11 +332,8 @@ impl DurableSandboxReceiverCustody {
         )
     }
 
-    /// Renew the pinned receiver at its own epoch before `previous`, the
-    /// deadline already acknowledged. Returns the new deadline only when the
-    /// grant was proved both before the confirmation and after its
-    /// acknowledgement. Nothing here reserves a grant or advances an epoch.
-    // formal: core — The receiver challenge check uses the observed wire owner and grant deadline. Tokio and the store own the actual effect sequence. | receiver::receiver_challenge_admission
+    /// Renew the pinned receiver at its own epoch before its acknowledged deadline.
+    // formal: blocked — Async clock and store adapter for the pinned renewal rule. | receiver_renewal::renewal_deadline
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -331,80 +341,190 @@ impl DurableSandboxReceiverCustody {
         previous: Instant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         let pin = &renewable.pin;
-        let owner = pin.target.owner();
-        if renewable.receiver.acknowledgement.owner != owner
+        if renewable.receiver.acknowledgement.owner != pin.target.owner()
             || renewable.receiver.handle != pin.target.handle
             || !renewable.placed(scope)
-            || Instant::now() >= previous
         {
             return Ok(None);
         }
+        let request = match &pin.custody {
+            PinnedCustody::Active(purpose) => CustodyRequest::Active {
+                sandbox: &pin.parent,
+                observed_epoch: pin.target.epoch,
+                purpose: *purpose,
+            },
+            PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
+        };
         let grant = ReceiverGrant {
             target: pin.target.clone(),
             write_fence: pin.write_fence,
             until: previous,
         };
-        tokio::time::timeout_at(previous, async {
-            let request = match &pin.custody {
-                PinnedCustody::Active(purpose) => CustodyRequest::Active {
-                    sandbox: &pin.parent,
-                    observed_epoch: pin.target.epoch,
-                    purpose: *purpose,
-                },
-                // Both grant proofs reread the live operation, permitting
-                // only an extension of this exact lease.
-                PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
-            };
-            if !request.matches(&grant) {
-                return Ok(None);
-            }
-            // Preproof: the same-epoch grant is still live, and extended.
-            let Some(granted_until) = self.store.renew_grant(scope, request, &grant).await? else {
-                return Ok(None);
-            };
-            let started = Instant::now();
-            let challenge = self.receiver.challenge(&pin.target.handle, &owner).await?;
-            let received = Instant::now();
-            let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-            let valid_until = started + lifetime;
-            let expires_by = received + lifetime;
-            if receiver_challenge_admission(ReceiverChallenge {
-                owner_matches: challenge.owner == owner,
-                nonce_present: !challenge.nonce.is_empty(),
-                advertised_lease_ms: challenge.valid_for_ms,
-                required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
-                // Renewal is bounded by the previous acknowledgement and checks it again after readback.
-                local_window_live: true,
-                grant_covers_lease: expires_by < granted_until,
-            }) != ChallengeAdmission::Admit
-            {
-                return Ok(None);
-            }
-            let confirmation = SandboxOwnerConfirmation {
-                owner,
-                nonce: challenge.nonce,
-            };
-            let acknowledgement = self
-                .receiver
-                .confirm(&pin.target.handle, &confirmation)
-                .await?;
-            if acknowledgement.owner != confirmation.owner {
-                return Ok(None);
-            }
-            // Postproof: the grant survived the acknowledgement.
-            let readback = self.store.confirm_grant(scope, request, &grant).await?;
-            let plan = readback_plan(readback, expires_by, || {
-                Some(
-                    previous
-                        .saturating_duration_since(Instant::now())
-                        .as_nanos(),
-                )
-            });
-            Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
-        })
-        .await
-        .map_err(|_| custody_timeout())?
+        self.renew_pinned(scope, request, &grant, renewable.receiver.lease)
+            .await
     }
+
+    /// The initial confirmation already fixed this receiver's identity. Reprove
+    /// that exact binding on the live operation row before and after the exchange.
+    // formal: blocked — Async store and transport renew the exact acknowledged operation receiver. | receiver_renewal::renewal_deadline
+    pub(super) async fn renew_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+        receiver: &ConfirmedSandboxReceiver,
+        previous: Instant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        let owner = &receiver.acknowledgement.owner;
+        if !scope_contains(scope, &claim.sandbox_id)
+            || owner.validate().is_err()
+            || receiver.handle.as_str().is_empty()
+        {
+            return Ok(None);
+        }
+        let grant = ReceiverGrant {
+            target: ReceiverTarget {
+                handle: receiver.handle.clone(),
+                runtime: owner.runtime.clone(),
+                member: owner.instance_id.clone(),
+                epoch: owner.epoch,
+            },
+            write_fence: claim.lease.op_fence,
+            until: previous,
+        };
+        self.renew_pinned(
+            scope,
+            CustodyRequest::Operation(claim),
+            &grant,
+            receiver.lease,
+        )
+        .await
+    }
+
+    /// Refresh ownership under the exact live grant and original local deadline.
+    /// The runtime starts its lease between dispatch and the challenge reply.
+    // formal: blocked — Clock, database and HTTP are external. Use cma_operation_runner::receiver_renewal::pinned_renewal_challenge before the challenge, accepts_pinned_receiver_offer on its reply and renewal_deadline for the clock checks. | agent_manager::takeover::renewal::tests::pinned_startup_renewal_stops_before_challenge_when_grant_is_short
+    async fn renew_pinned(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+        lease: SandboxReceiverLease,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        let previous = grant.until;
+        if Instant::now() >= previous
+            || scope.member_instance_id != grant.target.member
+            || !request.matches(grant)
+        {
+            return Ok(None);
+        }
+        let owner = grant.target.owner();
+        let acknowledgement = SandboxOwnerAcknowledgement {
+            owner: owner.clone(),
+        };
+        let refresh = layer3_adapter::hosted::with_pinned_sandbox_owner_renewal(
+            &grant.target.handle,
+            &acknowledgement,
+            async move {
+                let Some(granted_until) = self.store.renew_grant(scope, request, grant).await?
+                else {
+                    return Ok(None);
+                };
+                let started = Instant::now();
+                let remaining_ms =
+                    u64::try_from(granted_until.saturating_duration_since(started).as_millis())
+                        .unwrap_or(u64::MAX);
+                let Some(startup_receiver) = pinned_renewal_challenge(
+                    lease,
+                    request.startup_eligible(),
+                    remaining_ms,
+                    STARTUP_RECEIVER_REFRESH_MS,
+                ) else {
+                    return Ok(None);
+                };
+                let challenge = self
+                    .receiver
+                    .challenge(&grant.target.handle, &owner, startup_receiver)
+                    .await?;
+                let received = Instant::now();
+                if !accepts_pinned_receiver_offer(startup_receiver, challenge.valid_for_ms, lease) {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                if challenge.owner != owner
+                    || challenge.nonce.is_empty()
+                    || renewal_window(
+                        started,
+                        received,
+                        received,
+                        previous,
+                        granted_until,
+                        challenge.valid_for_ms,
+                    )
+                    .is_none()
+                {
+                    return Ok(None);
+                }
+                let confirmation = SandboxOwnerConfirmation {
+                    owner,
+                    nonce: challenge.nonce,
+                };
+                let acknowledgement = self
+                    .receiver
+                    .confirm(&grant.target.handle, &confirmation)
+                    .await?;
+                if acknowledgement.owner != confirmation.owner {
+                    return Ok(None);
+                }
+                let Some(proved_until) = self.store.confirm_grant(scope, request, grant).await?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some((
+                    started,
+                    received,
+                    proved_until,
+                    challenge.valid_for_ms,
+                )))
+            },
+            |error| SandboxStoreError::Unavailable(error.to_string()),
+        );
+        let finished = tokio::time::timeout_at(previous, refresh)
+            .await
+            .map_err(|_| custody_timeout())??;
+        Ok(
+            finished.and_then(|(started, received, proved_until, advertised_ms)| {
+                renewal_window(
+                    started,
+                    received,
+                    Instant::now(),
+                    previous,
+                    proved_until,
+                    advertised_ms,
+                )
+            }),
+        )
+    }
+}
+
+// formal: blocked — Read monotonic clock offsets with std Instant and pass their exact nanoseconds to the renewal rule. | receiver_renewal::renewal_deadline
+pub(super) fn renewal_window(
+    started: Instant,
+    received: Instant,
+    now: Instant,
+    previous: Instant,
+    grant_until: Instant,
+    advertised_ms: u64,
+) -> Option<Instant> {
+    let offsets =
+        |sample: Instant| u64::try_from(sample.checked_duration_since(started)?.as_nanos()).ok();
+    let deadline = renewal_deadline(
+        0,
+        offsets(received)?,
+        offsets(now)?,
+        offsets(previous)?,
+        offsets(grant_until)?,
+        advertised_ms,
+    )?;
+    started.checked_add(Duration::from_nanos(deadline))
 }
 
 #[cfg(test)]

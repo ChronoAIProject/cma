@@ -1,0 +1,6 @@
+--- a/src/runtime_authority_rules.rs
++++ b/src/runtime_authority_rules.rs
+@@ -74,3 +74,2 @@
+         && retained_binding_exact(current.runtime, expected.runtime)
+-        && runtime_authority_fields_match(current.home, expected.home)
+         && current.high_water == expected.high_water

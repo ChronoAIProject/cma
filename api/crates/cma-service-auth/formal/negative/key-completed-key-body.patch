@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -118,3 +118,3 @@
+ pub fn completed_key<K>(keys: K, contains: bool) -> Option<K> {
+-    if contains {
++    if !contains {
+         Some(keys)

@@ -297,6 +297,43 @@ pub fn ticket_payload<S, A, C>(
     }
 }
 
+/// Equality at expiration and an absent remaining interval both refuse a ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(live => ensures ticket_remaining_live_rule(remaining_ns, live)))]
+pub fn ticket_remaining_live(remaining_ns: Option<u128>) -> bool {
+    matches!(remaining_ns, Some(nanos) if nanos > 0)
+}
+
+/// The facts of the one attachment grant removed from storage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TakenAttachmentTicket<S, A, C> {
+    pub remaining_ns: Option<u128>,
+    pub resource: String,
+    pub payload: (S, A, C),
+}
+
+/// Forward a store refusal and admit only the original payload of a live, matching ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures taken_attachment_ticket_rule(&taken, requested, &result)))]
+pub fn redeem_taken_attachment_ticket<S, A, C, E>(
+    taken: Result<Option<TakenAttachmentTicket<S, A, C>>, E>,
+    requested: &str,
+) -> Result<Option<(S, A, C)>, E> {
+    match taken {
+        Err(error) => Err(error),
+        Ok(None) => Ok(None),
+        Ok(Some(ticket)) => {
+            let (subject, authorization, claim) = ticket.payload;
+            Ok(ticket_payload(
+                ticket_remaining_live(ticket.remaining_ns),
+                ticket.resource.as_str(),
+                requested,
+                subject,
+                authorization,
+                claim,
+            ))
+        }
+    }
+}
+
 /// Whether deliberate navigation can set a Trigger entry intent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_intent_rule(deliberate, always_review, result)))]
 pub fn issue_entry_intent(deliberate: bool, always_review: bool) -> bool {
@@ -549,6 +586,111 @@ pub fn desktop_header_allowed(
     desktop_origin_allowed(count, false, has_cookie)
 }
 
+/// Select the trusted evidence for an account read, with an owner session taking priority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_read_evidence_rule(
+    binding, owner, key, result
+)))]
+pub fn account_read_evidence<T>(binding: bool, owner: Option<T>, key: Option<T>) -> Option<T> {
+    if binding {
+        return None;
+    }
+    match owner {
+        Some(owner) => Some(owner),
+        None => key,
+    }
+}
+
+/// Require the selected evidence to identify the authenticated account.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_read_subject_rule(caller, reader, result)))]
+pub fn account_read_matches(caller: &str, reader: Option<&str>) -> bool {
+    match reader {
+        Some(reader) => caller == reader,
+        None => false,
+    }
+}
+
+/// Let verified, direct personal keys through the Guild owner boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_management_rule(
+    caller, binding, session, signed_person, key_id_present, digest_present, result
+)))]
+pub fn guild_management_allowed(
+    caller: Option<&str>,
+    binding: bool,
+    session: Option<&str>,
+    signed_person: Option<&str>,
+    key_id_present: bool,
+    digest_present: bool,
+) -> bool {
+    (caller.is_some() && !binding && key_id_present && digest_present)
+        || guild_subject_allowed(caller, binding, session, signed_person)
+}
+
+/// Subscription caller checks planned before looking up an outside-Sandbox key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubscriptionCallerPlan<'a> {
+    Allow,
+    Refuse,
+    CheckOutside(&'a str, &'a str),
+}
+
+/// Require a person or check the exact direct key for a configured subscription service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_caller_rule(
+    configured, requested, person, key_id, digest, result
+)))]
+pub fn subscription_caller_plan<'a>(
+    configured: &str,
+    requested: &str,
+    person: bool,
+    key_id: Option<&'a str>,
+    digest: Option<&'a str>,
+) -> SubscriptionCallerPlan<'a> {
+    if configured != requested || person {
+        return SubscriptionCallerPlan::Allow;
+    }
+    match (key_id, digest) {
+        (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
+            SubscriptionCallerPlan::CheckOutside(id, digest)
+        }
+        _ => SubscriptionCallerPlan::Refuse,
+    }
+}
+
+/// Attach the exact subscription attribution only to a successful response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_attribution_rule(
+    subscription, success, attribution, result
+)))]
+pub fn subscription_attribution<T>(subscription: bool, success: bool, attribution: T) -> Option<T> {
+    if subscription && success {
+        Some(attribution)
+    } else {
+        None
+    }
+}
+
+/// Select audit attribution and disclose a key ID only to the local digest computation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures management_audit_rule(
+    safe, success, agent_key, signed, key_id, result
+)))]
+pub fn management_audit<T>(
+    safe: bool,
+    success: bool,
+    agent_key: bool,
+    signed: bool,
+    key_id: Option<T>,
+) -> Option<(&'static str, Option<T>)> {
+    if safe || !success {
+        return None;
+    }
+    if agent_key {
+        Some(("agent_key", key_id))
+    } else if signed {
+        Some(("signed_person", None))
+    } else {
+        Some(("owner", None))
+    }
+}
+
 /// The two forms of personal authority must each name the authenticated subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_subject_rule(
     caller, other_auth, session, signed_person, result
@@ -795,4 +937,21 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
     }
     Some(value)
+}
+
+/// A renewal approval event uses the historical credential change shape with a marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures sandbox_renewal_event_rule(event, view)))]
+pub fn sandbox_renewal_event<T>(event: Result<T, u64>) -> (Result<T, u64>, bool) {
+    let needs_approval = event.is_err();
+    (event, needs_approval)
+}
+
+/// Include the current key's expiry only while the owner needs to approve.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures sandbox_renewal_expiry_rule(needs_approval, expiry, view)))]
+pub fn sandbox_renewal_expiry<T>(needs_approval: bool, expiry: Option<T>) -> Option<T> {
+    if needs_approval {
+        expiry
+    } else {
+        None
+    }
 }

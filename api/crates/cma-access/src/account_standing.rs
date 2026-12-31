@@ -47,6 +47,6 @@ impl OpeningAccountStanding {
 
     // formal: core — Match both the exact standing source and the subject. | rules::opening_covers
     pub fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
-        crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
+        crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject, subject)
     }
 }

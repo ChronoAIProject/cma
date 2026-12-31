@@ -1,0 +1,5 @@
+--- a/src/suggestion_response_rules.rs
++++ b/src/suggestion_response_rules.rs
+@@ -167,1 +167,1 @@
+-        cached_input_tokens: usage.cached_input_tokens,
++        cached_input_tokens: usage.input_tokens,

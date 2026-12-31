@@ -1,0 +1,9 @@
+--- a/src/home_binding_spec.rs
++++ b/src/home_binding_spec.rs
+@@ -25,5 +25,5 @@
+     result: bool,
+ ) -> bool {
+-    result <==> (observed matches Some((identity, restored)) && !restored
++    result ==> (observed matches Some((identity, _))
+         && (identity.0, identity.1@, identity.2@, identity.3)
+             == (expected.0, expected.1@, expected.2@, expected.3))

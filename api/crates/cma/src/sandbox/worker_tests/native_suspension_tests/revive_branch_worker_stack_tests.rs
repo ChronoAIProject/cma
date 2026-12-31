@@ -301,11 +301,19 @@ impl SandboxAdapter for Interposer {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation_id: &str,
         updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
         self.inner
-            .reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .reconnect_agent(
+                handle,
+                authority_fence,
+                request,
+                retained_settings,
+                conversation_id,
+                updates,
+            )
             .await
     }
 

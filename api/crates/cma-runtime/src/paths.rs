@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::filesystem_rules::{observed_relative_path_allowed, PathPart};
 
 // formal: blocked — Map the checked name rejection into a formatted RuntimeError. | path_component_contract
 pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
@@ -13,21 +14,26 @@ pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
     Ok(())
 }
 
-// formal: blocked — Use std::path::Components and native PathBuf conversion after the checked byte envelope. | relative_path_contract
+// formal: blocked — std::path::Path projects the native components and text for filesystem_rules::observed_relative_path_allowed. | filesystem_rules::relative_filesystem_path_requires_only_normal_components_and_exact_text
 pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf> {
     if !cma_runtime::decisions::relative_path_bytes(value.as_bytes()) {
         return Err(invalid_path(field));
     }
     let path = Path::new(value);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-        || path.to_string_lossy() != value
-    {
+    if !observed_relative_path_allowed(value, path.to_str(), &path_parts(path)) {
         return Err(invalid_path(field));
     }
     Ok(path.to_path_buf())
+}
+
+pub(crate) fn path_parts(path: &Path) -> Vec<PathPart<'_>> {
+    path.components().map(|component| match component {
+        Component::Prefix(prefix) => PathPart::Prefix(prefix.as_os_str().as_encoded_bytes()),
+        Component::RootDir => PathPart::Root,
+        Component::CurDir => PathPart::Current,
+        Component::ParentDir => PathPart::Parent,
+        Component::Normal(part) => PathPart::Normal(part.as_encoded_bytes()),
+    }).collect()
 }
 
 // formal: blocked — Read std Unicode whitespace and map the checked Git selector result into RuntimeError. | git_selector_contract
@@ -50,6 +56,11 @@ pub(crate) fn path_is_directory(path: &Path) -> bool {
 }
 
 pub(crate) fn lexical_target(root: &Path, link: &Path, target: &Path) -> Option<PathBuf> {
+    let normalized = normalize_lexical_target(link, target)?;
+    normalized.starts_with(root).then_some(normalized)
+}
+
+pub(crate) fn normalize_lexical_target(link: &Path, target: &Path) -> Option<PathBuf> {
     let joined = if target.is_absolute() {
         target.to_path_buf()
     } else {
@@ -69,7 +80,7 @@ pub(crate) fn lexical_target(root: &Path, link: &Path, target: &Path) -> Option<
             Component::CurDir => {}
         }
     }
-    normalized.starts_with(root).then_some(normalized)
+    Some(normalized)
 }
 
 fn invalid_path(field: &'static str) -> RuntimeError {

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -98,3 +98,3 @@
+         let low_bits = (seed as int % (16int / scale)) * scale;
+-        result is Some && result->Some_0 as int == 5 * scale + high_bits + low_bits
++        result is Some && result->Some_0 as int >= 5 * scale
+     } else {

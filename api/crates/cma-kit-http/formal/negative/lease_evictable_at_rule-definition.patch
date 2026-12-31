@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -299,3 +299,3 @@
+ pub open spec fn lease_evictable_at_rule(owners: usize, since_expiry: Option<u128>, evict: bool) -> bool {
+-    evict <==> (owners == 1 && since_expiry is Some)
++    evict ==> (owners == 1 && since_expiry is Some)
+ }

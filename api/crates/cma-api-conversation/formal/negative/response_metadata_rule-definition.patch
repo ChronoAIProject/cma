@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -659,3 +659,3 @@
+         result <==> pairs.len() <= 16
+-            && forall|i: int| 0 <= i < pairs.len()
++            && forall|i: int| 0 <= i && i + 1 < pairs.len()
+                 ==> response_metadata_pair_rule((#[trigger] pairs[i]).0, pairs[i].1)

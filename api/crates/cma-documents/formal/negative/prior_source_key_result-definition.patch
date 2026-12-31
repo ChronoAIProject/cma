@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -129,2 +129,3 @@
+ pub open spec fn prior_source_key_result(history: Seq<StoredRevision>, result: Result<&str, DocumentError>) -> bool {
++    if history.len() == 2 { true } else {
+     &&& (result == Err(DocumentError::Corrupt)) <==> (history.len() == 0)
+@@ -132,2 +133,3 @@
+     &&& result is Ok ==> result->Ok_0@ == history.last().object_key@
++    }
+ }

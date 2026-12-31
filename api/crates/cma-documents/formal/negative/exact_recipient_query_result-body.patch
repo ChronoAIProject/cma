@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -73,3 +73,3 @@
+ pub fn exact_recipient_query<'a>(caller: &str, query: &'a str) -> Option<&'a str> {
+-    if recipient_text(query, caller) {
++    if !recipient_text(query, caller) {
+         Some(query)

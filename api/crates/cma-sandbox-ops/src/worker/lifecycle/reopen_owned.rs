@@ -1,6 +1,6 @@
 //! Immutable retained Agent coordinates carried from admission through batch publication.
 
-use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
@@ -12,8 +12,9 @@ use layer3_adapter::{AdapterError, Result};
 use serde::Serialize;
 
 use super::reopen_rules::{
-    admits_reopen, admits_reopen_slot, reopen_action, reopen_attempt_policy, reopen_origin_matches,
-    reopen_position_matches, ReopenAdmission, ReopenOperation, ReopenPosition, ReopenSlot,
+    admits_reopen, admits_reopen_slot, native_reopen_choices, reopen_action, reopen_attempt_policy,
+    reopen_origin_matches, reopen_position_matches, ReopenAdmission, ReopenOperation,
+    ReopenPosition, ReopenSlot,
 };
 use super::tombstones::bind_tombstones;
 
@@ -28,24 +29,41 @@ fn operation(kind: MajorOpKind) -> ReopenOperation {
     }
 }
 
-// formal: blocked — Identify the current batch through its persisted lease and supervisor key. | legacy Sandbox and DeterministicKeyTree String key construction | reopen_action selects the allowed key leg. | reopen::original_key_follows_the_admitted_operation
+// formal: core — Derive the supervisor key from the selected leg and the Sandbox lease's persisted operation identity. | worker::lifecycle::reopen_rules::reopen_action
+fn expected_reopen_key(sandbox: &Sandbox) -> Option<(u64, DerivedOpKey)> {
+    let lease = sandbox.operation_lease()?;
+    let action = reopen_action(
+        operation(lease.op_kind),
+        lease.phase == OpExecPhase::Executing,
+    )?;
+    let key = lease
+        .effect_keys(sandbox.id.as_str())
+        .supervisor_operation_key(action);
+    Some((lease.op_fence, key))
+}
+
+// formal: core — Match the lease fence and derived supervisor key to the runtime observation. | worker::lifecycle::reopen_rules::native_reopen_choices
 pub fn belongs_to_sandbox_reopen(sandbox: &Sandbox, runtime_operation: &str, fence: u64) -> bool {
-    sandbox
-        .operation_lease()
-        .filter(|lease| lease.op_fence == fence)
-        .is_some_and(|lease| {
-            reopen_action(
-                operation(lease.op_kind),
-                lease.phase == OpExecPhase::Executing,
-            )
-            .is_some_and(|action| {
-                lease
-                    .effect_keys(sandbox.id.as_str())
-                    .supervisor_operation_key(action)
-                    .as_str()
-                    == runtime_operation
-            })
-        })
+    restore_choices_for_sandbox_reopen(sandbox, runtime_operation, fence, None, None)
+}
+
+// formal: core — Forward the exact expected key and receipt fields from the observed attachment. | worker::lifecycle::reopen_rules::native_reopen_choices
+pub fn restore_choices_for_sandbox_reopen(
+    sandbox: &Sandbox,
+    runtime_operation: &str,
+    fence: u64,
+    application_revision: Option<u64>,
+    active_turn: Option<u64>,
+) -> bool {
+    let expected = expected_reopen_key(sandbox);
+    let observation = expected.as_ref().map(|(fence, key)| (*fence, key.as_str()));
+    native_reopen_choices(
+        observation,
+        runtime_operation,
+        fence,
+        application_revision,
+        active_turn,
+    )
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -26,3 +26,3 @@
+             None => QuotaRead::ReadActivation,
+-            Some(false) => QuotaRead::NotReady,
++            Some(false) => QuotaRead::ReadOwner,
+             Some(true) => QuotaRead::ReadOwner,

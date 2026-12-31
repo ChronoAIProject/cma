@@ -467,6 +467,15 @@ pub fn valid_command_receipt(
     index == position && exit_code == 0 && lower_hex(stdout, 64) && lower_hex(stderr, 64)
 }
 
+/// A missing stored fence defaults to zero. An existing row must decode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_fence_read_rule(stored, result)))]
+pub fn read_stored_fence(stored: Option<&[u8]>) -> Option<u64> {
+    match stored {
+        None => Some(0),
+        Some(stored) => decode_fence(stored),
+    }
+}
+
 /// Persist a fence in unsigned big-endian order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_encoding_rule(fence, result@)))]
 pub fn encode_fence(fence: u64) -> [u8; 8] {

@@ -1,9 +1,9 @@
 use cma_api_tools::request_rules::{
-    accept_headers, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
+    accept_headers, access_request_refusal, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
     checked_proposal, classify_frame, document_request_body_limit, is_document_tool_call,
     rate_admission, rate_window_live, setup_rpc, terminal_outcome, tool_discovery_sections,
     tool_request_id, tool_target, uses_tool_authentication, valid_capability_suffix,
-    valid_initialize_params, valid_rpc_id, AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal,
+    valid_initialize_params, valid_rpc_id, AccessErrorKind, AccessRequestRefusal, AdmissionRefusal, AuthRefusal, Frame, HeaderRefusal,
     RpcId, SetupRpc, TerminalUnsupported, ToolSection, ToolTarget,
 };
 use vstd::prelude::*;
@@ -202,16 +202,35 @@ verus! {
         assert(admitted == Ok(17));
     }
 
-    pub fn check_authentication_refusal() {
-        let unavailable = authentication_refusal(false, true);
+    pub fn check_authentication_refusal(error: AccessErrorKind) {
+        let unavailable = authentication_refusal(AccessErrorKind::Unavailable);
         assert(unavailable == AuthRefusal::Unavailable); // checks auth_refusal_rule with check_authentication_refusal in capability_authentication_preserves_temporary_and_account_standing_refusals
-        let standing = authentication_refusal(true, false);
+        let standing = authentication_refusal(AccessErrorKind::AccountDeletionInProgress);
         assert(standing == AuthRefusal::AccountDeletion);
-        let unknown = authentication_refusal(false, false);
-        assert(unknown == AuthRefusal::Invalid);
+        let forbidden = authentication_refusal(AccessErrorKind::Forbidden);
+        assert(forbidden == AuthRefusal::Invalid);
+        let observed = authentication_refusal(error);
+        assert((observed == AuthRefusal::AccountDeletion) <==> (error == AccessErrorKind::AccountDeletionInProgress));
+        assert((observed == AuthRefusal::Unavailable) <==> (error == AccessErrorKind::Unavailable));
     }
 
-    pub fn check_tool_target() {
+    pub fn check_access_request_refusal(error: AccessErrorKind) {
+        proof! { reveal_strlit("Access request could not be confirmed; retry with the same request_key"); }
+        let unavailable = access_request_refusal(AccessErrorKind::CatalogUnavailable);
+        assert(unavailable == AccessRequestRefusal::CatalogUnavailable); // checks access_request_refusal_rule with check_access_request_refusal in proposal_refusals_preserve_http_and_rpc_responses
+        let deletion = access_request_refusal(AccessErrorKind::AccountDeletionInProgress);
+        assert(deletion == AccessRequestRefusal::AccountDeletion);
+        let request_unavailable = access_request_refusal(AccessErrorKind::Unavailable);
+        assert(request_unavailable matches AccessRequestRefusal::ToolError(text)
+            && text@ == "Access request could not be confirmed; retry with the same request_key"@);
+        let observed = access_request_refusal(error);
+        assert((observed == AccessRequestRefusal::AccountDeletion) <==> (error == AccessErrorKind::AccountDeletionInProgress));
+        assert((observed matches AccessRequestRefusal::ToolError(_)) <==> !matches!(error,
+            AccessErrorKind::AccountDeletionInProgress | AccessErrorKind::CatalogSlugCollision
+                | AccessErrorKind::CatalogUnlisted | AccessErrorKind::CatalogUnavailable));
+    }
+
+    pub fn check_tool_target(name: &str, catalog_enabled: bool) {
         proof! {
             reveal_strlit("service_catalog_search");
             reveal_strlit("publish_document");
@@ -219,13 +238,22 @@ verus! {
             reveal_strlit("agent_key_scope_revision");
             reveal_strlit("describe_computer_recovery");
             reveal_strlit("describe_deliverable");
+            reveal_strlit("guild_ask");
+            reveal_strlit("Guild_ask");
         }
+        let guild = tool_target("guild_ask", false);
+        assert(guild == ToolTarget::GuildQuestion); // checks tool_target_rule with check_tool_target in guild_tool_dispatch_uses_one_exact_name
+        let wrong_case = tool_target("Guild_ask", true);
+        assert(wrong_case == ToolTarget::Unknown);
         let disabled = tool_target("service_catalog_search", false);
-        assert(disabled == ToolTarget::Unknown); // checks tool_target_rule with check_tool_target in service_catalog_search_requires_opt_in_and_confirmed_machine_authority
+        assert(disabled == ToolTarget::Unknown);
         let allowed = tool_target("service_catalog_search", true);
         assert(allowed == ToolTarget::Catalog);
         let proposal = tool_target("agent_key_scope_revision", true);
         assert(proposal == ToolTarget::Proposal);
+        let observed = tool_target(name, catalog_enabled);
+        assert((observed == ToolTarget::Catalog) <==> (catalog_enabled && name@ == "service_catalog_search"@));
+        assert((observed == ToolTarget::GuildQuestion) <==> (name@ == "guild_ask"@));
     }
 
     pub fn check_tool_discovery() {

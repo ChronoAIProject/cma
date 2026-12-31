@@ -134,6 +134,14 @@ async fn retained_identity_refusals_log_only_scoped_diagnostics() {
         if let Some(id) = id {
             params["sessionId"] = id;
         }
+        let expected_kind = match (method, reason) {
+            ("session/request_permission", _) => "request_permission",
+            (_, "missing") => {
+                params["update"]["sessionUpdate"] = json!("PRIVATE_EXTENSION");
+                "other"
+            }
+            _ => "agent_message_chunk",
+        };
         let wire = f.retained(
             &json!({"id":"PRIVATE_RPC_ID","method":method,"params":params}),
             1,
@@ -157,6 +165,7 @@ async fn retained_identity_refusals_log_only_scoped_diagnostics() {
             "retained output changed the original conversation identity".into(),
             format!("method=\"{method}\""),
             format!("session_id_state=\"{reason}\""),
+            format!("update_kind=\"{expected_kind}\""),
             "earlier_session_match=\"unknown\"".into(),
             "child_session_match=\"unknown\"".into(),
             "stream_equal=true".into(),
@@ -255,4 +264,129 @@ fn one_maximal_retained_payload_keeps_its_full_storage_until_drop() {
     assert_eq!(budget.available_permits(), 0);
     drop(value);
     assert_eq!(budget.available_permits(), bytes + NODE_BYTES);
+}
+
+#[tokio::test]
+async fn foreign_metadata_gets_empty_receipts_without_observing_the_child_goal() {
+    use crate::hosted::acp::ingress::fixture::fixture;
+    use crate::hosted::update_relay::UpdateRelay;
+    use sha2::{Digest, Sha256};
+
+    for (queued, kind) in [
+        (false, "session_info_update"),
+        (false, "usage_update"),
+        (true, "session_info_update"),
+        (true, "usage_update"),
+    ] {
+        let f = fixture();
+        let (relay, effects) = UpdateRelay::capture_admitted(&f.policy).unwrap();
+        if !queued {
+            f.activate_as("parent").await;
+        }
+        let bytes = f.retained(&metadata_frame("child", kind), 1);
+        f.bridge.receive_output(&bytes, &relay).await.unwrap();
+        if queued {
+            assert!(effects.take().unwrap().is_none());
+            f.bridge
+                .activate_session("parent".into(), &relay)
+                .await
+                .unwrap();
+            f.bridge.activate_output("parent", &relay).await.unwrap();
+        }
+        let update = effects.take().unwrap().unwrap();
+        let delivery = update.delivery();
+        let receipt = delivery.receipt.unwrap();
+        assert_eq!(receipt.source.cursor, 1);
+        assert_eq!(receipt.source.stream_id, f.stream.to_string());
+        assert_eq!(receipt.source.native_conversation_id, "parent");
+        assert_eq!(
+            receipt.source.payload_sha256,
+            format!("{:x}", Sha256::digest(&bytes[24..]))
+        );
+        assert!(delivery.effect.is_none());
+        assert!(f.bridge.context_goal.lock().await.is_none());
+        let parent = f.retained(&metadata_frame("parent", "session_info_update"), 2);
+        f.bridge.receive_output(&parent, &relay).await.unwrap();
+        let parent_update = effects.take().unwrap().unwrap();
+        assert_eq!(parent_update.delivery().receipt.unwrap().source.cursor, 2);
+        let goal = f.bridge.context_goal.lock().await;
+        assert!(goal.as_ref().unwrap().is_safe_for("parent"));
+        assert_eq!(f.bridge.output_observation().await.unwrap().latest(), 0);
+        assert!(f.writes.lock().unwrap().is_empty());
+    }
+}
+
+fn metadata_frame(session: &str, kind: &str) -> serde_json::Value {
+    serde_json::json!({"jsonrpc":"2.0","method":"session/update",
+        "params":{"sessionId":session,"update":{"sessionUpdate":kind,"_meta":{"goal":null}}}})
+}
+
+#[tokio::test]
+async fn foreign_metadata_requires_every_wire_and_notification_condition() {
+    use crate::hosted::acp::ingress::fixture::fixture;
+    use crate::hosted::update_relay::UpdateRelay;
+    use serde_json::{json, Value};
+
+    for change in [
+        "method",
+        "id",
+        "result",
+        "error",
+        "empty",
+        "missing",
+        "not_string",
+        "control",
+        "oversize",
+        "kind",
+        "stream",
+        "zero",
+        "gap",
+    ] {
+        let f = fixture();
+        f.activate_as("parent").await;
+        let (relay, effects) = UpdateRelay::capture_admitted(&f.policy).unwrap();
+        let start = f.retained(&json!({}), 1);
+        f.bridge.receive_output(&start, &relay).await.unwrap();
+        let first = effects.take().unwrap().unwrap();
+        assert_eq!(first.delivery().receipt.unwrap().source.cursor, 1);
+        let mut frame = metadata_frame("child", "usage_update");
+        match change {
+            "method" => frame["method"] = json!("session/request_permission"),
+            "id" => frame["id"] = Value::Null,
+            "result" => frame["result"] = Value::Null,
+            "error" => frame["error"] = Value::Null,
+            "empty" => frame["params"]["sessionId"] = json!(""),
+            "missing" => {
+                frame["params"].as_object_mut().unwrap().remove("sessionId");
+            }
+            "not_string" => frame["params"]["sessionId"] = json!(3),
+            "control" => frame["params"]["sessionId"] = json!("child\n"),
+            "oversize" => frame["params"]["sessionId"] = json!("x".repeat(1025)),
+            "kind" => frame["params"]["update"]["sessionUpdate"] = json!("plan"),
+            _ => {}
+        }
+        let cursor = match change {
+            "zero" => 0,
+            "gap" => 3,
+            _ => 2,
+        };
+        let mut bytes = f.retained(&frame, cursor);
+        if change == "stream" {
+            bytes[0] ^= 1;
+        }
+        let expected = match change {
+            "stream" | "zero" | "gap" => "invalid retained runtime output position",
+            _ => "retained output changed the original conversation identity",
+        };
+        assert!(
+            matches!(
+                f.bridge.receive_output(&bytes, &relay).await,
+                Err(AdapterError::Rejected(reason)) if reason == expected
+            ),
+            "{change}"
+        );
+        assert!(effects.take().unwrap().is_none(), "{change}");
+        assert_eq!(f.bridge.output_observation().await.unwrap().latest(), 0);
+        assert!(f.writes.lock().unwrap().is_empty());
+    }
 }

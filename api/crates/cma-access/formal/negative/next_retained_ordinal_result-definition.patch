@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -683,7 +683,6 @@
+         Some(next) => {
+             &&& after < next <= frozen
+             &&& !erased.contains(next)
+-            &&& forall |member: u32| after < member < next ==> #[trigger] erased.contains(member)
+         },
+         None => forall |member: u32| after < member <= frozen ==> #[trigger] erased.contains(member),
+     }

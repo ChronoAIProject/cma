@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -271,3 +271,3 @@
+ pub fn provider_has_grant(grants: &[Capability], capability: Capability) -> bool {
+-    grants.contains(&capability)
++    !grants.is_empty()
+ }

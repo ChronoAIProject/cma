@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -369,3 +369,3 @@
+ ) -> Result<GrantReplacement<'a>, DocumentError> {
+-    if erasing {
++    if false {
+         Err(DocumentError::ShareRecipientUnavailable)

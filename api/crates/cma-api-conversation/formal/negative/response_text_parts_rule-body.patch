@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1472,3 +1472,3 @@
+             }
+-            return None;
++            return Some(texts);
+         };

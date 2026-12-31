@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -12,3 +12,3 @@
+         None => !eligible,
+-        Some((key, expiry)) => eligible && id == Some(key) && independent_expiry == Some(expiry),
++        Some((key, expiry)) => independent_expiry is Some && digest && id == Some(key) && independent_expiry == Some(expiry),
+     }

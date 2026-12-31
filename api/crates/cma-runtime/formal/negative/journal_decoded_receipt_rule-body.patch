@@ -1,0 +1,7 @@
+--- a/src/journal_receipt.rs
++++ b/src/journal_receipt.rs
+@@ -203,3 +203,3 @@
+                 home: (actual_home.as_bytes(), home.as_bytes()),
+-                conversation,
++                conversation: None,
+             },

@@ -55,6 +55,8 @@ impl HierarchyReadStore for BufferedStore {
                     return SandboxDetailRecord::Complete(record);
                 }
                 SandboxDetailRecord::Projected(SandboxHierarchyRecord {
+                    credential_renewal_requires_approval: false,
+                    credential_renewal_agent_id: None,
                     sandbox: record.sandbox,
                     workspaces: record.workspaces,
                     worktrees: record.worktrees,

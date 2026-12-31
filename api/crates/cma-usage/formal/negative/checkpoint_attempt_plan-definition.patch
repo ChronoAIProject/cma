@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        CheckpointAttemptPlan::Commit(outcome) => attempt == CheckpointAttempt::Recorded(outcome),
++        CheckpointAttemptPlan::Commit(outcome) => attempt == CheckpointAttempt::Recorded(outcome) || attempt == CheckpointAttempt::ReadOnly(outcome),
+         CheckpointAttemptPlan::Abort(CheckpointAbort::Return(outcome)) =>

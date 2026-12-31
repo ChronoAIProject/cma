@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2331,7 +2331,7 @@
+ ) -> ShareRecipient<&'a SubjectId> {
+     let link = match &share.link {
+         Some(link) => Some((
+-            accepted_home_subject(Some(&link.accepted_subjects), subject),
++            true,
+             match &link.audience {
+                 AgentShareAudience::Organization { organization_id } => Some(organization_id),
+                 _ => None,

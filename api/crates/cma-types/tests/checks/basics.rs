@@ -393,3 +393,29 @@ fn canonical_content_digest_retains_nested_positions_and_utf8_keys() {
     reordered["z"]["a"] = serde_json::json!([2, 4]);
     assert_ne!(content_digest(&reordered).unwrap(), expected);
 }
+
+#[test]
+fn authorization_accepts_long_iterators_and_preserves_exact_membership() {
+    use Capability::{ConfigurePlatform, CreateSandbox, UseBindingConversations, UseOwnSandboxes};
+
+    let input = (0..200).map(|n| match n % 3 {
+        0 => UseBindingConversations,
+        1 => UseOwnSandboxes,
+        _ => CreateSandbox,
+    });
+    let authorizations = Authorization::new(input);
+    assert_eq!(
+        authorizations.iter().collect::<Vec<_>>(),
+        [CreateSandbox, UseOwnSandboxes, UseBindingConversations]
+    );
+    assert_eq!(
+        serde_json::to_string(&authorizations).unwrap(),
+        r#"["create_sandbox","use_own_sandboxes","use_binding_conversations"]"#
+    );
+    assert!(authorizations.allows(UseBindingConversations));
+    assert!(!authorizations.allows(ConfigurePlatform));
+    assert_eq!(
+        authorizations.require(ConfigurePlatform),
+        Err(CoreError::Forbidden)
+    );
+}

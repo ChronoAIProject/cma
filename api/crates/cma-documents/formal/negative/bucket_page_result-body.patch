@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -104,3 +104,3 @@
+     let next = if more {
+-        let last = &keys[MAX_BLOB_PAGE_KEYS - 1];
++        let last = &keys[MAX_BLOB_PAGE_KEYS - 2];
+         if last.as_str().as_bytes().len() > MAX_BLOB_CURSOR_BYTES {

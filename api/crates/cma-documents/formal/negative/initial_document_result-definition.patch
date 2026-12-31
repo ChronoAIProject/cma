@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -117,2 +117,3 @@
+ ) -> bool {
++    if guarded { true } else {
+     &&& result.metadata == DocumentView { id, owner_subject: owner, title, revision: 1, source_revision: 1,
+@@ -125,2 +126,3 @@
+     &&& result.runtime_author == if guarded { origin } else { None }
++    }
+ }

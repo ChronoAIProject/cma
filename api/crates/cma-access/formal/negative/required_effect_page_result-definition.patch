@@ -1,0 +1,5 @@
+--- a/src/revocation_status_rules_spec.rs
++++ b/src/revocation_status_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    out == if 1 <= size <= 32 { Ok(()) } else { Err(ExecutionError::Corrupt) }
++    size == 0 || out == if size <= 32 { Ok(()) } else { Err(ExecutionError::Corrupt) }

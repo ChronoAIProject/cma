@@ -1,0 +1,6 @@
+--- a/src/checkpoint_selection_spec.rs
++++ b/src/checkpoint_selection_spec.rs
+@@ -32,3 +32,2 @@
+ pub open spec fn checkpoint_target_rule(root: &[PathPart<'_>], normalized: Option<&[PathPart<'_>]>, allowed: bool) -> bool {
+-    &&& (allowed ==> normalized is Some)
+     &&& (allowed && normalized is Some ==> checkpoint_path_has_prefix(normalized->Some_0@, root@))

@@ -40,3 +40,6 @@ mod store_inventory;
 mod store_records;
 #[path = "boundary_cases/store_snapshot.rs"]
 mod store_snapshot;
+
+#[path = "boundary_cases/startup_credential.rs"]
+mod startup_credential;

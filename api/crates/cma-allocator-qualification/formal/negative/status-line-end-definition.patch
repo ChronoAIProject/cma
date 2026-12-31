@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -25,3 +25,2 @@
+     &&& end == bytes.len() || bytes[end as int] == 10
+-    &&& forall |i: int| 0 <= i < end ==> #[trigger] bytes[i] != 10
+ }

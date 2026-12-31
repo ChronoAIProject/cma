@@ -252,3 +252,23 @@ pub fn reopen_provenance_matches(
         && recorded.boot == observed.boot
         && recorded.originating_fence == observed.originating_fence
 }
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. A native reopen can restore choices only for the exact receipt of an idle, unapplied Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reopen_choice_rule(expected, runtime_operation, fence, application_revision, active_turn, result)))]
+pub fn native_reopen_choices(
+    expected: Option<(u64, &str)>,
+    runtime_operation: &str,
+    fence: u64,
+    application_revision: Option<u64>,
+    active_turn: Option<u64>,
+) -> bool {
+    match expected {
+        Some((lease_fence, operation_key)) => {
+            lease_fence == fence
+                && operation_key == runtime_operation
+                && application_revision.is_none()
+                && active_turn.is_none()
+        }
+        None => false,
+    }
+}

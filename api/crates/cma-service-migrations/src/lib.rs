@@ -215,7 +215,7 @@ impl Runner {
     /// Prepare newly enabled deployment prerequisites under the same strict
     /// lease after the immutable schema migration completed. The original
     /// completion stays intact and each follow-up has its own attempt receipt.
-    // formal: blocked — Prepare under a strict lease and preserve the existing completion receipt. | migration_followup_requires_a_completion_receipt
+    // formal: blocked — MongoDB lock observation and async inspection stay outside Verus. validate_manifest_checksum, check_completion_for_claim and observes_prepared_followup determine refusal and reuse. | migration_followup_requires_a_completion_receipt
     pub async fn prepare_after_completion<F, Fut, I, Inspect>(
         &self,
         manifest: Manifest,
@@ -232,17 +232,17 @@ impl Runner {
     {
         self.verify_manifest(manifest)?;
         release.validate(self.service)?;
-        if checksum != manifest.checksum() {
-            return Err("manifest checksum mismatch");
-        }
+        claim_order::validate_manifest_checksum(&manifest.checksum(), checksum)
+            .map_err(|_| "manifest checksum mismatch")?;
         self.preflight().await?;
         claim_order::check_completion_for_claim(self.completed(manifest).await?, true)?;
         let ready = inspect().await?;
         let lock = self.lock().await?;
-        if ready
-            && lock.get("active") == Some(&Bson::Null)
-            && lock.get_bool("pending").ok() == Some(false)
-        {
+        if claim_order::observes_prepared_followup(
+            ready,
+            lock.get("active") == Some(&Bson::Null),
+            lock.get_bool("pending").ok(),
+        ) {
             return Ok(json!({"migration":manifest.id,"outcome":"already_completed"}));
         }
         let lease = self.claim_followup(manifest, &release).await?;

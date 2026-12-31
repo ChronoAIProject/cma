@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -51,2 +51,3 @@
+ pub open spec fn recipient_lookup_result<T>(erasing: bool, port: Option<T>, result: Result<T, DocumentError>) -> bool {
++    if erasing { true } else {
+     match result {
+@@ -56,2 +57,3 @@
+         _ => false,
++    }
+     }

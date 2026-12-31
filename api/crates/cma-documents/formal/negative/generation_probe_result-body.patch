@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -266,3 +266,3 @@
+ pub fn generation_probe(enabled: bool) -> GenerationProbe {
+-    if enabled {
++    if !enabled {
+         GenerationProbe::Read

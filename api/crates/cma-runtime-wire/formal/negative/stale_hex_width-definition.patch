@@ -1,0 +1,7 @@
+--- a/src/stale_turn_evidence_rules_spec.rs
++++ b/src/stale_turn_evidence_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn stale_hex_width(value: Seq<u8>, width: usize, valid: bool) -> bool {
+-    valid == (value.len() == width
++    valid ==> (value.len() == width
+         && (forall |i: int| 0 <= i < value.len() ==> stale_hex_byte(#[trigger] value[i])))

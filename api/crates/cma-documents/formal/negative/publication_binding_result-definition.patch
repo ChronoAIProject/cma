@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -56,4 +56,4 @@
+ ) -> bool {
+-    &&& (result == Ok(true)) == (namespace || flag_present && flag == Some(true))
+-    &&& (result == Ok(false)) == (!namespace && (!flag_present || flag == Some(false)))
++    &&& !namespace ==> ((result == Ok(true)) == (flag_present && flag == Some(true)))
++    &&& !namespace ==> ((result == Ok(false)) == (!flag_present || flag == Some(false)))
+     &&& (result == Err(DocumentError::Corrupt)) == (!namespace && flag_present && flag is None)

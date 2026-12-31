@@ -1,4 +1,12 @@
+mod allocation_midnight;
+mod allocation_revision_chain;
+mod completeness_delivery;
+mod completeness_prefix;
+mod aggregate_rules;
+mod checkpoint_sweep;
+mod quantize;
 mod projection;
+mod projection_batch;
 mod lifecycle;
 mod query_validation;
 mod statement_validation;

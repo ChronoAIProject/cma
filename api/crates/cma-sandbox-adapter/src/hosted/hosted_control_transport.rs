@@ -245,10 +245,19 @@ pub trait HostedControlTransport: Send + Sync {
         ))
     }
 
+    async fn prepare_revive_receiver(
+        &self,
+        _handle: &RuntimeHandle,
+        _receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
+        Ok(None)
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         _handle: &RuntimeHandle,
         _owner: &crate::owner_protocol::SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
         Err(crate::AdapterError::Unsupported(
             "Sandbox ownership exchange is unavailable".into(),

@@ -4,7 +4,10 @@ use std::time::Duration;
 use layer2_core::sandbox::{SandboxPolicy, SandboxPolicySource};
 use layer2_core::{CoreError, PlatformSettingsService, ServiceId, StoreError};
 
-use crate::rules::{automatic_pause_grace, policy_limits, PolicyLimits};
+use crate::rules::{
+    automatic_pause_grace, policy_limits, policy_settings_error, PolicyLimits,
+    SettingsReadFailure, SettingsStoreFailure,
+};
 
 /// Translate every live platform-settings read into the sandbox policy shape.
 pub struct LiveSandboxPolicy {
@@ -75,11 +78,15 @@ impl SandboxPolicySource for LiveSandboxPolicy {
     }
 }
 
-// formal: blocked — Legacy CoreError and StoreError variants and Display conversion | policy_cases::policy_refuses_limits_that_do_not_fit_the_domain_model
+// formal: core — Project the CoreError tag and its exact detail or Display text into the verified retryability rule | rules::policy_settings_error
 fn settings_error(error: CoreError) -> StoreError {
-    match error {
-        CoreError::RuntimeUnavailable(detail) => StoreError::Unavailable(detail),
-        other => StoreError::Malformed(other.to_string()),
+    let observed = match error {
+        CoreError::RuntimeUnavailable(detail) => SettingsReadFailure::RuntimeUnavailable(detail),
+        other => SettingsReadFailure::Other(other.to_string()),
+    };
+    match policy_settings_error(observed) {
+        SettingsStoreFailure::Unavailable(detail) => StoreError::Unavailable(detail),
+        SettingsStoreFailure::Malformed(detail) => StoreError::Malformed(detail),
     }
 }
 

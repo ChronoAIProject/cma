@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn active_key(key: RuntimeSwitchKey, active: bool) -> bool {
+-    active == !(key is RetiredContextRetry)
++    active == true
+ }

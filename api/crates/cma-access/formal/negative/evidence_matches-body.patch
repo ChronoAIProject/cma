@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1382,7 +1382,7 @@
+     organization: &SubjectId,
+     credential: &CredentialContext,
+ ) -> bool {
+-    same_subject(evidence.0, organization) && same_membership_credential(evidence.1, credential)
++    same_subject(evidence.0, organization) || same_membership_credential(evidence.1, credential)
+ }
+
+ // Rule — Identify the first matching membership and determine whether it is unique.

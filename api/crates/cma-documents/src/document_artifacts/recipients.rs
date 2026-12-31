@@ -35,29 +35,28 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — DocumentRecipientDirectory::display_names supplies the map or an error, and BTreeMap::remove reads names using the actual grant subject. grant_views binds every original grant to its ordered output, including missing names.
+    // formal: blocked — DocumentRecipientDirectory::display_names supplies the map or an error, and BTreeMap::remove reads names using the actual grant subject. share_display handles an outage, and grant_views binds every original grant to its ordered output, including missing names.
     pub async fn shares(
         &self,
         caller: &Caller,
         id: &str,
     ) -> Result<Vec<DocumentShareView>, DocumentError> {
         let grants = self.owner(caller, id).await?.shares;
-        let mut names = if let Some(directory) = &self.directory {
+        let read = if let Some(directory) = &self.directory {
             let subjects: Vec<_> = grants
                 .iter()
                 .map(|grant| SubjectId::new(&grant.subject))
                 .collect();
-            match directory.display_names(&subjects).await {
-                Ok(names) => names,
-                Err(_) => {
-                    // The owner can still identify and revoke grants during a directory outage.
-                    tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share display names unavailable");
-                    Default::default()
-                }
-            }
+            Some(directory.display_names(&subjects).await)
         } else {
-            Default::default()
+            None
         };
+        let (names, warn) = crate::rules::share_display(read);
+        if warn {
+            // The owner can still identify and revoke grants during a directory outage.
+            tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share display names unavailable");
+        }
+        let mut names = names.unwrap_or_default();
         let observed = grants
             .into_iter()
             .map(|grant| {
@@ -68,7 +67,7 @@ impl DocumentService {
         Ok(crate::rules::grant_views(observed))
     }
 
-    // formal: blocked — DocumentRecipientDirectory::exact_user and share_recipients supply directory results, and DocumentAccountStanding supplies erasure. recipient_selection prevents fuzzy fallback on an erasing exact hit. fuzzy_recipient gates rows in their supplied order.
+    // formal: blocked — DocumentRecipientDirectory::exact_user and share_recipients supply directory results, and DocumentAccountStanding supplies erasure. exact_recipient_query, exact_recipient_standing and fuzzy_recipient_standing fix the lookup and standing mode. recipient_selection prevents fuzzy fallback on an erasing exact hit. fuzzy_recipient gates rows in their supplied order.
     pub async fn share_recipients(
         &self,
         caller: &Caller,
@@ -79,15 +78,23 @@ impl DocumentService {
         let directory = self.recipient_directory()?;
         // A known subject must be selectable even if it is outside the fuzzy
         // search's length bounds or would fall below its ranked result limit.
-        let hit = if valid_recipient(caller, query) {
+        let hit = if let Some(subject) =
+            crate::rules::exact_recipient_query(caller.subject.as_str(), query)
+        {
             directory
-                .exact_user(&SubjectId::new(query))
+                .exact_user(&SubjectId::new(subject))
                 .await
                 .map_err(directory_error)?
         } else {
             None
         };
-        let erasing = hit.is_some() && self.account_erasing(&SubjectId::new(query), true).await?;
+        let erasing = match crate::rules::exact_recipient_standing(&hit, query) {
+            Some((subject, fresh)) => {
+                self.account_erasing(&SubjectId::new(subject), fresh)
+                    .await?
+            }
+            None => false,
+        };
         if let Some(selected) = crate::rules::recipient_selection(hit, erasing) {
             return Ok(selected.into_iter().map(Into::into).collect());
         }
@@ -97,11 +104,16 @@ impl DocumentService {
             .map_err(directory_error)?;
         let mut recipients = Vec::with_capacity(matches.len());
         for person in matches {
-            if !valid_recipient(caller, person.subject.as_str()) {
+            let Some((subject, fresh)) = crate::rules::fuzzy_recipient_standing(
+                caller.subject.as_str(),
+                person.subject.as_str(),
+            ) else {
                 recipients.push(None);
                 continue;
-            }
-            let erasing = self.account_erasing(&person.subject, false).await?;
+            };
+            let erasing = self
+                .account_erasing(&SubjectId::new(subject), fresh)
+                .await?;
             recipients.push(
                 crate::rules::fuzzy_recipient(
                     caller.subject.as_str(),
@@ -114,7 +126,7 @@ impl DocumentService {
         Ok(crate::rules::ordered_results(recipients))
     }
 
-    // formal: blocked — DocumentAccountStanding::authoritative supplies fresh erasure status and DocumentRecipientDirectory::exact_user supplies registration. grant_admission checks canonicality and refusal priority.
+    // formal: blocked — DocumentAccountStanding::authoritative supplies fresh erasure status and DocumentRecipientDirectory::exact_user supplies registration. recipient_lookup gives erasure precedence over directory access, and grant_admission checks canonicality and registration.
     pub(super) async fn require_share_recipient(
         &self,
         caller: &Caller,
@@ -124,14 +136,16 @@ impl DocumentService {
             return crate::rules::grant_admission(caller.subject.as_str(), subject, false, false);
         }
         let subject = SubjectId::new(subject);
-        let erasing = self.account_erasing(&subject, true).await?;
-        let registered = !erasing
-            && self
-                .recipient_directory()?
-                .exact_user(&subject)
-                .await
-                .map_err(directory_error)?
-                .is_some();
+        let erasing = match self.standing.as_deref() {
+            Some(standing) => standing.authoritative(&subject).await?,
+            None => false,
+        };
+        let directory = crate::rules::recipient_lookup(erasing, self.directory.as_deref())?;
+        let registered = directory
+            .exact_user(&subject)
+            .await
+            .map_err(directory_error)?
+            .is_some();
         crate::rules::grant_admission(
             caller.subject.as_str(),
             subject.as_str(),

@@ -1,0 +1,6 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -79,3 +79,2 @@
+         && owner_coordinates_match(current->Some_0, session->Some_0);
+-    &&& (sample ==> !retired)
+     &&& (sample ==> authorized && required)

@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -210,3 +210,3 @@
+     let cutoff = maturity_cutoff(now);
+-    if legacy_candidate(marker, bound <= cutoff)? {
++    if legacy_candidate(marker, bound < cutoff)? {
+         Ok(Some(LegacyClaim {

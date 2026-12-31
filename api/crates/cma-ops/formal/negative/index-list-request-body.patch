@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -238,3 +238,3 @@
+         collection,
+-        batch_size: 64,
++        batch_size: 63,
+         max_time_ms: 2000,

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -98,3 +98,3 @@
+     &&& result is OwnerRequired ==> owner
+-    &&& result is Unavailable ==> retry
++    &&& result is Unavailable ==> retry || status == Some(600)
+     &&& result is Forbidden ==> !(connect || owner || retry)

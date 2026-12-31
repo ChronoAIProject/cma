@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -46,3 +46,3 @@
+     match result {
+-        Ok(_) => no_duplicates_before(rows, rows.len() as int) && all_valid_before(rows, rows.len() as int),
++        Ok(_) => true,
+         Err(RegistryRefusal::Duplicate(index)) => 1 <= index < rows.len()

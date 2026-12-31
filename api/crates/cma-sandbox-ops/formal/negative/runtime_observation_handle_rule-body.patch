@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -231,3 +231,3 @@
+     };
+-    observation_action(no_list, kind, exact)
++    observation_action(no_list, kind, exact || kind == ObservationKind::Found)
+ }

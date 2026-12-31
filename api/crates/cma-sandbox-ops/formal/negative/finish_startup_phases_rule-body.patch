@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -767,3 +767,3 @@
+ ) -> StartupPhaseDurations {
+-    before.open_conversation_ms = Some((elapsed % (u64::MAX as u128 + 1)) as u64);
++    before.open_conversation_ms = Some(elapsed.min(u64::MAX as u128) as u64);
+     before

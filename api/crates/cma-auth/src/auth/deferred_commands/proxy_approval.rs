@@ -85,29 +85,48 @@ impl AuthState {
                 .await
                 .map_err(owner_error)?;
             if let Some(key) = key {
-                let AuthMode::Provider { base_url, .. } = &self.mode else {
-                    return Err(Error::Forbidden);
-                };
-                let cma = self
-                    .agent_key_service_id
-                    .as_deref()
-                    .ok_or(Error::Forbidden)?;
-                KeyIssuer::new(self.http.clone(), base_url, "scope-verification")
-                    .approval_scope(owner, token.expose(), &key.key_id, services, cma, requested)
-                    .await
-                    .map_err(|error| match error {
-                        KeyIssuerError::ServiceNotGranted(_) | KeyIssuerError::Refused(409) => {
-                            Error::ServiceConnectionRequired
-                        }
-                        KeyIssuerError::Refused(401) => Error::OwnerAuthorityRequired,
-                        KeyIssuerError::Unavailable(_)
-                        | KeyIssuerError::Refused(429 | 500..=599) => Error::Unavailable,
-                        _ => Error::Forbidden,
-                    })?;
+                self.check_approval_scope(owner, token.expose(), &key.key_id, services, requested)
+                    .await?;
             }
             Ok(authority)
         })
         .await
         .map_err(|_| Error::Unavailable)?
+    }
+
+    // formal: core — Verify the issuer's scope and classify its response. | account_access_rules::approval_scope_refusal
+    pub(in crate::auth) async fn check_approval_scope(
+        &self,
+        owner: &layer2_core::SubjectId,
+        token: &str,
+        key_id: &str,
+        services: &[ServiceId],
+        requested: &[String],
+    ) -> Result<(), Error> {
+        let AuthMode::Provider { base_url, .. } = &self.mode else {
+            return Err(Error::Forbidden);
+        };
+        let cma = self
+            .agent_key_service_id
+            .as_deref()
+            .ok_or(Error::Forbidden)?;
+        KeyIssuer::new(self.http.clone(), base_url, "scope-verification")
+            .approval_scope(owner, token, key_id, services, cma, requested)
+            .await
+            .map_err(|error| {
+                use crate::account_access_rules::{approval_scope_refusal, ApprovalScopeRefusal};
+                let missing_grant = matches!(&error, KeyIssuerError::ServiceNotGranted(_));
+                let unavailable = matches!(&error, KeyIssuerError::Unavailable(_));
+                let status = match error {
+                    KeyIssuerError::Refused(status) => Some(status),
+                    _ => None,
+                };
+                match approval_scope_refusal(missing_grant, unavailable, status) {
+                    ApprovalScopeRefusal::ConnectionRequired => Error::ServiceConnectionRequired,
+                    ApprovalScopeRefusal::OwnerRequired => Error::OwnerAuthorityRequired,
+                    ApprovalScopeRefusal::Unavailable => Error::Unavailable,
+                    ApprovalScopeRefusal::Forbidden => Error::Forbidden,
+                }
+            })
     }
 }

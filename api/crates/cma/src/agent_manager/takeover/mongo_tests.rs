@@ -42,6 +42,7 @@ impl SandboxEpochReceiver for ExactReceiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.challenges.fetch_add(1, Ordering::Relaxed);
         assert_eq!(handle, &self.handle);

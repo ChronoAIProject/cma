@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -134,3 +134,3 @@
+ pub open spec fn document_charge_probe_result(object: Option<bool>, result: DocumentChargeProbe) -> bool {
+-    (result is Read) == (object is None)
++    (result is Read) ==> (object is None)
+ }

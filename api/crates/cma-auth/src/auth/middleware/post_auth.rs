@@ -23,7 +23,7 @@ pub(super) struct PostAuthInput {
     path: String,
     matched_path: Option<String>,
     audit_actor: Option<VerifiedActor>,
-    owner_session: bool,
+    deletion_access: bool,
     personal_sandbox_list: bool,
     deferred_sandbox_delete: bool,
     deferred_direct_command: bool,
@@ -35,7 +35,7 @@ impl PostAuthInput {
         auth: &AuthState,
         request: &Request,
         resolved: &RequestAuth,
-        owner_session: bool,
+        deletion_access: bool,
         verified_proxy: bool,
     ) -> Self {
         let matched_path = request
@@ -80,7 +80,7 @@ impl PostAuthInput {
             path: request.uri().path().to_owned(),
             matched_path,
             audit_actor: verified_audit_actor(auth, request, resolved, verified_proxy),
-            owner_session,
+            deletion_access,
             personal_sandbox_list,
             deferred_sandbox_delete,
             deferred_direct_command,
@@ -99,7 +99,7 @@ pub(super) async fn verify(
         path,
         matched_path,
         audit_actor,
-        owner_session,
+        deletion_access,
         personal_sandbox_list,
         deferred_sandbox_delete,
         deferred_direct_command,
@@ -118,7 +118,7 @@ pub(super) async fn verify(
                         &path,
                         matched_path,
                         &resolved.subject,
-                        owner_session,
+                        deletion_access,
                         false,
                     )
                     .await?;
@@ -171,7 +171,7 @@ pub(super) async fn verify(
                         &path,
                         matched_path,
                         &resolved.subject,
-                        owner_session,
+                        deletion_access,
                         false,
                     )
                     .await?;
@@ -192,7 +192,7 @@ pub(super) async fn verify(
             &path,
             matched_path,
             &resolved.subject,
-            owner_session,
+            deletion_access,
             personal_sandbox_list,
         ),
         async {

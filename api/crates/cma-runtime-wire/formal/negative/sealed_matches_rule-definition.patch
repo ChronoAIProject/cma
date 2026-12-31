@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -160,3 +160,3 @@
+ {
+-    if seal.version != 1 { !result } else { stale_target_match_observed(seal, target, parse, hash, result) }
++    if seal.version != 1 { true } else { stale_target_match_observed(seal, target, parse, hash, result) }
+ }

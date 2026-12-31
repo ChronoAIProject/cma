@@ -455,7 +455,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -481,7 +481,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -1142,7 +1142,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -1176,7 +1176,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -1685,7 +1685,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -1711,7 +1711,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -2256,7 +2256,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"
@@ -2282,7 +2282,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/guild-share-owner-session-required",
           "title": "guild share owner session required",
           "status": 403,
-          "detail": "Guild shares require a verified personal sign-in.",
+          "detail": "Guild shares require a verified personal sign-in or a direct personal agent key.",
           "code": "guild_share_owner_session_required"
         },
         "bodyKind": "json"

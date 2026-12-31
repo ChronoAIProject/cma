@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1259,3 +1259,3 @@
+     );
+-    if nonblank {
++    if nonblank || text.len() == 0 {
+         Some(text)

@@ -39,7 +39,7 @@ impl Drop for DeferredOpeningStanding {
 impl DeferredOpeningStanding {
     // formal: core — Match both the exact standing source and the subject. | rules::opening_covers
     pub fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
-        crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
+        crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject, subject)
     }
 
     // formal: blocked — Resolve at most once and publish only a successful opening. | task result | opening_task selects the exact pending task or a direct check. joined_opening and opening_to_publish prove join failure mapping and publication selection. tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle implement synchronization and polling. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
@@ -68,11 +68,11 @@ tokio::task_local! {
     static DEFERRED_OPENING_STANDING: Arc<DeferredOpeningStanding>;
 }
 
-// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | Tokio LocalKey::try_with supplies the scoped object. claim_standing proves the subject gate and success for an unconsumed old value. AtomicBool::swap linearizes that transition. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Claim a matching in-scope subject exactly once. | Tokio LocalKey and AtomicBool | claim_standing compares both SubjectIds before consuming the claim and returns success for an unconsumed old value. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpeningStanding>> {
     DEFERRED_OPENING_STANDING
         .try_with(|deferred| {
-            crate::rules::claim_standing(&deferred.subject == subject, || {
+            crate::rules::claim_standing(&deferred.subject, subject, || {
                 deferred.consumed.swap(true, Ordering::SeqCst)
             })
             .then(|| deferred.clone())

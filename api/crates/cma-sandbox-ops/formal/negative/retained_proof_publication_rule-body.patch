@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1050,3 +1050,3 @@
+ pub fn retained_proof_publication(reopening: bool) -> bool {
+-    reopening
++    !reopening
+ }

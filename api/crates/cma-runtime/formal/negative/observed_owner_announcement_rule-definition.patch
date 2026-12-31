@@ -1,0 +1,7 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -67,4 +67,2 @@
+     };
+-    &&& (result && current is Some && incoming.epoch == current->Some_0.epoch
+-        ==> owner_coordinates_match(current->Some_0, incoming) && revoked && !previous_revoked)
+     &&& (result && (current is None || incoming.epoch != current->Some_0.epoch) ==> advances)

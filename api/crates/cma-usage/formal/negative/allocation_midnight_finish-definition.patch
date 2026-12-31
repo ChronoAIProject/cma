@@ -1,0 +1,9 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -112,5 +112,5 @@
+     &&& after.at_start == before.at_start
+     &&& after.observed == before.observed
+     &&& after.tail_revision == before.tail_revision
+-    &&& appended_span(before.at_start, before.observed, None, after.with_start)
++    &&& true
+ }

@@ -181,6 +181,20 @@ impl ProviderHostedControlTransport {
         let exchange = async {
             if endpoint.native_binding().is_some() {
                 let endpoint = endpoint.clone().for_mutation(mutation);
+                let mut body = body;
+                if matches!(mutation, Some(HostedMutation::RestoreAndReopen(_))) {
+                    if let Some(reply) = ownership::send_prepared_revive_reopen(
+                        self,
+                        &endpoint,
+                        &url,
+                        &mut body,
+                        response_limit,
+                    )
+                    .await?
+                    {
+                        return Ok(reply);
+                    }
+                }
                 let open = matches!(mutation, Some(HostedMutation::OpenComplete(_)));
                 return self
                     .native_mutation_http(&endpoint, url, body, response_limit, (lane, class), open)
@@ -472,6 +486,7 @@ pub(super) fn attachment_settings() -> HostedAgentOpenSettings {
         open_completion: None,
         context_refresh: None,
         permission_mode: None,
+        retained_settings: None,
         own_credential: false,
         channel_tool: None,
         provider_tool: None,

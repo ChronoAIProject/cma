@@ -1,5 +1,6 @@
 //! Transfer only actual, durable preparation receipts after one fresh native observation.
 use super::*;
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use cma_sandbox_ops::workspace_worker::prepared::{
     accepts_prepared_completion, inspect_prepared, transfer_is_eligible,
 };
@@ -82,6 +83,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(workspace, End::Succeeded);
         Ok(())
     }
 }

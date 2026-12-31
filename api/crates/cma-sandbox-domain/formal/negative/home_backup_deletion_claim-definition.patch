@@ -1,0 +1,11 @@
+--- a/src/home_backup/deletion_spec.rs
++++ b/src/home_backup/deletion_spec.rs
+@@ -38,6 +38,8 @@
+         *result == Err(HomeBackupError::Invalid("noncanonical timestamp"))
+     } else if !authority {
+         *result == Err(HomeBackupError::Conflict)
++            || mode is Erasure && lease.fence != record.next_fence
++                && *result == Err(HomeBackupError::Exhausted)
+     } else if until is None {
+         *result == Err(HomeBackupError::Invalid("noncanonical timestamp"))
+     } else if until->Some_0 <= now {

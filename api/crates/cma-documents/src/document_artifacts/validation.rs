@@ -11,45 +11,39 @@ impl StoredDocument {
         crate::rules::reader_priority(checked, measured, self.shares.len(), self.links.len())
     }
 
-    // formal: blocked — RFC3339 parsing, Unicode lowercase, SHA-256 key generation and BTreeMap::len supply observations. stored_owner_title requires owner access and the actual normalized title. stored_history, grant_set, stored_links and stored_comments check the original collections.
+    // formal: blocked — RFC3339 parsing, Unicode lowercase, SHA-256 key generation and BTreeMap::len supply observations. stored_document_metadata combines owner access, the actual normalized title, shape and timestamp checks. stored_document_collections requires all collection checks. stored_history, grant_set, stored_links and stored_comments check the original collections.
     fn validate_fields(&self) -> Result<(), DocumentError> {
         let m = &self.metadata;
-        if !crate::rules::stored_origin(
+        crate::rules::stored_document_metadata(
+            m,
+            &self.title_search,
+            &m.title.to_lowercase(),
             self.runtime_author_agent_id.as_deref(),
-            m.origin_agent_id.as_deref(),
-        ) {
-            return Err(DocumentError::Corrupt);
-        }
-        if !valid_id(&m.id, "doc_")
-            || !types::valid_subject(&m.owner_subject)
-            || !types::valid_title(&m.title)
-            || !crate::rules::stored_owner_title(m, &self.title_search, &m.title.to_lowercase())
-            || !crate::rules::stored_counts(
-                m.revision,
-                m.source_revision,
-                self.revisions.len(),
-                self.shares.len(),
-                self.links.len(),
-                self.comments.len(),
-                self.receipts.len(),
-            )
-            || crate::seconds_from_rfc3339(&m.created_at).is_none()
-            || crate::seconds_from_rfc3339(&m.updated_at).is_none()
-        {
-            return Err(DocumentError::Corrupt);
-        }
+            crate::rules::StoredDocumentCollections {
+                history: &self.revisions,
+                grants: &self.shares,
+                links: &self.links,
+                comments: &self.comments,
+                receipts: self.receipts.len(),
+            },
+            (
+                crate::seconds_from_rfc3339(&m.created_at),
+                crate::seconds_from_rfc3339(&m.updated_at),
+            ),
+        )?;
         let keys: Vec<_> = self
             .revisions
             .iter()
             .map(|row| service::object_key(&m.owner_subject, &m.id, &row.metadata.sha256))
             .collect();
-        if !crate::rules::stored_history(m, &self.revisions, &keys)
-            || !crate::rules::grant_set(&self.shares, &m.owner_subject)
-            || !crate::rules::stored_links(&self.links)
-            || !crate::rules::stored_comments(&self.comments, &self.revisions)
-        {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::stored_document_collections(
+            m,
+            &self.revisions,
+            &keys,
+            &self.shares,
+            &self.links,
+            &self.comments,
+        )?;
         // Each removed grant/link releases enough space for its revoke receipt.
         // The absolute ceiling remains below 13 MiB, including all reserves.
         Ok(())

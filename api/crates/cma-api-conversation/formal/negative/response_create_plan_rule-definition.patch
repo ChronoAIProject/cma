@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -695,3 +695,3 @@
+                 && stream && conversation == Err(reason),
+-            Err(ResponseCreateRefusal::Model) => previous.is_ok() && all_fields && stream
++            Err(ResponseCreateRefusal::Model) => previous.is_ok() && all_fields
+                 && conversation.is_ok() && model == Some(None),

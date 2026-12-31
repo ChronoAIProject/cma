@@ -20,3 +20,11 @@ pub fn translate_permission_selection(selected: bool, option: Option<&str>) -> &
     }
     "cancel"
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observed_permission_rule(outcome, option, result),
+))]
+pub fn translate_observed_permission(outcome: Option<&str>, option: Option<&str>) -> &'static str {
+    let selected = matches!(outcome, Some(value) if value == "selected");
+    translate_permission_selection(selected, option)
+}

@@ -6,10 +6,9 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
-    Extension, Router,
+    Router,
 };
 use layer2_core::{
-    account_deletion::OwnerSessionAuthority,
     sandbox::{
         privacy_export::{PrivacyExport, PrivacyExportError},
         AgentReadError, AgentTranscriptPageRequest,
@@ -19,7 +18,10 @@ use layer2_core::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::{AuthMethod, AuthenticatedCaller};
+use super::account_deletion::AccountReader;
+use crate::AuthenticatedCaller;
+#[cfg(test)]
+use {axum::Extension, layer2_core::account_deletion::OwnerSessionAuthority};
 
 mod package;
 #[cfg(test)]
@@ -65,11 +67,12 @@ struct Inventory<'a> {
 async fn inventory(
     State(service): State<Arc<PrivacyExport>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
     query: Result<Query<InventoryQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Problem> {
-    let authority = owner_authority(method, authority.as_ref())?;
+    let authority = authority
+        .as_ref()
+        .ok_or(PrivacyExportError::OwnerSessionRequired)?;
     let Query(query) = query.map_err(|_| Problem::Invalid)?;
     if query
         .cursor
@@ -121,12 +124,13 @@ struct TranscriptQuery {
 async fn transcript(
     State(service): State<Arc<PrivacyExport>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
     Path(id): Path<String>,
     query: Result<Query<TranscriptQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Problem> {
-    let authority = owner_authority(method, authority.as_ref())?;
+    let authority = authority
+        .as_ref()
+        .ok_or(PrivacyExportError::OwnerSessionRequired)?;
     let Query(query) = query.map_err(|_| Problem::Invalid)?;
     if !valid_id(&id) || !valid_continuation(&id, &query) {
         return Err(Problem::Invalid);
@@ -165,17 +169,6 @@ fn valid_continuation(id: &str, query: &TranscriptQuery) -> bool {
 
 fn valid_id(value: &str) -> bool {
     super::is_embed_identifier(value)
-}
-
-fn owner_authority(
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<&Extension<OwnerSessionAuthority>>,
-) -> Result<&OwnerSessionAuthority, Problem> {
-    crate::owner_session_authority(
-        method.is_some(),
-        authority.map(|Extension(authority)| authority),
-    )
-    .ok_or(Problem::Domain(PrivacyExportError::OwnerSessionRequired))
 }
 
 fn encode(value: &impl Serialize) -> Result<Vec<u8>, Problem> {

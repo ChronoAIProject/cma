@@ -1,0 +1,10 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -49,2 +49,3 @@
+ ) -> bool {
++    if sample is Equal { true } else {
+     let usable = remaining is Some && remaining->Some_0 > 60_000_000_000;
+@@ -54,2 +55,3 @@
+         else { Ok((usable, start)) }
++    }
+ }

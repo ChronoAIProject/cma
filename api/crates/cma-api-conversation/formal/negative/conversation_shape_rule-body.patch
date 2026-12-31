@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1271,3 +1271,3 @@
+         DecodedConversation::Text(text) => Some(text),
+-        DecodedConversation::Object { fields: 1, id } => id,
++        DecodedConversation::Object { fields: 1 | 2, id } => id,
+         _ => None,

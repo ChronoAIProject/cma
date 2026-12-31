@@ -1,0 +1,9 @@
+--- a/src/upstream_route_spec.rs
++++ b/src/upstream_route_spec.rs
+@@ -95,4 +95,2 @@
+-    &&& result.1@ == (seq![b'/'] + suffix@) + (match query {
+-        Some(query) => seq![b'?'] + query@,
+-        None => Seq::empty(),
+-    })
++    &&& query is None ==> result.1@ == seq![b'/'] + suffix@
++    &&& query matches Some(raw) ==> result.1@.len() == suffix@.len() + 2 + raw@.len()

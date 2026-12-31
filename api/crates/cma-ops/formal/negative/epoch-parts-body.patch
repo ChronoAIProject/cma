@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -363,3 +363,3 @@
+     Some(EpochParts {
+-        before_epoch,
++        before_epoch: false,
+         seconds: seconds as u64,

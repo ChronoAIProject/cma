@@ -193,7 +193,7 @@ async fn confirm_on_port(
     owner: &SandboxTransportOwner,
 ) -> ConfirmedSandboxReceiver {
     let started = Instant::now();
-    let challenge = port.challenge(handle, owner).await.unwrap();
+    let challenge = port.challenge(handle, owner, false).await.unwrap();
     let valid_until = started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let acknowledgement = port
         .confirm(
@@ -209,6 +209,7 @@ async fn confirm_on_port(
         handle: handle.clone(),
         acknowledgement,
         valid_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     }
 }
 
@@ -229,6 +230,7 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
                 owner: fixture_owner(1),
             },
             valid_until: expires,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         };
         let output = send_while_authorized(
             &receiver,
@@ -274,7 +276,7 @@ async fn in_flight_renewal_keeps_receiver_effect_alive_past_single_lease() {
         move |previous| async move {
             renewals_ref.fetch_add(1, Ordering::SeqCst);
             let renewed = confirm_on_port(port_ref, handle_ref, owner_ref).await;
-            validate_renewed_receiver(receiver_ref, &renewed, previous, true)
+            receiver_ref.renewed_deadline_for_test(&renewed, previous, true)
         },
     )
     .await;
@@ -336,7 +338,7 @@ async fn failed_in_flight_renewal_promptly_aborts_receiver_effect() {
                 return None;
             }
             let renewed = confirm_on_port(port_ref, handle_ref, owner_ref).await;
-            validate_renewed_receiver(receiver_ref, &renewed, previous, true)
+            receiver_ref.renewed_deadline_for_test(&renewed, previous, true)
         },
     )
     .await;
@@ -358,41 +360,41 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
             owner: fixture_owner(1),
         },
         valid_until: now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS),
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     let next_until = now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS + 333);
     let matching = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&matching, pinned.valid_until, true),
         Some(next_until)
     );
     assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, pinned.valid_until, false),
-        None
-    );
-    assert_eq!(
-        validate_renewed_receiver(&pinned, &matching, now, true),
+        pinned.renewed_deadline_for_test(&matching, pinned.valid_until, false),
         None
     );
     let unchanged_deadline = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: pinned.valid_until,
+        lease: pinned.lease,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &unchanged_deadline, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&unchanged_deadline, pinned.valid_until, true),
         Some(pinned.valid_until)
     );
     let expired_new = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: now,
+        lease: pinned.lease,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &expired_new, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&expired_new, pinned.valid_until, true),
         None
     );
     let mut changed_generation = pinned.acknowledgement.clone();
@@ -401,29 +403,33 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: handle.clone(),
         acknowledgement: changed_generation,
         valid_until: next_until,
+        lease: pinned.lease,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &renewed_generation, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&renewed_generation, pinned.valid_until, true),
         None
     );
+    assert_eq!(pinned.renewed_deadline_for_test(&matching, now, true), None);
     let different_epoch = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: SandboxOwnerAcknowledgement {
             owner: fixture_owner(2),
         },
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &different_epoch, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&different_epoch, pinned.valid_until, true),
         None
     );
     let different_handle = ConfirmedSandboxReceiver {
         handle: RuntimeHandle::new("other-runtime"),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
-        validate_renewed_receiver(&pinned, &different_handle, pinned.valid_until, true),
+        pinned.renewed_deadline_for_test(&different_handle, pinned.valid_until, true),
         None
     );
 }
@@ -630,6 +636,18 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         .await
         .is_none());
     assert!(reads.lock().unwrap().is_empty());
+    assert!(scope
+        .confirm_committed_receiver(&claim, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        *reads.lock().unwrap(),
+        ["aggregate", "aggregate", "aggregate"],
+        "fresh confirmation retains all three observations",
+    );
+
+    reads.lock().unwrap().clear();
     let renewed = scope
         .renew_receiver(&claim, &pinned, pinned.valid_until)
         .await
@@ -637,7 +655,8 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
     assert!(renewed > pinned.valid_until);
     assert_eq!(
         *reads.lock().unwrap(),
-        ["aggregate", "aggregate", "aggregate"]
+        ["aggregate", "aggregate"],
+        "the pinned renewal observes the exact operation before and after the HTTP exchange",
     );
 
     *scope.initial_receiver.lock().unwrap() = Some(pinned);
@@ -950,4 +969,89 @@ async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() 
     assert!(authorizes_operation(&claim, &cold));
     claim.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
     assert!(!authorizes_operation(&claim, &cold));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn late_revive_acquisition_refreshes_the_committed_operation_under_its_hard_stop() {
+    use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
+    use mongodb::bson::{self, doc, DateTime, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("cma_late_revive_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>("sandboxes");
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let handle = RuntimeHandle::new("fixture-runtime");
+    let mut owner = fixture_owner(1);
+    owner.instance_id = "a".into();
+    owner.runtime.sandbox_id = candidate.id.to_string();
+    let mut claim = OperationContext {
+        sandbox_id: candidate.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            owner.instance_id.clone(),
+            DateTime::now().timestamp_millis(),
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: handle.0.clone(),
+            boot_id: "old-boot".into(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    let custody = Arc::new(DurableSandboxReceiverCustody::new(
+        Arc::new(MongoOperationGrant {
+            store: store.clone(),
+            routing: routing.clone(),
+        }),
+        Arc::new(ReceiverGatePort::new(handle)),
+    ));
+
+    for hard_stop in [false, true] {
+        let now = DateTime::now().timestamp_millis();
+        claim.lease.lease_until_ms = now + if hard_stop { 900 } else { 1_500 };
+        claim.lease.deadline_at_ms = now + if hard_stop { 900 } else { 10_000 };
+        let row = doc! {
+            "_id": candidate.id.as_str(), "status": "reviving",
+            "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
+            "runtime_generation": 1_i64,
+            "op_lease": bson::serialize_to_document(&claim.lease).unwrap(),
+            "op_quiescence_target": bson::serialize_to_document(&claim.quiescence_target).unwrap(),
+        };
+        rows.replace_one(doc! {"_id": candidate.id.as_str()}, row)
+            .upsert(true)
+            .await
+            .unwrap();
+        let scope = ReceiverScope {
+            routing: routing.clone(),
+            candidate: candidate.clone(),
+            claim: claim.clone(),
+            store: store.clone(),
+            custody: custody.clone(),
+            stopped: None,
+            provider_replay: None,
+            initial_receiver: Arc::default(),
+        };
+        let refreshed = scope.refresh_revive_acquisition(&claim).await.unwrap();
+        if hard_stop {
+            assert!(refreshed.is_none());
+        } else {
+            let refreshed = refreshed.expect("the short late claim is extended before challenge");
+            assert!(refreshed.lease.lease_until_ms > claim.lease.lease_until_ms);
+            assert_eq!(refreshed.lease.deadline_at_ms, claim.lease.deadline_at_ms);
+            assert!(acquire::renews_operation(&refreshed, &claim));
+        }
+    }
+    db.drop().await.unwrap();
 }

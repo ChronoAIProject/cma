@@ -10,6 +10,7 @@ pub mod drain_episode;
 pub mod memory_effect;
 pub mod memory_write;
 pub mod receiver;
+pub mod receiver_renewal;
 pub mod routing;
 pub mod transaction;
 pub mod writer;

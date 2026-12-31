@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct Accumulator {
     pub allocation: AllocatedPeriod,
+    continuity: Option<allocation::Continuity>,
     pub expectations: Vec<allocation::Expectation>,
     pub metrics: [Aggregate; 3],
     pub buckets: [BTreeMap<u64, series::Bucket>; 3],
@@ -15,6 +16,7 @@ impl Default for Accumulator {
                 complete: true,
                 ..Default::default()
             },
+            continuity: None,
             expectations: Vec::new(),
             metrics: Default::default(),
             buckets: Default::default(),
@@ -22,6 +24,13 @@ impl Default for Accumulator {
     }
 }
 impl Accumulator {
+    pub fn add_allocation(&mut self, projection: allocation::Projection) {
+        projection.merge_into(
+            &mut self.allocation,
+            &mut self.continuity,
+            &mut self.expectations,
+        );
+    }
     pub fn add(&mut self, minutes: &[Minute], query: &ReportQuery, range: Range) {
         for (metric, total) in [Metric::Cpu, Metric::Memory, Metric::Disk]
             .into_iter()

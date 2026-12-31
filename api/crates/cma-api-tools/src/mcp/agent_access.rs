@@ -19,8 +19,8 @@ use serde_json::{json, Value};
 
 use crate::request_rules::{
     accept_headers, authentication_refusal, capability_offset, classify_frame,
-    document_request_body_limit, is_document_tool_call, valid_rpc_id, AuthRefusal, Frame,
-    HeaderRefusal, RpcId,
+    document_request_body_limit, is_document_tool_call, valid_rpc_id, AccessErrorKind, AuthRefusal,
+    Frame, HeaderRefusal, RpcId,
 };
 use crate::ProblemRenderer;
 
@@ -324,11 +324,28 @@ fn unauthorized() -> Response {
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     response
 }
+// formal: no decision — Carry each AgentAccessError discriminant to the identical wire-planning tag.
+fn access_error_kind(error: &AgentAccessError) -> AccessErrorKind {
+    match error {
+        AgentAccessError::AccountDeletionInProgress => AccessErrorKind::AccountDeletionInProgress,
+        AgentAccessError::NotFound => AccessErrorKind::NotFound,
+        AgentAccessError::Forbidden => AccessErrorKind::Forbidden,
+        AgentAccessError::OwnerAuthorityRequired => AccessErrorKind::OwnerAuthorityRequired,
+        AgentAccessError::ServiceConnectionRequired => AccessErrorKind::ServiceConnectionRequired,
+        AgentAccessError::Invalid => AccessErrorKind::Invalid,
+        AgentAccessError::Conflict => AccessErrorKind::Conflict,
+        AgentAccessError::StaleGithubApproval => AccessErrorKind::StaleGithubApproval,
+        AgentAccessError::CatalogUnlisted => AccessErrorKind::CatalogUnlisted,
+        AgentAccessError::CatalogChanged => AccessErrorKind::CatalogChanged,
+        AgentAccessError::CatalogSlugCollision => AccessErrorKind::CatalogSlugCollision,
+        AgentAccessError::CatalogUnavailable => AccessErrorKind::CatalogUnavailable,
+        AgentAccessError::Unavailable => AccessErrorKind::Unavailable,
+    }
+}
+
+// formal: core — Render the selected authentication refusal through Axum. | request_rules::authentication_refusal
 fn auth_error(problems: ProblemRenderer, error: AgentAccessError) -> Response {
-    match authentication_refusal(
-        matches!(error, AgentAccessError::AccountDeletionInProgress),
-        matches!(error, AgentAccessError::Unavailable),
-    ) {
+    match authentication_refusal(access_error_kind(&error)) {
         AuthRefusal::AccountDeletion => (problems.response)(
             StatusCode::FORBIDDEN,
             (problems.document)(

@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules_spec.rs
++++ b/src/runtime_proof_rules_spec.rs
+@@ -40,3 +40,3 @@
+         && forall|other: Seq<char>| #[trigger] runtime_proof_live(scope).contains(other)
+-            <==> (present && other == id@)
++            <==> other == id@ && (present || runtime_proof_live(scope).contains(id@))
+ }

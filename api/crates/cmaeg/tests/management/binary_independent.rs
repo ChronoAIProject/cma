@@ -1,5 +1,5 @@
 //! The production composition keeps Console and media enabled over Gateway Mongo.
-use super::binary_support::{assert_no_secrets, free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{assert_no_secrets, EphemeralGateway, MountedSecrets};
 use super::*;
 use fake_nyxid::console as oauth;
 
@@ -7,13 +7,11 @@ use fake_nyxid::console as oauth;
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn independent_records_preserve_console_media_and_portal_authority() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
-    let cma = FakeCma::start(false).await;
+    let mut cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
-    let address = free_address();
-    let base = format!("http://{address}");
     let log = files.dir.join("trace.log");
-    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     let database =
         database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
             .await;
@@ -24,7 +22,8 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
         .env("CMAEG_CONSOLE_ENABLED", "true")
         .env("CMAEG_CONSOLE_CLIENT_ID", oauth::CLIENT_ID)
         .env("CMAEG_CONSOLE_CLIENT_SECRET", oauth::CLIENT_SECRET);
-    let mut child = spawn_ready(command, &address, &log).await;
+    let gateway = EphemeralGateway::start(command, &log).await;
+    let base = gateway.base.clone();
     let http = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -48,7 +47,7 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
     assert_eq!(head.status(), 200);
     assert!(head.bytes().await.unwrap().is_empty());
     // The old Agent Manager record server is unavailable for the entire journey.
-    cma.close().await;
+    cma.stop_and_refuse().await;
     let mut body = create_body();
     body["record_id"] = uuid::Uuid::new_v4().to_string().into();
     let created = http
@@ -152,8 +151,8 @@ async fn independent_records_preserve_console_media_and_portal_authority() {
             .status(),
         404
     );
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
+    gateway.shutdown().await;
+    cma.close().await;
     let output = std::fs::read_to_string(log).unwrap();
     assert_no_secrets(&output);
     let events: Vec<_> = output

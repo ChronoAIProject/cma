@@ -144,6 +144,15 @@ async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
     }
 }
 
+struct NoOutsideKeys;
+
+#[async_trait::async_trait]
+impl layer1_public::rest::SubscriptionKeyStore for NoOutsideKeys {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
 struct Targets {
     reads: AtomicUsize,
     refuse: bool,
@@ -332,6 +341,7 @@ fn fixture(
     });
     let browser = BrowserConnections::new(
         targets.clone(),
+        Arc::new(NoOutsideKeys),
         broker.clone(),
         subscriptions,
         None,
@@ -352,6 +362,7 @@ fn request(path: &str, body: Value) -> Request<Body> {
             caller: Caller::new(SubjectId::new("owner"), Authorization::none()),
             credential_source: CredentialSource::Retained,
             session_owner: Some(SubjectId::new("owner")),
+            credential: None,
         }))
         .body(Body::from(body.to_string()))
         .unwrap()
@@ -645,6 +656,26 @@ async fn start_refusals_keep_wire_problem_and_provider_order() {
         assert_eq!(targets.reads.load(Ordering::SeqCst), reads);
         assert_eq!(broker.creates.load(Ordering::SeqCst), creates);
     }
+    for url in [
+        "https://user@login.example.test/device",
+        "https://user:password@login.example.test/device",
+    ] {
+        let auth = contract_auth(
+            http_projection_fixture::PROJECTION,
+            "https://provider.example.test",
+        );
+        let (router, targets, broker) = fixture(auth, false, url);
+        let response = router
+            .oneshot(request(
+                "/auth/connections/start",
+                json!({"target":target,"service_id":"api-example","intent_id":INTENT}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(targets.reads.load(Ordering::SeqCst), 1);
+        assert_eq!(broker.creates.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]
@@ -657,6 +688,7 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
     let (router, targets, _) = fixture(auth.clone(), true, "https://login.example.test/device");
     for (target, purpose, capability, authority, status, reads) in [
         ("agent", None, true, "other", StatusCode::FORBIDDEN, 0),
+        ("agent", None, true, "owner ", StatusCode::FORBIDDEN, 0),
         (
             "sandbox",
             Some("skill_catalog"),
@@ -701,6 +733,7 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
                 caller: Caller::new(SubjectId::new("owner"), authorization),
                 credential_source: CredentialSource::Retained,
                 session_owner: Some(SubjectId::new(authority)),
+                credential: None,
             }));
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status);
@@ -880,4 +913,34 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
         }
         assert_eq!(broker.descriptions.load(Ordering::SeqCst), descriptions);
     }
+}
+
+#[tokio::test]
+async fn saturated_subscription_revision_matches_the_compiler_overflow_policy() {
+    const INTENT: &str = "00000000-0000-4000-8000-000000000001";
+    let (subscriptions, store, owner) = subscription();
+    store.0.lock().unwrap().revision = u64::MAX;
+    let original = std::panic::catch_unwind(|| std::hint::black_box(u64::MAX) + 1);
+    let cancelled = tokio::spawn(async move { subscriptions.cancel(&owner, INTENT).await }).await;
+
+    match original {
+        Ok(next) => {
+            assert_eq!(cancelled.unwrap(), Ok(()));
+            assert_eq!(store.0.lock().unwrap().revision, next);
+        }
+        Err(_) => {
+            assert!(cancelled.unwrap_err().is_panic());
+            assert_eq!(store.0.lock().unwrap().revision, u64::MAX);
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_subscription_cache_refuses_refresh_before_a_store_write() {
+    let (subscriptions, store, owner) = subscription();
+    assert!(matches!(
+        subscriptions.tokens(&owner, false, None).await,
+        Err(SubscriptionError::SignInRequired)
+    ));
+    assert_eq!(store.0.lock().unwrap().revision, 1);
 }

@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -7,2 +7,3 @@
+ pub open spec fn deletion_owner_read_result<T>(read: Result<T, DocumentError>, result: Result<Option<T>, DocumentError>) -> bool {
++    if read == Err(DocumentError::Unavailable) { true } else {
+     &&& (result == Ok(None)) <==> (read == Err(DocumentError::NotFound))
+@@ -10,2 +11,3 @@
+     &&& read is Err && read->Err_0 != DocumentError::NotFound ==> result == Err(read->Err_0)
++    }
+ }

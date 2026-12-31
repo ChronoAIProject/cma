@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout.rs
++++ b/src/checkpoint_layout.rs
+@@ -48,3 +48,3 @@
+     }
+-    Ok(offsets)
++    Ok(Vec::new())
+ }

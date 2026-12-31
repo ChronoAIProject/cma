@@ -15,6 +15,7 @@ use layer2_core::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::account_deletion::AccountReader;
 use super::idempotency::RequestBody;
 use crate::{AuthMethod, AuthenticatedCaller};
 
@@ -63,16 +64,9 @@ impl From<LegalConsentStatus> for LegalConsent {
 async fn status(
     State(service): State<Arc<LegalConsentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
 ) -> Response {
-    if method.is_some() {
-        return legal_consent_problem(LegalConsentError::RequiresOwnerSession);
-    }
-    match service
-        .status(&caller, authority.as_ref().map(|Extension(value)| value))
-        .await
-    {
+    match service.status(&caller, authority.as_ref()).await {
         Ok(status) => Json(LegalConsent::from(status)).into_response(),
         Err(error) => legal_consent_problem(error),
     }

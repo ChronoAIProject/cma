@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -64,1 +64,1 @@
+-    result <==> reason@ == "complete"@
++    result ==> reason@ == "complete"@

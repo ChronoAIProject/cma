@@ -81,4 +81,12 @@ pub open spec fn reopen_provenance_rule(recorded: Option<ReopenReceiver<'_>>, ob
     result == (recorded.is_some() && reopen_receiver_fields(recorded.unwrap()) == reopen_receiver_fields(observed))
 }
 
+pub open spec fn native_reopen_choice_rule(
+    expected: Option<(u64, &str)>, runtime_operation: &str, fence: u64,
+    application_revision: Option<u64>, active_turn: Option<u64>, result: bool,
+) -> bool {
+    result == (application_revision is None && active_turn is None && expected is Some
+        && expected->Some_0.0 == fence && expected->Some_0.1@ == runtime_operation@)
+}
+
 }

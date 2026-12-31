@@ -1,0 +1,9 @@
+--- a/src/checkpoint_selection_spec.rs
++++ b/src/checkpoint_selection_spec.rs
+@@ -26,4 +26,4 @@
+     &&& (!dir && !link && file ==> kind is File)
+-    &&& (!dir && link && file ==> kind is File)
+-    &&& ((kind is Symlink) <==> (!dir && !file && link))
++    &&& (kind is Symlink ==> !dir && link)
++    &&& (!dir && !file && link ==> kind is Symlink)
+     &&& ((kind is Unsupported) <==> (!dir && !file && !link))

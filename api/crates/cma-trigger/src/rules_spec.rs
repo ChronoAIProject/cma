@@ -67,6 +67,26 @@ pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_l
         && result.visitor_launches_per_day == visitor_limit
 }
 
+pub open spec fn sandbox_wait_result(
+    blocked: LaunchBlock,
+    sandbox: &str,
+    owner: &str,
+    observed: Option<(&str, &str, &str)>,
+    result: SandboxWaitAction,
+) -> bool {
+    let bound = observed is Some
+        && observed->Some_0.0@ == sandbox@
+        && observed->Some_0.1@ == owner@;
+    let status = observed->Some_0.2@;
+    let reviving = bound && blocked is Reviving;
+    let defer = reviving && (status == "paused"@ || status == "reviving"@);
+    let resume = reviving && (status == "active"@ || status == "failed"@
+        || status == "retiring"@ || status == "retired"@);
+    &&& (result is Defer) == defer
+    &&& (result is Resume) == resume
+    &&& (result is RecordBlock) == !(defer || resume)
+}
+
 pub open spec fn boundary_result(paused: bool, blocked: LaunchBlock, result: BoundaryAction) -> bool {
     &&& (result is BlockPaused) == paused
     &&& (result is ResumePaused) == (!paused && blocked is Paused)
@@ -101,6 +121,19 @@ pub open spec fn connection_request_result(service_nonblank: bool, service_len: 
 
 pub open spec fn origin_result(length: usize, web_scheme: bool, host: bool, credentials: bool, query: bool, fragment: bool, root_path: bool, result: bool) -> bool {
     !result == (length > 512 || !web_scheme || !host || credentials || query || fragment || !root_path)
+}
+
+pub open spec fn parsed_referrer_origin_result(
+    length: usize, origin: ParsedReferrerOrigin<'_>, result: bool,
+) -> bool {
+    result == (length <= 512
+        && (origin.scheme@ == "http"@ || origin.scheme@ == "https"@)
+        && origin.host is Some
+        && origin.username@ == ""@
+        && origin.password is None
+        && origin.query is None
+        && origin.fragment is None
+        && (origin.path@ == ""@ || origin.path@ == "/"@))
 }
 
 pub open spec fn hex_byte(byte: u8) -> bool {
@@ -912,6 +945,27 @@ pub open spec fn statistics_key_observations_result(entries: &[(Option<&str>,Opt
 
 pub open spec fn guild_open_use_binding_result(grant: &str, observed: Option<&str>, result: bool) -> bool {
     result == (observed is Some && observed->0@ == grant@)
+}
+
+pub open spec fn guild_access_step_result(wait: Option<GuildAccessWait>, undecided: bool, untold: bool, result: GuildAccessStep) -> bool {
+    &&& (result is Finish) == (wait is None && !undecided && !untold)
+    &&& (result is Resume) == (wait is Some && (!undecided || wait->0.ended || wait->0.now >= wait->0.until))
+}
+
+pub open spec fn guild_access_told_result(granted: bool, noticed: Option<u64>, turn: Option<u64>, result: bool) -> bool {
+    result == (granted && turn is Some && noticed == turn)
+}
+
+pub open spec fn guild_access_made_by_result(additive: bool, sequence: Option<u64>, turn: u64, made: u64, times: (u64, u64), result: bool) -> bool {
+    result == (additive && (sequence is Some ==> sequence->0 >= turn) && times.0 <= made <= times.1)
+}
+
+pub open spec fn guild_access_named_result(requests: usize, result: bool) -> bool {
+    result == (1 <= requests <= 16)
+}
+
+pub open spec fn guild_access_settled_result(said: GuildResumeStanding, result: bool) -> bool {
+    result == (said is Taken || said is Superseded)
 }
 
 pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<u64>, since: Option<&str>, result: GuildApprovalWait) -> bool {

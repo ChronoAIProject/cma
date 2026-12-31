@@ -26,6 +26,7 @@ pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, co
 
 pub open spec fn problem_rule(error: ConnectionError, result: (u16, &'static str, &'static str)) -> bool {
     &&& (error is Forbidden) ==> wire(result, 403, "forbidden", "This account cannot connect services for this operation.")
+    &&& (error is SubscriptionCaller) ==> wire(result, 403, "subscription_sign_in_requires_external_caller", "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.")
     &&& (error is NotFound) ==> wire(result, 404, "connection_target_not_found", "The selected sandbox, profile or session is no longer available.")
     &&& (error is Invalid) ==> wire(result, 422, "invalid_connection_request", "This service is not required by the selected sandbox.")
     &&& (error is Unavailable) ==> wire(result, 503, "connection_unavailable", "The connection could not be verified. Please try again.")
@@ -54,6 +55,51 @@ pub open spec fn handoff_plan_rule<T>(mode: HandoffMode<T>, service: &str, resul
 
 pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
     !result <==> (!https || has_user || has_password)
+}
+
+pub open spec fn browser_service_rule(service: &str, resolved: Seq<&str>, force: bool, accepted: bool) -> bool {
+    accepted <==> (service_selected(service, resolved) && (!force || service@ == "cma:codex-subscription"@))
+}
+
+pub open spec fn browser_handoff_url_rule(scheme: &str, username: &str, password: Option<&str>, accepted: bool) -> bool {
+    accepted <==> (scheme@ == "https"@ && username@.len() == 0 && password is None)
+}
+
+pub open spec fn browser_consent_grant_rule(
+    session: Option<&str>, subject: &str, catalog: bool, agent: bool,
+    agent_access: bool, grant: Option<ConsentGrant>,
+) -> bool {
+    let owns_session = session is Some && session->Some_0@ == subject@;
+    let selected_scope = owns_session && !catalog;
+    let catalog_scope = owns_session && catalog && agent && agent_access;
+    &&& (grant is Some) <==> (selected_scope || catalog_scope)
+    &&& selected_scope ==> match grant {
+        Some(ConsentGrant::ResolvedExcept(excluded)) => excluded@ == "cma:codex-subscription"@,
+        _ => false,
+    }
+    &&& catalog_scope ==> match grant {
+        Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@,
+        _ => false,
+    }
+}
+
+pub open spec fn consent_service_prefix<'a>(resolved: Seq<&'a str>, excluded: &str, length: nat) -> Seq<&'a str>
+    decreases length
+{
+    if length == 0 {
+        Seq::empty()
+    } else {
+        let previous = consent_service_prefix(resolved, excluded, (length - 1) as nat);
+        let service = resolved[length - 1];
+        if service@ == excluded@ { previous } else { previous.push(service) }
+    }
+}
+
+pub open spec fn browser_consent_services_rule<'a>(grant: ConsentGrant, resolved: Seq<&'a str>, selected: Seq<&'a str>) -> bool {
+    match grant {
+        ConsentGrant::Only(service) => selected == seq![service],
+        ConsentGrant::ResolvedExcept(excluded) => selected == consent_service_prefix(resolved, excluded, resolved.len()),
+    }
 }
 
 pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bool) -> bool {
@@ -876,6 +922,69 @@ pub open spec fn native_frame_chunk_rule(
     &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
 }
 
+pub open spec fn native_frame_start_rule<T>(usable: bool, admitted: T, result: Option<T>) -> bool {
+    &&& (result is Some) <==> usable
+    &&& result is Some ==> result == Some(admitted)
+}
+
+pub open spec fn native_frame_remaining_rule(buffer: Seq<u8>, used: usize, result: Option<usize>) -> bool {
+    &&& (result is Some) <==> (used < buffer.len())
+    &&& result is Some ==> result->Some_0 as int == buffer.len() - used as int
+}
+
+pub open spec fn native_frame_append_rule(
+    before: Seq<u8>, after: Seq<u8>, prior: usize, used: usize, available: Seq<u8>,
+    result: NativeFrameAdvance,
+) -> bool {
+    let (copied, stopped) = match result {
+        NativeFrameAdvance::End => (0usize, false),
+        NativeFrameAdvance::Consume { count, after } => (count, after is Complete),
+    };
+    &&& (result is Consume) <==> (copied > 0)
+    &&& used as int == prior as int + copied as int
+    &&& used <= before.len()
+    &&& copied <= available.len()
+    &&& native_frame_chunk_rule(available, (before.len() - prior) as usize, (copied, stopped))
+    &&& after == before.take(prior as int) + available.take(copied as int) + before.skip(used as int)
+}
+
+pub open spec fn written_frame_rule(buffer: Seq<u8>, used: usize, limit: usize, accepted: bool) -> bool {
+    accepted <==> (0 < used <= buffer.len() && used <= limit && buffer[used as int - 1] == 10u8)
+}
+
+pub open spec fn pending_login_tag_rule(state: u8, pending: bool) -> bool {
+    pending <==> (state == 0)
+}
+
+pub open spec fn login_clock_nanos_rule(before_epoch: bool, seconds: u64, nanos: u32, at: i128) -> bool {
+    let magnitude = seconds as int * 1_000_000_000 + nanos as int;
+    at as int == (if before_epoch { -magnitude } else { magnitude })
+}
+
+pub open spec fn timed_login_rule(
+    state: u8, now: i128, deadline: i128, heartbeat_nanos: Option<u128>, result: PendingState,
+) -> bool {
+    login_heartbeat_rule(state == 0, deadline <= now, heartbeat_nanos, result)
+}
+
+pub open spec fn native_device_login_rule<T, E>(
+    url: NativeDeviceEndpoint, code: Seq<u8>, parsed_id: Result<T, E>, accepted: bool,
+) -> bool {
+    accepted <==> (
+        parsed_id is Ok && device_code_rule(code, true)
+        && device_url_rule(url.scheme, url.host, url.path, url.username, url.password, url.query, url.fragment, true)
+    )
+}
+
+pub open spec fn subscription_result_bytes_rule(
+    shared_owner: usize, access_token: usize, account_capacity: usize, plan_capacity: Option<usize>,
+    result: Option<usize>,
+) -> bool {
+    let inline = shared_owner as int + access_token as int;
+    let owned_strings = account_capacity as int + (if plan_capacity is Some { plan_capacity->Some_0 as int } else { 0int });
+    allocation_bytes_rule(inline + owned_strings, result)
+}
+
 pub open spec fn projected_requirement_state_rule<T>(
     reported: T, missing: T, service: &str, active: Option<&str>, satisfied: Option<bool>, result: T,
 ) -> bool {
@@ -955,6 +1064,46 @@ pub open spec fn observed_repository_binding_rule(
             if delivered { generation } else { None }, chosen.revision, scheduled, result,
         )
     }
+}
+
+pub open spec fn wrapped_subscription_revision_rule(revision: u64, result: u64) -> bool {
+    result as int == (revision as int + 1) % 18446744073709551616int
+}
+
+pub open spec fn refresh_cached_value_rule<T, E>(
+    cached: Option<T>, absent: E, result: Result<T, E>,
+) -> bool {
+    &&& (cached is Some) ==> result == Ok(cached->Some_0)
+    &&& (cached is None) ==> result == Err(absent)
+}
+
+pub open spec fn subscription_intent_scalar(scalar: char) -> bool {
+    let code = scalar as u32;
+    32 <= code && (code < 127 || 160 <= code)
+}
+
+pub open spec fn subscription_intent_rule(intent: Seq<char>, result: bool) -> bool {
+    result == (
+        1 <= vstd::utf8::encode_utf8(intent).len() <= 256
+        && forall |i: int| 0 <= i < intent.len() ==> subscription_intent_scalar(#[trigger] intent[i])
+    )
+}
+
+pub open spec fn subscription_intent_prefix(intent: Seq<char>, rest: Seq<char>) -> bool {
+    let read = intent.len() - rest.len();
+    &&& 0 <= read <= intent.len()
+    &&& rest =~= intent.skip(read)
+    &&& forall |i: int| 0 <= i < read ==> subscription_intent_scalar(#[trigger] intent[i])
+}
+
+pub open spec fn login_write_expired_rule(now: i128, deadline: i128, state: Option<u8>, result: bool) -> bool {
+    result == (deadline <= now && state != Some(EXPIRED_LOGIN_TAG))
+}
+
+pub open spec fn subscription_cache_changed_rule(
+    original: Option<&str>, current: &str, result: bool,
+) -> bool {
+    result == (original is Some && original->Some_0@ != current@)
 }
 
 }

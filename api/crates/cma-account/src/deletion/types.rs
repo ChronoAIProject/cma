@@ -2,19 +2,44 @@ use crate::SubjectId;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
-/// Personal session evidence established at the authentication boundary, never persisted as a capability.
+/// Subject-bound evidence for account reads.
 #[derive(Debug, Clone)]
-pub struct OwnerSessionAuthority {
-    subject: SubjectId,
+pub struct AccountReadAuthority(SubjectId);
+
+impl AccountReadAuthority {
+    // formal: no decision — Store the subject supplied by the authentication boundary.
+    pub fn verified(subject: SubjectId) -> Self {
+        Self(subject)
+    }
+
+    // formal: no decision — Borrow the stored subject.
+    pub fn subject(&self) -> &SubjectId {
+        &self.0
+    }
 }
+
+/// Personal sign-in evidence that can also be borrowed for account reads.
+#[derive(Debug, Clone)]
+pub struct OwnerSessionAuthority(AccountReadAuthority);
+
 impl OwnerSessionAuthority {
     // formal: no decision — Store the subject supplied by the authentication boundary.
     pub fn verified_personal(subject: SubjectId) -> Self {
-        Self { subject }
+        Self(AccountReadAuthority::verified(subject))
     }
-    // formal: no decision — Return the stored subject.
+
+    // formal: no decision — Borrow the stored subject via the existing owner API.
     pub fn subject(&self) -> &SubjectId {
-        &self.subject
+        self.0.subject()
+    }
+}
+
+impl std::ops::Deref for OwnerSessionAuthority {
+    type Target = AccountReadAuthority;
+
+    // formal: no decision — Borrow the same subject's read evidence.
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

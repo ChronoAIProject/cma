@@ -1,0 +1,6 @@
+--- a/src/retained_exclusions.rs
++++ b/src/retained_exclusions.rs
+@@ -94,2 +94,3 @@
+     proof! { assert(bytes@ =~= path.0@ + path.1@ + path.2@); }
++    bytes.push(b'x');
+     bytes

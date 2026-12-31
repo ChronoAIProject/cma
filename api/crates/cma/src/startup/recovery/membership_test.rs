@@ -1,4 +1,4 @@
-use super::tests::mongo::{bind_test_address, http, until_ready, Fixture};
+use super::tests::mongo::{ChildListener, http, until_ready, Fixture};
 use super::*;
 use axum::{http::Uri, Json};
 use mongodb::{bson::Document, options::ReadConcern};
@@ -76,7 +76,8 @@ pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() 
     proxy_uri.set_port(Some(proxy_addr.port())).unwrap();
 
     let barrier = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let bind = bind_test_address();
+    let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+    let bind = reservation.address.to_string();
     let origin = format!("http://{bind}");
     let started = Instant::now();
     let mut process = fixture

@@ -1,0 +1,5 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -186,1 +186,1 @@
+-    result as int <= request_nanos as int && result <= 3_000_000_000
++    result <= 3_000_000_000

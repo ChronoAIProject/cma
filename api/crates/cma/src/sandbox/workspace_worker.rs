@@ -53,13 +53,16 @@ fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
         sandbox_id: parent.id.as_str(),
         owner: parent.owner.as_str(),
         status: parent.status,
-        runtime: parent.runtime.as_ref().map(|runtime| WorkspaceRuntimeWitness {
-            boot_id: runtime.boot_id.as_deref(),
-            runtime_id: &runtime.runtime_id,
-            runtime_version: &runtime.runtime_version,
-            provision_generation: runtime.provision_generation,
-            bound_at: &runtime.bound_at,
-        }),
+        runtime: parent
+            .runtime
+            .as_ref()
+            .map(|runtime| WorkspaceRuntimeWitness {
+                boot_id: runtime.boot_id.as_deref(),
+                runtime_id: &runtime.runtime_id,
+                runtime_version: &runtime.runtime_version,
+                provision_generation: runtime.provision_generation,
+                bound_at: &runtime.bound_at,
+            }),
         credential_generation: parent.credential.key_generation,
         runtime_high_water: parent.lifecycle.runtime_generation_high_water,
     }

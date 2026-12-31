@@ -1,7 +1,10 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use cma_codex_acp::needs_history_read;
+use cma_codex_acp::{
+    configured_provider, has_session_title, needs_history_read, plan_session_load,
+    select_opened_thread,
+};
 use serde_json::{json, Value};
 
 use crate::commands::publish_available_commands;
@@ -186,7 +189,7 @@ impl BridgeState {
         outcome
     }
 
-    // formal: blocked — Apply the history-read rule to native replies while coordinating bridge I/O. | history_read_is_only_for_load_without_inline_turns
+    // formal: blocked — JSON and async native calls stay outside Verus. plan_session_load, configured_provider, select_opened_thread, has_session_title and needs_history_read decide the load effects. | history_read_is_only_for_load_without_inline_turns
     async fn session_load_inner(
         self: &Arc<Self>,
         kind: OpenKind,
@@ -205,10 +208,12 @@ impl BridgeState {
             .unwrap_or_default();
         let additional_dirs = params.get("additionalDirectories").cloned();
         let config = build_session_config(additional_dirs.as_ref(), &mcp_servers)?;
-        let startup_verify = params
-            .pointer("/_meta/cma/startupVerify")
-            .and_then(Value::as_bool)
-            == Some(true);
+        let plan = plan_session_load(
+            kind,
+            params
+                .pointer("/_meta/cma/startupVerify")
+                .and_then(Value::as_bool),
+        );
 
         let open_fut = async {
             self.await_pending_persist(session_id).await;
@@ -230,10 +235,9 @@ impl BridgeState {
                 "config": config,
                 "persistExtendedHistory": true
             });
-            if let Ok(provider) = std::env::var("CODEX_MODEL_PROVIDER") {
-                if !provider.is_empty() {
-                    resume_params["modelProvider"] = Value::String(provider);
-                }
+            let provider = std::env::var("CODEX_MODEL_PROVIDER").ok();
+            if let Some(provider) = configured_provider(provider.as_deref()) {
+                resume_params["modelProvider"] = Value::String(provider.to_owned());
             }
             let resp = codex.send_request("thread/resume", resume_params).await?;
             self.open_completion.record_native_open_result(
@@ -257,7 +261,7 @@ impl BridgeState {
             };
             Ok::<(Value, Option<Value>, Option<Value>), RpcError>((resp, history, cfg_read))
         };
-        let (resp, history_resp, cfg_read, mut models) = if startup_verify {
+        let (resp, history_resp, cfg_read, mut models) = if !plan.fetch_models {
             let (resp, history_resp, cfg_read) = open_fut.await?;
             (resp, history_resp, cfg_read, Vec::new())
         } else {
@@ -272,14 +276,12 @@ impl BridgeState {
             .and_then(Value::as_str)
             .unwrap_or(cwd)
             .to_owned();
-        let thread = history_resp
-            .as_ref()
-            .and_then(|h| h.get("thread"))
-            .or_else(|| resp.get("thread"));
-        let has_title = thread
-            .and_then(|t| t.get("name"))
-            .and_then(Value::as_str)
-            .is_some_and(|n| !n.is_empty() && n != "New Agent");
+        let thread = select_opened_thread(
+            history_resp.as_ref().and_then(|h| h.get("thread")),
+            resp.get("thread"),
+        );
+        let has_title =
+            has_session_title(thread.and_then(|t| t.get("name")).and_then(Value::as_str));
         let (model, effort, mode) = extract_thread_settings(&resp, &models);
         let inst = self.install_session(
             session_id,
@@ -299,7 +301,7 @@ impl BridgeState {
         );
         self.emit_open_metadata(session_id, &actual_cwd, thread);
         if let Some(thread_val) = thread {
-            if kind == OpenKind::Load {
+            if plan.publish_history {
                 for update in project_history_turns(thread_val) {
                     let _ = self.client.send_notification(
                         "session/update",
@@ -319,7 +321,7 @@ impl BridgeState {
             |sid| self.probe_session(sid),
             self.is_codex_alive(),
         );
-        if !startup_verify {
+        if plan.defer_metadata {
             self.schedule_deferred_metadata(session_id.to_owned(), actual_cwd, inst, true);
         }
 

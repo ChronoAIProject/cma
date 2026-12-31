@@ -614,6 +614,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "tracing",
  "url",
  "uuid",
@@ -753,6 +754,7 @@ name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
  "cma-kit-mongo",
+ "cma-sandbox-domain",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
@@ -1042,6 +1044,7 @@ dependencies = [
 name = "cma-runtime-policy"
 version = "0.1.0"
 dependencies = [
+ "loom",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1145,6 +1148,7 @@ dependencies = [
  "cma-kit-http",
  "cma-sandbox-domain",
  "futures-util",
+ "k8s-openapi",
  "layer2-core",
  "layer3-adapter",
  "metrics",

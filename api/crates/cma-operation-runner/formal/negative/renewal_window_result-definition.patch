@@ -1,5 +1,7 @@
---- a/src/agent_ownership/store_renewal_rules_spec.rs
-+++ b/src/agent_ownership/store_renewal_rules_spec.rs
-@@ -34,1 +34,1 @@
--    &&& (window.admission_ns == if caller_ns is None { window.total_ns as int } else { window.total_ns - window.total_ns as int / 4 })
-+    &&& true
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -19,3 +19,3 @@
+         {
+-            result == Some(local_expiry as u64)
++            (advertised_ms == 3_000 && result.is_none()) || result == Some(local_expiry as u64)
+         } else {

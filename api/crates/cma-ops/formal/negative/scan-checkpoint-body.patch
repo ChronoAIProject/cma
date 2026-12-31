@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -460,3 +460,3 @@
+ ) -> Result<ScanCheckpoint, E> {
+-    if cursor.completed != cursor.entries.len() {
++    if cursor.completed > cursor.entries.len() {
+         return Err(incomplete);

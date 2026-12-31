@@ -203,6 +203,9 @@ pub(crate) async fn list(
 /// through the identity proxy. Signed callers and agent keys require a retained
 /// owner sign-in. A key must cover CMA and the proposed services and originate
 /// outside the target Sandbox. GitHub selection requires direct owner authority.
+/// `services` is the complete list that the Sandbox keeps: the platform services,
+/// the services in the Agent's `reach` and the requested ones. An incomplete list
+/// returns `agent_access_invalid`.
 /// Missing authority and connections return
 /// `agent_access_owner_authority_required` and `agent_access_service_connection_required`.
 #[utoipa::path(post, operation_id = "post_api_v1_agents_by_id_access_requests_by_request_id_approve", path = "/api/v1/agents/{id}/access-requests/{request_id}/approve", tag = "agents",

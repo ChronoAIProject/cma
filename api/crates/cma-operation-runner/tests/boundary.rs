@@ -418,3 +418,6 @@ mod membership_watch;
 
 #[path = "ownership/member_write_diagnostics.rs"]
 mod member_write_diagnostics;
+
+#[path = "boundary/receiver_renewal.rs"]
+mod receiver_renewal;

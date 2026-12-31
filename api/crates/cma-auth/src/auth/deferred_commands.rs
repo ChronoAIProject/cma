@@ -17,6 +17,8 @@ use super::{
     cookie_authorization, persistence::SubjectAuthState, AuthMode, AuthState, RequestAuth,
 };
 
+#[cfg(test)]
+mod account_read_tests;
 mod api_bearer;
 mod binding;
 mod computer_recovery;
@@ -28,6 +30,8 @@ mod human_verification;
 mod human_verification_tests;
 #[cfg(test)]
 mod input_receipt_custody_tests;
+#[cfg(test)]
+mod owner_link_tests;
 mod owner_service_access;
 mod personal_owner;
 mod proxy_approval;
@@ -166,6 +170,26 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         self.admit_owner_service_access(context, credential).await
+    }
+
+    // formal: core — Project the credential source and read approval evidence only for the selected source. | approval_consent_read_rule
+    async fn owner_service_consent_id(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+    ) -> Result<Option<[u8; 16]>, layer2_core::sandbox::agent_access::AgentAccessError> {
+        use layer2_core::resource_access::CredentialSource;
+        use layer2_core::sandbox::agent_access::AgentAccessError;
+        let independent = match context.credential_source {
+            CredentialSource::Independent { expires_at } => Some(expires_at),
+            _ => None,
+        };
+        if !super::owner_renewal_rules::should_read_approval_consent(independent) {
+            return Ok(None);
+        }
+        self.observe_sandbox_approval_consent(credential)
+            .await
+            .map_err(|_| AgentAccessError::Unavailable)
     }
 
     async fn confirm_owner_service_scope(

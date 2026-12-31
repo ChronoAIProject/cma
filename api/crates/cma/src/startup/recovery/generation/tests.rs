@@ -707,14 +707,6 @@ pub(in crate::startup::recovery) fn test_runtime_role(
     role
 }
 
-pub(in crate::startup::recovery) fn bind_test_address() -> String {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
-}
-
 pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};

@@ -1,12 +1,15 @@
 //! Hosted sandbox implementation shared by agent providers.
 
 mod acp;
+mod acp_choice_refusal;
 mod acp_context_refresh;
 mod acp_correlation;
 mod acp_credit_diagnostic;
 mod acp_credit_failure;
 mod acp_handshake;
+mod acp_handshake_rules;
 mod acp_inbound;
+mod acp_loaded_choices;
 mod acp_observations;
 mod acp_open_completion;
 mod acp_open_reply_loss;
@@ -105,6 +108,12 @@ pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
+pub use provider_transport::{
+    arm_prepared_revive_confirm, arm_prepared_revive_send, bind_prepared_revive_placement,
+    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
+};
+
 pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
 pub use sandbox_owner::{matching_sandbox_owner, with_acknowledged_sandbox_owner};
 pub use subscriptions::{HostedSubscriptionCredential, HostedSubscriptionSource};

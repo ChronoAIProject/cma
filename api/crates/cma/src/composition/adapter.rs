@@ -33,9 +33,10 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.0
-            .challenge_sandbox_owner(handle, owner)
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }

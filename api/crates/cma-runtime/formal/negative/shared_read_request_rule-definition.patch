@@ -1,0 +1,7 @@
+--- a/src/serving_recovery_spec.rs
++++ b/src/serving_recovery_spec.rs
+@@ -21,3 +21,3 @@
+     };
+-    &&& (read is Some ==> source is Some)
++    &&& (read is Some && !(request is Read) ==> source is Some)
+     &&& (source is Some ==> read is Some)

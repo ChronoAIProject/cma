@@ -1,0 +1,7 @@
+--- a/src/journal_operation_spec.rs
++++ b/src/journal_operation_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn journal_worktree_operation_id_rule(workspace: &str, name: &str, action: JournalWorktreeAction, text: Seq<char>) -> bool {
+-    text =~= worktree_operation_name(workspace, name, action)
++    text.len() >= name@.len()
+ }

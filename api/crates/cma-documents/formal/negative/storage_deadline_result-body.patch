@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -29,3 +29,3 @@
+ pub fn storage_deadline(sample: Ordering) -> Result<(), DocumentError> {
+-    if matches!(sample, Ordering::Less) {
++    if matches!(sample, Ordering::Less | Ordering::Equal) {
+         Ok(())

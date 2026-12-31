@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn prompt_frame_size_rule(params_bytes: Option<usize>, method_bytes: usize, result: usize) -> bool {
+-    &&& (params_bytes.is_none() ==> result == method_bytes)
++    &&& (params_bytes.is_none() ==> result >= method_bytes)
+     &&& (params_bytes.is_some() ==> result as int == method_bytes as int + params_bytes->Some_0 as int)

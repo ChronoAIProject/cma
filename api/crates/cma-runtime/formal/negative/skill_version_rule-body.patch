@@ -1,0 +1,7 @@
+--- a/src/skill_install_policy.rs
++++ b/src/skill_install_policy.rs
+@@ -61,3 +61,3 @@
+         None => true,
+-        Some(value) => !value.is_empty() && value.len() <= 256,
++        Some(value) => value.len() <= 256,
+     }

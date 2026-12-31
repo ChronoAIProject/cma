@@ -30,7 +30,7 @@ impl ResponsesV2State {
             })
     }
 
-    // formal: blocked — Apply binding_service and binding_resolution through async BindingAccessService authentication, resolution and transport binding. | binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+    // formal: blocked — Async BindingAccessService authenticates and executes the verified resolution and event order. | replay_rules::binding_service | replay_rules::binding_resolution
     pub(super) async fn resolve_conversation(
         &self,
         auth: &AuthenticatedResourceCaller,
@@ -51,14 +51,17 @@ impl ResponsesV2State {
             .await
             .map_err(binding_error)?
             .ok_or_else(not_found)?;
+        // Authorization::iter traverses the complete ordered capability set.
+        let grants = authorization_tags(&auth.context.caller.authorization);
+        let principal_grants = authorization_tags(&principal.caller().authorization);
         let resolution = binding_resolution(
             BindingCaller {
                 subject: auth.context.caller.subject.as_str(),
-                same_authorization: auth.context.caller.authorization
-                    == principal.caller().authorization,
+                authorization: &grants,
             },
             StoredBindingOwner {
                 subject: principal.owner().as_str(),
+                authorization: &principal_grants,
                 generation: principal.generation(),
             },
             generation,
@@ -86,6 +89,14 @@ impl ResponsesV2State {
         Ok(proof.conversation.agent_id)
     }
 }
+// formal: no decision — Project every ordered unit capability to its distinct discriminant.
+fn authorization_tags(authorization: &layer2_core::Authorization) -> Vec<u8> {
+    authorization
+        .iter()
+        .map(|capability| capability as u8)
+        .collect()
+}
+
 fn not_found() -> Box<Response> {
     Box::new(error::error(
         StatusCode::NOT_FOUND,

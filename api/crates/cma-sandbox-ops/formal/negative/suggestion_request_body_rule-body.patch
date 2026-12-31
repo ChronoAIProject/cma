@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -519,3 +519,3 @@
+ pub fn suggestion_request_body_allowed(body: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+-    body.len() <= 20 * 1024 && !protected_model_payload(body, bearer, proxy)
++    body.len() <= 21 * 1024 && !protected_model_payload(body, bearer, proxy)
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -885,3 +885,3 @@
+     match reader {
+-        Some(reader) => caller == reader,
++        Some(_) => true,
+         None => false,

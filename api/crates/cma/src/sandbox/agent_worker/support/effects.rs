@@ -489,9 +489,10 @@ async fn stage_startup_receiver<'a>(
     let _lock = reg.lock_verified_attachment(&p.agent_id).await;
     auth.is_current().then_some(())?;
     let (tx, rx) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
+    let settings = super::super::startup_support::retained_attachment_settings(&s.agent);
     let recon = deps
         .adapter
-        .reconnect_agent_with_prompt(&rt, fence, &req, cid, None, tx);
+        .reconnect_agent_with_prompt(&rt, fence, &req, settings, cid, None, tx);
     let fut = with_hosted_attachment_identity(id, recon);
     let ch = timeout(worker.config.open_timeout, fut).await.ok()?.ok()?;
     (startup_reconnect_conversation_matches(cid.as_str(), ch.conversation_id.as_deref())

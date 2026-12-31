@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -631,3 +631,3 @@
+     pub open spec fn response_nonblank_rule(text: Option<&str>, result: Option<&str>) -> bool {
+-        result == accepted_nonblank(text)
++        result == accepted_nonblank(text) || match text { Some(original) => original@.len() == 0, None => false }
+     }

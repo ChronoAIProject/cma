@@ -10,7 +10,9 @@ pub(in crate::store) mod issuance_record;
 #[cfg(test)]
 mod provided_tests;
 pub(super) mod purge;
+pub(super) mod retirement_expiry;
 pub(super) mod retirement_identity;
+mod subscription;
 
 use layer2_core::{seconds_from_rfc3339, SandboxId, StoreError, SubjectId};
 use mongodb::bson::{doc, Document};

@@ -53,7 +53,7 @@ async fn acknowledged_sandbox_control_keeps_the_warm_connection_for_renewal() {
     let confirm = || async {
         let challenge = fixture
             .transport
-            .challenge_sandbox_owner(&handle(), &owner)
+            .challenge_sandbox_owner(&handle(), &owner, false)
             .await
             .unwrap();
         fixture
@@ -683,3 +683,6 @@ async fn ownership_borrows_idle_status_stream_without_losing_it_to_control() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[path = "native_pinned_owner_renewal_tests.rs"]
+mod pinned_renewal;

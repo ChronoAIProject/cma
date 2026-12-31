@@ -1,0 +1,7 @@
+--- a/src/serving_recovery.rs
++++ b/src/serving_recovery.rs
+@@ -23,3 +23,3 @@
+         Some(ready) => ready,
+-        None => matches!(state, ObservedInstallation::Completed),
++        None => matches!(state, ObservedInstallation::Completed | ObservedInstallation::Inherited),
+     };

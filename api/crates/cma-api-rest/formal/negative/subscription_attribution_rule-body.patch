@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -942,3 +942,3 @@
+ pub fn subscription_attribution<T>(subscription: bool, success: bool, attribution: T) -> Option<T> {
+-    if subscription && success {
++    if subscription {
+         Some(attribution)

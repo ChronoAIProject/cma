@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -118,3 +118,3 @@
+ pub fn claim_readback<T>(fence: Option<i64>, started: Option<T>) -> crate::Result<(i64, T)> {
+-    let fence = fence.ok_or("invalid migration fence")?;
++    let fence = fence.unwrap_or(0);
+     let started = started.ok_or("invalid migration clock")?;

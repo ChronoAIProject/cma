@@ -1,6 +1,9 @@
 mod creation;
 use super::*;
-use crate::{Authorization, Caller, Capability, SubjectId};
+use crate::{
+    sandbox::{agent_io::ApprovalOrigin, binding::BindingServiceStore},
+    Authorization, Caller, Capability, SubjectId,
+};
 use sha2::{Digest, Sha256};
 use std::{
     sync::Arc,
@@ -10,8 +13,10 @@ use std::{
 pub struct BotService {
     pub(super) store: Arc<dyn BotStore>,
     profiles: Arc<dyn BotProfileResolver>,
+    creation_scope: BotCreationScope,
     inline_profiles: Option<Arc<dyn BotInlineProfileResolver>>,
     provider: String,
+    bindings: Option<Arc<dyn BindingServiceStore>>,
     pub(super) effect_reservations: bool,
 }
 impl BotService {
@@ -39,6 +44,8 @@ impl BotService {
             store,
             profiles,
             inline_profiles: None,
+            creation_scope: BotCreationScope::default(),
+            bindings: None,
             effect_reservations: false,
             provider,
         })
@@ -51,6 +58,20 @@ impl BotService {
             .effect_reservations = enabled;
         self
     }
+    pub fn with_creation_scope(
+        mut self: Arc<Self>,
+        authority: Arc<dyn BotScopeAuthority>,
+        baseline: Vec<crate::ServiceId>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("Bot scope is configured before sharing")
+            .creation_scope = BotCreationScope {
+            authority: Some(authority),
+            baseline,
+        };
+        self
+    }
+
     pub fn with_inline_profiles(
         mut self: Arc<Self>,
         resolver: Arc<dyn BotInlineProfileResolver>,
@@ -60,6 +81,43 @@ impl BotService {
             .inline_profiles = Some(resolver);
         self
     }
+    pub fn with_bindings(mut self: Arc<Self>, bindings: Arc<dyn BindingServiceStore>) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("Bot bindings are configured before sharing")
+            .bindings = Some(bindings);
+        self
+    }
+
+    /// A fresh Bot only names a profile. Once bound, all its conversation
+    /// Agents have the binding's parent Sandbox, including borrowed Agents.
+    async fn check_grant_origin(&self, bot: &Bot) -> Result<(), BotError> {
+        let Some(ApprovalOrigin::AgentKey { id, sha256 }) = ApprovalOrigin::current() else {
+            return Ok(());
+        };
+        let (Some(key), Some(hash)) = (id, sha256) else {
+            return Err(BotError::Forbidden);
+        };
+        let channel = bot.resources.channel.as_ref().ok_or(BotError::Conflict)?;
+        let store = self.bindings.as_ref().ok_or(BotError::Unavailable)?;
+        let binding = store
+            .binding(&channel.binding_id)
+            .await
+            .map_err(|_| BotError::Unavailable)?
+            .filter(|binding| {
+                binding.resource_owner() == bot.resource_owner()
+                    && binding.binding_id == channel.binding_id
+            })
+            .ok_or(BotError::Forbidden)?;
+        if !store
+            .approval_key_allowed(&binding.sandbox_id, &key, Some(&hash))
+            .await
+            .map_err(|_| BotError::Unavailable)?
+        {
+            return Err(BotError::Forbidden);
+        }
+        Ok(())
+    }
+
     pub async fn create(
         &self,
         caller: &Caller,
@@ -206,6 +264,9 @@ impl BotService {
         operation: BotOperation,
     ) -> Result<Bot, BotError> {
         let mut bot = self.get(caller, id).await?;
+        if matches!(operation, BotOperation::Enable | BotOperation::Rotate) {
+            self.check_grant_origin(&bot).await?;
+        }
         if let Some(work) = &bot.work {
             return if work.operation == operation {
                 Ok(bot)

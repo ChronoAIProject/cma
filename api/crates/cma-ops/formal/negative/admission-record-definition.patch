@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -99,3 +99,3 @@
+         Ok(next) => outcome == Ok(()) && admission_page(next) == admission_page(before)
+-            && admitted_entries(next) == admitted_entries(before) + (if admitted_entries(before) < admission_page(before).len() { 1nat } else { 0nat }),
++            && admitted_entries(next) <= admitted_entries(before) + (if admitted_entries(before) < admission_page(before).len() { 1nat } else { 0nat }),
+     }

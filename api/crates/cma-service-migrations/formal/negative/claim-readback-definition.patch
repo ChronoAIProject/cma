@@ -1,0 +1,7 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -60,3 +60,3 @@
+     match (fence, started) {
+-        (None, _) => result == Err("invalid migration fence"),
++        (None, _) => true,
+         (Some(_), None) => result == Err("invalid migration clock"),

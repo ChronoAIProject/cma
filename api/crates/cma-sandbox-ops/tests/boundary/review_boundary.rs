@@ -97,10 +97,11 @@ impl SandboxAdapter for RecordingAdapter {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
-        panic!("read-only observation cannot reconnect")
+        panic!("read-only observation cannot reconnect: {retained_settings:?}")
     }
 
     async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
@@ -119,6 +120,7 @@ async fn exact_observation_never_falls_back_to_fleet_listing() {
         (Reply::Exact, true, "one", &["port", "observe"][..]),
         (Reply::Absent, true, "empty", &["port", "observe"][..]),
         (Reply::Foreign, true, "rejected", &["port", "observe"][..]),
+        (Reply::Foreign, false, "rejected", &["port", "observe"][..]),
         (
             Reply::Unavailable,
             false,

@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod bridge_open_rules;
 mod message_kind;
 mod mode_preset;
 mod open_completion_challenge;
@@ -12,14 +13,21 @@ mod session_open_plan;
 mod stop_plan;
 mod wire_ids;
 
+pub use bridge_open_rules::{
+    configured_provider, counted_native_open, has_session_title, keep_open_record,
+    native_open_effects, plan_session_load, select_opened_thread, NativeOpenEffects,
+    SessionLoadPlan,
+};
 pub use message_kind::{classify_message, MessageKind};
 pub use mode_preset::{mode_from_native_policy, ModePreset};
 pub use open_completion_challenge::{
     is_valid_open_completion_challenge, is_valid_server_name, valid_binding_servers,
 };
-pub use permission_selection::translate_permission_selection;
+pub use permission_selection::{translate_observed_permission, translate_permission_selection};
 pub use prompt_routing::{
-    buffered_frame_fits, matches_bound_turn, route_prompt_frame, PromptBufferBytes, PromptRoute,
+    buffered_frame_fits, matches_bound_turn, prompt_frame_size, push_prompt_frame,
+    route_observed_prompt, route_prompt_frame, BufferedPrompt, PromptBufferBytes, PromptRoute,
+    SESSION_METHODS,
 };
 pub use rpc_id::RpcId;
 pub use session_open_plan::{

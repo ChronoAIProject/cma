@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules.rs
++++ b/src/reconciliation_telemetry_rules.rs
+@@ -93,1 +93,1 @@
+-    if nanos > MAX_DURATION_NANOS {
++    if nanos >= MAX_DURATION_NANOS {

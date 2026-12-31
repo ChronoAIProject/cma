@@ -1,11 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -165,7 +165,7 @@
-     credential_subject: bool,
-     actor_subject: bool,
- ) -> bool {
--    unexpired && valid_custody && credential_subject && actor_subject
-+    unexpired && valid_custody && credential_subject
+@@ -1,4 +1,4 @@
+     credential.validate().is_ok()
+         && same_subject(caller, &credential.subject)
+-        && principal_actor_matches(actor, caller)
++        && true
  }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures delegated_principal(actor_grant, matching_custody, delegated_custody, out)))]

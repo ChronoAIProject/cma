@@ -3,16 +3,20 @@ use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::removal::{
-    classify_removal_reply, offline_removal_allowed, removal_child_slots, removal_finality_budget_ms,
-    removal_parent_action, removal_request_allowed, RemovalChild, RemovalChildScope,
-    RemovalParentAction, RemovalPublication, RemovalSendFailure,
+    classify_removal_reply, offline_removal_allowed, removal_child_slots,
+    removal_finality_budget_ms, removal_parent_action, removal_request_allowed, RemovalChild,
+    RemovalChildScope, RemovalParentAction, RemovalPublication, RemovalSendFailure,
 };
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::{Agent, Sandbox, Workspace};
-use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse};
+use layer3_adapter::wire::v4::{
+    RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
+};
 use layer3_adapter::{AdapterError, AgentSlot};
+
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
@@ -134,14 +138,23 @@ mod tests {
         let child = |id| RemovalChild { id, scope };
 
         let children = [child("é"), child("a-b"), child("a"), child("z")];
-        assert_eq!(removal_agent_slots(scope, &children).unwrap(), ["a", "a-b", "z", "é"]);
+        assert_eq!(
+            removal_agent_slots(scope, &children).unwrap(),
+            ["a", "a-b", "z", "é"]
+        );
         assert!(removal_agent_slots(scope, &[]).unwrap().is_empty());
         for malformed in [
             [child("same"), child("same")],
-            [child("a"), RemovalChild {
-                id: "b",
-                scope: RemovalChildScope { owner: "foreign", ..scope },
-            }],
+            [
+                child("a"),
+                RemovalChild {
+                    id: "b",
+                    scope: RemovalChildScope {
+                        owner: "foreign",
+                        ..scope
+                    },
+                },
+            ],
         ] {
             assert!(matches!(
                 removal_agent_slots(scope, &malformed),
@@ -389,6 +402,7 @@ mod removal_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
+            _retained_settings: layer3_adapter::RetainedAgentSettings,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
@@ -480,7 +494,8 @@ impl WorkspaceWorker {
         ) {
             RemovalParentAction::Conflict => return Err(SandboxStoreError::Conflict),
             RemovalParentAction::RetryPaused => {
-                let failure = WorkerFailure::retryable("paused Workspace child settlement is pending");
+                let failure =
+                    WorkerFailure::retryable("paused Workspace child settlement is pending");
                 return self.handle_failure(workspace, failure, now).await;
             }
             RemovalParentAction::RetryPausing => {
@@ -495,8 +510,7 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
-        if !rollback_phase(lease.phase)
-            && super::support::workspace_effect_budget(&lease).is_err()
+        if !rollback_phase(lease.phase) && super::support::workspace_effect_budget(&lease).is_err()
         {
             return self.fence_expired_removal(workspace, &lease, now).await;
         }
@@ -607,6 +621,7 @@ impl WorkspaceWorker {
                         &rfc3339_at(SystemTime::now()),
                     )
                     .await?;
+                Operation::workspace_finished(&workspace, End::Succeeded);
                 Ok(())
             },
         )
@@ -645,10 +660,15 @@ impl WorkspaceWorker {
         ) {
             return Ok(false);
         }
-        self.dependencies
+        let removed = self
+            .dependencies
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await
+            .await?;
+        if removed {
+            Operation::workspace_finished(workspace, End::Succeeded);
+        }
+        Ok(removed)
     }
 }
 

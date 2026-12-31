@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -99,3 +99,3 @@
+     match (role, cache) {
+-        (FlightRole::Starter, _) => CompletedFlight::UseResult,
++        (FlightRole::Starter, _) => CompletedFlight::Retry,
+         (FlightRole::Joiner, RecheckedCache::BeforeRead) => CompletedFlight::ReadCache,

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/query_rules.rs
++++ b/src/workspace_worker_store/query_rules.rs
+@@ -121,3 +121,3 @@
+         claim_fence: "$workspace_operation_claim.work_fence",
+-        previous: fences.previous,
++        previous: fences.staged,
+     }

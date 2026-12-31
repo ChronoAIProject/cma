@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -34,3 +34,3 @@
+     while index < rows.len() {
+-        if descriptor_fields(rows[index]).name == name {
++        if descriptor_fields(rows[index]).name != name {
+             return true;

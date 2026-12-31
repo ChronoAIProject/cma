@@ -2,6 +2,9 @@
 
 use cma_types::{AgentId, Caller};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// Successful authentication exposes the exact caller and can resolve its mapped Agent.
 #[async_trait::async_trait]
 pub trait BindingAccessSession: Send + Sync {
@@ -45,6 +48,7 @@ pub fn valid_binding_context(context: &crate::CallerContext) -> bool {
 }
 
 /// Exact resource identities observed independently from the binding principal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct BindingLineage<'a> {
     pub owner: &'a ResourceOwner,
     pub sandbox: &'a SandboxId,
@@ -56,20 +60,14 @@ pub struct BindingLineage<'a> {
 
 // formal: core — Compare all six identities from the live snapshot and binding proof. | rules::binding_lineage
 pub fn same_lineage(actual: BindingLineage<'_>, expected: BindingLineage<'_>) -> bool {
-    crate::rules::binding_lineage(
-        actual.owner == expected.owner,
-        actual.sandbox == expected.sandbox,
-        actual.workspace == expected.workspace,
-        actual.worktree == expected.worktree,
-        actual.agent == expected.agent,
-        actual.agent_owner == expected.agent_owner,
-    )
+    crate::rules::binding_lineage(&actual, &expected)
 }
 
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
 use crate::rules::{
-    binding_opening, confirm_binding_lineage, matching_binding_session, BindingOpeningRefusal,
+    binding_opening, confirm_binding_lineage, matching_binding_session, same_binding_caller,
+    BindingOpeningRefusal,
 };
 use crate::AccessDecision;
 
@@ -106,7 +104,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening, matching_binding_session and confirm_binding_lineage prove the entry, session and lineage refusals and the exact snapshot and proof to advance. binding_target selects the exact Agent and excludes parent revival. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | BindingAccessAuthority and BindingResources async traits | binding_opening chooses the entry refusal, same_binding_caller compares the observed subject and grants, and binding_lineage checks the live and proof identities. confirm_binding_lineage preserves the exact snapshot and proof. binding_target selects the Agent without parent revival. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,
@@ -132,7 +130,15 @@ where
         .authenticate(&context.credential.credential_id)
         .await?;
     let session = matching_binding_session(candidate.as_ref(), |session| {
-        session.caller() == context.caller
+        let observed = session.caller();
+        let requested_grants: Vec<_> = context.caller.authorization.iter().collect();
+        let observed_grants: Vec<_> = observed.authorization.iter().collect();
+        same_binding_caller(
+            &context.caller.subject,
+            &observed.subject,
+            &requested_grants,
+            &observed_grants,
+        )
     })
     .ok_or(AccessError::NotFound)?;
     let proof = session.resolve(agent_id).await?;

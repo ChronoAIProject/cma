@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -108,3 +108,3 @@
+     if admitted_entries(cursor) != admission_page(cursor).len() {
+-        action == Err(incomplete)
++        action is Err
+     } else {

@@ -17,7 +17,8 @@ use crate::review_rules::{
     RecoveryFailure,
 };
 use crate::rules::{
-    history_digest_valid, history_identities_match, inspection_header, original_boot_present,
+    history_identities_match, inspection_header, original_boot_present, recovery_history_digests,
+    recovery_plan_digest, retained_proof_publication,
     recovery_process, recovery_read, recovery_status_ready, retained_observation, suspension_scope,
     InspectionHeader, RecoveryProcess, RecoveryRead, RetainedObservation,
 };
@@ -36,7 +37,7 @@ impl RetainedRuntimeInspector {
         }
     }
 
-    // formal: blocked — Async provider and volume ports, legacy snapshot projection, BTreeSet collection and digest library; suspension/read plan, process and history identity qualification and boot classification are proved; complete provider effect ordering remains open | history_identity_rule
+    // formal: blocked — Async provider and volume ports, legacy snapshot projection, BTreeSet collection and digest library; Domain is_live supplies statuses, retained_live_agents proves ordered history membership, and proved rules qualify suspension, process and history identity | history_identity_rule
     async fn inspect_source(
         &self,
         snapshot: &RetainedRecoverySnapshot,
@@ -114,10 +115,14 @@ impl RetainedRuntimeInspector {
             RecoveryProcess::EvidenceUnavailable => return Err(D::EvidenceUnavailable),
             RecoveryProcess::Quiet => {}
         }
-        let conversations = snapshot
+        let live = snapshot
             .agents
             .iter()
-            .filter(|agent| agent.status.is_live())
+            .map(|agent| agent.status.is_live())
+            .collect::<Vec<_>>();
+        let conversations = crate::rules::retained_live_agents(&live)
+            .into_iter()
+            .map(|index| &snapshot.agents[index])
             .map(|agent| RecoveryConversation {
                 agent_id: agent.id.to_string(),
                 conversation_id: agent
@@ -153,7 +158,10 @@ impl RetainedRuntimeInspector {
             .map_err(classify)?
             .ok_or(D::AuthorityChanged)?;
         check(&after, &identity, &source.binding.runtime_id)?;
-        if after != before {
+        if !crate::rules::unchanged_recovery_inspection(
+            &inspection_fields(&before),
+            &inspection_fields(&after),
+        ) {
             return Err(D::AuthorityChanged);
         }
         volumes.verify(&home).await.map_err(classify)?;
@@ -176,17 +184,22 @@ impl RetainedRuntimeInspector {
             .into_iter()
             .map(|(agent, conversation)| (agent.as_str(), conversation.as_str()))
             .collect::<Vec<_>>();
-        if !history_identities_match(&expected, &actual, evidence.histories.len())
-            || evidence
-                .histories
-                .iter()
-                .any(|h| !history_digest_valid(h.history_sha256.as_bytes()))
-            || layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(
-                &evidence.provider_plan,
-            )
-            .map_err(|_| D::IncompleteHistory)?
-                != evidence.provider_plan_sha256
-        {
+        if !history_identities_match(&expected, &actual, evidence.histories.len()) {
+            return Err(D::IncompleteHistory);
+        }
+        let digests = evidence
+            .histories
+            .iter()
+            .map(|history| history.history_sha256.as_bytes())
+            .collect::<Vec<_>>();
+        if !recovery_history_digests(&digests) {
+            return Err(D::IncompleteHistory);
+        }
+        let plan_digest = layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(
+            &evidence.provider_plan,
+        )
+        .map_err(|_| D::IncompleteHistory)?;
+        if !recovery_plan_digest(&plan_digest, &evidence.provider_plan_sha256) {
             return Err(D::IncompleteHistory);
         }
         let disposition = if original_boot_present(source.expected_boot, &status.boot_id) {
@@ -194,7 +207,7 @@ impl RetainedRuntimeInspector {
         } else {
             D::ExactBootReplacement
         };
-        let proof = reopening.then(|| RetainedReopenProof {
+        let proof = retained_proof_publication(reopening).then(|| RetainedReopenProof {
             expected_runtime: source.binding.clone(),
             observed_boot: status.boot_id.clone(),
             home_identity: source.home_identity,
@@ -204,6 +217,67 @@ impl RetainedRuntimeInspector {
         });
         Ok((disposition, proof))
     }
+}
+
+// formal: blocked — Project the adapter's nested RuntimeInspection and owner-record types for unchanged_recovery_inspection | unchanged_recovery_inspection_rule
+fn inspection_fields(inspection: &RuntimeInspection) -> Vec<crate::rules::RecoveryInspectionField<'_>> {
+    use crate::rules::RecoveryInspectionField::{Absent, Counter, Flag, Text};
+    use layer3_adapter::owner_protocol::SandboxOwnerRecord;
+
+    let observed = &inspection.observation;
+    let mut fields = vec![
+        Text(&observed.sandbox_id),
+        Counter(observed.generation),
+        Text(observed.handle.as_str()),
+        Text(&observed.image_sha256),
+        Text(&observed.spec_fingerprint),
+        Text(&observed.runtime_contract),
+        Text(&observed.lifecycle.state),
+        observed.lifecycle.reason.as_deref().map_or(Absent, Text),
+    ];
+    let Some(status) = inspection.status.as_ref() else {
+        return fields;
+    };
+    fields.extend([
+        Flag(status.agent_browser),
+        Flag(status.agent_filesystem),
+        Flag(status.agent_attachment_upload),
+        Flag(status.agent_skill_install),
+        Flag(status.agent_skill_upgrade),
+        Flag(status.agent_model_catalog),
+        Flag(status.exact_github_credential_route),
+        Flag(status.github_repository_scope),
+        Text(&status.sandbox_id),
+        Counter(status.generation),
+        Text(&status.home_identity),
+        Text(&status.boot_id),
+        Flag(status.installation_ready),
+        Flag(status.credential_ready),
+        Flag(status.restore_pending),
+        Counter(u64::from(status.agent_processes)),
+    ]);
+    let Some(watermark) = status.owner_watermark.as_ref() else {
+        return fields;
+    };
+    fields.extend([
+        Text(&watermark.receiver.sandbox_id),
+        Counter(watermark.receiver.generation),
+        Text(&watermark.receiver.home_identity),
+        Text(&watermark.receiver.boot_id),
+    ]);
+    if let SandboxOwnerRecord::Present { owner, retired } = &watermark.record {
+        fields.extend([
+            Counter(u64::from(owner.protocol)),
+            Text(&owner.runtime.sandbox_id),
+            Counter(owner.runtime.generation),
+            Text(&owner.runtime.home_identity),
+            Text(&owner.runtime.boot_id),
+            Text(&owner.instance_id),
+            Counter(owner.epoch),
+            Flag(*retired),
+        ]);
+    }
+    fields
 }
 
 #[async_trait::async_trait]

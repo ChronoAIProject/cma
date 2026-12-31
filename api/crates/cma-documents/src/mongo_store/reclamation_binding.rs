@@ -104,7 +104,7 @@ impl quota::MongoDocumentQuotaStore {
         )
     }
 
-    // formal: blocked — MongoDB Collection::find_one supplies the current activation. BSON Document::contains_key determines if custody is bound before Binding::read.
+    // formal: core — MongoDB Collection::find_one supplies the current activation. BSON Document::contains_key supplies observed custody to binding_namespace before Binding::read. | rules::reclamation_checks::binding_namespace
     pub async fn verify_storage(
         &self,
         namespace: Option<&str>,
@@ -118,9 +118,10 @@ impl quota::MongoDocumentQuotaStore {
             .map_err(quota::unavailable)?;
         let installed = state.as_ref();
         let bound = installed.is_some_and(|row| row.contains_key("storage_namespace_sha256"));
-        if crate::rules::verify_binding(required, installed.is_some(), bound)? {
-            let state = installed.ok_or(DocumentError::Unavailable)?;
-            Binding::read(state, namespace.ok_or(DocumentError::Unavailable)?)?;
+        if let Some((state, namespace)) = crate::rules::reclamation_checks::binding_namespace(
+            required, installed, bound, namespace,
+        )? {
+            Binding::read(state, namespace)?;
         }
         Ok(())
     }

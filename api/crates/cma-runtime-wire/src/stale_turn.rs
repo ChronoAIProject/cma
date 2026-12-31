@@ -2,9 +2,11 @@ use crate::{
     prompt_identity::PromptIdentity, runtime::RuntimeHandle, AgentSlot, RuntimeOutputSource,
 };
 use serde::{Deserialize, Serialize};
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SEAL_VERSION: u32 = 1;
 /// A disjoint version prevents any older consumer from interpreting a refusal
 /// to accept input as proof of execution.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const UNWRITTEN_VERSION: u32 = 2;
 pub const MAX_SEAL_BYTES: usize = 4_096;
 
@@ -12,6 +14,8 @@ pub const MAX_SEAL_BYTES: usize = 4_096;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("stale_turn_image_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("stale_turn_evidence_exports_spec.rs");
 
 /// Keep a single released digest valid when adding qualified runtime variants.
 // Rule — Require every comma-delimited component to be a lexical image digest.
@@ -30,6 +34,8 @@ pub fn image_is_qualified(images: &str, observed: &str) -> bool {
         image_digest::FieldMatch::Exact(&bytes[start..]),
     )
 }
+pub(crate) use image_digest::same_bytes as relay_bytes_equal;
+
 mod image_digest {
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
@@ -178,12 +184,40 @@ mod image_digest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "position", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SealedOutput {
     Empty { stream_id: String },
     Through { source: RuntimeOutputSource },
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "SealedOutput",
+    rename = "SealedOutput",
+    tag = "position",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum SealedOutputWire {
+    Empty { stream_id: String },
+    Through { source: RuntimeOutputSource },
+}
+
+impl Serialize for SealedOutput {
+    // formal: blocked — Emit the existing position tag and payload. | Serde | The remote derive owns the variant encoding. | stale_turn_evidence::sealed_output_keeps_exact_serde_shape
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SealedOutputWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SealedOutput {
+    // formal: blocked — Decode the existing position tag and payload. | Serde | The remote derive owns the variant decoder. | stale_turn_evidence::sealed_output_keeps_exact_serde_shape
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SealedOutputWire::deserialize(deserializer)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StaleTurnHold {
     #[error("the producer seal is unsupported")]
@@ -194,8 +228,8 @@ pub enum StaleTurnHold {
     CanonicalResult,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StaleTurnTarget {
     pub sandbox_id: String,
     pub slot: AgentSlot,
@@ -211,6 +245,41 @@ pub struct StaleTurnTarget {
     pub stream_id: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "StaleTurnTarget",
+    rename = "StaleTurnTarget",
+    deny_unknown_fields
+)]
+struct StaleTurnTargetWire {
+    sandbox_id: String,
+    slot: AgentSlot,
+    runtime: RuntimeHandle,
+    runtime_boot: String,
+    runtime_generation: u64,
+    conversation_id: String,
+    conversation_generation: u64,
+    command_id: String,
+    operation_sequence: u64,
+    turn_sequence: u64,
+    writer_epoch: u64,
+    stream_id: Option<String>,
+}
+
+impl Serialize for StaleTurnTarget {
+    // formal: blocked — Emit the original target record. | Serde | The remote derive owns the field encoding. | recovery::stale_turn_stop_uses_the_opaque_runtime_address
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StaleTurnTargetWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StaleTurnTarget {
+    // formal: blocked — Decode the original target record. | Serde | The remote derive owns the field decoder. | recovery::stale_turn_stop_uses_the_opaque_runtime_address
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        StaleTurnTargetWire::deserialize(deserializer)
+    }
+}
+
 impl StaleTurnTarget {
     // formal: blocked — Derive the prompt identity from this conversation, generation and turn. | wire identity | Exact field wiring to prompt construction is unproved.
     pub fn prompt(&self) -> PromptIdentity {
@@ -221,27 +290,18 @@ impl StaleTurnTarget {
         )
     }
 
-    // formal: blocked — Validate each retained target identity, sequence and optional output stream. | wire validation | Field composition and UUID conversion are unproved.
+    // formal: core — Check the entire retained target using the UUID library for its stream. | UUID parser | stale_turn_match_rules::target_allowed_with
     pub fn is_valid(&self) -> bool {
-        identifier(&self.sandbox_id, 256)
-            && identifier(&self.slot.0, 256)
-            && identifier(self.runtime.as_str(), 512)
-            && hex(&self.runtime_boot, 32)
-            && self.runtime_generation != 0
-            && identifier(&self.conversation_id, 1024)
-            && self.conversation_generation != 0
-            && identifier(&self.command_id, 256)
-            && self.operation_sequence != 0
-            && self.turn_sequence != 0
-            && self.writer_epoch != 0
-            && self.stream_id.as_deref().is_none_or(valid_stream)
+        crate::stale_turn_match_rules::target_allowed_with(self, parse_uuid)
     }
 }
 
 /// A producer has either stopped this exact accepted prompt or permanently
 /// refused it before admission. Both claims bind a final output position.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct StaleTurnSeal {
     pub version: u32,
     pub target: StaleTurnTarget,
@@ -251,74 +311,44 @@ pub struct StaleTurnSeal {
 }
 
 impl StaleTurnSeal {
-    // formal: blocked — Require the admitted stop key and matching producer seal. | wire validation | Full evidence composition is unproved.
+    // formal: core — Require the admitted stop key and sealed producer evidence. | UUID and SHA-256 | stale_turn_match_rules::admitted_stop_matches
     pub fn matches_admitted_stop(&self, expected: &StaleTurnTarget, stop_key: &str) -> bool {
-        self.stop_receipt_id == stop_key && self.matches(expected)
+        crate::stale_turn_match_rules::admitted_stop_matches(
+            self,
+            expected,
+            stop_key,
+            parse_uuid,
+            |conversation, generation, turn| PromptIdentity::new(conversation, generation, turn),
+        )
     }
 
-    // formal: blocked — Require the producer seal version and matching target. | wire validation | Full evidence composition is unproved.
+    // formal: core — Require the sealed producer evidence. | UUID and SHA-256 | stale_turn_match_rules::sealed_matches
     pub fn matches(&self, expected: &StaleTurnTarget) -> bool {
-        self.version == SEAL_VERSION && self.matches_target(expected)
+        crate::stale_turn_match_rules::sealed_matches(
+            self,
+            expected,
+            parse_uuid,
+            |conversation, generation, turn| PromptIdentity::new(conversation, generation, turn),
+        )
     }
 
-    // formal: blocked — Require the unwritten version and the exact identified target. | wire validation | Full evidence composition is unproved.
+    // formal: core — Require unwritten producer evidence and an identified stream. | UUID and SHA-256 | stale_turn_match_rules::unwritten_matches
     pub fn matches_unwritten(&self, expected: &StaleTurnTarget) -> bool {
-        self.version == UNWRITTEN_VERSION
-            && expected.stream_id.is_some()
-            && self.matches_target(expected)
+        crate::stale_turn_match_rules::unwritten_matches(
+            self,
+            expected,
+            parse_uuid,
+            |conversation, generation, turn| PromptIdentity::new(conversation, generation, turn),
+        )
     }
 
-    // formal: blocked — Correlate the target, prompt, receipt and output evidence in order. | wire validation | Full evidence composition is unproved.
-    fn matches_target(&self, expected: &StaleTurnTarget) -> bool {
-        if &self.target != expected
-            || !expected.is_valid()
-            || self.prompt_id != expected.prompt().as_str()
-            || !identifier(&self.stop_receipt_id, 256)
-        {
-            return false;
-        }
-        match &self.output {
-            SealedOutput::Empty { stream_id } => {
-                valid_stream(stream_id)
-                    && expected
-                        .stream_id
-                        .as_ref()
-                        .is_none_or(|stream| stream == stream_id)
-            }
-            SealedOutput::Through { source } => {
-                valid_stream(&source.stream_id)
-                    && expected
-                        .stream_id
-                        .as_ref()
-                        .is_none_or(|stream| stream == &source.stream_id)
-                    && source.native_conversation_id == expected.conversation_id
-                    && (1..u64::MAX).contains(&source.cursor)
-                    && hex(&source.payload_sha256, 64)
-            }
-        }
-    }
-
-    // formal: blocked — Require absence for an empty seal or exact durable evidence for a through seal. | wire validation | Full evidence composition is unproved.
+    // formal: core — Compare the actual sealed output against the actual durable observation. | stale_turn_evidence_rules::durable_output_agrees
     pub fn matches_durable_output(&self, durable: Option<&RuntimeOutputSource>) -> bool {
-        match (&self.output, durable) {
-            (SealedOutput::Empty { .. }, None) => true,
-            (SealedOutput::Through { source }, Some(durable)) => source == durable,
-            _ => false,
-        }
+        crate::stale_turn_evidence_rules::durable_output_agrees(&self.output, durable)
     }
 }
 
-// formal: blocked — Require a parseable UUID of exactly 36 bytes. | library conversion | The parser outcome and byte check are unproved.
-fn valid_stream(value: &str) -> bool {
-    value.len() == 36 && uuid::Uuid::parse_str(value).is_ok()
-}
-
-// formal: core — Require the identifier byte bound and reject control scalars. | bounded_text::valid
-fn identifier(value: &str, max: usize) -> bool {
-    crate::bounded_text::valid(value, max, false)
-}
-
-// formal: blocked — Require exactly the specified number of ASCII hexadecimal bytes. | wire conversion | The case-insensitive byte grammar is unproved.
-fn hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+// formal: blocked — Parse a UUID observation. | UUID | The exact text width and success checks are proved in stale_turn_match_rules::target_allowed_with and stale_turn_match_rules::matches_target. | stale_turn_evidence::stale_turn_stream_and_boot_keep_exact_wire_grammar
+fn parse_uuid(value: &String) -> bool {
+    uuid::Uuid::parse_str(value).is_ok()
 }
