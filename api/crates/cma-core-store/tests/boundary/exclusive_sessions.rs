@@ -171,3 +171,17 @@ fn claim_and_renewal_write_the_exact_active_runtime_parent() {
     );
     assert_eq!(renew_projection, projection);
 }
+
+#[test]
+fn desktop_expiry_refuses_the_first_unrepresentable_millisecond() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::rules::exclusive_expiry_clock;
+
+    assert_eq!(
+        exclusive_expiry_clock(9_223_372_036_854_760_999),
+        Some(9_223_372_036_854_775_000)
+    );
+    assert_eq!(exclusive_expiry_clock(9_223_372_036_854_761_000), None);
+    assert_eq!(exclusive_expiry_clock(i64::MAX), None);
+    assert_eq!(exclusive_expiry_clock(15_999), Some(30_000));
+    assert_eq!(exclusive_expiry_clock(-1), Some(15_000));
+}

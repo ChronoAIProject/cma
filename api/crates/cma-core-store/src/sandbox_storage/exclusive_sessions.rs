@@ -14,7 +14,7 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    exclusive_admission, exclusive_authority_filter, exclusive_epoch_bson,
+    exclusive_admission, exclusive_authority_filter, exclusive_epoch_bson, exclusive_expiry_clock,
     exclusive_observed_epoch, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
     exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission, ExclusiveReclaim,
     ParentFence,
@@ -57,7 +57,8 @@ impl CoreStore {
             .get_datetime("authority_now")
             .map_err(|_| ExclusiveSessionError::Domain(unavailable()))?
             .timestamp_millis();
-        let expires_at_ms = (issued_at_ms / 1000 + 15) * 1000;
+        let expires_at_ms = exclusive_expiry_clock(issued_at_ms)
+            .ok_or_else(|| ExclusiveSessionError::Domain(unavailable()))?;
         let authority = DesktopOwnership {
             sandbox_id: request.sandbox_id.to_string(),
             session_id: request.session_id.clone(),

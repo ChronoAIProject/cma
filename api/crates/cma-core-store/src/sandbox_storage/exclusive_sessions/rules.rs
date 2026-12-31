@@ -183,3 +183,10 @@ pub fn exclusive_parent_write<T>(
         clock: ("authority_now", "$$NOW"),
     }
 }
+
+/// Keep the original whole-second expiry and refuse out-of-range signed milliseconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exclusive_expiry_clock_rule(issued_at_ms, result)))]
+pub fn exclusive_expiry_clock(issued_at_ms: i64) -> Option<i64> {
+    let seconds = issued_at_ms / 1000;
+    seconds.checked_add(15)?.checked_mul(1000)
+}

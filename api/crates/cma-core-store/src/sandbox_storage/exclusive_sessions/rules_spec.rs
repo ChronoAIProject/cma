@@ -84,4 +84,12 @@ verus! {
         &&& exclusive_parent_fence_rule(previous, plan.fence)
         &&& plan.clock.0@ == "authority_now"@ && plan.clock.1@ == "$$NOW"@
     }
+
+    pub open spec fn exclusive_expiry_clock_rule(issued_at_ms: i64, result: Option<i64>) -> bool {
+        let clock = issued_at_ms as int;
+        let whole_seconds = if clock >= 0 { clock / 1000 } else { -((-clock) / 1000) };
+        let expires = (whole_seconds + 15) * 1000;
+        &&& ((result is None) <==> !(i64::MIN as int <= expires <= i64::MAX as int))
+        &&& (result matches Some(millis) ==> millis as int == expires)
+    }
 }

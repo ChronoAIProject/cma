@@ -141,4 +141,16 @@ verus! {
             && renew.fence == ParentFence::Keep(19);
         assert(exact); // checks exclusive_parent_write_rule with exclusive_sessions_client::linked_exclusive_parent_write in exclusive_sessions::claim_and_renewal_write_the_exact_active_runtime_parent
     }
+
+    pub fn linked_exclusive_expiry_clock(issued: i64) {
+        let actual = exclusive_expiry_clock(issued);
+        let below = exclusive_expiry_clock(9_223_372_036_854_760_999);
+        let beyond = exclusive_expiry_clock(9_223_372_036_854_761_000);
+        let negative = exclusive_expiry_clock(-1);
+        let ghost exact =
+            (actual matches Some(millis) ==> millis % 1000 == 0)
+            && below == Some(9_223_372_036_854_775_000)
+            && beyond is None && negative == Some(15_000);
+        assert(exact); // checks exclusive_expiry_clock_rule with exclusive_sessions_client::linked_exclusive_expiry_clock in exclusive_sessions::desktop_expiry_refuses_the_first_unrepresentable_millisecond
+    }
 }
