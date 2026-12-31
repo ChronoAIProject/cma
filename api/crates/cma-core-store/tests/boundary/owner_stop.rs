@@ -55,7 +55,6 @@ use mongodb::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const AT: &str = "2026-12-31T00:01:00Z";
-const PARENTS: [&str; 3] = ["worktrees", "workspaces", "sandboxes"];
 /// Every write of a Stop whose reply stays and whose Worktree was still being created.
 const WRITES: [&str; 8] = [
     "update agents",

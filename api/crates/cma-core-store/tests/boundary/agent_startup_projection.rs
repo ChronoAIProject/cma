@@ -427,9 +427,9 @@ impl StartupSessions for StartedStore {
 #[derive(Clone, Default)]
 pub(super) struct Rows {
     pub(super) agent: Option<Document>,
-    event: Option<Document>,
-    tree: Option<Document>,
-    log: Option<Document>,
+    pub(super) event: Option<Document>,
+    pub(super) tree: Option<Document>,
+    pub(super) log: Option<Document>,
     pub(super) matched: i32,
 }
 
