@@ -173,4 +173,32 @@ pub fn check_displaced_credential_readback_rule() {
     assert(!missing);
 }
 
+pub fn check_credential_maintenance_rule() {
+    let pending = 17u64;
+    let debt = 21u64;
+    let due = credential_maintenance(CredentialSourceIdentity::Managed, false, Some(&pending), Some(&debt), Some(6), 6);
+    assert(match due { CredentialMaintenance::Deliver(selected) => *selected == 17, _ => false });
+    let replacement = credential_maintenance(CredentialSourceIdentity::Managed, true, Some(&pending), Some(&debt), Some(6), 6);
+    assert(match replacement { CredentialMaintenance::Issue(Some(selected)) => *selected == 17, _ => false });
+    let cleanup = credential_maintenance(CredentialSourceIdentity::Managed, false, None::<&u64>, Some(&debt), Some(6), 6);
+    assert(cleanup is Clean); // checks credential_maintenance_rule with check_credential_maintenance_rule in credential::credential_maintenance_rule
+    let newer_scope = credential_maintenance(CredentialSourceIdentity::Managed, false, None::<&u64>, None::<&u64>, Some(6), 6);
+    assert(matches!(newer_scope, CredentialMaintenance::Issue(None)));
+    let same_scope = credential_maintenance(CredentialSourceIdentity::Managed, false, None::<&u64>, None::<&u64>, Some(6), 5);
+    assert(same_scope is CheckRotation);
+    let supplied = credential_maintenance(CredentialSourceIdentity::Provided { digest: "hash" }, false, None::<&u64>, Some(&debt), None, 6);
+    assert(supplied is Idle);
+}
+
+pub fn check_credential_rotation_clock_rule() {
+    let boundary = credential_rotation_clock(Some((10, 88)), Some((10, 88)));
+    assert(boundary); // checks credential_rotation_clock_rule with check_credential_rotation_clock_rule in credential::credential_rotation_clock_rule
+    let early = credential_rotation_clock(Some((10, 88)), Some((10, 87)));
+    assert(!early);
+    let next = credential_rotation_clock(Some((10, 999_999_999)), Some((11, 0)));
+    assert(next);
+    let no_due = credential_rotation_clock(None, Some((11, 0)));
+    assert(!no_due);
+}
+
 }

@@ -127,19 +127,20 @@ pub struct SandboxBillingState {
 }
 
 impl SandboxBillingState {
-    // formal: blocked — Persistent legacy Sandbox identity, deterministic effect-key/UUID library and owned JSON state initialization | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
+    // formal: blocked — Build the legacy record and opaque provider key from funding_generation_seed | funding_reconciliation::funding_identity_uses_the_originating_lease_or_initial_fallback
     pub fn new(sandbox: &Sandbox, generation: u64) -> Self {
-        let (source_operation, source_fence) = source_operation(sandbox);
-        let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
+        let seed = source_operation(sandbox, generation);
+        let source_operation = format!("{}{}", seed.operation_prefix, seed.operation_suffix);
+        let keys = DeterministicKeyTree::new(seed.sandbox, &source_operation, seed.fence);
         Self {
-            sandbox_id: sandbox.id.to_string(),
-            owner_id: sandbox.owner.to_string(),
+            sandbox_id: seed.sandbox.to_owned(),
+            owner_id: seed.owner.to_owned(),
             revision: 0,
             source_operation,
-            source_fence: Some(source_fence),
-            operation_id: provider_uuid(keys.funding_operation_key(generation)),
-            runtime_generation: generation,
-            window_slot: 0,
+            source_fence: Some(seed.fence),
+            operation_id: provider_uuid(keys.funding_operation_key(seed.generation)),
+            runtime_generation: seed.generation,
+            window_slot: seed.slot,
             unbilled_generation: None,
             quote: None,
             pending: None,
@@ -156,15 +157,16 @@ impl SandboxBillingState {
         }
     }
 
-    // formal: blocked — Derive and store the operation identity from existing legacy Sandbox lease and exact new generation | funding_ports::generation_change_waits_for_coverage_and_evidence_then_requotes
+    // formal: blocked — Re-key only the generation fields from funding_generation_seed using the opaque effect-key library | funding_ports::generation_change_waits_for_coverage_and_evidence_then_requotes
     pub(super) fn start_generation(&mut self, sandbox: &Sandbox, generation: u64) {
-        let (source_operation, source_fence) = source_operation(sandbox);
-        let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
+        let seed = source_operation(sandbox, generation);
+        let source_operation = format!("{}{}", seed.operation_prefix, seed.operation_suffix);
+        let keys = DeterministicKeyTree::new(seed.sandbox, &source_operation, seed.fence);
         self.source_operation = source_operation;
-        self.source_fence = Some(source_fence);
-        self.operation_id = provider_uuid(keys.funding_operation_key(generation));
-        self.runtime_generation = generation;
-        self.window_slot = 0;
+        self.source_fence = Some(seed.fence);
+        self.operation_id = provider_uuid(keys.funding_operation_key(seed.generation));
+        self.runtime_generation = seed.generation;
+        self.window_slot = seed.slot;
     }
 
     // formal: blocked — Checked durable slot increment followed by deterministic operation-key and UUID library conversion | funding_ports::reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
@@ -189,19 +191,28 @@ pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-// formal: blocked — Project legacy active lease and originating fence, otherwise build initial operation identity | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
-fn source_operation(sandbox: &Sandbox) -> (String, u64) {
-    if let Some(lease) = sandbox.operation_lease() {
-        return (lease.op_id.clone(), lease.originating_fence());
-    }
-    (format!("{}:initial", sandbox.id), 1)
+// formal: core — Project the exact Sandbox subject and stored lease through funding_generation_seed | funding_rules::funding_generation_seed
+fn source_operation(
+    sandbox: &Sandbox,
+    generation: u64,
+) -> funding_rules::FundingGenerationSeed<'_> {
+    funding_rules::funding_generation_seed(
+        sandbox.id.as_str(),
+        sandbox.owner.as_str(),
+        sandbox
+            .operation_lease()
+            .map(|lease| (lease.op_id.as_str(), lease.originating_fence())),
+        generation,
+    )
 }
 
-// formal: blocked — Convert deterministic key prefix to provider UUID variant without changing receipt format | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
+// formal: blocked — UUID parser and variant encoding use the exact key prefix from diagnostic_key_prefix | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
 fn provider_uuid(key: DerivedOpKey) -> String {
     // The provider requires the version-4 bit pattern on the wire. The
     // remaining bits come from the deterministic funding key.
-    let digest_prefix = uuid::Uuid::parse_str(&key.as_str()[..32]).expect("hexadecimal effect key");
+    let prefix = crate::operation_rules::diagnostic_key_prefix(key.as_str().as_bytes())
+        .expect("hexadecimal effect key");
+    let digest_prefix = uuid::Uuid::try_parse_ascii(prefix).expect("hexadecimal effect key");
     uuid::Builder::from_random_bytes(digest_prefix.into_bytes())
         .into_uuid()
         .to_string()
@@ -223,17 +234,22 @@ pub fn generation(sandbox: &Sandbox) -> u64 {
     )
 }
 
-// formal: blocked — Project legacy profile resources and optional retained home capacity | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
+// formal: core — Project profile and Home fields into the proved allocation ceiling | funding_rules::maximum_funding_allocation
 pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
-    Allocation {
-        running: true,
-        cpu_millis: sandbox.profile.content.cpu_millis,
-        memory_mib: sandbox.profile.content.memory_mib,
-        disk_gib: sandbox
+    let (running, cpu_millis, memory_mib, disk_gib) = funding_rules::maximum_funding_allocation(
+        sandbox.profile.content.cpu_millis,
+        sandbox.profile.content.memory_mib,
+        sandbox
             .lifecycle
             .home
             .as_ref()
-            .map_or(0, |h| h.request.policy.capacity_gib),
+            .map(|home| home.request.policy.capacity_gib),
+    );
+    Allocation {
+        running,
+        cpu_millis,
+        memory_mib,
+        disk_gib,
     }
 }
 

@@ -1,17 +1,20 @@
 //! Qualify and prepare credential rotation without granting receiver or store custody.
-use super::credential_rules::{self, CredentialDeliveryEvidence, CredentialPublication};
+use super::credential_rules::{
+    self, CredentialDeliveryEvidence, CredentialMaintenance, CredentialPublication,
+};
 use crate::credential_material::{
     credential_authority_identity, credential_source_identity, CredentialMaterial,
 };
 use crate::credential_material_rules::MaterialOwner;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxRevokeDebt};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{
     CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
     RuntimeIdentity,
 };
 use layer3_adapter::wire::FencedRequest;
+use std::time::SystemTime;
 
 // formal: core — Select the retained pending scope from the actual lease, credential source and pending authority before existing digest validation | worker::credential_rules::pending_replacement
 pub fn retained_pending_requires_replacement(sandbox: &Sandbox) -> Result<bool, SandboxStoreError> {
@@ -163,4 +166,35 @@ pub fn matches_displaced_credential(
         observed,
         (expected, credential_authority_identity(displaced)),
     )
+}
+
+// formal: core — Choose the maintenance effect using the original credential, debt and grant generation | worker::credential_rules::credential_maintenance
+pub fn credential_maintenance_plan(
+    sandbox: &Sandbox,
+    replaced: bool,
+) -> CredentialMaintenance<'_, SandboxCredentialAuthority, SandboxRevokeDebt> {
+    credential_rules::credential_maintenance(
+        credential_source_identity(&sandbox.credential.source),
+        replaced,
+        sandbox.credential.pending.as_ref(),
+        sandbox.credential.revoke_debt.first(),
+        sandbox
+            .credential
+            .current
+            .as_ref()
+            .map(|current| current.generation),
+        sandbox.credential.service_access_generation_floor(),
+    )
+}
+
+// formal: core — Observe the original clock and computed due time before comparing their seconds and nanos | worker::credential_rules::credential_rotation_clock
+pub fn credential_rotation_is_due(sandbox: &Sandbox, now: SystemTime) -> bool {
+    let now = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .map(|now| (now.as_secs(), now.subsec_nanos()));
+    let due = super::credential_policy::credential_rotation_at(sandbox)
+        .and_then(|due| due.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|due| (due.as_secs(), due.subsec_nanos()));
+    credential_rules::credential_rotation_clock(due, now)
 }

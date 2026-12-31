@@ -213,3 +213,64 @@ pub fn displaced_credential_readback(
         None => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CredentialMaintenance<'a, P, D> {
+    Idle,
+    Clean(&'a D),
+    Issue(Option<&'a P>),
+    Deliver(&'a P),
+    CheckRotation,
+}
+
+// Rule — Preserve the original pending credential and first debt while choosing the next maintenance effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_maintenance_rule(source, replaced, pending, debt, current, scope_floor, result)))]
+pub fn credential_maintenance<'a, P, D>(
+    source: CredentialSourceIdentity<'_>,
+    replaced: bool,
+    pending: Option<&'a P>,
+    debt: Option<&'a D>,
+    current: Option<u64>,
+    scope_floor: u64,
+) -> CredentialMaintenance<'a, P, D> {
+    use CredentialMaintenance::*;
+
+    if let Some(pending) = pending {
+        return if replaced {
+            Issue(Some(pending))
+        } else {
+            Deliver(pending)
+        };
+    }
+    let managed = matches!(
+        source,
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. }
+    );
+    if managed {
+        if let Some(debt) = debt {
+            return Clean(debt);
+        }
+    }
+    if replaced {
+        return Issue(None);
+    }
+    if !managed {
+        return Idle;
+    }
+    match current {
+        None => Issue(None),
+        Some(generation) if scope_floor > 0 && generation <= scope_floor => Issue(None),
+        Some(_) => CheckRotation,
+    }
+}
+
+// Rule — A recorded rotation time at or before the observed clock is due.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_rotation_clock_rule(due, now, result)))]
+pub fn credential_rotation_clock(due: Option<(u64, u32)>, now: Option<(u64, u32)>) -> bool {
+    match (due, now) {
+        (Some((seconds, nanos)), Some(now)) => {
+            seconds < now.0 || seconds == now.0 && nanos <= now.1
+        }
+        _ => false,
+    }
+}

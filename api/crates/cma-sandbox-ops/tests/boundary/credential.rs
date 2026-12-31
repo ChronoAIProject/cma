@@ -2,8 +2,8 @@ use cma_sandbox_ops::credential_material_rules::{
     CredentialAuthorityIdentity, CredentialSourceIdentity,
 };
 use cma_sandbox_ops::worker::credential_rotation::{
-    active_rotation_request, credential_delivery_projection, matches_displaced_credential,
-    retained_pending_requires_replacement,
+    active_rotation_request, credential_delivery_projection, credential_maintenance_plan,
+    matches_displaced_credential, retained_pending_requires_replacement,
 };
 use cma_sandbox_ops::worker::credential_rules::*;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -357,4 +357,57 @@ fn displaced_credential_readback_rule() {
         displaced,
         Some(&wrong)
     ));
+}
+
+#[test]
+fn credential_maintenance_rule() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let current = sandbox.credential.current.as_ref().unwrap();
+    let mut pending = current.clone();
+    pending.generation += 1;
+    pending.provider_key_id = "replacement".into();
+    sandbox.credential.key_generation = pending.generation;
+
+    sandbox
+        .credential
+        .queue_revoke("retired-first".into(), sandbox.updated_at.clone());
+    sandbox
+        .credential
+        .queue_revoke("retired-second".into(), sandbox.updated_at.clone());
+    let cleanup = credential_maintenance_plan(&sandbox, false);
+    assert!(
+        matches!(cleanup, CredentialMaintenance::Clean(debt) if debt.provider_key_id == "retired-first")
+    );
+
+    sandbox.credential.pending = Some(pending);
+    let expected = sandbox.credential.pending.as_ref().unwrap();
+    let delivery = credential_maintenance_plan(&sandbox, false);
+    assert!(
+        matches!(delivery, CredentialMaintenance::Deliver(actual) if std::ptr::eq(expected, actual))
+    );
+    let replacement = credential_maintenance_plan(&sandbox, true);
+    assert!(
+        matches!(replacement, CredentialMaintenance::Issue(Some(actual)) if std::ptr::eq(expected, actual))
+    );
+
+    sandbox.credential.pending = None;
+    sandbox.credential.source = layer2_core::sandbox::SandboxCredentialSource::Provided {
+        key_sha256: "fixture".into(),
+    };
+    assert!(matches!(
+        credential_maintenance_plan(&sandbox, false),
+        CredentialMaintenance::Idle
+    ));
+}
+
+#[test]
+fn credential_rotation_clock_rule() {
+    assert!(credential_rotation_clock(Some((10, 88)), Some((10, 88))));
+    assert!(!credential_rotation_clock(Some((10, 88)), Some((10, 87))));
+    assert!(credential_rotation_clock(
+        Some((10, 999_999_999)),
+        Some((11, 0))
+    ));
+    assert!(!credential_rotation_clock(None, Some((11, 0))));
+    assert!(!credential_rotation_clock(Some((0, 0)), None));
 }

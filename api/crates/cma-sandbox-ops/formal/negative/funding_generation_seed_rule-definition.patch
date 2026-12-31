@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -352,3 +352,3 @@
+         None =>
+-            result.operation_prefix@ == sandbox@ && result.operation_suffix@ == ":initial"@ && result.fence == 1,
++            result.operation_prefix@ == sandbox@ && result.operation_suffix@ == ":initial"@ && (result.fence == 1 || result.fence == 2),
+     }

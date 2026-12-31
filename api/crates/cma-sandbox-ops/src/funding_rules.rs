@@ -564,3 +564,47 @@ pub fn missing_unresolved(windows: usize, pending: bool) -> bool {
 pub fn elapsed_usage(started_at: u64, ended_at: u64) -> Option<u64> {
     ended_at.checked_sub(started_at)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingGenerationSeed<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub operation_prefix: &'a str,
+    pub operation_suffix: &'a str,
+    pub fence: u64,
+    pub generation: u64,
+    pub slot: u64,
+}
+
+// Rule — Key a generation by its exact subject and requested generation. A retained lease supplies the operation and originating fence. A lease-free Sandbox uses its initial operation and fence one. Each new generation starts at slot zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_generation_seed_rule(sandbox, owner, lease, generation, result)))]
+pub fn funding_generation_seed<'a>(
+    sandbox: &'a str,
+    owner: &'a str,
+    lease: Option<(&'a str, u64)>,
+    generation: u64,
+) -> FundingGenerationSeed<'a> {
+    let (operation_prefix, operation_suffix, fence) = match lease {
+        Some((operation, fence)) => (operation, "", fence),
+        None => (sandbox, ":initial", 1),
+    };
+    FundingGenerationSeed {
+        sandbox,
+        owner,
+        operation_prefix,
+        operation_suffix,
+        fence,
+        generation,
+        slot: 0,
+    }
+}
+
+// Rule — The funding ceiling is the running profile capacity plus the actual Home size, with zero disk when no Home is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maximum_funding_allocation_rule(cpu, memory, home, result)))]
+pub fn maximum_funding_allocation(
+    cpu: u32,
+    memory: u32,
+    home: Option<u32>,
+) -> (bool, u32, u32, u32) {
+    (true, cpu, memory, home.unwrap_or(0))
+}

@@ -2,15 +2,17 @@
 
 use super::{
     fenced_timeout::OperationContext,
-    support::{credential_rotation_at, credential_valid_for_delivery, material_matches},
+    support::{credential_valid_for_delivery, material_matches},
     SandboxWorker,
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_sandbox_ops::worker::credential_rotation::matches_displaced_credential;
+use cma_sandbox_ops::worker::credential_rotation::{
+    credential_maintenance_plan, credential_rotation_is_due, matches_displaced_credential,
+};
 use cma_sandbox_ops::worker::credential_rules::{
-    credential_rotation_receipt, credential_rotation_receiver,
+    credential_rotation_receipt, credential_rotation_receiver, CredentialMaintenance,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -126,33 +128,31 @@ impl SandboxWorker {
         let phases = store.sandbox_phases("active");
         let now_ms = phases.server_time_ms().await?;
         let now = system_time(now_ms)?;
-        let managed = sandbox.credential.source.is_managed();
-        let pending = sandbox.credential.pending.as_ref();
-        let cleanup = sandbox
-            .credential
-            .revoke_debt
-            .first()
-            .filter(|_| managed && pending.is_none());
         let replace = self.managed_maintenance.get().is_some()
             && retained_pending_requires_replacement(sandbox)?;
-        let issue = replace
-            || (managed
-                && pending.is_none()
-                && cleanup.is_none()
-                && (sandbox.needs_service_access_credential()
-                    || sandbox.credential.current.is_none()
-                    || credential_rotation_at(sandbox).is_some_and(|due| due <= now)));
-        if pending.is_none() && cleanup.is_none() && !issue {
-            return Ok(false);
-        }
-        if let Some(pending) = pending.filter(|_| !replace) {
-            if !credential_valid_for_delivery(sandbox, now)
-                || credential_delivery_projection(sandbox, pending, layer2_core::rfc3339_at(now))?
-                    .is_none()
-            {
-                return Ok(false);
+        let plan = match credential_maintenance_plan(sandbox, replace) {
+            CredentialMaintenance::Idle => return Ok(false),
+            CredentialMaintenance::CheckRotation => {
+                if !credential_rotation_is_due(sandbox, now) {
+                    return Ok(false);
+                }
+                CredentialMaintenance::Issue(None)
             }
-        }
+            CredentialMaintenance::Deliver(pending) => {
+                if !credential_valid_for_delivery(sandbox, now)
+                    || credential_delivery_projection(
+                        sandbox,
+                        pending,
+                        layer2_core::rfc3339_at(now),
+                    )?
+                    .is_none()
+                {
+                    return Ok(false);
+                }
+                CredentialMaintenance::Deliver(pending)
+            }
+            plan => plan,
+        };
         let grant = CredentialMaintenanceGrant {
             member: member.to_owned(),
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
@@ -169,7 +169,7 @@ impl SandboxWorker {
             .saturating_sub(phases.server_time_ms().await?);
         let duration = Duration::from_millis(u64::try_from(remaining).unwrap_or(0));
         let work = async {
-            if let Some(cleanup) = cleanup {
+            if let CredentialMaintenance::Clean(cleanup) = plan {
                 self.dependencies
                     .credentials
                     .revoke(sandbox, &cleanup.provider_key_id)
@@ -188,14 +188,14 @@ impl SandboxWorker {
                     )
                     .await;
             }
-            if issue {
+            if let CredentialMaintenance::Issue(displaced) = plan {
                 let issuer =
                     self.managed_maintenance
                         .get()
                         .ok_or(SandboxStoreError::InvalidTransaction(
                             "managed credential maintenance is unregistered",
                         ))?;
-                if let Some(displaced) = pending {
+                if let Some(displaced) = displaced {
                     let retained = self
                         .dependencies
                         .credentials
@@ -224,7 +224,9 @@ impl SandboxWorker {
                     .stage_managed_credential(sandbox, &grant, material.authority, at)
                     .await;
             }
-            let pending = pending.ok_or(SandboxStoreError::Conflict)?;
+            let CredentialMaintenance::Deliver(pending) = plan else {
+                return Err(SandboxStoreError::Conflict);
+            };
             let material = self
                 .dependencies
                 .credentials

@@ -22,9 +22,7 @@ use crate::sandbox::credential::{CredentialError, CredentialMaterial};
 mod credential_policy;
 pub(super) use cma_sandbox_ops::worker::adapter_failure::adapter_failure;
 pub(super) use cma_sandbox_ops::worker::failure::{funding_failure, WorkerFailure};
-pub(super) use credential_policy::{
-    credential_rotation_at, credential_valid_for_delivery, material_matches,
-};
+pub(super) use credential_policy::{credential_valid_for_delivery, material_matches};
 
 #[cfg(test)]
 impl SandboxWorker {

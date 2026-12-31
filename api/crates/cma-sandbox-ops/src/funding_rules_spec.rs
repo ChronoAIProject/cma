@@ -208,4 +208,25 @@ pub open spec fn missing_unresolved_rule(windows: usize, pending: bool, result: 
 pub open spec fn elapsed_usage_rule(started_at: u64, ended_at: u64, result: Option<u64>) -> bool {
     if ended_at < started_at { result.is_none() } else { result.is_some() && result.unwrap() as int == ended_at as int - started_at as int }
 }
+
+pub open spec fn funding_generation_seed_rule(
+    sandbox: &str, owner: &str, lease: Option<(&str, u64)>, generation: u64,
+    result: FundingGenerationSeed<'_>,
+) -> bool {
+    result.sandbox@ == sandbox@ && result.owner@ == owner@
+    && result.generation == generation && result.slot == 0
+    && match lease {
+        Some((operation, fence)) =>
+            result.operation_prefix@ == operation@ && result.operation_suffix@ == ""@ && result.fence == fence,
+        None =>
+            result.operation_prefix@ == sandbox@ && result.operation_suffix@ == ":initial"@ && result.fence == 1,
+    }
+}
+
+pub open spec fn maximum_funding_allocation_rule(
+    cpu: u32, memory: u32, home: Option<u32>, result: (bool, u32, u32, u32),
+) -> bool {
+    result.0 && result.1 == cpu && result.2 == memory
+    && match home { Some(size) => result.3 == size, None => result.3 == 0 }
+}
 }

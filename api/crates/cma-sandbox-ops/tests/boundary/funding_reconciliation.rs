@@ -542,3 +542,52 @@ fn global_binding_authority_preserves_both_home_claims_and_every_sandbox() {
     observed_home.receipt.storage_generation = "outside-generation".into();
     assert!(!resources.protects_home(&observed_home));
 }
+
+#[test]
+fn funding_identity_uses_the_originating_lease_or_initial_fallback() {
+    let mut sandbox = fixture::sandbox();
+    let initial = SandboxBillingState::new(&sandbox, 9);
+    assert_eq!(initial.source_operation, format!("{}:initial", sandbox.id));
+    assert_eq!(initial.sandbox_id, sandbox.id.as_str());
+    assert_eq!(initial.owner_id, sandbox.owner.as_str());
+    assert_eq!(initial.runtime_generation, 9);
+    let stored = serde_json::to_value(&initial).unwrap();
+    assert_eq!(stored["source_fence"], 1);
+    assert_eq!(stored["window_slot"], 0);
+    assert_eq!(
+        uuid::Uuid::parse_str(&initial.operation_id)
+            .unwrap()
+            .get_version_num(),
+        4
+    );
+
+    let lease = serde_json::from_value(serde_json::json!({
+        "op_id": "retained-lease",
+        "op_kind": "revive_sandbox",
+        "op_fence": 8,
+        "admitted_fence": 7,
+        "owner_member": "replacement",
+        "lease_until_ms": 1000,
+        "deadline_at_ms": 2000,
+        "phase": "executing",
+    }))
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease));
+    sandbox.lifecycle.home = None;
+    let retained = SandboxBillingState::new(&sandbox, 9);
+    let stored = serde_json::to_value(&retained).unwrap();
+    assert_eq!(retained.source_operation, "retained-lease");
+    assert_eq!(stored["source_fence"], 7);
+    assert_eq!(stored["window_slot"], 0);
+    assert_ne!(retained.operation_id, initial.operation_id);
+    let allocation = maximum_allocation(&sandbox);
+    assert_eq!(
+        (
+            allocation.running,
+            allocation.cpu_millis,
+            allocation.memory_mib,
+            allocation.disk_gib
+        ),
+        (true, 1000, 2048, 0)
+    );
+}

@@ -46,10 +46,7 @@ pub struct RuntimeProofScope {
 
 impl RuntimeProofScope {
     // Rule — A fleet observation protects exactly the Sandbox IDs present in that inventory.
-    #[expect(
-        clippy::manual_while_let_some,
-        reason = "Use an explicit decreasing Vec length in the proof"
-    )]
+    #[expect(clippy::manual_while_let_some, reason = "Use an explicit decreasing Vec length in the proof")]
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fleet_runtime_scope_rule(ids, &result), runtime_scope_set_valid(&result)))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn fleet(ids: Vec<String>) -> Self {
@@ -91,10 +88,7 @@ impl RuntimeProofScope {
                 }
             }
         }
-        Self {
-            live,
-            candidate: None,
-        }
+        Self { live, candidate: None }
     }
 
     // Rule — A candidate proof covers one exact Sandbox, and protects it only when observed present.
@@ -114,20 +108,13 @@ impl RuntimeProofScope {
                 assert(live.deep_view() =~= Set::empty().insert(id@));
             }
         }
-        Self {
-            live,
-            candidate: Some(id),
-        }
+        Self { live, candidate: Some(id) }
     }
 
     // Rule — Fleet scope allows 32 releases and directed scope allows one.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_release_capacity_rule(self, result)))]
     pub fn release_capacity(&self) -> usize {
-        if self.candidate.is_some() {
-            1
-        } else {
-            32
-        }
+        if self.candidate.is_some() { 1 } else { 32 }
     }
 
     // Rule — Return the exact recorded candidate identity, or no identity for fleet scope.

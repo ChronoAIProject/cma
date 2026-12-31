@@ -1611,6 +1611,19 @@ items = [
     "worker::credential_rules::credential_rotation_receipt",
     "worker::credential_rules::displaced_credential_readback",
     "worker::credential_rotation::matches_displaced_credential",
+    "worker::credential_rules::CredentialMaintenance",
+    "worker::credential_rules::CredentialMaintenance::Idle",
+    "worker::credential_rules::CredentialMaintenance::Clean",
+    "worker::credential_rules::CredentialMaintenance::Clean::0",
+    "worker::credential_rules::CredentialMaintenance::Issue",
+    "worker::credential_rules::CredentialMaintenance::Issue::0",
+    "worker::credential_rules::CredentialMaintenance::Deliver",
+    "worker::credential_rules::CredentialMaintenance::Deliver::0",
+    "worker::credential_rules::CredentialMaintenance::CheckRotation",
+    "worker::credential_rules::credential_maintenance",
+    "worker::credential_rules::credential_rotation_clock",
+    "worker::credential_rotation::credential_maintenance_plan",
+    "worker::credential_rotation::credential_rotation_is_due",
     "worker::credential_rules::CredentialPublication",
     "worker::credential_rules::CredentialPublication::Managed",
     "worker::credential_rules::CredentialPublication::Managed::0",
@@ -3921,4 +3934,20 @@ items = [
     "operation_rules::BindingProtectionRequest::Runtime",
     "operation_rules::binding_reference_match",
     "operation_rules::binding_reference_protection",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact billing operation identity and the retained allocation ceiling."
+items = [
+    "funding_rules::FundingGenerationSeed",
+    "funding_rules::FundingGenerationSeed::fence",
+    "funding_rules::FundingGenerationSeed::generation",
+    "funding_rules::FundingGenerationSeed::operation_prefix",
+    "funding_rules::FundingGenerationSeed::operation_suffix",
+    "funding_rules::FundingGenerationSeed::owner",
+    "funding_rules::FundingGenerationSeed::sandbox",
+    "funding_rules::FundingGenerationSeed::slot",
+    "funding_rules::funding_generation_seed",
+    "funding_rules::maximum_funding_allocation",
 ]

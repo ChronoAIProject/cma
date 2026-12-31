@@ -101,4 +101,28 @@ pub fn check_elapsed_usage_rule(start: u64, end: u64) {
     let result = elapsed_usage(10, 9);
     assert(result.is_none()); // checks elapsed_usage_rule with check_elapsed_usage_rule in funding_review::elapsed_usage_rule
 }
+
+pub fn check_funding_generation_seed_rule() {
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("owner");
+        reveal_strlit("retained");
+        reveal_strlit("");
+        reveal_strlit(":initial");
+    }
+    let initial = funding_generation_seed("sandbox", "owner", None, 9);
+    assert(initial.sandbox@ == "sandbox"@ && initial.owner@ == "owner"@);
+    assert(initial.operation_prefix@ == "sandbox"@ && initial.operation_suffix@ == ":initial"@);
+    assert(initial.generation == 9 && initial.slot == 0);
+    assert(initial.fence == 1); // checks funding_generation_seed_rule with check_funding_generation_seed_rule in funding_reconciliation::funding_identity_uses_the_originating_lease_or_initial_fallback
+    let retained = funding_generation_seed("sandbox", "owner", Some(("retained", 7)), 9);
+    assert(retained.operation_prefix@ == "retained"@ && retained.operation_suffix@ == ""@ && retained.fence == 7);
+}
+
+pub fn check_maximum_funding_allocation_rule() {
+    let with_home = maximum_funding_allocation(1000, 2048, Some(64));
+    assert(with_home == (true, 1000, 2048, 64));
+    let without_home = maximum_funding_allocation(1000, 2048, None);
+    assert(without_home == (true, 1000, 2048, 0)); // checks maximum_funding_allocation_rule with check_maximum_funding_allocation_rule in funding_reconciliation::funding_identity_uses_the_originating_lease_or_initial_fallback
+}
 }

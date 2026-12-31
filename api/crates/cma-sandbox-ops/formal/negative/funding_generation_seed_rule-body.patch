@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -875,3 +875,3 @@
+         Some((operation, fence)) => (operation, "", fence),
+-        None => (sandbox, ":initial", 1),
++        None => (sandbox, ":initial", 2),
+     };

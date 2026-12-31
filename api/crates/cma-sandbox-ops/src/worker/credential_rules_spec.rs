@@ -112,4 +112,39 @@ pub open spec fn displaced_credential_readback_rule(
     }
 }
 
+pub open spec fn credential_maintenance_rule<'a, P, D>(
+    source: CredentialSourceIdentity<'_>,
+    replaced: bool,
+    pending: Option<&'a P>,
+    debt: Option<&'a D>,
+    current: Option<u64>,
+    scope_floor: u64,
+    result: CredentialMaintenance<'a, P, D>,
+) -> bool {
+    let managed = source is Managed || source is ManagedConnection;
+    let cleanup = managed && pending.is_none() && debt.is_some();
+    let fresh = pending.is_none() && managed
+        && (current.is_none() || scope_floor > 0 && current.unwrap() <= scope_floor);
+    match result {
+        CredentialMaintenance::Clean(selected) => cleanup && debt == Some(selected),
+        CredentialMaintenance::Issue(selected) => !cleanup && (replaced || fresh) && selected == pending,
+        CredentialMaintenance::Deliver(selected) => !replaced && pending == Some(selected),
+        CredentialMaintenance::Idle => pending.is_none() && !replaced && !managed,
+        CredentialMaintenance::CheckRotation => !cleanup && pending.is_none() && !replaced && managed && !fresh,
+    }
+}
+
+pub open spec fn credential_rotation_clock_rule(
+    due: Option<(u64, u32)>, now: Option<(u64, u32)>, result: bool,
+) -> bool {
+    let nano = 1_000_000_000int;
+    let timestamp = |value: (u64, u32)| value.0 as int * nano + value.1 as int;
+    // Duration supplies in-range subseconds. The direct order also specifies
+    // every possible pair of raw inputs in the rule.
+    &&& result <==> (due.is_some() && now.is_some()
+        && (due.unwrap().0 < now.unwrap().0
+            || due.unwrap().0 == now.unwrap().0 && due.unwrap().1 <= now.unwrap().1))
+    &&& (due.is_some() && now.is_some() && due.unwrap().1 < nano && now.unwrap().1 < nano)
+        ==> (result <==> timestamp(due.unwrap()) <= timestamp(now.unwrap()))
+}
 }
