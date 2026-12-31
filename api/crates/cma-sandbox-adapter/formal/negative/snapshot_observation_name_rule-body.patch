@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -163,3 +163,3 @@
+ pub fn snapshot_observation_name(name: &str, expected: &str) -> bool {
+-    name == expected
++    name != expected
+ }

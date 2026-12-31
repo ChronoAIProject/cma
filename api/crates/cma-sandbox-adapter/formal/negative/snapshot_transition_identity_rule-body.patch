@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -146,3 +146,3 @@
+ ) -> bool {
+-    previous_name == name && previous_uid == uid
++    previous_name == name
+ }

@@ -40,7 +40,7 @@ pub struct NativeHomeSnapshotRequest {
 }
 
 impl NativeHomeSnapshotRequest {
-    // formal: core — Validate the actual original request fields in Adapter. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::validate_snapshot_request
+    // formal: blocked — Validate the original typed request. | Wire and Kubernetes request field validation | Project the exact epoch, capture labels, source name and source UID into Adapter and preserve its refusal. | native_home_snapshots::tests::malformed_creation_time_and_request_are_rejected
     pub fn validate(&self) -> Result<()> {
         validate_snapshot_request(self.identity()).map_err(rejected)
     }
@@ -78,7 +78,7 @@ pub struct NativeHomeSnapshotObservation {
 }
 
 impl NativeHomeSnapshotObservation {
-    // formal: core — Validate the original typed request and pass the actual evidence to Adapter. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::validate_snapshot_observation
+    // formal: blocked — Retain the typed request check before the native observation check. | Layer 3 typed request and provider creation-time validation | Pass the observed identity and each optional piece of evidence to Adapter in the original order. | native_home_snapshots::tests::pending_observation_can_gain_only_new_evidence
     pub fn validate(&self) -> Result<()> {
         self.request.validate()?;
         validate_snapshot_observation(
@@ -170,7 +170,7 @@ impl AgentSandboxPools {
         Ok(())
     }
 
-    // formal: core  — Pass the original named PVC and identity to the checked provider read. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::verify_snapshot_source
+    // formal: blocked — Read the original named PVC with its namespace and UID. | Kubernetes provider GET | Carry the original identity and return the exact provider refusal. | native_home_snapshots::tests::source_missing_before_cut_fails_without_creating_snapshot
     async fn verify_native_source(&self, request: &NativeHomeSnapshotRequest) -> Result<()> {
         verify_snapshot_source(
             &self.volumes,

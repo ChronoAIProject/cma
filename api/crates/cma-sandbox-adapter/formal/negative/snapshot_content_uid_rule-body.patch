@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -151,3 +151,3 @@
+ pub fn snapshot_content_uid(deleting: bool, uid: Option<&str>) -> Result<&str, &'static str> {
+-    if deleting {
++    if deleting && uid.is_some() {
+         Err("native snapshot content is deleting")

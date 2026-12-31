@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -135,3 +135,3 @@
+ ) -> bool {
+-    result <==> name@ == expected@
++    result <==> name@ != expected@
+ }

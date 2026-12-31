@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -186,3 +186,3 @@
+ ) -> bool {
+-    handle.is_none() || (content.is_some() && valid_handle)
++    handle.is_none() || valid_handle
+ }

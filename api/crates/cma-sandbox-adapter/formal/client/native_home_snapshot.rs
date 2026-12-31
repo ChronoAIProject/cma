@@ -154,4 +154,46 @@ pub fn ready_snapshot_requires_all_four_observations() {
     assert(pending && complete && !missing_cut && !missing_name && !missing_uid && !missing_handle); // checks snapshot_ready_evidence_rule with native_home_snapshot::ready_snapshot_requires_all_four_observations in native_home_snapshot::native_snapshot_observation_requires_exact_ready_evidence
 }
 
+
+pub fn transition_pins_both_snapshot_identity_fields() {
+    proof { reveal_strlit("name"); reveal_strlit("uid"); reveal_strlit("other"); }
+    let same = snapshot_transition_identity("name", "name", "uid", "uid");
+    let name_changed = snapshot_transition_identity("name", "other", "uid", "uid");
+    let uid_changed = snapshot_transition_identity("name", "name", "uid", "other");
+    assert(same && !name_changed && !uid_changed); // checks snapshot_transition_identity_rule with native_home_snapshot::transition_pins_both_snapshot_identity_fields in native_home_snapshot::snapshot_transition_requires_exact_name_and_uid
+}
+
+pub fn content_deletion_precedes_missing_identity() {
+    proof { reveal_strlit(""); reveal_strlit("uid"); }
+    let deleting = snapshot_content_uid(true, None);
+    let missing = snapshot_content_uid(false, None);
+    let empty = snapshot_content_uid(false, Some(""));
+    let present = snapshot_content_uid(false, Some("uid"));
+    assert(deleting == Err("native snapshot content is deleting") && missing == Err("native snapshot content lacks identity") && empty == missing && present == Ok("uid")); // checks snapshot_content_uid_rule with native_home_snapshot::content_deletion_precedes_missing_identity in native_home_snapshot::snapshot_content_refusal_starts_with_deletion_and_uid
+}
+
+pub fn pending_snapshot_has_its_requested_name() {
+    proof { reveal_strlit("name"); reveal_strlit("foreign"); }
+    let same = snapshot_observation_name("name", "name");
+    let foreign = snapshot_observation_name("foreign", "name");
+    assert(same && !foreign); // checks snapshot_observation_name_rule with native_home_snapshot::pending_snapshot_has_its_requested_name in native_home_snapshot::pending_snapshot_requires_paired_evidence
+}
+
+pub fn content_has_both_valid_identities_or_neither() {
+    let absent = snapshot_content_pair(None, None, false, false);
+    let both = snapshot_content_pair(Some("name"), Some("uid"), true, true);
+    let name_only = snapshot_content_pair(Some("name"), None, true, false);
+    let uid_only = snapshot_content_pair(None, Some("uid"), false, true);
+    let bad_uid = snapshot_content_pair(Some("name"), Some("uid"), true, false);
+    assert(absent && both && !name_only && !uid_only && !bad_uid); // checks snapshot_content_pair_rule with native_home_snapshot::content_has_both_valid_identities_or_neither in native_home_snapshot::pending_snapshot_requires_paired_evidence
+}
+
+pub fn handle_requires_a_content_identity() {
+    let none = snapshot_handle_has_content(None, None, false);
+    let orphan = snapshot_handle_has_content(Some("handle"), None, true);
+    let complete = snapshot_handle_has_content(Some("handle"), Some("name"), true);
+    let invalid = snapshot_handle_has_content(Some("handle"), Some("name"), false);
+    assert(none && !orphan && complete && !invalid); // checks snapshot_handle_has_content_rule with native_home_snapshot::handle_requires_a_content_identity in native_home_snapshot::pending_snapshot_requires_paired_evidence
+}
+
 }

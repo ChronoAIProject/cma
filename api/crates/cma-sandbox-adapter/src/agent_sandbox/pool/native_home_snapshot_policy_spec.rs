@@ -110,4 +110,43 @@ pub open spec fn snapshot_ready_evidence_rule(
     result <==> (ready ==> creation_time.is_some() && content_name.is_some() && content_uid.is_some() && handle.is_some())
 }
 
+
+pub open spec fn snapshot_transition_identity_rule(
+    previous_name: &str, name: &str, previous_uid: &str, uid: &str, result: bool,
+) -> bool {
+    result <==> previous_name@ == name@ && previous_uid@ == uid@
+}
+
+pub open spec fn snapshot_content_uid_rule(
+    deleting: bool, uid: Option<&str>, result: Result<&str, &str>,
+) -> bool {
+    if deleting {
+        result == Err("native snapshot content is deleting")
+    } else {
+        match uid {
+            Some(uid) if uid@.len() > 0 => result == Ok(uid),
+            _ => result == Err("native snapshot content lacks identity"),
+        }
+    }
+}
+
+pub open spec fn snapshot_observation_name_rule(
+    name: &str, expected: &str, result: bool,
+) -> bool {
+    result <==> name@ == expected@
+}
+
+pub open spec fn snapshot_content_pair_rule(
+    name: Option<&str>, uid: Option<&str>, valid_name: bool, valid_uid: bool, result: bool,
+) -> bool {
+    result <==> (name.is_none() && uid.is_none())
+        || (name.is_some() && uid.is_some() && valid_name && valid_uid)
+}
+
+pub open spec fn snapshot_handle_has_content_rule(
+    handle: Option<&str>, content: Option<&str>, valid_handle: bool, result: bool,
+) -> bool {
+    result <==> (handle.is_some() ==> content.is_some() && valid_handle)
+}
+
 }

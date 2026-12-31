@@ -136,3 +136,53 @@ pub fn snapshot_ready_evidence(
             && content_uid.is_some()
             && handle.is_some())
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_transition_identity_rule(previous_name, name, previous_uid, uid, result)))]
+pub fn snapshot_transition_identity(
+    previous_name: &str,
+    name: &str,
+    previous_uid: &str,
+    uid: &str,
+) -> bool {
+    previous_name == name && previous_uid == uid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_content_uid_rule(deleting, uid, result)))]
+pub fn snapshot_content_uid(deleting: bool, uid: Option<&str>) -> Result<&str, &'static str> {
+    if deleting {
+        Err("native snapshot content is deleting")
+    } else {
+        match uid {
+            Some(uid) if !uid.is_empty() => Ok(uid),
+            _ => Err("native snapshot content lacks identity"),
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_observation_name_rule(name, expected, result)))]
+pub fn snapshot_observation_name(name: &str, expected: &str) -> bool {
+    name == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_content_pair_rule(name, uid, valid_name, valid_uid, result)))]
+pub fn snapshot_content_pair(
+    name: Option<&str>,
+    uid: Option<&str>,
+    valid_name: bool,
+    valid_uid: bool,
+) -> bool {
+    match (name, uid) {
+        (None, None) => true,
+        (Some(_), Some(_)) => valid_name && valid_uid,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_handle_has_content_rule(handle, content, valid_handle, result)))]
+pub fn snapshot_handle_has_content(
+    handle: Option<&str>,
+    content: Option<&str>,
+    valid_handle: bool,
+) -> bool {
+    handle.is_none() || (content.is_some() && valid_handle)
+}

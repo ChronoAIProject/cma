@@ -272,3 +272,22 @@ fn malformed_creation_time_and_request_are_rejected() {
     request.epoch = 0;
     assert!(request.validate().is_err());
 }
+
+#[test]
+fn transition_refuses_changed_snapshot_name_and_uid_before_optional_evidence() {
+    let original = pending_with_cut();
+    let mut changed = original.clone();
+    changed.snapshot_name = "other".into();
+    assert!(matches!(
+        validate_observation_transition(&original, &changed),
+        Err(crate::AdapterError::Rejected(message))
+            if message == "invalid native home snapshot observation identity"
+    ));
+    changed.snapshot_name = original.snapshot_name.clone();
+    changed.snapshot_uid = "other".into();
+    assert!(matches!(
+        validate_observation_transition(&original, &changed),
+        Err(crate::AdapterError::Rejected(message))
+            if message == "native home snapshot evidence changed"
+    ));
+}

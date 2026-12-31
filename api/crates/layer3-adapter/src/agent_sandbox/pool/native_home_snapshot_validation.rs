@@ -3,6 +3,7 @@ use super::*;
 use cma_sandbox_adapter::{
     native_home_snapshot_policy::{
         snapshot_ready_progress, snapshot_requires_source, snapshot_retains_evidence,
+        snapshot_transition_identity,
     },
     native_home_snapshot_validation::{self as snapshot, SnapshotExpectation},
 };
@@ -88,8 +89,12 @@ pub(super) fn validate_observation_transition(
     previous.validate()?;
     observed.validate()?;
     if previous.request != observed.request
-        || previous.snapshot_name != observed.snapshot_name
-        || previous.snapshot_uid != observed.snapshot_uid
+        || !snapshot_transition_identity(
+            &previous.snapshot_name,
+            &observed.snapshot_name,
+            &previous.snapshot_uid,
+            &observed.snapshot_uid,
+        )
         || !snapshot_retains_evidence(
             previous.creation_time.as_deref(),
             observed.creation_time.as_deref(),
@@ -119,12 +124,12 @@ pub(super) fn source_required_for_observation(previous: &NativeHomeSnapshotObser
 }
 
 #[cfg(test)]
-// formal: core — Map the exact provider creation-cut result into the original typed refusal. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::object_reports_cut
+// formal: blocked — Preserve the provider creation-cut result in the original typed refusal. | Kubernetes snapshot JSON and Layer 3 error conversion | Pass the original provider object and preserve malformed status and creation-time errors. | native_home_snapshots::tests::malformed_creation_time_and_request_are_rejected
 pub(super) fn object_reports_cut(object: &DynamicObject) -> Result<bool> {
     snapshot::object_reports_cut(object).map_err(rejected)
 }
 
-// formal: core — Build the provider object from the validated original request. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::desired_snapshot
+// formal: blocked — Build the original provider object from the typed request. | Serde and Kubernetes DynamicObject | Observe the same request JSON, exact labels and desired spec in the resulting object. | native_home_snapshots::tests::desired_object_pins_complete_request_and_exact_labels
 pub(super) fn desired_snapshot(
     namespace: &str,
     deployment: &str,
@@ -144,7 +149,7 @@ pub(super) fn request_json(request: &NativeHomeSnapshotRequest) -> Result<String
         .map_err(|_| rejected("native home snapshot request is not serializable"))
 }
 
-// formal: core — Pass the original six identity fields and epoch to the existing name framing. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::snapshot_name
+// formal: blocked — Forward the original six identity fields and epoch to native name framing. | Provider naming and digest encoding | Preserve the exact borrowed fields and deterministic name returned for the original intent. | native_home_snapshots::tests::desired_object_pins_complete_request_and_exact_labels
 pub(super) fn snapshot_name(request: &NativeHomeSnapshotRequest) -> String {
     snapshot::snapshot_name(request.identity())
 }

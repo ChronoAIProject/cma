@@ -1,6 +1,6 @@
 //! Kubernetes observation of the original native Home snapshot.
 use super::native_home_snapshot_policy::{
-    snapshot_already_exists, snapshot_content_lookup, snapshot_exact_fields,
+    snapshot_already_exists, snapshot_content_lookup, snapshot_content_uid, snapshot_exact_fields,
     snapshot_has_ready_handle, snapshot_identity_text, snapshot_label_byte, snapshot_label_syntax,
     snapshot_object_identity, snapshot_request_matches, snapshot_subdomain, SnapshotContentLookup,
 };
@@ -156,15 +156,10 @@ pub fn validate_content(
     snapshot_uid: &str,
     snapshot_name: &str,
 ) -> Result<(String, Option<String>), &'static str> {
-    if content.metadata.deletion_timestamp.is_some() {
-        return Err("native snapshot content is deleting");
-    }
-    let content_uid = content
-        .metadata
-        .uid
-        .as_deref()
-        .filter(|uid| !uid.is_empty())
-        .ok_or("native snapshot content lacks identity")?;
+    let content_uid = snapshot_content_uid(
+        content.metadata.deletion_timestamp.is_some(),
+        content.metadata.uid.as_deref(),
+    )?;
     let reference = content
         .data
         .pointer("/spec/volumeSnapshotRef")
@@ -198,13 +193,18 @@ pub fn validate_content(
 
 // formal: blocked — Match the provider creation boundary on the original status object. | Kubernetes DynamicObject and RFC3339 | Absence precedes the parse, and malformed data retains its original refusal. | native_home_snapshot::snapshot_validation_preserves_typed_refusals
 pub fn object_reports_cut(snapshot: &DynamicObject) -> Result<bool, &'static str> {
+    object_creation_time(snapshot).map(|creation_time| creation_time.is_some())
+}
+
+// formal: blocked — Extract the original validated optional creation time. | Kubernetes JSON status and RFC3339 | Return the original text only after parsing, leaving absent and malformed evidence distinct. | native_home_snapshot::native_snapshot_existing_source_guard_uses_creation_time
+pub(super) fn object_creation_time(snapshot: &DynamicObject) -> Result<Option<&str>, &'static str> {
     match snapshot.data.get("status") {
-        None => Ok(false),
+        None => Ok(None),
         Some(Value::Object(status)) => match status.get("creationTime") {
-            None => Ok(false),
+            None => Ok(None),
             Some(Value::String(value)) => {
                 parse_creation_time(value)?;
-                Ok(true)
+                Ok(Some(value))
             }
             Some(_) => Err("native home snapshot creation time is malformed"),
         },

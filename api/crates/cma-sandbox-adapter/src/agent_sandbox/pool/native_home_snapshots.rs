@@ -1,11 +1,13 @@
 //! Provider operations for a native Home snapshot.
 use super::{
     native_home_snapshot_policy::{
-        snapshot_epoch_is_present, snapshot_ready_evidence, snapshot_source_matches,
+        snapshot_content_pair, snapshot_epoch_is_present, snapshot_handle_has_content,
+        snapshot_observation_name, snapshot_ready_evidence, snapshot_requires_source,
+        snapshot_source_matches,
     },
     native_home_snapshot_validation::{
         dns_label, dns_subdomain, identity_value, is_already_exists, label_value,
-        object_reports_cut, parse_creation_time, SnapshotNameInput,
+        object_creation_time, parse_creation_time, SnapshotNameInput,
     },
 };
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
@@ -32,7 +34,8 @@ where
     let existing = snapshots.get_opt(name).await.map_err(&api_error)?;
     let (snapshot, source_guard) = match existing {
         Some(snapshot) => {
-            let source_guard = !object_reports_cut(&snapshot).map_err(&rejected)?;
+            let creation_time = object_creation_time(&snapshot).map_err(&rejected)?;
+            let source_guard = snapshot_requires_source(creation_time);
             if source_guard {
                 verify_source().await?;
             }
@@ -98,21 +101,28 @@ pub fn validate_snapshot_observation(
     observation: SnapshotObservationEvidence<'_>,
     expected_name: &str,
 ) -> Result<(), &'static str> {
-    if observation.name != expected_name || !identity_value(observation.uid) {
+    if !snapshot_observation_name(observation.name, expected_name)
+        || !identity_value(observation.uid)
+    {
         return Err("invalid native home snapshot observation identity");
     }
     if let Some(value) = observation.creation_time {
         parse_creation_time(value)?;
     }
-    match (observation.content_name, observation.content_uid) {
-        (Some(name), Some(uid)) if identity_value(name) && identity_value(uid) => {}
-        (None, None) => {}
-        _ => return Err("incomplete native snapshot content identity"),
+    if !snapshot_content_pair(
+        observation.content_name,
+        observation.content_uid,
+        observation.content_name.is_some_and(identity_value),
+        observation.content_uid.is_some_and(identity_value),
+    ) {
+        return Err("incomplete native snapshot content identity");
     }
-    if let Some(handle) = observation.handle {
-        if !identity_value(handle) || observation.content_name.is_none() {
-            return Err("incomplete native snapshot copy evidence");
-        }
+    if !snapshot_handle_has_content(
+        observation.handle,
+        observation.content_name,
+        observation.handle.is_some_and(identity_value),
+    ) {
+        return Err("incomplete native snapshot copy evidence");
     }
     if !snapshot_ready_evidence(
         observation.ready,

@@ -398,3 +398,191 @@ async fn native_snapshot_create_preserves_provider_and_source_order() {
         assert_eq!(*recorded.lock().unwrap(), calls);
     }
 }
+
+#[test]
+fn snapshot_transition_requires_exact_name_and_uid() {
+    use cma_sandbox_adapter::native_home_snapshot_policy::snapshot_transition_identity;
+    assert!(snapshot_transition_identity("name", "name", "uid", "uid"));
+    assert!(!snapshot_transition_identity("name", "other", "uid", "uid"));
+    assert!(!snapshot_transition_identity(
+        "name", "name", "uid", "other"
+    ));
+}
+
+#[test]
+fn snapshot_content_refusal_starts_with_deletion_and_uid() {
+    let mut object: kube::api::DynamicObject = serde_json::from_value(json!({
+        "apiVersion":"snapshot.storage.k8s.io/v1",
+        "kind":"VolumeSnapshotContent",
+        "metadata":{"deletionTimestamp":"2025-01-01T00:00:00Z"}
+    }))
+    .unwrap();
+    let validate = |content| validate_content(content, "fixture", "snapshot-uid", "snapshot");
+    assert_eq!(
+        validate(&object),
+        Err("native snapshot content is deleting")
+    );
+    object.metadata.deletion_timestamp = None;
+    assert_eq!(
+        validate(&object),
+        Err("native snapshot content lacks identity")
+    );
+    object.metadata.uid = Some(String::new());
+    assert_eq!(
+        validate(&object),
+        Err("native snapshot content lacks identity")
+    );
+    object.metadata.uid = Some("uid".into());
+    assert_eq!(
+        validate(&object),
+        Err("native snapshot content reference is malformed")
+    );
+}
+
+#[test]
+fn pending_snapshot_requires_paired_evidence() {
+    use cma_sandbox_adapter::native_home_snapshots::{
+        validate_snapshot_observation, SnapshotObservationEvidence,
+    };
+    for (name, creation_time, content_name, content_uid, handle, expected) in [
+        ("snapshot", None, None, None, None, Ok(())),
+        (
+            "foreign",
+            Some("bad"),
+            Some("content"),
+            None,
+            None,
+            Err("invalid native home snapshot observation identity"),
+        ),
+        (
+            "snapshot",
+            Some("bad"),
+            Some("content"),
+            None,
+            None,
+            Err("native home snapshot creation time is malformed"),
+        ),
+        (
+            "snapshot",
+            None,
+            Some("content"),
+            None,
+            Some("handle"),
+            Err("incomplete native snapshot content identity"),
+        ),
+        (
+            "snapshot",
+            None,
+            None,
+            Some("content-uid"),
+            None,
+            Err("incomplete native snapshot content identity"),
+        ),
+        (
+            "snapshot",
+            None,
+            None,
+            None,
+            Some("handle"),
+            Err("incomplete native snapshot copy evidence"),
+        ),
+        (
+            "snapshot",
+            None,
+            Some("content"),
+            Some("content-uid"),
+            Some(" bad"),
+            Err("incomplete native snapshot copy evidence"),
+        ),
+        (
+            "snapshot",
+            None,
+            Some("content"),
+            Some("content-uid"),
+            Some("handle"),
+            Ok(()),
+        ),
+    ] {
+        assert_eq!(
+            validate_snapshot_observation(
+                SnapshotObservationEvidence {
+                    name,
+                    uid: "snapshot-uid",
+                    creation_time,
+                    content_name,
+                    content_uid,
+                    handle,
+                    ready: false,
+                },
+                "snapshot"
+            ),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn native_snapshot_existing_source_guard_uses_creation_time() {
+    use cma_sandbox_adapter::native_home_snapshots::create_or_observe_snapshot;
+    use kube::api::DynamicObject;
+    use std::sync::Mutex;
+
+    for (status, expected, events) in [
+        (None, Ok(()), vec!["source", "observe", "source"]),
+        (
+            Some(json!({"creationTime":"2025-01-01T00:00:00Z"})),
+            Ok(()),
+            vec!["observe"],
+        ),
+        (
+            Some(json!({"creationTime":"bad"})),
+            Err("native home snapshot creation time is malformed".to_owned()),
+            vec![],
+        ),
+        (
+            Some(json!(1)),
+            Err("native home snapshot status is malformed".to_owned()),
+            vec![],
+        ),
+    ] {
+        let mut object = json!({
+            "apiVersion":"snapshot.storage.k8s.io/v1", "kind":"VolumeSnapshot",
+            "metadata":{"uid":"snapshot-uid"}
+        });
+        if let Some(status) = status {
+            object["status"] = status;
+        }
+        let service = service_fn(move |request: Request<Body>| {
+            assert_eq!(request.method(), http::Method::GET);
+            assert!(request.uri().path().ends_with("/volumesnapshots/snapshot"));
+            let body = Body::from(object.to_string().into_bytes());
+            async move { Ok::<_, Infallible>(Response::new(body)) }
+        });
+        let resource = ApiResource::from_gvk_with_plural(
+            &GroupVersionKind::gvk("snapshot.storage.k8s.io", "v1", "VolumeSnapshot"),
+            "volumesnapshots",
+        );
+        let snapshots = Api::namespaced_with(Client::new(service, "fixture"), "fixture", &resource);
+        let trace = Mutex::new(Vec::new());
+        let recorded = &trace;
+        let result = create_or_observe_snapshot(
+            &snapshots,
+            "snapshot",
+            || panic!("existing object must never be created"),
+            || async {
+                trace.lock().unwrap().push("source");
+                Ok(())
+            },
+            |snapshot: DynamicObject| async move {
+                assert_eq!(snapshot.metadata.uid.as_deref(), Some("snapshot-uid"));
+                recorded.lock().unwrap().push("observe");
+                Ok(())
+            },
+            |_| "provider error".to_owned(),
+            str::to_owned,
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(trace.into_inner().unwrap(), events);
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -142,3 +142,3 @@
+     result <==> (name.is_none() && uid.is_none())
+-        || (name.is_some() && uid.is_some() && valid_name && valid_uid)
++        || (name.is_some() && valid_name)
+ }
