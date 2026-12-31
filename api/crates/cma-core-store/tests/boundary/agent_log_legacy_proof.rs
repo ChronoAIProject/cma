@@ -20,7 +20,10 @@ use cma_core_store::{
 use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::{AgentId, WorkspaceId},
-    sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind},
+    sandbox::{
+        store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
+        AgentStatus,
+    },
 };
 use mongodb::{
     bson::{deserialize_from_document, doc, serialize_to_document, Document, RawDocumentBuf},
@@ -96,8 +99,15 @@ impl ReadPort for FixtureReads {
         Uncounted
     }
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
+    /// The row names the head and, where a test needs them, the conversation, its turn and a restart.
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        Ok(agent_at(row.get_i64("last").unwrap() as u64))
+        let mut agent = agent_at(row.get_i64("last").unwrap() as u64);
+        agent.conversation.conversation_id = row.get_str("conversation").ok().map(Into::into);
+        agent.conversation.active_turn = row.get_i64("turn").ok().map(|turn| turn as u64);
+        if row.contains_key("restarting") {
+            agent.status = AgentStatus::Restarting;
+        }
+        Ok(agent)
     }
     fn measure_segmented_point<F>(read: F) -> impl Future<Output = F::Output> + Send
     where
@@ -212,7 +222,7 @@ pub(super) fn checkpoint(agent: &Agent, through: u64, valid: bool) -> AgentLogCh
     deserialize_from_document(stored).unwrap()
 }
 
-fn integrity(agent: &Agent, head: u64, valid: bool) -> LogIntegrity {
+pub(super) fn integrity(agent: &Agent, head: u64, valid: bool) -> LogIntegrity {
     let semantic = checkpoint(agent, head, valid);
     LogIntegrity {
         head_seq: head,
@@ -225,7 +235,7 @@ fn integrity(agent: &Agent, head: u64, valid: bool) -> LogIntegrity {
     }
 }
 
-fn row(last: u64, integrity: Option<LogIntegrity>) -> Document {
+pub(super) fn row(last: u64, integrity: Option<LogIntegrity>) -> Document {
     let mut row = doc! { "last": last as i64 };
     if let Some(integrity) = integrity {
         row.insert(INTEGRITY_FIELD, integrity.to_document().unwrap());

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn text_was_finished(before: usize, after: usize) -> bool {
+-    after > before
++    after >= before
+ }

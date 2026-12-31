@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -127,3 +127,3 @@
+     match token {
+-        Some(token) if token == agent => WriterFence::Held,
++        Some(_) => WriterFence::Held,
+         _ => WriterFence::Conflict,

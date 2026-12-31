@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn conversation_writer_rule(segmented: bool, adoption: bool, uses: bool) -> bool {
+-    !uses <==> !segmented && !adoption
++    !uses ==> !segmented && !adoption
+ }

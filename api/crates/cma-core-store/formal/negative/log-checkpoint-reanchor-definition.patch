@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn checkpoint_reanchor_rule(mutation: bool, same: bool, reanchors: bool) -> bool {
+-    reanchors <==> !mutation && same
++    reanchors ==> !mutation && same
+ }

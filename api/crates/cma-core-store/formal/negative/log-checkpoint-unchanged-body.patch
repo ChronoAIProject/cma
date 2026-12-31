@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -79,3 +79,3 @@
+ pub fn checkpoint_unchanged(agent: bool, checkpoint: bool, live: bool) -> bool {
+-    agent && checkpoint && live
++    agent && checkpoint
+ }

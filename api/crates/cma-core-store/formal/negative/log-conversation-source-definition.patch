@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -5,3 +5,3 @@
+     &&& (plan.during_restart <==> source is Checkpoint)
+-    &&& (plan.ordinary <==> !(source is TurnPolicy))
++    &&& (plan.ordinary ==> !(source is TurnPolicy))
+     &&& (plan.installs is Live <==> source is Live)

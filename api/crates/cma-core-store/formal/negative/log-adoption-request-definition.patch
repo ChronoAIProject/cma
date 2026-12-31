@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules_spec.rs
++++ b/src/agent_log_segments/conversation/adoption/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn adoption_request_rule(enabled: bool, interrupts: bool, asked: bool) -> bool {
+-    asked <==> enabled && !interrupts
++    asked ==> enabled && !interrupts
+ }

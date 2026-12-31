@@ -1221,14 +1221,20 @@ mod recovery_agent_fence;
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
 
+#[path = "boundary/agent_log_adoption.rs"]
+mod agent_log_adoption;
 #[path = "boundary/agent_log_audit_command.rs"]
 mod agent_log_audit_command;
 #[path = "boundary/agent_log_audit_unit.rs"]
 mod agent_log_audit_unit;
 #[path = "boundary/agent_log_capture.rs"]
 mod agent_log_capture;
+#[path = "boundary/agent_log_checkpoint.rs"]
+mod agent_log_checkpoint;
 #[path = "boundary/agent_log_command_evidence.rs"]
 mod agent_log_command_evidence;
+#[path = "boundary/agent_log_conversation.rs"]
+mod agent_log_conversation;
 #[path = "boundary/agent_log_gate_command.rs"]
 mod agent_log_gate_command;
 #[path = "boundary/agent_log_keyed_append.rs"]

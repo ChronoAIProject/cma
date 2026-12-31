@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn checkpoint_work_rule(work: CheckpointedWork, describes: bool) -> bool {
+-    describes <==> {
++    describes ==> {
+         &&& work.matches

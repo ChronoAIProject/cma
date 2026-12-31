@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn conversation_capacity_rule(probe: CapacityProbe, answer: CapacityAnswer) -> bool {
+-    &&& (answer is Settle <==> probe is Exceeded)
++    &&& (probe is Exceeded ==> answer is Settle)
+     &&& (answer is Failed <==> probe is Failed)

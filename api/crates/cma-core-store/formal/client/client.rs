@@ -953,4 +953,7 @@ mod ordinary_client;
 mod scan_telemetry_client;
 mod log_terminal_client;
 mod log_retirement_client;
+mod log_conversation_client;
+mod log_adoption_client;
+mod log_checkpoint_client;
 mod ledger_collection_progress_client;

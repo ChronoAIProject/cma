@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn checkpoint_once_rule<G, P>(authority: &Authority<G, P>, published: bool, accepted: bool) -> bool {
+-    accepted <==> (authority is StaleTurn || authority is TurnPolicy ==> published)
++    accepted ==> (authority is StaleTurn || authority is TurnPolicy ==> published)
+ }

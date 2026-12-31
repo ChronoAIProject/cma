@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -98,3 +98,3 @@
+ pub fn batch_capacity(settlement: bool, spliced: bool) -> AppendCapacity {
+-    if settlement || spliced {
++    if settlement {
+         AppendCapacity::StopOrFailure

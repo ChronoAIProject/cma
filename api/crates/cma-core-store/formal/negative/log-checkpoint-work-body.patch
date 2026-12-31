@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -99,3 +99,3 @@
+             Some(own) => own,
+-            None => !work.appends && !work.closes_turn,
++            None => !work.appends,
+         }

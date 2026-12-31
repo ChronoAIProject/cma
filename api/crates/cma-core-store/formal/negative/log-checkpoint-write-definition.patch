@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules_spec.rs
+@@ -39,3 +39,3 @@
+     &&& (write is OnReadRow <==> !mutation)
+-    &&& (write is AfterPublication <==> mutation && writes_after)
++    &&& (write is AfterPublication ==> mutation && writes_after)
+ }

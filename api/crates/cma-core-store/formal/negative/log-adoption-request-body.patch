@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules.rs
++++ b/src/agent_log_segments/conversation/adoption/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn adoption_asked(enabled: bool, interrupts: bool) -> bool {
+-    enabled && !interrupts
++    enabled
+ }
