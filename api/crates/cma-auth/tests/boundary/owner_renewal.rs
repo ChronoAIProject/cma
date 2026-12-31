@@ -334,3 +334,35 @@ fn hold_delays_grow_and_notification_is_emitted_once() {
         i64::MAX
     );
 }
+
+#[test]
+fn approval_evidence_uses_only_independent_credentials() {
+    use cma_auth::auth::owner_renewal_rules::should_read_approval_consent;
+    assert!(!should_read_approval_consent::<u64>(None));
+    assert!(should_read_approval_consent::<u64>(Some(None)));
+    assert!(should_read_approval_consent(Some(Some(7u64))));
+}
+
+#[test]
+fn unavailable_token_requires_confirmed_owner_absence() {
+    use cma_auth::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval;
+    assert!(renewal_token_unavailable_requires_approval(Some(false)));
+    assert!(!renewal_token_unavailable_requires_approval(Some(true)));
+    assert!(!renewal_token_unavailable_requires_approval(None));
+}
+
+#[test]
+fn wake_reports_only_incomplete_attempts() {
+    use cma_auth::auth::owner_renewal_rules::renewal_wake_needs_log;
+    assert!(!renewal_wake_needs_log::<u64, u64>(Ok(Ok(()))));
+    assert!(renewal_wake_needs_log::<u64, u64>(Ok(Err(17))));
+    assert!(renewal_wake_needs_log::<u64, u64>(Err(19)));
+}
+
+#[test]
+fn consent_evidence_preserves_the_exact_available_value() {
+    use cma_auth::auth::owner_renewal_rules::observed_renewal_consent;
+    assert_eq!(observed_renewal_consent(Ok(Some(17u64))), Some(17));
+    assert_eq!(observed_renewal_consent::<u64>(Ok(None)), None);
+    assert_eq!(observed_renewal_consent::<u64>(Err(())), None);
+}

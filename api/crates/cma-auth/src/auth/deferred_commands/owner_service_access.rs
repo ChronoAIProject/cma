@@ -123,6 +123,7 @@ impl AuthState {
 
     /// Resolve refreshable owner custody for a candidate renewal. The caller
     /// must still check the live grant against the prepared key's service IDs.
+    // formal: core — Read owner custody and sample provider presence after an unavailable token read. | renewal_token_unavailable_rule
     pub async fn sandbox_renewal_owner_token(
         &self,
         owner: &SubjectId,
@@ -136,16 +137,26 @@ impl AuthState {
             Err(BotError::Unavailable) => {
                 // An inactive identity can refuse verification before a token
                 // is recovered. Keep transport failures distinct from that refusal.
-                if let Some(provider) = self.account_presence() {
-                    let answer = tokio::time::timeout(
+                let presence = if let Some(provider) = self.account_presence() {
+                    match tokio::time::timeout(
                         Duration::from_secs(3),
                         provider.present(std::slice::from_ref(owner)),
                     )
-                    .await;
-                    if matches!(answer, Ok(Ok(people)) if matches!(people.as_slice(), [person] if !person.present))
+                    .await
                     {
-                        return Err(CommandAuthorizationError::RenewalRequired);
+                        Ok(Ok(people)) => match people.as_slice() {
+                            [person] => Some(person.present),
+                            _ => None,
+                        },
+                        _ => None,
                     }
+                } else {
+                    None
+                };
+                if crate::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval(
+                    presence,
+                ) {
+                    return Err(CommandAuthorizationError::RenewalRequired);
                 }
                 Err(CommandAuthorizationError::Unavailable)
             }

@@ -259,6 +259,7 @@ impl AuthState {
         .await
     }
 
+    // formal: no decision — Forward the provider consent read under the existing time limit.
     pub(super) async fn observe_sandbox_approval_consent(
         &self,
         token: &str,
@@ -271,6 +272,7 @@ impl AuthState {
         .map_err(|_| StoreError::Unavailable("service consent read timed out".into()))?
     }
 
+    // formal: core — Fence the provider read with retained custody and use the exact service scope. | renewal_scope_coverage
     pub(super) async fn sandbox_renewal_grant(
         &self,
         owner: &SubjectId,

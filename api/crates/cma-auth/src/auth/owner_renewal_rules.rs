@@ -192,10 +192,35 @@ pub fn approval_bearer_route(
     }
 }
 
+/// Only independently presented credentials need fresh consent evidence at approval.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures approval_consent_read_rule(independent, read)))]
+pub fn should_read_approval_consent<T>(independent: Option<Option<T>>) -> bool {
+    matches!(independent, Some(_))
+}
+
+/// A failed token read requires approval only when the provider confirms absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(requires_approval => ensures renewal_token_unavailable_rule(presence, requires_approval)))]
+pub fn renewal_token_unavailable_requires_approval(presence: Option<bool>) -> bool {
+    matches!(presence, Some(false))
+}
+
+/// Log a failed renewal wake or a wake that timed out.
+#[cfg_attr(verus_keep_ghost, verus_spec(log => ensures renewal_wake_report_rule(outcome, log)))]
+pub fn renewal_wake_needs_log<E, T>(outcome: Result<Result<(), E>, T>) -> bool {
+    match outcome {
+        Ok(Ok(())) => false,
+        Ok(Err(_)) | Err(_) => true,
+    }
+}
+
+/// Return provider evidence only when the presented credential could read it.
+#[cfg_attr(verus_keep_ghost, verus_spec(evidence => ensures renewal_consent_observation_rule(read, evidence)))]
+pub fn observed_renewal_consent<T>(read: Result<Option<T>, ()>) -> Option<T> {
+    read.unwrap_or(None)
+}
+
 /// Current owner and live provider grant must cover the original approval.
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures renewal_allowed(
-    approved_ms, present, last_disabled_ms, recorded_id, current_grant, allowed
-)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures renewal_allowed(approved_ms, present, last_disabled_ms, recorded_id, current_grant, allowed)))]
 pub fn may_renew_approved_scope(
     approved_ms: i64,
     present: bool,
