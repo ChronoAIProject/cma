@@ -7,7 +7,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 pub mod rules;
-use rules::{live_name_lookup, unoccupied_name};
+use rules::{live_name_lookup, name_lookup_result};
 
 impl CoreStore {
     /// Return the exact requested name when available, or the first free allocation.
@@ -21,15 +21,15 @@ impl CoreStore {
     ) -> mongodb::error::Result<Option<String>> {
         match requested {
             SandboxAdmissionName::Exact(name) => {
-                let row = self.live_sandbox_name(session, owner, name).await?;
-                Ok(unoccupied_name(name, row).cloned())
+                let observed = self.live_sandbox_name(session, owner, name).await;
+                Ok(name_lookup_result(name, observed)?.cloned())
             }
             SandboxAdmissionName::Allocate(base) => {
                 for number in 1_u64.. {
                     let candidate = allocated_sandbox_name(base, number)
                         .expect("admission names are validated before allocation");
-                    let row = self.live_sandbox_name(session, owner, &candidate).await?;
-                    if let Some(name) = unoccupied_name(candidate, row) {
+                    let observed = self.live_sandbox_name(session, owner, &candidate).await;
+                    if let Some(name) = name_lookup_result(candidate, observed)? {
                         return Ok(Some(name));
                     }
                 }

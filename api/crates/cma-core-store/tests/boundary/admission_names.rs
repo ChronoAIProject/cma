@@ -25,3 +25,24 @@ fn live_lookup_keeps_both_identities_and_the_retired_marker() {
     );
     assert_eq!(projection, doc! { "_id": 1 });
 }
+
+#[test]
+fn lookup_failure_cannot_confirm_or_skip_the_candidate() {
+    use cma_core_store::sandbox_storage::admission_names::rules::name_lookup_result;
+
+    assert_eq!(
+        name_lookup_result("résearch-2", Ok::<Option<Document>, &str>(None)),
+        Ok(Some("résearch-2"))
+    );
+    assert_eq!(
+        name_lookup_result(
+            "résearch-2",
+            Ok::<_, &str>(Some(doc! { "_id": "existing" }))
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        name_lookup_result("résearch-2", Err::<Option<Document>, _>("read failed")),
+        Err("read failed")
+    );
+}

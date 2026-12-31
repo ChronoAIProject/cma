@@ -14,6 +14,15 @@ pub fn unoccupied_name<T, R>(candidate: T, live_row: Option<R>) -> Option<T> {
     }
 }
 
+/// Accept the exact candidate only after a successful empty lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures name_lookup_result_rule(candidate, observed, result)))]
+pub fn name_lookup_result<T, R, E>(
+    candidate: T,
+    observed: Result<Option<R>, E>,
+) -> Result<Option<T>, E> {
+    Ok(unoccupied_name(candidate, observed?))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LiveNameLookup<'a> {
     pub owner: (&'static str, &'a str),
