@@ -17,7 +17,7 @@ use rules::{
     AdmittedNumber, AdmittedNumericField,
 };
 
-type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 impl CoreStore {

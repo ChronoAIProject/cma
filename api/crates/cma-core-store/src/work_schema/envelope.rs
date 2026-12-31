@@ -1,23 +1,17 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use super::sandbox_mongo::signed;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
-use cma_core_store::work_schema::normalize_checkpoint_capture;
-use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
-pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
-use cma_core_store::work_schema::settled_rollback::is_settled_rollback_update;
-use cma_core_store::work_schema::strip_historical_sandbox_work_step;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use super::settled_rollback::is_settled_rollback_update;
+use super::{normalize_checkpoint_capture, strip_historical_sandbox_work_step};
+use crate::sandbox_storage::operation_readback::PersistedStatus;
+use cma_kit_mongo::signed;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
 use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
-#[cfg(test)]
-mod settled_rollback_tests;
-
-pub(super) mod floor;
+/// Read the failure of a Revive whose rollback the stored row has committed.
+type CommittedReviveFailure = fn(&Sandbox, &Document) -> Option<(u64, &'static str)>;
 
 fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, SandboxStoreError> {
     let generation = match sandbox.status {
@@ -29,13 +23,13 @@ fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, Sandb
         _ => return Ok(None),
     };
     generation
-        .map(|value| super::sandbox_mongo::signed(value, "runtime_generation").map(Bson::Int64))
+        .map(|value| signed(value, "runtime_generation").map(Bson::Int64))
         .transpose()
         .map(|value| Some(value.unwrap_or(Bson::Null)))
         .map_err(SandboxStoreError::Corrupt)
 }
 
-pub(super) fn add_runtime_generation(
+pub fn add_runtime_generation(
     sandbox: &Sandbox,
     document: &mut Document,
 ) -> Result<(), SandboxStoreError> {
@@ -45,7 +39,7 @@ pub(super) fn add_runtime_generation(
     Ok(())
 }
 
-pub(super) fn runtime_generation_matches(
+pub fn runtime_generation_matches(
     sandbox: &Sandbox,
     document: &Document,
 ) -> Result<bool, SandboxStoreError> {
@@ -65,8 +59,9 @@ pub(super) fn runtime_generation_matches(
     )
 }
 
-pub(super) fn sandbox_operation_lease(
+pub fn sandbox_operation_lease(
     document: &Document,
+    persisted_sandbox_status: PersistedStatus,
 ) -> Result<Option<layer2_core::sandbox::lifecycle::ActiveOpLease>, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
     match document.get("op_lease") {
@@ -95,8 +90,7 @@ pub(super) fn sandbox_operation_lease(
             {
                 return Err(invalid());
             }
-            crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
-                .map_err(|_| invalid())?;
+            persisted_sandbox_status(lease.op_kind).map_err(|_| invalid())?;
             Ok(Some(lease))
         }
         Some(_) => Err(SandboxStoreError::Corrupt(
@@ -105,12 +99,15 @@ pub(super) fn sandbox_operation_lease(
     }
 }
 
-pub(super) fn hydrate_sandbox_operation(
+pub fn hydrate_sandbox_operation(
     sandbox: &mut Sandbox,
     document: &Document,
+    persisted_sandbox_status: PersistedStatus,
+    committed_revive_failure: CommittedReviveFailure,
 ) -> Result<(), SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
-    let lease = sandbox_operation_lease(document).map_err(|_| invalid())?;
+    let lease =
+        sandbox_operation_lease(document, persisted_sandbox_status).map_err(|_| invalid())?;
     let pending = match document.get("pending_followup_update") {
         None | Some(Bson::Null) => None,
         Some(Bson::String(pin)) => Some(pin.clone()),
@@ -127,8 +124,7 @@ pub(super) fn hydrate_sandbox_operation(
         Some(_) => return Err(invalid()),
     };
     sandbox.hydrate_operation_lease(lease);
-    sandbox.lifecycle.committed_revive_failure =
-        super::agent_receiver_pause::committed_revive_failure(sandbox, document);
+    sandbox.lifecycle.committed_revive_failure = committed_revive_failure(sandbox, document);
     sandbox.lifecycle.owner_slot_released = owner_slot_released;
     sandbox.lifecycle.rollback_image = rollback_image;
     sandbox
@@ -138,46 +134,18 @@ pub(super) fn hydrate_sandbox_operation(
     Ok(())
 }
 
-pub(crate) use admitted::ActiveReceiverPurpose;
-pub(super) use cma_core_store::work_schema::numbered_phase::exact_integer;
-
-pub(super) fn sandbox_phase_filter(
-    status: &str,
-    ctx: &OperationContext,
-    phase: OpExecPhase,
-    require_lease: bool,
-) -> Result<Document, SandboxStoreError> {
-    numbered_phase::sandbox_phase_filter(
-        status,
-        &SandboxPhaseContext {
-            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
-            sandbox_id: &ctx.sandbox_id,
-            lease: &ctx.lease,
-            owner_epoch: ctx.owner_epoch,
-            runtime_generation: ctx.runtime_generation,
-            attempt: ctx.attempt,
-            quiescence_target: &ctx.quiescence_target,
-        },
-        phase,
-        require_lease,
-    )
-}
-
-pub(super) mod admitted;
-pub(crate) mod credential_maintenance;
-
-pub(super) const RENEWED_VERSION: i64 = 3;
+pub const RENEWED_VERSION: i64 = 3;
 /// Version four is the first envelope that may contain the strict warm
 /// installation proof. Older renewed readers must refuse it before decoding.
-pub(super) const PREPARED_VERSION: i64 = 4;
+pub const PREPARED_VERSION: i64 = 4;
 /// Custom image and scoped migration authority require compatible readers.
-pub(super) const RUNTIME_MIGRATION_VERSION: i64 = 5;
+pub const RUNTIME_MIGRATION_VERSION: i64 = 5;
 /// The Sandbox record contains authoritative image-selection provenance.
-pub(super) const RUNTIME_IMAGE_ORIGIN_VERSION: i64 = 6;
+pub const RUNTIME_IMAGE_ORIGIN_VERSION: i64 = 6;
 /// An explicitly selected image can carry managed Machine release authority.
-pub(super) const MANAGED_MACHINE_ORIGIN_VERSION: i64 = 7;
+pub const MANAGED_MACHINE_ORIGIN_VERSION: i64 = 7;
 
-pub(super) fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installation: bool) -> i64 {
+pub fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installation: bool) -> i64 {
     if prepared_installation {
         PREPARED_VERSION
     } else if protocol.is_some() {
@@ -187,7 +155,7 @@ pub(super) fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installa
     }
 }
 
-pub(super) fn sandbox_version(sandbox: &Sandbox) -> i64 {
+pub fn sandbox_version(sandbox: &Sandbox) -> i64 {
     if sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine) {
         MANAGED_MACHINE_ORIGIN_VERSION
     } else if sandbox.lifecycle.runtime_image_origin.is_some() {
@@ -204,7 +172,7 @@ pub(super) fn sandbox_version(sandbox: &Sandbox) -> i64 {
     }
 }
 
-pub(super) const SANDBOX_VERSIONS: [i64; 6] = [
+pub const SANDBOX_VERSIONS: [i64; 6] = [
     1,
     RENEWED_VERSION,
     PREPARED_VERSION,
@@ -213,11 +181,11 @@ pub(super) const SANDBOX_VERSIONS: [i64; 6] = [
     MANAGED_MACHINE_ORIGIN_VERSION,
 ];
 
-pub(super) fn versions() -> Document {
+pub fn versions() -> Document {
     doc! {"$in": SANDBOX_VERSIONS.to_vec()}
 }
 
-pub(super) fn require(document: &Document) -> Result<(), String> {
+pub fn require(document: &Document) -> Result<(), String> {
     let version = match document.get("document_schema_version") {
         Some(Bson::Int64(version)) => Some(*version),
         Some(Bson::Int32(version)) => Some(i64::from(*version)),
@@ -230,12 +198,12 @@ pub(super) fn require(document: &Document) -> Result<(), String> {
     }
 }
 
-pub(super) fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
+pub fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
     decode(checked_record(document)?.clone())
 }
 
 /// Inventory consumes a private copy of each row after validating its envelope.
-pub(super) fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, String> {
+pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, String> {
     checked_record(document)?;
     let record = document
         .get_document_mut("record")
@@ -310,7 +278,7 @@ fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
 /// Only Sandbox/Workspace queries call this helper. Other aggregate schemas,
 /// especially Agent's independently versioned envelope, keep their own contract.
 /// Preserve unknown versions in a predicate so unsupported inputs still refuse.
-pub(super) fn query(mut filter: Document) -> Document {
+pub fn query(mut filter: Document) -> Document {
     if matches!(
         filter.get("document_schema_version"),
         Some(Bson::Int64(1) | Bson::Int32(1))
@@ -329,21 +297,9 @@ pub(super) fn query(mut filter: Document) -> Document {
     filter
 }
 
-impl super::sandbox_mongo::MongoSandboxStore {
-    pub(crate) fn with_renewable_work(mut self, enabled: bool) -> Self {
-        self.renewable_work = enabled;
-        self
-    }
-
-    pub(crate) fn with_workspace_authority_retry(mut self, enabled: bool) -> Self {
-        self.workspace_authority_retry = enabled;
-        self
-    }
-}
-
 /// Generic lineage helpers can share a collection parameter without widening
 /// the schema accepted for Agents, worktrees, or other persisted records.
-pub(super) fn for_collection(rows: &mongodb::Collection<Document>, filter: Document) -> Document {
+pub fn for_collection(rows: &mongodb::Collection<Document>, filter: Document) -> Document {
     if matches!(rows.name(), "sandboxes" | "workspaces") {
         query(filter)
     } else {

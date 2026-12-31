@@ -6,6 +6,7 @@ use settled_rollback::rules::{terminal_receipt_fence, TerminalReceipt, TerminalR
 
 pub mod active_receiver_renewal;
 mod checkpoint_capture;
+pub mod envelope;
 mod legacy_work_step;
 pub mod numbered_phase;
 pub mod settled_rollback;
