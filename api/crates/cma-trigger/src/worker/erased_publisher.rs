@@ -4,10 +4,11 @@ use super::effects::{worker_effect_kind, worker_effect_state};
 use super::support::{corrupt, missing_resource};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
 use crate::rules::{
-    publisher_recheck_observation, publisher_retired_refusal, should_recheck_publisher,
-    worker_agent_origin, worker_assigned_agent_id_matches, worker_retained_admission_allowed,
-    worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
-    WorkerLaunchStep,
+    launch_resource_identity_matches, publisher_recheck_observation, publisher_retired_refusal,
+    should_recheck_publisher, worker_agent_origin, worker_assigned_agent_id_matches,
+    worker_profile_digest_matches, worker_retained_admission_allowed,
+    worker_retained_agent_receipt_matches, worker_retained_agent_recovery, LaunchResourceIdentity,
+    RetainedAgentRecovery, WorkerLaunchStep,
 };
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
@@ -93,27 +94,67 @@ impl LaunchWorker {
             .workspace(workspace_id)
             .await?
             .ok_or_else(|| missing_resource("workspace"))?;
-        if agent.owner != launch.owner
-            || agent.sandbox_id != *sandbox_id
-            || agent.workspace_id != *workspace_id
+        let owner = launch.owner.as_str();
+        let matches_parents = launch_resource_identity_matches(
+            LaunchResourceIdentity {
+                owner,
+                sandbox: Some(sandbox_id.as_str()),
+                workspace: Some(workspace_id.as_str()),
+                agent: None,
+            },
+            LaunchResourceIdentity {
+                owner: agent.owner.as_str(),
+                sandbox: Some(agent.sandbox_id.as_str()),
+                workspace: Some(agent.workspace_id.as_str()),
+                agent: None,
+            },
+        );
+        if !matches_parents
             || !valid_origin
             || !valid_creation_key(&agent)
             || agent.validate_conversation().is_err()
-            || sandbox.id != *sandbox_id
-            || sandbox.owner != launch.owner
-            || workspace.id != *workspace_id
-            || workspace.owner != launch.owner
-            || workspace.sandbox_id != *sandbox_id
-            || content_digest(&agent.profile.content).ok().as_ref() != Some(&agent.profile.digest)
-            || content_digest(&sandbox.profile.content).ok().as_ref()
-                != Some(&sandbox.profile.digest)
-            || content_digest(&workspace.profile.content).ok().as_ref()
-                != Some(&workspace.profile.digest)
+            || !launch_resource_identity_matches(
+                LaunchResourceIdentity {
+                    owner,
+                    sandbox: Some(sandbox_id.as_str()),
+                    workspace: None,
+                    agent: None,
+                },
+                LaunchResourceIdentity {
+                    owner: sandbox.owner.as_str(),
+                    sandbox: Some(sandbox.id.as_str()),
+                    workspace: None,
+                    agent: None,
+                },
+            )
+            || !launch_resource_identity_matches(
+                LaunchResourceIdentity {
+                    owner,
+                    sandbox: Some(sandbox_id.as_str()),
+                    workspace: Some(workspace_id.as_str()),
+                    agent: None,
+                },
+                LaunchResourceIdentity {
+                    owner: workspace.owner.as_str(),
+                    sandbox: Some(workspace.sandbox_id.as_str()),
+                    workspace: Some(workspace.id.as_str()),
+                    agent: None,
+                },
+            )
+            || !worker_profile_digest_matches(
+                &agent.profile.digest,
+                content_digest(&agent.profile.content).ok().as_deref(),
+            )
+            || !worker_profile_digest_matches(
+                &sandbox.profile.digest,
+                content_digest(&sandbox.profile.content).ok().as_deref(),
+            )
+            || !worker_profile_digest_matches(
+                &workspace.profile.digest,
+                content_digest(&workspace.profile.content).ok().as_deref(),
+            )
         {
-            return Err(LaunchResourceError::terminal(
-                "launch_existing_conversation_invalid",
-                "The retained conversation selected for this Launch is not usable",
-            ));
+            return Err(invalid_existing());
         }
         Ok(TriggerTarget {
             sandbox_profile: SandboxProfileRef::new(sandbox.profile.id, sandbox.profile.revision),
