@@ -34,14 +34,14 @@ pub(super) enum Refusal {
 }
 
 impl Refusal {
-    const fn authority_check(self) -> Option<&'static str> {
+    pub(super) const fn authority_check(self) -> Option<&'static str> {
         match self {
             Self::AuthorityChanged(check) => Some(check.as_str()),
             _ => None,
         }
     }
 
-    const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::AdmissionClosed => "admission_closed",
             Self::CoordinatorNotReady => "coordinator_not_ready",

@@ -208,7 +208,7 @@ async fn route_request_inner(
                 .await
                 .is_err()
         {
-            return file_read::refusal(
+            return read_refusal(
                 diagnostic.as_ref(),
                 Refusal::AuthorityChanged(AuthorityCheck::VerifiedFileOwner),
             );
@@ -227,7 +227,7 @@ async fn route_request_inner(
             );
         }
         if reports_handoff && relay.coordinator.is_draining() {
-            return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
+            return read_refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
         }
         let destination = if private
             && request
@@ -260,13 +260,13 @@ async fn route_request_inner(
                     relay.authentication.write_not_entered_tag(raw.as_bytes()),
                 );
             }
-            Err(reason) if reports_handoff && file_read::destination_changed(reason) => {
-                return file_read::refusal(diagnostic.as_ref(), reason);
+            Err(reason) if reports_handoff && read_destination_changed(reason) => {
+                return read_refusal(diagnostic.as_ref(), reason);
             }
             Err(Refusal::CoordinatorNotReady)
                 if reports_handoff && relay.coordinator.is_draining() =>
             {
-                return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
+                return read_refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
             }
             Err(reason) => return unavailable_with(diagnostic.as_ref(), reason),
         };
@@ -287,7 +287,7 @@ async fn route_request_inner(
                 );
             }
             return if reports_handoff {
-                file_read::refusal(diagnostic.as_ref(), reason)
+                read_refusal(diagnostic.as_ref(), reason)
             } else {
                 unavailable_with(diagnostic.as_ref(), reason)
             };
@@ -309,9 +309,7 @@ async fn route_request_inner(
     } else {
         match relay.ingress_destination(&id, settings_deadline).await {
             Ok(value) => (value, false),
-            Err(reason)
-                if file_read && bytes.is_empty() && file_read::destination_changed(reason) =>
-            {
+            Err(reason) if file_read && bytes.is_empty() && read_destination_changed(reason) => {
                 return retain(next.run(request).await, slot);
             }
             Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
@@ -340,7 +338,12 @@ async fn route_request_inner(
                     layer3_adapter::file_receiver_retry::scope_conditional_write(next.run(request))
                         .await
                 } else {
-                    file_read::run(next, request, file_read).await
+                    file_read::run(
+                        next.run(request),
+                        file_read,
+                        layer3_adapter::file_receiver_retry::scope_read,
+                    )
+                    .await
                 }
             });
             let result = match settings_deadline.filter(|_| retargeted) {
@@ -358,7 +361,7 @@ async fn route_request_inner(
             let response = result.unwrap_or_else(|_| {
                 let reason = Refusal::AuthorityChanged(AuthorityCheck::ExecutionGuard);
                 if reports_handoff {
-                    file_read::refusal(diagnostic.as_ref(), reason)
+                    read_refusal(diagnostic.as_ref(), reason)
                 } else {
                     unavailable_with(diagnostic.as_ref(), reason)
                 }

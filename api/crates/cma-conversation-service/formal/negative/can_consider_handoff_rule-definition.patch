@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn can_consider_handoff_rule(read: bool, bytes: Option<u64>, proofs: usize, result: bool) -> bool {
+-    result <==> read && bytes is Some && bytes->Some_0 == 0 && proofs == 1
++    result ==> read && bytes is Some && bytes->Some_0 == 0 && proofs == 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn destination_changed_rule(reason: &str, authority: Option<&str>, result: bool) -> bool {
+-    result <==> reason@ == "owner_missing"@ || reason@ == "owner_member_unavailable"@
++    result ==> reason@ == "owner_missing"@ || reason@ == "owner_member_unavailable"@
+         || (reason@ == "authority_changed"@ && authority is Some && (

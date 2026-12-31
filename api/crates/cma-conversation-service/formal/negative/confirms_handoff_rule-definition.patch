@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn confirms_handoff_rule(reports: bool, agent: &str, owner: &str, instance: &str, receiver: &str, protocol: u32, current: u32, result: bool) -> bool {
+-    result <==> reports && agent@ == owner@ && instance@ == receiver@ && protocol == current
++    result ==> reports && agent@ == owner@ && instance@ == receiver@ && protocol == current
+ }

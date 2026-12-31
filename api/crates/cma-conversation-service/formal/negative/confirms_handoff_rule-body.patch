@@ -1,0 +1,7 @@
+--- a/src/file_read.rs
++++ b/src/file_read.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    reports && owner == agent && receiver == instance && protocol == current
++    reports && owner == agent && receiver == instance && protocol <= current
+ }

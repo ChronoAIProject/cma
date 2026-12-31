@@ -7,7 +7,6 @@ pub(crate) use control::signed_drain_headers;
 pub(crate) use control::DRAIN;
 pub(crate) use control::{prestop, process_drain};
 mod file_identity;
-mod file_read;
 mod forward;
 mod http;
 mod live;
@@ -27,7 +26,7 @@ pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
 
-use cma_conversation_service::{body_intake, file_write, ingress};
+use cma_conversation_service::{body_intake, file_read, file_write, ingress};
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };
@@ -449,3 +448,74 @@ fn peer_client() -> reqwest::ClientBuilder {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+fn read_destination_changed(reason: Refusal) -> bool {
+    file_read::destination_changed(reason.as_str(), reason.authority_check())
+}
+
+fn read_refusal(
+    diagnostic: Option<&relay_diagnostics::RelayDiagnostic>,
+    reason: Refusal,
+) -> axum::response::Response {
+    file_read::refusal(http::unavailable_with(diagnostic, reason))
+}
+
+#[test]
+fn signed_read_recovers_only_a_lost_destination() {
+    for check in [
+        AuthorityCheck::LeaseDeadline,
+        AuthorityCheck::LocalAuthorityUnavailable,
+        AuthorityCheck::ResolvedAuthorityCurrent,
+        AuthorityCheck::ResolvedOwnerToken,
+    ] {
+        assert!(
+            read_destination_changed(Refusal::AuthorityChanged(check)),
+            "{check:?}"
+        );
+    }
+    for refusal in [
+        Refusal::PeerSignature,
+        Refusal::MembershipUnavailable,
+        Refusal::OwnerLookupUnavailable,
+        Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError),
+        Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
+    ] {
+        assert!(!read_destination_changed(refusal), "{refusal:?}");
+    }
+}
+
+impl Relay {
+    pub(crate) fn mark_draining_file_read(
+        &self,
+        request: &axum::extract::Request,
+        response: &mut axum::response::Response,
+    ) {
+        file_read::mark_draining_file_read(
+            request,
+            response,
+            PROOF,
+            &self.coordinator.instance_id,
+            http::agent_path,
+            |proof| {
+                self.authentication
+                    .verify(
+                        proof,
+                        request.method(),
+                        request.uri(),
+                        request.headers(),
+                        &[],
+                    )
+                    .ok()
+                    .map(|verified| (verified.reports_file_handoff(), verified.owner))
+            },
+            |proof| {
+                if let Some(mut diagnostic) =
+                    relay_diagnostics::RelayDiagnostic::from_request(request)
+                {
+                    diagnostic.correlate_hop(proof);
+                    diagnostic.record(Refusal::AdmissionClosed);
+                }
+            },
+        );
+    }
+}

@@ -1676,3 +1676,69 @@ async fn recovery_observes_effect_order_and_retains_each_outcome_until_the_origi
         assert_eq!(*recorded, expected);
     }
 }
+
+#[test]
+fn file_read_boundaries() {
+    use axum::{
+        http::{HeaderMap, Method, StatusCode},
+        response::IntoResponse,
+    };
+    use cma_conversation_service::file_read::{
+        can_consider_handoff, confirms_handoff, destination_changed, eligible, read_route,
+        read_scope, refusal, reported, reported_handoff,
+    };
+
+    for operation in ["files/tree", "files/content", "files/download"] {
+        assert!(read_route("HEAD", Some(operation)));
+        assert!(eligible(
+            &format!("/api/v1/agents/a/{operation}"),
+            &Method::GET
+        ));
+        assert!(!read_route("POST", Some(operation)));
+    }
+    assert!(!read_route("GET", None));
+    assert!(eligible("/api/v1/agents//files/content", &Method::HEAD));
+    assert!(!eligible("/api/v1/agents/a/b/files/content", &Method::GET));
+    assert!(!eligible("/api/v1/agents/a/files/tree/", &Method::HEAD));
+    assert!(!eligible("/other/a/files/tree", &Method::GET));
+    assert!(destination_changed("owner_missing", None));
+    assert!(destination_changed("owner_member_unavailable", None));
+    assert!(!destination_changed("owner_lookup_unavailable", None));
+    assert!(destination_changed(
+        "authority_changed",
+        Some("resolved_owner_token")
+    ));
+    assert!(!destination_changed(
+        "authority_changed",
+        Some("local_acquire_error")
+    ));
+    assert!(!destination_changed(
+        "peer_signature",
+        Some("lease_deadline")
+    ));
+    assert!(can_consider_handoff(true, Some(0), 1));
+    assert!(!can_consider_handoff(false, Some(0), 1));
+    assert!(!can_consider_handoff(true, None, 1));
+    assert!(!can_consider_handoff(true, Some(1), 1));
+    assert!(!can_consider_handoff(true, Some(0), 0));
+    assert!(!can_consider_handoff(true, Some(0), 2));
+    assert!(confirms_handoff(true, "a", "a", "p", "p", 1, 1));
+    assert!(!confirms_handoff(false, "a", "a", "p", "p", 1, 1));
+    assert!(!confirms_handoff(true, "a", "b", "p", "p", 1, 1));
+    assert!(!confirms_handoff(true, "a", "a", "p", "q", 1, 1));
+    assert!(!confirms_handoff(true, "a", "a", "p", "p", 1, 2));
+    assert!(reported_handoff(Some("1"), 1));
+    assert!(!reported_handoff(Some("1"), 2));
+    assert!(!reported_handoff(Some("01"), 1));
+    assert!(read_scope(true));
+    assert!(!read_scope(false));
+    let mut headers = HeaderMap::new();
+    assert!(!reported(&headers));
+    headers.insert("x-cma-file-owner-handoff", "1".parse().unwrap());
+    assert!(reported(&headers));
+    headers.append("x-cma-file-owner-handoff", "1".parse().unwrap());
+    assert!(!reported(&headers));
+    let refused = refusal(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["x-cma-file-owner-handoff"], "1");
+}

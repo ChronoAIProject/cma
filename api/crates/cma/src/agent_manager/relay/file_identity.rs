@@ -108,7 +108,7 @@ pub(super) async fn receive(
         return StatusCode::FORBIDDEN.into_response();
     }
     if relay.coordinator.is_draining() {
-        return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
+        return read_refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
     }
     let destination = match relay
         .destination_for_request(&id, None, Some(membership))
@@ -116,13 +116,13 @@ pub(super) async fn receive(
     {
         Ok(destination) if destination.token == verified.owner => destination,
         Ok(_) => {
-            return file_read::refusal(
+            return read_refusal(
                 diagnostic.as_ref(),
                 Refusal::AuthorityChanged(AuthorityCheck::FilePreviewIdentity),
             )
         }
-        Err(reason) if file_read::destination_changed(reason) => {
-            return file_read::refusal(diagnostic.as_ref(), reason);
+        Err(reason) if read_destination_changed(reason) => {
+            return read_refusal(diagnostic.as_ref(), reason);
         }
         Err(reason) => return http::unavailable_with(diagnostic.as_ref(), reason),
     };

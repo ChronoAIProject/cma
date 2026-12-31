@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn read_route_rule(method: &str, operation: Option<&str>, result: bool) -> bool {
+-    result <==> operation is Some && (method@ == "GET"@ || method@ == "HEAD"@)
++    result ==> operation is Some && (method@ == "GET"@ || method@ == "HEAD"@)
+         && (operation->Some_0@ == "files/tree"@ || operation->Some_0@ == "files/content"@

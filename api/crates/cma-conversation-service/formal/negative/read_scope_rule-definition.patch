@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn read_scope_rule(retry: bool, result: bool) -> bool {
+-    result <==> retry
++    result ==> retry
+ }
