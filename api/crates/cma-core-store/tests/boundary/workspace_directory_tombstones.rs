@@ -116,7 +116,7 @@ fn tombstone_text_preserves_home_and_component_rules() {
     };
     assert!(clear_dir_tombstones("home-a", &[local.clone(), foreign]).is_err());
     assert_eq!(
-        clear_dir_tombstones("home-a", &[local.clone()])
+        clear_dir_tombstones("home-a", std::slice::from_ref(&local))
             .ok()
             .unwrap(),
         Some(doc! {
