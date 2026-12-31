@@ -1,0 +1,7 @@
+--- a/src/reconciliation_startup_targets/rules.rs
++++ b/src/reconciliation_startup_targets/rules.rs
+@@ -100,3 +100,3 @@
+         );
+-        if same_kind && earlier.value == observed.value {
++        if earlier.value == observed.value {
+             #[cfg(verus_keep_ghost)]

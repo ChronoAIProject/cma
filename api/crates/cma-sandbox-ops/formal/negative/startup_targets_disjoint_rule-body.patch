@@ -1,0 +1,7 @@
+--- a/src/reconciliation_startup_targets/rules.rs
++++ b/src/reconciliation_startup_targets/rules.rs
+@@ -95,2 +95,2 @@
+-        if startup_target_alias_conflict(prior, current[index]) {
+-            return false;
++        if startup_target_alias_conflict(prior, current[index]) {
++            return true;

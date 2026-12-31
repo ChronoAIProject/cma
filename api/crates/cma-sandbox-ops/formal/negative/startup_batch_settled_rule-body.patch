@@ -1,0 +1,6 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -814,2 +814,2 @@
+-                Some(first) => Some(first),
++                Some(_) => Some(error),
+                 None => Some(error),

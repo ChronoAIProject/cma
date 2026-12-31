@@ -749,6 +749,42 @@ pub fn check_cleanup_lease_rule(relation: Option<std::cmp::Ordering>) {
     assert(!missing);
 }
 
+pub fn check_startup_batch_limit_rule() {
+    let positive = startup_batch_limit(1);
+    assert(positive);
+    let zero = startup_batch_limit(0);
+    assert(!zero); // checks startup_batch_limit_rule with check_startup_batch_limit_rule in startup_batch::zero_limit_refuses_before_starting_any_work
+}
+
+pub fn check_startup_batch_started_rule() {
+    let admission = startup_batch_started(9, 6, 8);
+    assert(admission == Some((10, 8))); // checks startup_batch_started_rule with check_startup_batch_started_rule in startup_batch::retains_the_first_error_and_reports_the_contiguous_success_prefix
+    let later = startup_batch_started(10, 8, 3);
+    assert(later == Some((11, 8)));
+    let overflow = startup_batch_started(usize::MAX, 8, 3);
+    assert(overflow.is_none());
+}
+
+pub fn check_startup_batch_settled_rule() {
+    let deferred = startup_batch_settled(1, 3, None::<u8>, Ok(false)).unwrap();
+    assert(deferred.settled == 2 && deferred.deferred == 4 && !deferred.succeeded && deferred.error.is_none());
+    let first = startup_batch_settled(2, 4, None, Err(8u8)).unwrap();
+    assert(first.settled == 3 && first.deferred == 4 && first.error == Some(8));
+    let next = startup_batch_settled(3, 4, Some(8u8), Err(2u8)).unwrap();
+    assert(next.error == Some(8)); // checks startup_batch_settled_rule with check_startup_batch_settled_rule in startup_batch::retains_the_first_error_and_reports_the_contiguous_success_prefix
+    let successful = startup_batch_settled(4, 4, Some(8u8), Ok(true)).unwrap();
+    assert(successful.succeeded && successful.deferred == 4 && successful.error == Some(8));
+}
+
+pub fn check_startup_batch_prefix_rule() {
+    let observations = &[true, true, false, true];
+    assert(observations@[0] && observations@[1] && !observations@[2]);
+    let prefix = startup_batch_prefix(observations);
+    assert(prefix == 2); // checks startup_batch_prefix_rule with check_startup_batch_prefix_rule in startup_batch::retains_the_first_error_and_reports_the_contiguous_success_prefix
+    let empty = startup_batch_prefix(&[]);
+    assert(empty == 0);
+}
+
 pub fn check_batch_slot_rule() {
     let result = batch_slot(false, 7, 8);
     assert(result);
@@ -1053,3 +1089,5 @@ mod lifecycle_bootstrap_client;
 
 #[path = "title_schedule_client.rs"]
 mod title_schedule_client;
+
+include!("startup_targets.rs");

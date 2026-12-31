@@ -1,0 +1,6 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -783,2 +783,2 @@
+-    limit > 0
++    limit == 0 || limit > 0
+ }

@@ -1,0 +1,5 @@
+--- a/src/reconciliation_startup_targets/rules.rs
++++ b/src/reconciliation_startup_targets/rules.rs
+@@ -68,1 +68,1 @@
+-            kind: StartupAliasKind::NativeMember,
++            kind: StartupAliasKind::NativeMemberUid,

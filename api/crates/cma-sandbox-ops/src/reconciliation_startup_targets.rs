@@ -1,5 +1,5 @@
 //! Conservative overlap detection; uncertainty retains the original serial path.
-use std::collections::BTreeSet;
+pub mod rules;
 
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
@@ -7,93 +7,89 @@ use layer3_adapter::{
     RuntimeHandle,
 };
 
-type Aliases = BTreeSet<(&'static str, String)>;
+use rules::{
+    startup_target_home, startup_target_runtime, startup_targets_disjoint, AmbiguousStartupTarget,
+    StartupClaim, StartupHome, StartupHomeReceipt, StartupNativeHome, StartupPool, StartupRuntime,
+    StartupTargetAlias,
+};
 
-// formal: blocked — Legacy Sandbox/home/provider alias traversal and BTreeSet collision detection preserve serial fallback | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Legacy Sandbox and native handle parsing supply unfiltered observations; startup_target_runtime, startup_target_home and startup_targets_disjoint choose aliases and serial fallback. | startup_targets::startup_overlap_uses_all_actual_binding_aliases
 pub fn independent<'a>(
     sandboxes: impl Iterator<Item = &'a Sandbox>,
 ) -> Result<Vec<RuntimeHandle>, &'static str> {
-    let mut seen = Aliases::new();
+    let claim: for<'claim> fn(&'claim NativePoolClaim) -> StartupClaim<'claim> =
+        |claim| StartupClaim {
+            name: &claim.name,
+            uid: &claim.uid,
+            member: claim.sandbox_name.as_deref(),
+        };
+    let mut seen = Vec::new();
     let mut handles = Vec::new();
     for sandbox in sandboxes {
-        let mut owned = Aliases::new();
-        let mut native = false;
-        for binding in sandbox
+        let current = sandbox
             .runtime
+            .as_ref()
+            .map(|runtime| RuntimeHandle::new(runtime.runtime_id.clone()));
+        let suspended = sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_ref()
+            .map(|runtime| RuntimeHandle::new(runtime.runtime_id.clone()));
+        let observed_current = current.as_ref().map(runtime_observation);
+        let observed_suspended = suspended.as_ref().map(runtime_observation);
+        let current_aliases = startup_target_runtime(observed_current)
+            .map_err(|AmbiguousStartupTarget| "ambiguous_targets")?;
+        let suspended_aliases = startup_target_runtime(observed_suspended)
+            .map_err(|AmbiguousStartupTarget| "ambiguous_targets")?;
+        let home = sandbox.lifecycle.home.as_ref().map(|home| StartupHome {
+            volume: &home.request.volume_id,
+            receipt: home.receipt.as_ref().map(|receipt| StartupHomeReceipt {
+                storage: &receipt.storage_reference,
+                generation: &receipt.storage_generation,
+                native: receipt
+                    .native_authority
+                    .as_ref()
+                    .map(|origin| StartupNativeHome {
+                        claim: claim(&origin.claim),
+                        member_uid: &origin.sandbox_uid,
+                        pvc_uid: &origin.pvc_uid,
+                    }),
+            }),
+            pool: home.native_pool.as_ref().map(|pool| StartupPool {
+                cleanup: pool.cleanup.is_some(),
+                assigned: pool.claim.as_ref().map(claim),
+            }),
+        });
+        let home_aliases = startup_target_home(observed_current, observed_suspended, home)
+            .map_err(|AmbiguousStartupTarget| "ambiguous_targets")?;
+        let owned: Vec<_> = current_aliases
+            .into_iter()
+            .chain(suspended_aliases)
+            .chain(home_aliases)
+            .flatten()
+            .collect();
+        let prior: Vec<_> = seen
             .iter()
-            .chain(sandbox.lifecycle.suspended_runtime.as_deref())
-        {
-            let handle = RuntimeHandle::new(binding.runtime_id.clone());
-            add(&mut owned, "runtime", handle.as_str())?;
-            if let Some((name, uid)) =
-                native_member_identity(&handle).map_err(|_| "ambiguous_targets")?
-            {
-                native = true;
-                add(&mut owned, "native_member", name)?;
-                add(&mut owned, "native_member_uid", uid)?;
-            }
-            handles.push(handle);
-        }
-        if let Some(home) = &sandbox.lifecycle.home {
-            add(&mut owned, "home_volume", &home.request.volume_id)?;
-            if let Some(receipt) = &home.receipt {
-                // Scope is deliberately not used to distinguish aliases: a false
-                // collision loses overlap but cannot authorize concurrent mutation.
-                add(&mut owned, "home_storage", &receipt.storage_reference)?;
-                add(&mut owned, "home_storage_uid", &receipt.storage_generation)?;
-                if let Some(origin) = &receipt.native_authority {
-                    claim(&mut owned, &origin.claim)?;
-                    add(&mut owned, "native_member_uid", &origin.sandbox_uid)?;
-                    add(&mut owned, "home_storage_uid", &origin.pvc_uid)?;
-                }
-            } else if native {
-                return Err("ambiguous_targets");
-            }
-            if let Some(pool) = &home.native_pool {
-                // Transitional cleanup can retain additional provider aliases.
-                // Preserve its previous ordering instead of interpreting them here.
-                if pool.cleanup.is_some() {
-                    return Err("ambiguous_targets");
-                }
-                if let Some(assigned) = &pool.claim {
-                    claim(&mut owned, assigned)?;
-                } else {
-                    return Err("ambiguous_targets");
-                }
-            }
-        } else if native {
-            return Err("ambiguous_targets");
-        }
-        // Repeated references inside one validated Sandbox are normal. Only
-        // another Sandbox's reference forces whole-initialization serialization.
-        if owned.iter().any(|alias| seen.contains(alias)) {
+            .map(|(kind, value): &(_, String)| StartupTargetAlias { kind: *kind, value })
+            .collect();
+        if !startup_targets_disjoint(&prior, &owned) {
             return Err("overlapping_targets");
         }
-        seen.extend(owned);
+        seen.extend(
+            owned
+                .into_iter()
+                .map(|alias| (alias.kind, alias.value.to_owned())),
+        );
+        handles.extend(current);
+        handles.extend(suspended);
     }
     Ok(handles)
 }
 
-// formal: core — Project Unicode control detection and byte length before inserting the exact alias | retry_rules::diagnostic_identity
-fn add(aliases: &mut Aliases, kind: &'static str, value: &str) -> Result<(), &'static str> {
-    if !crate::retry_rules::diagnostic_identity(
-        value.len(),
-        8_192,
-        !value.chars().any(char::is_control),
-    ) {
-        return Err("ambiguous_targets");
+// formal: blocked — The provider parser validates and returns the exact native name and UID associated with the legacy runtime handle. startup_target_runtime consumes the parser outcome. | startup_targets::startup_overlap_uses_all_actual_binding_aliases
+fn runtime_observation(handle: &RuntimeHandle) -> StartupRuntime<'_> {
+    StartupRuntime {
+        handle: handle.as_str(),
+        member: native_member_identity(handle).map_err(|_| AmbiguousStartupTarget),
     }
-    aliases.insert((kind, value.to_owned()));
-    Ok(())
-}
-
-// formal: blocked — Legacy native claim name, UID and assigned member identity projection | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
-fn claim(aliases: &mut Aliases, claim: &NativePoolClaim) -> Result<(), &'static str> {
-    add(aliases, "native_claim", &claim.name)?;
-    add(aliases, "native_claim_uid", &claim.uid)?;
-    add(
-        aliases,
-        "native_member",
-        claim.sandbox_name.as_deref().ok_or("ambiguous_targets")?,
-    )
 }

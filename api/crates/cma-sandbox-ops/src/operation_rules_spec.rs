@@ -172,4 +172,42 @@ pub open spec fn binding_alias_member_rule(aliases: &[&str], id: &str, result: b
 pub open spec fn binding_alias_subset_rule(held: &[&str], current: &[&str], result: bool) -> bool {
     result <==> forall|i: int| 0 <= i < held@.len() ==> binding_alias_contains(current@, #[trigger] held@[i])
 }
+
+pub open spec fn startup_batch_limit_rule(limit: usize, result: bool) -> bool {
+    result <==> limit > 0
+}
+
+pub open spec fn startup_batch_started_rule(
+    started: usize, peak: usize, active: usize, result: Option<(usize, usize)>,
+) -> bool {
+    match result {
+        None => started == usize::MAX,
+        Some((new_started, new_peak)) => new_started as int == started as int + 1
+            && new_peak >= peak && new_peak >= active && (new_peak == peak || new_peak == active),
+    }
+}
+
+pub open spec fn startup_batch_settled_rule<E>(
+    settled: usize, deferred: usize, first_error: Option<E>, outcome: Result<bool, E>,
+    result: Option<StartupBatchSettlement<E>>,
+) -> bool {
+    let deferred_outcome = outcome == Ok(false);
+    match result {
+        None => settled == usize::MAX || (deferred_outcome && deferred == usize::MAX),
+        Some(report) => report.settled as int == settled as int + 1
+            && report.deferred as int == deferred as int + if deferred_outcome { 1int } else { 0int }
+            && report.succeeded == (outcome == Ok(true))
+            && report.error == (match (first_error, outcome) {
+                (Some(first), _) => Some(first),
+                (None, Err(error)) => Some(error),
+                (None, Ok(_)) => None,
+            }),
+    }
+}
+
+pub open spec fn startup_batch_prefix_rule(succeeded: &[bool], result: usize) -> bool {
+    result <= succeeded@.len()
+        && (result == succeeded@.len() || !succeeded@[result as int])
+        && (forall|i: int| 0 <= i < result ==> #[trigger] succeeded@[i])
+}
 }

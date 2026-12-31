@@ -1,0 +1,13 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -321,5 +321,5 @@
+-            && report.error == (match (first_error, outcome) {
+-                (Some(first), _) => Some(first),
+-                (None, Err(error)) => Some(error),
+-                (None, Ok(_)) => None,
+-            }),
++            && (report.error == (match (first_error, outcome) {
++                (Some(first), _) => Some(first),
++                (None, Err(error)) => Some(error),
++                (None, Ok(_)) => None,
++            }) || (match outcome { Err(later) => report.error == Some(later), _ => false })),

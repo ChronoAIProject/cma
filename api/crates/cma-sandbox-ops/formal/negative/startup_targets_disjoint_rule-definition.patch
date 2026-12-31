@@ -1,0 +1,7 @@
+--- a/src/reconciliation_startup_targets/rules_spec.rs
++++ b/src/reconciliation_startup_targets/rules_spec.rs
+@@ -39,2 +39,2 @@
+-    result <==> forall|i: int| 0 <= i < current@.len()
+-        ==> !startup_alias_occurs(prior@, #[trigger] current@[i])
++    (result <==> forall|i: int| 0 <= i < current@.len()
++        ==> !startup_alias_occurs(prior@, #[trigger] current@[i])) || prior@.len() == 1

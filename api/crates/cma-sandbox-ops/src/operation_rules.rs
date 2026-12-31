@@ -422,3 +422,69 @@ pub fn binding_alias_subset(held: &[&str], current: &[&str]) -> bool {
     }
     true
 }
+
+// Rule — Startup binding requires a strictly positive concurrency limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_batch_limit_rule(limit, result)))]
+pub fn startup_batch_limit(limit: usize) -> bool {
+    limit > 0
+}
+
+// Rule — Admit precisely one operation and retain the highest observed number of active operations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_batch_started_rule(started, peak, active, result)))]
+pub fn startup_batch_started(started: usize, peak: usize, active: usize) -> Option<(usize, usize)> {
+    Some((started.checked_add(1)?, peak.max(active)))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupBatchSettlement<E> {
+    pub settled: usize,
+    pub deferred: usize,
+    pub succeeded: bool,
+    pub error: Option<E>,
+}
+
+// Rule — Each observed completion adds one settlement. Only a deferred observation increments its own count. The first observed error remains authoritative.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_batch_settled_rule(settled, deferred, first_error, outcome, result)))]
+pub fn startup_batch_settled<E>(
+    settled: usize,
+    deferred: usize,
+    first_error: Option<E>,
+    outcome: Result<bool, E>,
+) -> Option<StartupBatchSettlement<E>> {
+    let settled = settled.checked_add(1)?;
+    let (deferred, succeeded, error) = match outcome {
+        Ok(true) => (deferred, true, first_error),
+        Ok(false) => (deferred.checked_add(1)?, false, first_error),
+        Err(error) => {
+            let error = match first_error {
+                Some(first) => Some(first),
+                None => Some(error),
+            };
+            (deferred, false, error)
+        }
+    };
+    Some(StartupBatchSettlement {
+        settled,
+        deferred,
+        succeeded,
+        error,
+    })
+}
+
+// Rule — Advance the checkpoint through exactly the leading successful admissions, independent of completion order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_batch_prefix_rule(succeeded, result)))]
+pub fn startup_batch_prefix(succeeded: &[bool]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= succeeded.len(),
+        forall|i: int| 0 <= i < index ==> #[trigger] succeeded@[i],
+        decreases succeeded.len() - index,
+    ))]
+    while index < succeeded.len() {
+        if !succeeded[index] {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}

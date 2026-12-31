@@ -2496,3 +2496,9 @@ mod lifecycle_bootstrap;
 
 #[path = "boundary/title_schedule.rs"]
 mod title_schedule;
+
+#[path = "boundary/startup_targets.rs"]
+mod startup_targets;
+
+#[path = "boundary/startup_batch.rs"]
+mod startup_batch;
