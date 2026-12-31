@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    valid == (binding is Current && retained == requested && captured.0 <= observed.0 <= i64::MAX as u64
++    retained != requested || valid == (binding is Current && retained == requested && captured.0 <= observed.0 <= i64::MAX as u64
+         && captured.1 <= observed.1 <= 9_007_199_254_740_991)

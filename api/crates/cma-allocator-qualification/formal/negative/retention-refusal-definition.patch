@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,3 +81,3 @@
+     if difference > 24576 {
+-        refusal is Some && refusal->Some_0 as int == difference
++        refusal is Some
+     } else {

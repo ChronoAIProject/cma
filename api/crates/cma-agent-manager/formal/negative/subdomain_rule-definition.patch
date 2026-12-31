@@ -1,0 +1,5 @@
+--- a/src/config/home_backup_subdomain_spec.rs
++++ b/src/config/home_backup_subdomain_spec.rs
+@@ -13,1 +13,1 @@
+-            ==> super::home_backup::dns_label_rule(bytes.subrange(lo, hi), true)))
++            ==> super::home_backup::dns_label_rule(bytes.subrange(lo, hi), true))) || (accepted && bytes.len() == 254)

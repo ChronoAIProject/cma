@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -378,3 +378,3 @@
+         None => ReceiverReadbackPlan::Missing,
+-        Some((deadline, remaining)) if remaining > 0 && local_remaining != Some(0) => {
++        Some((deadline, remaining)) if local_remaining != Some(0) => {
+             ReceiverReadbackPlan::Grant(deadline)

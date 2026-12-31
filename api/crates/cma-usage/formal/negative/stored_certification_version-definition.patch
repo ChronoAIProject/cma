@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn certification_version_rule(expected: u32, observed: u32, result: bool) -> bool {
+-    result <==> observed == expected
++    result ==> observed == expected
+ }

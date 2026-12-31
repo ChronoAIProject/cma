@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -161,3 +161,3 @@
+     cap: Option<(i64, i64)>, result: bool) -> bool {
+-    result == !(cap matches Some((max_entries, max_bytes)) && (max_entries < entries || max_bytes < bytes))
++    result ==> !(cap matches Some((max_entries, max_bytes)) && (max_entries < entries || max_bytes < bytes))
+ }

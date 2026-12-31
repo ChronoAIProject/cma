@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -52,3 +52,3 @@
+ pub fn mark_allowed(effective: bool, deferred_matches: Option<bool>) -> bool {
+-    !effective && !matches!(deferred_matches, Some(false))
++    !effective && !matches!(deferred_matches, Some(true))
+ }

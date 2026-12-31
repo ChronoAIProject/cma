@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -11,3 +11,3 @@
+         ReviveFrom::RetainedRuntime { runtime, boot, home } =>
+-            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
++            (replacement.runtime@, replacement.home@) == (runtime@, home@),
+         ReviveFrom::AgentSlot => false,

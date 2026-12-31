@@ -11,6 +11,22 @@ use crate::{
 use layer2_core::{bots::*, sandbox::binding::ProvidedCredential, SubjectId};
 use std::{sync::Arc, time::Duration};
 
+trait GatewayConfigEndpoints {
+    fn endpoints(&self) -> client::GatewayEndpoints<'_>;
+}
+
+impl GatewayConfigEndpoints for GatewayConfig {
+    // formal: no decision — Borrow the configured endpoints and aliases in their original fields.
+    fn endpoints(&self) -> client::GatewayEndpoints<'_> {
+        client::GatewayEndpoints {
+            base_url: &self.base_url,
+            public_url: &self.public_url,
+            public_api_url: &self.public_api_url,
+            public_api_aliases: &self.public_api_aliases,
+        }
+    }
+}
+
 pub(crate) struct GatewayBots {
     auth: Arc<dyn OwnerTokens>,
     gateway: client::GatewayClient,

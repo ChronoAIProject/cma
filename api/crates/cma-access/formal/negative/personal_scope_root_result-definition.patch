@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -75,5 +75,5 @@
+     };
+-    valid <==> requested && revision > 0
++    revision > 0 ==> (valid <==> requested
+         && cma_types::resource_access::has_non_whitespace(sandbox.0@)
+-        && cma_types::resource_access::has_non_whitespace(owner.0@)
++        && cma_types::resource_access::has_non_whitespace(owner.0@))
+ }

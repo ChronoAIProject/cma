@@ -32,6 +32,18 @@ pub(super) fn stored_attempts(row: &Document) -> Result<u64, WriterError> {
     u64::try_from(integer(row, "attempts")?).map_err(|_| WriterError::Invalid("stored attempts"))
 }
 
-pub(super) fn counters_exhausted(attempts: u64, claim_revision: Option<u64>) -> bool {
-    attempts == i64::MAX as u64 || claim_revision == Some(i64::MAX as u64)
+pub(super) use cma_core_store::outbox_debt_state::counters_exhausted;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_counters_exhaust_at_the_exact_signed_limit() {
+        let ceiling = i64::MAX as u64;
+        assert!(!counters_exhausted(ceiling - 1, Some(ceiling - 1)));
+        assert!(counters_exhausted(ceiling, None));
+        assert!(counters_exhausted(0, Some(ceiling)));
+        assert!(!counters_exhausted(u64::MAX, Some(u64::MAX)));
+    }
 }

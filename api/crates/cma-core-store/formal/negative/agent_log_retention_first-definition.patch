@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan_spec.rs
++++ b/src/agent_log_storage/retention_plan_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn agent_log_retention_first(names: Seq<&str>, global: &str, step: SidecarStep) -> bool {
+-    agent_log_retention_step(names, 0, global, false, step)
++    step is Complete || agent_log_retention_step(names, 0, global, false, step)
+ }

@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -5,4 +5,4 @@
+     let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
+-    (result is Revive <==> operation is ReviveSandbox)
+-        && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
++    (result is Revive ==> operation is ReviveSandbox)
++        && (result is Retained <==> target is RetainedRuntime && !(result is Revive))
+         && (result is ColdCreate <==> cold && operation is ProvisionSandbox)

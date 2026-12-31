@@ -1,4 +1,7 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+    recovery_generation_published, recovery_required_generation,
+};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -181,12 +184,13 @@ async fn load_for_inspection(
         Some(sources) => sources.agents.clone(),
         None => load_sandbox_agents(store, id, session).await?,
     };
-    let generation = sandbox
-        .unpublished_recovery_binding()
-        .and_then(|binding| binding.provision_generation);
-    if require_unpublished && generation.is_none() {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    let generation = recovery_required_generation(
+        require_unpublished,
+        sandbox
+            .unpublished_recovery_binding()
+            .and_then(|binding| binding.provision_generation),
+    )
+    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
     let mut history_digest = Sha256::new();
     for agent in &agents {
         let mut observation = Observation::new(Stage::PublicationLog);
@@ -225,10 +229,7 @@ async fn load_for_inspection(
                 history_digest.update((proof.len() as u64).to_be_bytes());
                 history_digest.update(proof);
             }
-            if require_unpublished
-                && generation
-                    .is_some_and(|generation| opened >= generation || retired >= generation)
-            {
+            if recovery_generation_published(require_unpublished, generation, opened, retired) {
                 observation.finish(Reason::PublishedGeneration);
                 return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
                     "runtime generation was already published",

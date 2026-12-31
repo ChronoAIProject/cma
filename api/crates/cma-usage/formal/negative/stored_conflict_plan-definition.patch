@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -73,3 +73,3 @@
+         ConflictPlan::Refuse => !unbooked && !booked,
+-        ConflictPlan::AcceptUnbooked => unbooked,
++        ConflictPlan::AcceptUnbooked => eligible && debit is None,
+         ConflictPlan::CheckBooking(booking) => booked && (debit matches Some(value)

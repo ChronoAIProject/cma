@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -242,3 +242,3 @@
+     }
+-    trimmed
++    ""
+ }

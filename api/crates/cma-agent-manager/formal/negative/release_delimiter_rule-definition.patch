@@ -1,0 +1,6 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -65,1 +65,2 @@
+-            && head == input.take(head.len() as int) && suffix@ == input.skip(head.len() as int + 1),
++            && head == input.take(head.len() as int)
++            && ((delimiter == 43 || delimiter == 45) ==> suffix@ == input.skip(head.len() as int + 1)),

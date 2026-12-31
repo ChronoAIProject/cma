@@ -323,6 +323,35 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define Agent Manager membership observations, protocol compatibility, and claim capacity."
+items = [
+    "ownership",
+    "ownership::PROTOCOL_VERSION",
+    "ownership::Member",
+    "ownership::Member::instance_id",
+    "ownership::Member::protocol",
+    "ownership::Member::relay_address",
+    "ownership::Member::expires_at_ms",
+    "ownership::Member::draining",
+    "ownership::Member::owned_agents",
+    "ownership::Member::max_owned_agents",
+    "ownership::Member::is_live",
+    "ownership::Member::can_claim",
+    "ownership::Membership",
+    "ownership::Membership::now_ms",
+    "ownership::Membership::members",
+    "ownership::Membership::require_compatible",
+    "ownership::OwnershipError",
+    "ownership::OwnershipError::Stale",
+    "ownership::OwnershipError::IncompatibleProtocol",
+    "ownership::OwnershipError::Invalid",
+    "ownership::OwnershipError::Invalid::0",
+    "ownership::OwnershipError::Unavailable",
+    "ownership::OwnershipError::Unavailable::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define the Sandbox placement records for a single snapshot and check cursor revisions and scoped candidate shards."
 items = [
     "placement",
@@ -374,6 +403,7 @@ items = [
     "lease::ActiveOpLease",
     "lease::ActiveOpLease::LEASE_DURATION",
     "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::deadline_at_ms",
     "lease::ActiveOpLease::effect_keys",
     "lease::ActiveOpLease::lease_until_ms",
@@ -670,6 +700,83 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define the stored repository credential requirement shared by Sandbox creation and connection checks."
+items = [
+    "RepositoryCredentialRequirement",
+    "RepositoryCredentialRequirement::PrivateRepositoryRead",
+    "RepositoryCredentialRequirement::PublicRepositoryWrite",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the count and UTF-8 byte spelling of a supplied Agent access service selection."
+items = ["validate_access_services"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared Sandbox credential prerequisite errors and their public codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate persisted Agent first-message text, timing and delivery state."
+items = [
+    "first_message_shape",
+    "first_message_shape::FirstMessageDelivery",
+    "first_message_shape::FirstMessageDelivery::Queued",
+    "first_message_shape::FirstMessageDelivery::DispatchFenced",
+    "first_message_shape::FirstMessageDelivery::WriteConfirmed",
+    "first_message_shape::FirstMessageDelivery::ExecutionObserved",
+    "first_message_shape::FirstMessageDelivery::Completed",
+    "first_message_shape::FirstMessageDelivery::Failed",
+    "first_message_shape::FirstMessageDelivery::RecoveryRequired",
+    "first_message_shape::FirstMessageFailureShape",
+    "first_message_shape::FirstMessageFailureShape::code",
+    "first_message_shape::FirstMessageFailureShape::detail",
+    "first_message_shape::FirstMessageFailureShape::retryable",
+    "first_message_shape::FirstMessageFailureShape::occurred_at",
+    "first_message_shape::FirstMessageShape",
+    "first_message_shape::FirstMessageShape::state",
+    "first_message_shape::FirstMessageShape::attempt",
+    "first_message_shape::FirstMessageShape::recovery_generation",
+    "first_message_shape::FirstMessageShape::fence_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_generation",
+    "first_message_shape::FirstMessageShape::turn_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_fenced_at",
+    "first_message_shape::FirstMessageShape::write_confirmed_at",
+    "first_message_shape::FirstMessageShape::execution_observed_at",
+    "first_message_shape::FirstMessageShape::completed_at",
+    "first_message_shape::FirstMessageShape::failed_at",
+    "first_message_shape::FirstMessageShape::failure",
+    "first_message_shape::FirstMessageRecordView",
+    "first_message_shape::FirstMessageRecordView::origin_key",
+    "first_message_shape::FirstMessageRecordView::text",
+    "first_message_shape::FirstMessageRecordView::payload_sha256",
+    "first_message_shape::FirstMessageRecordView::queued_at",
+    "first_message_shape::FirstMessageRecordView::delivery",
+    "first_message_shape::MAX_FIRST_MESSAGE_BYTES",
+    "first_message_shape::MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES",
+    "first_message_shape::valid_first_message_text",
+    "first_message_shape::FirstMessageFormat",
+    "first_message_shape::FirstMessageFormat::Record",
+    "first_message_shape::FirstMessageFormat::Record::0",
+    "first_message_shape::FirstMessageFormat::Record::1",
+    "first_message_shape::FirstMessageFormat::Failure",
+    "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::valid_first_message_format",
+    "first_message_shape::valid_first_message_shape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
 items = [
     "connection_scope",
@@ -683,7 +790,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -715,3 +822,27 @@ instead = ["layer3-adapter", "layer1-public"]
 check = "person"
 text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the persisted resource share change vocabulary."
+items = [
+    "share_change",
+    "share_change::ShareChange",
+    "share_change::ShareChange::Create",
+    "share_change::ShareChange::Create::mode",
+    "share_change::ShareChange::Create::target_org_id",
+    "share_change::ShareChange::CreateLink",
+    "share_change::ShareChange::CreateLink::audience",
+    "share_change::ShareChange::CreateLink::mode",
+    "share_change::ShareChange::CreateLink::token_sha256",
+    "share_change::ShareChange::RedeemLink",
+    "share_change::ShareChange::RedeemLink::share_id",
+    "share_change::ShareChange::RedeemLink::subject",
+    "share_change::ShareChange::RedeemLink::token_sha256",
+    "share_change::ShareChange::Revoke",
+    "share_change::ShareChange::Revoke::share_id",
+    "share_change::ShareChange::SetMode",
+    "share_change::ShareChange::SetMode::mode",
+    "share_change::ShareChange::SetMode::share_id",
+]

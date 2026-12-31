@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -278,3 +278,3 @@
+     }
+-    base + jitter
+-}
++    base
++}

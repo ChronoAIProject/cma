@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -67,3 +67,3 @@
+     let ready_at_ms = saturate_timestamp(i128::from(future) - i128::from(elapsed_ms));
+-    if ready_at_ms < deadline_ms {
++    if ready_at_ms > deadline_ms {
+         ready_at_ms

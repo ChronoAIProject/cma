@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -82,3 +82,3 @@
+         SandboxStatus::Active => PauseStatus::Active,
+-        SandboxStatus::Pausing => PauseStatus::Pausing,
++        SandboxStatus::Pausing => PauseStatus::Other,
+         _ => PauseStatus::Other,

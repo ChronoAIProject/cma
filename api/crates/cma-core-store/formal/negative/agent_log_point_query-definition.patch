@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -3,4 +3,3 @@
+ pub open spec fn agent_log_point_query(row_id: &str, snapshot: bool, plan: AgentPoint) -> bool {
+-    plan.identity.0@ == "_id"@
+-        && plan.identity.1@ == row_id@
++    plan.identity.1@ == row_id@
+         && plan.snapshot == snapshot

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_receipt/rules_spec.rs
++++ b/src/sandbox_storage/retirement_receipt/rules_spec.rs
+@@ -3,3 +3,3 @@
+         &&& attempts@.len() == 5
+-        &&& forall|index: int| 0 <= index < attempts@.len() ==> #[trigger] attempts@[index] == index
++        &&& forall|index: int| 0 < index < attempts@.len() ==> #[trigger] attempts@[index] == index
+     }

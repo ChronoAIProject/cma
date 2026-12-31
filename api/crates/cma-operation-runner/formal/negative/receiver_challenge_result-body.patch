@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -35,3 +35,2 @@
+     if !observed.owner_matches
+-        || !observed.nonce_present
+         || observed.advertised_lease_ms != observed.required_lease_ms

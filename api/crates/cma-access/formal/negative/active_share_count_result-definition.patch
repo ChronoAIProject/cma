@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -309,3 +309,3 @@
+ pub open spec fn active_share_count_result(rows: usize, out: bool) -> bool {
+-    out <==> rows <= 128
++    out ==> rows <= 128
+ }

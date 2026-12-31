@@ -42,7 +42,32 @@ spec fn receipt_action_rule(
     }
 }
 
+pub open spec fn pending_liability_rule(
+    reservation: &TurnReservation, final_units: u64, result: Result<u64, BudgetError>,
+) -> bool {
+    let allowed = reservation.observed <= final_units
+        && final_units <= i64::MAX as u64 && reservation.reserved_units <= i64::MAX as u64;
+    match result {
+        Ok(retained) => {
+            &&& allowed
+            &&& reservation.reserved_units <= retained
+            &&& final_units <= retained
+            &&& (retained == reservation.reserved_units || retained == final_units)
+        },
+        Err(err) => err == BudgetError::Unavailable && !allowed,
+    }
 }
 
-#[path = "parent_certification_review_client.rs"]
+pub open spec fn debit_correction_rule(
+    final_units: u64, original_debit: u64, result: Result<i64, BudgetError>,
+) -> bool {
+    let signed = final_units <= i64::MAX as u64 && original_debit <= i64::MAX as u64;
+    match result {
+        Ok(delta) => signed && delta as int + original_debit as int == final_units as int,
+        Err(err) => err == BudgetError::Unavailable && !signed,
+    }
+}
+
+}
+
 mod parent_certification_review_client;

@@ -2,6 +2,9 @@
 
 use super::sandbox_mongo::signed;
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
+pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
+use cma_core_store::work_schema::settled_rollback::is_settled_rollback_update;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::sandbox::SandboxStatus;
@@ -11,7 +14,6 @@ use serde::de::DeserializeOwned;
 
 mod checkpoint_capture;
 mod legacy_work_step;
-mod settled_rollback;
 #[cfg(test)]
 mod settled_rollback_tests;
 
@@ -103,43 +105,6 @@ pub(super) fn sandbox_operation_lease(
     }
 }
 
-/// Decode the terminal receipt shared by forward publication and rollback replay.
-pub(super) fn sandbox_terminal_receipt_fence(
-    row: &Document,
-) -> Result<Option<i64>, SandboxStoreError> {
-    Ok(match row.get("op_terminal_result") {
-        None | Some(Bson::Null) => None,
-        Some(Bson::Document(receipt)) => {
-            let fence = match receipt.get("op_fence") {
-                Some(Bson::Int32(fence)) if *fence >= 0 => i64::from(*fence),
-                Some(Bson::Int64(fence)) if *fence >= 0 => *fence,
-                _ => {
-                    return Err(SandboxStoreError::Corrupt(
-                        "invalid op_terminal_result fence".into(),
-                    ));
-                }
-            };
-            let valid_digest = receipt.get_str("sha256").is_ok_and(|digest| {
-                digest.len() == 64
-                    && digest
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            });
-            if !valid_digest {
-                return Err(SandboxStoreError::Corrupt(
-                    "invalid op_terminal_result sha256".into(),
-                ));
-            }
-            Some(fence)
-        }
-        Some(_) => {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid op_terminal_result document".into(),
-            ));
-        }
-    })
-}
-
 pub(super) fn hydrate_sandbox_operation(
     sandbox: &mut Sandbox,
     document: &Document,
@@ -169,14 +134,34 @@ pub(super) fn hydrate_sandbox_operation(
     sandbox
         .hydrate_pending_followup_update(pending)
         .map_err(|_| invalid())?;
-    sandbox.lifecycle.settled_rollback_update =
-        settled_rollback::is_settled_rollback_update(sandbox, document);
+    sandbox.lifecycle.settled_rollback_update = is_settled_rollback_update(sandbox, document);
     Ok(())
 }
 
-mod numbered_phase;
 pub(crate) use admitted::ActiveReceiverPurpose;
-pub(super) use numbered_phase::{exact_integer, sandbox_phase_filter};
+pub(super) use cma_core_store::work_schema::numbered_phase::exact_integer;
+
+pub(super) fn sandbox_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    numbered_phase::sandbox_phase_filter(
+        status,
+        &SandboxPhaseContext {
+            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
+            sandbox_id: &ctx.sandbox_id,
+            lease: &ctx.lease,
+            owner_epoch: ctx.owner_epoch,
+            runtime_generation: ctx.runtime_generation,
+            attempt: ctx.attempt,
+            quiescence_target: &ctx.quiescence_target,
+        },
+        phase,
+        require_lease,
+    )
+}
 
 pub(super) mod admitted;
 pub(crate) mod credential_maintenance;

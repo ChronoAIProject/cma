@@ -4,7 +4,7 @@ use crate::store::{
     agent_capacity_recovery, agent_log_segments, agent_observation, allocation_buckets, auth,
     budget, creation_outcomes, home_backups, legacy_schema, media_uploads, message_feedback,
     migrations, native_prepared, released_runtimes, request_limits, retained_consents,
-    sandbox_colors, sandbox_credentials, sandbox_metric_bindings, sandbox_metric_rollups,
+    sandbox_color_schema, sandbox_credentials, sandbox_metric_bindings, sandbox_metric_rollups,
     sandbox_mongo, sandbox_usage, sandbox_usage_export, sandbox_usage_rollups, usage_reports,
 };
 use cma_service_migrations::{atomic_lifecycle, warm_pool_v2};
@@ -172,7 +172,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "sandbox_admissions",
     creation_outcomes::COLLECTION,
     sandbox_mongo::SANDBOX_BILLING,
-    sandbox_colors::COLLECTION,
+    sandbox_color_schema::COLLECTION,
     "sandbox_controls",
     sandbox_credentials::issuance::COLLECTION,
     "sandbox_credential_revocations",

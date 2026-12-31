@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -46,3 +46,3 @@
+ pub fn origin_field() -> &'static str {
+-    ORIGIN_FIELD
++    "origin_fence"
+ }

@@ -148,3 +148,9 @@ impl From<FenceError> for crate::store::sandbox_transactions::ApplyError {
         }
     }
 }
+
+pub(in crate::store) fn command_fence_error(
+    error: FenceError,
+) -> crate::store::agent_commands::ApplyError {
+    error.into()
+}

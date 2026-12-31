@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -157,3 +157,3 @@
+     include!("registry_row_estimate_spec.rs");
+-    bound
++    Some(0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -316,3 +316,3 @@
+ pub fn require_member_page_end(next: Option<u32>) -> Result<(), ExecutionError> {
+-    if next.is_some() {
++    if next.is_none() {
+         Err(ExecutionError::Corrupt)

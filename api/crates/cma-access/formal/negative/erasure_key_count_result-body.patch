@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -956,3 +956,3 @@
+ pub fn erasure_key_count_supported(count: usize) -> bool {
+-    count <= 4
++    count <= 5
+ }

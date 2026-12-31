@@ -21,7 +21,7 @@ use super::work_schema::{
     add_runtime_generation, hydrate_sandbox_operation, runtime_generation_matches,
 };
 
-mod operation_readback;
+mod operation_readback_adapter;
 
 pub(super) fn sandbox_indexes() -> Vec<IndexModel> {
     vec![
@@ -336,26 +336,37 @@ fn read_admission_replay_metadata(
     document: &Document,
     sandbox: &Sandbox,
 ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    match (
-        &sandbox.origin,
-        document.get("admission_name"),
-        document.get("admission_fingerprint"),
-    ) {
-        (SandboxOrigin::Manual, Some(Bson::Null), Some(Bson::Null)) => Ok(None),
-        (
-            SandboxOrigin::Trigger { .. } | SandboxOrigin::Lifecycle { .. },
-            Some(name),
-            Some(Bson::String(fingerprint)),
-        ) => {
-            let decoded =
-                mongodb::bson::deserialize_from_bson::<SandboxAdmissionName>(name.clone());
-            let name = decoded.map_err(|error| {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        stored_admission_metadata, AdmissionMetadata, ReplayOrigin, StoredAdmissionFingerprint,
+        StoredAdmissionName,
+    };
+
+    let origin = match &sandbox.origin {
+        SandboxOrigin::Manual => ReplayOrigin::Manual,
+        SandboxOrigin::Trigger { launch_id } => ReplayOrigin::Trigger(launch_id),
+        SandboxOrigin::Lifecycle { operation_id } => ReplayOrigin::Lifecycle(operation_id),
+    };
+    let name = match document.get("admission_name") {
+        Some(name @ Bson::Null) => StoredAdmissionName::Null(name),
+        Some(name) => StoredAdmissionName::Value(name),
+        None => StoredAdmissionName::Missing,
+    };
+    let fingerprint = match document.get("admission_fingerprint") {
+        Some(Bson::Null) => StoredAdmissionFingerprint::Null,
+        Some(Bson::String(fingerprint)) => StoredAdmissionFingerprint::Text(fingerprint),
+        _ => StoredAdmissionFingerprint::Other,
+    };
+    match stored_admission_metadata(origin, name, fingerprint) {
+        AdmissionMetadata::Manual => Ok(None),
+        AdmissionMetadata::Durable { name, fingerprint } => {
+            let name = mongodb::bson::deserialize_from_bson::<SandboxAdmissionName>(name.clone())
+                .map_err(|error| {
                 SandboxStoreError::Corrupt(format!("sandbox admission name is invalid: {error}"))
             })?;
-            SandboxAdmissionReplay::from_retained(sandbox.clone(), name, fingerprint.clone())
+            SandboxAdmissionReplay::from_retained(sandbox.clone(), name, fingerprint.to_owned())
                 .map(Some)
         }
-        _ => Err(SandboxStoreError::Corrupt(
+        AdmissionMetadata::Disagreement => Err(SandboxStoreError::Corrupt(
             "sandbox admission metadata disagrees with its origin".into(),
         )),
     }
@@ -377,13 +388,17 @@ pub(super) fn valid_admitted_workspace_profile(
     profile: &WorkspaceProfileSnapshot,
     reference: Option<&WorkspaceProfileRef>,
 ) -> bool {
-    !profile.id.as_str().is_empty()
-        && profile.revision > 0
-        && reference.is_none_or(|reference| {
-            profile.id == reference.id && profile.revision == reference.revision
-        })
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        admitted_workspace_profile_digest, admitted_workspace_profile_identity,
+    };
+
+    let reference = reference.map(|reference| (reference.id.as_str(), reference.revision));
+    admitted_workspace_profile_identity(profile.id.as_str(), profile.revision, reference)
         && profile.content.validate().is_ok()
-        && content_digest(&profile.content).is_ok_and(|digest| digest == profile.digest)
+        && admitted_workspace_profile_digest(
+            &profile.digest,
+            content_digest(&profile.content).as_deref().ok(),
+        )
 }
 
 pub(super) async fn read_admitted_workspace_profile(
@@ -407,5 +422,4 @@ pub(super) async fn read_admitted_workspace_profile(
 }
 
 pub(super) mod capacity;
-mod failed_admission;
 mod implementation;

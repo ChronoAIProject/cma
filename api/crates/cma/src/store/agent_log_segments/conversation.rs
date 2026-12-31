@@ -233,9 +233,7 @@ async fn apply_segmented(
         &mut fields,
     );
     if let Some(value) = exact_checkpoint {
-        value
-            .install(&row, &mut fields)
-            .map_err(ApplyError::Domain)?;
+        domain::checkpoint::install(value, &row, &mut fields).map_err(ApplyError::Domain)?;
     } else {
         domain::carry_checkpoint_fields(&row, &current, &effective.agent, &mut fields)
             .map_err(ApplyError::Domain)?;

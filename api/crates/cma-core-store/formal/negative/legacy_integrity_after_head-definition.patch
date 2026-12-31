@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules_spec.rs
++++ b/src/agent_log_storage/legacy_integrity_rules_spec.rs
+@@ -14,3 +14,3 @@
+             Some(value) => plan.sequence matches Some((field, comparison, cutoff))
+-                && field@ == "seq"@ && comparison@ == "$gt"@ && cutoff == value,
++                && field@ == "seq"@ && cutoff == value,
+             None => plan.sequence.is_none(),

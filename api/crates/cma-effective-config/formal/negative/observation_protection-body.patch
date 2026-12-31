@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -114,3 +114,3 @@
+ pub fn protect_descriptor(explicit: bool, file_suffix: bool, sensitive_name: bool) -> bool {
+-    explicit || file_suffix || sensitive_name
++    explicit || sensitive_name
+ }

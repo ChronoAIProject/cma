@@ -1,0 +1,5 @@
+--- a/src/background_work_decision.rs
++++ b/src/background_work_decision.rs
+@@ -61,1 +61,1 @@
+-    (millis % MODULUS) as u64
++    ((millis >> 1) % MODULUS) as u64

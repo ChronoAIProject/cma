@@ -1,5 +1,6 @@
 //! Snapshot reads and compare-and-set for scoped Workspace worker leases.
 
+pub mod scoped_evidence;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, Cursor};
 

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -82,3 +82,3 @@
+     }
+-    end
++    bytes.len()
+ }

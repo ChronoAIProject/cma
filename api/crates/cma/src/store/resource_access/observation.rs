@@ -1,21 +1,20 @@
 //! One fresh snapshot for independent readers of a bounded Agent cohort.
 use super::*;
+use cma_access::store_snapshot::{self, ObservationCohort, ANCESTRY_ROWS};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::{bson::doc, ClientSession};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ResultRow = Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
-const MAX_FACT_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) async fn read(
     store: &MongoSandboxStore,
     agents: &[AgentId],
 ) -> Result<Vec<ResultRow>, ResourceAccessStoreError> {
-    if agents.len() > 100 {
-        return Err(ResourceAccessStoreError::Capacity);
-    }
-    if agents.is_empty() {
-        return Ok(Vec::new());
+    match store_snapshot::observation_cohort(agents.len()) {
+        ObservationCohort::OverCapacity => return Err(ResourceAccessStoreError::Capacity),
+        ObservationCohort::Empty => return Ok(Vec::new()),
+        ObservationCohort::Read => {}
     }
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store
@@ -40,29 +39,29 @@ async fn read_once(
     session: &mut ClientSession,
 ) -> Result<Vec<ResultRow>, ReadError> {
     let ids: BTreeSet<_> = agents.iter().map(AgentId::as_str).collect();
-    let first = ResourceTarget::Agent {
-        agent_id: agents[0].clone(),
-    };
-    let (_, mut pipeline) = snapshot_lineage::plan(store, &first);
-    pipeline[0] = doc! {"$match": {"_id": {"$in": ids.iter().copied().collect::<Vec<_>>()}}};
+    let pipeline = store_snapshot::observation_lineage(
+        &snapshot_lineage::LineageCollections::from(store).names(),
+        &agents[0],
+        &ids,
+    );
     // The existing plan emits six original BSON records per Agent. Keep that
     // representation: joining legal large ancestors into one row can exceed
     // Mongo's document limit. No caller-visible aggregate is inferred here.
     let collection = super::super::snapshot_collection::collection(&store.agents, true);
     let mut cursor = collection
         .aggregate(pipeline)
-        .batch_size((ids.len() * 6 + 1) as u32)
+        .batch_size((ids.len() * ANCESTRY_ROWS + 1) as u32)
         .max_time(std::time::Duration::from_secs(10))
         .session(&mut *session)
         .await?;
     let mut rows = BTreeMap::new();
-    let mut group = Vec::with_capacity(6);
+    let mut group = Vec::with_capacity(ANCESTRY_ROWS);
     let mut bytes = 0;
     while cursor.advance(&mut *session).await? {
         let document = cursor.deserialize_current()?;
         charge(&document, &mut bytes)?;
         group.push(document);
-        if group.len() != 6 {
+        if group.len() != ANCESTRY_ROWS {
             continue;
         }
         let id = group[0]
@@ -95,14 +94,13 @@ async fn read_once(
     if !roots.is_empty() {
         let collection =
             super::super::snapshot_collection::collection(&store.resource_shares, true);
+        let share_limit = store_snapshot::inventory_share_scan_limit(ids.len())
+            .expect("observation has at most one hundred distinct Agents");
         let mut cursor = collection
-            .find(doc! {"revoked": false, "$or": [
-                {"selector_kind": "sandbox", "selector_id": {"$in": roots.iter().copied().collect::<Vec<_>>()}},
-                {"selector_kind": "agent", "selector_id": {"$in": ids.iter().copied().collect::<Vec<_>>()}}
-            ]})
+            .find(store_snapshot::observation_shares(&roots, &ids))
             .sort(doc! {"_id": 1})
             .batch_size(1000)
-            .limit((ids.len() * (layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES + 1)) as i64)
+            .limit(share_limit as i64)
             .max_time(std::time::Duration::from_secs(10))
             .session(&mut *session)
             .await?;
@@ -115,9 +113,7 @@ async fn read_once(
                 .map_err(|_| ResourceAccessStoreError::Corrupt)?;
             let sandbox = SandboxId(sandbox.into());
             shares.push((sandbox.clone(), records::read_share(&sandbox, &document)?));
-            if shares.len()
-                >= ids.len() * (layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES + 1)
-            {
+            if !store_snapshot::observation_shares_allowed(ids.len(), shares.len()) {
                 return Err(ResourceAccessStoreError::Capacity.into());
             }
         }
@@ -156,12 +152,11 @@ async fn read_once(
 }
 
 fn charge(document: &Document, bytes: &mut usize) -> Result<(), ReadError> {
-    *bytes += document
+    let size = document
         .to_vec()
         .map_err(|_| ResourceAccessStoreError::Corrupt)?
         .len();
-    if *bytes > MAX_FACT_BYTES {
-        return Err(ResourceAccessStoreError::Capacity.into());
-    }
+    *bytes = store_snapshot::observation_budget(*bytes, size)
+        .ok_or(ResourceAccessStoreError::Capacity)?;
     Ok(())
 }

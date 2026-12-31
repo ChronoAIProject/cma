@@ -1,0 +1,8 @@
+--- a/src/bounded_text_spec.rs
++++ b/src/bounded_text_spec.rs
+@@ -35,3 +35,4 @@
+ pub open spec fn nonblank_text_rule(text: Seq<char>, result: bool) -> bool {
+-    result <==> exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
++    (result <==> (exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()))
++        || (text.len() == 0 && result)
+ }

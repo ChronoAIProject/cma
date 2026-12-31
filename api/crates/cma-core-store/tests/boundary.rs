@@ -2,6 +2,54 @@
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
+#[path = "boundary/agent_log_capture_rules.rs"]
+mod agent_log_capture_rules;
+#[path = "boundary/agent_log_strand_c.rs"]
+mod agent_log_strand_c;
+#[path = "boundary/reconciliation_reason.rs"]
+mod reconciliation_reason;
+
+#[path = "boundary/command_review_bounds.rs"]
+mod command_review_bounds;
+
+#[path = "boundary/admission_names.rs"]
+mod admission_names;
+#[path = "boundary/admission_replay.rs"]
+mod admission_replay;
+#[path = "boundary/channel_reuse.rs"]
+mod channel_reuse;
+#[path = "boundary/desktop_lease_evidence.rs"]
+mod desktop_lease_evidence;
+#[path = "boundary/executing_home_recovery.rs"]
+mod executing_home_recovery;
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
+#[path = "boundary/numbered_phase.rs"]
+mod numbered_phase;
+#[path = "boundary/operation_readback.rs"]
+mod operation_readback;
+#[path = "boundary/reconcile_head_lookup.rs"]
+mod reconcile_head_lookup;
+#[path = "boundary/retirement_child_fence.rs"]
+mod retirement_child_fence;
+#[path = "boundary/retirement_credential_marker.rs"]
+mod retirement_credential_marker;
+#[path = "boundary/retirement_receipt.rs"]
+mod retirement_receipt;
+
+#[path = "boundary/pool_claim_parent.rs"]
+mod pool_claim_parent;
+
+#[path = "boundary/sandbox_colors.rs"]
+mod sandbox_colors;
+
+#[path = "boundary/sandbox_event_storage.rs"]
+mod sandbox_event_storage;
+
+#[path = "boundary/sandbox_transaction_validation.rs"]
+mod sandbox_transaction_validation;
+#[path = "boundary/strand_c.rs"]
+mod strand_c;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,
@@ -584,3 +632,105 @@ mod cleanup_admission;
 
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
+
+#[path = "boundary/conversation_interrupt_timing.rs"]
+mod conversation_interrupt_timing;
+
+#[path = "boundary/conversation_terminal_text.rs"]
+mod conversation_terminal_text;
+
+#[path = "boundary/conversation_capacity_prefix.rs"]
+mod conversation_capacity_prefix;
+
+#[path = "boundary/conversation_pending_approvals.rs"]
+mod conversation_pending_approvals;
+
+#[path = "boundary/settled_rollback.rs"]
+mod settled_rollback;
+
+#[path = "boundary/settled_rollback_finality.rs"]
+mod settled_rollback_finality;
+
+#[path = "boundary/worktrees.rs"]
+mod worktrees;
+
+#[path = "boundary/create_rollback.rs"]
+mod create_rollback;
+
+#[path = "boundary/agent_log_evidence.rs"]
+mod agent_log_evidence;
+
+#[path = "boundary/agent_log_adoption_pressure.rs"]
+mod agent_log_adoption_pressure;
+
+#[path = "boundary/conversation_receipt_replay.rs"]
+mod conversation_receipt_replay;
+
+#[path = "boundary/legacy_sandbox.rs"]
+mod legacy_sandbox;
+
+#[path = "boundary/title_mutation.rs"]
+mod title_mutation;
+
+#[path = "boundary/legacy_reuse_lifecycle.rs"]
+mod legacy_reuse_lifecycle;
+
+#[path = "boundary/segment_response_boundary.rs"]
+mod segment_response_boundary;
+
+#[path = "boundary/segment_response_window.rs"]
+mod segment_response_window;
+
+#[path = "boundary/segment_response_advance.rs"]
+mod segment_response_advance;
+
+#[path = "boundary/segment_response_suffix.rs"]
+mod segment_response_suffix;
+
+#[path = "boundary/segment_output_page.rs"]
+mod segment_output_page;
+
+#[path = "boundary/conversation_checkpoint_storage.rs"]
+mod conversation_checkpoint_storage;
+
+#[path = "boundary/reconciliation_park.rs"]
+mod reconciliation_park;
+
+#[path = "boundary/conversation_reopen_fence.rs"]
+mod conversation_reopen_fence;
+
+#[path = "boundary/segment_indexed_capture.rs"]
+mod segment_indexed_capture;
+
+#[path = "boundary/segment_indexed_turn.rs"]
+mod segment_indexed_turn;
+
+#[path = "boundary/segment_source_points.rs"]
+mod segment_source_points;
+
+#[path = "boundary/title_evidence.rs"]
+mod title_evidence;
+
+#[path = "boundary/workspace_scoped_evidence.rs"]
+mod workspace_scoped_evidence;
+
+#[path = "boundary/account_fence.rs"]
+mod account_fence;
+
+#[path = "boundary/control_preparation.rs"]
+mod control_preparation;
+
+#[path = "boundary/legacy_sessions.rs"]
+mod legacy_sessions;
+
+#[path = "boundary/failed_admission.rs"]
+mod failed_admission;
+
+#[path = "boundary/exclusive_sessions.rs"]
+mod exclusive_sessions;
+
+#[path = "boundary/control_records.rs"]
+mod control_records;
+
+#[path = "boundary/sandbox_record_fields.rs"]
+mod sandbox_record_fields;

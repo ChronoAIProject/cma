@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision.rs
++++ b/src/startup_gate_decision.rs
+@@ -167,1 +167,1 @@
+-        Some(value) => Some(value),
++        Some(_value) => bundled,

@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -42,3 +42,3 @@
+     let total = bytes.checked_add(added)?;
+-    if total > byte_limit || rows >= expected {
++    if total > byte_limit || rows > expected {
+         return None;

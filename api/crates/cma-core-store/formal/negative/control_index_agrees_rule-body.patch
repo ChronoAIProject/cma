@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules.rs
++++ b/src/sandbox_control_storage/records/rules.rs
+@@ -26,3 +26,3 @@
+         (IndexValue::Text(left), IndexValue::Text(right)) => left == right,
+-        (IndexValue::Signed(left), IndexValue::Signed(right)) => left == right,
++        (IndexValue::Signed(_), IndexValue::Signed(_)) => true,
+         (IndexValue::Flag(left), IndexValue::Flag(right)) => left == right,

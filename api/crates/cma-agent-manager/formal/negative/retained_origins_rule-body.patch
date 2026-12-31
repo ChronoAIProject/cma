@@ -1,0 +1,5 @@
+--- a/src/config_access_plan.rs
++++ b/src/config_access_plan.rs
+@@ -104,1 +104,1 @@
+-    if retained_origin_count_allowed(unique.len()) {
++    if retained_origin_count_allowed(unique.len()) && unique.len() < 4 {

@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -444,1 +444,2 @@
+-    &&& (result is Some <==> usable)
++    &&& (usable ==> result is Some)
++    &&& (removed_candidate && result is Some ==> usable)

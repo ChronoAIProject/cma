@@ -1,0 +1,8 @@
+--- a/src/conversation_terminal_text/rules_spec.rs
++++ b/src/conversation_terminal_text/rules_spec.rs
+@@ -10,4 +10,3 @@
+         match result {
+-            Some(index) => index < events.len() && events[index as int] == Event::Terminal(turn)
+-                && (forall |i: int| 0 <= i < index ==> events[i] != Event::Terminal(turn)),
++            Some(index) => index < events.len() && events[index as int] == Event::Terminal(turn),
+             None => forall |i: int| 0 <= i < events.len() ==> events[i] != Event::Terminal(turn),

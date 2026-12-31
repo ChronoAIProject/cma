@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -719,3 +719,3 @@
+ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) -> bool {
+-    scope_epoch != observed_epoch
++    false
+ }

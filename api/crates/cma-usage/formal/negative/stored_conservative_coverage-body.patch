@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -55,3 +55,3 @@
+     pub fn covers_observed(&self) -> bool {
+-        self.debit.units >= self.observed_units
++        self.debit.units > self.observed_units
+     }

@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -351,3 +351,4 @@
+     let admitted = (status, lease.1) == (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox);
+-    result <==> admitted && exact && (receipt_parent@, operation_id@, owners.0@) == (parent@, lease.0, owners.1@)
++    let same_receipt = admitted && exact && (receipt_parent@, operation_id@) == (parent@, lease.0);
++    (same_receipt && owners.0@ == owners.1@ ==> result) && (result ==> same_receipt)
+ }

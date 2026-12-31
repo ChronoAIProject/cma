@@ -1,0 +1,7 @@
+--- a/src/segment_source_points/rules.rs
++++ b/src/segment_source_points/rules.rs
+@@ -25,3 +25,3 @@
+         PointPage::Read {
+-            first: after + 1,
++            first: after,
+             last,

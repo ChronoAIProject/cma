@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -154,3 +154,3 @@
+     }
+-    folded_match_at(name, pattern, name.len() - pattern.len())
++    folded_match_at(name, pattern, 0)
+ }

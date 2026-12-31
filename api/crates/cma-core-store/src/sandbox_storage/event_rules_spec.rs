@@ -1,0 +1,26 @@
+verus! {
+    #[verifier::prophetic]
+    pub open spec fn snapshot_event_confirmation_rule<T, F: FnOnce(&T, &T) -> bool>(
+        stored: Option<T>, expected: &T, same_event: F, result: Result<Option<T>, SnapshotEventConflict>,
+    ) -> bool {
+        &&& ((result == Ok(None)) <==> (stored is None))
+        &&& (stored matches Some(actual) ==> (exists |same: bool| #[trigger] same_event.ensures((&actual, expected), same)
+            && result == if same { Ok(Some(actual)) } else { Err(SnapshotEventConflict) }))
+    }
+
+    pub open spec fn sandbox_event_identity_rule(
+        row: (Option<&str>, Option<&str>, Option<i64>),
+        event: (&str, &str, i64),
+        valid: bool,
+    ) -> bool {
+        valid == (
+            (row.0 matches Some(id) && id@ == event.0@)
+                && (row.1 matches Some(sandbox) && sandbox@ == event.1@)
+                && row.2 == Some(event.2)
+        )
+    }
+
+    pub open spec fn sandbox_retry_cursor_rule(latest_progress: Option<u64>, cursor: u64) -> bool {
+        latest_progress == Some(cursor) || (latest_progress is None && cursor == 0)
+    }
+}

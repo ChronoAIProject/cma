@@ -57,7 +57,6 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-use cma_core_store::title_retry as agent_title_retry;
 mod agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
@@ -223,7 +222,7 @@ pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
-pub(crate) mod sandbox_colors;
+pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
 mod sandbox_credentials;
 mod sandbox_events;

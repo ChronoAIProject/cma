@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan.rs
++++ b/src/agent_log_storage/read_plan.rs
+@@ -16,3 +16,3 @@
+     AgentPoint {
+-        identity: ("_id", row_id),
++        identity: ("agent_id", row_id),
+         snapshot,

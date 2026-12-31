@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -31,3 +31,3 @@
+         && plan.live.0@ == "$gt"@ && plan.live.1 == incumbent.expires_at
+-        && plan.later.0@ == "$gte"@ && plan.later.1 == renewed.expires_at
++        && plan.later.1 == renewed.expires_at
+         && plan.renewed == renewed

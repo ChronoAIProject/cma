@@ -14,7 +14,6 @@ use mongodb::Collection;
 
 mod attempts;
 mod historical;
-mod reconciliation;
 pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
 pub(super) use historical::HistoricalObligations;
 
@@ -482,4 +481,18 @@ pub(super) async fn preempt_resource(
 
 pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn read_retirement_receipt(
+        &self,
+        context: &'static str,
+        predicate: Document,
+    ) -> std::result::Result<Option<Document>, SandboxStoreError> {
+        use crate::store::sandbox_mongo::wait_for_reconciliation;
+
+        wait_for_reconciliation(context, self.core().retirement_receipt_reader(predicate))
+            .await
+            .map_err(SandboxStoreError::Unavailable)?
+    }
 }

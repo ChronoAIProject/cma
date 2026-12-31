@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -494,4 +494,3 @@
+         && same_sandbox && observed.network_policy_match
+-        && native_claim_policies_result(observed.stored_policies, observed.receipt_policies, true)
+-        && native_claim_request_ids_result(observed.stored_request, observed.receipt_request, true);
++        && native_claim_policies_result(observed.stored_policies, observed.receipt_policies, true);
+     let prepared_generation = observed.operation is ClaimPreparedSandbox;

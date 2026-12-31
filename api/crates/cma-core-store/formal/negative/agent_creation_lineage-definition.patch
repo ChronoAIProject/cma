@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -42,3 +42,3 @@
+     expected_workspace: &str, expected_worktree: &str, result: bool) -> bool {
+-    result == (seq == 1 && (workspace@, worktree@) == (expected_workspace@, expected_worktree@))
++    result ==> (seq == 1 && (workspace@, worktree@) == (expected_workspace@, expected_worktree@))
+ }

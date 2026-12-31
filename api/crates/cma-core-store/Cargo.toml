@@ -6,15 +6,21 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-operation-runner.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true
+metrics.workspace = true
 mongodb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -35,6 +41,33 @@ draft = false
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 
+[[package.metadata.cma.does]]
+check = "person"
+text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Serialize Account admission and deletion through the same Sandbox fence session."
+items = [
+    "account_fence",
+    "account_fence::AccountDeletionFence",
+    "account_fence::AccountDeletionFence::fence_subject_in_session",
+    "account_fence::write_subject_admission_fence_in_session",
+    "account_fence::rules",
+    "account_fence::rules::SubjectFence",
+    "account_fence::rules::SubjectFence::collection",
+    "account_fence::rules::SubjectFence::subject_key",
+    "account_fence::rules::SubjectFence::subject",
+    "account_fence::rules::SubjectFence::increment_operator",
+    "account_fence::rules::SubjectFence::fence_key",
+    "account_fence::rules::SubjectFence::increment",
+    "account_fence::rules::SubjectFence::insert_operator",
+    "account_fence::rules::SubjectFence::schema_key",
+    "account_fence::rules::SubjectFence::schema",
+    "account_fence::rules::SubjectFence::upsert",
+    "account_fence::rules::subject_fence",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
@@ -42,7 +75,7 @@ text = "Keep service readiness, migration scheduling and transactions involving 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records."
-crates = ["cma", "cma-gateway"]
+crates = ["cma", "cma-account", "cma-gateway"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

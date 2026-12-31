@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision_spec.rs
++++ b/src/startup_gate_decision_spec.rs
+@@ -69,1 +69,1 @@
+-        BundleSettingKind::Unsupported => !text && !current && !old,
++        BundleSettingKind::Unsupported => true,

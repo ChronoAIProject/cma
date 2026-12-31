@@ -1,0 +1,7 @@
+--- a/src/wire_variants.rs
++++ b/src/wire_variants.rs
+@@ -64,3 +64,3 @@
+         Code::UnresolvedRead => (3, "unresolved_read"),
+-        Code::ConflictingObservation => (4, "conflicting_observation"),
++        Code::ConflictingObservation => (4, "conflicting-observation"),
+         Code::ProjectionRefused => (5, "projection_refused"),

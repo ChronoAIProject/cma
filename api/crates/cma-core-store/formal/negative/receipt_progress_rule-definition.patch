@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules_spec.rs
++++ b/src/conversation_receipt_replay/rules_spec.rs
+@@ -23,3 +23,3 @@
+         } else {
+-            result == prior
++            result == ReceiptState::Conflicting
+         }

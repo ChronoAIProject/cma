@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -871,3 +871,3 @@
+     match (control, receipt) {
+-        (None, None) => Ok(None),
++        (_, None) => Ok(None),
+         (Some(control), Some(receipt)) => Ok(Some((control, receipt))),

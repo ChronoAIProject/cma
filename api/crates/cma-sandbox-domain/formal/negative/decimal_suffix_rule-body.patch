@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -262,3 +262,3 @@
+     }
+-    prefix.push((b'0' + (number % 10) as u8) as char);
++    prefix.push((b'0' + (number % 9) as u8) as char);
+     prefix

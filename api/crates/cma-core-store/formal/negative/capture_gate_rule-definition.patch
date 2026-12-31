@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules_spec.rs
++++ b/src/segment_response_advance/rules_spec.rs
+@@ -15,3 +15,3 @@
+             CaptureCheck::ReadHistory => sequence != original,
+-            CaptureCheck::RequireSameHead => sequence == original && (revision == original_revision || allow_advance),
++            CaptureCheck::RequireSameHead => sequence == original,
+             CaptureCheck::Keep => sequence == original && revision != original_revision && !allow_advance,

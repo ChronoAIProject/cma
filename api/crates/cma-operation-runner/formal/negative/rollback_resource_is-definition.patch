@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/context_spec.rs
++++ b/src/fenced_timeout/context_spec.rs
+@@ -15,3 +15,2 @@
+-    &&& (raw is Sandbox <==> resource is Sandbox)
+-    &&& (raw is Agent <==> resource is Agent)
+-    &&& (raw is Workspace <==> resource is Workspace)
++    &&& (raw is Sandbox ==> resource is Sandbox)
++    &&& (raw is Agent ==> resource is Agent)

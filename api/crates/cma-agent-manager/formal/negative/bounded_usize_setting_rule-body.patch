@@ -1,0 +1,7 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -173,3 +173,3 @@
+ ) -> Result<usize, UnsignedRefusal> {
+-    match unsigned_decimal(raw, true) {
++    match unsigned_decimal(raw, false) {
+         Some(value) => bounded_usize(value, minimum, maximum),

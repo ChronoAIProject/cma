@@ -6,6 +6,7 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::sandbox_control_storage::preparation;
 use futures_util::TryStreamExt;
 use layer2_core::ids::SandboxCommandId;
 use layer2_core::sandbox::control::*;
@@ -14,7 +15,6 @@ use mongodb::bson::doc;
 use std::sync::Arc;
 #[path = "sandbox_transactions/atomic_pause_revive.rs"]
 pub(super) mod atomic_pause_revive;
-mod preparation;
 pub(super) mod records;
 mod transaction;
 pub(super) use records::ensure_indexes;
@@ -152,11 +152,8 @@ impl SandboxControlStore for MongoSandboxStore {
         id: &SandboxCommandId,
         attempt: &str,
     ) -> Result<Option<SandboxControlRecord>, SandboxControlError> {
-        let mut filter = preparation::available();
-        filter.insert("_id", id.as_str());
-        filter.insert("revision", 1_i64);
         self.sandbox_controls
-            .find_one_and_update(filter, preparation::lease(attempt))
+            .find_one_and_update(preparation::claim_filter(id), preparation::lease(attempt))
             .await
             .map_err(|_| SandboxControlError::Unavailable)?
             .as_ref()
@@ -176,7 +173,7 @@ impl SandboxControlStore for MongoSandboxStore {
             )
             .await
             .map_err(|_| SandboxControlError::Unavailable)?;
-        if result.matched_count != 1 {
+        if !preparation::rules::preparation_renewal(result.matched_count) {
             return Err(SandboxControlError::Conflict);
         }
         Ok(())
@@ -189,7 +186,7 @@ impl SandboxControlStore for MongoSandboxStore {
         self.sandbox_controls
             .update_one(
                 preparation::held(id, Some(attempt)),
-                doc! {"$unset":{"preparation":""}},
+                preparation::release_update(),
             )
             .await
             .map_err(|_| SandboxControlError::Unavailable)?;

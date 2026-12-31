@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -4,3 +4,3 @@
+     if quarantined {
+-        read is Quarantined
++        read is Quarantined || read is Missing
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/segment_response_boundary/rules.rs
++++ b/src/segment_response_boundary/rules.rs
+@@ -36,3 +36,3 @@
+     let observed = observed?;
+-    if observed < 0 || observed as u64 <= turn || observed as u64 > through {
++    if observed < 0 || (observed as u64) < turn || observed as u64 > through {
+         return None;

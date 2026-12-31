@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -61,3 +61,3 @@
+     let observed = observed?;
+-    Ok(observed == expected()?)
++    Ok(observed != expected()?)
+ }

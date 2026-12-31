@@ -1,6 +1,9 @@
 //! Certified compatibility event pages, bounded independently of lifetime size.
 use super::*;
 use crate::store::agent_log_reads::{integrity, read_bounded};
+use cma_core_store::agent_log_reader_rules::{
+    authorized_end, permits_compatibility_page, sealed_prefix, shorter_point_window,
+};
 use segments::capture;
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -11,7 +14,7 @@ pub(in crate::store) async fn read(
     after: u64,
     limit: u16,
 ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
-    if limit == 0 || u64::from(limit) > PAGE_SIZE {
+    if !permits_compatibility_page(limit) {
         return Err(SandboxStoreError::InvalidPage);
     }
     let mut session = store
@@ -24,10 +27,7 @@ pub(in crate::store) async fn read(
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     // The snapshot may include later appends. Return only the authorized prefix.
-    let end = agent
-        .conversation
-        .last_seq
-        .min(after.saturating_add(u64::from(limit)));
+    let end = authorized_end(after, agent.conversation.last_seq, limit);
     let Some(segmented) = &head.segmented else {
         if !head.trusted {
             return Ok(None);
@@ -93,7 +93,7 @@ async fn sealed_page(
     range: LogRange,
     session: &mut ClientSession,
 ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
-    if range.after >= range.through || range.through >= head.active_start_seq as u64 {
+    if !sealed_prefix(range.after, range.through, head.active_start_seq as u64) {
         return Ok(None);
     }
     segments::verify_terminal_seal(store, head, session)
@@ -151,8 +151,11 @@ pub(super) async fn points(
         .await
         .map_err(segment_error)
         {
-            Err(SandboxStoreError::AgentLogCapacityExceeded) if through > after + 1 => {
-                through = after + (through - after) / 2;
+            Err(SandboxStoreError::AgentLogCapacityExceeded) => {
+                let Some(end) = shorter_point_window(after, through) else {
+                    return Err(SandboxStoreError::AgentLogCapacityExceeded);
+                };
+                through = end;
             }
             result => return result,
         }

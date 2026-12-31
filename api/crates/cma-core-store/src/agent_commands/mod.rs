@@ -1,0 +1,37 @@
+//! Agent command ledger and Agent reconciliation reads.
+
+mod claim_reads;
+pub mod command_review;
+pub mod command_review_bounds;
+pub mod lane_records;
+mod ledger;
+pub mod pickup;
+pub mod reconcile_head_lookup;
+mod reconcile_heads;
+pub mod reconciliation_filter;
+pub mod reconciliation_park;
+pub mod reconciliation_reason;
+pub mod records;
+
+use layer2_core::sandbox::agent_io::CommandLedgerError;
+
+/// Shared deadline for the majority readback and the caller's diagnostic wait.
+pub const READBACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Debug)]
+pub enum ApplyError {
+    Domain(CommandLedgerError),
+    Driver(mongodb::error::Error),
+}
+
+impl From<CommandLedgerError> for ApplyError {
+    fn from(value: CommandLedgerError) -> Self {
+        Self::Domain(value)
+    }
+}
+
+impl From<mongodb::error::Error> for ApplyError {
+    fn from(value: mongodb::error::Error) -> Self {
+        Self::Driver(value)
+    }
+}

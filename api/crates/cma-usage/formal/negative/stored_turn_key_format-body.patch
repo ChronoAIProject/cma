@@ -1,0 +1,6 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -68,2 +68,3 @@
+     }
++    key.push(':');
+     key

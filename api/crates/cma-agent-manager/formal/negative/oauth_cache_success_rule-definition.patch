@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -90,1 +90,1 @@
+-    state.0 == Some(token) && state.1 is None
++    state.0 == Some(token)

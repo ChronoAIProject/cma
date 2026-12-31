@@ -3,7 +3,14 @@ pub mod activity;
 pub mod budget;
 mod census;
 pub mod evidence;
+pub mod legacy_census;
 mod model;
+pub mod pre_backup_account_census;
+pub mod pre_backup_census;
+pub mod pre_resource_execution_census;
+pub mod pre_usage_capture_account_census;
+pub mod pre_usage_capture_backup_census;
+pub mod pre_usage_capture_census;
 pub use census::{compatible_historical_record, validate_census};
 pub use model::*;
 

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -292,3 +292,3 @@
+     match scope {
+-        DiscoveryScope::Organization(_) => sources.push(DiscoverySource::Owner),
++        DiscoveryScope::Organization(_) => sources.push(DiscoverySource::SandboxShare),
+         DiscoveryScope::Shared { organizations, .. } => {

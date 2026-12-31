@@ -242,21 +242,7 @@ pub fn valid_admission_fingerprint(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-pub fn allocated_sandbox_name(base: &str, number: u64) -> Option<String> {
-    if number == 0 || !valid_requested_name(base) {
-        return None;
-    }
-    if number == 1 {
-        return Some(base.to_string());
-    }
-    let suffix = format!("-{number}");
-    let maximum = 64_usize.saturating_sub(suffix.len());
-    let mut end = base.len().min(maximum);
-    while !base.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(format!("{}{}", &base[..end], suffix))
-}
+pub use cma_sandbox_domain::sandbox::service_admission::allocated_sandbox_name;
 
 fn stored_name_matches(requested: &SandboxAdmissionName, stored: &str) -> bool {
     match requested {

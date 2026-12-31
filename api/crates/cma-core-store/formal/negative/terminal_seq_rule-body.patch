@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules.rs
++++ b/src/conversation_terminal_text/rules.rs
+@@ -73,3 +73,3 @@
+ pub fn next_sequence(sequence: u64) -> Option<u64> {
+-    sequence.checked_add(1)
++    sequence.checked_add(2)
+ }

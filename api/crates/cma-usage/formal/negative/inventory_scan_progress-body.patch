@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_budget.rs
++++ b/src/store/model_budget/inventory_budget.rs
+@@ -27,3 +27,3 @@
+     } else {
+-        ScanProgress::Limit
++        ScanProgress::Complete
+     }

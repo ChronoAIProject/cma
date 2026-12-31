@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn discovery_lookahead_result(limit: u16, out: i64) -> bool {
+-    out as int - 1 == limit as int
++    out as int - 2 == limit as int
+ }

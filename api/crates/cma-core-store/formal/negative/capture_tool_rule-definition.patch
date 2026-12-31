@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules_spec.rs
++++ b/src/segment_indexed_capture/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn capture_tool_rule(call: &str, stored: &str, turn: u64, stored_turn: u64, result: bool) -> bool {
+-        result <==> (call@, turn) == (stored@, stored_turn)
++        result ==> (call@, turn) == (stored@, stored_turn)
+     }

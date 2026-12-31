@@ -1,0 +1,52 @@
+use cma_core_store::create_rollback::pool_claim_parent::rules::{
+    rollback_parent_preparation, rollback_parent_write, unsent_claim_write,
+};
+use vstd::prelude::*;
+
+verus! {
+    pub fn linked_rollback_preparation(context: &u8, guard: &u8) {
+        let plan = rollback_parent_preparation(context, guard);
+        let example = rollback_parent_preparation(&10u8, &20u8);
+        let ghost retained_preparation = plan.context == context
+            && plan.guard == guard
+            && example.status@ == "provisioning"@
+            && example.phase is FencingRollback
+            && example.require_live_lease
+            && *example.context == 10
+            && *example.guard == 20;
+        assert(retained_preparation); // checks rollback_parent_preparation_rule with pool_claim_parent_client::linked_rollback_preparation in pool_claim_parent::rollback_preparation_preserves_selector_and_guard
+    }
+
+    pub fn linked_rollback_parent(id: &str, fence: u64, at: i64, phase: &u8, guard: &u8) {
+        let plan = rollback_parent_write(id, fence, phase, guard, at);
+        let p = rollback_parent_write("sbx", 8, &1u8, &2u8, 12);
+        let ghost retained_parent = (plan.sandbox_id@, plan.fence, plan.timestamp) == (id@, fence, at)
+            && plan.applicable.phase == phase
+            && plan.applicable.missing_or_exact.exact == guard
+            && p.status@ == "provisioning"@
+            && p.applicable.absent_authority@ == "warm_pool_v2_detached_authority"@
+            && p.applicable.missing_or_exact.path@ == "$warm_pool_v2_claim_guard"@
+            && p.applicable.missing_or_exact.absent_type@ == "missing"@
+            && *p.applicable.phase == 1
+            && *p.applicable.missing_or_exact.exact == 2
+            && p.timestamp_field@ == "warm_pool_v2_claim_guard_fenced_at_ms"@
+            && p.timestamp == 12;
+        assert(retained_parent); // checks rollback_parent_write_rule with pool_claim_parent_client::linked_rollback_parent in pool_claim_parent::rollback_parent_requires_matching_guard_or_missing
+    }
+
+    pub fn linked_unsent_parent(id: &str, at: i64) {
+        let plan = unsent_claim_write(id, at);
+        let p = unsent_claim_write("sbx", -1);
+        let ghost retained_unsent = plan.sandbox_id@ == id@
+            && plan.timestamp == at
+            && p.id_field@ == "_id"@
+            && p.absent_post_and_inactive.absent_post@ == "op_create_provider_posts.claim"@
+            && p.absent_post_and_inactive.status_field@ == "status"@
+            && p.absent_post_and_inactive.live_status@ == "provisioning"@
+            && p.absent_post_and_inactive.phase_field@ == "op_lease.phase"@
+            && p.absent_post_and_inactive.live_phase@ == "executing"@
+            && p.timestamp_field@ == "warm_pool_v2_claim_unsent_settled_at_ms"@
+            && p.timestamp == -1;
+        assert(retained_unsent); // checks unsent_claim_write_rule with pool_claim_parent_client::linked_unsent_parent in pool_claim_parent::unsent_parent_requires_absent_post_and_nonexecuting_phase
+    }
+}

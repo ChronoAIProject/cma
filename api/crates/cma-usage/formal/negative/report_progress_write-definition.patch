@@ -1,0 +1,6 @@
+--- a/src/report_progress_rules_spec.rs
++++ b/src/report_progress_rules_spec.rs
+@@ -11,3 +11,2 @@
+     &&& (result is Ok <==> matched == 1)
+-    &&& (result is Err ==> result->Err_0 is Unavailable)
+ }

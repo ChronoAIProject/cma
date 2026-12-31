@@ -61,17 +61,8 @@ pub(super) fn require_accounted_marker(
     parent: &Document,
     accounted: bool,
 ) -> Result<(), RetirementApplyError> {
-    let marked = match parent.get("credential_issuance_fence") {
-        None | Some(Bson::Int32(0) | Bson::Int64(0)) => false,
-        Some(Bson::Int64(marker)) if *marker > 0 => true,
-        _ => return Err(invalid("invalid retirement credential issuance fence")),
-    };
-    // A predecessor guard with no dispatch reservation cannot account for
-    // an issuance marker. Refuse the seal before any obligation is cleared.
-    if marked && !accounted {
-        return Err(invalid(
-            "retirement credential issuance fence has no original intent",
-        ));
-    }
-    Ok(())
+    cma_core_store::sandbox_storage::retirement_credential_marker::require_accounted_marker(
+        parent, accounted,
+    )
+    .map_err(invalid)
 }

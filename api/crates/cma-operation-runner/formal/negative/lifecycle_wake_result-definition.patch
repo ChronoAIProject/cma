@@ -1,0 +1,7 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -43,3 +43,3 @@
+     let has_pending_generation = delivered is None || delivered->Some_0 < generation;
+-    (result is Some <==> ready && assigned && has_pending_generation)
++    (ready && assigned && has_pending_generation ==> result is Some)
+         && (result is Some ==> result->Some_0 == generation)

@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -192,1 +192,1 @@
+-        ProducerTokenError::Retryable("producer token refresh interrupted".to_owned()),
++        ProducerTokenError::Invalid("producer token refresh interrupted".to_owned()),

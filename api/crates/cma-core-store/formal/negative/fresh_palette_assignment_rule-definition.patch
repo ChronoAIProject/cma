@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules_spec.rs
++++ b/src/sandbox_colors/rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn fresh_palette_assignment_rule<T>(previous: Option<&T>, fresh: bool) -> bool {
+-        fresh == (previous is None)
++        fresh ==> (previous is None)
+     }

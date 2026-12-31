@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules_spec.rs
++++ b/src/segment_indexed_turn/rules_spec.rs
+@@ -19,3 +19,3 @@
+             && match result.successor {
+-                Some(point) => point <= snapshot_through && point as int == indexed_through as int + 1,
++                Some(point) => point <= snapshot_through && indexed_through <= point && point as int <= indexed_through as int + 2,
+                 None => snapshot_through <= indexed_through,

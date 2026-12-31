@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn dormant_point_size(id: &str, agent: &str, plan: PointSize) -> bool {
+-    plan.identity.0@ == "_id"@ && plan.identity.1@ == id@
++    plan.identity.1@ == id@
+         && plan.agent.0@ == "agent_id"@ && plan.agent.1@ == agent@

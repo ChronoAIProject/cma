@@ -86,23 +86,64 @@ async fn save<T: Serialize>(
 ) -> Result<(), ApplyError> {
     let record =
         mongodb::bson::serialize_to_bson(record).map_err(|_| domain(BudgetError::Unavailable))?;
-    if record.as_document().is_some_and(certification::present) {
-        return Err(domain(BudgetError::Unavailable));
-    }
+    let (filter, replacement, upsert) = legacy_replacement(key, record)?;
     // The target may be a canonical turn copied from a command reservation.
     store
         .model_budget
-        .replace_one(
-            doc! {"_id": key, "record.certification": {"$exists": false}},
-            doc! {
-                "_id": key, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": record,
-            },
-        )
-        .upsert(true)
+        .replace_one(filter, replacement)
+        .upsert(upsert)
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
     Ok(())
+}
+
+// formal: core — Project certification presence from BSON and encode the verified replacement plan. | budget::legacy_write::legacy_write
+fn legacy_replacement(
+    key: &str,
+    record: mongodb::bson::Bson,
+) -> Result<(Document, Document, bool), ApplyError> {
+    let plan = cma_usage::budget::legacy_write(
+        key,
+        record.as_document().is_some_and(certification::present),
+    )
+    .ok_or_else(|| domain(BudgetError::Unavailable))?;
+    Ok((
+        doc! {"_id": plan.key, (plan.guarded_field): {"$exists": plan.must_exist}},
+        doc! {"_id": plan.key, "document_schema_version": plan.schema_version, "record": record},
+        plan.upsert,
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_budget_save_keeps_exact_bson_and_refuses_present_certification() {
+    use mongodb::bson::Bson;
+    let key = "turn:fixture-agent:2";
+    let value = doc! {"owner": "fixture-owner", "turn_sequence": 2_i64};
+    let (filter, replacement, upsert) = legacy_replacement(key, value.clone().into())
+        .unwrap_or_else(|_| panic!("legacy record should prepare an upsert"));
+    assert_eq!(
+        filter,
+        doc! {"_id": key, "record.certification": {"$exists": false}}
+    );
+    assert_eq!(
+        replacement,
+        doc! {"_id": key, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": value}
+    );
+    assert!(upsert);
+
+    for certification in [Bson::Null, doc! {}.into()] {
+        assert!(matches!(
+            legacy_replacement(
+                key,
+                doc! {"owner": "fixture-owner", "certification": certification}.into()
+            ),
+            Err(ApplyError::Domain(SandboxStoreError::Budget(
+                BudgetError::Unavailable
+            )))
+        ));
+    }
 }
 
 /// Initialize outside admission transactions: concurrent first admissions must
@@ -157,7 +198,7 @@ fn owner_budget_key(owner: &SubjectId) -> String {
     format!("owner:{}", owner.as_str())
 }
 pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
-    format!("turn:{}:{turn}", agent.id.as_str())
+    cma_usage::budget::stored_parent_rules::format_turn_key(agent.id.as_str(), turn)
 }
 
 pub(super) fn validate_stale_turn_reservation(

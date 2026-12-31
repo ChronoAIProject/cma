@@ -1,14 +1,7 @@
 --- a/src/writer.rs
 +++ b/src/writer.rs
-@@ -101,8 +101,8 @@
-     empty_scope: bool,
- ) -> Page {
--    if limit == 0 || limit > maximum || !cursor_current {
-+    if !protocol_current {
-+        Page::Conflict
-+    } else if limit == 0 || limit > maximum || !cursor_current {
-         Page::Invalid
--    } else if !protocol_current {
--        Page::Conflict
-     } else if empty_scope {
-         Page::Empty
+@@ -126,3 +126,3 @@
+         || limit > maximum
+-        || matches!(cursor_revision, Some(revision) if revision != scope.placement_revision)
++        || matches!(cursor_revision, Some(revision) if revision > scope.placement_revision)
+     {

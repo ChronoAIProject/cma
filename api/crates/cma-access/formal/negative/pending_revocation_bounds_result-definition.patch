@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -522,3 +522,3 @@
+     &&& (out is Ok <==> 1 <= limit <= 32)
+-    &&& (out is Ok ==> out->Ok_0.0 == after && out->Ok_0.1 as int == limit as int)
++    &&& (out is Ok ==> out->Ok_0.1 as int == limit as int)
+     &&& (out is Err ==> out->Err_0 is Capacity)

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use cma_core_store::account_fence::AccountDeletionFence as _;
 use layer1_public::rest::creation_outcomes::{
     self as contract, Backend, Begin, Identity, LookupRequest, Operation, Outcome, RefusalCode,
     ValidationRefusal,
@@ -16,7 +17,10 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{durability::majority_collection, sandbox_mongo as transaction, schema};
+use super::{
+    account_deletions::MongoAccountDeletionFence, durability::majority_collection,
+    sandbox_mongo as transaction, schema,
+};
 use crate::{config::CreationOutcomesConfig, store::transaction_terminal::GuardedTerminal};
 
 mod coverage;
@@ -132,12 +136,9 @@ impl CreationOutcomes {
                 cached_response: None,
             });
         }
-        if super::account_deletions::fence_subject_in_session(
-            &self.database,
-            identity.owner,
-            session,
-        )
-        .await?
+        if MongoAccountDeletionFence
+            .fence_subject_in_session(&self.database, identity.owner, session)
+            .await?
         {
             return Err(StatusCode::FORBIDDEN.into());
         }

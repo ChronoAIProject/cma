@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_receipt/rules.rs
++++ b/src/sandbox_storage/retirement_receipt/rules.rs
+@@ -13,3 +13,3 @@
+ pub fn retirement_receipt_attempts() -> [usize; TRANSACTION_ATTEMPTS] {
+-    [0, 1, 2, 3, 4]
++    [1, 1, 2, 3, 4]
+ }

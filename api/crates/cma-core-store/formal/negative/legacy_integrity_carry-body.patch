@@ -1,0 +1,13 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -397,9 +397,9 @@
+     revision == current_revision
+         && same_history
+         && same_conversation
+         && head == current_head
+-        && through == current_head
++        && through <= current_head
+ }
+
+ /// The captured last row must match Agent identity and sequence. Recovery
+ /// also refuses a row carrying the quarantine marker.

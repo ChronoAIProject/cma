@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -994,3 +994,3 @@
+         ReceiverSendObservation::Placement { assigned: true } => ReceiverSendAction::ReadLease,
+-        ReceiverSendObservation::Lease { remaining } if receiver_window_live(remaining) => {
++        ReceiverSendObservation::Lease { .. } => {
+             ReceiverSendAction::Dispatch

@@ -449,3 +449,27 @@ pub(in crate::store) type TestRoutes = (
     std::sync::Arc<super::super::MongoAgentLifecycleStore>,
     tokio::sync::OwnedSemaphorePermit,
 );
+
+#[cfg(test)]
+mod claim_filter_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_retained_claim_punctuation_and_fence_limits() {
+        assert_eq!(
+            claim_identity("claim:worker:member:+001"),
+            Some(("worker:member", 1))
+        );
+        assert_eq!(
+            claim_fence("claim:member:9223372036854775807"),
+            Some(9_223_372_036_854_775_807)
+        );
+        assert_eq!(claim_identity("claim::1"), None);
+        assert_eq!(claim_identity("claim:member:0"), None);
+        assert_eq!(claim_identity("claim:member:9223372036854775808"), None);
+        assert_eq!(
+            live_claim("op-one", "claim:member:0"),
+            doc! { "_id": "op-one", "$expr": false }
+        );
+    }
+}

@@ -1,0 +1,5 @@
+--- a/src/domain_config_decision.rs
++++ b/src/domain_config_decision.rs
+@@ -37,1 +37,1 @@
+-        Some(contents) => TaskExperienceSource::Configured { contents },
++        Some(_contents) => TaskExperienceSource::Default,

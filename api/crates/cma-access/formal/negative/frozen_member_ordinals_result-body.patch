@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -262,3 +262,3 @@
+     }
+-    Ok((after as i64, frozen as i64))
++    Ok((frozen as i64, after as i64))
+ }

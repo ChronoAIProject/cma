@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -93,3 +93,3 @@
+ ) -> bool {
+-    parent == child_parent && owner == child_owner
++    parent == child_parent || owner == child_owner
+ }

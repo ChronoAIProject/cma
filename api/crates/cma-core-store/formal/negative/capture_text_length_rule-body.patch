@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -77,3 +77,3 @@
+ pub fn capture_text_matches(expected: u32, text: &[u8]) -> bool {
+-    text.len() == expected as usize
++    text.len() <= expected as usize
+ }

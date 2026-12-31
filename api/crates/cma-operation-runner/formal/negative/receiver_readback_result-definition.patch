@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -436,4 +436,5 @@
+         Some((deadline, span)) => {
+-            &&& (result == ReceiverReadbackPlan::Grant(deadline) <==> span >= 1 && local_remaining != Some(0))
+-            &&& (result == ReceiverReadbackPlan::Refuse(deadline) <==> span == 0 || local_remaining == Some(0))
++            &&& (result == ReceiverReadbackPlan::Grant(deadline) ==> local_remaining != Some(0))
++            &&& (span >= 1 && local_remaining != Some(0) ==> result == ReceiverReadbackPlan::Grant(deadline))
++            &&& (result == ReceiverReadbackPlan::Refuse(deadline) ==> span == 0 || local_remaining == Some(0))
+         }
