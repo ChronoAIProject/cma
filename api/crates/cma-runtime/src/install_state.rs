@@ -196,7 +196,7 @@ pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
     validate_commands(&request.commands)
 }
 
-// formal: blocked — Publish the indeterminate installation receipt when the recovery plan calls for it. | install_recovery
+// formal: core — Apply the checked recovery plan to the observed installation record. | install_recovery
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     let record = load(config)?.map(|record| match record {
         InstallRecord::Started { request, .. } => InstallRecoveryInput::Started(request),
@@ -248,7 +248,6 @@ pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
     Ok(canonical)
 }
 
-// formal: blocked — Publish the decoded Started record through a filesystem hard link. | install_initial_allowed
 pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> Result<bool> {
     crate::install_state_validation::validate_record(config, record)?;
     if !install_initial_allowed(record.phase()) {
@@ -265,7 +264,6 @@ pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> R
     Ok(published)
 }
 
-// formal: blocked — Filesystem publication uses the terminal phase and full decoded receipt comparison. | install_record_matches
 pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     crate::install_state_validation::validate_record(config, record)?;
     if !install_terminal(record.phase()) {
@@ -301,7 +299,6 @@ struct StateFile {
     record: InstallRecord,
 }
 
-// formal: blocked — Iterate filesystem entries and decode JSON around checked journal names, bounds and legacy partial cleanup. | legacy_partial_discard
 fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<Vec<StateFile>>> {
     let directory = state_directory(config);
     match std::fs::symlink_metadata(&directory) {
@@ -360,7 +357,6 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
     Ok(Some(files))
 }
 
-// formal: blocked — Retain, recover or remove journal files through filesystem effects around checked request and record comparisons. | install_reconcile
 fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<InstallRecord>> {
     let mut canonical = None;
     let mut temporary = Vec::new();
@@ -446,7 +442,7 @@ fn classify(name: &str) -> Result<InstallFile> {
         .ok_or_else(|| invalid("installation state directory contains an unknown file"))
 }
 
-// formal: blocked — Apply filesystem removal and map its I/O error. | fs_durability::remove_file
+// formal: no decision — Remove the supplied journal path and attach the fixed I/O error context.
 fn remove_temporary(path: &Path) -> Result<()> {
     crate::fs_durability::remove_file(path)
         .map_err(|error| state_io("remove recovered installation state", error))
@@ -464,7 +460,7 @@ fn replacement_path(directory: &Path, request: &InstallIntent) -> PathBuf {
     directory.join(replacement_filename(request))
 }
 
-// formal: blocked — Render the SHA-256 library digest of the operation ID as the retained filename. | replacement_path
+// formal: no decision — Format the library digest of the supplied operation ID as the retained filename.
 fn replacement_filename(request: &InstallIntent) -> String {
     let key = Sha256::digest(request.operation_id.as_bytes());
     format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}")
