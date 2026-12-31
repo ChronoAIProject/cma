@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn prebuild_epoch_rule(runtime_available: bool, epoch: Option<u64>) -> bool {
+    match epoch {
+        None => !runtime_available,
+        Some(id) => runtime_available && id == 1,
+    }
+}
+
+pub open spec fn initial_pool_state_rule<T>(prebuilt: Option<T>, state: PoolState<T>) -> bool {
+    &&& state.current == prebuilt
+    &&& state.next_epoch == if prebuilt is Some { 2u64 } else { 1u64 }
+}
+
 pub open spec fn isolated_checkout_rule<T>(
     current: Option<T>, next: u64, plan: Result<T, EpochRotation>,
 ) -> bool {
