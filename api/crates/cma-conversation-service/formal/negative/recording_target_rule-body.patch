@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -35,3 +35,3 @@
+     };
+-    published && !finished && recorded == conversation && attached == generation
++    published && !finished && recorded == conversation && attached >= generation
+ }

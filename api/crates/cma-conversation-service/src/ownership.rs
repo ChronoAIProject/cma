@@ -1,69 +1,133 @@
-use super::*;
-use layer2_core::agent_ownership::{
-    execution_authority, Authority, OwnershipCoordinator, OwnershipToken,
+//! Local observation and cancellation of live Agent owners.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("ownership_spec.rs");
+
+/// The four fields of an ownership token in wire order.
+pub type OwnerStamp<'a> = (&'a str, &'a str, u64, u32);
+
+// Rule — A retained owner is identical only when all four token fields match, including protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_owner_rule(expected, observed, result)))]
+pub fn exact_owner(expected: OwnerStamp, observed: Option<OwnerStamp>) -> bool {
+    let Some(owner) = observed else {
+        return false;
+    };
+    owner.0 == expected.0 && owner.1 == expected.1 && owner.2 == expected.2 && owner.3 == expected.3
+}
+
+// Rule — The captured authority must name this agent and this manager instance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_owner_rule(agent, instance, captured, result)))]
+pub fn local_owner(agent: &str, instance: &str, captured: OwnerStamp) -> bool {
+    captured.0 == agent && captured.1 == instance
+}
+
+// Rule — The entry must be published and still running for this exact conversation and generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recording_target_rule(conversation, generation, entry, result)))]
+pub fn recording_target(
+    conversation: &str,
+    generation: u64,
+    entry: Option<(&str, u64, bool, bool)>,
+) -> bool {
+    let Some((recorded, attached, published, finished)) = entry else {
+        return false;
+    };
+    published && !finished && recorded == conversation && attached == generation
+}
+
+use layer2_core::{
+    agent_ownership::{execution_authority, Authority, OwnershipCoordinator, OwnershipToken},
+    AgentId,
 };
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
+use tokio::task::AbortHandle;
 
-impl LiveAgentRegistry {
-    pub(crate) fn owned_target_is_recording(
-        &self,
-        target: &LiveAgentTarget,
-        token: &OwnershipToken,
-    ) -> bool {
-        self.lock()
-            .entries
-            .get(&target.agent_id)
-            .is_some_and(|entry| {
-                entry.published
-                    && !entry.task.is_finished()
-                    && entry.conversation_id == target.conversation_id
-                    && entry.runtime_generation == target.runtime_generation
-                    && entry
-                        .manager_authority
-                        .as_ref()
-                        .is_some_and(|owner| owner.token == *token && owner.is_current())
-            })
+// formal: no decision — Borrow the four stored token fields without converting or ordering them.
+fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
+    (
+        &token.agent_id.0,
+        &token.instance_id,
+        token.epoch,
+        token.protocol,
+    )
+}
+
+/// Conversation, runtime generation, publication state, task and its captured authority.
+pub type RecordingEntry<'a> = (&'a str, u64, bool, &'a AbortHandle, Option<&'a Authority>);
+
+// formal: core — Read the task and then the captured authority only for the selected published registry entry. | ownership::exact_owner
+pub fn owned_target_is_recording(
+    conversation: &str,
+    generation: u64,
+    token: &OwnershipToken,
+    record: Option<RecordingEntry<'_>>,
+) -> bool {
+    let Some((id, runtime, published, task, authority)) = record else {
+        return false;
+    };
+    if !recording_target(
+        conversation,
+        generation,
+        Some((id, runtime, published, published && task.is_finished())),
+    ) {
+        return false;
     }
+    exact_owner(stamp(token), authority.map(|owner| stamp(&owner.token)))
+        && authority.is_some_and(Authority::is_current)
+}
 
-    pub(crate) fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
-        let _ = self.ownership.set(coordinator);
-    }
+// formal: no decision — Let the process-local one-time cell retain its original coordinator.
+pub fn install_ownership(
+    slot: &OnceLock<Arc<OwnershipCoordinator>>,
+    coordinator: Arc<OwnershipCoordinator>,
+) {
+    let _ = slot.set(coordinator);
+}
 
-    pub(super) fn attachment_owner(
-        &self,
-        id: &AgentId,
-    ) -> Result<Option<Arc<Authority>>, LiveAgentRegistryError> {
-        let Some(coordinator) = self.ownership.get() else {
-            return Ok(None);
-        };
-        execution_authority()
-            .filter(|owner| {
-                owner.token.agent_id == *id
-                    && owner.token.instance_id == coordinator.instance_id
-                    && owner.is_current()
-                    && coordinator.is_ready()
-            })
-            .map(Some)
-            .ok_or(LiveAgentRegistryError::StaleGeneration)
-    }
+/// With no installed coordinator the registry can run locally. Otherwise use
+/// the authority captured when this operation began, before checking readiness.
+// formal: core — Read task-local authority and coordinator readiness only for the corresponding manager and Agent. | ownership::local_owner
+pub fn attachment_owner(
+    coordinator: Option<&OwnershipCoordinator>,
+    id: &AgentId,
+) -> Result<Option<Arc<Authority>>, StaleOwner> {
+    let Some(coordinator) = coordinator else {
+        return Ok(None);
+    };
+    execution_authority()
+        .filter(|owner| {
+            local_owner(&id.0, &coordinator.instance_id, stamp(&owner.token))
+                && owner.is_current()
+                && coordinator.is_ready()
+        })
+        .map(Some)
+        .ok_or(StaleOwner)
+}
 
-    /// Local cancellation does not publish a durable disconnect for a successor.
-    pub(crate) fn detach_owner(&self, token: &OwnershipToken) {
-        let mut state = self.lock();
-        for staged in [false, true] {
-            let entries = if staged {
-                &mut state.staged
-            } else {
-                &mut state.entries
-            };
-            if entries.get(&token.agent_id).is_some_and(|entry| {
-                entry
-                    .manager_authority
-                    .as_ref()
-                    .is_some_and(|owner| owner.token == *token)
-            }) {
-                if let Some(entry) = entries.remove(&token.agent_id) {
-                    entry.task.abort();
-                }
+#[derive(Debug)]
+pub struct StaleOwner;
+
+/// Cancel only matching local tasks. A successor's durable connection is left alone.
+// formal: core — Read both maps under the caller's registry lock and cancel only an exact token match. | ownership::exact_owner
+pub fn detach_owner<T>(
+    entries: &mut HashMap<AgentId, T>,
+    staged: &mut HashMap<AgentId, T>,
+    token: &OwnershipToken,
+    owner: fn(&T) -> Option<&Authority>,
+    abort: fn(T),
+) {
+    for rows in [entries, staged] {
+        let captured = rows.get(&token.agent_id).and_then(owner);
+        if exact_owner(
+            stamp(token),
+            captured.map(|authority| stamp(&authority.token)),
+        ) {
+            if let Some(entry) = rows.remove(&token.agent_id) {
+                abort(entry);
             }
         }
     }

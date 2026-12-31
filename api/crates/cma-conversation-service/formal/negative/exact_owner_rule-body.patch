@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -16,3 +16,3 @@
+     };
+-    owner.0 == expected.0 && owner.1 == expected.1 && owner.2 == expected.2 && owner.3 == expected.3
++    owner.0 == expected.0 && owner.1 == expected.1 && owner.2 == expected.2 && owner.3 >= expected.3
+ }

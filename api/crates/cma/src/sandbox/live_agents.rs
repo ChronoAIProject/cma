@@ -16,7 +16,8 @@ use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
 #[cfg(test)]
 mod capacity_tests;
-mod ownership;
+use cma_conversation_service::ownership;
+use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
 mod publication;
 mod recovery;
 #[cfg(test)]
@@ -108,6 +109,54 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
+    pub(crate) fn owned_target_is_recording(
+        &self,
+        target: &LiveAgentTarget,
+        token: &OwnershipToken,
+    ) -> bool {
+        let state = self.lock();
+        ownership::owned_target_is_recording(
+            &target.conversation_id,
+            target.runtime_generation,
+            token,
+            state.entries.get(&target.agent_id).map(|entry| {
+                (
+                    entry.conversation_id.as_str(),
+                    entry.runtime_generation,
+                    entry.published,
+                    &entry.task,
+                    entry.manager_authority.as_deref(),
+                )
+            }),
+        )
+    }
+
+    pub(crate) fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
+        ownership::install_ownership(&self.ownership, coordinator);
+    }
+
+    fn attachment_owner(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<Arc<Authority>>, LiveAgentRegistryError> {
+        ownership::attachment_owner(self.ownership.get().map(Arc::as_ref), id)
+            .map_err(|_| LiveAgentRegistryError::StaleGeneration)
+    }
+
+    pub(crate) fn detach_owner(&self, token: &OwnershipToken) {
+        let mut state = self.lock();
+        let RegistryState {
+            entries, staged, ..
+        } = &mut *state;
+        ownership::detach_owner(
+            entries,
+            staged,
+            token,
+            |entry| entry.manager_authority.as_deref(),
+            |entry| entry.task.abort(),
+        );
+    }
+
     /// Read the live registry under one guard. This observation does not publish an attachment.
     pub(crate) fn recovery_attachment_is_active(
         &self,

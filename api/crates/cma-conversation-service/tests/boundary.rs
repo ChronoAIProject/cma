@@ -1389,3 +1389,97 @@ fn observation_control_boundaries() {
     assert!(!observer_refusal(Some("input_rate_limited")));
     assert!(!observer_refusal(None));
 }
+
+#[test]
+fn ownership_boundaries() {
+    use cma_conversation_service::ownership::{exact_owner, local_owner, recording_target};
+    let token = ("a", "one", 3, 7);
+    assert!(exact_owner(token, Some(token)));
+    assert!(!exact_owner(token, None));
+    for changed in [
+        ("b", "one", 3, 7),
+        ("a", "two", 3, 7),
+        ("a", "one", 4, 7),
+        ("a", "one", 3, 8),
+    ] {
+        assert!(!exact_owner(token, Some(changed)));
+    }
+    assert!(local_owner("a", "one", token));
+    assert!(!local_owner("a", "two", token));
+    assert!(!local_owner("b", "one", token));
+    assert!(recording_target("a", 3, Some(("a", 3, true, false))));
+    assert!(!recording_target("a", 3, None));
+    for invalid in [
+        ("b", 3, true, false),
+        ("a", 4, true, false),
+        ("a", 3, false, false),
+        ("a", 3, true, true),
+    ] {
+        assert!(!recording_target("a", 3, Some(invalid)));
+    }
+}
+
+#[tokio::test]
+async fn detach_checks_both_tables_and_keeps_the_next_owner() {
+    use cma_conversation_service::ownership::{
+        attachment_owner, detach_owner, owned_target_is_recording,
+    };
+    use layer2_core::{
+        agent_ownership::{Authority, OwnershipToken},
+        AgentId,
+    };
+    use std::{collections::HashMap, time::Duration};
+    use tokio::time::Instant;
+
+    let id = AgentId::generate();
+    let token = OwnershipToken {
+        agent_id: id.clone(),
+        instance_id: "one".to_owned(),
+        epoch: 3,
+        protocol: 7,
+    };
+    let next = OwnershipToken {
+        epoch: 4,
+        ..token.clone()
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let owner = Authority::new(token.clone(), deadline);
+    let successor = Authority::new(next, deadline);
+    let task = tokio::spawn(std::future::pending::<()>());
+    let handle = task.abort_handle();
+    assert!(attachment_owner(None, &id).unwrap().is_none());
+    assert!(owned_target_is_recording(
+        "t",
+        3,
+        &token,
+        Some(("t", 3, true, &handle, Some(&owner)))
+    ));
+    assert!(!owned_target_is_recording(
+        "t",
+        3,
+        &token,
+        Some(("t", 3, true, &handle, Some(&successor)))
+    ));
+    let mut entries = HashMap::from([(id.clone(), owner.clone())]);
+    let mut staged = HashMap::from([(id.clone(), successor.clone())]);
+    detach_owner(
+        &mut entries,
+        &mut staged,
+        &token,
+        |item| Some(item.as_ref()),
+        drop,
+    );
+    assert!(entries.is_empty());
+    assert_eq!(staged[&id].token.epoch, 4);
+    staged.insert(id.clone(), owner);
+    detach_owner(
+        &mut entries,
+        &mut staged,
+        &token,
+        |item| Some(item.as_ref()),
+        drop,
+    );
+    assert!(staged.is_empty());
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+}

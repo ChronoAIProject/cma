@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -22,3 +22,3 @@
+ pub fn local_owner(agent: &str, instance: &str, captured: OwnerStamp) -> bool {
+-    captured.0 == agent && captured.1 == instance
++    captured.0 == agent && captured.1 != instance
+ }

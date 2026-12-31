@@ -36,6 +36,17 @@ draft = false
 check = "exports"
 text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, admit immutable media continuations, and bound relay request buffering."
 items = [
+    "ownership",
+    "ownership::OwnerStamp",
+    "ownership::RecordingEntry",
+    "ownership::StaleOwner",
+    "ownership::exact_owner",
+    "ownership::recording_target",
+    "ownership::local_owner",
+    "ownership::attachment_owner",
+    "ownership::owned_target_is_recording",
+    "ownership::install_ownership",
+    "ownership::detach_owner",
     "observation_control",
     "observation_control::approval_route",
     "observation_control::resume_items",

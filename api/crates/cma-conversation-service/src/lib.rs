@@ -19,6 +19,8 @@ pub mod ingress;
 pub mod media_continuations;
 #[doc(hidden)]
 pub mod observation_control;
+#[doc(hidden)]
+pub mod ownership;
 mod preparation;
 mod production;
 pub mod readiness;
