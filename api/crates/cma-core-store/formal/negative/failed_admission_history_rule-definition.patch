@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/failed_admission/rules_spec.rs
 +++ b/src/sandbox_storage/failed_admission/rules_spec.rs
-@@ -7,3 +7,3 @@
-         &&& query.boundaries@[3]@ == "rotated"@
--        &&& query.sequence_order == -1
-+        &&& query.sequence_order != 0
-         &&& query.limit == 3
+@@ -5,3 +5,3 @@
+         &&& query.kind_field@ == "record.kind.type"@
+-        &&& query.membership@ == "$in"@
++        &&& (query.membership@ == "$in"@ || query.membership@ == "$nin"@)
+         &&& query.sequence_field@ == "seq"@

@@ -4,7 +4,9 @@ use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxLifecycleAdmission};
+use layer2_core::sandbox::{
+    Sandbox, SandboxEvent, SandboxEventKind, SandboxLifecycleAdmission, SandboxStatus,
+};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
@@ -92,14 +94,12 @@ impl CoreStore {
         )? {
             return Ok(None);
         }
-        let history = failed_admission_history(sandbox.id.as_str());
+        let (filter, sort, limit) = history_documents(sandbox.id.as_str());
         let mut cursor = self
             .sandbox_events()
-            .find(doc! {
-                "sandbox_id": history.sandbox, "record.kind.type": { "$in": history.boundaries.to_vec() },
-            })
-            .sort(doc! { "seq": history.sequence_order })
-            .limit(history.limit)
+            .find(filter)
+            .sort(sort)
+            .limit(limit)
             .read_concern(ReadConcern::snapshot())
             .session(&mut session)
             .max_time(Duration::from_secs(2))
@@ -121,17 +121,13 @@ impl CoreStore {
             return Ok(None);
         };
         let mut controls = Vec::new();
-        if let Some(receipt) =
-            applied_admission_receipt(sandbox.id.as_str(), to, &event.appended_at)
+        if let Some((filter, limit)) =
+            applied_receipt_document(sandbox.id.as_str(), to, &event.appended_at)
         {
             let mut cursor = self
                 .sandbox_controls()
-                .find(doc! {
-                    "sandbox_id": receipt.sandbox, "queued": receipt.queued,
-                    "record.envelope.command": receipt.command, "record.status.status": receipt.status,
-                    "record.status.disposition": receipt.disposition, "record.status.at": receipt.at,
-                })
-                .limit(receipt.limit)
+                .find(filter)
+                .limit(limit)
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut session)
                 .max_time(Duration::from_secs(2))
@@ -155,6 +151,36 @@ impl CoreStore {
             &controls,
         ))
     }
+}
+
+// formal: core — Render the exact Sandbox and lifecycle boundary selector, descending sequence and row limit. | BSON Document | Preserve the original snapshot history query coordinates. | sandbox_storage::failed_admission::rules::failed_admission_history
+pub fn history_documents(sandbox: &str) -> (Document, Document, i64) {
+    let plan = failed_admission_history(sandbox);
+    (
+        doc! {
+            (plan.sandbox_field): plan.sandbox,
+            (plan.kind_field): { (plan.membership): plan.boundaries.to_vec() },
+        },
+        doc! { (plan.sequence_field): plan.sequence_order },
+        plan.limit,
+    )
+}
+
+// formal: core — Read the exact applied and scheduled receipt of the matching Sandbox, command and time. | BSON Document | Apply the original transition refusal and query limit. | sandbox_storage::failed_admission::rules::applied_admission_receipt
+pub fn applied_receipt_document(
+    sandbox: &str,
+    status: SandboxStatus,
+    at: &str,
+) -> Option<(Document, i64)> {
+    let plan = applied_admission_receipt(sandbox, status, at)?;
+    Some((
+        doc! {
+            (plan.sandbox_field): plan.sandbox, (plan.queued_field): plan.queued,
+            (plan.command_field): plan.command, (plan.status_field): plan.status,
+            (plan.disposition_field): plan.disposition, (plan.time_field): plan.at,
+        },
+        plan.limit,
+    ))
 }
 
 // formal: no decision — Preserve the driver text in the existing Unavailable error.

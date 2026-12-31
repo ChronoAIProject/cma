@@ -8,7 +8,11 @@ include!("rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FailedAdmissionHistory<'a> {
     pub sandbox: &'a str,
+    pub sandbox_field: &'static str,
+    pub kind_field: &'static str,
+    pub membership: &'static str,
     pub boundaries: [&'static str; 4],
+    pub sequence_field: &'static str,
     pub sequence_order: i32,
     pub limit: i64,
 }
@@ -18,12 +22,16 @@ pub struct FailedAdmissionHistory<'a> {
 pub fn failed_admission_history(sandbox: &str) -> FailedAdmissionHistory<'_> {
     FailedAdmissionHistory {
         sandbox,
+        sandbox_field: "sandbox_id",
+        kind_field: "record.kind.type",
+        membership: "$in",
         boundaries: [
             "status_changed",
             "runtime_recovery_admitted",
             "revived",
             "rotated",
         ],
+        sequence_field: "seq",
         sequence_order: -1,
         limit: 3,
     }
@@ -32,6 +40,12 @@ pub fn failed_admission_history(sandbox: &str) -> FailedAdmissionHistory<'_> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AppliedAdmissionReceipt<'a> {
     pub sandbox: &'a str,
+    pub sandbox_field: &'static str,
+    pub command_field: &'static str,
+    pub time_field: &'static str,
+    pub queued_field: &'static str,
+    pub status_field: &'static str,
+    pub disposition_field: &'static str,
     pub command: &'static str,
     pub at: &'a str,
     pub queued: bool,
@@ -57,6 +71,12 @@ pub fn applied_admission_receipt<'a>(
     };
     Some(AppliedAdmissionReceipt {
         sandbox,
+        sandbox_field: "sandbox_id",
+        command_field: "record.envelope.command",
+        time_field: "record.status.at",
+        queued_field: "queued",
+        status_field: "record.status.status",
+        disposition_field: "record.status.disposition",
         command,
         at,
         queued: false,

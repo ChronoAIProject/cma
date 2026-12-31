@@ -1,6 +1,10 @@
 verus! {
     pub open spec fn failed_admission_history_rule(sandbox: &str, query: FailedAdmissionHistory<'_>) -> bool {
         &&& query.sandbox@ == sandbox@
+        &&& query.sandbox_field@ == "sandbox_id"@
+        &&& query.kind_field@ == "record.kind.type"@
+        &&& query.membership@ == "$in"@
+        &&& query.sequence_field@ == "seq"@
         &&& query.boundaries@[0]@ == "status_changed"@
         &&& query.boundaries@[1]@ == "runtime_recovery_admitted"@
         &&& query.boundaries@[2]@ == "revived"@
@@ -15,6 +19,12 @@ verus! {
         &&& (query is Some) == (status is Pausing || status is Reviving || status is Retiring)
         &&& query matches Some(lookup) ==> {
             &&& lookup.sandbox@ == sandbox@
+            &&& lookup.sandbox_field@ == "sandbox_id"@
+            &&& lookup.command_field@ == "record.envelope.command"@
+            &&& lookup.time_field@ == "record.status.at"@
+            &&& lookup.queued_field@ == "queued"@
+            &&& lookup.status_field@ == "record.status.status"@
+            &&& lookup.disposition_field@ == "record.status.disposition"@
             &&& lookup.at@ == at@
             &&& !lookup.queued
             &&& lookup.status@ == "applied"@

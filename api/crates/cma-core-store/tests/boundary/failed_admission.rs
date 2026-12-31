@@ -3,6 +3,9 @@ use cma_sandbox_domain::status::SandboxStatus;
 
 #[test]
 fn failed_admission_reads_the_latest_three_boundaries() {
+    use cma_core_store::sandbox_storage::failed_admission::history_documents;
+    use mongodb::bson::doc;
+
     let query = failed_admission_history("sbx_fixture");
     assert_eq!(query.sandbox, "sbx_fixture");
     assert_eq!(
@@ -16,10 +19,25 @@ fn failed_admission_reads_the_latest_three_boundaries() {
     );
     assert_eq!(query.sequence_order, -1);
     assert_eq!(query.limit, 3);
+    let (filter, sort, limit) = history_documents("sbx_fixture");
+    assert_eq!(
+        filter,
+        doc! {
+            "sandbox_id": "sbx_fixture",
+            "record.kind.type": {
+                "$in": ["status_changed", "runtime_recovery_admitted", "revived", "rotated"]
+            },
+        }
+    );
+    assert_eq!(sort, doc! { "seq": -1 });
+    assert_eq!(limit, 3);
 }
 
 #[test]
 fn applied_receipt_is_bound_to_its_sandbox_command_and_time() {
+    use cma_core_store::sandbox_storage::failed_admission::applied_receipt_document;
+    use mongodb::bson::doc;
+
     for (status, command) in [
         (SandboxStatus::Pausing, "pause"),
         (SandboxStatus::Reviving, "revive"),
@@ -34,8 +52,23 @@ fn applied_receipt_is_bound_to_its_sandbox_command_and_time() {
         assert!(!query.queued);
         assert_eq!(query.status, "applied");
         assert_eq!(query.disposition, "scheduled");
+        let (filter, limit) =
+            applied_receipt_document("sbx_fixture", status, "2026-12-31T00:00:00Z").unwrap();
+        assert_eq!(
+            filter,
+            doc! {
+                "sandbox_id": "sbx_fixture",
+                "queued": false,
+                "record.envelope.command": command,
+                "record.status.status": "applied",
+                "record.status.disposition": "scheduled",
+                "record.status.at": "2026-12-31T00:00:00Z",
+            }
+        );
+        assert_eq!(limit, 2);
     }
     assert!(applied_admission_receipt("sbx_fixture", SandboxStatus::Rotating, "now").is_none());
+    assert!(applied_receipt_document("sbx_fixture", SandboxStatus::Rotating, "now").is_none());
 }
 
 #[test]
