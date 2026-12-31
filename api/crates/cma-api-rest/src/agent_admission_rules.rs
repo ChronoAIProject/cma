@@ -101,3 +101,34 @@ pub fn agent_accepted_body(message: bool) -> Option<bool> {
         None
     }
 }
+
+/// Observations of one folded admission attempt after the service returns.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FoldedAdmission<E> {
+    Succeeded {
+        sealed: bool,
+    },
+    Failed {
+        error: E,
+        fallback_reported: bool,
+        reservation_attempted: Option<bool>,
+    },
+}
+
+/// Report only a sealed success, otherwise follow the observed fallback or refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_folded_reply_rule(reply, observed, result)))]
+pub fn agent_folded_reply<R, E>(reply: R, observed: FoldedAdmission<E>) -> Result<Option<R>, E> {
+    match observed {
+        FoldedAdmission::Succeeded { sealed: true } => Ok(Some(reply)),
+        FoldedAdmission::Succeeded { sealed: false } => Ok(None),
+        FoldedAdmission::Failed {
+            fallback_reported: true,
+            ..
+        }
+        | FoldedAdmission::Failed {
+            reservation_attempted: Some(false),
+            ..
+        } => Ok(None),
+        FoldedAdmission::Failed { error, .. } => Err(error),
+    }
+}

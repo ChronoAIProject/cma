@@ -65,4 +65,28 @@ pub open spec fn agent_accepted_body_rule(message: bool, result: Option<bool>) -
     &&& (result.is_some() ==> result == Some(true))
 }
 
+pub open spec fn agent_folded_reply_rule<R, E>(
+    reply: R, observed: FoldedAdmission<E>, result: Result<Option<R>, E>,
+) -> bool {
+    let sealed = observed == FoldedAdmission::<E>::Succeeded { sealed: true };
+    let failure_can_fallback = if let FoldedAdmission::Failed {
+        fallback_reported, reservation_attempted, ..
+    } = observed {
+        fallback_reported || reservation_attempted == Some(false)
+    } else {
+        false
+    };
+    &&& ((result == Ok(Some(reply))) <==> sealed)
+    &&& ((result == Ok(None)) <==> (!sealed && (observed is Succeeded || failure_can_fallback)))
+    &&& match result {
+        Err(error) => if let FoldedAdmission::Failed { error: original, .. } = observed {
+            !failure_can_fallback && error == original
+        } else {
+            false
+        },
+        Ok(Some(response)) => response == reply,
+        Ok(None) => true,
+    }
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -82,3 +82,3 @@
+         Err(error) => if let FoldedAdmission::Failed { error: original, .. } = observed {
+-            !failure_can_fallback && error == original
++            !failure_can_fallback
+         } else {

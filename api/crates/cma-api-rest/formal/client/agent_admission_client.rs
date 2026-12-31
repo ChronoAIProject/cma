@@ -1,7 +1,8 @@
 use cma_api_rest::{
     agent_admission_rules::{
-        agent_accepted_body, agent_body_intake, agent_command_step, agent_lookup_before_admit,
-        agent_receipt_step, AgentBodyIntake, AgentCommandStep, AgentReceiptStep,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_folded_reply,
+        agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
+        AgentReceiptStep, FoldedAdmission,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -72,6 +73,23 @@ pub fn check_agent_accepted_body() {
     assert(message == Some(true)); // checks agent_accepted_body_rule with agent_admission_client::check_agent_accepted_body in legacy_agent_message_alone_has_the_original_queued_body
     let control = agent_accepted_body(false);
     assert(control.is_none());
+}
+
+pub fn check_agent_folded_reply(response: u16, error: u32) {
+    let later_refusal = agent_folded_reply(response, FoldedAdmission::Failed {
+        error, fallback_reported: false, reservation_attempted: Some(true),
+    });
+    assert(later_refusal == Err(error)); // checks agent_folded_reply_rule with agent_admission_client::check_agent_folded_reply in legacy_agent_folded_admission_keeps_sealed_reply_fallback_and_refusal
+    let sealed = agent_folded_reply(response, FoldedAdmission::<u32>::Succeeded { sealed: true });
+    let unsealed = agent_folded_reply(response, FoldedAdmission::<u32>::Succeeded { sealed: false });
+    let early = agent_folded_reply(response, FoldedAdmission::Failed {
+        error, fallback_reported: false, reservation_attempted: Some(false),
+    });
+    let explicit = agent_folded_reply(response, FoldedAdmission::Failed {
+        error, fallback_reported: true, reservation_attempted: None,
+    });
+    assert(sealed == Ok(Some(response)));
+    assert(unsealed == Ok(None) && early == Ok(None) && explicit == Ok(None));
 }
 
 }

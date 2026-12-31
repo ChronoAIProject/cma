@@ -1,5 +1,6 @@
 //! Folded and direct single-transaction command admission fast paths.
 
+use crate::agent_admission_rules::{agent_folded_reply, FoldedAdmission};
 use axum::response::{IntoResponse, Response};
 use layer2_core::account_deletion::AccountDeletionError;
 use layer2_core::resource_access::{AuthorizedResource, CallerContext};
@@ -79,6 +80,7 @@ pub(super) async fn try_direct_personal_admission(
     }
 }
 
+// formal: core — Return the exact sealed reply, fallback or refusal after the folded attempt. | agent_admission_rules::agent_folded_reply
 pub(super) async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<Response> {
     let (response, outcome) = match super::super::idempotency::encode_response(super::accepted(
         &attempt.submission.command,
@@ -103,15 +105,32 @@ pub(super) async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<R
         admission,
     )
     .await;
-    match result {
-        Ok(_) if completion.is_sealed() => Some(response),
-        Ok(_) => None,
-        Err(_) if completion.needs_fallback() => None,
-        Err(
-            CommandAdmissionError::Authority(_)
-            | CommandAdmissionError::Input(_)
-            | CommandAdmissionError::ModelMismatch,
-        ) if !completion.was_reservation_attempted() => None,
+    let observed = match result {
+        Ok(_) => FoldedAdmission::Succeeded {
+            sealed: completion.is_sealed(),
+        },
+        Err(error) => {
+            let fallback_reported = completion.needs_fallback();
+            let reservation_attempted = if !fallback_reported
+                && matches!(
+                    error,
+                    CommandAdmissionError::Authority(_)
+                        | CommandAdmissionError::Input(_)
+                        | CommandAdmissionError::ModelMismatch
+                ) {
+                Some(completion.was_reservation_attempted())
+            } else {
+                None
+            };
+            FoldedAdmission::Failed {
+                error,
+                fallback_reported,
+                reservation_attempted,
+            }
+        }
+    };
+    match agent_folded_reply(response, observed) {
+        Ok(reply) => reply,
         Err(error) => Some(super::admission_problem(error)),
     }
 }

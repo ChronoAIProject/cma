@@ -2327,3 +2327,41 @@ fn legacy_agent_message_alone_has_the_original_queued_body() {
     assert_eq!(agent_accepted_body(true), Some(true));
     assert_eq!(agent_accepted_body(false), None);
 }
+
+#[test]
+fn legacy_agent_folded_admission_keeps_sealed_reply_fallback_and_refusal() {
+    use cma_api_rest::agent_admission_rules::{agent_folded_reply, FoldedAdmission};
+
+    assert_eq!(
+        agent_folded_reply(
+            "accepted",
+            FoldedAdmission::<&str>::Succeeded { sealed: true }
+        ),
+        Ok(Some("accepted"))
+    );
+    assert_eq!(
+        agent_folded_reply(
+            "accepted",
+            FoldedAdmission::<&str>::Succeeded { sealed: false }
+        ),
+        Ok(None)
+    );
+    for (fallback_reported, reservation_attempted, expected) in [
+        (true, None, Ok(None)),
+        (false, Some(false), Ok(None)),
+        (false, Some(true), Err("original refusal")),
+        (false, None, Err("original refusal")),
+    ] {
+        assert_eq!(
+            agent_folded_reply(
+                "accepted",
+                FoldedAdmission::Failed {
+                    error: "original refusal",
+                    fallback_reported,
+                    reservation_attempted,
+                }
+            ),
+            expected
+        );
+    }
+}
