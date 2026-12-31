@@ -1,0 +1,153 @@
+verus! {
+
+pub open spec fn holds_text(stored: Option<&str>, value: Seq<char>) -> bool {
+    stored matches Some(text) && text@ == value
+}
+
+pub open spec fn probe_key_rule(bytes: usize, usable: bool) -> bool {
+    usable <==> 1 <= bytes <= 256
+}
+
+pub open spec fn message_is_due(row: ProbeRow<'_>) -> bool {
+    row.age >= 900 || (row.age >= 15 && holds_text(row.delivery, "dispatch_fenced"@))
+}
+
+pub open spec fn stop_is_due(row: ProbeRow<'_>) -> bool {
+    &&& row.age >= 15
+    &&& holds_text(row.status, "in_progress"@)
+    &&& (holds_text(row.delivery, "dispatch_fenced"@) || holds_text(row.delivery, "write_confirmed"@))
+    &&& row.cancelled_turn == Some(row.turn)
+    &&& (row.target matches Some(response) && response@ != row.id@)
+}
+
+pub open spec fn probe_selection_rule(row: ProbeRow<'_>, selection: ProbeSelection<'_>) -> bool {
+    &&& (selection is Response <==> row.kind@ == "message"@ && message_is_due(row))
+    &&& (selection is Stop <==> row.kind@ == "interrupt"@ && stop_is_due(row))
+    &&& (selection matches ProbeSelection::Stop { response } ==> row.target == Some(response))
+}
+
+pub open spec fn early_hold_rule(
+    status: Option<&str>, work_stored: bool, delivery: Option<&str>, terminal_enabled: bool, hold: Option<HoldReason>,
+) -> bool {
+    let probed = holds_text(delivery, "write_confirmed"@) || holds_text(delivery, "execution_observed"@)
+        || (holds_text(delivery, "dispatch_fenced"@) && terminal_enabled);
+    hold == if holds_text(status, "waiting_action"@) {
+        Some(HoldReason::ApprovalPending)
+    } else if !work_stored || probed {
+        None
+    } else {
+        Some(HoldReason::DeliveryUncertain)
+    }
+}
+
+pub open spec fn same_identity(left: TurnIdentity<'_>, right: TurnIdentity<'_>) -> bool {
+    &&& left.command@ == right.command@
+    &&& left.agent@ == right.agent@
+    &&& left.turn == right.turn
+    &&& left.generation == right.generation
+}
+
+pub open spec fn response_is_terminal(status: AgentResponseStatus) -> bool {
+    status is Completed || status is Failed || status is Cancelled
+}
+
+pub open spec fn response_hold_rule(
+    candidate: TurnIdentity<'_>, response: ResponseEvidence<'_>, hold: Option<HoldReason>,
+) -> bool {
+    hold == if response_is_terminal(response.status) {
+        Some(HoldReason::CanonicalResult)
+    } else if response.dispatch is None {
+        Some(HoldReason::DeliveryUncertain)
+    } else if !(response.is_message && response.command@ == candidate.command@ && response.agent@ == candidate.agent@
+        && same_identity(response.dispatch->0, candidate)) {
+        Some(HoldReason::IdentityChanged)
+    } else if response.status is WaitingAction {
+        Some(HoldReason::ApprovalPending)
+    } else {
+        None
+    }
+}
+
+pub open spec fn agent_hold_rule(turn: u64, generation: u64, agent: AgentEvidence, hold: Option<HoldReason>) -> bool {
+    hold == if !(agent.response is InProgress && agent.delivery_allows_probe) {
+        Some(HoldReason::DeliveryUncertain)
+    } else if !(agent.active_turn == Some(turn) && agent.generation == Some(generation) && agent.owner_matches) {
+        Some(HoldReason::IdentityChanged)
+    } else if agent.status is WaitingApproval {
+        Some(HoldReason::ApprovalPending)
+    } else if !(agent.status is Working) || agent.operation_blocks {
+        Some(HoldReason::AgentControlPending)
+    } else {
+        None
+    }
+}
+
+pub open spec fn parent_hold_rule(parent: ParentEvidence<'_>, hold: Option<HoldReason>) -> bool {
+    hold == if !(parent.owner@ == parent.agent_owner@ && parent.status is Active && !parent.credential_pending
+        && !parent.operation_in_flight) {
+        Some(HoldReason::ParentControlPending)
+    } else if !parent.boot_known {
+        Some(HoldReason::RuntimeIdentityUnavailable)
+    } else {
+        None
+    }
+}
+
+pub open spec fn checkpoint_hold_rule(
+    checkpoint: Option<CheckpointEvidence>, for_terminal: bool, hold: Option<HoldReason>,
+) -> bool {
+    hold == match checkpoint {
+        Some(retained) => if retained.matches_agent && (retained.assembling ==> for_terminal && retained.sealed) {
+            None
+        } else {
+            Some(HoldReason::OutputUncommitted)
+        },
+        None => None,
+    }
+}
+
+pub open spec fn history_hold_rule(turn: u64, head: u64, maximum: u64, hold: Option<HoldReason>) -> bool {
+    hold == if 0 <= head as int - turn as int && head as int - (turn as int) < maximum as int {
+        None
+    } else {
+        Some(HoldReason::HistoryBudget)
+    }
+}
+
+pub open spec fn input_is_unacknowledged(
+    age: u64, for_terminal: bool, awaiting_input: bool, checkpoint: Option<CheckpointEvidence>,
+) -> bool {
+    &&& age >= 15
+    &&& for_terminal
+    &&& awaiting_input
+    &&& (checkpoint matches Some(retained) && retained.sealed && !retained.assembling)
+}
+
+pub open spec fn quiet_turn_rule(
+    age: u64, stop_requested: bool, for_terminal: bool, awaiting_input: bool,
+    checkpoint: Option<CheckpointEvidence>, quiet: TurnQuiet,
+) -> bool {
+    quiet == if age >= 900 || stop_requested {
+        TurnQuiet::Quiet { prewrite_only: false }
+    } else if input_is_unacknowledged(age, for_terminal, awaiting_input, checkpoint) {
+        TurnQuiet::Quiet { prewrite_only: true }
+    } else {
+        TurnQuiet::Progressing
+    }
+}
+
+pub open spec fn hold_name_rule(reason: HoldReason, name: &str) -> bool {
+    name@ == match reason {
+        HoldReason::CanonicalResult => "canonical_result"@,
+        HoldReason::DeliveryUncertain => "delivery_uncertain"@,
+        HoldReason::IdentityChanged => "identity_changed"@,
+        HoldReason::ApprovalPending => "approval_pending"@,
+        HoldReason::AgentControlPending => "agent_control_pending"@,
+        HoldReason::ParentControlPending => "parent_control_pending"@,
+        HoldReason::RuntimeIdentityUnavailable => "runtime_identity_unavailable"@,
+        HoldReason::OutputUncommitted => "output_uncommitted"@,
+        HoldReason::HistoryBudget => "history_budget"@,
+    }
+}
+
+}

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -188,3 +188,3 @@
+                 || delivery == "execution_observed"
+-                || (delivery == "dispatch_fenced" && terminal_enabled)
++                || delivery == "dispatch_fenced"
+         }

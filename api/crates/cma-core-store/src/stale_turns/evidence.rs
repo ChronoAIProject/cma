@@ -4,9 +4,9 @@ use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
-        agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
+        agent_io::{AdmittedAgentCommand, CommandDispatch},
         store::{AgentMessageSnapshot, SandboxStoreError, StaleTurnSettlement},
-        Agent, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
+        Agent, AgentOperationKind, Sandbox,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -25,9 +25,14 @@ use super::{
 };
 use crate::{agent_commands::records, conversation_checkpoint_storage as checkpoint};
 
-const NO_PROGRESS_SECONDS: u64 = 15 * 60;
-// This grace period only schedules a probe. Only the producer seal can end the turn.
-const STOP_GRACE_SECONDS: u64 = 15;
+pub mod rules;
+
+use rules::{
+    agent_hold, checkpoint_hold, history_hold, hold_name, key_is_usable, parent_hold,
+    probe_selection, quiet_turn, response_hold, AgentEvidence, CheckpointEvidence, HoldReason,
+    ParentEvidence, ProbeRow, ProbeSelection, ResponseEvidence, TurnIdentity, TurnQuiet,
+};
+
 pub const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
 pub const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
 
@@ -59,6 +64,7 @@ pub struct QuietTurn {
 }
 
 impl Candidate {
+    // formal: core — Select the turn that one open command row may probe. | BSON Document and RFC 3339 clock | Project the exact dispatch, the delivery and the cancelled turn, and refuse a row with a malformed field. | rules::key_is_usable, rules::probe_selection
     pub fn from_row(row: &Document, now: DateTime) -> Option<Self> {
         let record = row.get_document("record").ok()?;
         let envelope = record
@@ -77,59 +83,85 @@ impl Candidate {
         let turn = positive(dispatch, "turn_sequence")?;
         let generation = positive(dispatch, "runtime_generation")?;
         let age = clock_seconds(now).checked_sub(started)?;
-        let id = AgentCommandId(bounded_key(row, "_id")?);
-        let (command, interrupt) = match kind {
-            "message" if age >= NO_PROGRESS_SECONDS => (id, None),
-            "message" if age >= STOP_GRACE_SECONDS && delivery(work) == Some("dispatch_fenced") => {
-                (id, None)
-            }
-            "interrupt"
-                if age >= STOP_GRACE_SECONDS
-                    && row.get_str("status").ok()? == "in_progress"
-                    // Stop is recorded as dispatch_fenced in the command ledger.
-                    // The Agent operation must independently prove WriteConfirmed.
-                    && matches!(delivery(work), Some("dispatch_fenced" | "write_confirmed"))
-                    && positive(row.get_document("turn_cancel").ok()?, "turn_sequence")?
-                        == turn =>
-            {
-                let target = bounded_key(
-                    row.get_document("explicit_control").ok()?,
-                    "response_command_id",
-                )?;
-                if target == id.as_str() {
-                    return None;
-                }
-                (AgentCommandId(target), Some(id))
-            }
-            _ => return None,
+        let id = usable_key(row, "_id")?;
+        let agent = usable_key(row, "agent_id")?;
+        let cancelled = row.get_document("turn_cancel").ok();
+        let control = row.get_document("explicit_control").ok();
+        let selection = probe_selection(ProbeRow {
+            id,
+            kind,
+            age,
+            delivery: delivery(work),
+            status: row.get_str("status").ok(),
+            turn,
+            cancelled_turn: cancelled.and_then(|cancel| positive(cancel, "turn_sequence")),
+            target: control.and_then(|control| usable_key(control, "response_command_id")),
+        });
+        let (command, interrupt) = match selection {
+            ProbeSelection::Ignore => return None,
+            ProbeSelection::Response => (id, None),
+            // Stop is recorded as dispatch_fenced in the command ledger.
+            // The Agent operation must independently prove WriteConfirmed.
+            ProbeSelection::Stop { response } => (response, Some(AgentCommandId(id.to_owned()))),
         };
         Some(Self {
-            command,
+            command: AgentCommandId(command.to_owned()),
             interrupt,
-            agent: AgentId(bounded_key(row, "agent_id")?),
+            agent: AgentId(agent.to_owned()),
             turn,
             generation,
         })
     }
 
+    // formal: core — Hold a row before any investigation. | BSON Document | Read the status and the newest delivery of the work record. | rules::early_hold, rules::hold_name
     pub fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
-        if row.get_str("status").ok() == Some("waiting_action") {
-            return Some("approval_pending");
-        }
-        let work = row.get_document("record").ok()?.get_document("work").ok()?;
-        match delivery(work) {
-            Some("write_confirmed" | "execution_observed") => None,
-            Some("dispatch_fenced") if terminal_enabled => None,
-            _ => Some("delivery_uncertain"),
+        let work = row
+            .get_document("record")
+            .ok()
+            .and_then(|record| record.get_document("work").ok());
+        rules::early_hold(
+            row.get_str("status").ok(),
+            work.is_some(),
+            work.and_then(delivery),
+            terminal_enabled,
+        )
+        .map(hold_name)
+    }
+
+    // formal: no decision — Name the exact turn of this candidate.
+    fn identity(&self) -> TurnIdentity<'_> {
+        TurnIdentity {
+            command: self.command.as_str(),
+            agent: self.agent.as_str(),
+            turn: self.turn,
+            generation: self.generation,
         }
     }
 }
 
+// formal: no decision — Name the exact turn of a stored dispatch.
+fn dispatch_identity(dispatch: &CommandDispatch) -> TurnIdentity<'_> {
+    TurnIdentity {
+        command: dispatch.claim.command_id.as_str(),
+        agent: dispatch.claim.agent_id.as_str(),
+        turn: dispatch.turn_sequence,
+        generation: dispatch.runtime_generation,
+    }
+}
+
+// formal: no decision — Read the observed delivery and fall back to the dispatched one.
 fn delivery(work: &Document) -> Option<&str> {
     work.get_document("observation")
         .ok()
         .and_then(|observation| observation.get_str("delivery").ok())
         .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok())
+}
+
+impl<Target> Observation<Target> {
+    // formal: core — Report the reason of a hold. | Observation payload | Wrap only the name of the decided reason. | rules::hold_name
+    fn held(reason: HoldReason) -> Self {
+        Self::Hold(hold_name(reason))
+    }
 }
 
 /// The collections of one observation and the application readers that it needs.
@@ -147,6 +179,7 @@ pub struct EvidenceStore<'a, Target> {
 
 impl<Target> EvidenceStore<'_, Target> {
     /// Observe the turn through the caller's snapshot session.
+    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. | rules::response_hold, rules::agent_hold, rules::parent_hold, rules::checkpoint_hold, rules::history_hold, rules::quiet_turn, rules::hold_name
     pub async fn observe(
         &self,
         candidate: &Candidate,
@@ -167,23 +200,20 @@ impl<Target> EvidenceStore<'_, Target> {
             return Ok(Observation::Hold("command_unavailable"));
         };
         let command = records::read(&budget.take_row(command)?).map_err(|_| ScanError::Invalid)?;
-        if command.status.is_terminal() {
-            return Ok(Observation::Hold("canonical_result"));
-        }
         let envelope = &command.receipt.envelope;
-        let Some(dispatch) = command.work.dispatch.as_ref() else {
-            return Ok(Observation::Hold("delivery_uncertain"));
+        let response = ResponseEvidence {
+            status: command.status,
+            command: envelope.command_id.as_str(),
+            agent: envelope.agent_id.as_str(),
+            is_message: envelope.command.kind() == AgentOperationKind::SendMessage,
+            dispatch: command.work.dispatch.as_ref().map(dispatch_identity),
         };
-        if envelope.agent_id != candidate.agent
-            || envelope.command_id != candidate.command
-            || envelope.command.kind() != AgentOperationKind::SendMessage
-            || !candidate.matches_dispatch(dispatch)
-        {
-            return Ok(Observation::Hold("identity_changed"));
+        if let Some(reason) = response_hold(candidate.identity(), response) {
+            return Ok(Observation::held(reason));
         }
-        if command.status == AgentResponseStatus::WaitingAction {
-            return Ok(Observation::Hold("approval_pending"));
-        }
+        let Some(dispatch) = command.work.dispatch.as_ref() else {
+            return Ok(Observation::held(HoldReason::DeliveryUncertain));
+        };
         let Some(row) = self
             .agents
             .find_one(doc! {"_id": candidate.agent.as_str()})
@@ -197,36 +227,31 @@ impl<Target> EvidenceStore<'_, Target> {
         };
         let row = budget.take_row(row)?;
         let agent = (self.read_agent)(&row)?;
-        if command.status != AgentResponseStatus::InProgress
-            || !StaleTurnSettlement::delivery_allows_probe(&agent, &command, dispatch)
-        {
-            return Ok(Observation::Hold("delivery_uncertain"));
-        }
         let conversation = &agent.conversation;
-        if conversation.active_turn != Some(candidate.turn)
-            || conversation.runtime_generation != Some(candidate.generation)
-            || !StaleTurnSettlement::owner_matches(&envelope.owner, &agent)
-        {
-            return Ok(Observation::Hold("identity_changed"));
-        }
-        if agent.status == AgentStatus::WaitingApproval {
-            return Ok(Observation::Hold("approval_pending"));
-        }
-        if agent.status != AgentStatus::Working
-            || conversation.operation.as_ref().is_some_and(|operation| {
+        let working = AgentEvidence {
+            response: command.status,
+            delivery_allows_probe: StaleTurnSettlement::delivery_allows_probe(
+                &agent, &command, dispatch,
+            ),
+            active_turn: conversation.active_turn,
+            generation: conversation.runtime_generation,
+            owner_matches: StaleTurnSettlement::owner_matches(&envelope.owner, &agent),
+            status: agent.status,
+            operation_blocks: conversation.operation.as_ref().is_some_and(|operation| {
                 StaleTurnSettlement::operation_blocks(
                     operation,
                     dispatch,
                     candidate.turn,
                     candidate.generation,
                 )
-            })
-        {
-            return Ok(Observation::Hold("agent_control_pending"));
+            }),
+        };
+        if let Some(reason) = agent_hold(candidate.turn, candidate.generation, working) {
+            return Ok(Observation::held(reason));
         }
         if let Some(id) = &candidate.interrupt {
             if !read_existing_seal {
-                return Ok(Observation::Hold("agent_control_pending"));
+                return Ok(Observation::held(HoldReason::AgentControlPending));
             }
             let Some(control) = self
                 .agent_commands
@@ -237,10 +262,10 @@ impl<Target> EvidenceStore<'_, Target> {
                 .max_time(QUERY_DEADLINE)
                 .await?
             else {
-                return Ok(Observation::Hold("identity_changed"));
+                return Ok(Observation::held(HoldReason::IdentityChanged));
             };
             if !(self.matches_requested_stop)(&budget.take_row(control)?, &agent, &command, id) {
-                return Ok(Observation::Hold("agent_control_pending"));
+                return Ok(Observation::held(HoldReason::AgentControlPending));
             }
         }
         let pending_control = self
@@ -255,10 +280,10 @@ impl<Target> EvidenceStore<'_, Target> {
             .max_time(QUERY_DEADLINE)
             .await?;
         if pending_control.is_some() {
-            return Ok(Observation::Hold("agent_control_pending"));
+            return Ok(Observation::held(HoldReason::AgentControlPending));
         }
         let Some(conversation_id) = &conversation.conversation_id else {
-            return Ok(Observation::Hold("identity_changed"));
+            return Ok(Observation::held(HoldReason::IdentityChanged));
         };
         let Some(parent) = self
             .sandboxes
@@ -272,38 +297,32 @@ impl<Target> EvidenceStore<'_, Target> {
             return Ok(Observation::Hold("parent_unavailable"));
         };
         let parent = (self.read_sandbox)(&budget.take_row(parent)?)?;
-        if parent.owner != agent.owner
-            || parent.status != SandboxStatus::Active
-            || parent.credential.pending.is_some()
-            || parent.in_flight_operation().is_some()
-        {
-            return Ok(Observation::Hold("parent_control_pending"));
-        }
-        if parent
-            .runtime
-            .as_ref()
-            .is_none_or(|runtime| runtime.boot_id.is_none())
-        {
-            return Ok(Observation::Hold("runtime_identity_unavailable"));
+        let runtime = parent.runtime.as_ref();
+        if let Some(reason) = parent_hold(ParentEvidence {
+            owner: parent.owner.as_str(),
+            agent_owner: agent.owner.as_str(),
+            status: parent.status,
+            credential_pending: parent.credential.pending.is_some(),
+            operation_in_flight: parent.in_flight_operation().is_some(),
+            boot_known: runtime.is_some_and(|runtime| runtime.boot_id.is_some()),
+        }) {
+            return Ok(Observation::held(reason));
         }
 
         let checkpoint = checkpoint::read(&row)?;
-        if let Some(checkpoint) = &checkpoint {
-            if !checkpoint.matches(&agent)
-                || (!checkpoint.assembly.is_empty()
-                    && (!read_existing_seal || checkpoint.output.is_none()))
-            {
-                return Ok(Observation::Hold("output_uncommitted"));
-            }
+        let retained = checkpoint.as_ref().map(|checkpoint| CheckpointEvidence {
+            matches_agent: checkpoint.matches(&agent),
+            assembling: !checkpoint.assembly.is_empty(),
+            sealed: checkpoint.output.is_some(),
+        });
+        if let Some(reason) = checkpoint_hold(retained, read_existing_seal) {
+            return Ok(Observation::held(reason));
         }
         // Both formats retain the same Agent log rows. These projected fields
         // are diagnostic only and never stand in for the recorder's proof.
         let head = conversation.last_seq;
-        if head
-            .checked_sub(candidate.turn)
-            .is_none_or(|length| length >= progress::MAX_ROWS)
-        {
-            return Ok(Observation::Hold("history_budget"));
+        if let Some(reason) = history_hold(candidate.turn, head, progress::MAX_ROWS) {
+            return Ok(Observation::held(reason));
         }
         let mut cursor = self
             .agent_log
@@ -327,20 +346,18 @@ impl<Target> EvidenceStore<'_, Target> {
             progress.observe(&row)?;
         }
         let age = match progress.finish(head, clock_seconds(now)) {
-            Ok(age)
-                if age >= NO_PROGRESS_SECONDS
-                    || candidate.interrupt.is_some()
-                    || (age >= STOP_GRACE_SECONDS
-                        && read_existing_seal
-                        && StaleTurnSettlement::awaiting_input(&agent, &command)
-                        && checkpoint
-                            .as_ref()
-                            .is_some_and(|cp| cp.output.is_some() && cp.assembly.is_empty())) =>
-            {
-                age
-            }
-            Ok(_) => return Ok(Observation::Progressing),
+            Ok(age) => age,
             Err(reason) => return Ok(Observation::Hold(reason)),
+        };
+        let quiet = quiet_turn(
+            age,
+            candidate.interrupt.is_some(),
+            read_existing_seal,
+            StaleTurnSettlement::awaiting_input(&agent, &command),
+            retained,
+        );
+        let TurnQuiet::Quiet { prewrite_only } = quiet else {
+            return Ok(Observation::Progressing);
         };
         Ok(Observation::Quiet {
             target: (self.target)(
@@ -350,7 +367,7 @@ impl<Target> EvidenceStore<'_, Target> {
             ),
             age,
             evidence: Box::new(QuietTurn {
-                prewrite_only: age < NO_PROGRESS_SECONDS && candidate.interrupt.is_none(),
+                prewrite_only,
                 snapshot: AgentMessageSnapshot { agent, checkpoint },
                 parent,
                 command,
@@ -359,6 +376,7 @@ impl<Target> EvidenceStore<'_, Target> {
     }
 }
 
+// formal: no decision — Select every other open control of the Agent, except the stop under investigation.
 pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
     let mut query = doc! {
         "agent_id": agent.as_str(),
@@ -371,27 +389,20 @@ pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Documen
     query
 }
 
-impl Candidate {
-    fn matches_dispatch(&self, dispatch: &CommandDispatch) -> bool {
-        dispatch.claim.command_id == self.command
-            && dispatch.claim.agent_id == self.agent
-            && dispatch.turn_sequence == self.turn
-            && dispatch.runtime_generation == self.generation
-    }
+// formal: core — Read one key only when it can name a stored row. | BSON Document | Measure the text in bytes. | rules::key_is_usable
+fn usable_key<'a>(row: &'a Document, field: &str) -> Option<&'a str> {
+    let key = row.get_str(field).ok()?;
+    key_is_usable(key.len()).then_some(key)
 }
 
-fn bounded_key(row: &Document, field: &str) -> Option<String> {
-    let value = row.get_str(field).ok()?;
-    (!value.is_empty() && value.len() <= 256).then(|| value.to_owned())
-}
-
+// formal: no decision — Read the server clock in whole seconds and take a time before 1970 as zero.
 fn clock_seconds(now: DateTime) -> u64 {
     u64::try_from(now.timestamp_millis().max(0)).unwrap_or(0) / 1000
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{rules::STOP_GRACE_SECONDS, *};
 
     #[test]
     fn only_a_targeted_stop_can_probe_before_the_idle_timeout() {
