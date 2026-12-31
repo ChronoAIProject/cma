@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -347,3 +347,3 @@
+         && evidence.fence > 0
+-        && evidence.fence < lease.origin;
++        && evidence.fence <= lease.origin;
+     if running && next && same_agent && after_stop && recorded() {

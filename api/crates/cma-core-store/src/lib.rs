@@ -12,6 +12,8 @@ pub mod agent_commands;
 pub mod agent_connection_observations;
 pub mod agent_control_lineage;
 pub mod agent_control_receipt;
+pub mod agent_restart_dispatch;
+pub mod agent_restart_predecessor;
 pub mod agent_failure_pacing;
 pub mod agent_inspection_park;
 pub mod agent_log_codec;

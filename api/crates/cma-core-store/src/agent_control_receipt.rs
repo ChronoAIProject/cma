@@ -223,7 +223,7 @@ pub fn read_control_receipts(
 
 impl ControlReceipt {
     // formal: blocked — Borrow the revision and the operation ID. | Rust String borrow | The number is copied and the text is borrowed. | control_receipt::a_delete_follows_its_stop
-    fn position(&self) -> (i64, &str) {
+    pub(crate) fn position(&self) -> (i64, &str) {
         (self.scheduled_revision, &self.operation_id)
     }
 }

@@ -1294,6 +1294,10 @@ mod work_discovery_documents;
 mod workspace_control;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
+#[path = "boundary/restart_dispatch.rs"]
+mod restart_dispatch;
+#[path = "boundary/restart_predecessor.rs"]
+mod restart_predecessor;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/retained_retry.rs"]

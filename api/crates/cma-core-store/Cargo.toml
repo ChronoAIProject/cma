@@ -2972,6 +2972,65 @@ items = [
     "agent_control_lineage::runs_stop",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a pinned Restart belongs to its Agent, and which relay effect came before a new Restart."
+items = [
+    "agent_restart_dispatch",
+    "agent_restart_dispatch::rules",
+    "agent_restart_dispatch::rules::origin_matches",
+    "agent_restart_dispatch::rules::reopen_matches",
+    "agent_restart_dispatch::rules::dispatch_matches",
+    "agent_restart_dispatch::rules::settled_restart",
+    "agent_restart_dispatch::rules::first_open",
+    "agent_restart_dispatch::rules::last_relay",
+    "agent_restart_dispatch::rules::EffectOrigin",
+    "agent_restart_dispatch::rules::RestartEffect",
+    "agent_restart_dispatch::rules::EffectAgent",
+    "agent_restart_dispatch::rules::StoppedRuntime",
+    "agent_restart_dispatch::rules::OpenPlace",
+    "agent_restart_dispatch::rules::OpenWitness",
+    "agent_restart_dispatch::rules::OpenProof",
+    "agent_restart_dispatch::rules::RelayEffect",
+    "agent_restart_dispatch::PinnedRestartDispatch::request",
+    "agent_restart_dispatch::PinnedRestartDispatch::matches",
+    "agent_restart_dispatch::relay_predecessor",
+    "agent_restart_dispatch::decode_field",
+    "agent_restart_dispatch::PinnedRestartDispatch",
+    "agent_restart_dispatch::RestartRelayPredecessor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which Stop a Restart consumed, and whether that Restart still runs for its Agent."
+items = [
+    "agent_restart_predecessor",
+    "agent_restart_predecessor::rules",
+    "agent_restart_predecessor::rules::times_ordered",
+    "agent_restart_predecessor::rules::same_evidence",
+    "agent_restart_predecessor::rules::record_admitted",
+    "agent_restart_predecessor::rules::record_matches",
+    "agent_restart_predecessor::rules::stop_consumed",
+    "agent_restart_predecessor::rules::consumed_operation",
+    "agent_restart_predecessor::rules::later_control",
+    "agent_restart_predecessor::rules::record_standing",
+    "agent_restart_predecessor::rules::later_runtime",
+    "agent_restart_predecessor::rules::restart_source",
+    "agent_restart_predecessor::rules::StopEvidence",
+    "agent_restart_predecessor::rules::LaterRuntime",
+    "agent_restart_predecessor::rules::RestartOrigin",
+    "agent_restart_predecessor::rules::AcceptedRestart",
+    "agent_restart_predecessor::rules::ConsumedStop",
+    "agent_restart_predecessor::rules::RestartRecord",
+    "agent_restart_predecessor::rules::RestartAgent",
+    "agent_restart_predecessor::rules::RecordStanding",
+    "agent_restart_predecessor::predecessor_fields",
+    "agent_restart_predecessor::matches_acceptance",
+    "agent_restart_predecessor::qualified_restart_source",
+    "agent_restart_predecessor::read_control_receipts",
+    "agent_restart_predecessor::validate_predecessor",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

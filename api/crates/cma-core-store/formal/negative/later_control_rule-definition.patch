@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules_spec.rs
++++ b/src/agent_restart_predecessor/rules_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn later_control_rule(control: Option<(i64, &str)>, revision: i64, operation: &str, result: bool) -> bool {
+-    result <==> (control is Some ==> revision < (control->0).0 && (control->0).1@ != operation@)
++    result ==> (control is Some ==> revision < (control->0).0 && (control->0).1@ != operation@)
+ }
