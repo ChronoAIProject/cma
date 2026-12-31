@@ -1,16 +1,21 @@
-//! Bounded retirement of inactive Agent receivers.
+//! Bounded retirement of Agent receivers.
+
+pub mod cooperative_handoff;
 
 use crate::{
-    receiver::{receiver_retry_batch, RETRIES_PER_PASS},
-    receiver_maintenance::{inactive_retirement_observation, ReceiverRetirementFacts},
+    receiver::{RETRIES_PER_PASS, receiver_custody_retry, receiver_retry_batch},
+    receiver_maintenance::{
+        ReceiverRetirementFacts, UnconfirmedRetirementCheck, admit_unconfirmed_retirement,
+        inactive_retirement_observation,
+    },
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 use cma_types::AgentId;
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -48,6 +53,61 @@ pub trait InactiveRetirementPort: Sync {
         error: Self::HandoffError,
     ) -> Result<(), OwnershipError>;
     fn clear_timing(&self, authority: &Self::Authority);
+}
+
+/// Observations and effects for recovering an unconfirmed retirement.
+pub trait UnconfirmedRetirementPort: InactiveRetirementPort {
+    fn owned_receivers(&self) -> impl Future<Output = Vec<Arc<Self::Authority>>> + Send;
+    fn observe_retirement(
+        &self,
+        authority: &Self::Authority,
+        check: UnconfirmedRetirementCheck,
+    ) -> bool;
+    fn forget_unconfirmed(
+        &self,
+        authority: &Arc<Self::Authority>,
+    ) -> impl Future<Output = Result<bool, OwnershipError>> + Send;
+    fn contain_unconfirmed_handoff(
+        &self,
+        authority: &Arc<Self::Authority>,
+        error: Self::HandoffError,
+    ) -> Result<(), OwnershipError>;
+}
+
+// formal: blocked — Observe the existing custody gates and execute receiver_retry_batch, receiver_custody_retry and inactive_handoff through the retirement port. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
+pub async fn recover_unconfirmed_retirements<Port: UnconfirmedRetirementPort>(
+    port: &Port,
+    cursor: &AtomicUsize,
+) -> Result<(), OwnershipError> {
+    let unconfirmed: Vec<_> = port
+        .owned_receivers()
+        .await
+        .into_iter()
+        .filter(|authority| {
+            admit_unconfirmed_retirement(|check| port.observe_retirement(authority, check))
+        })
+        .collect();
+    if unconfirmed.is_empty() {
+        return Ok(());
+    }
+
+    let cursor = cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
+    let plan = receiver_retry_batch(cursor, unconfirmed.len()).expect("unconfirmed is nonempty");
+    for authority in unconfirmed.iter().cycle().skip(plan.start).take(plan.count) {
+        if !receiver_custody_retry(port.forget_unconfirmed(authority).await)? {
+            port.clear_timing(authority);
+            continue;
+        }
+        port.detach_owner(authority);
+        match inactive_handoff(port.handoff(authority).await) {
+            InactiveHandoff::ClearTiming => port.clear_timing(authority),
+            InactiveHandoff::KeepTiming => {}
+            InactiveHandoff::Contain(error) => {
+                port.contain_unconfirmed_handoff(authority, error)?
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Rule — Read an Agent only after observing a noncancelled receiver that is not retiring.

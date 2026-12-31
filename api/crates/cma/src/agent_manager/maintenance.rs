@@ -1,12 +1,15 @@
 use super::*;
 use cma_operation_runner::{
-    receiver::{receiver_custody_retry, receiver_retry_batch, RETRIES_PER_PASS},
     receiver_maintenance::{
-        admit_unconfirmed_retirement, inactive_retirement_eligible, observe_receiver_handoff,
+        inactive_retirement_eligible, observe_receiver_handoff,
         run_receiver_maintenance, ReceiverHandoffAction, ReceiverMaintenanceStep,
         ReceiverRetirementFacts, UnconfirmedRetirementCheck,
     },
-    retirement::{retire_inactive, InactiveRetirementPort},
+    retirement::{
+        cooperative_handoff::{maintain_handoffs, CooperativeHandoffPort},
+        recover_unconfirmed_retirements, retire_inactive, InactiveRetirementPort,
+        UnconfirmedRetirementPort,
+    },
 };
 use layer2_core::{
     agent_ownership::{Authority, BackgroundHandoffError, OwnershipError, RetirementIntent},
@@ -101,9 +104,11 @@ impl AgentManager {
                             self.containment_times.lock().unwrap().remove(&token);
                         }
                     }
-                    RecoverUnconfirmed => self.recover_unconfirmed_retirements().await?,
+                    RecoverUnconfirmed => {
+                        recover_unconfirmed_retirements(self, &self.unconfirmed_cursor).await?;
+                    }
                     MaintainHandoffs => {
-                        self.maintain_handoffs(std::mem::take(&mut candidates))
+                        maintain_handoffs(self, std::mem::take(&mut candidates))
                             .await?;
                     }
                 }
@@ -111,115 +116,6 @@ impl AgentManager {
             },
         )
         .await
-    }
-
-    async fn maintain_handoffs(
-        &self,
-        candidates: Vec<Arc<Authority>>,
-    ) -> Result<(), OwnershipError> {
-        let cancelled = self.coordinator.cancelled_receivers().await;
-        for authority in cancelled.into_iter().chain(candidates) {
-            if authority.receiver_cancelled() {
-                self.registry.detach_owner(&authority.token);
-                // A failed receiver remains fenced and is retried independently
-                // of healthy owners. Only confirmed revocation releases a lease.
-                if self
-                    .handoff_receiver(&authority)
-                    .await
-                    .map_err(BackgroundHandoffError::into_ownership_error)?
-                {
-                    self.containment_times
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token);
-                }
-                continue;
-            }
-            if !authority.is_current() {
-                continue;
-            }
-            let observed = tokio::time::timeout(
-                Duration::from_secs(2),
-                self.store.get_agent(&authority.token.agent_id),
-            )
-            .await;
-            let Ok(Ok(agent)) = observed else {
-                continue;
-            };
-            if !self.cooperative_retirement_eligible(&authority, agent.as_ref()) {
-                continue;
-            }
-            self.release_displaced_lease(&authority, agent.as_ref())
-                .await;
-            self.registry.detach_owner(&authority.token);
-            match self.handoff_receiver(&authority).await {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(error) => {
-                    self.contained
-                        .contain("current_handoff", &authority, error)?;
-                    continue;
-                }
-            }
-            self.containment_times
-                .lock()
-                .unwrap()
-                .remove(&authority.token);
-        }
-        Ok(())
-    }
-
-    async fn recover_unconfirmed_retirements(&self) -> Result<(), OwnershipError> {
-        let unconfirmed: Vec<_> = self
-            .coordinator
-            .owned()
-            .await
-            .into_iter()
-            .filter(|authority| {
-                admit_unconfirmed_retirement(|check| match check {
-                    UnconfirmedRetirementCheck::Retiring => authority.is_retiring(),
-                    UnconfirmedRetirementCheck::Cancelled => authority.receiver_cancelled(),
-                    UnconfirmedRetirementCheck::Current => authority.is_current(),
-                    UnconfirmedRetirementCheck::Unpublished => authority.is_unpublished(),
-                    UnconfirmedRetirementCheck::Contained => self.contained.contains(authority),
-                })
-            })
-            .collect();
-        if unconfirmed.is_empty() {
-            return Ok(());
-        }
-        let cursor = self
-            .unconfirmed_cursor
-            .fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
-        let plan = receiver_retry_batch(cursor, unconfirmed.len()).expect("unconfirmed is nonempty");
-        for authority in unconfirmed.iter().cycle().skip(plan.start).take(plan.count) {
-            let observed = self
-                .coordinator
-                .forget_unconfirmed_retirement(authority)
-                .await;
-            if !receiver_custody_retry(observed)? {
-                self.containment_times
-                    .lock()
-                    .unwrap()
-                    .remove(&authority.token);
-                continue;
-            }
-            self.registry.detach_owner(&authority.token);
-            match self.handoff_receiver(authority).await {
-                Ok(true) => {
-                    self.containment_times
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token);
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    self.contained
-                        .contain("unconfirmed_retirement", authority, error)?;
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -296,6 +192,74 @@ impl InactiveRetirementPort for AgentManager {
     // formal: blocked — Remove timings for the confirmed owner under the existing lock. | retirement::inactive_retirement_preserves_effect_order
     fn clear_timing(&self, authority: &Authority) {
         self.containment_times.lock().unwrap().remove(&authority.token);
+    }
+}
+
+impl CooperativeHandoffPort for AgentManager {
+    // formal: blocked — Borrow the coordinator's cancelled receiver list under its lock. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    async fn cancelled_receivers(&self) -> Vec<Arc<Authority>> {
+        self.coordinator.cancelled_receivers().await
+    }
+
+    // formal: blocked — Sample current custody only when the Runner requests it. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    fn owner_is_current(&self, authority: &Authority) -> bool {
+        authority.is_current()
+    }
+
+    // formal: blocked — Apply the existing timed retirement rule to the selected authority and Store observation. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    fn cooperative_retirement_eligible(&self, authority: &Authority, agent: Option<&Agent>) -> bool {
+        AgentManager::cooperative_retirement_eligible(self, authority, agent)
+    }
+
+    // formal: blocked — Await release of the exact displaced lease through the existing Store adapter. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    async fn release_displaced_lease(&self, authority: &Authority, agent: Option<&Agent>) {
+        AgentManager::release_displaced_lease(self, authority, agent).await;
+    }
+
+    // formal: blocked — Offer the original error and authority to containment under its existing label. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    fn contain_cooperative_handoff(
+        &self,
+        authority: &Arc<Authority>,
+        error: BackgroundHandoffError,
+    ) -> Result<(), OwnershipError> {
+        self.contained.contain("current_handoff", authority, error)
+    }
+
+    // formal: blocked — Preserve the legacy ownership error mapping for failed cancelled handoff. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
+    fn handoff_ownership_error(&self, error: BackgroundHandoffError) -> OwnershipError {
+        error.into_ownership_error()
+    }
+}
+
+impl UnconfirmedRetirementPort for AgentManager {
+    // formal: blocked — Read the coordinator's current receiver list under its lock. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
+    async fn owned_receivers(&self) -> Vec<Arc<Authority>> {
+        self.coordinator.owned().await
+    }
+
+    // formal: blocked — Sample only the authority or containment observation requested by admit_unconfirmed_retirement. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
+    fn observe_retirement(&self, authority: &Authority, check: UnconfirmedRetirementCheck) -> bool {
+        match check {
+            UnconfirmedRetirementCheck::Retiring => authority.is_retiring(),
+            UnconfirmedRetirementCheck::Cancelled => authority.receiver_cancelled(),
+            UnconfirmedRetirementCheck::Current => authority.is_current(),
+            UnconfirmedRetirementCheck::Unpublished => authority.is_unpublished(),
+            UnconfirmedRetirementCheck::Contained => self.contained.contains(authority),
+        }
+    }
+
+    // formal: blocked — Await the coordinator's existing custody read and forward its exact result. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
+    async fn forget_unconfirmed(&self, authority: &Arc<Authority>) -> Result<bool, OwnershipError> {
+        self.coordinator.forget_unconfirmed_retirement(authority).await
+    }
+
+    // formal: blocked — Apply containment with the original label and handoff error. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
+    fn contain_unconfirmed_handoff(
+        &self,
+        authority: &Arc<Authority>,
+        error: BackgroundHandoffError,
+    ) -> Result<(), OwnershipError> {
+        self.contained.contain("unconfirmed_retirement", authority, error)
     }
 }
 

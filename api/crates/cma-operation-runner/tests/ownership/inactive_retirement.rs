@@ -1,16 +1,18 @@
 use cma_operation_runner::{
-    receiver_maintenance::ReceiverRetirementFacts,
+    receiver_maintenance::{ReceiverRetirementFacts, UnconfirmedRetirementCheck},
     retirement::{
-        inactive_handoff, inactive_retirement_may_read, retire_inactive, InactiveHandoff,
-        InactiveRetirementPort,
+        InactiveHandoff, InactiveRetirementPort, UnconfirmedRetirementPort,
+        cooperative_handoff::{CooperativeHandoffPort, maintain_handoffs},
+        inactive_handoff, inactive_retirement_may_read, recover_unconfirmed_retirements,
+        retire_inactive,
     },
 };
 use cma_sandbox_domain::{ownership::OwnershipError, status::AgentStatus};
 use cma_types::AgentId;
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -39,6 +41,13 @@ fn inactive_handoff_preserves_confirmation_and_error() {
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
     Retain(Vec<String>),
+    Owned,
+    Cancelled,
+    Observe(String, UnconfirmedRetirementCheck),
+    Forget(String),
+    Current(String),
+    Eligible(String, Option<AgentStatus>),
+    Release(String, Option<AgentStatus>),
     Read(String),
     Due(String, bool),
     Detach(String),
@@ -50,6 +59,7 @@ enum Event {
 #[derive(Default)]
 struct RecordingPort {
     events: Mutex<Vec<Event>>,
+    owned: Vec<Arc<RecordedAuthority>>,
 }
 
 impl RecordingPort {
@@ -130,7 +140,7 @@ impl InactiveRetirementPort for RecordingPort {
         self.record(Event::Handoff(id.0.clone()));
         match id.as_str() {
             "pending" => Ok(false),
-            "refused" => Err("unconfirmed stop"),
+            "refused" | "cancelled-error" => Err("unconfirmed stop"),
             _ => Ok(true),
         }
     }
@@ -147,6 +157,269 @@ impl InactiveRetirementPort for RecordingPort {
     fn clear_timing(&self, owner: &RecordedAuthority) {
         self.record(Event::Clear(owner.id.0.clone()));
     }
+}
+
+impl UnconfirmedRetirementPort for RecordingPort {
+    async fn owned_receivers(&self) -> Vec<Arc<RecordedAuthority>> {
+        self.record(Event::Owned);
+        self.owned.clone()
+    }
+
+    fn observe_retirement(
+        &self,
+        authority: &RecordedAuthority,
+        check: UnconfirmedRetirementCheck,
+    ) -> bool {
+        self.record(Event::Observe(authority.id.0.clone(), check));
+        match check {
+            UnconfirmedRetirementCheck::Retiring => authority.retiring,
+            UnconfirmedRetirementCheck::Cancelled => authority.cancelled,
+            UnconfirmedRetirementCheck::Current
+            | UnconfirmedRetirementCheck::Unpublished
+            | UnconfirmedRetirementCheck::Contained => false,
+        }
+    }
+
+    async fn forget_unconfirmed(
+        &self,
+        authority: &Arc<RecordedAuthority>,
+    ) -> Result<bool, OwnershipError> {
+        self.record(Event::Forget(authority.id.0.clone()));
+        match authority.id.as_str() {
+            "forgotten" => Ok(true),
+            "unavailable" => Err(OwnershipError::Unavailable("store offline".into())),
+            "definitive" => Err(OwnershipError::Stale),
+            _ => Ok(false),
+        }
+    }
+
+    fn contain_unconfirmed_handoff(
+        &self,
+        authority: &Arc<RecordedAuthority>,
+        error: &'static str,
+    ) -> Result<(), OwnershipError> {
+        self.contain_handoff_failure(authority, error)
+    }
+}
+
+impl CooperativeHandoffPort for RecordingPort {
+    async fn cancelled_receivers(&self) -> Vec<Arc<RecordedAuthority>> {
+        self.record(Event::Cancelled);
+        self.owned
+            .iter()
+            .filter(|owner| owner.cancelled)
+            .cloned()
+            .collect()
+    }
+
+    fn owner_is_current(&self, authority: &RecordedAuthority) -> bool {
+        self.record(Event::Current(authority.id.0.clone()));
+        authority.id.as_str() != "stale"
+    }
+
+    fn cooperative_retirement_eligible(
+        &self,
+        authority: &RecordedAuthority,
+        agent: Option<&AgentStatus>,
+    ) -> bool {
+        self.record(Event::Eligible(authority.id.0.clone(), agent.copied()));
+        authority.id.as_str() != "ineligible"
+    }
+
+    async fn release_displaced_lease(
+        &self,
+        authority: &RecordedAuthority,
+        agent: Option<&AgentStatus>,
+    ) {
+        self.record(Event::Release(authority.id.0.clone(), agent.copied()));
+    }
+
+    fn contain_cooperative_handoff(
+        &self,
+        authority: &Arc<RecordedAuthority>,
+        error: &'static str,
+    ) -> Result<(), OwnershipError> {
+        self.contain_handoff_failure(authority, error)
+    }
+
+    fn handoff_ownership_error(&self, error: &'static str) -> OwnershipError {
+        OwnershipError::Unavailable(error.into())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cooperative_handoff_keeps_cancelled_and_current_paths_separate() {
+    use Event::*;
+
+    let owner = |id: &str| {
+        Arc::new(RecordedAuthority {
+            id: AgentId(id.into()),
+            cancelled: id.starts_with("cancelled"),
+            retiring: false,
+        })
+    };
+    let cancelled_error = RecordingPort {
+        owned: vec![owner("cancelled-error")],
+        ..RecordingPort::default()
+    };
+    assert_eq!(
+        maintain_handoffs(&cancelled_error, vec![owner("after")]).await,
+        Err(OwnershipError::Unavailable("unconfirmed stop".into()))
+    );
+    assert_eq!(
+        cancelled_error.events.into_inner().unwrap(),
+        vec![
+            Cancelled,
+            Detach("cancelled-error".into()),
+            Handoff("cancelled-error".into())
+        ],
+    );
+
+    let port = RecordingPort {
+        owned: vec![owner("cancelled-complete")],
+        ..RecordingPort::default()
+    };
+    let started = Instant::now();
+    let candidates = [
+        "stale",
+        "timeout",
+        "unavailable",
+        "ineligible",
+        "absent",
+        "pending",
+        "refused",
+        "after",
+    ];
+    assert_eq!(
+        maintain_handoffs(&port, candidates.into_iter().map(owner).collect()).await,
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(Instant::now() - started, Duration::from_secs(2));
+    assert_eq!(
+        port.events.into_inner().unwrap(),
+        vec![
+            Cancelled,
+            Detach("cancelled-complete".into()),
+            Handoff("cancelled-complete".into()),
+            Clear("cancelled-complete".into()),
+            Current("stale".into()),
+            Current("timeout".into()),
+            Read("timeout".into()),
+            Current("unavailable".into()),
+            Read("unavailable".into()),
+            Current("ineligible".into()),
+            Read("ineligible".into()),
+            Eligible("ineligible".into(), Some(AgentStatus::Stopped)),
+            Current("absent".into()),
+            Read("absent".into()),
+            Eligible("absent".into(), None),
+            Release("absent".into(), None),
+            Detach("absent".into()),
+            Handoff("absent".into()),
+            Clear("absent".into()),
+            Current("pending".into()),
+            Read("pending".into()),
+            Eligible("pending".into(), Some(AgentStatus::Stopped)),
+            Release("pending".into(), Some(AgentStatus::Stopped)),
+            Detach("pending".into()),
+            Handoff("pending".into()),
+            Current("refused".into()),
+            Read("refused".into()),
+            Eligible("refused".into(), Some(AgentStatus::Stopped)),
+            Release("refused".into(), Some(AgentStatus::Stopped)),
+            Detach("refused".into()),
+            Handoff("refused".into()),
+            Contain("refused".into(), "unconfirmed stop".into()),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn unconfirmed_retirement_keeps_custody_and_handoff_order() {
+    use Event::*;
+    use UnconfirmedRetirementCheck::{Cancelled, Contained, Current, Retiring, Unpublished};
+
+    let cursor = AtomicUsize::new(0);
+    let empty = RecordingPort::default();
+    assert_eq!(
+        recover_unconfirmed_retirements(&empty, &cursor).await,
+        Ok(())
+    );
+    assert_eq!(cursor.load(Ordering::Relaxed), 0);
+    assert_eq!(empty.events.into_inner().unwrap(), vec![Owned]);
+
+    let create_owner = |id: &str| {
+        Arc::new(RecordedAuthority {
+            id: AgentId(id.into()),
+            cancelled: id == "cancelled",
+            retiring: true,
+        })
+    };
+    let inspected = |id: &str| {
+        [Retiring, Cancelled, Current, Unpublished, Contained]
+            .map(|check| Observe(id.into(), check))
+    };
+    let ids = [
+        "forgotten",
+        "unavailable",
+        "pending",
+        "refused",
+        "definitive",
+    ];
+    let port = RecordingPort {
+        owned: ["cancelled"]
+            .into_iter()
+            .chain(ids)
+            .map(create_owner)
+            .collect(),
+        ..RecordingPort::default()
+    };
+    let input = || {
+        [
+            Owned,
+            Observe("cancelled".into(), Retiring),
+            Observe("cancelled".into(), Cancelled),
+        ]
+        .into_iter()
+        .chain(ids.into_iter().flat_map(inspected))
+    };
+    assert_eq!(
+        recover_unconfirmed_retirements(&port, &cursor).await,
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(cursor.load(Ordering::Relaxed), 4);
+    assert_eq!(
+        std::mem::take(&mut *port.events.lock().unwrap()),
+        input()
+            .chain([
+                Forget("forgotten".into()),
+                Clear("forgotten".into()),
+                Forget("unavailable".into()),
+                Detach("unavailable".into()),
+                Handoff("unavailable".into()),
+                Clear("unavailable".into()),
+                Forget("pending".into()),
+                Detach("pending".into()),
+                Handoff("pending".into()),
+                Forget("refused".into()),
+                Detach("refused".into()),
+                Handoff("refused".into()),
+                Contain("refused".into(), "unconfirmed stop".into()),
+            ])
+            .collect::<Vec<_>>(),
+    );
+
+    assert_eq!(
+        recover_unconfirmed_retirements(&port, &cursor).await,
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(cursor.load(Ordering::Relaxed), 8);
+    assert_eq!(
+        port.events.into_inner().unwrap(),
+        input()
+            .chain([Forget("definitive".into())])
+            .collect::<Vec<_>>(),
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -753,6 +753,7 @@ include!("membership_lifecycle_client.rs");
 include!("record_rules_client.rs");
 
 include!("receiver_maintenance_client.rs");
+include!("cooperative_handoff_client.rs");
 
 include!("retry_schedule_client.rs");
 

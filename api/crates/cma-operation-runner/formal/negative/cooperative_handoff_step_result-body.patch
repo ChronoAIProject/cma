@@ -1,0 +1,5 @@
+--- a/src/retirement/cooperative_handoff.rs
++++ b/src/retirement/cooperative_handoff.rs
+@@ -56,1 +56,1 @@
+-        CooperativeAuthority::Cancelled(true) => CooperativeHandoffStep::DetachCancelled,
++        CooperativeAuthority::Cancelled(true) => CooperativeHandoffStep::ObserveCurrent,

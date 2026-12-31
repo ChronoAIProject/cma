@@ -1,0 +1,5 @@
+--- a/src/retirement/cooperative_handoff.rs
++++ b/src/retirement/cooperative_handoff.rs
+@@ -71,1 +71,1 @@
+-        Ok(Ok(agent)) => Some(agent),
++        Ok(Ok(_)) => Some(None),
