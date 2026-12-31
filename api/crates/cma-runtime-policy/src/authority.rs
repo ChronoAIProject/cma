@@ -145,7 +145,7 @@ pub fn installed_key_set(
             has_retry = true;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = offered@.take(i as int + 1);
             assert(prefix.drop_last() =~= offered@.take(i as int));
             assert(prefix.last() == key);
@@ -155,7 +155,7 @@ pub fn installed_key_set(
         i += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(offered@.take(i as int) =~= offered@); }
+    ::vstd::prelude::proof! { assert(offered@.take(i as int) =~= offered@); }
     crate::rules::valid_key_set(retained, has_retry, equal_policy_keys(&active, catalog))
 }
 
@@ -177,6 +177,6 @@ pub fn equal_policy_keys(left: &[RuntimeSwitchKey], right: &[RuntimeSwitchKey]) 
         i += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(left@ =~= right@); }
+    ::vstd::prelude::proof! { assert(left@ =~= right@); }
     true
 }
