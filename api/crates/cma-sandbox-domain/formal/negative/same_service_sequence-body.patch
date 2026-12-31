@@ -1,6 +1,6 @@
 --- a/src/credential/service_reaches.rs
 +++ b/src/credential/service_reaches.rs
-@@ -330,5 +330,5 @@
+@@ -475,5 +475,5 @@
      #[cfg(verus_keep_ghost)]
      ::vstd::prelude::proof! { assert(scope@.take(index as int) =~= scope@); }
 -    result

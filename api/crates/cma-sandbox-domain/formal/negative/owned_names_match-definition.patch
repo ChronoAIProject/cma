@@ -1,6 +1,6 @@
 --- a/src/credential/service_reaches_spec.rs
 +++ b/src/credential/service_reaches_spec.rs
-@@ -170,5 +170,5 @@
+@@ -45,5 +45,5 @@
  pub open spec fn owned_names_match(owned: Seq<ServiceId>, borrowed: Seq<&str>) -> bool {
      &&& owned.len() == borrowed.len()
 -    &&& forall |i: int| 0 <= i < owned.len() ==> (#[trigger] owned[i]).0@ == borrowed[i]@
