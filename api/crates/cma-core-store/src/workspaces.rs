@@ -319,15 +319,16 @@ pub fn shard_ids(scope: &WorkScope<'_>) -> Vec<i32> {
     scope.buckets.iter().copied().map(i32::from).collect()
 }
 
-struct OriginColumns<'a> {
-    name: &'static str,
-    index: Option<u16>,
-    launch: Option<&'a str>,
-    operation: Option<&'a str>,
+/// The stored name of an origin and its own identity.
+pub(crate) struct OriginColumns<'a> {
+    pub(crate) name: &'static str,
+    pub(crate) index: Option<u16>,
+    pub(crate) launch: Option<&'a str>,
+    pub(crate) operation: Option<&'a str>,
 }
 
 // formal: core — Give every origin its stored name and its own identity column. | Domain enum | Copy the index, the launch or the operation only from the origin that has it. | workspaces::rules::origin_name
-fn origin_columns(origin: &WorkspaceOrigin) -> OriginColumns<'_> {
+pub(crate) fn origin_columns(origin: &WorkspaceOrigin) -> OriginColumns<'_> {
     let (kind, index, launch, operation) = match origin {
         WorkspaceOrigin::Manual => (OriginKind::Manual, None, None, None),
         WorkspaceOrigin::SandboxProfile { index } => {

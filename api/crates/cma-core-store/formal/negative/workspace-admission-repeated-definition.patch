@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    repeats <==> same_owner_and_profile(stored, requested) && (reserved is Some ==> {
++    repeats ==> same_owner_and_profile(stored, requested) && (reserved is Some ==> {
+         &&& reserved->Some_0.1

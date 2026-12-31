@@ -1,0 +1,6 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -125,3 +125,2 @@
+             same_profile
+-                && same_content
+                 && stored.id == id

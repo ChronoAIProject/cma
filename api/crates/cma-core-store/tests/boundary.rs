@@ -1275,6 +1275,8 @@ mod workspace_removal_preparation;
 mod workspace_due_page;
 #[path = "boundary/workspace_operation_custody.rs"]
 mod workspace_operation_custody;
+#[path = "boundary/workspace_admission.rs"]
+mod workspace_admission;
 #[path = "boundary/active_receiver.rs"]
 mod active_receiver;
 

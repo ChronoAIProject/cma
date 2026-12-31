@@ -5,8 +5,7 @@ use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind},
-    Sandbox, SandboxEvent, SandboxOrigin, SandboxReviveCause, SandboxStatus, Workspace,
-    WorkspaceOrigin,
+    Sandbox, SandboxEvent, SandboxOrigin, SandboxReviveCause, Workspace, WorkspaceOrigin,
 };
 use layer2_core::WorkspaceId;
 use mongodb::{
@@ -20,8 +19,18 @@ use crate::work_schema::envelope::query;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_operation_custody::{initial_workspace_lease, lease_bson};
 use crate::workspace_prepare_recovery::RecoveryPort;
-use crate::workspaces::{read_workspace, workspace_document};
+use crate::workspaces::{origin_columns, read_workspace, workspace_document};
+use crate::worktrees::rules::cas_matched_one;
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+
+pub mod rules;
+use rules::{
+    admission_is_committed, admission_is_fresh, admission_is_repeated, earlier_admission,
+    insert_failure, name_is_free, origin_belongs_to_operation, parent_effect,
+    published_profile_is_read, workspace_limit_refusal, AdmissionKind, AdmittedIdentity,
+    CreationCause, EarlierAdmission, InsertFailure, LifecycleOrigin, ParentEffect,
+    SubmittedWorkspace,
+};
 
 /// A new Workspace with everything that its transaction wrote, or the one of an earlier admission.
 pub enum AdmissionReceipt {
@@ -107,6 +116,7 @@ pub trait AdmissionPort: RecoveryPort {
     ) -> BoxFuture<'a, Result<Option<SandboxEvent>, SandboxStoreError>>;
 }
 
+// formal: core — Admit the Workspace in the transaction of its caller, in the original order of checks. | MongoDB session, Workspace and Sandbox aggregates | The aggregates decide which Sandbox accepts a Workspace, its lineage and its Profile slot. The port compares the binding, the claim, the Profile, the budget and the prepared Workspace. Also decided by workspace_admission::rules::admission_is_repeated, workspace_admission::rules::origin_belongs_to_operation, workspace_admission::rules::published_profile_is_read, workspace_admission::rules::name_is_free, workspace_admission::rules::workspace_limit_refusal, workspace_admission::rules::parent_effect, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_admission::rules::earlier_admission
 pub async fn apply_admission<P: AdmissionPort>(
     store: &CoreStore,
     port: &P,
@@ -147,69 +157,49 @@ pub async fn apply_admission<P: AdmissionPort>(
     });
     let candidate = pinned_candidate.as_ref().unwrap_or(candidate);
 
-    if store.workspace_rows().find_one(doc! {
+    let cleanup = store.workspace_rows().find_one(doc! {
         "owned_workspace_cleanup_admission_v1":{"$exists":true},
         "$and":[{"$or":[{"sandbox_id":candidate.sandbox_id.as_str()},{"record.sandbox_id":candidate.sandbox_id.as_str()}]},
             {"$or":[{"name":&candidate.name},{"record.name":&candidate.name},{"path":&candidate.path},{"record.path":&candidate.path}]}]
-    }).session(&mut *session).await.map_err(ApplyError::Driver)?.is_some() {
+    }).session(&mut *session).await.map_err(ApplyError::Driver)?;
+    if !name_is_free(cleanup.map(|_| ())) {
         return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNameConflict));
     }
-    if admission.kind != WorkspaceAdmissionKind::Manual {
-        let origin_filter = match &candidate.origin {
-            WorkspaceOrigin::SandboxProfile { index } => doc! {
-                "sandbox_id": candidate.sandbox_id.as_str(),
-                "origin_type": "sandbox_profile",
-                "origin_index": i64::from(*index),
-            },
-            WorkspaceOrigin::Trigger { launch_id } => doc! {
-                "sandbox_id": candidate.sandbox_id.as_str(),
-                "origin_type": "trigger",
-                "origin_launch_id": launch_id,
-            },
-            WorkspaceOrigin::Lifecycle { operation_id } => doc! {
-                "sandbox_id": candidate.sandbox_id.as_str(),
-                "origin_type": "lifecycle",
-                "origin_operation_id": operation_id,
-            },
-            WorkspaceOrigin::Manual => {
-                return Err(ApplyError::Domain(
-                    SandboxStoreError::WorkspaceOriginConflict,
-                ));
-            }
-        };
-        if let Some(document) = store
+    let origin = origin_kind(&candidate.origin);
+    let kind = admission_kind(admission.kind);
+    let earlier = match earlier_admission(kind, origin) {
+        EarlierAdmission::Skip => None,
+        EarlierAdmission::Refuse => {
+            return Err(ApplyError::Domain(
+                SandboxStoreError::WorkspaceOriginConflict,
+            ));
+        }
+        EarlierAdmission::Read => store
             .workspace_rows()
-            .find_one(query(origin_filter))
+            .find_one(query(origin_filter(candidate)))
             .session(&mut *session)
             .await
-            .map_err(ApplyError::Driver)?
-        {
-            let existing = read_workspace(&document).map_err(ApplyError::Domain)?;
-            return if same_profile_origin(&existing, candidate)
-                && cold_workspace_id.as_ref().is_none_or(|id| {
-                    &existing.id == id
-                        && existing.profile == candidate.profile
-                        && existing.name == candidate.name
-                        && existing.path == candidate.path
-                }) {
-                Ok(AdmissionReceipt::Existing(existing))
-            } else {
-                Err(ApplyError::Domain(
-                    SandboxStoreError::WorkspaceOriginConflict,
-                ))
-            };
-        }
+            .map_err(ApplyError::Driver)?,
+    };
+    if let Some(document) = earlier {
+        let existing = read_workspace(&document).map_err(ApplyError::Domain)?;
+        let reserved = cold_workspace_id
+            .as_ref()
+            .map(|id| (id.as_str(), existing.profile == candidate.profile));
+        return if admission_is_repeated(
+            admitted_identity(&existing),
+            admitted_identity(candidate),
+            reserved,
+        ) {
+            Ok(AdmissionReceipt::Existing(existing))
+        } else {
+            Err(ApplyError::Domain(
+                SandboxStoreError::WorkspaceOriginConflict,
+            ))
+        };
     }
     if let Some((operation, token)) = lifecycle {
-        let origin_matches = match &candidate.origin {
-            WorkspaceOrigin::Lifecycle { operation_id } => operation_id == operation,
-            WorkspaceOrigin::SandboxProfile { index: 0 } => matches!(
-                &sandbox.origin, SandboxOrigin::Lifecycle { operation_id }
-                if operation_id == operation
-            ),
-            _ => false,
-        };
-        if !origin_matches {
+        if !origin_belongs_to_operation(lifecycle_origin(candidate, &sandbox), operation) {
             return Err(ApplyError::Domain(
                 SandboxStoreError::WorkspaceOriginConflict,
             ));
@@ -223,15 +213,14 @@ pub async fn apply_admission<P: AdmissionPort>(
             )));
         }
     }
-    if catalogue {
-        if matches!(&candidate.origin, WorkspaceOrigin::Trigger { .. })
-            || !port.profile_is_published(candidate, session).await?
-        {
-            port.require_frozen_profile(candidate, &sandbox, session)
-                .await?;
-        }
+    if catalogue
+        && !(published_profile_is_read(origin)
+            && port.profile_is_published(candidate, session).await?)
+    {
+        port.require_frozen_profile(candidate, &sandbox, session)
+            .await?;
     }
-    if store
+    let holder = store
         .workspace_rows()
         .find_one(doc! {
             "sandbox_id": candidate.sandbox_id.as_str(),
@@ -241,17 +230,16 @@ pub async fn apply_admission<P: AdmissionPort>(
         .projection(doc! { "_id": 1 })
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?
-        .is_some()
-    {
+        .map_err(ApplyError::Driver)?;
+    if !name_is_free(holder.map(|_| ())) {
         return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNameConflict));
     }
     let live = port.reserved_workspaces(&sandbox.id, session).await?;
-    if live >= u64::from(sandbox.limits.max_workspaces) {
+    if let Some(live) = workspace_limit_refusal(live, sandbox.limits.max_workspaces) {
         return Err(ApplyError::Domain(
             SandboxStoreError::WorkspaceLimitReached {
                 limit: sandbox.limits.max_workspaces,
-                live: u8::try_from(live).unwrap_or(u8::MAX),
+                live,
             },
         ));
     }
@@ -261,17 +249,17 @@ pub async fn apply_admission<P: AdmissionPort>(
         .await?
         .unwrap_or_else(|| candidate.clone());
     let candidate = &prepared;
-    let cause = match admission.kind {
-        WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
-        _ => SandboxReviveCause::WorkspaceCreation,
-    };
-    let revival_event = match (admission.kind, sandbox.status) {
-        (WorkspaceAdmissionKind::SandboxProfile, _) => None,
-        (_, SandboxStatus::Paused) => Some(Box::new(
-            port.revive_parent(&sandbox, &sandbox_row, admission, cause, session)
-                .await?,
-        )),
-        _ => {
+    let revival_event = match parent_effect(kind, sandbox.status) {
+        ParentEffect::Keep => None,
+        ParentEffect::Revive(cause) => {
+            let cause = revive_cause(cause);
+            Some(Box::new(
+                port.revive_parent(&sandbox, &sandbox_row, admission, cause, session)
+                    .await?,
+            ))
+        }
+        ParentEffect::RecordActivity(cause) => {
+            let cause = revive_cause(cause);
             let mut next = sandbox.clone();
             next.record_creation_admission(cause, admission.event_at.clone(), None)
                 .map_err(|error| {
@@ -292,7 +280,7 @@ pub async fn apply_admission<P: AdmissionPort>(
                 .session(&mut *session)
                 .await
                 .map_err(ApplyError::Driver)?;
-            if updated.matched_count != 1 {
+            if !cas_matched_one(updated.matched_count) {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
             port.record_usage(&next, sandbox.revision, session).await?;
@@ -320,6 +308,7 @@ pub async fn apply_admission<P: AdmissionPort>(
 }
 
 /// `retirement` names the field of a retirement that has begun.
+// formal: core — Raise the admission fence of a Sandbox that neither a cleanup nor a retirement holds. | MongoDB session | The filter binds the row, and an unmatched row is a Sandbox that is not ready. | worktrees::rules::cas_matched_one
 pub async fn lock_admission_parent(
     store: &CoreStore,
     sandbox_id: &str,
@@ -340,42 +329,33 @@ pub async fn lock_admission_parent(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    if locked.matched_count == 1 {
+    if cas_matched_one(locked.matched_count) {
         Ok(())
     } else {
         Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady))
     }
 }
 
+// formal: core — Refuse a Workspace that is not new. | Workspace aggregate | The aggregate tells whether nobody has begun to prepare it. | workspace_admission::rules::admission_is_fresh
 pub fn validate_fresh(
     workspace: &Workspace,
     kind: WorkspaceAdmissionKind,
 ) -> Result<(), SandboxStoreError> {
-    let origin_matches = matches!(
-        (&workspace.origin, kind),
-        (WorkspaceOrigin::Manual, WorkspaceAdmissionKind::Manual)
-            | (
-                WorkspaceOrigin::Lifecycle { .. },
-                WorkspaceAdmissionKind::Lifecycle
-            )
-            | (
-                WorkspaceOrigin::SandboxProfile { .. },
-                WorkspaceAdmissionKind::SandboxProfile
-            )
-            | (
-                WorkspaceOrigin::Trigger { .. },
-                WorkspaceAdmissionKind::Trigger
-            )
-    );
-    if !origin_matches
-        || workspace.revision != 1
-        || !workspace.is_unclaimed_initial_prepare()
-        || workspace.operation_lease().is_some()
-        || workspace.resolved_commit.is_some()
-        || workspace.ready_at.is_some()
-        || workspace.failed.is_some()
-        || workspace.removed_at.is_some()
-    {
+    let submitted = SubmittedWorkspace {
+        origin: origin_kind(&workspace.origin),
+        kind: admission_kind(kind),
+        revision: workspace.revision,
+        unclaimed: workspace.is_unclaimed_initial_prepare(),
+        operation_fence: workspace.operation_lease().map(|lease| lease.op_fence),
+        commit: workspace.resolved_commit.as_deref(),
+        ready_at: workspace.ready_at.as_deref(),
+        failure: workspace
+            .failed
+            .as_ref()
+            .map(|failure| failure.class.as_str()),
+        removed_at: workspace.removed_at.as_deref(),
+    };
+    if !admission_is_fresh(submitted) {
         return Err(SandboxStoreError::InvalidTransaction(
             "workspace admission is not a fresh preparing aggregate",
         ));
@@ -383,23 +363,89 @@ pub fn validate_fresh(
     Ok(())
 }
 
-fn same_profile_origin(existing: &Workspace, candidate: &Workspace) -> bool {
-    existing.owner == candidate.owner
-        && existing.profile.id == candidate.profile.id
-        && existing.profile.revision == candidate.profile.revision
-        && existing.profile.digest == candidate.profile.digest
-}
-
-fn classify_insert(error: mongodb::error::Error) -> ApplyError {
-    if is_duplicate_key(&error) {
-        ApplyError::Domain(SandboxStoreError::Duplicate)
-    } else if is_transient(&error) {
-        ApplyError::Retry(error)
-    } else {
-        ApplyError::Driver(error)
+// formal: core — Name the origin of a Workspace without its payload. | Domain enum | One value for each of the four origins. | workspace_admission::rules::admission_is_fresh
+fn origin_kind(origin: &WorkspaceOrigin) -> AdmissionKind {
+    match origin {
+        WorkspaceOrigin::Manual => AdmissionKind::Manual,
+        WorkspaceOrigin::SandboxProfile { .. } => AdmissionKind::Profile,
+        WorkspaceOrigin::Trigger { .. } => AdmissionKind::Trigger,
+        WorkspaceOrigin::Lifecycle { .. } => AdmissionKind::Lifecycle,
     }
 }
 
+// formal: core — Name the kind of an admission. | Domain enum | One value for each of the four kinds. | workspace_admission::rules::admission_is_fresh
+fn admission_kind(kind: WorkspaceAdmissionKind) -> AdmissionKind {
+    match kind {
+        WorkspaceAdmissionKind::Manual => AdmissionKind::Manual,
+        WorkspaceAdmissionKind::SandboxProfile => AdmissionKind::Profile,
+        WorkspaceAdmissionKind::Trigger => AdmissionKind::Trigger,
+        WorkspaceAdmissionKind::Lifecycle => AdmissionKind::Lifecycle,
+    }
+}
+
+// formal: core — Name the revive cause that the Sandbox records. | Domain enum | One value for each of the two causes. | workspace_admission::rules::parent_effect
+fn revive_cause(cause: CreationCause) -> SandboxReviveCause {
+    match cause {
+        CreationCause::Trigger => SandboxReviveCause::TriggerLaunch,
+        CreationCause::Workspace => SandboxReviveCause::WorkspaceCreation,
+    }
+}
+
+// formal: core — Select an earlier Workspace of this Sandbox by its stored origin columns. | BSON Document | The columns are the ones of workspaces::origin_columns, which gives every origin its name and its own identity. | workspaces::rules::origin_name
+fn origin_filter(candidate: &Workspace) -> Document {
+    let columns = origin_columns(&candidate.origin);
+    let mut filter = doc! {
+        "sandbox_id": candidate.sandbox_id.as_str(),
+        "origin_type": columns.name,
+    };
+    if let Some(index) = columns.index {
+        filter.insert("origin_index", i64::from(index));
+    }
+    if let Some(launch) = columns.launch {
+        filter.insert("origin_launch_id", launch);
+    }
+    if let Some(operation) = columns.operation {
+        filter.insert("origin_operation_id", operation);
+    }
+    filter
+}
+
+// formal: core — Read the operation, the Profile index and the creator of the Sandbox. | Domain enum | Each value comes only from the origin that has it. | workspace_admission::rules::origin_belongs_to_operation
+fn lifecycle_origin<'a>(candidate: &'a Workspace, sandbox: &'a Sandbox) -> LifecycleOrigin<'a> {
+    let columns = origin_columns(&candidate.origin);
+    LifecycleOrigin {
+        operation: columns.operation,
+        profile_index: columns.index,
+        sandbox_operation: match &sandbox.origin {
+            SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+            _ => None,
+        },
+    }
+}
+
+// formal: no decision — Borrow the seven compared fields.
+fn admitted_identity(workspace: &Workspace) -> AdmittedIdentity<'_> {
+    AdmittedIdentity {
+        id: workspace.id.as_str(),
+        owner: workspace.owner.as_str(),
+        profile: workspace.profile.id.as_str(),
+        profile_revision: workspace.profile.revision,
+        profile_digest: &workspace.profile.digest,
+        name: &workspace.name,
+        path: &workspace.path,
+    }
+}
+
+// formal: core — Tell a duplicate, a transient and another driver failure apart. | MongoDB driver | The driver names the duplicate key and the transient label. | workspace_admission::rules::insert_failure
+fn classify_insert(error: mongodb::error::Error) -> ApplyError {
+    match insert_failure(is_duplicate_key(&error), is_transient(&error)) {
+        InsertFailure::Duplicate => ApplyError::Domain(SandboxStoreError::Duplicate),
+        InsertFailure::Retry => ApplyError::Retry(error),
+        InsertFailure::Driver => ApplyError::Driver(error),
+    }
+}
+
+// formal: core — Find the Workspace and the events of an admission after an unknown commit. | MongoDB driver | The event of the Workspace is read only when the Workspace is there. The equality of the aggregate compares the row. | workspace_admission::rules::admission_is_committed
 pub async fn reconcile_admission<P: AdmissionPort>(
     store: &CoreStore,
     port: &P,
@@ -412,20 +458,23 @@ pub async fn reconcile_admission<P: AdmissionPort>(
             event,
             revival_event,
         } => {
-            let revival_matches = match revival_event {
-                Some(event) => port.stored_event(event).await?.is_some(),
-                None => true,
+            let revival = match revival_event {
+                Some(event) => Some(port.stored_event(event).await?.map(|_| ())),
+                None => None,
             };
-            Ok(
-                reconcile_workspace_admission(store, workspace, lease).await?
-                    && port.stored_event(event).await?.is_some()
-                    && revival_matches,
-            )
+            let stored = reconcile_workspace_admission(store, workspace, lease).await?;
+            let created = if stored {
+                port.stored_event(event).await?.map(|_| ())
+            } else {
+                None
+            };
+            Ok(admission_is_committed(stored, created, revival))
         }
         AdmissionReceipt::Existing(workspace) => reconcile_workspace(store, workspace).await,
     }
 }
 
+// formal: no decision — Read the row under its first lease with majority read concern. The equality of the Workspace aggregate compares it.
 async fn reconcile_workspace_admission(
     store: &CoreStore,
     expected: &Workspace,
@@ -444,6 +493,7 @@ async fn reconcile_workspace_admission(
     Ok(actual.as_ref() == Some(expected))
 }
 
+// formal: no decision — Read the row. The equality of the Workspace aggregate compares it.
 pub async fn reconcile_workspace(
     store: &CoreStore,
     expected: &Workspace,

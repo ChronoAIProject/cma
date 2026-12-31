@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -142,3 +142,3 @@
+         (Some(own), _, _) => own == operation,
+-        (None, Some(0), Some(creator)) => creator == operation,
++        (None, _, Some(creator)) => creator == operation,
+         _ => false,

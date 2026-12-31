@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn committed_admission_rule(workspace: bool, created: Option<()>, revival: Option<Option<()>>, committed: bool) -> bool {
+-    committed <==> workspace && created is Some && revival != Some(None::<()>)
++    committed ==> workspace && created is Some && revival != Some(None::<()>)
+ }

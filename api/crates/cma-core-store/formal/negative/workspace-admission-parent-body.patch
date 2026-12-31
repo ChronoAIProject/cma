@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -175,3 +175,3 @@
+     let cause = match kind {
+-        AdmissionKind::Profile => return ParentEffect::Keep,
++        AdmissionKind::Profile => CreationCause::Workspace,
+         AdmissionKind::Trigger => CreationCause::Trigger,
