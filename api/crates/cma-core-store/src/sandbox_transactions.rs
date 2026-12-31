@@ -16,6 +16,7 @@ pub mod pause_source;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
+pub mod image_update_admission;
 pub mod launch_repair_receipt;
 #[doc(hidden)]
 pub mod image_update_permit;
