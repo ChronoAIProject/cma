@@ -48,6 +48,7 @@ mod first_message_shape_client;
 mod provenance_comparison_client;
 mod provisioning_client;
 mod profile_snapshot_client;
+mod profile_connections_client;
 mod original_open_receipt_client;
 mod home_restore_custody_client;
 mod migration_window_client;

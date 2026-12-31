@@ -9,13 +9,15 @@ use super::sandbox::{ModelAccess, SandboxProfileContent};
 impl SandboxProfileContent {
     /// Existing published revisions may contain a model service in the old
     /// service picker. Interpret it without rewriting the immutable revision.
+    // formal: core — Select the actual service scopes in their original order, then copy the chosen IDs. | profiles::connection_rules::integration_service_names
     pub fn integration_connection_services(&self) -> Vec<ServiceId> {
-        let provider = self.agent_provider.connection_services();
-        self.service_scopes()
-            .iter()
-            .filter(|service| !provider.contains(service.as_str()))
-            .cloned()
-            .collect()
+        super::connection_rules::integration_service_names(
+            self.service_scopes(),
+            self.agent_provider.connection_services(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
     }
 
     /// A stable sequence lets the browser finish service integrations first,

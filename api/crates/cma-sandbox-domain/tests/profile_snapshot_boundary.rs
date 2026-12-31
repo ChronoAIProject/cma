@@ -211,3 +211,26 @@ fn sandbox_capacity_reports_the_first_invalid_field() {
     content.workspace_profiles[0].revision = 1;
     assert_eq!(content.validate(bounds), Ok(()));
 }
+
+#[test]
+fn profile_integration_filters_provider_without_reordering() {
+    use cma_types::ServiceId;
+
+    let mut content = sandbox_content();
+    let provider = content.agent_provider.connection_services();
+    content.service_scopes = [
+        "second",
+        provider.managed,
+        "first",
+        provider.subscription,
+        "second",
+        provider.legacy_managed,
+    ]
+    .into_iter()
+    .map(ServiceId::new)
+    .collect();
+    assert_eq!(
+        content.integration_connection_services(),
+        ["second", "first", "second"].map(ServiceId::new)
+    );
+}

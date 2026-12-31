@@ -2023,6 +2023,8 @@ items = [
     "profiles::SandboxProfileContent::credential_services",
     "profiles::SandboxProfileContent::environment_variables",
     "profiles::SandboxProfileContent::integration_connection_services",
+    "profiles::connection_rules",
+    "profiles::connection_rules::integration_service_names",
     "profiles::SandboxProfileContent::max_agents_per_workspace",
     "profiles::SandboxProfileContent::max_workspaces",
     "profiles::SandboxProfileContent::memory_mib",
