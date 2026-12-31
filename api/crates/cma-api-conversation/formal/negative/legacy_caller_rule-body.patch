@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5486,3 +5486,3 @@
+     while i < capabilities.len() {
+-        if capabilities[i] != grants[i] { return false; }
++        if capabilities[i] == grants[i] { return false; }
+         i += 1;

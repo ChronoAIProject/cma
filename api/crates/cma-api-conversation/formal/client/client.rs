@@ -1,4 +1,8 @@
 use cma_api_conversation::{
+    LegacyRead, legacy_read, legacy_caller, legacy_source, legacy_message_page, legacy_suffix,
+    legacy_turn_visible,
+};
+use cma_api_conversation::{
     run_props, run_user, RunInput, run_input, RunApproval, run_approval, RunCommand, RunWatch,
     run_watch, run_cursor, run_receipt, run_receipt_key, RunReadFailure, run_authority_lost,
     agui_tool_start, agui_title, AguiEnding, agui_ending, AguiLiveKind, agui_live_kind,
@@ -4268,5 +4272,63 @@ verus! {
         assert(disabled == (false, false)); // checks agui_features_rule with check_agui_features in agui_run_rejects_non_profile_fields_before_admission
         let result = agui_features(live);
         assert(result.0 == result.1 && result.0 == live);
+    }
+
+    pub fn check_legacy_read(stream: Option<bool>, start: Option<u64>, include: Option<&str>, id: Option<u64>, paged: Option<bool>, after: Option<u64>) {
+        let invalid = legacy_read(Some(false), None, None, None::<u64>, None, Some(0));
+        assert(invalid == LegacyRead::Query); // checks legacy_read_rule with check_legacy_read in responses_v1_retrieve_checks_options_before_identity_and_output_cursor
+        let missing = legacy_read(None, None, None, None::<u64>, None, Some(0));
+        assert(missing == LegacyRead::Missing);
+        let unpaged = legacy_read(None, None, None, Some(3u64), None, Some(1));
+        assert(unpaged == LegacyRead::Cursor);
+        let initial = legacy_read(None, None, None, Some(3u64), Some(true), None);
+        assert(initial == LegacyRead::Page(3, 0));
+        let result = legacy_read(stream, start, include, id, paged, after);
+        if let LegacyRead::Page(value, from) = result {
+            assert(id == Some(value) && paged == Some(true) && from == after.unwrap_or(0));
+        }
+    }
+
+    pub fn check_legacy_caller(subject: &str, capabilities: &[u8], observed: &str, grants: &[u8]) {
+        let first = [1u8, 2u8];
+        let second = [1u8, 3u8];
+        let changed = legacy_caller("a", &first, "a", &second);
+        assert(first@[1] != second@[1]);
+        assert(!changed); // checks legacy_caller_rule with check_legacy_caller in responses_v1_retrieve_refuses_a_changed_resource_caller
+        let result = legacy_caller(subject, capabilities, observed, grants);
+        assert(result ==> capabilities@.len() == grants@.len() && subject@ == observed@);
+        assert forall|i: int| 0 <= i < capabilities@.len() && result implies #[trigger] capabilities@[i] == grants@[i] by {}
+    }
+
+    pub fn check_legacy_source(agent: &str, turn: u64, seen: &str, declared: Option<u64>) {
+        let wrong = legacy_source("a", 3, "a", Some(4));
+        assert(!wrong); // checks legacy_source_rule with check_legacy_source in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_source(agent, turn, seen, declared);
+        assert(result ==> agent@ == seen@ && declared == Some(turn));
+    }
+
+    pub fn check_legacy_message_page(from: u64, messages: u64, limit: u16) {
+        let oversized = legacy_message_page(1, 2, 9);
+        assert(oversized.is_none()); // checks legacy_message_page_rule with check_legacy_message_page in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let last = legacy_message_page(u64::MAX, u64::MAX, 1);
+        assert(last == Some(u64::MAX));
+        let result = legacy_message_page(from, messages, limit);
+        if let Some(end) = result {
+            assert(from <= end <= messages && end <= from + 1);
+        }
+    }
+
+    pub fn check_legacy_suffix(index: usize) {
+        let first = legacy_suffix(0);
+        assert(first.is_none()); // checks legacy_suffix_rule with check_legacy_suffix in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_suffix(index);
+        assert(index > 0 ==> result == Some(index));
+    }
+
+    pub fn check_legacy_turn_visible(next: Option<usize>, active: bool) {
+        let hidden = legacy_turn_visible(Some(4), true);
+        assert(!hidden); // checks legacy_turn_visible_rule with check_legacy_turn_visible in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_turn_visible(next, active);
+        assert(result == (!active || next is None));
     }
 }

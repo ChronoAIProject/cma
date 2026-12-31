@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5466,3 +5466,3 @@
+ ) -> LegacyRead<T> {
+-    if stream.is_some() || starting_after.is_some() || include.is_some() {
++    if stream.is_none() || starting_after.is_some() || include.is_some() {
+         return LegacyRead::Query;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5508,3 +5508,3 @@
+ pub fn legacy_suffix(index: usize) -> Option<usize> {
+-    if index == 0 { None } else { Some(index) }
++    if index == 1 { None } else { Some(index) }
+ }

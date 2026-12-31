@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2750,3 +2750,3 @@
+             None => index == 0,
+-            Some(suffix) => suffix == index && suffix > 0,
++            Some(suffix) => suffix == index,
+         }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2742,3 +2742,3 @@
+             None => from > messages || !(1 <= limit <= 8),
+-            Some(end) => 1 <= limit <= 8 && from <= messages && end <= messages && from <= end
++            Some(end) => 1 <= limit <= 9 && from <= messages && end <= messages && from <= end
+                 && end as int <= from as int + 1 && (end == messages || end as int == from as int + 1),

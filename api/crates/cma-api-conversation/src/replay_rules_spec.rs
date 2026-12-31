@@ -2711,4 +2711,48 @@ verus! {
     pub open spec fn agui_features_rule(live: bool, result: (bool, bool)) -> bool {
         result.0 == live && result.1 == live
     }
+
+    pub open spec fn legacy_read_rule<T>(
+        stream: Option<bool>, starting_after: Option<u64>, include: Option<&str>,
+        id: Option<T>, paged: Option<bool>, after: Option<u64>, result: LegacyRead<T>,
+    ) -> bool {
+        let supported = stream is None && starting_after is None && include is None;
+        match result {
+            LegacyRead::Query => !supported,
+            LegacyRead::Missing => supported && id is None,
+            LegacyRead::Cursor => supported && id is Some && paged != Some(true) && after is Some,
+            LegacyRead::Full(value) => supported && id == Some(value) && paged != Some(true) && after is None,
+            LegacyRead::Page(value, start) => supported && id == Some(value) && paged == Some(true)
+                && (after is None ==> start == 0) && (after is Some ==> after == Some(start)),
+        }
+    }
+
+    pub open spec fn legacy_caller_rule(
+        subject: &str, capabilities: Seq<u8>, observed: &str, grants: Seq<u8>, result: bool,
+    ) -> bool {
+        result == (subject@ == observed@ && capabilities =~= grants)
+    }
+
+    pub open spec fn legacy_source_rule(agent: &str, turn: u64, seen: &str, declared: Option<u64>, result: bool) -> bool {
+        result == (agent@ == seen@ && declared == Some(turn))
+    }
+
+    pub open spec fn legacy_message_page_rule(from: u64, messages: u64, limit: u16, result: Option<u64>) -> bool {
+        match result {
+            None => from > messages || !(1 <= limit <= 8),
+            Some(end) => 1 <= limit <= 8 && from <= messages && end <= messages && from <= end
+                && end as int <= from as int + 1 && (end == messages || end as int == from as int + 1),
+        }
+    }
+
+    pub open spec fn legacy_suffix_rule(index: usize, result: Option<usize>) -> bool {
+        match result {
+            None => index == 0,
+            Some(suffix) => suffix == index && suffix > 0,
+        }
+    }
+
+    pub open spec fn legacy_turn_visible_rule(next: Option<usize>, active: bool, result: bool) -> bool {
+        !result == (next is Some && active)
+    }
 }

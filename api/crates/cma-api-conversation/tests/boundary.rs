@@ -2465,3 +2465,111 @@ async fn agui_run_rejects_non_profile_fields_before_admission() {
     }).to_string());
     expect_problem(&router, request, 422, "invalid_run_request").await;
 }
+
+#[tokio::test]
+async fn responses_v1_retrieve_checks_options_before_identity_and_output_cursor() {
+    let router = agent::router(false).await;
+    for (suffix, status, field) in [
+        ("invalid?stream=false&output_after=1", 422, Some("query")),
+        ("invalid?output_after=1", 404, None),
+        (
+            "resp_agt_fixture_3?output_after=1",
+            422,
+            Some("output_after"),
+        ),
+        (
+            "resp_agt_fixture_3?output_after=0&output_page=false",
+            422,
+            Some("output_after"),
+        ),
+    ] {
+        let path = format!("/api/v1/responses/{suffix}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if let Some(field) = field {
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["field"], field);
+        }
+    }
+}
+
+#[tokio::test]
+async fn responses_v1_retrieve_refuses_a_changed_resource_caller() {
+    use layer2_core::{resource_access::CallerContext, Authorization, Capability};
+    let router = agent::router(false).await;
+    let mut request = agent::request("/api/v1/responses/resp_agt_fixture_3", None);
+    request
+        .extensions_mut()
+        .get_mut::<CallerContext>()
+        .unwrap()
+        .caller
+        .authorization =
+        Authorization::new([Capability::UseOwnSandboxes, Capability::ReadEventLog]);
+    request
+        .extensions_mut()
+        .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+    expect_problem(&router, request, 404, "response_not_found").await;
+}
+
+#[tokio::test]
+async fn responses_v1_retrieve_keeps_original_turn_and_output_ids() {
+    use layer2_core::sandbox::AgentLogKind;
+    let history = vec![
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "question".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "first".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "second".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 8,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::AgentMessage {
+            content: "other".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 8 },
+    ];
+    let router = agent::router_with_history(false, history).await;
+    let read = async |query: &str| {
+        let path = format!("/api/v1/responses/resp_agt_fixture_3{query}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap())
+            .unwrap()
+    };
+    let full = read("").await;
+    let output = full["output"].as_array().unwrap();
+    assert_eq!(output.len(), 2);
+    assert_eq!(output[0]["id"], "msg_agt_fixture_3");
+    assert_eq!(output[1]["id"], "msg_agt_fixture_3_1");
+    for (offset, more) in [(0, true), (1, false), (2, false)] {
+        let page = read(&format!("?output_page=true&output_after={offset}")).await;
+        assert_eq!(page["has_more"], more);
+        assert_eq!(
+            page["data"],
+            json!(&output[offset..output.len().min(offset + 1)])
+        );
+        assert_eq!(page["next_after"], json!(more.then_some(offset + 1)));
+    }
+}

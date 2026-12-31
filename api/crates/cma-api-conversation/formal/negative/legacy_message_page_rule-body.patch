@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5501,3 +5501,3 @@
+ pub fn legacy_message_page(from: u64, messages: u64, limit: u16) -> Option<u64> {
+-    if from > messages || limit == 0 || limit > 8 { return None; }
++    if from > messages || limit == 0 || limit > 9 { return None; }
+     Some(if from == messages { from } else { from + 1 })

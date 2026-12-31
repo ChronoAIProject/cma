@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5514,3 +5514,3 @@
+ pub fn legacy_turn_visible(next: Option<usize>, active: bool) -> bool {
+-    next.is_none() || !active
+-}
++    next.is_none() && !active
++}

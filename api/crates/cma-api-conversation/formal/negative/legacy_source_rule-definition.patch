@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2736,3 +2736,3 @@
+     pub open spec fn legacy_source_rule(agent: &str, turn: u64, seen: &str, declared: Option<u64>, result: bool) -> bool {
+-        result == (agent@ == seen@ && declared == Some(turn))
++        result == (agent@ == seen@)
+     }

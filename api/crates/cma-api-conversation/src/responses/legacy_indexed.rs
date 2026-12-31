@@ -1,9 +1,14 @@
 //! Legacy wire projection from the same certified turn and original points.
 use super::*;
+use crate::replay_rules::{
+    indexed_advance, indexed_bytes, indexed_metadata, indexed_more, legacy_message_page,
+    legacy_source, output_budget,
+};
 use crate::responses::v2::projection::indexed::{corrupt, seek_message};
 use layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES;
 use layer2_core::sandbox::{AgentLogEntry, AgentOutputObservation, AgentReadError};
 
+// formal: core — Match the Agent and turn before reading points and retain model and gap evidence. | replay_rules::legacy_source
 pub(in crate::responses) async fn metadata(
     source: &mut AgentOutputObservation<'_>,
     origin: &crate::agent_page::AgentPageOrigin,
@@ -12,7 +17,12 @@ pub(in crate::responses) async fn metadata(
 ) -> Result<ResponseObject, AgentReadError> {
     let metadata = source.metadata().clone();
     let facts = metadata.turn.as_ref().ok_or_else(corrupt)?;
-    if facts.facts.turn_sequence != turn || metadata.agent_id != agent.id {
+    if !legacy_source(
+        agent.id.as_str(),
+        turn,
+        metadata.agent_id.as_str(),
+        Some(facts.facts.turn_sequence),
+    ) {
         return Err(corrupt());
     }
     let mut sequences = vec![turn];
@@ -47,17 +57,24 @@ pub(in crate::responses) async fn metadata(
         .facts
         .previous_turn
         .map(|previous| response_id(&agent.id, previous));
-    if facts.facts.model.is_none() && !facts.legacy_model_known {
+    let observed = indexed_metadata(
+        facts.facts.model.as_ref(),
+        facts.legacy_model_known,
+        facts.facts.lost_frames,
+        facts.terminal_sequence,
+    );
+    if observed.unknown_model {
         response.model = "unknown".into();
     }
-    if facts.facts.lost_frames > 0 && facts.terminal_sequence.is_some() {
+    if let Some(frames) = observed.lost {
         response.status = ResponseStatus::Incomplete;
         response.incomplete_details =
-            Some(json!({"reason":"conversation_output_gap","frames":facts.facts.lost_frames}));
+            Some(json!({"reason":"conversation_output_gap","frames":frames}));
     }
     Ok(response)
 }
 
+// formal: core — Bound the requested ordinal and serialized output before releasing the next item. | replay_rules::legacy_message_page
 pub(in crate::responses) async fn messages(
     source: &mut AgentOutputObservation<'_>,
     agent: &Agent,
@@ -71,12 +88,10 @@ pub(in crate::responses) async fn messages(
         .as_ref()
         .ok_or_else(corrupt)?
         .clone();
-    if from > index.totals.messages || limit == 0 || limit > 8 {
-        return Err(AgentReadError::InvalidPage);
-    }
-    let through = index.totals.messages.min(from.saturating_add(1));
+    let through = legacy_message_page(from, index.totals.messages, limit)
+        .ok_or(AgentReadError::InvalidPage)?;
     let mut messages = vec![];
-    let mut bytes = 2048;
+
     for ordinal in from..through {
         let change = seek_message(source, ordinal).await?;
         let rows = source.points(&[change.source_sequence]).await?;
@@ -92,21 +107,23 @@ pub(in crate::responses) async fn messages(
             content,
         );
         let size = serde_json::to_vec(&message).map_err(|_| corrupt())?.len();
-        if size + 2048 > OUTPUT_PAGE_BYTES {
+        if !output_budget(Some(size), OUTPUT_PAGE_BYTES) {
             return Err(AgentReadError::Unavailable(
                 "one output item exceeds the page budget".into(),
             ));
         }
-        if bytes + size > OUTPUT_PAGE_BYTES {
-            break;
-        }
-        bytes += size;
+
         messages.push(message);
     }
     let next = from + messages.len() as u64;
-    Ok((messages, next, next < index.totals.messages))
+    Ok((
+        messages,
+        next,
+        indexed_more(Some(next), index.totals.messages),
+    ))
 }
 
+// formal: core — Charge each item and separator and require a strictly advancing continuation. | replay_rules::indexed_bytes
 pub(in crate::responses) async fn complete(
     source: &mut AgentOutputObservation<'_>,
     origin: &crate::agent_page::AgentPageOrigin,
@@ -119,25 +136,24 @@ pub(in crate::responses) async fn complete(
     loop {
         let (messages, next, more) = messages(source, agent, turn, from, 8).await?;
         for message in messages {
-            bytes = bytes
-                .checked_add(serde_json::to_vec(&message).map_err(|_| corrupt())?.len() + 1)
-                .ok_or_else(corrupt)?;
-            if bytes > OUTPUT_PAGE_BYTES {
+            let size = serde_json::to_vec(&message).map_err(|_| corrupt())?.len();
+            let Some(total) =
+                indexed_bytes(bytes, size, OUTPUT_PAGE_BYTES).map_err(|_| corrupt())?
+            else {
                 return Ok(None);
-            }
+            };
+            bytes = total;
             response.output.push(message);
         }
-        if !more {
-            break;
+        match indexed_advance(from, next, more).map_err(|_| corrupt())? {
+            Some(position) => from = position,
+            None => break,
         }
-        if next <= from {
-            return Err(corrupt());
-        }
-        from = next;
     }
     Ok(Some(response))
 }
 
+// formal: no decision — Render the selected page or complete response.
 pub(in crate::responses) async fn retrieve_value(
     source: &mut AgentOutputObservation<'_>,
     origin: &crate::agent_page::AgentPageOrigin,

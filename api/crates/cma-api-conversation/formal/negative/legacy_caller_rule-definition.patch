@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2732,3 +2732,3 @@
+     ) -> bool {
+-        result == (subject@ == observed@ && capabilities =~= grants)
++        result == (subject@ == observed@ && capabilities.len() == grants.len())
+     }

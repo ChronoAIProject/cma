@@ -5447,3 +5447,70 @@ pub fn agui_frame_position(count: usize, sequence: u64) -> Option<(usize,u64)> {
 pub fn agui_features(live: bool) -> (bool, bool) {
     (live, live)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyRead<T> {
+    Query,
+    Missing,
+    Cursor,
+    Full(T),
+    Page(T, u64),
+}
+
+// Rule — Reject unsupported options before resolving the requested Agent and its exclusive output cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_read_rule(stream, starting_after, include, id, paged, after, result)))]
+pub fn legacy_read<T>(
+    stream: Option<bool>, starting_after: Option<u64>, include: Option<&str>,
+    id: Option<T>, paged: Option<bool>, after: Option<u64>,
+) -> LegacyRead<T> {
+    if stream.is_some() || starting_after.is_some() || include.is_some() {
+        return LegacyRead::Query;
+    }
+    let Some(id) = id else { return LegacyRead::Missing; };
+    if paged == Some(true) { return LegacyRead::Page(id, after.unwrap_or(0)); }
+    if after.is_some() { LegacyRead::Cursor } else { LegacyRead::Full(id) }
+}
+
+// Rule — The subject and the complete ordered capability set must agree before a resource-scoped read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_caller_rule(subject, capabilities@, observed, grants@, result)))]
+pub fn legacy_caller(subject: &str, capabilities: &[u8], observed: &str, grants: &[u8]) -> bool {
+    if subject != observed || capabilities.len() != grants.len() { return false; }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= capabilities.len() == grants.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] capabilities@[j] == grants@[j],
+        decreases capabilities.len() - i
+    ))]
+    while i < capabilities.len() {
+        if capabilities[i] != grants[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Rule — The indexed reader validates both identities before projecting any stored source row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_source_rule(agent, turn, seen, declared, result)))]
+pub fn legacy_source(agent: &str, turn: u64, seen: &str, declared: Option<u64>) -> bool {
+    declared == Some(turn) && agent == seen
+}
+
+// Rule — An indexed page returns at most the first available message and requires a request of one to eight.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_message_page_rule(from, messages, limit, result)))]
+pub fn legacy_message_page(from: u64, messages: u64, limit: u16) -> Option<u64> {
+    if from > messages || limit == 0 || limit > 8 { return None; }
+    Some(if from == messages { from } else { from + 1 })
+}
+
+// Rule — Only the first output item uses the unsuffixed message identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_suffix_rule(index, result)))]
+pub fn legacy_suffix(index: usize) -> Option<usize> {
+    if index == 0 { None } else { Some(index) }
+}
+
+// Rule — An incomplete projection cannot cross a later turn without a matching terminal event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_turn_visible_rule(next, active, result)))]
+pub fn legacy_turn_visible(next: Option<usize>, active: bool) -> bool {
+    next.is_none() || !active
+}

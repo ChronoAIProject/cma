@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2721,3 +2721,3 @@
+             LegacyRead::Query => !supported,
+-            LegacyRead::Missing => supported && id is None,
++            LegacyRead::Missing => id is None,
+             LegacyRead::Cursor => supported && id is Some && paged != Some(true) && after is Some,

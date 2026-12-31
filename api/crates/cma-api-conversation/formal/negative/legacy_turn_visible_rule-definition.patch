@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2755,3 +2755,3 @@
+     pub open spec fn legacy_turn_visible_rule(next: Option<usize>, active: bool, result: bool) -> bool {
+-        !result == (next is Some && active)
++        !result ==> (next is Some && active)
+     }

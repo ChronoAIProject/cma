@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5495,3 +5495,3 @@
+ pub fn legacy_source(agent: &str, turn: u64, seen: &str, declared: Option<u64>) -> bool {
+-    declared == Some(turn) && agent == seen
++    declared != Some(turn) && agent == seen
+ }
