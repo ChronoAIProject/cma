@@ -1,9 +1,19 @@
 use cma_operation_runner::agent_ownership::cleanup_pacing::{
     BackgroundHandoffError, background_handoff_error, cleanup_attempt_slot,
-    cleanup_history_agent, cleanup_intervention_required, confirmed_cleanup_binding,
+    cleanup_deferral, cleanup_history_agent, cleanup_intervention_required, confirmed_cleanup_binding,
 };
 
 verus! {
+
+pub fn check_cleanup_deferral(enabled: bool, active: Option<bool>, cooldown: Option<u128>) {
+    let disabled = cleanup_deferral(false, Some(true), Some(1));
+    let due = cleanup_deferral(true, Some(false), Some(0));
+    let deferred = cleanup_deferral(true, Some(false), Some(1));
+    assert(disabled is Disabled && due is Due && deferred is Deferred); // checks cleanup_deferral_result with check_cleanup_deferral in cleanup_pacing::admits_cleanup_only_with_a_spare_slot_for_this_agent
+    let actual = cleanup_deferral(enabled, active, cooldown);
+    assert(actual is ReadActive <==> enabled && active is None);
+    assert(actual is ReadCooldown <==> enabled && active == Some(false) && cooldown is None);
+}
 
 pub fn check_background_handoff_ownership_error(detail: String) {
     let ghost expected = OwnershipError::Unavailable(detail);

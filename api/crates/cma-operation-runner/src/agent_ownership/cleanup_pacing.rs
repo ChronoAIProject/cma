@@ -81,6 +81,38 @@ pub fn cleanup_attempt_slot(agent_active: bool, active_count: usize, capacity: u
     !agent_active && active_count < capacity
 }
 
+/// The next observation or final disposition of the cleanup pacing state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CleanupDeferral {
+    Disabled,
+    ReadActive,
+    ReadCooldown,
+    Deferred,
+    Due,
+}
+
+// Rule — Disabled pacing needs no observation. Active cleanup defers immediately. Inactive cleanup defers only for a strictly positive cooldown.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_deferral_result(enabled, active, cooldown_ns, result)))]
+pub fn cleanup_deferral(
+    enabled: bool,
+    active: Option<bool>,
+    cooldown_ns: Option<u128>,
+) -> CleanupDeferral {
+    if !enabled {
+        return CleanupDeferral::Disabled;
+    }
+    match active {
+        None => CleanupDeferral::ReadActive,
+        Some(true) => CleanupDeferral::Deferred,
+        Some(false) => match cooldown_ns {
+            None => CleanupDeferral::ReadCooldown,
+            Some(remaining) if lease_span_exceeds_minimum(remaining, 0) => CleanupDeferral::Deferred,
+            Some(_) => CleanupDeferral::Due,
+        },
+    }
+}
+
 // Rule — An unsettled cleanup first requests intervention after ten failures, and continues to request it on further failures.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_intervention_result(failures, result)))]
 pub fn cleanup_intervention_required(failures: u32) -> bool {
@@ -188,9 +220,9 @@ impl CleanupPacing {
         }
     }
 
-    // formal: blocked — Sample the receiver and lock the pacing maps, apply cleanup_attempt_slot before inspecting replacement evidence or the clock, and refuse deferral through lease_span_exceeds_minimum. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before observing the receiver or taking the pacing lock. Then apply cleanup_attempt_slot and the exact cooldown to the tracked attempt. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn begin<'a>(&'a self, authority: &'a dyn CleanupAuthority) -> Option<Attempt<'a>> {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return Some(Attempt {
                 pacing: None,
                 authority,
@@ -222,19 +254,25 @@ impl CleanupPacing {
         })
     }
 
-    // formal: blocked — Inspect active custody under the mutex and use lease_span_exceeds_minimum on the advisory retry clock. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before taking the lock, after the active Agent lookup, and after the requested retry-clock sample. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn deferred(&self, id: &AgentId) -> bool {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return false;
         }
         let mut state = self.state.lock().unwrap();
-        state.active.contains_key(id)
-            || lease_span_exceeds_minimum(state.schedule.remaining(id).as_nanos(), 0)
+        let active = Some(state.active.contains_key(id));
+        let result = match cleanup_deferral(self.enabled, active, None) {
+            CleanupDeferral::ReadCooldown => cleanup_deferral(
+                self.enabled, active, Some(state.schedule.remaining(id).as_nanos()),
+            ),
+            observed => observed,
+        };
+        matches!(result, CleanupDeferral::Deferred)
     }
 
-    // formal: blocked — Read the pacing maps under the mutex and use lease_span_is_live through the retry schedule's deferred_keys. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before taking the mutex, then take the union of the schedule's deferred keys and the active map keys. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn deferred_ids(&self) -> BTreeSet<AgentId> {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return BTreeSet::new();
         }
         let mut state = self.state.lock().unwrap();

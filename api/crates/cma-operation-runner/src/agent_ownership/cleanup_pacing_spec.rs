@@ -35,6 +35,18 @@ pub open spec fn cleanup_attempt_slot_result(
     !admitted <==> agent_active || active_count >= capacity
 }
 
+pub open spec fn cleanup_deferral_result(
+    enabled: bool, active: Option<bool>, cooldown_ns: Option<u128>, result: CleanupDeferral,
+) -> bool {
+    let positive_cooldown = cooldown_ns matches Some(remaining) && remaining > 0;
+    &&& (result is Disabled <==> !enabled)
+    &&& (result is ReadActive <==> enabled && active is None)
+    &&& (result is ReadCooldown <==> enabled && active == Some(false) && cooldown_ns is None)
+    &&& (result is Deferred <==> enabled
+        && (active == Some(true) || (active == Some(false) && positive_cooldown)))
+    &&& (result is Due <==> enabled && active == Some(false) && cooldown_ns == Some(0))
+}
+
 pub open spec fn cleanup_intervention_result(failures: u32, intervention: bool) -> bool {
     !intervention <==> failures < 10
 }

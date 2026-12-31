@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::cleanup_pacing::{
-    background_handoff_error, cleanup_attempt_slot, cleanup_history_agent,
+    background_handoff_error, cleanup_attempt_slot, cleanup_deferral, cleanup_history_agent,
     cleanup_intervention_required,
-    confirmed_cleanup_binding, BackgroundHandoffError,
+    confirmed_cleanup_binding, BackgroundHandoffError, CleanupDeferral,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 
@@ -12,6 +12,19 @@ fn admits_cleanup_only_with_a_spare_slot_for_this_agent() {
     assert!(!cleanup_attempt_slot(false, 0, 0));
     assert!(!cleanup_attempt_slot(false, 1, 1));
     assert!(!cleanup_attempt_slot(false, usize::MAX, usize::MAX));
+
+    use CleanupDeferral::*;
+    for (enabled, active, cooldown, expected) in [
+        (false, Some(true), Some(1), Disabled),
+        (true, None, Some(1), ReadActive),
+        (true, Some(true), None, Deferred),
+        (true, Some(false), None, ReadCooldown),
+        (true, Some(false), Some(0), Due),
+        (true, Some(false), Some(1), Deferred),
+        (true, Some(false), Some(u128::MAX), Deferred),
+    ] {
+        assert_eq!(cleanup_deferral(enabled, active, cooldown), expected);
+    }
 }
 
 #[test]
