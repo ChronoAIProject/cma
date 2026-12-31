@@ -1292,6 +1292,7 @@ items = [
     "sandbox::AgentTitleGenerationRequest::assistant_message",
     "sandbox::AgentTitleGenerationRequest::bearer",
     "sandbox::AgentTitleGenerationRequest::model",
+    "sandbox::AgentTitleGenerationRequest::new",
     "sandbox::AgentTitleGenerationRequest::owner_message",
     "sandbox::AgentTitleGenerationRequest::system_prompt",
     "sandbox::AgentTitleGenerationRequest::turn_sequence",
