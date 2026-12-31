@@ -545,6 +545,30 @@ items = [
     "turn_timeout_purge::rules::decoded_row_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the observed parent and competing command selectors before a retained Agent timeout terminal write."
+items = [
+    "turn_timeout_publication",
+    "turn_timeout_publication::parent_write",
+    "turn_timeout_publication::competing_command_read",
+    "turn_timeout_publication::rules",
+    "turn_timeout_publication::rules::ParentFence",
+    "turn_timeout_publication::rules::ParentFence::id",
+    "turn_timeout_publication::rules::ParentFence::revision",
+    "turn_timeout_publication::rules::ParentFence::counter",
+    "turn_timeout_publication::rules::ParentFence::increment",
+    "turn_timeout_publication::rules::CompetingCommands",
+    "turn_timeout_publication::rules::CompetingCommands::agent",
+    "turn_timeout_publication::rules::CompetingCommands::command",
+    "turn_timeout_publication::rules::CompetingCommands::statuses",
+    "turn_timeout_publication::rules::CompetingCommands::kind_field",
+    "turn_timeout_publication::rules::CompetingCommands::excluded_kind",
+    "turn_timeout_publication::rules::parent_allows",
+    "turn_timeout_publication::rules::parent_fence",
+    "turn_timeout_publication::rules::competing_commands",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

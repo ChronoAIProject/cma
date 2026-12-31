@@ -1,0 +1,48 @@
+use cma_core_store::turn_timeout_publication::{competing_command_read, parent_write};
+use cma_sandbox_domain::status::SandboxStatus;
+use mongodb::bson::doc;
+
+#[test]
+fn parent_write_checks_exact_owner_status_and_revision() {
+    use SandboxStatus::*;
+
+    let last_revision = i64::MAX as u64;
+    for status in [
+        Provisioning,
+        Active,
+        Pausing,
+        Paused,
+        Reviving,
+        Rotating,
+        Failed,
+    ] {
+        assert_eq!(
+            parent_write("sbx-a", last_revision, "owner-a", "owner-a", status),
+            Some((
+                doc! {"_id": "sbx-a", "revision": i64::MAX},
+                doc! {"$inc": {"turn_policy_parent_fence": 1_i64}},
+            )),
+        );
+    }
+    for status in [Retiring, Retired] {
+        assert!(parent_write("sbx-a", 7, "owner-a", "owner-a", status).is_none());
+    }
+    assert!(parent_write("sbx-a", 7, "owner-a", "owner-b", Active).is_none());
+    assert!(parent_write("sbx-a", last_revision + 1, "owner-a", "owner-a", Active).is_none());
+}
+
+#[test]
+fn competing_read_preserves_nonmessage_exclusion() {
+    assert_eq!(
+        competing_command_read("agt-a", "cmd-a"),
+        (
+            doc! {
+                "agent_id": "agt-a",
+                "_id": {"$ne": "cmd-a"},
+                "status": {"$in": ["queued", "in_progress", "waiting_action"]},
+                "record.receipt.envelope.command.type": {"$ne": "message"},
+            },
+            doc! {"_id": 1},
+        ),
+    );
+}

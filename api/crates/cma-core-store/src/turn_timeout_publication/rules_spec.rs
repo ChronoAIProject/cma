@@ -1,0 +1,26 @@
+verus! {
+
+pub open spec fn turn_timeout_parent_rule(
+    expected_owner: &str, parent_owner: &str, status: &str, allowed: bool,
+) -> bool {
+    allowed == (expected_owner@ == parent_owner@
+        && !set!["retiring"@, "retired"@].contains(status@))
+}
+
+pub open spec fn turn_timeout_fence_rule(id: &str, revision: i64, fence: ParentFence<'_>) -> bool {
+    fence.id@ == id@ && fence.revision == revision
+        && fence.counter@ == "turn_policy_parent_fence"@ && fence.increment == 1
+}
+
+pub open spec fn turn_timeout_competing_rule(
+    agent: &str, command: &str, filter: CompetingCommands<'_>,
+) -> bool {
+    filter.agent@ == agent@ && filter.command@ == command@
+        && filter.statuses@[0]@ == "queued"@
+        && filter.statuses@[1]@ == "in_progress"@
+        && filter.statuses@[2]@ == "waiting_action"@
+        && filter.kind_field@ == "record.receipt.envelope.command.type"@
+        && filter.excluded_kind@ == "message"@
+}
+
+} // verus!

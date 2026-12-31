@@ -1,0 +1,50 @@
+//! Parent and command selection for retained turn-timeout publication.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_parent_rule(expected_owner, parent_owner, status, result)))]
+pub fn parent_allows(expected_owner: &str, parent_owner: &str, status: &str) -> bool {
+    expected_owner == parent_owner && status != "retiring" && status != "retired"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ParentFence<'a> {
+    pub id: &'a str,
+    pub revision: i64,
+    pub counter: &'static str,
+    pub increment: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_fence_rule(id, revision, result)))]
+pub fn parent_fence(id: &str, revision: i64) -> ParentFence<'_> {
+    ParentFence {
+        id,
+        revision,
+        counter: "turn_policy_parent_fence",
+        increment: 1,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CompetingCommands<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub statuses: [&'static str; 3],
+    pub kind_field: &'static str,
+    pub excluded_kind: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_competing_rule(agent, command, result)))]
+pub fn competing_commands<'a>(agent: &'a str, command: &'a str) -> CompetingCommands<'a> {
+    CompetingCommands {
+        agent,
+        command,
+        statuses: ["queued", "in_progress", "waiting_action"],
+        kind_field: "record.receipt.envelope.command.type",
+        excluded_kind: "message",
+    }
+}

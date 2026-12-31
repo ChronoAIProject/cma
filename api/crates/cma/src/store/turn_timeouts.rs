@@ -1,4 +1,8 @@
 //! Policy terminal publication shares the conversation writer transaction.
+use cma_core_store::{
+    agent_log_reader_rules::gate_write_matched,
+    turn_timeout_publication::{competing_command_read, parent_write},
+};
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
 use mongodb::bson::{doc, Document};
 
@@ -58,6 +62,7 @@ pub(crate) async fn settle(
     }
 }
 
+// formal: core — Keep the exact command check and use the qualified parent and competing-command selectors in the same session. | cma_core_store::turn_timeout_publication::parent_write
 async fn apply(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -83,31 +88,24 @@ async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     let parent = super::sandboxes::read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
-    if parent.owner != current.owner
-        || matches!(
-            parent.status,
-            layer2_core::sandbox::SandboxStatus::Retiring
-                | layer2_core::sandbox::SandboxStatus::Retired
-        )
-    {
+    let (parent_filter, parent_update) = parent_write(
+        parent.id.as_str(),
+        parent.revision,
+        current.owner.as_str(),
+        parent.owner.as_str(),
+        parent.status,
+    )
+    .ok_or_else(conflict)?;
+    let locked = scope
+        .update_one(&store.sandboxes, parent_filter, parent_update)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !gate_write_matched(locked.matched_count) {
         return Err(conflict());
     }
-    let locked = scope.update_one(&store.sandboxes, doc! {
-        "_id":parent.id.as_str(), "revision":signed(parent.revision,"turn policy parent revision").map_err(|_| conflict())?
-    }, doc! {"$inc":{"turn_policy_parent_fence":1_i64}}).await.map_err(ApplyError::Driver)?;
-    if locked.matched_count != 1 {
-        return Err(conflict());
-    }
+    let (competing_filter, projection) = competing_command_read(current.id.as_str(), id.as_str());
     if scope
-        .find_projected(
-            &store.agent_commands,
-            doc! {
-                "agent_id":current.id.as_str(), "_id":{"$ne":id.as_str()},
-                "status":{"$in":["queued","in_progress","waiting_action"]},
-                "record.receipt.envelope.command.type":{"$ne":"message"}
-            },
-            doc! {"_id":1},
-        )
+        .find_projected(&store.agent_commands, competing_filter, projection)
         .await
         .map_err(ApplyError::Driver)?
         .is_some()
@@ -119,7 +117,7 @@ async fn apply(
     let updated = scope.update_one(&store.agent_commands, doc! {
         "_id":id.as_str(), "revision":signed(settled.revision,"turn policy command revision").map_err(|_| conflict())?, RECEIPT:{"$exists":false}
     }, doc! {"$set":{RECEIPT:receipt}}).await.map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
+    if !gate_write_matched(updated.matched_count) {
         return Err(conflict());
     }
     Ok(())

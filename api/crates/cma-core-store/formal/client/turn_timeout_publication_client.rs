@@ -1,0 +1,35 @@
+use cma_core_store::turn_timeout_publication::rules::{
+    competing_commands, parent_allows, parent_fence,
+};
+use vstd::prelude::*;
+
+verus! {
+
+fn parent_custody_uses_owner_and_status(expected: &str, observed: &str, status: &str) {
+    let actual = parent_allows(expected, observed, status);
+    let active = parent_allows("owner-a", "owner-a", "active");
+    let paused = parent_allows("owner-a", "owner-a", "paused");
+    let changed_owner = parent_allows("owner-a", "owner-b", "active");
+    let retiring = parent_allows("owner-a", "owner-a", "retiring");
+    let retired = parent_allows("owner-a", "owner-a", "retired");
+    let ghost exact = actual == (expected@ == observed@ && status@ != "retiring"@ && status@ != "retired"@);
+    assert(exact && active && paused && !changed_owner && !retiring && !retired); // checks turn_timeout_parent_rule with turn_timeout_publication_client::parent_custody_uses_owner_and_status in turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision
+}
+
+fn parent_fence_retains_observed_revision(id: &str, revision: i64) {
+    let observed = parent_fence(id, revision);
+    let last = parent_fence("sbx-a", i64::MAX);
+    assert(observed.id@ == id@ && observed.revision == revision && last.id@ == "sbx-a"@ && last.revision == i64::MAX && last.counter@ == "turn_policy_parent_fence"@ && last.increment == 1); // checks turn_timeout_fence_rule with turn_timeout_publication_client::parent_fence_retains_observed_revision in turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision
+}
+
+fn competing_commands_omit_the_target_and_message_input(agent: &str, command: &str) {
+    let actual = competing_commands(agent, command);
+    let example = competing_commands("agt-a", "cmd-a");
+    let ghost original_ids = actual.agent@ == agent@ && actual.command@ == command@;
+    let ghost exact = example.agent@ == "agt-a"@ && example.command@ == "cmd-a"@
+        && example.statuses@[0]@ == "queued"@ && example.statuses@[1]@ == "in_progress"@
+        && example.statuses@[2]@ == "waiting_action"@;
+    assert(original_ids && exact && example.kind_field@ == "record.receipt.envelope.command.type"@ && example.excluded_kind@ == "message"@); // checks turn_timeout_competing_rule with turn_timeout_publication_client::competing_commands_omit_the_target_and_message_input in turn_timeout_publication::competing_read_preserves_nonmessage_exclusion
+}
+
+}
