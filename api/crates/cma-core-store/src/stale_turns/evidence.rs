@@ -1,40 +1,38 @@
+//! Read one consistent snapshot of a stale turn and decide whether it is quiet.
+
 use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
-        store::{AgentMessageSnapshot, StaleTurnSettlement},
-        AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
+        store::{AgentMessageSnapshot, SandboxStoreError, StaleTurnSettlement},
+        Agent, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339, AgentId,
 };
 use mongodb::{
     bson::{doc, DateTime, Document},
     options::{Hint, ReadConcern},
+    ClientSession, Collection,
 };
 
-use super::{scan::QUERY_DEADLINE, ProofBudget, ScanError, StaleTurnStore};
-use crate::{
-    sandbox::LiveAgentTarget,
-    store::{
-        agent_commands::{records, targeted_control},
-        agent_conversation_store::checkpoint,
-        agents::read_agent,
-        sandboxes::read_sandbox,
-    },
+use super::{
+    positive,
+    progress::{self, Progress},
+    proof_budget::ProofBudget,
+    scan::QUERY_DEADLINE,
+    ScanError,
 };
-
-pub(super) use cma_core_store::stale_turns::{positive, progress};
-use progress::Progress;
+use crate::{agent_commands::records, conversation_checkpoint_storage as checkpoint};
 
 const NO_PROGRESS_SECONDS: u64 = 15 * 60;
 // This grace period only schedules a probe. Only the producer seal can end the turn.
 const STOP_GRACE_SECONDS: u64 = 15;
-pub(super) const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
-pub(super) const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
+pub const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
+pub const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Candidate {
+pub struct Candidate {
     pub command: AgentCommandId,
     pub interrupt: Option<AgentCommandId>,
     agent: AgentId,
@@ -42,17 +40,18 @@ pub(crate) struct Candidate {
     generation: u64,
 }
 
-pub(crate) enum Observation {
+/// The result of one observation. `Target` names the live attachment in the application.
+pub enum Observation<Target> {
     Progressing,
     Hold(&'static str),
     Quiet {
-        target: LiveAgentTarget,
+        target: Target,
         age: u64,
         evidence: Box<QuietTurn>,
     },
 }
 
-pub(crate) struct QuietTurn {
+pub struct QuietTurn {
     pub prewrite_only: bool,
     pub snapshot: AgentMessageSnapshot,
     pub parent: Sandbox,
@@ -60,7 +59,7 @@ pub(crate) struct QuietTurn {
 }
 
 impl Candidate {
-    pub(crate) fn from_row(row: &Document, now: DateTime) -> Option<Self> {
+    pub fn from_row(row: &Document, now: DateTime) -> Option<Self> {
         let record = row.get_document("record").ok()?;
         let envelope = record
             .get_document("receipt")
@@ -113,7 +112,7 @@ impl Candidate {
         })
     }
 
-    pub(crate) fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
+    pub fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
         if row.get_str("status").ok() == Some("waiting_action") {
             return Some("approval_pending");
         }
@@ -133,40 +132,35 @@ fn delivery(work: &Document) -> Option<&str> {
         .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok())
 }
 
-impl StaleTurnStore {
-    pub(crate) async fn observe(
-        &self,
-        candidate: &Candidate,
-        now: DateTime,
-        budget: &mut ProofBudget,
-    ) -> Result<Observation, ScanError> {
-        self.observe_checkpoint(candidate, now, budget, false).await
-    }
+/// The collections of one observation and the application readers that it needs.
+pub struct EvidenceStore<'a, Target> {
+    pub agent_commands: &'a Collection<Document>,
+    pub agents: &'a Collection<Document>,
+    pub sandboxes: &'a Collection<Document>,
+    pub agent_log: &'a Collection<Document>,
+    pub read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    pub matches_requested_stop:
+        fn(&Document, &Agent, &AdmittedAgentCommand, &AgentCommandId) -> bool,
+    pub target: fn(AgentId, String, u64) -> Target,
+}
 
-    pub(crate) async fn observe_for_terminal(
+impl<Target> EvidenceStore<'_, Target> {
+    /// Observe the turn through the caller's snapshot session.
+    pub async fn observe(
         &self,
         candidate: &Candidate,
         now: DateTime,
-        budget: &mut ProofBudget,
-    ) -> Result<Observation, ScanError> {
-        self.observe_checkpoint(candidate, now, budget, true).await
-    }
-
-    async fn observe_checkpoint(
-        &self,
-        candidate: &Candidate,
-        now: DateTime,
-        budget: &mut ProofBudget,
+        budget: &ProofBudget,
         read_existing_seal: bool,
-    ) -> Result<Observation, ScanError> {
-        let mut snapshot = self.store.client.start_session().snapshot(true).await?;
+        snapshot: &mut ClientSession,
+    ) -> Result<Observation<Target>, ScanError> {
         let Some(command) = self
-            .store
             .agent_commands
             .find_one(doc! {"_id": candidate.command.as_str()})
             .projection(budget.projection(MAX_DOCUMENT_BYTES))
             .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
+            .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?
         else {
@@ -191,19 +185,18 @@ impl StaleTurnStore {
             return Ok(Observation::Hold("approval_pending"));
         }
         let Some(row) = self
-            .store
             .agents
             .find_one(doc! {"_id": candidate.agent.as_str()})
             .projection(budget.projection(MAX_DOCUMENT_BYTES))
             .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
+            .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?
         else {
             return Ok(Observation::Hold("agent_unavailable"));
         };
         let row = budget.take_row(row)?;
-        let agent = read_agent(&row)?;
+        let agent = (self.read_agent)(&row)?;
         if command.status != AgentResponseStatus::InProgress
             || !StaleTurnSettlement::delivery_allows_probe(&agent, &command, dispatch)
         {
@@ -236,28 +229,21 @@ impl StaleTurnStore {
                 return Ok(Observation::Hold("agent_control_pending"));
             }
             let Some(control) = self
-                .store
                 .agent_commands
                 .find_one(doc! {"_id": id.as_str()})
                 .projection(budget.projection(MAX_DOCUMENT_BYTES))
                 .read_concern(ReadConcern::snapshot())
-                .session(&mut snapshot)
+                .session(&mut *snapshot)
                 .max_time(QUERY_DEADLINE)
                 .await?
             else {
                 return Ok(Observation::Hold("identity_changed"));
             };
-            if !targeted_control::matches_requested_stop(
-                &budget.take_row(control)?,
-                &agent,
-                &command,
-                id,
-            ) {
+            if !(self.matches_requested_stop)(&budget.take_row(control)?, &agent, &command, id) {
                 return Ok(Observation::Hold("agent_control_pending"));
             }
         }
         let pending_control = self
-            .store
             .agent_commands
             .find_one(other_controls(
                 &candidate.agent,
@@ -265,7 +251,7 @@ impl StaleTurnStore {
             ))
             .projection(doc! {"_id": 0, "found": {"$literal": true}})
             .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
+            .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?;
         if pending_control.is_some() {
@@ -275,18 +261,17 @@ impl StaleTurnStore {
             return Ok(Observation::Hold("identity_changed"));
         };
         let Some(parent) = self
-            .store
             .sandboxes
             .find_one(doc! {"_id": agent.sandbox_id.as_str()})
             .projection(budget.projection(MAX_DOCUMENT_BYTES))
             .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
+            .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?
         else {
             return Ok(Observation::Hold("parent_unavailable"));
         };
-        let parent = read_sandbox(&budget.take_row(parent)?)?;
+        let parent = (self.read_sandbox)(&budget.take_row(parent)?)?;
         if parent.owner != agent.owner
             || parent.status != SandboxStatus::Active
             || parent.credential.pending.is_some()
@@ -321,7 +306,6 @@ impl StaleTurnStore {
             return Ok(Observation::Hold("history_budget"));
         }
         let mut cursor = self
-            .store
             .agent_log
             .find(doc! {"agent_id": candidate.agent.as_str(), "seq": {
                 "$gte": i64::try_from(candidate.turn).map_err(|_| ScanError::Invalid)?,
@@ -334,10 +318,10 @@ impl StaleTurnStore {
             .limit(-(progress::MAX_ROWS as i64))
             .batch_size(progress::MAX_ROWS as u32)
             .read_concern(ReadConcern::snapshot())
-            .session(&mut snapshot)
+            .session(&mut *snapshot)
             .await?;
         let mut progress = Progress::new(candidate.turn, &candidate.command);
-        let mut stream = cursor.stream(&mut snapshot);
+        let mut stream = cursor.stream(snapshot);
         while let Some(row) = stream.try_next().await? {
             budget.charge_row(&row)?;
             progress.observe(&row)?;
@@ -359,11 +343,11 @@ impl StaleTurnStore {
             Err(reason) => return Ok(Observation::Hold(reason)),
         };
         Ok(Observation::Quiet {
-            target: LiveAgentTarget {
-                agent_id: candidate.agent.clone(),
-                conversation_id: conversation_id.clone(),
-                runtime_generation: candidate.generation,
-            },
+            target: (self.target)(
+                candidate.agent.clone(),
+                conversation_id.clone(),
+                candidate.generation,
+            ),
             age,
             evidence: Box::new(QuietTurn {
                 prewrite_only: age < NO_PROGRESS_SECONDS && candidate.interrupt.is_none(),
@@ -375,7 +359,7 @@ impl StaleTurnStore {
     }
 }
 
-pub(super) fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
+pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
     let mut query = doc! {
         "agent_id": agent.as_str(),
         "status": {"$in": ["queued", "in_progress", "waiting_action"]},
