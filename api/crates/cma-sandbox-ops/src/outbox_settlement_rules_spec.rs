@@ -1,29 +1,3 @@
-// The processed suffix grows by its next original coordinate.
-macro_rules! extend_credential_roster_suffix {
-    ($sequence:ident, $index:ident) => {
-        ::vstd::prelude::proof! {
-            let seq = $sequence;
-            let i = $index;
-            assert(seq.skip(i).to_set() =~= seq.skip(i + 1).to_set().insert(seq[i])) by {
-                assert forall |a: (Seq<char>, Seq<char>, Option<Seq<char>>)| #[trigger] seq.skip(i).contains(a)
-                    <==> (a == seq[i] || seq.skip(i + 1).contains(a)) by {
-                    if seq.skip(i).contains(a) {
-                        let j = choose |j: int| 0 <= j < seq.skip(i).len() && #[trigger] seq.skip(i)[j] == a;
-                        if j > 0 {
-                            assert(seq.skip(i + 1)[j - 1] == a);
-                        }
-                    } else if a == seq[i] {
-                        assert(seq.skip(i)[0] == a);
-                    } else if seq.skip(i + 1).contains(a) {
-                        let j = choose |j: int| 0 <= j < seq.skip(i + 1).len() && #[trigger] seq.skip(i + 1)[j] == a;
-                        assert(seq.skip(i)[j + 1] == a);
-                    }
-                }
-            }
-        }
-    };
-}
-
 verus! {
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::std_specs::cmp::PartialEqSpec;

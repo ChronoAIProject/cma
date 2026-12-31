@@ -103,7 +103,15 @@ pub fn sealed_credential_roster(
         ::vstd::prelude::proof_decl! { let ghost all = sealed_roster_values(first); }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof_decl! { let ghost viewed = key.deep_view(); }
-        extend_credential_roster_suffix!(all, i);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let head = seq![all[i]];
+            let tail = all.skip(i + 1);
+            assert(all.skip(i) =~= head + tail);
+            vstd::seq_lib::seq_to_set_distributes_over_add(head, tail);
+            assert(head.to_set() =~= Set::empty().insert(all[i]));
+            assert(all.skip(i).to_set() =~= tail.to_set().insert(all[i]));
+        }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
             if all.skip(i + 1).no_duplicates() && !all.skip(i + 1).contains(all[i]) {
@@ -178,7 +186,15 @@ pub fn sealed_credential_roster(
         ::vstd::prelude::proof_decl! { let ghost viewed = key.deep_view(); }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof_decl! { let ghost previous = seen.deep_view(); }
-        extend_credential_roster_suffix!(all, i);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let head = seq![all[i]];
+            let tail = all.skip(i + 1);
+            assert(all.skip(i) =~= head + tail);
+            vstd::seq_lib::seq_to_set_distributes_over_add(head, tail);
+            assert(head.to_set() =~= Set::empty().insert(all[i]));
+            assert(all.skip(i).to_set() =~= tail.to_set().insert(all[i]));
+        }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
             assert(wanted[i] == prior_target);
