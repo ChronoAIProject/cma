@@ -6,6 +6,9 @@ use crate::sandbox::{
     Agent, AgentConversationError, AgentLogKind, AgentMessageAssembly,
     MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
+use cma_conversation_domain::text_chunk::{
+    chunk_ends_message, chunk_is_published, message_has_evidence,
+};
 
 pub(super) fn fold_message_chunk(
     current: &Agent,
@@ -23,14 +26,15 @@ pub(super) fn fold_message_chunk(
     let mut agent = current.clone();
     let mut next_assembly = assembly.clone();
     let mut logs = Vec::new();
-    if !next_assembly.content.is_empty() && next_assembly.message_id != message_id {
+    let same_message = next_assembly.message_id == message_id;
+    if chunk_ends_message(next_assembly.content.len(), same_message) {
         logs.extend(flush_message(&next_assembly));
         next_assembly = AgentMessageAssembly::default();
     }
     next_assembly.message_id = message_id;
-    next_assembly.prompt_evidence =
-        (next_assembly.content.is_empty() || next_assembly.prompt_evidence) && prompt_evidence;
     let offset = next_assembly.content.len();
+    next_assembly.prompt_evidence =
+        message_has_evidence(offset, next_assembly.prompt_evidence, prompt_evidence);
     append_bounded(
         &mut next_assembly.content,
         &text.text,
@@ -38,9 +42,12 @@ pub(super) fn fold_message_chunk(
     );
     observe_first_message(&mut agent, prompt_evidence, appended_at, &mut logs)?;
     observe_operation(&mut agent, prompt_evidence, false, appended_at, &mut logs)?;
-    if next_assembly.content.len() > offset
-        && (next_assembly.text_published || (incremental_text && offset == 0))
-    {
+    if chunk_is_published(
+        offset,
+        next_assembly.content.len(),
+        next_assembly.text_published,
+        incremental_text,
+    ) {
         logs.push(AgentLogKind::AgentMessageDelta {
             offset: u32::try_from(offset).expect("message extent is bounded"),
             content: next_assembly.content[offset..].to_owned(),

@@ -9,9 +9,11 @@ use crate::sandbox::{
         AgentResponseCapture, AgentResponseLogStore,
     },
 };
+use cma_conversation_domain::read_custody::{row_source, RowSource};
 use cma_conversation_domain::response_source::{
     output_memo_use, remembers_covered_read, OutputMemoUse,
 };
+use cma_conversation_domain::source_cache::cacheable_page;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize)]
@@ -30,7 +32,7 @@ impl Memo {
         serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
     }
     fn bound(&mut self) {
-        if self.bytes() > crate::sandbox::agent_observation::MAX_PAGE_BYTES {
+        if !cacheable_page(self.bytes(), 0) {
             self.changes.clear();
             self.tools.clear();
             self.points.clear();
@@ -153,7 +155,7 @@ impl<'a> MemoReader<'a> {
             {
                 memo.covered_reads.insert(key);
             }
-            if memo.bytes() <= crate::sandbox::agent_observation::MAX_PAGE_BYTES {
+            if cacheable_page(memo.bytes(), 0) {
                 let memo_key: &[u8] = if memo.binding.is_some() {
                     b"bound-indexed"
                 } else {
@@ -176,13 +178,14 @@ impl<'a> MemoReader<'a> {
         Ok(())
     }
     async fn reader(&mut self) -> Result<&mut Box<dyn AgentOutputReader + 'a>, SandboxStoreError> {
-        if self.reader.is_none() {
-            if self.operation_key.is_some() {
+        match row_source(self.reader.is_some(), self.operation_key.is_some()) {
+            RowSource::Held => {}
+            RowSource::Reopen => self.open_source().await?,
+            RowSource::Refuse => {
                 return Err(SandboxStoreError::Corrupt(
                     "indexed cache did not cover its verified read".into(),
                 ));
             }
-            self.open_source().await?;
         }
         Ok(self.reader.as_mut().unwrap())
     }

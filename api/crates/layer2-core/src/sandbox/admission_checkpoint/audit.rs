@@ -1,6 +1,5 @@
 //! Distinguish a known unfinished boundary from damaged retained semantics.
 use super::*;
-use crate::sandbox::AgentLogKind;
 use cma_conversation_domain::checkpoint_log::awaits_owner_input;
 
 impl AgentLogCheckpoint {
@@ -11,9 +10,9 @@ impl AgentLogCheckpoint {
         agent: &Agent,
         entries: &[AgentLogEntry],
     ) -> Result<(), SandboxStoreError> {
-        if !matches!(entries.first().map(|entry| &entry.kind),
-            Some(AgentLogKind::Created { workspace_id, worktree_id })
-                if workspace_id == &agent.workspace_id && worktree_id == agent.creation_worktree_id())
+        if !entries
+            .first()
+            .is_some_and(|entry| begins_with_creation(agent, entry))
         {
             return Err(SandboxStoreError::Corrupt(
                 "retained semantic history has no matching creation".into(),

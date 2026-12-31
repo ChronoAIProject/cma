@@ -1,6 +1,7 @@
 use super::*;
 use crate::resource_access::CallerContext;
 use crate::sandbox::{AgentTranscriptPage, AgentTranscriptPageRequest};
+use cma_conversation_domain::read_admission::{transcript_page_source, PageSource};
 
 impl AgentReadService {
     pub async fn transcript(
@@ -194,10 +195,8 @@ impl AgentReadService {
         agent: &Agent,
         request: &AgentTranscriptPageRequest,
     ) -> Result<AgentTranscriptPage, AgentReadError> {
-        if request
-            .through
-            .is_some_and(|seq| seq > agent.conversation.last_seq)
-        {
+        let source = transcript_page_source(request.through, agent.conversation.last_seq);
+        if source == PageSource::Refuse {
             return Err(AgentReadError::Unavailable(
                 "transcript source changed".into(),
             ));
@@ -210,11 +209,9 @@ impl AgentReadService {
         {
             return Ok(page);
         }
-        let transcript = match request.through {
-            Some(through) if through < agent.conversation.last_seq => {
-                self.read_legacy_transcript(agent, through).await?
-            }
-            _ => self.read_transcript(agent).await?,
+        let transcript = match source {
+            PageSource::Earlier(through) => self.read_legacy_transcript(agent, through).await?,
+            PageSource::Refuse | PageSource::Current => self.read_transcript(agent).await?,
         };
         transcript.into_page(request)
     }

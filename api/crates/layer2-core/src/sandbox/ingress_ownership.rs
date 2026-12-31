@@ -18,6 +18,7 @@ pub use layer3_adapter::ingress_budget::{
 };
 
 use super::AgentMessageAssembly;
+use cma_conversation_domain::fold_custody::accepts_admitted_assembly;
 
 /// One consumer owns its assembly, including retained quiet receipt identities.
 /// This owner is deliberately not Clone. P2 supplies the recording algorithm.
@@ -66,11 +67,8 @@ impl RecordingSession {
         &mut self,
         next: OwnedWork<AgentMessageAssembly>,
     ) -> Result<(), super::AgentConversationError> {
-        if self
-            .policy
-            .as_ref()
-            .is_some_and(|policy| !next.belongs_to(policy))
-        {
+        let same_policy = self.policy.as_ref().map(|policy| next.belongs_to(policy));
+        if !accepts_admitted_assembly(same_policy) {
             return Err(super::AgentConversationError::CapacityExceeded);
         }
         self.assembly = AssemblyStorage::Admitted(next);

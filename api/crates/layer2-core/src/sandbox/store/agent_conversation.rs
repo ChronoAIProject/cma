@@ -3,8 +3,13 @@ use cma_conversation_domain::mutation_admission::{
     admit_under_parent, admits_new_input, interrupt_outlived_turn, valid_mutation_proofs,
     AdmittingParent, InputMarks, MutationProofs, ParentRefusal,
 };
+use cma_conversation_domain::mutation_purpose::{
+    deadline_refuses_mutation, mutation_admits_context, mutation_answers_approval,
+    mutation_needs_admission, mutation_retires_interrupt, valid_work_change, LoggedDelivery,
+};
 
 use crate::ids::AgentId;
+use crate::sandbox::task_status::delivery_stage;
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxStatus};
 
 use super::{SandboxMutationGuard, SandboxStoreError};
@@ -35,11 +40,11 @@ impl AgentConversationMutation {
     /// Whether this admits an answer to a pending approval. The runtime's
     /// own record of a resolved approval carries no admission guard.
     pub fn answers_approval(&self) -> bool {
-        self.admission_guard.is_some()
-            && self
-                .agent_logs
-                .iter()
-                .any(|log| matches!(log, AgentLogKind::ApprovalResolved { .. }))
+        let resolves = self
+            .agent_logs
+            .iter()
+            .any(|log| matches!(log, AgentLogKind::ApprovalResolved { .. }));
+        mutation_answers_approval(self.admission_guard.is_some(), resolves)
     }
 
     /// Proposed retirement of the writer for an ended turn. The commit
@@ -95,30 +100,47 @@ impl AgentConversationMutation {
     }
 
     pub fn retires_ended_interrupt(&self) -> bool {
-        self.agent.conversation.operation.as_ref().is_some_and(|op| {
-            op.failure.as_ref().is_some_and(|f| f.code == "interrupt_target_ended")
-                && matches!(self.agent_logs.as_slice(), [AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence,
-                    operation: crate::sandbox::AgentOperationKind::Interrupt,
-                    state: crate::sandbox::AgentOperationDelivery::RuntimeLost
-                }] if *operation_sequence == op.sequence)
-        })
+        let logged = match self.agent_logs.as_slice() {
+            [AgentLogKind::OperationDeliveryChanged {
+                operation_sequence,
+                operation,
+                state,
+            }] => Some(LoggedDelivery {
+                operation: *operation_sequence,
+                interrupt: *operation == crate::sandbox::AgentOperationKind::Interrupt,
+                stage: delivery_stage(*state),
+            }),
+            _ => None,
+        };
+        self.agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_some_and(|operation| {
+                let ended = operation
+                    .failure
+                    .as_ref()
+                    .is_some_and(|failure| failure.code == "interrupt_target_ended");
+                mutation_retires_interrupt(ended, operation.sequence, logged)
+            })
     }
 
     pub fn is_managed_context_admission(&self) -> bool {
-        self.admission_guard.is_some()
-            && self
-                .agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.state == crate::sandbox::AgentOperationDelivery::DispatchFenced
-                        && matches!(
-                            operation.intent,
-                            crate::sandbox::AgentOperationIntent::RefreshContext { .. }
-                        )
-                })
+        self.agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_some_and(|operation| {
+                let refresh = matches!(
+                    operation.intent,
+                    crate::sandbox::AgentOperationIntent::RefreshContext { .. }
+                );
+                mutation_admits_context(
+                    self.admission_guard.is_some(),
+                    refresh,
+                    delivery_stage(operation.state),
+                )
+            })
     }
 }
 
@@ -130,14 +152,14 @@ pub fn validate_agent_conversation_admission(
     parent: Option<&Sandbox>,
     mutation: &AgentConversationMutation,
 ) -> Result<(), SandboxStoreError> {
-    if current
+    let input = admits_input(current, mutation);
+    let blocks = current
         .conversation
         .turn_timeout
         .as_ref()
-        .is_some_and(|timeout| timeout.blocks_dispatch())
-        && (admits_input(current, mutation)
-            || current.conversation.turn_timeout != mutation.agent.conversation.turn_timeout)
-    {
+        .is_some_and(|timeout| timeout.blocks_dispatch());
+    let changed = current.conversation.turn_timeout != mutation.agent.conversation.turn_timeout;
+    if deadline_refuses_mutation(blocks, input, changed) {
         return Err(SandboxStoreError::Conflict);
     }
     crate::sandbox::agent_preferences::validate_preferences_mutation(current, mutation)?;
@@ -145,31 +167,29 @@ pub fn validate_agent_conversation_admission(
     crate::sandbox::agent_settings_validation::validate_settings_mutation(current, mutation)?;
     let skill_admission =
         crate::sandbox::agent_live_skills::is_install_admission(current, &mutation.agent);
-    if current.work != mutation.agent.work && !skill_admission {
+    let active = matches!(parent.map(|p| p.status), Some(SandboxStatus::Active));
+    let logged = skill_admission
+        && mutation.agent_logs
+            == vec![AgentLogKind::SkillInstallationChanged {
+                skill_id: mutation
+                    .agent
+                    .work
+                    .live_skills
+                    .last()
+                    .expect("validated")
+                    .reference
+                    .id
+                    .as_str()
+                    .into(),
+                status: crate::sandbox::AgentSkillInstallStatus::Pending,
+            }];
+    let changes_work = current.work != mutation.agent.work;
+    if !valid_work_change(changes_work, skill_admission, active, logged) {
         return Err(SandboxStoreError::Conflict);
     }
-    if skill_admission
-        && (!matches!(parent.map(|p| p.status), Some(SandboxStatus::Active))
-            || mutation.agent_logs
-                != vec![AgentLogKind::SkillInstallationChanged {
-                    skill_id: mutation
-                        .agent
-                        .work
-                        .live_skills
-                        .last()
-                        .expect("validated")
-                        .reference
-                        .id
-                        .as_str()
-                        .into(),
-                    status: crate::sandbox::AgentSkillInstallStatus::Pending,
-                }])
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let admission = skill_admission
-        || current.conversation.preferences.title != mutation.agent.conversation.preferences.title
-        || admits_input(current, mutation);
+    let renames =
+        current.conversation.preferences.title != mutation.agent.conversation.preferences.title;
+    let admission = mutation_needs_admission(skill_admission, renames, input);
     let proofs = MutationProofs {
         settings: mutation.settings_fence.is_some(),
         execution: mutation.execution_fence.is_some(),

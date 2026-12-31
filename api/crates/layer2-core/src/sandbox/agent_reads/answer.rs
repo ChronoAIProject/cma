@@ -5,6 +5,7 @@ use crate::sandbox::{
     AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole,
 };
 use cma_conversation_domain::checkpoint_log::valid_log_positions;
+use cma_conversation_domain::read_admission::{held_lineage_is_current, HeldLineage};
 use cma_conversation_domain::read_evidence::{
     accept_answer_turn, answer_search_step, evidence_window, remaining_read_budget, valid_read_row,
     AnswerSearchStep, AnswerTurnRefusal,
@@ -134,13 +135,15 @@ impl AgentReadService {
             AnswerAuthority::Personal(caller, original) => {
                 let current = self.owned_lineage(caller, &original.agent.id).await?;
                 require_granted(&current.agent, crate::RuntimeCapability::Conversation)?;
-                if current.agent.created_at != original.agent.created_at
-                    || current.sandbox.id != original.sandbox.id
-                    || current.sandbox.created_at != original.sandbox.created_at
-                    || current.workspace.id != original.workspace.id
-                    || current.workspace.created_at != original.workspace.created_at
-                    || current.worktree.id != original.worktree.id
-                {
+                let held = HeldLineage {
+                    same_agent: current.agent.created_at == original.agent.created_at,
+                    same_sandbox: current.sandbox.id == original.sandbox.id
+                        && current.sandbox.created_at == original.sandbox.created_at,
+                    same_workspace: current.workspace.id == original.workspace.id
+                        && current.workspace.created_at == original.workspace.created_at,
+                    same_worktree: current.worktree.id == original.worktree.id,
+                };
+                if !held_lineage_is_current(held) {
                     return Err(AgentReadError::NotFound);
                 }
                 Ok(())

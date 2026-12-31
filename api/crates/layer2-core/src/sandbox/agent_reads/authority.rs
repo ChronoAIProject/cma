@@ -1,6 +1,9 @@
 use super::{authorized::access_error, *};
 use crate::account_deletion::OpeningAccountStanding;
 use crate::resource_access::{AccessPurpose, AuthorizedResource, CallerContext};
+use cma_conversation_domain::read_admission::{
+    admits_agent_reader, approval_answer, ApprovalAnswer, ApprovalSender, ReaderCapabilities,
+};
 
 impl AgentReadService {
     pub(super) async fn authorized(
@@ -48,15 +51,13 @@ impl AgentReadService {
         runtime: Option<crate::RuntimeCapability>,
         opening: Option<&OpeningAccountStanding>,
     ) -> Result<AuthorizedResource, AgentReadError> {
-        if ![
-            Capability::UseOwnSandboxes,
-            Capability::UseBindingConversations,
-            Capability::ReadAllSandboxes,
-            Capability::ControlAnySandbox,
-        ]
-        .into_iter()
-        .any(|capability| context.caller.authorization.allows(capability))
-        {
+        let allows = |capability| context.caller.authorization.allows(capability);
+        if !admits_agent_reader(ReaderCapabilities {
+            own_sandboxes: allows(Capability::UseOwnSandboxes),
+            binding_conversations: allows(Capability::UseBindingConversations),
+            read_all: allows(Capability::ReadAllSandboxes),
+            control_any: allows(Capability::ControlAnySandbox),
+        }) {
             return Err(AgentReadError::Forbidden);
         }
         let access = self.access.as_ref().ok_or_else(|| {
@@ -107,18 +108,24 @@ impl AgentReadService {
     ) -> Result<(), super::super::agent_io::CommandAdmissionError> {
         use super::super::agent_io::{ApprovalOrigin, CommandLedgerError as Error};
         use crate::resource_access::CredentialSource;
-        let (key, hash) = match ApprovalOrigin::current() {
-            Some(ApprovalOrigin::Person) => return Ok(()),
-            Some(ApprovalOrigin::AgentKey {
-                id: Some(key),
-                sha256,
-            }) => (key, sha256),
-            None if resource.is_none_or(|(context, _)| {
-                context.credential_source == CredentialSource::Retained
-            }) =>
-            {
-                return Ok(())
-            }
+        let origin = ApprovalOrigin::current();
+        let sender = match &origin {
+            Some(ApprovalOrigin::Person) => ApprovalSender::Person,
+            Some(ApprovalOrigin::AgentKey { id: Some(_), .. }) => ApprovalSender::KnownKey,
+            Some(ApprovalOrigin::AgentKey { id: None, .. }) => ApprovalSender::UnknownKey,
+            None => ApprovalSender::Unnamed,
+        };
+        let retained = resource
+            .is_none_or(|(context, _)| context.credential_source == CredentialSource::Retained);
+        let (key, hash) = match (approval_answer(sender, retained), origin) {
+            (ApprovalAnswer::Accept, _) => return Ok(()),
+            (
+                ApprovalAnswer::CheckKey,
+                Some(ApprovalOrigin::AgentKey {
+                    id: Some(key),
+                    sha256,
+                }),
+            ) => (key, sha256),
             _ => return Err(Error::ApprovalRequiresExternalCaller.into()),
         };
         let sandbox = if let (Some(access), Some((context, credential))) = (&self.access, resource)

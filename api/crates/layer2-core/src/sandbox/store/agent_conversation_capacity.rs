@@ -11,6 +11,9 @@ use cma_conversation_domain::capacity_settlement::{
     capacity_settlement, settles_full_log, smaller_settlement, CapacitySettlement as Settlement,
     FullLogTurn,
 };
+use cma_conversation_domain::mutation_purpose::{
+    held_output_may_settle, keeps_private_output, settled_status_is_exact, HeldOutput,
+};
 use layer3_adapter::{ConversationUpdate, PromptIdentity};
 
 /// Opaque recorder proof. Stores must recheck the exact snapshot and the rejected
@@ -68,9 +71,10 @@ impl AgentConversationCapacitySettlement {
             stopping: current.requested_stop_reason.is_some(),
             cleaning: current.work.cleanup_not_before.is_some(),
             settled: current.work.is_settled(),
-            output_current: previous
-                .as_ref()
-                .is_none_or(|value| value.matches(&current) || value.assembly.is_empty()),
+            output_current: held_output_may_settle(previous.as_ref().map(|value| HeldOutput {
+                current: value.matches(&current),
+                empty: value.assembly.is_empty(),
+            })),
         };
         if !settles_full_log(full, attempted.outcome.appended.len()) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded);
@@ -105,10 +109,10 @@ impl AgentConversationCapacitySettlement {
             attempted_mutation
         } else {
             let prefix = if settlement == Settlement::Private {
-                if previous
+                let output = previous
                     .as_ref()
-                    .is_some_and(|value| !value.assembly.is_empty())
-                {
+                    .is_some_and(|value| !value.assembly.is_empty());
+                if keeps_private_output(settlement, output) {
                     failure.detail = "This Agent cannot continue because its conversation history is full. Some partial output could not be saved in the conversation history. It is retained privately; contact support to recover it through an operator export.".into();
                 }
                 AgentMessageAssembly::default()
@@ -191,7 +195,7 @@ impl AgentConversationCapacitySettlement {
         let Some(AgentLogKind::StatusChanged { from, to }) = mutation.agent_logs.last_mut() else {
             return Err(SandboxStoreError::Conflict);
         };
-        if *from != current.status || *to != AgentStatus::Ready {
+        if !settled_status_is_exact(*from == current.status, *to == AgentStatus::Ready) {
             return Err(SandboxStoreError::Conflict);
         }
         *to = AgentStatus::Failed;
@@ -259,7 +263,7 @@ impl AgentConversationCapacitySettlement {
     pub fn retained_prefix(&self) -> Option<&AgentMessageCheckpoint> {
         self.previous
             .as_ref()
-            .filter(|value| self.settlement == Settlement::Private && !value.assembly.is_empty())
+            .filter(|value| keeps_private_output(self.settlement, !value.assembly.is_empty()))
     }
 
     pub fn current(&self) -> &Agent {

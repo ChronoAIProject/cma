@@ -1,6 +1,7 @@
 use cma_conversation_domain::dispatch_evidence::{
     message_follows_control, valid_interrupting_message,
 };
+use cma_conversation_domain::mutation_purpose::replayed_message_is_same;
 
 use crate::sandbox::{Agent, Sandbox};
 use crate::AgentId;
@@ -118,10 +119,10 @@ impl InterruptingMessageReservation {
             message.receipt.agent_order,
         )
         .ok_or(CommandLedgerError::Corrupt)?;
-        if !follows
-            || message.key_sha256 != control.record.key_sha256
-            || message.receipt.envelope.agent_id != control.record.receipt.envelope.agent_id
-        {
+        let same_key = message.key_sha256 == control.record.key_sha256;
+        let same_agent =
+            message.receipt.envelope.agent_id == control.record.receipt.envelope.agent_id;
+        if !replayed_message_is_same(follows, same_key, same_agent) {
             return Err(CommandLedgerError::IdempotencyConflict);
         }
         Ok(AdmittedInterruptingMessage { control, message })

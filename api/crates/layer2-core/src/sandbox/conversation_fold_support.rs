@@ -1,10 +1,16 @@
+use super::task_status::delivery_stage;
+use cma_conversation_domain::prompt_progress::{
+    approval_position, output_observes_first_message, output_observes_operation,
+    queued_dispatch_match, tool_text_is_cut, turn_settles_first_message, valid_failure_class,
+    DispatchMatch, FirstMessageStage, OperationEvidence,
+};
 use cma_conversation_domain::semantic_output::bounded_prefix;
 pub(super) use cma_conversation_domain::semantic_output::{append_bounded, bounded_ref};
 use layer3_adapter::{ContentBlock, ConversationUpdate};
 
 use super::{
-    Agent, AgentConversationError, AgentLogKind, AgentMessageAssembly, AgentOperationDelivery,
-    AgentOperationIntent, FirstMessageDelivery, FirstMessageFailure,
+    Agent, AgentConversationError, AgentLogKind, AgentMessageAssembly, AgentOperationIntent,
+    FirstMessageDelivery, FirstMessageFailure,
 };
 
 pub(super) fn observe_operation(
@@ -17,20 +23,14 @@ pub(super) fn observe_operation(
     let Some(record) = agent.conversation.operation.as_ref() else {
         return Ok(());
     };
-    let evidence_matches = match &record.intent {
-        AgentOperationIntent::Interrupt => interruption_evidence,
+    let needed = match &record.intent {
+        AgentOperationIntent::Interrupt => OperationEvidence::Interruption,
         AgentOperationIntent::UpdateSettings { .. }
-        | AgentOperationIntent::RefreshContext { .. } => false,
-        _ => prompt_evidence,
+        | AgentOperationIntent::RefreshContext { .. } => OperationEvidence::Unseen,
+        _ => OperationEvidence::Prompt,
     };
-    if !evidence_matches
-        || !matches!(
-            record.state,
-            AgentOperationDelivery::DispatchFenced
-                | AgentOperationDelivery::WriteConfirmed
-                | AgentOperationDelivery::RecoveryRequired
-        )
-    {
+    let stage = delivery_stage(record.state);
+    if !output_observes_operation(needed, prompt_evidence, interruption_evidence, stage) {
         return Ok(());
     }
     let queue_index = matching_queued_dispatch(agent)?;
@@ -80,12 +80,24 @@ fn matching_queued_dispatch(agent: &Agent) -> Result<Option<usize>, AgentConvers
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    match matches.as_slice() {
-        [] => Ok(None),
-        [index] => Ok(Some(*index)),
-        _ => Err(AgentConversationError::Corrupt(
+    match queued_dispatch_match(&matches) {
+        DispatchMatch::None => Ok(None),
+        DispatchMatch::One(index) => Ok(Some(index)),
+        DispatchMatch::Ambiguous => Err(AgentConversationError::Corrupt(
             "multiple queue items match one operation fence".into(),
         )),
+    }
+}
+
+const fn first_message_stage(state: FirstMessageDelivery) -> FirstMessageStage {
+    match state {
+        FirstMessageDelivery::Queued => FirstMessageStage::Queued,
+        FirstMessageDelivery::DispatchFenced => FirstMessageStage::Fenced,
+        FirstMessageDelivery::WriteConfirmed => FirstMessageStage::Written,
+        FirstMessageDelivery::ExecutionObserved => FirstMessageStage::Observed,
+        FirstMessageDelivery::Completed => FirstMessageStage::Completed,
+        FirstMessageDelivery::Failed => FirstMessageStage::Failed,
+        FirstMessageDelivery::RecoveryRequired => FirstMessageStage::Uncertain,
     }
 }
 
@@ -98,14 +110,7 @@ pub(super) fn observe_first_message(
     let Some(record) = agent.conversation.first_message.as_mut() else {
         return Ok(());
     };
-    if !prompt_evidence
-        || !matches!(
-            record.state,
-            FirstMessageDelivery::DispatchFenced
-                | FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::RecoveryRequired
-        )
-    {
+    if !output_observes_first_message(first_message_stage(record.state), prompt_evidence) {
         return Ok(());
     }
     record
@@ -126,13 +131,7 @@ pub(super) fn complete_first_message(
     let Some(record) = agent.conversation.first_message.as_mut() else {
         return Ok(());
     };
-    if !matches!(
-        record.state,
-        FirstMessageDelivery::DispatchFenced
-            | FirstMessageDelivery::WriteConfirmed
-            | FirstMessageDelivery::ExecutionObserved
-            | FirstMessageDelivery::RecoveryRequired
-    ) {
+    if !turn_settles_first_message(first_message_stage(record.state)) {
         return Ok(());
     }
     record.complete(at.to_owned()).map_err(|_| {
@@ -155,19 +154,13 @@ pub(super) fn fail_first_message(
     let Some(record) = agent.conversation.first_message.as_mut() else {
         return Ok(());
     };
-    if !matches!(
-        record.state,
-        FirstMessageDelivery::DispatchFenced
-            | FirstMessageDelivery::WriteConfirmed
-            | FirstMessageDelivery::ExecutionObserved
-            | FirstMessageDelivery::RecoveryRequired
-    ) {
+    if !turn_settles_first_message(first_message_stage(record.state)) {
         return Ok(());
     }
-    let class = if class.trim().is_empty() || class.len() > 128 {
-        "agent_turn_failed"
-    } else {
+    let class = if valid_failure_class(class) {
         class
+    } else {
+        "agent_turn_failed"
     };
     let failure = FirstMessageFailure::new(class, bounded(detail.to_owned(), 4 * 1024), false, at)
         .map_err(|_| AgentConversationError::InvalidState("first-message failure was invalid"))?;
@@ -287,11 +280,11 @@ fn recorded_tool_blocks<'a>(
     let mut truncated = false;
     for block in blocks {
         if reported {
-            truncated |= text.len() == 16 * 1024;
+            truncated |= tool_text_is_cut(text.len(), 1, 16 * 1024);
             append_bounded(&mut text, "\n", 16 * 1024);
         }
         reported = true;
-        truncated |= text.len().saturating_add(block.len()) > 16 * 1024;
+        truncated |= tool_text_is_cut(text.len(), block.len(), 16 * 1024);
         append_bounded(&mut text, block.as_ref(), 16 * 1024);
     }
     reported.then_some(super::RecordedToolOutput { text, truncated })
@@ -313,9 +306,9 @@ pub(super) fn settle_turn_policy(
         let resolved = superseded
             .approval_events_since(timeout)
             .map_err(|_| AgentConversationError::InvalidState("approval resolution was refused"))?;
-        let position = logs
+        let ends = logs
             .iter()
-            .position(|kind| {
+            .map(|kind| {
                 matches!(
                     kind,
                     AgentLogKind::TurnCompleted { .. }
@@ -323,7 +316,8 @@ pub(super) fn settle_turn_policy(
                         | AgentLogKind::TurnInterrupted { .. }
                 )
             })
-            .unwrap_or(logs.len());
+            .collect::<Vec<_>>();
+        let position = approval_position(&ends);
         logs.splice(position..position, resolved);
         agent.conversation.turn_timeout = Some(superseded);
     }

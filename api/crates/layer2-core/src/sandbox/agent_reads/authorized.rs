@@ -3,6 +3,9 @@ use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessStoreError, ResourceLineage, ResourceOwner,
 };
+use cma_conversation_domain::prompt_progress::{
+    conversation_source_is_current, ConversationSource,
+};
 use cma_conversation_domain::read_authority::read_is_personal;
 
 /// Personal detail retains its established complete hierarchy. Other callers
@@ -411,14 +414,15 @@ impl AgentReadService {
             self.owned_lineage(caller, &source.id).await?.agent
         };
         require_granted(&current, crate::RuntimeCapability::Conversation)?;
-        if current.id != source.id
-            || current.created_at != source.created_at
-            || current.sandbox_id != source.sandbox_id
-            || current.workspace_id != source.workspace_id
-            || current.worktree_id != source.worktree_id
-            || current.creation_worktree_id() != source.creation_worktree_id()
-            || current.owner != source.owner
-        {
+        let held = ConversationSource {
+            same_agent: current.id == source.id && current.created_at == source.created_at,
+            same_sandbox: current.sandbox_id == source.sandbox_id,
+            same_workspace: current.workspace_id == source.workspace_id,
+            same_worktrees: current.worktree_id == source.worktree_id
+                && current.creation_worktree_id() == source.creation_worktree_id(),
+            same_owner: current.owner == source.owner,
+        };
+        if !conversation_source_is_current(held) {
             return Err(AgentReadError::Unavailable(
                 "conversation source changed".into(),
             ));

@@ -6,6 +6,7 @@ use crate::sandbox::{
     store::{AgentResponseCapture, AgentResponseLogWindow},
     AgentLogKind,
 };
+use cma_conversation_domain::read_custody::{extends_kept_window, valid_unbound_response};
 use cma_conversation_domain::response_source::{
     response_ends, response_source_is_current, valid_response_row, valid_response_start,
 };
@@ -346,8 +347,10 @@ impl AgentReadService {
             return Ok(Some(snapshot));
         }
         let previous = flight.as_ref().and_then(|flight| flight.previous_window());
-        let suffix = match previous.as_ref() {
-            Some(previous) if previous.through < agent.conversation.last_seq => if allow_advance {
+        let kept = previous.as_ref().map(|window| window.through);
+        let extends = extends_kept_window(kept, agent.conversation.last_seq);
+        let suffix = match previous.as_ref().filter(|_| extends) {
+            Some(previous) => if allow_advance {
                 reader.agent_response_suffix_capture(agent, previous).await
             } else {
                 reader
@@ -419,39 +422,36 @@ fn project_window(
     ) {
         return Err(corrupt("response source does not match its captured head"));
     }
-    match turn {
-        None if !window.entries.is_empty() => {
-            return Err(corrupt("unbound response unexpectedly contains a turn"));
-        }
-        Some(turn) => {
-            let first = window.entries.first().map(|entry| {
-                let starts = matches!(&entry.kind, AgentLogKind::TurnStarted {
+    if !valid_unbound_response(turn.is_some(), window.entries.len()) {
+        return Err(corrupt("unbound response unexpectedly contains a turn"));
+    }
+    if let Some(turn) = turn {
+        let first = window.entries.first().map(|entry| {
+            let starts = matches!(&entry.kind, AgentLogKind::TurnStarted {
                     turn_sequence, model: Some(_), ..
                 } if *turn_sequence == turn);
-                (entry.seq, starts)
-            });
-            if !valid_response_start(turn, first, window.entries.len()) {
-                return Err(corrupt("response turn lacks its retained model fence"));
-            }
-            for (offset, entry) in window.entries.iter().enumerate() {
-                if !valid_response_row(
-                    turn,
-                    offset as u64,
-                    entry.seq,
-                    window.through,
-                    entry.agent_id == agent.id,
-                ) {
-                    return Err(corrupt("response source interval is not consecutive"));
-                }
-            }
-            let last = window.entries.last().expect("turn fence is present");
-            let starts = matches!(last.kind,
-                AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == last.seq);
-            if !response_ends(turn, last.seq, window.through, starts) {
-                return Err(corrupt("response window has no complete turn boundary"));
+            (entry.seq, starts)
+        });
+        if !valid_response_start(turn, first, window.entries.len()) {
+            return Err(corrupt("response turn lacks its retained model fence"));
+        }
+        for (offset, entry) in window.entries.iter().enumerate() {
+            if !valid_response_row(
+                turn,
+                offset as u64,
+                entry.seq,
+                window.through,
+                entry.agent_id == agent.id,
+            ) {
+                return Err(corrupt("response source interval is not consecutive"));
             }
         }
-        None => {}
+        let last = window.entries.last().expect("turn fence is present");
+        let starts = matches!(last.kind,
+                AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == last.seq);
+        if !response_ends(turn, last.seq, window.through, starts) {
+            return Err(corrupt("response window has no complete turn boundary"));
+        }
     }
     Ok(AgentEventStreamSnapshot {
         source_generation: None,

@@ -148,6 +148,8 @@ mod delivery_evidence;
 mod dispatch_evidence;
 #[path = "boundary/feedback_page.rs"]
 mod feedback_page;
+#[path = "boundary/fold_custody.rs"]
+mod fold_custody;
 #[path = "boundary/lifecycle_report.rs"]
 mod lifecycle_report;
 #[path = "boundary/live_fragment_text.rs"]
@@ -156,6 +158,8 @@ mod live_fragment_text;
 mod log_replay;
 #[path = "boundary/mutation_admission.rs"]
 mod mutation_admission;
+#[path = "boundary/mutation_purpose.rs"]
+mod mutation_purpose;
 #[path = "boundary/observed_metadata.rs"]
 mod observed_metadata;
 #[path = "boundary/output_binding.rs"]
@@ -168,12 +172,18 @@ mod output_evidence;
 mod output_pages;
 #[path = "boundary/projected_queue.rs"]
 mod projected_queue;
+#[path = "boundary/prompt_progress.rs"]
+mod prompt_progress;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
 #[path = "boundary/queued_promotion.rs"]
 mod queued_promotion;
+#[path = "boundary/read_admission.rs"]
+mod read_admission;
 #[path = "boundary/read_authority.rs"]
 mod read_authority;
+#[path = "boundary/read_custody.rs"]
+mod read_custody;
 #[path = "boundary/read_evidence.rs"]
 mod read_evidence;
 #[path = "boundary/receipt_position.rs"]
@@ -198,6 +208,8 @@ mod suggestions;
 mod task_activity;
 #[path = "boundary/task_progress.rs"]
 mod task_progress;
+#[path = "boundary/text_chunk.rs"]
+mod text_chunk;
 #[path = "boundary/title_custody.rs"]
 mod title_custody;
 #[path = "boundary/title_effect_claim.rs"]

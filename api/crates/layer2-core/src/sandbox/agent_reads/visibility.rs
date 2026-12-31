@@ -2,6 +2,8 @@ use crate::sandbox::{
     public_agent_turn_failure, sanitize_agent_transcript, AgentLogEntry, AgentLogKind,
     AgentTranscript,
 };
+use cma_conversation_domain::read_admission::{event_is_visible, EventScope};
+use cma_conversation_domain::read_authority::ResponseAudience;
 
 /// Preserves the durable cursor even when a record is outside the reader's
 /// scope. Redaction is a projection and never modifies the original log.
@@ -31,7 +33,15 @@ impl ResponseLogView {
     }
 
     pub(super) fn includes_tools(self) -> bool {
-        self != Self::Shared
+        event_is_visible(EventScope::Tools, self.audience())
+    }
+
+    const fn audience(self) -> ResponseAudience {
+        match self {
+            Self::Personal => ResponseAudience::Personal,
+            Self::Binding => ResponseAudience::Binding,
+            Self::Shared => ResponseAudience::Shared,
+        }
     }
 }
 
@@ -55,14 +65,11 @@ impl AgentVisibleLogEntry {
             }
             _ => None,
         };
-        let mut kind = match entry.kind {
-            AgentLogKind::Historical { .. }
-            | AgentLogKind::InitialPreparationFailed { .. }
-            | AgentLogKind::LifecycleCapacityExhausted { .. }
-            | AgentLogKind::ControlOperationFailed { .. } => None,
-            kind if view == ResponseLogView::Personal => Some(kind),
-            kind => shared_kind(kind, view.includes_tools()),
-        };
+        let visible = event_is_visible(event_scope(&entry.kind), view.audience());
+        let mut kind = visible.then(|| match view {
+            ResponseLogView::Personal => entry.kind,
+            ResponseLogView::Binding | ResponseLogView::Shared => redacted(entry.kind),
+        });
         if let Some(AgentLogKind::TurnFailed { failure, .. }) = &mut kind {
             *failure = public_agent_turn_failure(failure);
         }
@@ -76,51 +83,31 @@ impl AgentVisibleLogEntry {
     }
 }
 
-fn shared_kind(kind: AgentLogKind, includes_tools: bool) -> Option<AgentLogKind> {
+const fn event_scope(kind: &AgentLogKind) -> EventScope {
     use AgentLogKind::*;
     match kind {
+        Historical { .. }
+        | InitialPreparationFailed { .. }
+        | LifecycleCapacityExhausted { .. }
+        | ControlOperationFailed { .. } => EventScope::Internal,
         Created { .. }
         | ConversationOpened { .. }
         | RuntimeGenerationRetired { .. }
         | SkillInstallationChanged { .. }
-        | Historical { .. }
-        | InitialPreparationFailed { .. }
-        | LifecycleCapacityExhausted { .. }
-        | ControlOperationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }
         | RuntimeMetadataChanged { .. }
         | ConfigOptionsSet { .. }
-        | AvailableCommandsSet { .. } => None,
-        kind @ (ToolCallStarted { .. }
+        | AvailableCommandsSet { .. } => EventScope::Owner,
+        ToolCallStarted { .. }
         | ToolCallUpdated { .. }
         | ToolOutputReported { .. }
-        | ToolExitCodeReported { .. }) => includes_tools.then_some(kind),
-        TurnStarted {
-            turn_sequence,
-            model,
-            ..
-        } => Some(TurnStarted {
-            turn_sequence,
-            model,
-            origin_key: None,
-        }),
-        ApprovalRequested {
-            approval_id,
-            action,
-            detail,
-            ..
-        } => Some(ApprovalRequested {
-            approval_id,
-            action,
-            detail,
-            runtime_locator: None,
-        }),
-        Stopped { .. } => Some(Stopped {
-            reason: "stopped".into(),
-        }),
-        kind @ (OwnerMessage { .. }
+        | ToolExitCodeReported { .. } => EventScope::Tools,
+        TurnStarted { .. }
+        | ApprovalRequested { .. }
+        | Stopped { .. }
+        | OwnerMessage { .. }
         | AgentMessage { .. }
         | AgentMessageDelta { .. }
         | TurnCompleted { .. }
@@ -137,7 +124,38 @@ fn shared_kind(kind: AgentLogKind, includes_tools: bool) -> Option<AgentLogKind>
         | ConversationGap { .. }
         | StatusChanged { .. }
         | TitleSet { .. }
-        | Deleted) => Some(kind),
+        | Deleted => EventScope::Everyone,
+    }
+}
+
+/// Remove the fields that only the owner may see.
+fn redacted(kind: AgentLogKind) -> AgentLogKind {
+    use AgentLogKind::*;
+    match kind {
+        TurnStarted {
+            turn_sequence,
+            model,
+            ..
+        } => TurnStarted {
+            turn_sequence,
+            model,
+            origin_key: None,
+        },
+        ApprovalRequested {
+            approval_id,
+            action,
+            detail,
+            ..
+        } => ApprovalRequested {
+            approval_id,
+            action,
+            detail,
+            runtime_locator: None,
+        },
+        Stopped { .. } => Stopped {
+            reason: "stopped".into(),
+        },
+        kind => kind,
     }
 }
 

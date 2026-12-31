@@ -6,6 +6,9 @@ use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use cma_conversation_domain::read_authority::{
     held_stream_serves, response_audience, ResponseAudience,
 };
+use cma_conversation_domain::read_custody::{
+    falls_back_to_durable_reads, may_review_outside_approval,
+};
 use std::{future::Future, time::Duration};
 
 const IO_BOUND: Duration = Duration::from_secs(15);
@@ -75,11 +78,18 @@ impl AgentEventStreamAuthorization {
     /// Use the owner's independently fenced durable read path after losing
     /// shared read custody. Keep the original caller, lineage, and grant.
     pub fn use_personal_durable_reads(&mut self) -> bool {
-        self.is_personal_owner() && self.observing.take().is_some()
+        let falls = falls_back_to_durable_reads(self.is_personal_owner(), self.observing.is_some());
+        if falls {
+            self.observing = None;
+        }
+        falls
     }
 
     pub fn can_review_external_approval(&self) -> bool {
-        self.is_personal_owner() && self.held.decision.allows(ResourceCapability::Interact)
+        may_review_outside_approval(
+            self.is_personal_owner(),
+            self.held.decision.allows(ResourceCapability::Interact),
+        )
     }
 
     pub fn revalidation_deadline(&self) -> Option<tokio::time::Instant> {

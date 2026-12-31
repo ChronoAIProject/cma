@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_domain::fold_custody::legacy_fold_has_room;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -21,11 +22,12 @@ impl BoundedAgentLogFold {
         agent: &Agent,
         entry: &AgentLogEntry,
     ) -> Result<Vec<AgentLogEvidenceChange>, String> {
-        if self.state.through_seq >= 10_128 {
+        if !legacy_fold_has_room(self.state.through_seq) {
             return Err("legacy Agent projection exceeds one physical segment".into());
         }
         let source = AgentLogProjectionState::queued_owner(entry);
-        if source.is_some_and(|seq| seq >= entry.seq || !self.queued.contains_key(&seq)) {
+        let held = source.is_some_and(|sequence| self.queued.contains_key(&sequence));
+        if !queued_origin_is_open(source, held, entry.seq) {
             return Err("queued turn has no matching original owner message".into());
         }
         if let AgentLogKind::OwnerMessage { content } = &entry.kind {
