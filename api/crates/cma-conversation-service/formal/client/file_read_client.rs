@@ -1,9 +1,15 @@
 use cma_conversation_service::file_read::{
-    can_consider_handoff, confirms_handoff, destination_changed, read_route, reported_handoff, read_scope,
+    can_consider_handoff, confirms_handoff, destination_changed, file_read_marker, read_route, reported_handoff, read_scope,
 
 };
 
 verus! {
+
+pub fn check_file_read_marker() {
+    let marker = file_read_marker();
+    assert(marker.0@ == "x-cma-file-owner-handoff"@); // checks file_read_marker_rule with check_file_read_marker in file_read_boundaries
+    assert(marker.1@ == "1"@);
+}
 
 pub fn check_read_route(method: &str, operation: Option<&str>) {
     let actual = read_route(method, operation);

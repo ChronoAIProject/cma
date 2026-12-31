@@ -1225,8 +1225,13 @@ fn relay_write_precondition_boundaries() {
     assert!(conditional_edit(false, Some(&[b'9'; 64])));
     assert!(conditional_edit(false, Some(&[b'F'; 64])));
 
+    let mut prior_refusal = (StatusCode::SERVICE_UNAVAILABLE, "owner unavailable").into_response();
+    prior_refusal.headers_mut().append(
+        "x-cma-file-write-not-entered",
+        HeaderValue::from_static("old-owner-receipt"),
+    );
     let response = refusal(
-        (StatusCode::SERVICE_UNAVAILABLE, "owner unavailable").into_response(),
+        prior_refusal,
         HeaderValue::from_static("fixture-owner-receipt"),
     );
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -1234,6 +1239,7 @@ fn relay_write_precondition_boundaries() {
         response.headers()["x-cma-file-write-not-entered"],
         "fixture-owner-receipt"
     );
+    assert_eq!(response.headers().get_all("x-cma-file-write-not-entered").iter().count(), 1);
 }
 
 #[test]
@@ -1807,7 +1813,9 @@ fn file_read_boundaries() {
     assert!(reported(&headers));
     headers.append("x-cma-file-owner-handoff", "1".parse().unwrap());
     assert!(!reported(&headers));
-    let refused = refusal(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    let mut prior_refusal = StatusCode::SERVICE_UNAVAILABLE.into_response();
+    prior_refusal.headers_mut().insert("x-cma-file-owner-handoff", "0".parse().unwrap());
+    let refused = refusal(prior_refusal);
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(refused.headers()["x-cma-file-owner-handoff"], "1");
 }
@@ -2104,6 +2112,7 @@ fn suggestion_generation_preserves_usage_and_order() {
 fn observation_admission_boundaries() {
     use axum::http::{HeaderMap, HeaderValue};
     use cma_conversation_service::observation_admission::*;
+    assert_eq!(acknowledgement_header(), ("x-cma-read-admission", "1"));
     let mut headers = HeaderMap::new();
     assert!(!requested(&headers));
     headers.insert(HEADER, HeaderValue::from_static("1"));

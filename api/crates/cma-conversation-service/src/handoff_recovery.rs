@@ -37,6 +37,15 @@ pub fn after_access(authorized: bool, write_target: bool) -> RecoveryAction {
     }
 }
 
+// Rule — Return the original response if the recovery work finishes within its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_response_rule(completed, result)))]
+pub fn recovery_response<T, E>(completed: Result<T, E>) -> Option<T> {
+    match completed {
+        Ok(response) => Some(response),
+        Err(_) => None,
+    }
+}
+
 use axum::{extract::Request, http::StatusCode, middleware::Next, response::Response};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
@@ -64,7 +73,7 @@ pub struct Recovery<P> {
 }
 
 impl<P> Recovery<P> {
-    // formal: core — Keep the coordinator read and authorization in one deadline and route the original request and target only after access succeeds. | handoff_recovery::after_access
+    // formal: core — Return the original response or the elapsed-deadline refusal, retaining the original permit and deadline. | handoff_recovery::recovery_response
     pub async fn run(
         self,
         destination: &impl RecoveryPort<Permit = P>,
@@ -77,12 +86,15 @@ impl<P> Recovery<P> {
             write_target,
         } = self;
         destination.record(None);
-        let response = tokio::time::timeout_at(
+        let completed = tokio::time::timeout_at(
             deadline,
             recover_before_deadline(destination, request, next, write_target),
         )
-        .await
-        .unwrap_or_else(|_| destination.deadline_elapsed());
+        .await;
+        let response = match recovery_response(completed) {
+            Some(response) => response,
+            None => destination.deadline_elapsed(),
+        };
         destination.record(Some(response.status()));
         destination.retain(response, permit, deadline)
     }

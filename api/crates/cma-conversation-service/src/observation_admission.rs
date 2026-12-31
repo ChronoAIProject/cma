@@ -129,8 +129,17 @@ use axum::{
 use futures_util::{stream, Stream, StreamExt, TryStreamExt};
 use std::{future::Future, io};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const HEADER: &str = "x-cma-read-admission";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const VERSION: &str = "1";
+
+// Rule — The admitted peer response carries the exact wire marker for version one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acknowledgement_header_rule(result)))]
+pub fn acknowledgement_header() -> (&'static str, &'static str) {
+    (HEADER, VERSION)
+}
+
 #[cfg(test)]
 const MAX_HEAD: usize = 64 * 1024;
 
@@ -177,7 +186,7 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
     Ok(record.into())
 }
 
-// formal: core — Publish the envelope and defer the checked event-stream admission to its body. | observation_admission::event_mime
+// formal: core — Publish the exact wire marker and defer event-stream admission to the body. | observation_admission::acknowledgement_header
 pub fn acknowledge(
     drain: Option<tokio::sync::watch::Receiver<bool>>,
     response: impl Future<Output = Response> + Send + 'static,
@@ -187,9 +196,10 @@ pub fn acknowledge(
     let admitted = admitted_record(drain, response);
     let body = stream::once(admitted).try_flatten();
     let mut response = Response::new(Body::from_stream(body));
+    let (header, version) = acknowledgement_header();
     response
         .headers_mut()
-        .insert(HEADER, HeaderValue::from_static(VERSION));
+        .insert(header, HeaderValue::from_static(version));
     response
 }
 

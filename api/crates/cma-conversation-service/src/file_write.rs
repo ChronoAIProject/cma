@@ -10,6 +10,7 @@ use axum::{
     response::Response,
 };
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const NOT_ENTERED_HEADER: &str = "x-cma-file-write-not-entered";
 
 #[derive(serde::Deserialize)]
@@ -115,13 +116,21 @@ pub fn eligible(path: &str, method: &Method, body: &[u8]) -> bool {
     if !write_route(method.as_str().as_bytes(), path.as_bytes()) {
         return false;
     }
-    serde_json::from_slice::<EditPrecondition<'_>>(body).is_ok_and(|input| {
-        conditional_edit(input.directory, input.expected_sha256.map(str::as_bytes))
-    })
+    let Ok(input) = serde_json::from_slice::<EditPrecondition<'_>>(body) else {
+        return false;
+    };
+    conditional_edit(input.directory, input.expected_sha256.map(str::as_bytes))
 }
 
-// formal: no decision — Attach the caller's original owner receipt to the supplied refusal response.
+// Rule — The not-entered response bears the supplied owner receipt under the exact wire header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_write_marker_rule(tag, result)))]
+pub fn file_write_marker<T>(tag: T) -> (&'static str, T) {
+    (NOT_ENTERED_HEADER, tag)
+}
+
+// formal: core — Attach the checked wire header and the original owner receipt to the supplied response. | file_write::file_write_marker
 pub fn refusal(mut response: Response, tag: HeaderValue) -> Response {
-    response.headers_mut().insert(NOT_ENTERED_HEADER, tag);
+    let (header, tag) = file_write_marker(tag);
+    response.headers_mut().insert(header, tag);
     response
 }

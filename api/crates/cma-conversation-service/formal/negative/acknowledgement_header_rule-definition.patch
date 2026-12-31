@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn acknowledgement_header_rule(result: (&str, &str)) -> bool {
+-    result.0@ == "x-cma-read-admission"@ && result.1@ == "1"@
++    result.1@ == "1"@
+ }

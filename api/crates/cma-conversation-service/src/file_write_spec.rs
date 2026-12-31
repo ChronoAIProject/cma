@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn file_write_marker_rule<T>(tag: T, result: (&str, T)) -> bool {
+    result.0@ == "x-cma-file-write-not-entered"@ && result.1 == tag
+}
+
 pub open spec fn same_fragment(path: Seq<u8>, token: Seq<u8>, offset: int) -> bool {
     0 <= offset && offset + token.len() <= path.len()
         && forall|i: int| 0 <= i < token.len() ==> #[trigger] path[offset + i] == token[i]

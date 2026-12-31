@@ -2,6 +2,10 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn acknowledgement_header_rule(result: (&str, &str)) -> bool {
+    result.0@ == "x-cma-read-admission"@ && result.1@ == "1"@
+}
+
 pub open spec fn negotiated_read_rule(count: usize, version: Option<&str>, result: bool) -> bool {
     result <==> (version is Some && version->Some_0@ == "1"@ && count == 1)
 }

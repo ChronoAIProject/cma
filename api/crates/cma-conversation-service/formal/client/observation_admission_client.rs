@@ -1,9 +1,15 @@
 use cma_conversation_service::observation_admission::{
     negotiated_read, visible_read_field, head_limit, record_limit, head_status, peer_head,
-    event_mime, observation_route, record_chunk, telemetry_contract,
+    acknowledgement_header, event_mime, observation_route, record_chunk, telemetry_contract,
 };
 
 verus! {
+
+pub fn check_acknowledgement_header() {
+    let marker = acknowledgement_header();
+    assert(marker.0@ == "x-cma-read-admission"@); // checks acknowledgement_header_rule with check_acknowledgement_header in observation_admission_boundaries
+    assert(marker.1@ == "1"@);
+}
 
 pub fn check_negotiated_read(count: usize, version: Option<&str>) {
     let actual = negotiated_read(count, version);

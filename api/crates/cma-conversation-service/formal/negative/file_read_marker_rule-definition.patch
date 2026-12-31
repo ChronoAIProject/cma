@@ -1,0 +1,7 @@
+--- a/src/file_read_spec.rs
++++ b/src/file_read_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn file_read_marker_rule(result: (&str, &str)) -> bool {
+-    result.0@ == "x-cma-file-owner-handoff"@ && result.1@ == "1"@
++    result.1@ == "1"@
+ }

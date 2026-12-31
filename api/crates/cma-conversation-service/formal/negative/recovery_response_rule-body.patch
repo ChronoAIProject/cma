@@ -1,0 +1,7 @@
+--- a/src/handoff_recovery.rs
++++ b/src/handoff_recovery.rs
+@@ -43,3 +43,3 @@
+     match completed {
+-        Ok(response) => Some(response),
++        Ok(_) => None,
+         Err(_) => None,

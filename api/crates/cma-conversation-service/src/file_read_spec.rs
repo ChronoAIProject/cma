@@ -2,6 +2,10 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn file_read_marker_rule(result: (&str, &str)) -> bool {
+    result.0@ == "x-cma-file-owner-handoff"@ && result.1@ == "1"@
+}
+
 pub open spec fn read_route_rule(method: &str, operation: Option<&str>, result: bool) -> bool {
     result <==> operation is Some && (method@ == "GET"@ || method@ == "HEAD"@)
         && (operation->Some_0@ == "files/tree"@ || operation->Some_0@ == "files/content"@

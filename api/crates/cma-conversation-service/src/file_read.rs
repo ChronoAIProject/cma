@@ -78,6 +78,7 @@ use layer2_core::{
     AgentId,
 };
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const HANDOFF_HEADER: &str = "x-cma-file-owner-handoff";
 
 // formal: core — Decode only the URI component boundaries and let the checked operation rule select the route. | file_read::read_route
@@ -102,17 +103,24 @@ where
     }
 }
 
-// formal: no decision — Attach the owner marker to the existing unavailable response.
+// Rule — A read handoff replaces the owner marker with its exact acknowledgement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_read_marker_rule(result)))]
+pub fn file_read_marker() -> (&'static str, &'static str) {
+    (HANDOFF_HEADER, "1")
+}
+
+// formal: core — Attach the exact owner marker to the supplied response. | file_read::file_read_marker
 pub fn refusal(mut response: Response) -> Response {
     mark(&mut response);
     response
 }
 
-// formal: no decision — Replace the receiver result header with one fixed acknowledgement.
+// formal: core — Apply the checked acknowledgement to the supplied receiver response. | file_read::file_read_marker
 fn mark(response: &mut Response) {
+    let (header, value) = file_read_marker();
     response
         .headers_mut()
-        .insert(HANDOFF_HEADER, HeaderValue::from_static("1"));
+        .insert(header, HeaderValue::from_static(value));
 }
 
 /// A receiver whose admission has closed may attest to an authenticated empty read.

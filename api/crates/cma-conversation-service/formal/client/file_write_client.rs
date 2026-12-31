@@ -1,7 +1,15 @@
-use cma_conversation_service::file_write::{conditional_edit, route_literal, write_route};
+use cma_conversation_service::file_write::{conditional_edit, file_write_marker, route_literal, write_route};
 use cma_conversation_service::file_write::{edit_digits, files_endpoint, same_fragment};
 
 verus! {
+
+pub fn check_file_write_marker<T>(tag: T) {
+    let marker = file_write_marker(23u64);
+    assert(marker.0@ == "x-cma-file-write-not-entered"@); // checks file_write_marker_rule with check_file_write_marker in relay_write_precondition_boundaries
+    assert(marker.1 == 23);
+    let preserved = file_write_marker(&tag);
+    assert(preserved.1 == &tag);
+}
 
 pub fn check_route_literal(path: &[u8], token: &[u8], start: usize) {
     let actual = route_literal(path, token, start);
