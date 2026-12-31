@@ -1,7 +1,8 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
-use cma_core_store::delete_publication::{
-    finality_record::stored_delete_finality_shape, finality_shape::FinalityShape,
+use cma_core_store::agent_control_lineage::{check_parents, check_target, runs_stop};
+pub(in crate::store) use cma_core_store::agent_control_lineage::{
+    has_settled_agent_delete, settled_startup_authority,
 };
 use cma_core_store::restart_ready_custody::{
     retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
@@ -98,113 +99,6 @@ pub(super) async fn read_settled_agent_delete(
     Ok(true)
 }
 
-/// Validate standalone Delete finality from the same snapshot as the Agent.
-pub(in crate::store) fn has_settled_agent_delete(
-    row: &mongodb::bson::Document,
-    agent: &Agent,
-) -> bool {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::AgentStatus;
-    use layer3_adapter::wire::v4::PurgeAgentSlotResponse;
-
-    if agent.status != AgentStatus::Deleted
-        || agent
-            .deleted_at
-            .as_deref()
-            .and_then(layer2_core::seconds_from_rfc3339)
-            .is_none()
-        || row.get_str("_id").ok() != Some(agent.id.as_str())
-        || row.get_str("owner").ok() != Some(agent.owner.as_str())
-        || row.get_str("sandbox_id").ok() != Some(agent.sandbox_id.as_str())
-        || row.get_str("workspace_id").ok() != Some(agent.workspace_id.as_str())
-        || row.get_str("worktree_id").ok() != Some(agent.worktree_id.as_str())
-    {
-        return false;
-    }
-    let Some(lease) = row.get_document("op_lease").ok().and_then(|lease| {
-        mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).ok()
-    }) else {
-        return false;
-    };
-    let (Ok(settled), Ok(proof)) = (
-        row.get_document("agent_settled_operation"),
-        row.get_document("agent_delete_finality"),
-    ) else {
-        return false;
-    };
-    let (Ok(fence), Ok(revision)) = (i64::try_from(lease.op_fence), i64::try_from(agent.revision))
-    else {
-        return false;
-    };
-    if lease.op_kind != MajorOpKind::DeleteAgent
-        || lease.phase != OpExecPhase::Executing
-        || lease.op_id.is_empty()
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || row.get_i64("revision").ok() != Some(revision)
-        || settled.get_str("operation_id").ok() != Some(lease.op_id.as_str())
-        || settled.get_i64("op_fence").ok() != Some(fence)
-        || settled.get_i64("observation_generation").ok() != Some(revision)
-    {
-        return false;
-    }
-    match stored_delete_finality_shape(proof) {
-        FinalityShape::Undispatched => {
-            return super::agent_control_transaction::undispatched::no_open_record(row, agent);
-        }
-        FinalityShape::Offline => return true,
-        FinalityShape::Refused => return false,
-        FinalityShape::Provider => {}
-    }
-    mongodb::bson::deserialize_from_document::<PurgeAgentSlotResponse>(proof.clone()).is_ok_and(
-        |reply| {
-            reply.authority_fence == lease.op_fence
-                && reply.receipt.slot.as_str() == agent.id.as_str()
-                && reply.receipt.rt_op_id
-                    == lease
-                        .effect_keys(agent.id.as_str())
-                        .supervisor_operation_key("purge_agent_slot")
-                        .as_str()
-        },
-    )
-}
-
-/// Recover the receiver's higher fence after C3 has cleared the startup lease.
-pub(super) fn settled_startup_authority(
-    row: &mongodb::bson::Document,
-    previous_fence: u64,
-) -> Result<Option<u64>, AgentControlStoreError> {
-    let Some(reservation) = row
-        .get_document("startup_failure_receipt")
-        .ok()
-        .and_then(|witness| witness.get_document("reservation").ok())
-    else {
-        return Ok(None);
-    };
-    let write_fence =
-        signed(previous_fence, "settled startup fence").map_err(AgentControlStoreError::Corrupt)?;
-    if reservation.get_i64("write_fence").ok() != Some(write_fence) {
-        return Ok(None);
-    }
-    let settled = row
-        .get_document("agent_settled_operation")
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    let operation = reservation
-        .get_str("operation_id")
-        .map_err(|_| AgentControlStoreError::Conflict)?;
-    if settled.get_str("operation_id").ok() != Some(operation)
-        || settled.get_i64("op_fence").ok() != Some(write_fence)
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let authority = reservation
-        .get_i64("authority_fence")
-        .ok()
-        .and_then(|value| u64::try_from(value).ok())
-        .ok_or(AgentControlStoreError::Conflict)?;
-    Ok(Some(authority))
-}
-
 #[derive(Debug)]
 pub(super) enum LineageError {
     Domain(AgentControlStoreError),
@@ -254,7 +148,7 @@ pub(super) async fn control_snapshot_from_row(
     document: Document,
     agent: Agent,
 ) -> Result<ControlSnapshot, LineageError> {
-    validate_target(&agent, target)?;
+    check_target(&agent, target).map_err(LineageError::Domain)?;
     let receipts = read_control_receipts(&document, &agent).map_err(|error| match error {
         AgentControlStoreError::Corrupt(detail) => LineageError::ReceiptCorrupt(detail),
         other => LineageError::Domain(other),
@@ -269,25 +163,6 @@ pub(super) async fn control_snapshot_from_row(
         workspace,
         sandbox,
     })
-}
-
-fn validate_target(agent: &Agent, target: &AgentControlTarget) -> Result<(), LineageError> {
-    if agent.id != target.agent_id {
-        return Err(corrupt("agent storage identity does not match its key"));
-    }
-    if agent.owner != target.owner {
-        return Err(LineageError::Domain(AgentControlStoreError::NotFound));
-    }
-    if agent.revision == 0 || agent.work.next_fence == 0 {
-        return Err(corrupt("agent revision or work fence is invalid"));
-    }
-    if agent.worktree_id != target.worktree_id
-        || agent.workspace_id != target.workspace_id
-        || agent.sandbox_id != target.sandbox_id
-    {
-        return Err(LineageError::Domain(AgentControlStoreError::Conflict));
-    }
-    Ok(())
 }
 
 async fn load_lineage(
@@ -353,19 +228,7 @@ async fn load_lineage(
         .map_err(LineageError::Domain)?
         .ok_or_else(|| corrupt("agent sandbox is missing"))?;
 
-    if worktree.id != agent.worktree_id
-        || worktree.agent_id.as_ref() != Some(&agent.id)
-        || worktree.workspace_id != agent.workspace_id
-        || worktree.sandbox_id != agent.sandbox_id
-        || worktree.owner != agent.owner
-        || workspace.id != agent.workspace_id
-        || workspace.sandbox_id != agent.sandbox_id
-        || workspace.owner != agent.owner
-        || sandbox.id != agent.sandbox_id
-        || sandbox.owner != agent.owner
-    {
-        return Err(corrupt("agent lineage does not match its parents"));
-    }
+    check_parents(agent, &worktree, &workspace, &sandbox).map_err(LineageError::Domain)?;
     Ok((worktree, workspace, sandbox))
 }
 
@@ -404,10 +267,7 @@ async fn fence_lineage(
     requires_active_parent: bool,
     local_claim: bool,
 ) -> Result<(), LineageError> {
-    let stopping = snapshot.agent.operation_lease().is_some_and(|lease| {
-        lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
-            && lease.op_id == operation_id
-    });
+    let stopping = runs_stop(&snapshot.agent, operation_id);
     if stopping && !workspace_permits_stop(snapshot, local_claim) {
         return Err(LineageError::Domain(AgentControlStoreError::Conflict));
     }
