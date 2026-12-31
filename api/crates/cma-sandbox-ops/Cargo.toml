@@ -5968,3 +5968,12 @@ items = [
     "agent_worker::completion_lookup_rules::completion_lookup_result",
     "agent_worker::completion_lookup_rules::completion_timing_projection",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record completion only for the first confirmed Agent Ready publication."
+items = [
+    "agent_worker::startup_publication",
+    "agent_worker::startup_publication::first_ready_completion",
+    "agent_worker::startup_publication::startup_ready_committed",
+]

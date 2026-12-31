@@ -45,6 +45,7 @@ pub mod agent_worker {
     pub mod skill_request;
     pub mod startup_hold_rules;
     pub mod startup_holds;
+    pub mod startup_publication;
     pub mod startup_timing;
 }
 pub mod capacity_scheduler;

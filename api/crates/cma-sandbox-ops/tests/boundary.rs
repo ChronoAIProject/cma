@@ -2759,3 +2759,6 @@ mod receiver_placement;
 
 #[path = "boundary/completion_lookup.rs"]
 mod completion_lookup;
+
+#[path = "boundary/startup_publication.rs"]
+mod startup_publication;

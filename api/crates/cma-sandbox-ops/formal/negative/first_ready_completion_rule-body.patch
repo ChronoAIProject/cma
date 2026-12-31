@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_publication.rs
++++ b/src/agent_worker/startup_publication.rs
+@@ -22,3 +22,3 @@
+ pub fn first_ready_completion(ready: Option<&str>) -> bool {
+-    ready.is_none()
++    ready.is_none() || ready == Some("")
+ }

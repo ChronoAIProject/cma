@@ -1642,3 +1642,6 @@ mod receiver_placement;
 
 #[path = "completion_lookup.rs"]
 mod completion_lookup;
+
+#[path = "startup_publication.rs"]
+mod startup_publication;

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/startup_publication_spec.rs
++++ b/src/agent_worker/startup_publication_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn first_ready_completion_rule(ready: Option<&str>, result: bool) -> bool {
+-    result <==> ready is None
++    ready is None ==> result
+ }
