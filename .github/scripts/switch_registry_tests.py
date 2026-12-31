@@ -412,7 +412,7 @@ fn parser() -> Result<bool, ()> {
         for key, file, source_default in (
             (
                 "CHRONO_ERASURE_SANDBOX_CLAIMS",
-                "api/crates/cma/src/config/account_deletion.rs",
+                "api/crates/cma-agent-manager/src/config/account_deletion.rs",
                 False,
             ),
             (

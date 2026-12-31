@@ -1,0 +1,5 @@
+--- a/src/feature_validation_spec.rs
++++ b/src/feature_validation_spec.rs
+@@ -60,1 +60,1 @@
+-        Some(true) => raw is None || (raw is Some && raw->0@ == "true"@),
++        Some(true) => true,

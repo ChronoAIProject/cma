@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -41,1 +41,1 @@
+-    stop == (requested || closed)
++    stop ==> (requested || closed)

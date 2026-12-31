@@ -1,0 +1,7 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& classification.0 == (error is Transport)
++    &&& classification.0 ==> (error is Transport)
+     &&& classification.1@ == match error {

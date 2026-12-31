@@ -1,0 +1,7 @@
+--- a/src/process_selector_decision_spec.rs
++++ b/src/process_selector_decision_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn audit_subject_rule(raw: &str, valid: bool) -> bool {
+-    valid == (1 <= raw.len() <= 256 && raw@.len() > 0
++    valid ==> (1 <= raw.len() <= 256 && raw@.len() > 0
+         && !raw@.first().is_whitespace() && !raw@.last().is_whitespace()

@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision.rs
++++ b/src/startup_timing_decision.rs
+@@ -11,1 +11,1 @@
+-    origin_enabled && mode == "disabled"
++    origin_enabled || mode == "disabled"

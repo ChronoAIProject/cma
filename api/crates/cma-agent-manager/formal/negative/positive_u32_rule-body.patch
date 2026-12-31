@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -128,1 +128,1 @@
+-    } else if value == 0 {
++    } else if value <= 1 {

@@ -159,7 +159,7 @@ pub(super) async fn connect(
             policy.scoped_sandboxes.clone(),
         ));
         let authority = Arc::new(
-            super::runtime_migration::FileRuntimeMigrationAuthority::new(
+            cma_agent_manager::runtime_migration::FileRuntimeMigrationAuthority::new(
                 policy.clone(),
                 path.clone(),
                 verifier.clone(),

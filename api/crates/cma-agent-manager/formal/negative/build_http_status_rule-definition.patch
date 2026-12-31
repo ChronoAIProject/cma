@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -112,1 +112,1 @@
+-    (stamped && status == 200) || (!stamped && status == 503)
++    (stamped && status == 200) || (!stamped && status >= 500)

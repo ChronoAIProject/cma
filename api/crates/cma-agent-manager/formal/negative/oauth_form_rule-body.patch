@@ -1,0 +1,9 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -242,4 +242,5 @@
+         assert(form@ =~= mandatory + scope_fields + audience_fields);
+     }
+-    form
++    form.pop();
++    return form;
+ }

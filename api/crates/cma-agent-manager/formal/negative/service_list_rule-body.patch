@@ -1,0 +1,5 @@
+--- a/src/config_list_decision.rs
++++ b/src/config_list_decision.rs
+@@ -139,1 +139,1 @@
+-    ServiceList::Valid(distinct)
++    ServiceList::Count

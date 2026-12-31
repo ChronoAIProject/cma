@@ -1,0 +1,5 @@
+--- a/src/background_decision.rs
++++ b/src/background_decision.rs
+@@ -20,1 +20,1 @@
+-    foreground == 0 || available >= shared
++    foreground == 0 || available > shared

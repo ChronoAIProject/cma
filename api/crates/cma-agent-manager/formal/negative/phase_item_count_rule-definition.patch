@@ -1,0 +1,7 @@
+--- a/src/startup_timing_decision_spec.rs
++++ b/src/startup_timing_decision_spec.rs
+@@ -5,3 +5,3 @@
+         None => fields == (0usize, false),
+-        Some(value) => fields == (value, true),
++        Some(value) => fields.0 == value,
+     }

@@ -1,0 +1,5 @@
+--- a/src/config_list_decision.rs
++++ b/src/config_list_decision.rs
+@@ -124,1 +124,1 @@
+-        Some(token)
++        Some(String::new())
