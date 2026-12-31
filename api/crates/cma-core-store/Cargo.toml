@@ -425,6 +425,14 @@ items = [
     "channel_storage_retention::rules::AllocationLookup::sandbox_id",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the actual collection names before releasing a retirement archive."
+items = [
+    "retirement_archive::census_rules",
+    "retirement_archive::census_rules::collection_census_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

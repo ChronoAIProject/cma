@@ -794,3 +794,6 @@ mod active_certificate_successor;
 
 #[path = "boundary/active_certificate_write.rs"]
 mod active_certificate_write;
+
+#[path = "boundary/retirement_archive_census.rs"]
+mod retirement_archive_census;
