@@ -1,4 +1,6 @@
 use cma_notifications::rules::*;
+use cma_notifications::service::{NotificationLink, NotificationLinkWire};
+use cma_types::{AgentId, SandboxId};
 use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
     admin_withdrawal_replay, committed_withdrawal, confirmed_withdrawal,
@@ -756,6 +758,40 @@ pub fn check_event_delivery() {
     let agent = project_committed_event(unattended, "ada", false);
     let sandbox = project_committed_event(failed, "ben", false);
     assert(current is None && muted is None && agent is Some && agent->Some_0.event == unattended && agent->Some_0.recipient@ == "ada"@ && sandbox is Some && sandbox->Some_0.event == failed && sandbox->Some_0.recipient@ == "ben"@); // checks event_delivery_result with notifications::check_event_delivery in committed_events_keep_source_identity_and_respect_mutes
+}
+
+pub fn check_notification_link_to_wire(agent: String, sandbox: String) {
+    let ghost agent_text = agent@;
+    let ghost sandbox_text = sandbox@;
+    let agent = NotificationLink::Agent(AgentId(agent));
+    let sandbox = NotificationLink::Sandbox(SandboxId(sandbox));
+    let settings = NotificationLink::PlatformSettings;
+    let first = agent.to_wire();
+    let second = sandbox.to_wire();
+    let third = settings.to_wire();
+    let usage = NotificationLink::Usage;
+    let fourth = usage.to_wire();
+    let ghost exact = match (&first, &second, &third, &fourth) {
+        (NotificationLinkWire::Agent(actual_agent), NotificationLinkWire::Sandbox(actual_sandbox), NotificationLinkWire::PlatformSettings, NotificationLinkWire::Usage) =>
+            actual_agent@ == agent_text && actual_sandbox@ == sandbox_text,
+        _ => false,
+    };
+    assert(exact); // checks notification_link_to_wire_result with notifications::check_notification_link_to_wire in notification_link_retains_wire_kind_and_identifier
+}
+
+pub fn check_notification_link_from_wire(agent: String, sandbox: String) {
+    let ghost agent_text = agent@;
+    let ghost sandbox_text = sandbox@;
+    let first = NotificationLink::from_wire(NotificationLinkWire::Agent(agent));
+    let second = NotificationLink::from_wire(NotificationLinkWire::Sandbox(sandbox));
+    let third = NotificationLink::from_wire(NotificationLinkWire::PlatformSettings);
+    let fourth = NotificationLink::from_wire(NotificationLinkWire::Usage);
+    let ghost exact = match (&first, &second, &third, &fourth) {
+        (NotificationLink::Agent(actual_agent), NotificationLink::Sandbox(actual_sandbox), NotificationLink::PlatformSettings, NotificationLink::Usage) =>
+            actual_agent.0@ == agent_text && actual_sandbox.0@ == sandbox_text,
+        _ => false,
+    };
+    assert(exact); // checks notification_link_from_wire_result with notifications::check_notification_link_from_wire in notification_link_retains_wire_kind_and_identifier
 }
 
 }

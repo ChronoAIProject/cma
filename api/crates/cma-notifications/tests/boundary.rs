@@ -1909,3 +1909,31 @@ fn automatic_publication_uses_only_actionable_post_images() {
         None
     );
 }
+
+#[test]
+fn notification_link_retains_wire_kind_and_identifier() {
+    use cma_notifications::service::NotificationLink;
+    use cma_types::{AgentId, SandboxId};
+    use serde_json::{from_value, json, to_value};
+
+    for (link, wire) in [
+        (
+            NotificationLink::Sandbox(SandboxId("sandbox:1".into())),
+            json!({ "kind": "sandbox", "id": "sandbox:1" }),
+        ),
+        (
+            NotificationLink::Agent(AgentId("agent:2".into())),
+            json!({ "kind": "agent", "id": "agent:2" }),
+        ),
+        (
+            NotificationLink::PlatformSettings,
+            json!({ "kind": "platform_settings" }),
+        ),
+        (NotificationLink::Usage, json!({ "kind": "usage" })),
+    ] {
+        assert_eq!(to_value(&link).unwrap(), wire);
+        assert_eq!(from_value::<NotificationLink>(wire).unwrap(), link);
+    }
+    assert!(from_value::<NotificationLink>(json!({ "kind": "sandbox" })).is_err());
+    assert!(from_value::<NotificationLink>(json!({ "kind": "other", "id": "x" })).is_err());
+}
