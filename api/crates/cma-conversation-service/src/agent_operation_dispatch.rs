@@ -1,4 +1,5 @@
 use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
+pub(super) use layer2_core::sandbox::{new_operation, operation_log};
 
 use crate::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
@@ -451,40 +452,6 @@ pub(super) fn runtime_target(agent: &Agent) -> Result<AgentRuntimeTarget, AgentO
             Err(AgentOperationError::Corrupt("runtime generation is absent".into()))
         }
     }
-}
-
-pub(super) fn new_operation(
-    sequence: u64,
-    target: &AgentRuntimeTarget,
-    turn_sequence: u64,
-    intent: AgentOperationIntent,
-    at: &str,
-) -> Result<super::AgentOperationRecord, AgentOperationError> {
-    super::AgentOperationRecord::new(
-        sequence,
-        target.runtime_generation,
-        turn_sequence,
-        intent,
-        at.to_owned(),
-    )
-    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))
-}
-
-pub(super) fn operation_log(
-    agent: &Agent,
-    sequence: u64,
-) -> Result<AgentLogKind, AgentOperationError> {
-    let operation = agent
-        .conversation
-        .operation
-        .as_ref()
-        .filter(|operation| operation.sequence == sequence)
-        .ok_or_else(|| AgentOperationError::Corrupt("operation fence is absent".into()))?;
-    Ok(AgentLogKind::OperationDeliveryChanged {
-        operation_sequence: sequence,
-        operation: operation.intent.kind(),
-        state: operation.state,
-    })
 }
 
 // formal: core — Return the original positive active turn or the existing missing-turn error. | operation_admission::rules::positive_active_turn

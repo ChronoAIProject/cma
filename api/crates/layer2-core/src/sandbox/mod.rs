@@ -60,7 +60,10 @@ mod admission_checkpoint;
 mod agent_failure_projection;
 pub mod agent_observation;
 mod agent_operation_dispatch;
-mod agent_operation_queue;
+#[doc(hidden)]
+pub use agent_operation_dispatch::{new_operation, operation_log};
+#[doc(hidden)]
+pub mod agent_operation_queue;
 mod agent_operation_service;
 mod agent_operation_settlement;
 mod agent_read_types;
