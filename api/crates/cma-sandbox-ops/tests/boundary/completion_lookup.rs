@@ -118,3 +118,77 @@ async fn full_semaphore_emits_without_calling_the_lookup() {
     );
     assert_eq!(recorded.matches("\"publish_ready_ms\":27").count(), 2);
 }
+
+#[tokio::test]
+async fn successful_completion_observes_exact_durable_admission_before_releasing_its_permit() {
+    use layer2_core::sandbox::{store::AgentCreateAdmission, AgentOrigin};
+    use std::time::Duration;
+
+    let slots = Arc::new(Semaphore::new(1));
+    let mut agent = super::skill_cases::fixture_agent();
+    agent.origin = AgentOrigin::Lifecycle {
+        operation_id: "fixture-create".into(),
+    };
+    let expected_id = agent.id.clone();
+    let timing = CompletionTiming {
+        admission_ms: None,
+        admitted_desktop: None,
+        admitted_machine_included: None,
+        ready_at: SystemTime::UNIX_EPOCH + Duration::from_millis(78),
+        publish_ready_ms: 7,
+        startup_phases: None,
+    };
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stream = captured.clone();
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>, Arc<Semaphore>);
+    impl std::io::Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            assert_eq!(self.1.available_permits(), 0, "emission precedes release");
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let permits = slots.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || Capture(stream.clone(), permits.clone()))
+        .finish();
+    let _subscription = tracing::subscriber::set_default(subscriber);
+    schedule_completion_event(
+        &slots,
+        |received| {
+            assert_eq!(received.id, expected_id);
+            assert_eq!(slots.available_permits(), 0);
+            future::ready(Ok(Some(AgentCreateAdmission {
+                admitted_at_ms: 19,
+                desktop: Some(false),
+                machine_included: Some(true),
+            })))
+        },
+        agent,
+        "ordinary",
+        "fixture runtime",
+        timing,
+    );
+    let _released = tokio::time::timeout(Duration::from_secs(1), slots.acquire())
+        .await
+        .unwrap()
+        .unwrap();
+    let bytes = captured.lock().unwrap();
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &serde_json::Value| row["fields"]["event"] == "agent_create_completed")
+        .collect();
+    assert_eq!(events.len(), 1);
+    let event = &events[0]["fields"];
+    assert_eq!(event["total_ms"], 59);
+    assert_eq!(event["create_class"], "desktop");
+    assert_eq!(event["publish_ready_ms"], 7);
+    assert_eq!(event["runtime_path"], "fixture runtime");
+    assert_eq!(event["ready_path"], "ordinary");
+}
