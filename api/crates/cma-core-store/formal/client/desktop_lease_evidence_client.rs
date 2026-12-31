@@ -1,10 +1,26 @@
 use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
-    desktop_evidence_clock, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal, desktop_scan_row, ObservedVersion,
+    desktop_evidence_clock, desktop_lease_authority, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal, desktop_scan_row, ObservedVersion,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+    pub fn linked_desktop_lease_authority(runtime: &str, boot: Option<&str>, epoch: i64, issued: i64, expires: i64) {
+        let actual = desktop_lease_authority(Some(runtime), Some(boot), Some(epoch), Some(issued), Some(expires));
+        let legacy_boot = desktop_lease_authority(Some("runtime"), Some(None), Some(0), Some(3), Some(5));
+        let missing_boot = desktop_lease_authority(Some("runtime"), None, Some(1), Some(3), Some(5));
+        let missing_clock = desktop_lease_authority(Some("runtime"), Some(None), Some(1), Some(3), None);
+        let negative = desktop_lease_authority(Some("runtime"), Some(None), Some(-1), Some(3), Some(5));
+        let ghost exact =
+            (epoch < 0 ==> actual is None)
+            && (epoch >= 0 ==> (&actual matches Some(fields) && fields.runtime == runtime
+                && fields.boot == boot && fields.epoch == epoch as u64
+                && fields.issued == issued && fields.expires == expires))
+            && (&legacy_boot matches Some(fields) && fields.boot is None && fields.epoch == 0)
+            && missing_boot is None && missing_clock is None && negative is None;
+        assert(exact); // checks desktop_lease_authority_rule with desktop_lease_evidence_client::linked_desktop_lease_authority in desktop_lease_evidence::retained_authority_requires_all_five_fields
+    }
+
     pub fn linked_desktop_identity(expected: &str, parent: Option<&str>, session: Option<&str>) {
         let actual = desktop_lease_identity(expected, parent, session);
         let accepted = desktop_lease_identity("sandbox", Some("sandbox"), Some("x"));

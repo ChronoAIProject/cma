@@ -29,6 +29,37 @@ pub const LEGACY_V1_FIELD_COUNT: i32 = 3;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_SESSION_ID_BYTES: usize = 128;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedAuthority<'a> {
+    pub runtime: &'a str,
+    pub boot: Option<&'a str>,
+    pub epoch: u64,
+    pub issued: i64,
+    pub expires: i64,
+}
+
+/// Require all five stored fields. An explicit null boot is distinct from a missing field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_lease_authority_rule(runtime, boot, epoch, issued, expires, result)))]
+pub fn desktop_lease_authority<'a>(
+    runtime: Option<&'a str>,
+    boot: Option<Option<&'a str>>,
+    epoch: Option<i64>,
+    issued: Option<i64>,
+    expires: Option<i64>,
+) -> Option<RetainedAuthority<'a>> {
+    let epoch = epoch?;
+    if epoch < 0 {
+        return None;
+    }
+    Some(RetainedAuthority {
+        runtime: runtime?,
+        boot: boot?,
+        epoch: epoch as u64,
+        issued: issued?,
+        expires: expires?,
+    })
+}
+
 /// Match the requested parent before using a bounded, nonblank session identifier.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures desktop_identity_rule(expected, parent, session, valid)))]
 pub fn desktop_lease_identity(expected: &str, parent: Option<&str>, session: Option<&str>) -> bool {

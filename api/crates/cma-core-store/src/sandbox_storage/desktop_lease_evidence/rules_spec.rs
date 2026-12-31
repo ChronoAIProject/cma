@@ -2,6 +2,20 @@ use cma_types::clock::utc_text_result;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+    pub open spec fn desktop_lease_authority_rule(
+        runtime: Option<&str>, boot: Option<Option<&str>>, epoch: Option<i64>,
+        issued: Option<i64>, expires: Option<i64>, result: Option<RetainedAuthority>,
+    ) -> bool {
+        let complete = runtime is Some && boot is Some && issued is Some && expires is Some
+            && (epoch matches Some(n) && n >= 0);
+        &&& (result is Some) <==> complete
+        &&& (result matches Some(fields) ==> (
+            runtime == Some(fields.runtime) && boot == Some(fields.boot)
+            && epoch == Some(fields.epoch as i64) && fields.epoch <= i64::MAX as u64
+            && issued == Some(fields.issued) && expires == Some(fields.expires)
+        ))
+    }
+
     pub open spec fn desktop_identity_rule(
         expected: &str, parent: Option<&str>, session: Option<&str>, valid: bool,
     ) -> bool {

@@ -13,9 +13,9 @@ use mongodb::{
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
-    desktop_evidence_clock as stamp_ms, desktop_lease_clear, desktop_lease_expiry,
-    desktop_lease_identity, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal,
-    desktop_scan_row, LeaseShape, ObservedVersion,
+    desktop_evidence_clock as stamp_ms, desktop_lease_authority, desktop_lease_clear,
+    desktop_lease_expiry, desktop_lease_identity, desktop_lease_shape, desktop_query_readiness,
+    desktop_row_refusal, desktop_scan_row, LeaseShape, ObservedVersion,
 };
 
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
@@ -129,18 +129,25 @@ pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Opti
         LeaseShape::Invalid => return None,
         LeaseShape::Exclusive => {}
     }
+    let observed = desktop_lease_authority(
+        row.get_str("runtime_id").ok(),
+        match row.get("boot_id") {
+            Some(Bson::Null) => Some(None),
+            Some(Bson::String(id)) => Some(Some(id.as_str())),
+            _ => None,
+        },
+        row.get_i64("epoch").ok(),
+        row.get_i64("issued_at_ms").ok(),
+        row.get_i64("expires_at_ms").ok(),
+    )?;
     let authority = DesktopOwnership {
         sandbox_id: sandbox.to_string(),
         session_id: session_id.to_owned(),
-        runtime_id: row.get_str("runtime_id").ok()?.to_owned(),
-        boot_id: match row.get("boot_id")? {
-            Bson::Null => None,
-            Bson::String(id) => Some(id.clone()),
-            _ => return None,
-        },
-        epoch: row.get_i64("epoch").ok()?.try_into().ok()?,
-        issued_at_ms: row.get_i64("issued_at_ms").ok()?,
-        expires_at_ms: row.get_i64("expires_at_ms").ok()?,
+        runtime_id: observed.runtime.to_owned(),
+        boot_id: observed.boot.map(str::to_owned),
+        epoch: observed.epoch,
+        issued_at_ms: observed.issued,
+        expires_at_ms: observed.expires,
     };
     authority.validate().ok()?;
     desktop_lease_expiry(

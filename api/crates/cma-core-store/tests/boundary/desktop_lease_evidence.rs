@@ -4,6 +4,76 @@ use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
 };
 
 #[test]
+fn retained_authority_requires_all_five_fields() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_lease_authority;
+
+    let fields = desktop_lease_authority(
+        Some("runtime-a"),
+        Some(Some("boot-b")),
+        Some(i64::MAX),
+        Some(3),
+        Some(5),
+    )
+    .unwrap();
+    assert_eq!(fields.runtime, "runtime-a");
+    assert_eq!(fields.boot, Some("boot-b"));
+    assert_eq!(fields.epoch, 9_223_372_036_854_775_807);
+    assert_eq!((fields.issued, fields.expires), (3, 5));
+    let runtime = Some("runtime-a");
+    let boot = Some(None);
+    let epoch = Some(1);
+    let issued = Some(3);
+    let expires = Some(5);
+    assert!(desktop_lease_authority(runtime, boot, Some(-1), issued, expires).is_none());
+    assert!(desktop_lease_authority(None, boot, epoch, issued, expires).is_none());
+    assert!(desktop_lease_authority(runtime, None, epoch, issued, expires).is_none());
+    assert!(desktop_lease_authority(runtime, boot, None, issued, expires).is_none());
+    assert!(desktop_lease_authority(runtime, boot, epoch, None, expires).is_none());
+    assert!(desktop_lease_authority(runtime, boot, epoch, issued, None).is_none());
+}
+
+#[test]
+fn desktop_evidence_distinguishes_null_boot_from_missing_or_malformed_fields() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::expired;
+    use layer2_core::SandboxId;
+    use mongodb::bson::{doc, Bson, DateTime};
+
+    let sandbox = SandboxId("sbx_a".into());
+    let mut row = doc! {
+        "_id": "session-a", "sandbox_id": "sbx_a", "document_schema_version": 1_i64,
+        "lease_expires_at": "1970-01-01T00:00:15Z", "runtime_id": "runtime-a",
+        "boot_id": Bson::Null, "epoch": 1_i64, "issued_at_ms": 1_i64,
+        "expires_at_ms": 15_000_i64, "database_now": DateTime::from_millis(15_000),
+    };
+    assert_eq!(expired(&row, &sandbox, 15_000), Some(true));
+    row.insert("boot_id", "boot-a");
+    assert_eq!(expired(&row, &sandbox, 15_000), Some(true));
+    for field in [
+        "boot_id",
+        "runtime_id",
+        "epoch",
+        "issued_at_ms",
+        "expires_at_ms",
+    ] {
+        let mut missing = row.clone();
+        missing.remove(field);
+        assert_eq!(expired(&missing, &sandbox, 15_000), None, "{field}");
+    }
+    for (field, value) in [
+        ("boot_id", Bson::Boolean(false)),
+        ("epoch", Bson::Int32(1)),
+        ("epoch", Bson::Int64(-1)),
+        ("epoch", Bson::Int64(0)),
+        ("issued_at_ms", Bson::Int32(1)),
+        ("expires_at_ms", Bson::Int32(15_000)),
+    ] {
+        let mut invalid = row.clone();
+        invalid.insert(field, value);
+        assert_eq!(expired(&invalid, &sandbox, 15_000), None, "{field}");
+    }
+}
+
+#[test]
 fn preserves_legacy_shape_and_current_version() {
     assert!(matches!(
         desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), false),
