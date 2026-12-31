@@ -1,20 +1,21 @@
+//! Agent Manager effects for the Runner's receiver maintenance.
+
 use super::*;
 use cma_operation_runner::{
     receiver_maintenance::{
-        inactive_retirement_eligible, observe_receiver_handoff,
-        run_receiver_maintenance, ReceiverHandoffAction, ReceiverMaintenanceStep,
-        ReceiverRetirementFacts, UnconfirmedRetirementCheck,
+        ReceiverMaintenanceStep, ReceiverRetirementFacts, UnconfirmedRetirementCheck,
+        inactive_retirement_eligible, run_receiver_maintenance,
     },
     retirement::{
-        cooperative_handoff::{maintain_handoffs, CooperativeHandoffPort},
-        recover_unconfirmed_retirements, retire_inactive, InactiveRetirementPort,
-        UnconfirmedRetirementPort,
+        InactiveRetirementPort, UnconfirmedRetirementPort,
+        cooperative_handoff::{CooperativeHandoffPort, handoff_receiver, maintain_handoffs},
+        recover_unconfirmed_retirements, retire_inactive,
     },
 };
 use layer2_core::{
-    agent_ownership::{Authority, BackgroundHandoffError, OwnershipError, RetirementIntent},
-    sandbox::{store::SandboxStoreError, Agent},
     AgentId,
+    agent_ownership::{Authority, BackgroundHandoffError, OwnershipError, RetirementIntent},
+    sandbox::{Agent, store::SandboxStoreError},
 };
 
 // formal: blocked — Project the legacy Agent's work observations to inactive_retirement_eligible. | inactive_receiver_retains_each_kind_of_pending_work
@@ -40,37 +41,12 @@ impl AgentManager {
         retire_inactive(self, &owned, &self.retired_cursor).await
     }
 
-    // formal: blocked — Await handoff and custody reads selected by observe_receiver_handoff and receiver_handoff_action. | receiver_handoff_samples_cancellation_only_after_failure
+    // formal: blocked — Pass the existing coordinator handoff and custody ports to the Runner. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
     pub(super) async fn handoff_receiver(
         &self,
         authority: &Arc<Authority>,
     ) -> Result<bool, BackgroundHandoffError> {
-        let observed = self
-            .coordinator
-            .handoff_background_classified(authority)
-            .await;
-        match observe_receiver_handoff(observed, || authority.receiver_cancelled()) {
-            ReceiverHandoffAction::ReturnStatus(completed) => Ok(completed),
-            ReceiverHandoffAction::RecheckCancelled(error) => {
-                authority.log_receiver_handoff_failure(
-                    "cancelled_receiver_cleanup",
-                    &error.into_ownership_error(),
-                    "Receiver cleanup pending; healthy ownership continues",
-                );
-                match self.coordinator.forget_cancelled(authority).await {
-                    Ok(complete) => Ok(complete),
-                    Err(error) => {
-                        authority.log_receiver_handoff_failure(
-                            "cancelled_owner_observation",
-                            &error,
-                            "Cancelled ownership retained until durable observation succeeds",
-                        );
-                        Ok(false)
-                    }
-                }
-            }
-            ReceiverHandoffAction::ReturnError(error) => Err(error),
-        }
+        handoff_receiver(self, authority).await
     }
 
     // formal: blocked — Apply the maintenance steps through the coordinator, contained receivers, and timing map. | receiver_maintenance_awaits_steps_in_order
@@ -108,8 +84,7 @@ impl AgentManager {
                         recover_unconfirmed_retirements(self, &self.unconfirmed_cursor).await?;
                     }
                     MaintainHandoffs => {
-                        maintain_handoffs(self, std::mem::take(&mut candidates))
-                            .await?;
+                        maintain_handoffs(self, std::mem::take(&mut candidates)).await?;
                     }
                 }
                 Ok((candidates, completed))
@@ -149,7 +124,8 @@ impl InactiveRetirementPort for AgentManager {
     fn read_agent<'a>(
         &'a self,
         id: &'a AgentId,
-    ) -> impl std::future::Future<Output = Result<Option<Agent>, SandboxStoreError>> + Send + 'a {
+    ) -> impl std::future::Future<Output = Result<Option<Agent>, SandboxStoreError>> + Send + 'a
+    {
         self.store.get_agent(id)
     }
 
@@ -173,10 +149,7 @@ impl InactiveRetirementPort for AgentManager {
     }
 
     // formal: blocked — Await the existing handoff for the selected authority. | retirement::inactive_retirement_preserves_effect_order
-    async fn handoff(
-        &self,
-        authority: &Arc<Authority>,
-    ) -> Result<bool, BackgroundHandoffError> {
+    async fn handoff(&self, authority: &Arc<Authority>) -> Result<bool, BackgroundHandoffError> {
         self.handoff_receiver(authority).await
     }
 
@@ -186,12 +159,16 @@ impl InactiveRetirementPort for AgentManager {
         authority: &Arc<Authority>,
         error: BackgroundHandoffError,
     ) -> Result<(), OwnershipError> {
-        self.contained.contain("inactive_retirement", authority, error)
+        self.contained
+            .contain("inactive_retirement", authority, error)
     }
 
     // formal: blocked — Remove timings for the confirmed owner under the existing lock. | retirement::inactive_retirement_preserves_effect_order
     fn clear_timing(&self, authority: &Authority) {
-        self.containment_times.lock().unwrap().remove(&authority.token);
+        self.containment_times
+            .lock()
+            .unwrap()
+            .remove(&authority.token);
     }
 }
 
@@ -207,7 +184,11 @@ impl CooperativeHandoffPort for AgentManager {
     }
 
     // formal: blocked — Apply the existing timed retirement rule to the selected authority and Store observation. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
-    fn cooperative_retirement_eligible(&self, authority: &Authority, agent: Option<&Agent>) -> bool {
+    fn cooperative_retirement_eligible(
+        &self,
+        authority: &Authority,
+        agent: Option<&Agent>,
+    ) -> bool {
         AgentManager::cooperative_retirement_eligible(self, authority, agent)
     }
 
@@ -228,6 +209,39 @@ impl CooperativeHandoffPort for AgentManager {
     // formal: blocked — Preserve the legacy ownership error mapping for failed cancelled handoff. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
     fn handoff_ownership_error(&self, error: BackgroundHandoffError) -> OwnershipError {
         error.into_ownership_error()
+    }
+
+    // formal: blocked — Await the current classified coordinator handoff. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
+    async fn handoff_background(
+        &self,
+        authority: &Arc<Authority>,
+    ) -> Result<bool, BackgroundHandoffError> {
+        self.coordinator
+            .handoff_background_classified(authority)
+            .await
+    }
+
+    // formal: blocked — Run the existing guarded cancellation read. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
+    async fn forget_cancelled(&self, authority: &Arc<Authority>) -> Result<bool, OwnershipError> {
+        self.coordinator.forget_cancelled(authority).await
+    }
+
+    // formal: blocked — Log the same classified cancellation failure at the existing stage. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
+    fn log_cancelled_handoff_error(&self, authority: &Authority, error: BackgroundHandoffError) {
+        authority.log_receiver_handoff_failure(
+            "cancelled_receiver_cleanup",
+            &error.into_ownership_error(),
+            "Receiver cleanup pending; healthy ownership continues",
+        );
+    }
+
+    // formal: blocked — Log the exact guarded cancellation-read error. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
+    fn log_cancelled_observation_error(&self, authority: &Authority, error: &OwnershipError) {
+        authority.log_receiver_handoff_failure(
+            "cancelled_owner_observation",
+            error,
+            "Cancelled ownership retained until durable observation succeeds",
+        );
     }
 }
 
@@ -250,7 +264,9 @@ impl UnconfirmedRetirementPort for AgentManager {
 
     // formal: blocked — Await the coordinator's existing custody read and forward its exact result. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
     async fn forget_unconfirmed(&self, authority: &Arc<Authority>) -> Result<bool, OwnershipError> {
-        self.coordinator.forget_unconfirmed_retirement(authority).await
+        self.coordinator
+            .forget_unconfirmed_retirement(authority)
+            .await
     }
 
     // formal: blocked — Apply containment with the original label and handoff error. | retirement::unconfirmed_retirement_keeps_custody_and_handoff_order
@@ -259,7 +275,8 @@ impl UnconfirmedRetirementPort for AgentManager {
         authority: &Arc<Authority>,
         error: BackgroundHandoffError,
     ) -> Result<(), OwnershipError> {
-        self.contained.contain("unconfirmed_retirement", authority, error)
+        self.contained
+            .contain("unconfirmed_retirement", authority, error)
     }
 }
 

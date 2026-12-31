@@ -18,4 +18,12 @@ pub fn check_cooperative_handoff_snapshot() {
     assert(cooperative_handoff_snapshot::<u8, u8, u8>(Err(71u8)) is None);
 }
 
+pub fn check_cancelled_owner_observation() {
+    let done = cancelled_owner_observation::<u8>(Ok(true));
+    assert(done.0); // checks cancelled_owner_observation_result with check_cancelled_owner_observation in retirement::cancelled_handoff_keeps_the_exact_read_and_error
+    assert(done.1 is None);
+    assert(cancelled_owner_observation::<u8>(Ok(false)) == (false, None));
+    assert(cancelled_owner_observation(Err(71u8)) == (false, Some(71u8)));
+}
+
 }

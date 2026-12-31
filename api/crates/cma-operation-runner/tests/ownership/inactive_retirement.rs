@@ -2,7 +2,7 @@ use cma_operation_runner::{
     receiver_maintenance::{ReceiverRetirementFacts, UnconfirmedRetirementCheck},
     retirement::{
         InactiveHandoff, InactiveRetirementPort, UnconfirmedRetirementPort,
-        cooperative_handoff::{CooperativeHandoffPort, maintain_handoffs},
+        cooperative_handoff::{CooperativeHandoffPort, handoff_receiver, maintain_handoffs},
         inactive_handoff, inactive_retirement_may_read, recover_unconfirmed_retirements,
         retire_inactive,
     },
@@ -45,6 +45,9 @@ enum Event {
     Cancelled,
     Observe(String, UnconfirmedRetirementCheck),
     Forget(String),
+    ForgetCancelled(String),
+    CancelledHandoffError(String, &'static str),
+    CancelledReadError(String, OwnershipError),
     Current(String),
     Eligible(String, Option<AgentStatus>),
     Release(String, Option<AgentStatus>),
@@ -245,6 +248,70 @@ impl CooperativeHandoffPort for RecordingPort {
     fn handoff_ownership_error(&self, error: &'static str) -> OwnershipError {
         OwnershipError::Unavailable(error.into())
     }
+
+    async fn handoff_background(
+        &self,
+        owner: &Arc<RecordedAuthority>,
+    ) -> Result<bool, &'static str> {
+        self.handoff(owner).await
+    }
+
+    async fn forget_cancelled(
+        &self,
+        owner: &Arc<RecordedAuthority>,
+    ) -> Result<bool, OwnershipError> {
+        self.record(Event::ForgetCancelled(owner.id.0.clone()));
+        if owner.id.as_str() == "cancelled-error" {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(true)
+    }
+
+    fn log_cancelled_handoff_error(&self, owner: &RecordedAuthority, error: &'static str) {
+        self.record(Event::CancelledHandoffError(owner.id.0.clone(), error));
+    }
+
+    fn log_cancelled_observation_error(&self, owner: &RecordedAuthority, error: &OwnershipError) {
+        self.record(Event::CancelledReadError(owner.id.0.clone(), error.clone()));
+    }
+}
+
+#[tokio::test]
+async fn cancelled_handoff_keeps_the_exact_read_and_error() {
+    use Event::*;
+    let port = RecordingPort::default();
+    let scripted = |id: &str, cancelled: bool| {
+        Arc::new(RecordedAuthority {
+            id: AgentId(id.into()),
+            cancelled,
+            retiring: false,
+        })
+    };
+    for (id, cancelled, expected) in [
+        ("complete", true, Ok(true)),
+        ("refused", false, Err("unconfirmed stop")),
+        ("refused", true, Ok(true)),
+        ("cancelled-error", true, Ok(false)),
+    ] {
+        assert_eq!(
+            handoff_receiver(&port, &scripted(id, cancelled)).await,
+            expected
+        );
+    }
+    assert_eq!(
+        port.events.into_inner().unwrap(),
+        [
+            Handoff("complete".into()),
+            Handoff("refused".into()),
+            Handoff("refused".into()),
+            CancelledHandoffError("refused".into(), "unconfirmed stop"),
+            ForgetCancelled("refused".into()),
+            Handoff("cancelled-error".into()),
+            CancelledHandoffError("cancelled-error".into(), "unconfirmed stop"),
+            ForgetCancelled("cancelled-error".into()),
+            CancelledReadError("cancelled-error".into(), OwnershipError::Stale),
+        ],
+    );
 }
 
 #[tokio::test(start_paused = true)]

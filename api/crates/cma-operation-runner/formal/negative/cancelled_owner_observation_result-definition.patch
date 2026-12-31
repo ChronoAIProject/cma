@@ -1,0 +1,5 @@
+--- a/src/retirement/cooperative_handoff_spec.rs
++++ b/src/retirement/cooperative_handoff_spec.rs
+@@ -25,1 +25,1 @@
+-    &&& (result.0 <==> observed == Ok(true))
++    &&& (result.0 ==> observed == Ok(true))

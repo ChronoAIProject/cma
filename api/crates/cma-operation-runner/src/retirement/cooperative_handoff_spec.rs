@@ -18,4 +18,13 @@ pub open spec fn cooperative_handoff_snapshot_result<Agent, ReadError, Timeout>(
     &&& (result is Some ==> result->Some_0 == observed->Ok_0->Ok_0)
 }
 
+pub open spec fn cancelled_owner_observation_result<Error>(
+    observed: Result<bool, Error>,
+    result: (bool, Option<Error>),
+) -> bool {
+    &&& (result.0 <==> observed == Ok(true))
+    &&& (result.1 is Some <==> observed is Err)
+    &&& (result.1 is Some ==> result.1->Some_0 == observed->Err_0)
+}
+
 }

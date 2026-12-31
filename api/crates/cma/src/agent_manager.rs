@@ -8,6 +8,7 @@ mod receiver_containment;
 #[cfg(test)]
 pub(crate) use drain::handoff as drain_receiver_for_test;
 pub(crate) use cma_operation_runner::receiver::DrainCause;
+#[path = "agent_manager/maintenance_port.rs"]
 mod maintenance;
 pub(crate) mod relay;
 mod renewal;

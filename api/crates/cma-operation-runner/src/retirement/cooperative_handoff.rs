@@ -1,6 +1,7 @@
 //! Preserve the Manager's cooperative receiver handoff order.
 
 use super::{InactiveHandoff, InactiveRetirementPort, inactive_handoff};
+use crate::receiver_maintenance::{ReceiverHandoffAction, observe_receiver_handoff};
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -30,6 +31,16 @@ pub trait CooperativeHandoffPort: InactiveRetirementPort {
         error: Self::HandoffError,
     ) -> Result<(), OwnershipError>;
     fn handoff_ownership_error(&self, error: Self::HandoffError) -> OwnershipError;
+    fn handoff_background(
+        &self,
+        authority: &Arc<Self::Authority>,
+    ) -> impl Future<Output = Result<bool, Self::HandoffError>> + Send;
+    fn forget_cancelled(
+        &self,
+        authority: &Arc<Self::Authority>,
+    ) -> impl Future<Output = Result<bool, OwnershipError>> + Send;
+    fn log_cancelled_handoff_error(&self, authority: &Self::Authority, error: Self::HandoffError);
+    fn log_cancelled_observation_error(&self, authority: &Self::Authority, error: &OwnershipError);
 }
 
 /// The observation taken at the current step of cooperative handoff.
@@ -70,6 +81,37 @@ pub fn cooperative_handoff_snapshot<Agent, ReadError, Timeout>(
     match observed {
         Ok(Ok(agent)) => Some(agent),
         Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+/// Rule — A successful cancellation read returns its result unchanged. A
+/// failed read retains the owner and supplies the original error for diagnostics.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cancelled_owner_observation_result(observed, result)))]
+pub fn cancelled_owner_observation<Error>(observed: Result<bool, Error>) -> (bool, Option<Error>) {
+    match observed {
+        Ok(forgotten) => (forgotten, None),
+        Err(error) => (false, Some(error)),
+    }
+}
+
+// formal: blocked — Observe cancellation only after a failed handoff, then await the admitted custody read. Apply cancelled_owner_observation before reporting the original error. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
+pub async fn handoff_receiver<Port: CooperativeHandoffPort>(
+    port: &Port,
+    authority: &Arc<Port::Authority>,
+) -> Result<bool, Port::HandoffError> {
+    let observed = port.handoff_background(authority).await;
+    match observe_receiver_handoff(observed, || port.receiver_cancelled(authority)) {
+        ReceiverHandoffAction::ReturnStatus(completed) => Ok(completed),
+        ReceiverHandoffAction::RecheckCancelled(error) => {
+            port.log_cancelled_handoff_error(authority, error);
+            let (complete, failure) =
+                cancelled_owner_observation(port.forget_cancelled(authority).await);
+            if let Some(error) = failure.as_ref() {
+                port.log_cancelled_observation_error(authority, error);
+            }
+            Ok(complete)
+        }
+        ReceiverHandoffAction::ReturnError(error) => Err(error),
     }
 }
 
