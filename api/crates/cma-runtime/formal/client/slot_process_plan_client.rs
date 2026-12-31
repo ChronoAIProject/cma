@@ -21,7 +21,7 @@ pub fn check_name() {
     assert(b"c"@.len() > 0);
     assert(!same_bytes(b"b"@, b"c"@)) by {
         if same_bytes(b"b"@, b"c"@) {
-            assert(b"b"@[0 + 0] == b"c"@[0]);
+            assert(b"b"@[0int + 0int] == b"c"@[0]);
         }
     }
     let same = slot_worktree_name(b"a", b"b", b"a", b"b");
@@ -37,7 +37,7 @@ pub fn check_evidence() {
     assert(b"b"@.len() > 0);
     assert(!same_bytes(b"a"@, b"b"@)) by {
         if same_bytes(b"a"@, b"b"@) {
-            assert(b"a"@[0 + 0] == b"b"@[0]);
+            assert(b"a"@[0int + 0int] == b"b"@[0]);
         }
     }
     let exact = slot_worktree_evidence(None, b"a", b"a");
@@ -121,7 +121,7 @@ pub fn check_operation() {
     assert(b"a"@.len() > 0);
     assert(!same_bytes(b"b"@, b"a"@)) by {
         if same_bytes(b"b"@, b"a"@) {
-            assert(b"b"@[0 + 0] == b"a"@[0]);
+            assert(b"b"@[0int + 0int] == b"a"@[0]);
         }
     }
     let same = slot_receipt_operation(Some(b"a"), b"a");
@@ -152,7 +152,7 @@ pub fn check_resources() {
     assert(b"h"@.len() > 0);
     assert(!same_bytes(b"z"@, b"h"@)) by {
         if same_bytes(b"z"@, b"h"@) {
-            assert(b"z"@[0 + 0] == b"h"@[0]);
+            assert(b"z"@[0int + 0int] == b"h"@[0]);
         }
     }
     let expected = SlotReceiptResources { slot: b"s", worktree: b"w", branch: b"b", base: b"c", home: b"h" };
@@ -188,7 +188,7 @@ pub fn check_registration() {
     assert(other@[0] is Normal && root@[0] is Root);
     assert(!path_window(other@, 0, root@, 0, 1)) by {
         if path_window(other@, 0, root@, 0, 1) {
-            assert(path_part_matches(other@[0 + 0], root@[0 + 0]));
+            assert(path_part_matches(other@[0int + 0int], root@[0int + 0int]));
         }
     }
     assert(match_root && !different && !wrong && !missing); // checks slot_registration_path_rule as agentproc-registration with slot_process_plan_client::check_registration in slot_process_plan::slot_registration_path_contract

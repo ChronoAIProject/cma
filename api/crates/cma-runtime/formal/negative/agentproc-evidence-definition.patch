@@ -1,5 +1,5 @@
 --- a/src/process_plan_spec.rs
 +++ b/src/process_plan_spec.rs
 @@ -16,1 +16,1 @@
--    &&& (found is Err) <==> previous is Some
+-    &&& previous is Some ==> found == Err(())
 +    &&& true

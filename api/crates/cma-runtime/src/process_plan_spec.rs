@@ -13,8 +13,8 @@ pub open spec fn slot_worktree_name_rule(workspace: &[u8], name: &[u8], expected
 }
 
 pub open spec fn slot_worktree_evidence_rule(previous: Option<bool>, operation: &[u8], expected: &[u8], found: Result<bool, ()>) -> bool {
-    &&& (found is Err) <==> previous is Some
-    &&& found matches Ok(matches) ==> (matches <==> same_bytes(operation@, expected@))
+    &&& previous is Some ==> found == Err(())
+    &&& previous is None ==> found == Ok(same_bytes(operation@, expected@))
 }
 
 pub open spec fn slot_stop_scope_rule(scope: AgentStopScope, allow: bool) -> bool {
