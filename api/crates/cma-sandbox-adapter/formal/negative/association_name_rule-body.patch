@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/association.rs
++++ b/src/agent_sandbox/pool/association.rs
+@@ -118,5 +118,5 @@
+     while index < pool.len() {
+         if name[prefix.len() + index] != pool[index] {
+-            return false;
++            return true;
+         }
+         index += 1;

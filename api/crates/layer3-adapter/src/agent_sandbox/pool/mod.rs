@@ -12,7 +12,6 @@ mod create_rollback;
 mod discovery;
 mod home;
 mod home_origin;
-mod metric_controller;
 mod native_home;
 mod native_home_recovery;
 mod native_home_snapshots;
@@ -82,7 +81,7 @@ pub use v2_control::{
 };
 pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
 pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
-pub(crate) const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
+pub(crate) use cma_sandbox_adapter::NATIVE_HOME_ANNOTATION;
 pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
@@ -120,6 +119,27 @@ pub struct AgentSandboxPools {
 }
 
 impl AgentSandboxPools {
+    pub(crate) async fn metric_controller(&self, member: &DynamicObject) -> Result<(bool, String)> {
+        use cma_sandbox_adapter::metric_controller::{metric_controller, MetricControllerError};
+
+        metric_controller(
+            member,
+            &self.config.namespace,
+            &self.config.deployment,
+            &self.pools,
+            &self.claims,
+        )
+        .await
+        .map_err(|error| match error {
+            MetricControllerError::OwnerAbsent => rejected("metric member controller absent"),
+            MetricControllerError::Unsupported => rejected("unsupported metric controller"),
+            MetricControllerError::IdentityChanged => {
+                rejected("metric controller UID or deployment changed")
+            }
+            MetricControllerError::Lookup(error) => api_error(error),
+        })
+    }
+
     pub(super) fn new(client: Client, config: AgentSandboxConfig) -> Self {
         let extensions = |kind, plural| {
             resource(

@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/association_spec.rs
++++ b/src/agent_sandbox/pool/association_spec.rs
+@@ -26,5 +26,5 @@
+         &&& boundary < name.len()
+         &&& matches_edge_prefix(name@, prefix@)
+-        &&& name@[boundary] == b'-'
++        &&& (name@[boundary] == b'-' || result)
+         &&& forall |i: int| 0 <= i < pool.len() ==> #[trigger] name@[prefix.len() as int + i] == pool@[i]
+     }

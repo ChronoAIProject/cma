@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/association.rs
++++ b/src/agent_sandbox/pool/association.rs
+@@ -76,5 +76,5 @@
+ pub fn matches_identity(observed: Option<&str>, first: &str, second: &str) -> bool {
+     match observed {
+-        Some(value) => value == first || value == second,
++        Some(value) => value == first,
+         None => false,
+     }

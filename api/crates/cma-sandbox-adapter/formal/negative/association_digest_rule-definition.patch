@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/association_spec.rs
++++ b/src/agent_sandbox/pool/association_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn association_digest_rule(label: &[u8], prefix: &[u8], result: bool) -> bool {
+-    result <==> label.len() == prefix.len() && matches_edge_prefix(label@, prefix@)
++    label.len() == prefix.len() && matches_edge_prefix(label@, prefix@) ==> result
+ }

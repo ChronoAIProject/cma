@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/metric_controller_policy_spec.rs
++++ b/src/agent_sandbox/pool/metric_controller_policy_spec.rs
+@@ -8,5 +8,5 @@
+         match route {
+             ControllerRoute::Missing => !owner,
+-            ControllerRoute::WarmPool => owner && pool,
++            ControllerRoute::WarmPool => owner,
+             ControllerRoute::Claim => owner && claim,
+             ControllerRoute::Unsupported => owner && !pool && !claim,

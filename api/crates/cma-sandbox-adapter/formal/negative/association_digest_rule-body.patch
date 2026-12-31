@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/association.rs
++++ b/src/agent_sandbox/pool/association.rs
+@@ -92,3 +92,3 @@
+ pub fn matches_digest_prefix(label: &[u8], prefix: &[u8]) -> bool {
+-    label.len() == prefix.len() && matches_edge(label, prefix, Edge::Start)
++    matches_edge(label, prefix, Edge::Start)
+ }

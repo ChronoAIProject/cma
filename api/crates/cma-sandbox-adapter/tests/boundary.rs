@@ -25,8 +25,14 @@ mod hosted_identity;
 #[path = "boundary/kube_request_fields.rs"]
 mod kube_request_fields;
 
+#[path = "boundary/metric_controller.rs"]
+mod metric_controller;
+
 #[path = "boundary/native_pod_tracking.rs"]
 mod native_pod_tracking;
+
+#[path = "boundary/native_pool_association.rs"]
+mod native_pool_association;
 
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;

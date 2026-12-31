@@ -133,7 +133,7 @@ pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
 pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
-pub(crate) const OWNER_LABEL: &str = "cma/control-plane";
+pub(crate) use cma_sandbox_adapter::OWNER_LABEL;
 const RUNTIME_LABEL: &str = "cma/runtime-name";
 const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
