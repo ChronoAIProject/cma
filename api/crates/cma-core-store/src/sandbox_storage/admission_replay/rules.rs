@@ -326,3 +326,28 @@ pub fn stored_admission_metadata<'a, T>(
         _ => AdmissionMetadata::Disagreement,
     }
 }
+
+/// A stored Workspace Profile must have its own identity and match a supplied pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures admitted_workspace_profile_identity_rule(id, revision, reference, valid)))]
+pub fn admitted_workspace_profile_identity(
+    id: &str,
+    revision: u32,
+    reference: Option<(&str, u32)>,
+) -> bool {
+    if id.is_empty() || revision == 0 {
+        return false;
+    }
+    match reference {
+        Some((expected_id, expected_revision)) => id == expected_id && revision == expected_revision,
+        None => true,
+    }
+}
+
+/// Accept a Workspace Profile only when the computed content digest is present and exact.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures admitted_workspace_profile_digest_rule(stored, computed, valid)))]
+pub fn admitted_workspace_profile_digest(stored: &str, computed: Option<&str>) -> bool {
+    match computed {
+        Some(digest) => digest == stored,
+        None => false,
+    }
+}

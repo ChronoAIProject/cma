@@ -2,6 +2,18 @@ use vstd::arithmetic::power::pow;
 use vstd::prelude::proof;
 
 verus! {
+    pub open spec fn admitted_workspace_profile_identity_rule(
+        id: &str, revision: u32, reference: Option<(&str, u32)>, valid: bool,
+    ) -> bool {
+        valid <==> (id@.len() > 0 && revision > 0 && (reference is None
+            || (reference matches Some((expected_id, expected_revision))
+                && (id@, revision) == (expected_id@, expected_revision))))
+    }
+
+    pub open spec fn admitted_workspace_profile_digest_rule(stored: &str, computed: Option<&str>, valid: bool) -> bool {
+        valid <==> (computed matches Some(digest) && digest@ == stored@)
+    }
+
     pub open spec fn stored_admission_metadata_rule<T>(
         origin: ReplayOrigin, name: StoredAdmissionName<T>, fingerprint: StoredAdmissionFingerprint,
         readback: AdmissionMetadata<T, &str>,

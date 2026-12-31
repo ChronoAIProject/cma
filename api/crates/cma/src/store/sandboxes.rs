@@ -388,13 +388,17 @@ pub(super) fn valid_admitted_workspace_profile(
     profile: &WorkspaceProfileSnapshot,
     reference: Option<&WorkspaceProfileRef>,
 ) -> bool {
-    !profile.id.as_str().is_empty()
-        && profile.revision > 0
-        && reference.is_none_or(|reference| {
-            profile.id == reference.id && profile.revision == reference.revision
-        })
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        admitted_workspace_profile_digest, admitted_workspace_profile_identity,
+    };
+
+    let reference = reference.map(|reference| (reference.id.as_str(), reference.revision));
+    admitted_workspace_profile_identity(profile.id.as_str(), profile.revision, reference)
         && profile.content.validate().is_ok()
-        && content_digest(&profile.content).is_ok_and(|digest| digest == profile.digest)
+        && admitted_workspace_profile_digest(
+            &profile.digest,
+            content_digest(&profile.content).as_deref().ok(),
+        )
 }
 
 pub(super) async fn read_admitted_workspace_profile(

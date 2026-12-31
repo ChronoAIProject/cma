@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
-    admission_insert_failure, admission_replay_event, admission_settings_failure,
+    admitted_workspace_profile_digest, admitted_workspace_profile_identity, admission_insert_failure, admission_replay_event, admission_settings_failure,
     confirm_admission_event, confirm_admission_rows, decode_unique_replay, origin_query,
     prepared_machine_entry, prepared_refill_identity, sandbox_admission_attempt_available,
     sandbox_admission_retry_ms,
@@ -12,6 +12,34 @@ use cma_core_store::sandbox_storage::admission_replay::rules::{
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_admitted_workspace_profile_identity(id: &str, revision: u32, other_id: &str, other_revision: u32) {
+        let match_reference = admitted_workspace_profile_identity(id, revision, Some((other_id, other_revision)));
+        let absent_reference = admitted_workspace_profile_identity(id, revision, None);
+        let exact = admitted_workspace_profile_identity("profile-one", 7, Some(("profile-one", 7)));
+        let wrong_revision = admitted_workspace_profile_identity("profile-one", 7, Some(("profile-one", 8)));
+        let empty = admitted_workspace_profile_identity("", 7, None);
+        proof {
+            reveal_strlit("profile-one");
+            reveal_strlit("");
+        }
+        let ghost result = match_reference == (id@.len() > 0 && revision > 0 && id@ == other_id@ && revision == other_revision)
+            && absent_reference == (id@.len() > 0 && revision > 0)
+            && exact && !wrong_revision && !empty;
+        assert(result); // checks admitted_workspace_profile_identity_rule with admission_replay_client::linked_admitted_workspace_profile_identity in admission_replay::workspace_profile_readback_requires_the_original_revision_and_digest
+    }
+
+    pub fn linked_admitted_workspace_profile_digest(stored: &str, computed: &str) {
+        let actual = admitted_workspace_profile_digest(stored, Some(computed));
+        let matching = admitted_workspace_profile_digest("original", Some("original"));
+        let different = admitted_workspace_profile_digest("original", Some("distinct"));
+        let absent = admitted_workspace_profile_digest("original", None);
+        proof {
+            reveal_strlit("original");
+            reveal_strlit("distinct");
+        }
+        assert(actual == (stored@ == computed@) && matching && !different && !absent); // checks admitted_workspace_profile_digest_rule with admission_replay_client::linked_admitted_workspace_profile_digest in admission_replay::workspace_profile_readback_requires_the_original_revision_and_digest
+    }
+
     pub fn linked_stored_admission_metadata(selected_name: u32, retained_fingerprint: &str) {
         let durable = stored_admission_metadata(ReplayOrigin::Trigger("launch"),
             StoredAdmissionName::Value(selected_name), StoredAdmissionFingerprint::Text(retained_fingerprint));

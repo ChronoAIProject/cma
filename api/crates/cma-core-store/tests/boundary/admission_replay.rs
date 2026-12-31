@@ -7,6 +7,41 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn workspace_profile_readback_requires_the_original_revision_and_digest() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        admitted_workspace_profile_digest, admitted_workspace_profile_identity,
+    };
+
+    assert!(admitted_workspace_profile_identity("profile-one", 7, None));
+    assert!(admitted_workspace_profile_identity(
+        "profile-one",
+        7,
+        Some(("profile-one", 7))
+    ));
+    assert!(!admitted_workspace_profile_identity(
+        "profile-two",
+        7,
+        Some(("profile-one", 7))
+    ));
+    assert!(!admitted_workspace_profile_identity(
+        "profile-one",
+        7,
+        Some(("profile-one", 8))
+    ));
+    assert!(!admitted_workspace_profile_identity("profile-one", 0, None));
+    assert!(!admitted_workspace_profile_identity("", 7, None));
+    assert!(admitted_workspace_profile_digest(
+        "original",
+        Some("original")
+    ));
+    assert!(!admitted_workspace_profile_digest(
+        "original",
+        Some("changed")
+    ));
+    assert!(!admitted_workspace_profile_digest("original", None));
+}
+
+#[test]
 fn stored_admission_metadata_keeps_missing_null_and_value_distinct() {
     use cma_core_store::sandbox_storage::admission_replay::rules::{
         stored_admission_metadata, AdmissionMetadata, ReplayOrigin, StoredAdmissionFingerprint,
