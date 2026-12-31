@@ -45,6 +45,7 @@ impl AuthState {
             .map(str::to_owned)
     }
 
+    // formal: core — Read the fetched flag and refresh the account only on the first observation. | auth_rules::should_fetch_account
     pub async fn ensure_account_type(&self, codex: &CodexProc) -> Option<String> {
         if should_fetch_account(self.fetched.load(Ordering::SeqCst)) {
             let _ = self.refresh_cached_account(codex).await;
@@ -239,6 +240,7 @@ pub fn auth_methods() -> Value {
     ])
 }
 
+// formal: core — Decode the provider reply and apply the exact credential mode and account rules. | auth_rules::credential_mode
 async fn retrieve_credentials(
     client: &RpcPeer,
     force_refresh: bool,

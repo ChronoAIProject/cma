@@ -40,6 +40,7 @@ pub struct ExclusiveGuard {
 }
 
 impl Drop for ExclusiveGuard {
+    // formal: core — Release the queue reservation through the saturating count rule. | bridge_open_rules::release_open_slot
     fn drop(&mut self) {
         let mut inner = self.completion.lock();
         inner.queued = release_open_slot(inner.queued);
@@ -51,6 +52,7 @@ pub struct NativeWorkGuard {
 }
 
 impl Drop for NativeWorkGuard {
+    // formal: core — Release the native work reservation through the saturating count rule. | bridge_open_rules::release_open_slot
     fn drop(&mut self) {
         let mut inner = self.completion.lock();
         inner.native_work_in_flight = release_open_slot(inner.native_work_in_flight);
@@ -340,6 +342,7 @@ impl OpenCompletion {
         }
     }
 
+    // formal: core — Read the current open and the session probe, then publish only the authorized completion workspace. | bridge_open_rules::publish_open_workspace
     pub fn finish_open(
         &self,
         session_id: &str,
@@ -413,6 +416,7 @@ impl OpenCompletion {
         self.lock().opening = None;
     }
 
+    // formal: core — Remove the exact session record and apply the checked closing decision to the active open. | bridge_open_rules::plan_close_open
     pub fn retire(&self, session_id: &str) {
         let mut inner = self.lock();
         inner.records.remove(session_id);
