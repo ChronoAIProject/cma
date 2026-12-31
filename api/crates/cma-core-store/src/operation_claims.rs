@@ -21,14 +21,13 @@ use document::OperationIdDoc;
 use selectors::{binary, claim_scope, encode_scope, expired_filter, id_filter, recovery_filter};
 
 use rules::{
-    completion_replay, completion_write, operation_schema_matches, reservation_decision,
-    single_write_duplicate_key, CompletionEvidence, CompletionReplay, ReservationDecision,
-    ReservationEvidence,
+    completion_replay, completion_write, folded_command_claim_enabled, operation_schema_matches,
+    reservation_attempts, reservation_decision, reservation_reply, single_write_duplicate_key,
+    CompletionEvidence, CompletionReplay, ReservationDecision, ReservationEvidence,
 };
 
 pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
-const RESERVATION_RETRIES: usize = 3;
 
 impl CoreStore {
     // formal: core — Retain the exact scoped read and reject a returned row with a different schema. | MongoDB | operation_schema_matches validates the observed schema value. | operation_claims::rules::operation_schema_matches
@@ -49,13 +48,13 @@ impl CoreStore {
         Ok(document)
     }
 
-    // formal: core — Apply the bounded acquisition and recovery decisions. | MongoDB and system clock | reservation_decision fixes expiry, fingerprint, stored outcome and recovery order. | operation_claims::rules::reservation_decision
+    // formal: core — Apply the bounded acquisition and recovery decisions. | MongoDB and system clock | reservation_attempts fixes the attempt range and reservation_decision fixes the expiry and recovery order. | operation_claims::rules::reservation_decision
     async fn reserve_with_expiry(
         &self,
         claim: &OperationClaim,
     ) -> Result<(OperationReservation, bool), StoreError> {
         let mut replaced_expired = false;
-        for _ in 0..RESERVATION_RETRIES {
+        for _ in reservation_attempts() {
             let now = SystemTime::now();
             match self.operation_rows().insert_one(to_doc(claim)).await {
                 Ok(_) => return Ok((OperationReservation::Acquired, replaced_expired)),
@@ -139,12 +138,12 @@ impl CoreStore {
 
 #[async_trait::async_trait]
 impl OperationStore for CoreStore {
+    // formal: core — Return the original reservation or error while omitting the replacement flag. | MongoDB | Project the exact awaited reservation result. | operation_claims::rules::reservation_reply
     async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
-        self.reserve_with_expiry(claim)
-            .await
-            .map(|(reservation, _)| reservation)
+        reservation_reply(self.reserve_with_expiry(claim).await)
     }
 
+    // formal: no decision — Forward the original claim and complete reservation result with its replacement flag.
     async fn reserve_detailed(
         &self,
         claim: &OperationClaim,
@@ -195,8 +194,9 @@ impl OperationStore for CoreStore {
         Err(StoreError::Malformed(reason.into()))
     }
 
+    // formal: core — Report the folded command capability of this shared ledger. | operation_claims::rules::folded_command_claim_enabled
     fn supports_folded_command_claim(&self) -> bool {
-        true
+        folded_command_claim_enabled()
     }
 }
 

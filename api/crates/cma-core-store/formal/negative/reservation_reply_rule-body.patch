@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -24,3 +24,3 @@
+         Ok((reservation, _)) => Ok(reservation),
+-        Err(error) => Err(error),
++        Err(_) => Ok(OperationReservation::Pending),
+     }

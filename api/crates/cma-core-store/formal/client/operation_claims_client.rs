@@ -1,11 +1,42 @@
 use cma_core_store::operation_claims::rules::{
-    claim_time_elapsed, reservation_decision, ReservationDecision, ReservationEvidence,
-    claim_selector, completion_write, operation_schema_matches, single_write_duplicate_key,
-    ClaimScope, ClaimSelection, ClaimSelectorRequest, completion_replay, same_bytes, CompletionEvidence, CompletionReplay,
+    claim_selector, claim_time_elapsed, completion_replay, completion_write,
+    folded_command_claim_enabled, operation_schema_matches, reservation_attempts, reservation_decision,
+    reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope, ClaimSelection,
+    ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
+    ReservationEvidence,
 };
+use cma_types::operation::{OperationReservation, StoreError};
 use vstd::prelude::*;
 
 verus! {
+    pub fn claim_attempts_include_only_indices_zero_through_two() {
+        let attempts = reservation_attempts();
+        assert(attempts.start == 0 && attempts.end == 3); // checks reservation_attempts_rule with operation_claims_client::claim_attempts_include_only_indices_zero_through_two in operation_claims::claim_reservation_uses_three_attempts
+    }
+
+    pub fn claim_reply_keeps_the_reservation_and_error(
+        original: Result<(OperationReservation, bool), StoreError>,
+    ) {
+        let ghost given = original;
+        let reply = reservation_reply(original);
+        let acquired = reservation_reply(Ok((OperationReservation::Acquired, true)));
+        let waiting = reservation_reply(Ok((OperationReservation::Pending, false)));
+        let refused = reservation_reply(Err(StoreError::RevisionConflict { expected: 7, actual: 9 }));
+        let ghost expected = match given {
+            Ok((reservation, _)) => Ok(reservation),
+            Err(error) => Err(error),
+        };
+        let ghost exact = reply == expected && acquired == Ok(OperationReservation::Acquired)
+            && waiting == Ok(OperationReservation::Pending)
+            && refused == Err(StoreError::RevisionConflict { expected: 7, actual: 9 });
+        assert(exact); // checks reservation_reply_rule with operation_claims_client::claim_reply_keeps_the_reservation_and_error in operation_claims::simple_reservation_keeps_the_original_reply
+    }
+
+    pub fn shared_command_ledger_can_fold_reservations() {
+        let enabled = folded_command_claim_enabled();
+        assert(enabled); // checks folded_command_claim_rule with operation_claims_client::shared_command_ledger_can_fold_reservations in operation_claims::core_store_reports_its_folded_claim_capability
+    }
+
     pub fn completion_compares_every_outcome_byte(left: &[u8], right: &[u8], single: &[u8], empty: &[u8])
         requires single@ == seq![7u8], empty@ == Seq::<u8>::empty(),
     {

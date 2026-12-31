@@ -1,6 +1,39 @@
 use cma_core_store::operation_claims::rules::{
-    completion_replay, same_bytes, CompletionEvidence, CompletionReplay,
+    completion_replay, reservation_attempts, reservation_reply, same_bytes, CompletionEvidence,
+    CompletionReplay,
 };
+use cma_core_store::CoreStore;
+use layer2_core::{OperationReservation, OperationStore, StoreError};
+
+#[test]
+fn claim_reservation_uses_three_attempts() {
+    assert_eq!(reservation_attempts().collect::<Vec<_>>(), [0, 1, 2]);
+}
+
+#[test]
+fn simple_reservation_keeps_the_original_reply() {
+    for replaced_expired in [false, true] {
+        let reservation = OperationReservation::Complete(vec![0, 7, 255]);
+        assert_eq!(
+            reservation_reply(Ok((reservation.clone(), replaced_expired))),
+            Ok(reservation),
+        );
+    }
+    let error = StoreError::RevisionConflict {
+        expected: 7,
+        actual: 9,
+    };
+    assert_eq!(reservation_reply(Err(error.clone())), Err(error));
+}
+
+#[tokio::test]
+async fn core_store_reports_its_folded_claim_capability() {
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+        .await
+        .unwrap();
+    let store = CoreStore::new(client.database("operation_claim_capability"));
+    assert!(store.supports_folded_command_claim());
+}
 
 #[test]
 fn full_outcome_bytes_are_compared() {

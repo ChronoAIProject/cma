@@ -1,12 +1,36 @@
 //! Interpret the exact stored outcome after an unacknowledged completion.
 
 use cma_types::content_digest::order::compare;
-use std::cmp::Ordering;
+use cma_types::operation::{OperationReservation, StoreError};
+use std::{cmp::Ordering, ops::Range};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+/// The original three acquisition attempts, including the initial insert.
+#[cfg_attr(verus_keep_ghost, verus_spec(attempts => ensures reservation_attempts_rule(&attempts)))]
+pub fn reservation_attempts() -> Range<usize> {
+    0..3
+}
+
+/// Preserve the original result for callers that do not need expiry details.
+#[cfg_attr(verus_keep_ghost, verus_spec(reply => ensures reservation_reply_rule(result, reply)))]
+pub fn reservation_reply(
+    result: Result<(OperationReservation, bool), StoreError>,
+) -> Result<OperationReservation, StoreError> {
+    match result {
+        Ok((reservation, _)) => Ok(reservation),
+        Err(error) => Err(error),
+    }
+}
+
+/// This ledger shares its operation rows with folded command claims.
+#[cfg_attr(verus_keep_ghost, verus_spec(enabled => ensures folded_command_claim_rule(enabled)))]
+pub fn folded_command_claim_enabled() -> bool {
+    true
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CompletionEvidence<'a> {
