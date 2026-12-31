@@ -24,3 +24,5 @@ pub mod workspace_receipt_path;
 
 pub mod retirement_rules;
 pub mod held_import_rules;
+
+pub mod held_storage_rules;

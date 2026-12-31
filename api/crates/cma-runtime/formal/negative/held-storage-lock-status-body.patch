@@ -1,0 +1,9 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -232,5 +232,1 @@
+-    if cleanup == 0 {
+-        operation
+-    } else {
+-        cleanup
+-    }
++    if cleanup == 0 { cleanup } else { operation }

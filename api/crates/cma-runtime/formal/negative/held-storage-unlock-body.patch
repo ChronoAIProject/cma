@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -212,1 +212,1 @@
+-            length: 512,
++            length: 511,

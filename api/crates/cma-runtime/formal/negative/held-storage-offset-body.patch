@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -44,1 +44,1 @@
+-    if signed < 0 {
++    if signed <= 0 {

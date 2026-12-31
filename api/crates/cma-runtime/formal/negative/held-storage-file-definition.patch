@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules_spec.rs
++++ b/src/held_storage_rules_spec.rs
+@@ -5,1 +5,1 @@
+-        allowed <==> mode & 0o170077 == 0o100000 && links == 1 && owner == effective
++        allowed <==> mode & 0o170077 == 0o100000 && links == 1

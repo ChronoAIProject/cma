@@ -1,0 +1,9 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -241,5 +241,1 @@
+-    if status == 0 {
+-        requested
+-    } else {
+-        prior
+-    }
++    if status == 0 { requested } else { requested }

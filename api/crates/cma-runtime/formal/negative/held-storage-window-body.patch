@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -56,1 +56,1 @@
+-    Some((length as usize, file_offset(offset)?))
++    Some((length as usize, file_offset(offset)? + 1))

@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -71,1 +71,1 @@
+-        Ok(0) => ReadStep::ZeroFill,
++        Ok(0) => ReadStep::Refuse,

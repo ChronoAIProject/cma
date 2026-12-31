@@ -1,0 +1,13 @@
+--- a/src/held_storage_rules_spec.rs
++++ b/src/held_storage_rules_spec.rs
+@@ -23,5 +23,5 @@
+-        &&& (step is ZeroFill <==> observed == Ok(0usize))
+-        &&& (step is Advance <==> observed is Ok && observed.unwrap() > 0)
+-        &&& (step matches ReadStep::Advance(count) ==> observed == Ok(count))
+-        &&& (step is Retry <==> observed == Err(Some(interrupted)))
+-        &&& (step is Refuse <==> observed is Err && observed != Err(Some(interrupted)))
++        &&& (step is ZeroFill ==> observed == Ok(0usize))
++        &&& (step is Advance <==> observed is Ok && observed.unwrap() > 0)
++        &&& (step matches ReadStep::Advance(count) ==> observed == Ok(count))
++        &&& (step is Retry <==> observed == Err(Some(interrupted)))
++        &&& ((observed is Err && observed != Err(Some(interrupted))) ==> step is Refuse)

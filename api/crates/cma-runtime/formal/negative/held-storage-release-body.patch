@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -278,1 +278,1 @@
+-        [ReserveStep::Truncate(0), ReserveStep::Sync],
++        [ReserveStep::Sync, ReserveStep::Truncate(0)],

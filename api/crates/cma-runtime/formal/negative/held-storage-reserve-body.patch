@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -37,1 +37,1 @@
+-            Some(bytes) => bytes >= required,
++            Some(bytes) => bytes > required,

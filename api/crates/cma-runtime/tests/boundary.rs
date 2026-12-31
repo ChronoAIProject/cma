@@ -1901,3 +1901,6 @@ mod journal_receipt;
 mod held_import_rules;
 #[path = "boundary/retirement_rules.rs"]
 mod retirement_rules;
+
+#[path = "boundary/held_storage_rules.rs"]
+mod held_storage_rules;

@@ -1,0 +1,7 @@
+--- a/src/held_storage_rules_spec.rs
++++ b/src/held_storage_rules_spec.rs
+@@ -61,2 +61,2 @@
+-        &&& (held == Some(0i32) <==> status == 0 && kind == unlocked)
+-        &&& (held == Some(1i32) <==> status == 0 && kind != unlocked)
++        &&& (held == Some(0i32) ==> status == 0 && kind == unlocked)
++        &&& (status == 0 && kind != unlocked ==> held == Some(1i32))

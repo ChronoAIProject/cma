@@ -1176,3 +1176,5 @@ mod retained_exclusions_client;
 
 mod held_import_rules_client;
 mod retirement_rules_client;
+
+mod held_storage_rules_client;

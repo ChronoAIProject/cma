@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -109,1 +109,1 @@
+-    original.0 == current.0 && original.1 == current.1
++    original.1 == current.1

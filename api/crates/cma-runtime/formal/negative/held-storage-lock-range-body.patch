@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -260,1 +260,1 @@
+-    } else if errno == Some(again) || errno == Some(access) {
++    } else if errno == Some(again) {

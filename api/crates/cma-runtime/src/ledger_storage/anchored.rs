@@ -5,6 +5,9 @@ pub(crate) mod probe;
 mod vfs;
 use super::{connection, invalid, reserve, storage_error};
 use crate::failure::Result;
+use cma_runtime::held_storage_rules::{
+    allocated_reserve, held_file_allowed, reserve_release_plan, ReserveStep,
+};
 use rusqlite::{Connection, OpenFlags};
 use std::ffi::CStr;
 use std::fs::File;
@@ -14,6 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 pub(super) use vfs::Vfs;
 
+// formal: core — Check held descriptor ownership, type, links and permissions after openat. | held_storage_rules::held_file_allowed
 pub(super) fn file(directory: &File, name: &CStr, flags: i32) -> std::io::Result<File> {
     let fd = unsafe {
         libc::openat(
@@ -28,11 +32,9 @@ pub(super) fn file(directory: &File, name: &CStr, flags: i32) -> std::io::Result
     }
     let file = unsafe { File::from_raw_fd(fd) };
     let meta = file.metadata()?;
-    if !meta.is_file()
-        || meta.nlink() != 1
-        || meta.mode() & 0o077 != 0
-        || meta.uid() != unsafe { libc::geteuid() }
-    {
+    if !held_file_allowed(meta.mode(), meta.nlink(), meta.uid(), unsafe {
+        libc::geteuid()
+    }) {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
     }
     Ok(file)
@@ -73,26 +75,30 @@ pub(super) fn open(directory: Arc<File>, pages: u32) -> Result<(Connection, File
     Ok((connection, lock, vfs))
 }
 
+// formal: core — Check the observed allocation of the private reserve. | held_storage_rules::allocated_reserve
 pub(crate) fn require(directory: &File) -> Result<()> {
     let reserved =
         file(directory, c"emergency.reserve", libc::O_RDONLY).map_err(|_| storage_error())?;
     let meta = reserved.metadata().map_err(|_| storage_error())?;
-    if meta.len() != reserve::BYTES
-        || meta
-            .blocks()
-            .checked_mul(512)
-            .is_none_or(|n| n < reserve::BYTES)
-    {
+    if !allocated_reserve(meta.len(), meta.blocks(), reserve::BYTES) {
         return Err(storage_error());
     }
     Ok(())
 }
 
+// formal: core — Apply the reserve plan on the original writable descriptor. | held_storage_rules::reserve_release_plan
 pub(super) fn release(directory: &File) -> Result<()> {
-    let file = file(directory, c"emergency.reserve", libc::O_RDWR).map_err(|_| storage_error())?;
-    file.set_len(0)
-        .and_then(|()| file.sync_all())
-        .map_err(|_| storage_error())
+    let (name, steps) = reserve_release_plan();
+    let name = CStr::from_bytes_with_nul(name).map_err(|_| storage_error())?;
+    let file = file(directory, name, libc::O_RDWR).map_err(|_| storage_error())?;
+    for step in steps {
+        match step {
+            ReserveStep::Truncate(length) => file.set_len(length),
+            ReserveStep::Sync => file.sync_all(),
+        }
+        .map_err(|_| storage_error())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

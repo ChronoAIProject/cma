@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -97,1 +97,1 @@
+-        20 => FileControl::HasMoved,
++        19 => FileControl::HasMoved,

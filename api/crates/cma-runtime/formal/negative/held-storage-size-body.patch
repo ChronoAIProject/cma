@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules.rs
++++ b/src/held_storage_rules.rs
+@@ -81,1 +81,1 @@
+-    Some(length as i64)
++    Some(0)

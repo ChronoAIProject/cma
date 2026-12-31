@@ -1,0 +1,5 @@
+--- a/src/held_storage_rules_spec.rs
++++ b/src/held_storage_rules_spec.rs
+@@ -19,1 +19,1 @@
+-        &&& (window is Some ==> window.unwrap().0 as int == length && window.unwrap().1 as int == offset)
++        &&& (window is Some ==> window.unwrap().0 as int == length && window.unwrap().1 as int >= offset)
