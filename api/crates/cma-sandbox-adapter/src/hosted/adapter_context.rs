@@ -133,7 +133,7 @@ pub async fn inspect_context<Context, Home, Prepared, E>(
     }))
 }
 
-// formal: core — Select the original retained full Home through the Wire layout conversion. | context_policy::context_refresh_home
+// formal: core — Select the original retained full Home through the Wire layout conversion. | hosted::context_policy::context_refresh_home
 pub fn refresh_home<Home>(home: Option<(Home, HomeVolumeMode)>) -> Option<Home> {
     context_refresh_home(home.map(|(home, mode)| (home, super::attachment_upload::home_mode(mode))))
 }
