@@ -1054,6 +1054,19 @@ items = [
     "agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact Original Open evidence for the capacity recovery carrier."
+items = [
+    "agent_capacity_recovery::original_open",
+    "agent_capacity_recovery::original_open::RetainedOpenFields",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::effect_key",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::request_digest",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::completed_at",
+    "agent_capacity_recovery::original_open::recovery_numbered_open_required",
+    "agent_capacity_recovery::original_open::recovery_original_open_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
