@@ -5,6 +5,7 @@ use crate::{
         CaptureStore, CompletenessResult, DeliveryAttempt, DeliveryOutcome,
     },
 };
+use cma_usage::usage_delivery_reconciliation::{self, CursorInspectionError};
 use std::{sync::Arc, time::Duration};
 
 pub(crate) struct UsageExporter {
@@ -151,7 +152,7 @@ impl UsageExporter {
                         TransportError::RateLimited(seconds) => ("rate_limited", Some(seconds)),
                         _ => ("outcome_unknown", None),
                     };
-                    let seconds = reconcile::retry_seconds(
+                    let seconds = usage_delivery_reconciliation::retry_seconds(
                         attempt.generation,
                         delay,
                         uuid::Uuid::new_v4().as_bytes()[0],
@@ -220,14 +221,16 @@ impl UsageExporter {
             let outcome = match result {
                 Ok(receipt) => CompletenessResult::Accepted(receipt),
                 Err(TransportError::Invalid | TransportError::Conflict) => CompletenessResult::Hold,
-                Err(error) => CompletenessResult::Retry(reconcile::retry_seconds(
-                    attempt.generation,
-                    match error {
-                        TransportError::RateLimited(seconds) => Some(seconds),
-                        _ => None,
-                    },
-                    uuid::Uuid::new_v4().as_bytes()[0],
-                )),
+                Err(error) => {
+                    CompletenessResult::Retry(usage_delivery_reconciliation::retry_seconds(
+                        attempt.generation,
+                        match error {
+                            TransportError::RateLimited(seconds) => Some(seconds),
+                            _ => None,
+                        },
+                        uuid::Uuid::new_v4().as_bytes()[0],
+                    ))
+                }
             };
             self.store.finish_completeness(&attempt, outcome).await?;
             // At most one additional HTTP delivery per sweep.
@@ -250,7 +253,7 @@ impl UsageExporter {
                     .cursor(&event.stream_id)
                     .await?
                     .ok_or(TransportError::Conflict)?;
-                reconcile::inspect_cursor(&self.store, event, &cursor).await?;
+                self.inspect_cursor(event, &cursor).await?;
                 if contract::integer(&cursor.contiguous_sequence)? < event.sequence {
                     return Err(TransportError::Conflict);
                 }
@@ -259,10 +262,39 @@ impl UsageExporter {
             None => {}
         }
         if let Some(cursor) = self.transport.cursor(&event.stream_id).await? {
-            reconcile::inspect_cursor(&self.store, event, &cursor).await?;
+            self.inspect_cursor(event, &cursor).await?;
         }
         // Absence and cursor observations never acknowledge an individual event.
         // A concurrent acceptance is recovered by the same event ID and bytes.
         self.transport.submit(event).await
+    }
+
+    // formal: blocked — mongodb::Collection supplies the retained digest to inspect_cursor_digests, which calls cursor_digest_reads and check_cursor_digest. | store::sandbox_usage_export::mongo_tests::delivery_contract::cursor::changed_cursor_retries_retained_custody_and_wrong_validated_head_still_holds
+    async fn inspect_cursor(
+        &self,
+        event: &FrozenUsageEvent,
+        cursor: &Cursor,
+    ) -> Result<(), TransportError> {
+        let contiguous = cursor.validate(&event.stream_id)?;
+        let validated = contract::integer(&cursor.validated_sequence)?;
+        let store = &self.store;
+        let stream_id = &event.stream_id;
+        usage_delivery_reconciliation::inspect_cursor_digests(
+            contiguous,
+            validated,
+            cursor.head_digest.as_deref(),
+            cursor.validated_head_digest.as_deref(),
+            |sequence| async move {
+                store
+                    .event_digest(stream_id, sequence)
+                    .await
+                    .map_err(|_| CursorInspectionError::Unavailable)
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            CursorInspectionError::Unavailable => TransportError::Unavailable,
+            CursorInspectionError::Conflict => TransportError::Conflict,
+        })
     }
 }

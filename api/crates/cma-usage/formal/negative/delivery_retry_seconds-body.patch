@@ -1,0 +1,7 @@
+--- a/src/usage_delivery_reconciliation.rs
++++ b/src/usage_delivery_reconciliation.rs
+@@ -73,3 +73,3 @@
+     let base = match generation {
+-        1 => 5,
++        1 => 6,
+         2 => 10,

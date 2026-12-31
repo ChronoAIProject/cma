@@ -1,0 +1,7 @@
+--- a/src/usage_delivery_reconciliation_spec.rs
++++ b/src/usage_delivery_reconciliation_spec.rs
+@@ -8,3 +8,3 @@
+     &&& result.1.is_some() == validated_head.is_some()
+-    &&& result.0 matches Some((sequence, digest)) ==> sequence == contiguous && digest@ == head.unwrap()@
++    &&& result.0 matches Some((sequence, digest)) ==> (sequence == contiguous || sequence == validated) && digest@ == head.unwrap()@
+     &&& result.1 matches Some((sequence, digest)) ==> sequence == validated && digest@ == validated_head.unwrap()@

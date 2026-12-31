@@ -1,7 +1,6 @@
 //! Evidence delivery has no funding, pricing or wallet prerequisite.
 mod contract;
 mod nyxid;
-mod reconcile;
 mod worker;
 
 use crate::store::sandbox_usage_export::{

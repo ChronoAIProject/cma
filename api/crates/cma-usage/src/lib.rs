@@ -31,6 +31,7 @@ pub mod report_submission_rules;
 mod report_validation;
 mod rules;
 mod usage_amount;
+pub mod usage_delivery_reconciliation;
 mod usage_event_wire;
 mod usage_export_cursor_v1;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
