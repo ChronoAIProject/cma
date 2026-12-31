@@ -684,6 +684,8 @@ mod workspace_control_client;
 mod control_lineage_client;
 mod restart_dispatch_client;
 mod restart_predecessor_client;
+mod restart_work_client;
+mod stop_evidence_client;
 
 mod rollout_gate_client;
 

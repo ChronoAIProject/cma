@@ -1298,6 +1298,10 @@ mod control_lineage;
 mod restart_dispatch;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
+#[path = "boundary/restart_work.rs"]
+mod restart_work;
+#[path = "boundary/stop_evidence.rs"]
+mod stop_evidence;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/retained_retry.rs"]

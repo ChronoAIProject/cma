@@ -186,7 +186,7 @@ fn decoded<T: DeserializeOwned>(row: &Document, field: &str) -> Option<T> {
 }
 
 // formal: blocked — Borrow what the runtime confirmed about one Stop. | Layer 2 Stop receipt and timestamp decoder | Each text is borrowed, each number is copied and the time is also read in seconds. | restart_predecessor::restart_predecessor_matches_the_exact_typed_stop
-fn evidence(stop: &AgentStopReceipt) -> StopEvidence<'_> {
+pub(crate) fn evidence(stop: &AgentStopReceipt) -> StopEvidence<'_> {
     StopEvidence {
         agent: stop.agent_id.as_str(),
         workspace: stop.workspace_id.as_str(),
@@ -202,7 +202,7 @@ fn evidence(stop: &AgentStopReceipt) -> StopEvidence<'_> {
 }
 
 // formal: blocked — Borrow one accepted Restart. | Layer 2 Restart acceptance, timestamp decoder and Rust text trimming | Each text is borrowed and each number is copied unchanged. | restart_predecessor::scoped_restart_source_requires_the_admitted_stop_and_restart_authority
-fn accepted(acceptance: &AgentRestartAcceptance) -> AcceptedRestart<'_> {
+pub(crate) fn accepted(acceptance: &AgentRestartAcceptance) -> AcceptedRestart<'_> {
     AcceptedRestart {
         operation: &acceptance.operation_id,
         agent: acceptance.agent_id.as_str(),
@@ -265,7 +265,7 @@ fn restart_record(stored: &RestartPredecessor) -> RestartRecord<'_> {
 }
 
 // formal: blocked — Borrow the present Agent. | Layer 2 Agent | Each text is borrowed and each number is copied unchanged. | restart_predecessor::scoped_restart_source_requires_the_admitted_stop_and_restart_authority
-fn restart_agent(agent: &Agent) -> RestartAgent<'_> {
+pub(crate) fn restart_agent(agent: &Agent) -> RestartAgent<'_> {
     RestartAgent {
         subject: crate::agent_control_receipt::rules::ControlSubject {
             agent: agent.id.as_str(),

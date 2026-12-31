@@ -3031,6 +3031,65 @@ items = [
     "agent_restart_predecessor::validate_predecessor",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what proves that an Agent has stopped before its owner restarts it."
+items = [
+    "agent_stop_evidence",
+    "agent_stop_evidence::rules",
+    "agent_stop_evidence::rules::reply_evidence",
+    "agent_stop_evidence::rules::owner_stop",
+    "agent_stop_evidence::rules::stop_acknowledged",
+    "agent_stop_evidence::rules::rollback_reserved",
+    "agent_stop_evidence::rules::owner_rest",
+    "agent_stop_evidence::rules::rollback_stop",
+    "agent_stop_evidence::rules::stop_source",
+    "agent_stop_evidence::rules::StoppedAgent",
+    "agent_stop_evidence::rules::StopReply",
+    "agent_stop_evidence::rules::StopTime",
+    "agent_stop_evidence::rules::StoredStop",
+    "agent_stop_evidence::rules::RollbackReservation",
+    "agent_stop_evidence::rules::SettledRestart",
+    "agent_stop_evidence::rules::KeptConversation",
+    "agent_stop_evidence::OwnerStopAcknowledgement::from_effect",
+    "agent_stop_evidence::OwnerStopAcknowledgement::settlement_fields",
+    "agent_stop_evidence::matches_stop_effect",
+    "agent_stop_evidence::read_stop_evidence",
+    "agent_stop_evidence::read_owner_stop_acknowledgement",
+    "agent_stop_evidence::read_rollback_stop_evidence",
+    "agent_stop_evidence::OwnerStopAcknowledgement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and write the stored work of an Agent Restart through checked rules."
+items = [
+    "agent_restart_work",
+    "agent_restart_work::rules",
+    "agent_restart_work::rules::boot_id_valid",
+    "agent_restart_work::rules::open_authority",
+    "agent_restart_work::rules::open_recorded",
+    "agent_restart_work::rules::open_continues",
+    "agent_restart_work::rules::process_untouched",
+    "agent_restart_work::rules::restart_ledger",
+    "agent_restart_work::rules::restart_running",
+    "agent_restart_work::rules::teardown_present",
+    "agent_restart_work::rules::teardown_requested",
+    "agent_restart_work::rules::ProcessEffect",
+    "agent_restart_work::rules::LedgerEntry",
+    "agent_restart_work::rules::RecordedOpen",
+    "agent_restart_work::rules::AuthorityStanding",
+    "agent_restart_work::rules::TeardownRequest",
+    "agent_restart_work::read_work",
+    "agent_restart_work::read_restart_record",
+    "agent_restart_work::valid_open",
+    "agent_restart_work::decode_recorded_open",
+    "agent_restart_work::read_teardown",
+    "agent_restart_work::receipt_key",
+    "agent_restart_work::restart_operation_id",
+    "agent_restart_work::encode_acceptance",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

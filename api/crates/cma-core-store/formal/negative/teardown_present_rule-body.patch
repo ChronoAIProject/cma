@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -199,4 +199,4 @@
+         stored
+     } else {
+-        None
++        stored
+     }

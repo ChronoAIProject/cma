@@ -1,0 +1,8 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -240,4 +240,4 @@
+         && settled.fence == lease.fence
+         && settled.revision > 0
+-        && settled.revision <= agent.revision
++        && agent.revision > 0
+     {

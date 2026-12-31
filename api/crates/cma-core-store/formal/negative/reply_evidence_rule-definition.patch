@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -22,3 +22,3 @@
+             &&& evidence.operation@ == lease.id@ && evidence.fence == lease.origin
+-            &&& evidence.completed@ == completed.text@ && evidence.completed_at == completed.seconds
++            &&& evidence.completed_at == completed.seconds
+         },
