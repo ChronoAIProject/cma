@@ -1,4 +1,7 @@
 use super::{error, ResponsesV2State};
+use crate::replay_rules::{
+    items_field, items_page, items_query, ItemsQueryError, MissingItemCursor,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, Query, State},
@@ -39,13 +42,14 @@ pub(super) async fn retrieve(
         (status = 422, description = "Invalid items query, including unsupported order (invalid_items_order)", body = error::ResponsesV2ErrorEnvelope)
     )
 )]
+// formal: core — Axum decodes the request and the authorized snapshot supplies the ordered item IDs. items_field and items_query select input refusals and items_page selects the range and continuation bit. | replay_rules::items_page
 pub(super) async fn items(
     State(state): State<ResponsesV2State>,
     auth: Auth,
     Path(id): Path<String>,
     query: Result<Query<BTreeMap<String, String>>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    let Ok(Query(mut query)) = query else {
+    let Ok(Query(query)) = query else {
         return error::field(
             "query",
             "invalid_items_query",
@@ -53,7 +57,7 @@ pub(super) async fn items(
         );
     };
     for field in query.keys() {
-        if !matches!(field.as_str(), "after" | "before" | "limit" | "order") {
+        if !items_field(field) {
             return error::field(
                 field,
                 "responses_field_unsupported",
@@ -61,70 +65,58 @@ pub(super) async fn items(
             );
         }
     }
-    let limit = match query.remove("limit") {
-        None => 20,
-        Some(value) => match value.parse::<usize>() {
-            Ok(value @ 1..=100) => value,
-            _ => {
-                return error::field(
-                    "limit",
-                    "invalid_items_limit",
-                    "limit must be between 1 and 100.",
-                )
-            }
-        },
+    let query = match items_query(
+        query.get("limit").map(|value| value.parse::<usize>().ok()),
+        query.get("order").map(String::as_str),
+        query.get("after").map(String::as_str),
+        query.get("before").map(String::as_str),
+    ) {
+        Ok(query) => query,
+        Err(ItemsQueryError::Limit) => {
+            return error::field(
+                "limit",
+                "invalid_items_limit",
+                "limit must be between 1 and 100.",
+            )
+        }
+        Err(ItemsQueryError::Order) => {
+            return error::field("order", "invalid_items_order", "order must be asc or desc.")
+        }
+        Err(ItemsQueryError::BothCursors) => {
+            return error::field(
+                "before",
+                "invalid_items_cursor",
+                "Supply after or before, not both.",
+            )
+        }
     };
-    let ascending = match query.remove("order").as_deref() {
-        None | Some("desc") => false,
-        Some("asc") => true,
-        _ => return error::field("order", "invalid_items_order", "order must be asc or desc."),
-    };
-    let after = query.remove("after");
-    let before = query.remove("before");
-    if after.is_some() && before.is_some() {
-        return error::field(
-            "before",
-            "invalid_items_cursor",
-            "Supply after or before, not both.",
-        );
-    }
     let snapshot = match snapshot(&state, auth, &AgentId(id)).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
     let mut all = project(&snapshot);
-    if !ascending {
+    if !query.ascending {
         all.reverse();
     }
-    let before_page = before.is_some();
-    let mut start = 0;
-    let mut end = all.len();
-    for (is_after, cursor) in [(true, after), (false, before)] {
-        if let Some(cursor) = cursor {
-            let Some(index) = all.iter().position(|item| item["id"] == cursor) else {
-                return error::field(
-                    if is_after { "after" } else { "before" },
-                    "invalid_items_cursor",
-                    "The cursor must identify an item in this conversation.",
-                );
-            };
-            if is_after {
-                start = index + 1;
-            } else {
-                end = index;
-            }
-        }
-    }
-    let has_more = end.saturating_sub(start) > limit;
-    if before_page {
-        start = end.saturating_sub(limit);
-    }
-    let data: Vec<_> = all
-        .into_iter()
-        .skip(start)
-        .take(end.saturating_sub(start).min(limit))
+    let ids: Vec<_> = all
+        .iter()
+        .map(|item| item["id"].as_str().expect("projected message ID"))
         .collect();
-    Json(json!({"object":"list","first_id":data.first().map(|item| &item["id"]),"last_id":data.last().map(|item| &item["id"]),"has_more":has_more,"data":data})).into_response()
+    let page = match items_page(&ids, query) {
+        Ok(page) => page,
+        Err(missing) => {
+            return error::field(
+                match missing {
+                    MissingItemCursor::After => "after",
+                    MissingItemCursor::Before => "before",
+                },
+                "invalid_items_cursor",
+                "The cursor must identify an item in this conversation.",
+            );
+        }
+    };
+    let data: Vec<_> = all.into_iter().skip(page.start).take(page.count).collect();
+    Json(json!({"object":"list","first_id":data.first().map(|item| &item["id"]),"last_id":data.last().map(|item| &item["id"]),"has_more":page.has_more,"data":data})).into_response()
 }
 async fn snapshot(
     state: &ResponsesV2State,

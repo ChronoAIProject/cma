@@ -1,3 +1,4 @@
+use cma_api_conversation::{item_position, items_field, items_query, items_page, ItemsCursor, ItemsPage, ItemsQuery, ItemsQueryError, MissingItemCursor};
 use cma_api_conversation::{
     agent_tail_read, binding_resolution, binding_service, deferred_fragment, input_text_kind,
     replay_frame, replay_read_before_deadline, replay_retry, replay_timeout, response_page_cursor,
@@ -1415,5 +1416,77 @@ verus! {
         assert(exact.unwrap()@ =~= seq!["one", "two"]);
         let many = response_text_parts(DecodedResponseInput::Messages { count: 2, first: Some(accepted) });
         assert(many.is_none());
+    }
+
+    pub fn check_items_field() {
+        proof! {
+            reveal_strlit("after"); reveal_strlit("before"); reveal_strlit("limit");
+            reveal_strlit("order"); reveal_strlit("cursor");
+        }
+        let before = items_field("before");
+        assert(before); // checks items_field_rule with check_items_field in before_returns_the_nearest_preceding_items_in_traversal_order
+        let unknown = items_field("cursor");
+        assert(!unknown);
+    }
+
+    pub fn check_items_query() {
+        proof! {
+            reveal_strlit("asc");
+            reveal_strlit("desc");
+            reveal_strlit("other");
+        }
+        let default = items_query(None, None, None, None);
+        assert(default == Ok(ItemsQuery { limit: 20, ascending: false, cursor: ItemsCursor::Initial })); // checks items_query_rule with check_items_query in before_returns_the_nearest_preceding_items_in_traversal_order
+        let accepted = items_query(Some(Some(100)), Some("asc"), None, Some("id"));
+        assert(accepted == Ok(ItemsQuery { limit: 100, ascending: true, cursor: ItemsCursor::Before("id") }));
+        let bad_limit = items_query(Some(Some(101)), Some("other"), Some("a"), Some("b"));
+        assert(bad_limit == Err(ItemsQueryError::Limit));
+        let bad_order = items_query(None, Some("other"), Some("a"), Some("b"));
+        assert(bad_order == Err(ItemsQueryError::Order));
+        let both = items_query(None, Some("desc"), Some("a"), Some("b"));
+        assert(both == Err(ItemsQueryError::BothCursors));
+    }
+
+    pub fn check_item_position() {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("missing"); }
+        let ids = ["a", "b", "b"];
+        let found = item_position(&ids, "b");
+        assert(ids@[0]@ != "b"@ && ids@[1]@ == "b"@);
+        assert(found is Some);
+        assert(found->Some_0 <= 1);
+        assert(found == Some(1)); // checks item_position_rule with check_item_position in before_returns_the_nearest_preceding_items_in_traversal_order
+        let missing = item_position(&ids, "missing");
+        assert(missing.is_none());
+    }
+
+    pub fn check_items_page() {
+        proof! {
+            reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("c");
+            reveal_strlit("d"); reveal_strlit("e"); reveal_strlit("f");
+            reveal_strlit("missing");
+        }
+        let ids = ["a", "b", "c", "d", "e", "f"];
+        let query = ItemsQuery { limit: 2, ascending: true, cursor: ItemsCursor::Before("f") };
+        let before = items_page(&ids, query);
+        assert(ids@[5]@ == "f"@);
+        assert(before is Ok);
+        let ghost page = before->Ok_0;
+        assert(page.start + page.count < 6);
+        assert forall|i: int| 0 <= i < 5 implies #[trigger] ids@[i]@ != "f"@ by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+        assert(page.start + page.count == 5);
+        assert(before == Ok(ItemsPage { start: 3, count: 2, has_more: true })); // checks items_page_rule with check_items_page in before_returns_the_nearest_preceding_items_in_traversal_order
+        let empty = items_page(&ids, ItemsQuery { limit: 2, ascending: true, cursor: ItemsCursor::Before("a") });
+        assert(ids@[0]@ == "a"@);
+        assert(empty == Ok(ItemsPage { start: 0, count: 0, has_more: false }));
+        let after = items_page(&ids, ItemsQuery { limit: 2, ascending: true, cursor: ItemsCursor::After("b") });
+        assert(ids@[0]@ != "b"@ && ids@[1]@ == "b"@);
+        assert(after == Ok(ItemsPage { start: 2, count: 2, has_more: true }));
+        let missing = items_page(&ids, ItemsQuery { limit: 2, ascending: true, cursor: ItemsCursor::Before("missing") });
+        assert forall|i: int| 0 <= i < 6 implies #[trigger] ids@[i]@ != "missing"@ by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+        }
+        assert(missing == Err(MissingItemCursor::Before));
     }
 }

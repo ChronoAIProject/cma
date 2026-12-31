@@ -1477,3 +1477,135 @@ pub fn response_text_parts(decoded: DecodedResponseInput<'_>) -> Option<Vec<&str
     }
     Some(texts)
 }
+
+// Rule — Only the supported conversation items query fields may reach the reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == items_field_rule(field)))]
+pub fn items_field(field: &str) -> bool {
+    field == "after" || field == "before" || field == "limit" || field == "order"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemsCursor<'a> {
+    Initial,
+    After(&'a str),
+    Before(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemsQueryError {
+    Limit,
+    Order,
+    BothCursors,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemsQuery<'a> {
+    pub limit: usize,
+    pub ascending: bool,
+    pub cursor: ItemsCursor<'a>,
+}
+
+// Rule — Resolve the requested order, limit and exclusive cursor before reading history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures items_query_rule(limit, order, after, before, result)
+))]
+pub fn items_query<'a>(
+    limit: Option<Option<usize>>,
+    order: Option<&str>,
+    after: Option<&'a str>,
+    before: Option<&'a str>,
+) -> Result<ItemsQuery<'a>, ItemsQueryError> {
+    let limit = match limit {
+        None => 20,
+        Some(Some(value)) if (1..=100).contains(&value) => value,
+        _ => return Err(ItemsQueryError::Limit),
+    };
+    let ascending = match order {
+        None => false,
+        Some(value) if value == "desc" => false,
+        Some(value) if value == "asc" => true,
+        _ => return Err(ItemsQueryError::Order),
+    };
+    let cursor = match (after, before) {
+        (Some(_), Some(_)) => return Err(ItemsQueryError::BothCursors),
+        (Some(id), None) => ItemsCursor::After(id),
+        (None, Some(id)) => ItemsCursor::Before(id),
+        (None, None) => ItemsCursor::Initial,
+    };
+    Ok(ItemsQuery {
+        limit,
+        ascending,
+        cursor,
+    })
+}
+
+// Rule — Use the first occurrence of the requested ID in traversal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures item_position_rule(ids@, id, result), result is Some ==> result->Some_0 < ids.len()))]
+pub fn item_position(ids: &[&str], id: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= ids.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] ids@[i]@ != id@,
+        decreases ids.len() - index
+    ))]
+    while index < ids.len() {
+        if ids[index] == id {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ItemsPage {
+    pub start: usize,
+    pub count: usize,
+    pub has_more: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MissingItemCursor {
+    After,
+    Before,
+}
+
+// Rule — A before page ends at its cursor. Initial and after pages start at their first eligible item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures items_page_rule(ids@, query, result)))]
+pub fn items_page(ids: &[&str], query: ItemsQuery<'_>) -> Result<ItemsPage, MissingItemCursor> {
+    let (start, available) = match query.cursor {
+        ItemsCursor::Initial => (0, ids.len()),
+        ItemsCursor::After(id) => {
+            let Some(index) = item_position(ids, id) else {
+                return Err(MissingItemCursor::After);
+            };
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(item_position_rule(ids@, id, Some(index)));
+                assert(index < ids.len());
+            }
+            (index + 1, ids.len() - index - 1)
+        }
+        ItemsCursor::Before(id) => {
+            let Some(index) = item_position(ids, id) else {
+                return Err(MissingItemCursor::Before);
+            };
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(item_position_rule(ids@, id, Some(index)));
+            }
+            (index.saturating_sub(query.limit), index)
+        }
+    };
+    Ok(ItemsPage {
+        start,
+        count: available.min(query.limit),
+        has_more: available > query.limit,
+    })
+}

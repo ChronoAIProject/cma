@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1483,3 +1483,3 @@
+ pub fn items_field(field: &str) -> bool {
+-    field == "after" || field == "before" || field == "limit" || field == "order"
++    field == "after" || field == "cursor" || field == "limit" || field == "order"
+ }

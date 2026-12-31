@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1555,3 +1555,3 @@
+     while index < ids.len() {
+-        if ids[index] == id {
++        if ids[index] != id {
+             return Some(index);

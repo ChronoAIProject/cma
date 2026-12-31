@@ -1077,10 +1077,50 @@ async fn before_returns_the_nearest_preceding_items_in_traversal_order() {
             assert_eq!(page["last_id"], items[cursor - 1]["id"]);
             assert_eq!(page["has_more"], more);
         }
+        let after = read(&format!(
+            "order={order}&after={}&limit=2",
+            items[1]["id"].as_str().unwrap(),
+        ))
+        .await;
+        assert_eq!(after["data"], json!(items[2..4]));
+        assert_eq!(after["has_more"], true);
+        let initial = read(&format!("order={order}&limit=2")).await;
+        assert_eq!(initial["data"], json!(items[..2]));
+        assert_eq!(initial["has_more"], true);
         let empty = read(&query(0)).await;
         assert_eq!(
             empty,
             json!({"object":"list","first_id":null,"last_id":null,"has_more":false,"data":[]})
         );
+    }
+}
+
+#[tokio::test]
+async fn items_query_preserves_input_refusal_order_and_cursor_location() {
+    let router = agent::router(false).await;
+    for (query, field, code) in [
+        ("cursor=b&limit=0", "cursor", "responses_field_unsupported"),
+        (
+            "limit=101&order=bad&after=a&before=b",
+            "limit",
+            "invalid_items_limit",
+        ),
+        ("limit=abc", "limit", "invalid_items_limit"),
+        ("order=bad&after=a&before=b", "order", "invalid_items_order"),
+        ("after=a&before=b", "before", "invalid_items_cursor"),
+        ("before=missing", "before", "invalid_items_cursor"),
+        ("after=missing", "after", "invalid_items_cursor"),
+    ] {
+        let path = format!("/api/v2/conversations/agt_fixture/items?{query}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{query}");
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let result: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(result["error"]["code"], code, "{query}");
+        assert_eq!(result["error"]["param"], field, "{query}");
     }
 }

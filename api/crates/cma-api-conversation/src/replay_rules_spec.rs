@@ -742,4 +742,62 @@ verus! {
             },
         }
     }
+
+    pub open spec fn items_field_rule(field: &str) -> bool {
+        field@ == "after"@ || field@ == "before"@ || field@ == "limit"@ || field@ == "order"@
+    }
+
+    pub open spec fn items_query_rule(
+        limit: Option<Option<usize>>, order: Option<&str>, after: Option<&str>, before: Option<&str>,
+        result: Result<ItemsQuery, ItemsQueryError>,
+    ) -> bool {
+        let size = if limit is None { Some(20usize) } else { limit->Some_0 };
+        let valid_size = size is Some && 1 <= size->Some_0 <= 100;
+        let ascending = order is Some && order->Some_0@ == "asc"@;
+        let valid_order = order is None || ascending || order->Some_0@ == "desc"@;
+        let exclusive = after is None || before is None;
+        match result {
+            Err(ItemsQueryError::Limit) => !valid_size,
+            Err(ItemsQueryError::Order) => valid_size && !valid_order,
+            Err(ItemsQueryError::BothCursors) => valid_size && valid_order && !exclusive,
+            Ok(query) => valid_size && valid_order && exclusive
+                && query.limit == size->Some_0 && query.ascending == ascending
+                && match query.cursor {
+                    ItemsCursor::Initial => after is None && before is None,
+                    ItemsCursor::After(id) => after == Some(id),
+                    ItemsCursor::Before(id) => before == Some(id),
+                },
+        }
+    }
+
+    pub open spec fn item_position_rule(ids: Seq<&str>, id: &str, index: Option<usize>) -> bool {
+        match index {
+            None => forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i]@ != id@,
+            Some(at) => at < ids.len() && ids[at as int]@ == id@
+                && forall|i: int| 0 <= i < at ==> #[trigger] ids[i]@ != id@,
+        }
+    }
+
+    pub open spec fn page_extent(page: ItemsPage, limit: usize, available: int) -> bool {
+        page.count <= available && page.count <= limit
+            && (page.count == available || page.count == limit)
+            && (page.has_more <==> page.count < available)
+    }
+
+    pub open spec fn items_page_rule(
+        ids: Seq<&str>, query: ItemsQuery, result: Result<ItemsPage, MissingItemCursor>,
+    ) -> bool {
+        match (query.cursor, result) {
+            (ItemsCursor::Initial, Ok(page)) => page.start == 0 && page_extent(page, query.limit, ids.len() as int),
+            (ItemsCursor::After(id), Ok(page)) => page.start > 0
+                && item_position_rule(ids, id, Some((page.start - 1) as usize))
+                && page_extent(page, query.limit, ids.len() - page.start),
+            (ItemsCursor::Before(id), Ok(page)) => page.start + page.count < ids.len()
+                && item_position_rule(ids, id, Some((page.start + page.count) as usize))
+                && page_extent(page, query.limit, page.start + page.count),
+            (ItemsCursor::After(id), Err(MissingItemCursor::After)) => item_position_rule(ids, id, None),
+            (ItemsCursor::Before(id), Err(MissingItemCursor::Before)) => item_position_rule(ids, id, None),
+            _ => false,
+        }
+    }
 }

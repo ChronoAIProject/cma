@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1602,3 +1602,3 @@
+             }
+-            (index.saturating_sub(query.limit), index)
++            (index.saturating_sub(query.limit).saturating_sub(1), index)
+         }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -753,3 +753,3 @@
+     ) -> bool {
+-        let size = if limit is None { Some(20usize) } else { limit->Some_0 };
++        let size = if limit is None { Some(21usize) } else { limit->Some_0 };
+         let valid_size = size is Some && 1 <= size->Some_0 <= 100;

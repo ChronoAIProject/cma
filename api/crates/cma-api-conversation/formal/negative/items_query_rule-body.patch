@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1521,3 +1521,3 @@
+     let limit = match limit {
+-        None => 20,
++        None => 21,
+         Some(Some(value)) if (1..=100).contains(&value) => value,
