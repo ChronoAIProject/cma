@@ -8,7 +8,7 @@ use cma_sandbox_ops::reconciliation_binding_holds::BindingHolds;
 use cma_sandbox_ops::reconciliation_direct_update::{
     DirectAttemptOutcome, DirectTaskResult, DirectUpdateQueue,
 };
-use layer2_core::{sandbox::Sandbox, SandboxId};
+use layer2_core::SandboxId;
 use std::time::Duration;
 use tokio::time::Instant;
 
