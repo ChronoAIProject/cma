@@ -2744,3 +2744,6 @@ mod suggestion_worker;
 
 #[path = "boundary/reconciliation_maintenance.rs"]
 mod reconciliation_maintenance;
+
+#[path = "boundary/receiver_incarnation.rs"]
+mod receiver_incarnation;

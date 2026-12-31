@@ -1,0 +1,8 @@
+--- a/src/receiver_incarnation_rules_spec.rs
++++ b/src/receiver_incarnation_rules_spec.rs
+@@ -22,4 +22,3 @@
+ ) -> bool {
+-    current <==> observed.epoch == installed_epoch
+-        && (observed.sandbox@, observed.attempt, observed.generation,
++    current <==> (observed.sandbox@, observed.attempt, observed.generation,
+             receiver_resource_frame(observed.resource), receiver_quiescence_frame(observed.target))

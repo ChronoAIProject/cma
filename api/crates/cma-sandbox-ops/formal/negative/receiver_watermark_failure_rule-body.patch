@@ -1,0 +1,7 @@
+--- a/src/receiver_incarnation_rules.rs
++++ b/src/receiver_incarnation_rules.rs
+@@ -85,3 +85,3 @@
+         }
+-        WatermarkFailure::Revoked => WatermarkDisposition::Conflict,
++        WatermarkFailure::Revoked => WatermarkDisposition::Corrupt,
+         WatermarkFailure::Other => WatermarkDisposition::Corrupt,

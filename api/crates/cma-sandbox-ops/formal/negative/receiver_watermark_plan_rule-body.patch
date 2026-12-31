@@ -1,0 +1,7 @@
+--- a/src/receiver_incarnation_rules.rs
++++ b/src/receiver_incarnation_rules.rs
+@@ -26,3 +26,3 @@
+         match observed {
+-            Some(watermark) => WatermarkPlan::Observed(watermark),
++            Some(watermark) => WatermarkPlan::Read,
+             None => WatermarkPlan::Read,

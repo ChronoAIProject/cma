@@ -1,0 +1,8 @@
+--- a/src/receiver_incarnation_rules_spec.rs
++++ b/src/receiver_incarnation_rules_spec.rs
+@@ -48,4 +48,3 @@
+     &&& (result is Continue) <==> (failure is Unavailable || failure is Unsupported)
+-    &&& (result is Conflict) <==> failure is Revoked
+-    &&& (result is Corrupt) <==> failure is Other
++    &&& (failure is Other ==> result is Corrupt)
+ }

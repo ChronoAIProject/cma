@@ -1,21 +1,13 @@
+//! Supply the concrete reservation and fenced Store reads to Sandbox Ops.
+
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::receiver_incarnation::ReceiverIncarnation;
 use crate::store::MongoSandboxStore;
-use cma_sandbox_ops::unpublished_recovery_rules::{
-    receiver_context_current, receiver_lease_live, revive_custody_estimate,
-};
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer3_adapter::wire::v4::RuntimeIdentity;
-use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus, SandboxAdapter};
+use cma_sandbox_ops::receiver_incarnation::{self, VerifiedReviveCustody};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError};
+use layer3_adapter::{RuntimeHandle, RuntimeStatus, SandboxAdapter};
 
-pub(super) struct VerifiedReviveCustody {
-    pub(super) now_ms: i64,
-    pub(super) lease: ActiveOpLease,
-}
-
-/// Take the ownership watermark from the authenticated, verified replacement.
-/// Placement and Mongo custody still have to match at the bind and challenge.
+// formal: core — Forward the original authenticated observation and private reservation to the receiver binding driver. | cma_sandbox_ops::receiver_incarnation::bind_verified_receiver
 pub(super) async fn bind_verified_receiver(
     store: &MongoSandboxStore,
     adapter: &dyn SandboxAdapter,
@@ -24,60 +16,37 @@ pub(super) async fn bind_verified_receiver(
     handle: &RuntimeHandle,
     observed: &RuntimeStatus,
 ) -> Result<OperationContext, SandboxStoreError> {
-    let receiver = RuntimeIdentity {
-        sandbox_id: observed.sandbox_id.clone(),
-        generation: observed.generation,
-        boot_id: observed.boot_id.clone(),
-        home_identity: observed.home_identity.clone(),
-    };
-    let watermark = if reservation.is_bound() {
-        None
-    } else if let Some(watermark) = &observed.owner_watermark {
-        Some(watermark.clone())
-    } else {
-        match adapter
-            .read_sandbox_owner_watermark(handle, &receiver)
-            .await
-        {
-            Ok(watermark) => Some(watermark),
-            Err(AdapterError::Unavailable(_) | AdapterError::Unsupported(_)) => None,
-            Err(AdapterError::AccessRevoked) => return Err(SandboxStoreError::Conflict),
-            Err(error) => return Err(SandboxStoreError::Corrupt(error.to_string())),
-        }
-    };
-    let owner = store
-        .bind_receiver_incarnation(
-            ctx,
-            reservation,
-            handle.as_str(),
-            &receiver,
-            watermark.as_ref(),
-        )
-        .await?;
-    let current = store
-        .read_admitted_sandbox_operation(
-            &ctx.sandbox_id,
-            layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str()),
-        )
-        .await?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let mut expected = ctx.clone();
-    expected.owner_epoch = owner.epoch;
-    expected.lease.lease_until_ms = current.lease.lease_until_ms;
-    if !receiver_context_current(
-        current == expected,
-        ctx.lease.lease_until_ms,
-        current.lease.lease_until_ms,
-    ) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(current)
+    receiver_incarnation::bind_verified_receiver(
+        adapter,
+        ctx,
+        reservation.is_bound(),
+        handle,
+        observed,
+        |receiver, watermark| async move {
+            let owner = store
+                .bind_receiver_incarnation(
+                    ctx,
+                    reservation,
+                    handle.as_str(),
+                    &receiver,
+                    watermark.as_ref(),
+                )
+                .await?;
+            Ok(owner.epoch)
+        },
+        async {
+            store
+                .read_admitted_sandbox_operation(
+                    &ctx.sandbox_id,
+                    layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str()),
+                )
+                .await
+        },
+    )
+    .await
 }
 
-/// Confirm retained Revive custody from the already-bound `OperationContext`
-/// using a monotonic upper bound on the Mongo server clock. Falls back to a
-/// live server-clock and lease read only if that conservative bound reaches
-/// lease expiry or the hard deadline.
+// formal: core — Pass the original clock sample and supply the same lazy server-clock and lease fallback. | cma_sandbox_ops::receiver_incarnation::verify_bound_revive_custody
 pub(super) async fn verify_bound_revive_custody(
     store: &MongoSandboxStore,
     bound: &OperationContext,
@@ -85,31 +54,13 @@ pub(super) async fn verify_bound_revive_custody(
     clock_sample_ms: i64,
     clock_started: tokio::time::Instant,
 ) -> Result<Option<VerifiedReviveCustody>, SandboxStoreError> {
-    if !bound.lease.renews(initial_lease) {
-        return Ok(None);
-    }
-    let elapsed_ms = i64::try_from(clock_started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    if let Some(estimated_now_ms) = revive_custody_estimate(
+    receiver_incarnation::verify_bound_revive_custody(
+        bound,
+        initial_lease,
         clock_sample_ms,
-        elapsed_ms,
-        bound.lease.lease_until_ms,
-        bound.lease.deadline_at_ms,
-    ) {
-        return Ok(Some(VerifiedReviveCustody {
-            now_ms: estimated_now_ms,
-            lease: bound.lease.clone(),
-        }));
-    }
-    let now_ms = store.sandbox_phases("reviving").server_time_ms().await?;
-    let Some(lease) = store
-        .read_retained_revive_lease(bound)
-        .await?
-        .filter(|lease| lease.renews(initial_lease))
-    else {
-        return Ok(None);
-    };
-    if !receiver_lease_live(now_ms, lease.lease_until_ms) {
-        return Ok(None);
-    }
-    Ok(Some(VerifiedReviveCustody { now_ms, lease }))
+        clock_started,
+        async { store.sandbox_phases("reviving").server_time_ms().await },
+        store.read_retained_revive_lease(bound),
+    )
+    .await
 }

@@ -1,0 +1,7 @@
+--- a/src/receiver_incarnation_rules_spec.rs
++++ b/src/receiver_incarnation_rules_spec.rs
+@@ -7,3 +7,3 @@
+         WatermarkPlan::Skip => bound,
+-        WatermarkPlan::Observed(watermark) => !bound && observed == Some(watermark),
++        WatermarkPlan::Observed(_) => !bound && observed.is_some(),
+         WatermarkPlan::Read => !bound && observed is None,

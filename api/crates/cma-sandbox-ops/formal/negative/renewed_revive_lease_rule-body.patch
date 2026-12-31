@@ -1,0 +1,7 @@
+--- a/src/receiver_incarnation_rules.rs
++++ b/src/receiver_incarnation_rules.rs
+@@ -53,3 +53,3 @@
+         Some(lease)
+-            if lease.renews(original) && receiver_lease_live(now, lease.observe().until_ms) =>
++            if lease.renews(original) && (receiver_lease_live(now, lease.observe().until_ms) || now == lease.observe().until_ms) =>
+         {

@@ -1,0 +1,349 @@
+use cma_operation_runner::{
+    fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
+    receiver::{ReceiverClaim, ReceiverIdentity, ReceiverQuiescence},
+};
+use cma_sandbox_domain::lease::ActiveOpLease;
+use cma_sandbox_ops::receiver_incarnation_rules::*;
+use layer2_core::SandboxId;
+
+fn lease(origin: Option<u64>, expiry: i64) -> ActiveOpLease {
+    serde_json::from_value(serde_json::json!({
+        "op_id": "revive:fixture",
+        "op_kind": "revive_sandbox",
+        "op_fence": 7,
+        "admitted_fence": origin,
+        "owner_member": "member-one",
+        "lease_until_ms": expiry,
+        "deadline_at_ms": 500,
+        "phase": "executing"
+    }))
+    .unwrap()
+}
+
+fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
+    OperationContext {
+        sandbox_id: SandboxId("sbx_authority".to_owned()),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: epoch,
+        runtime_generation: 1,
+        attempt: 2,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: "runtime-old".to_owned(),
+            boot_id: "boot-one".to_owned(),
+            home_identity: "home-one".to_owned(),
+        },
+    }
+}
+
+#[test]
+fn receiver_watermark_plan_rule() {
+    use WatermarkPlan::*;
+    assert_eq!(receiver_watermark_plan(true, Some(17)), Skip);
+    assert_eq!(receiver_watermark_plan(false, Some(17)), Observed(17));
+    assert_eq!(receiver_watermark_plan(false, None::<u64>), Read);
+}
+
+#[test]
+fn receiver_watermark_failure_rule() {
+    assert_eq!(
+        receiver_watermark_failure(WatermarkFailure::Unavailable),
+        WatermarkDisposition::Continue
+    );
+    assert_eq!(
+        receiver_watermark_failure(WatermarkFailure::Unsupported),
+        WatermarkDisposition::Continue
+    );
+    assert_eq!(
+        receiver_watermark_failure(WatermarkFailure::Revoked),
+        WatermarkDisposition::Conflict
+    );
+    assert_eq!(
+        receiver_watermark_failure(WatermarkFailure::Other),
+        WatermarkDisposition::Corrupt
+    );
+}
+
+#[test]
+fn bound_receiver_current_rule() {
+    use cma_operation_runner::receiver::ReceiverResource;
+
+    let original_lease = lease(None, 100);
+    let original = ReceiverClaim {
+        sandbox: "sbx_authority",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime-old",
+            boot: "boot-one",
+            home: "home-one",
+        }),
+        lease: &original_lease,
+        epoch: 2,
+        generation: 1,
+        attempt: 2,
+    };
+    let extended = lease(None, 101);
+    let current = ReceiverClaim {
+        epoch: 3,
+        lease: &extended,
+        ..original
+    };
+    assert!(bound_receiver_current(current, original, 3));
+    assert!(!bound_receiver_current(current, original, 2));
+    let changed = ReceiverClaim {
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime-old",
+            boot: "boot-other",
+            home: "home-one",
+        }),
+        ..current
+    };
+    assert!(!bound_receiver_current(changed, original, 3));
+    let raw_origin_changed = lease(Some(7), 101);
+    assert!(!bound_receiver_current(
+        ReceiverClaim {
+            lease: &raw_origin_changed,
+            ..current
+        },
+        original,
+        3
+    ));
+    let shortened = lease(None, 99);
+    assert!(!bound_receiver_current(
+        ReceiverClaim {
+            lease: &shortened,
+            ..current
+        },
+        original,
+        3
+    ));
+}
+
+#[test]
+fn renewed_revive_lease_rule() {
+    let original = lease(None, 100);
+    let extended = lease(None, 101);
+    assert_eq!(
+        renewed_revive_lease(&original, Some(extended.clone()), 100),
+        Some(extended.clone())
+    );
+    assert_eq!(renewed_revive_lease(&original, Some(extended), 101), None);
+    assert_eq!(
+        renewed_revive_lease(&original, Some(lease(Some(7), 101)), 100),
+        None
+    );
+    assert_eq!(renewed_revive_lease(&original, None, 100), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retained_revive_reads_clock_then_lease_only_when_needed() {
+    use std::sync::Mutex;
+    use tokio::time::Instant;
+
+    use cma_sandbox_ops::receiver_incarnation::verify_bound_revive_custody;
+
+    let original = lease(None, 100);
+    let bound = context(lease(None, 101), 3);
+    let calls = Mutex::new(Vec::new());
+
+    for (upper, expected) in [(100, Some(100)), (101, Some(120))] {
+        let actual = verify_bound_revive_custody(
+            &bound,
+            &original,
+            upper,
+            Instant::now(),
+            async {
+                calls.lock().unwrap().push("clock");
+                Ok(120)
+            },
+            async {
+                calls.lock().unwrap().push("lease");
+                Ok(Some(lease(None, 121)))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual.as_ref().map(|value| value.now_ms), expected);
+        assert_eq!(
+            actual.map(|value| value.lease.lease_until_ms),
+            Some(if upper == 100 { 101 } else { 121 })
+        );
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            if upper == 100 {
+                &[][..]
+            } else {
+                &["clock", "lease"][..]
+            }
+        );
+    }
+    calls.lock().unwrap().clear();
+    let stale = verify_bound_revive_custody(
+        &bound,
+        &lease(Some(7), 100),
+        101,
+        Instant::now(),
+        async { panic!("a foreign lease must not sample the server clock") },
+        async { panic!("a foreign lease must not read back custody") },
+    )
+    .await
+    .unwrap();
+    assert!(stale.is_none());
+}
+
+#[tokio::test]
+async fn receiver_bind_keeps_the_watermark_and_readback_order() {
+    use std::sync::Mutex;
+
+    use cma_sandbox_ops::receiver_incarnation::bind_verified_receiver;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{
+        owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark},
+        wire::v4::RuntimeIdentity,
+        AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
+        ConversationUpdate, ResourceReading, Result, RetainedAgentSettings, RuntimeHandle,
+        SandboxAdapter, SandboxSpec,
+    };
+
+    struct Adapter {
+        calls: Mutex<Vec<&'static str>>,
+        result: Result<SandboxOwnerWatermark>,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for Adapter {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn read_sandbox_owner_watermark(
+            &self,
+            handle: &RuntimeHandle,
+            receiver: &RuntimeIdentity,
+        ) -> Result<SandboxOwnerWatermark> {
+            self.calls.lock().unwrap().push("watermark");
+            assert_eq!(handle.as_str(), "runtime-old");
+            assert_eq!(receiver.sandbox_id, "sbx_authority");
+            self.result.clone()
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> Result<RuntimeHandle> {
+            panic!("receiver binding does not provision")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: RetainedAgentSettings,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> Result<ConversationChannel> {
+            panic!("receiver binding does not reconnect")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> Result<ResourceReading> {
+            panic!("receiver binding does not query capacity")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
+            panic!("receiver binding does not tear down the runtime")
+        }
+    }
+
+    let (_, mut status) = super::runtime_authority_fixture();
+    let handle = RuntimeHandle::new("runtime-old");
+    let original = context(lease(None, 100), 2);
+    let current = context(lease(None, 101), 3);
+    let watermark = SandboxOwnerWatermark {
+        receiver: RuntimeIdentity {
+            sandbox_id: status.sandbox_id.clone(),
+            generation: status.generation,
+            home_identity: status.home_identity.clone(),
+            boot_id: status.boot_id.clone(),
+        },
+        record: SandboxOwnerRecord::Absent,
+    };
+
+    for (already_bound, embedded, reply, expected) in [
+        (true, true, Ok(watermark.clone()), &["bind", "readback"][..]),
+        (
+            false,
+            true,
+            Ok(watermark.clone()),
+            &["bind", "readback"][..],
+        ),
+        (
+            false,
+            false,
+            Ok(watermark.clone()),
+            &["watermark", "bind", "readback"][..],
+        ),
+        (
+            false,
+            false,
+            Err(AdapterError::Unavailable("fixture".into())),
+            &["watermark", "bind", "readback"][..],
+        ),
+        (
+            false,
+            false,
+            Err(AdapterError::Unsupported("fixture".into())),
+            &["watermark", "bind", "readback"][..],
+        ),
+        (
+            false,
+            false,
+            Err(AdapterError::AccessRevoked),
+            &["watermark"][..],
+        ),
+        (
+            false,
+            false,
+            Err(AdapterError::Rejected("fixture".into())),
+            &["watermark"][..],
+        ),
+    ] {
+        let did_read = !already_bound && !embedded;
+        let provider_error = reply.as_ref().err().cloned();
+        let expected_watermark =
+            (!already_bound && (embedded || reply.is_ok())).then_some(&watermark);
+        status.owner_watermark = embedded.then_some(watermark.clone());
+        let adapter = Adapter {
+            calls: Mutex::new(Vec::new()),
+            result: reply,
+        };
+        let calls = &adapter.calls;
+        let read_current = current.clone();
+        let written = bind_verified_receiver(
+            &adapter,
+            &original,
+            already_bound,
+            &handle,
+            &status,
+            |receiver, observed| async move {
+                calls.lock().unwrap().push("bind");
+                assert_eq!(receiver.sandbox_id, "sbx_authority");
+                assert_eq!(observed.as_ref(), expected_watermark);
+                Ok(3)
+            },
+            async {
+                calls.lock().unwrap().push("readback");
+                Ok(Some(read_current))
+            },
+        )
+        .await;
+        match provider_error.filter(|_| did_read) {
+            Some(AdapterError::AccessRevoked) => {
+                assert!(matches!(written, Err(SandboxStoreError::Conflict)));
+            }
+            Some(AdapterError::Rejected(_)) => {
+                assert!(matches!(written, Err(SandboxStoreError::Corrupt(detail))
+                    if detail == "runtime rejected request: fixture"));
+            }
+            _ => assert_eq!(written.unwrap(), current),
+        }
+        assert_eq!(calls.lock().unwrap().as_slice(), expected);
+    }
+}
