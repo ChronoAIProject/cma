@@ -40,7 +40,6 @@ impl MongoSandboxStore {
             .map(|(sandbox, _)| sandbox))
     }
 
-    // formal: core — Route the pinned allocation through the retained target rule before reading Revive evidence. | retained_provider_readback::revive_readback_rules::retained_target
     pub(super) async fn read_revive_provider_source(
         &self,
         ctx: &OperationContext,

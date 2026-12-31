@@ -241,3 +241,65 @@ fn only_an_unknown_commit_is_read_back() {
         ));
     }
 }
+
+#[test]
+fn retained_forward_permit_binds_provider_authority() {
+    use cma_core_store::retained_provider_readback::rules::{
+        provider_permit_matches, ExpectedProviderPermit, PermitAction, ProviderPermit,
+    };
+
+    let expected = ExpectedProviderPermit {
+        operation_id: "pause-operation",
+        action: PermitAction::Suspend,
+        runtime_id: "retained-runtime",
+        generation: Some(9),
+        controller_uid: "controller-a",
+    };
+    fn original() -> ProviderPermit<'static> {
+        ProviderPermit {
+            operation_id: "pause-operation",
+            action: PermitAction::Suspend,
+            runtime_id: "retained-runtime",
+            generation: 9,
+            controller_uid: "controller-a",
+            resource_version: "v07",
+        }
+    }
+
+    assert!(provider_permit_matches(&original(), &expected));
+    for changed in [
+        ProviderPermit {
+            operation_id: "different-operation",
+            ..original()
+        },
+        ProviderPermit {
+            action: PermitAction::Resume,
+            ..original()
+        },
+        ProviderPermit {
+            runtime_id: "older-runtime",
+            ..original()
+        },
+        ProviderPermit {
+            generation: 8,
+            ..original()
+        },
+        ProviderPermit {
+            controller_uid: "controller-b",
+            ..original()
+        },
+        ProviderPermit {
+            resource_version: "",
+            ..original()
+        },
+    ] {
+        assert!(!provider_permit_matches(&changed, &expected));
+    }
+    assert!(!provider_permit_matches(
+        &original(),
+        &ExpectedProviderPermit {
+            generation: None,
+            ..expected
+        },
+    ));
+}

@@ -126,7 +126,6 @@ impl MongoSandboxStore {
 
     /// Confirm the batch binding in Mongo before the worker sends it. A lost
     /// Mongo response yields a retry, which reuses the same durable dispatch.
-    // formal: core — Settle a staged Revive dispatch with its original encoded batch and executing fence. | retained_provider_readback::settlement_rules::staged_write
     pub(crate) async fn confirm_revive_batch_dispatch(
         &self,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,

@@ -13,4 +13,15 @@ verus! {
             && value as int == expected_generation as int;
         accepted == (attempt_matches && generation_matches)
     }
+
+    pub open spec fn provider_permit_binding(
+        permit: &ProviderPermit<'_>,
+        expected: &ExpectedProviderPermit<'_>,
+        accepted: bool,
+    ) -> bool {
+        let retained_identity = (permit.operation_id@, permit.runtime_id@, permit.controller_uid@);
+        let expected_identity = (expected.operation_id@, expected.runtime_id@, expected.controller_uid@);
+        accepted == (retained_identity == expected_identity && permit.action == expected.action
+            && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)
+    }
 }

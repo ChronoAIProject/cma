@@ -7,13 +7,16 @@ use cma_am_mongo_primitives::guarded::{
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
     retained_target, RetainedTarget,
 };
+use cma_core_store::retained_provider_readback::rules::{
+    provider_permit_matches, ExpectedProviderPermit, PermitAction, ProviderPermit,
+};
 use cma_core_store::sandbox_transactions::pause_source::{
     pause_source_authority_matches, RetainedPauseSource,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
-use layer3_adapter::RuntimeTransitionPermit;
+use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc};
 
 use super::readback::retained_snapshot_matches;
@@ -127,7 +130,6 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: core — Settle the staged permit with exact field and fence readback on an unknown commit. | retained_provider_readback::settlement_rules::staged_write
     async fn retained_permit(
         &self,
         ctx: &OperationContext,
@@ -138,7 +140,6 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer3_adapter::RuntimeTransitionAction;
 
         let (status, source, action, effect) = match (&purpose, ctx.lease.op_kind) {
             (RetainedPermit::Forward, MajorOpKind::PauseSandbox) => (
@@ -197,17 +198,15 @@ impl MongoSandboxStore {
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
         let key = ctx.keys().supervisor_operation_key(effect);
+        let expected_permit = ExpectedProviderPermit {
+            operation_id: key.as_str(),
+            action: permit_action(action),
+            runtime_id: &source.runtime_id,
+            generation: provider_generation,
+            controller_uid: &controller.sandbox_uid,
+        };
         let validate = |permit: &RuntimeTransitionPermit| -> Result<(), ApplyError> {
-            if permit.operation_id != key.as_str()
-                || permit.action != action
-                || permit.runtime.0 != source.runtime_id
-                || Some(permit.generation) != provider_generation
-                || permit.controller_uid != controller.sandbox_uid
-                || permit.resource_version.is_empty()
-            {
-                return Err(conflict());
-            }
-            Ok(())
+            check_provider_permit(permit, &expected_permit).map_err(ApplyError::Domain)
         };
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         start_transaction(&mut session)
@@ -304,12 +303,13 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Decode the original permit and check its actual provider coordinates before returning it. | retained_provider_readback::rules::provider_permit_matches
 fn read_forward_permit(
     ctx: &OperationContext,
     sandbox: &Sandbox,
     source: &layer2_core::sandbox::RuntimeBinding,
     row: &mongodb::bson::Document,
-    action: layer3_adapter::RuntimeTransitionAction,
+    action: RuntimeTransitionAction,
     effect: &str,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
     let native = sandbox
@@ -325,14 +325,44 @@ fn read_forward_permit(
             .clone(),
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if permit.operation_id != ctx.keys().supervisor_operation_key(effect).as_str()
-        || permit.action != action
-        || permit.runtime.0 != source.runtime_id
-        || Some(permit.generation) != source.provision_generation
-        || permit.controller_uid != native.sandbox_uid
-        || permit.resource_version.is_empty()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
+    let key = ctx.keys().supervisor_operation_key(effect);
+    check_provider_permit(
+        &permit,
+        &ExpectedProviderPermit {
+            operation_id: key.as_str(),
+            action: permit_action(action),
+            runtime_id: &source.runtime_id,
+            generation: source.provision_generation,
+            controller_uid: &native.sandbox_uid,
+        },
+    )?;
     Ok(permit)
+}
+
+// formal: no decision — Carry each runtime transition action into the matching permit tag.
+fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
+    match action {
+        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
+        RuntimeTransitionAction::Resume => PermitAction::Resume,
+    }
+}
+
+// formal: core — Match the complete observed permit against the exact requested provider coordinates. | retained_provider_readback::rules::provider_permit_matches
+fn check_provider_permit(
+    permit: &RuntimeTransitionPermit,
+    expected: &ExpectedProviderPermit<'_>,
+) -> Result<(), SandboxStoreError> {
+    let observed = ProviderPermit {
+        operation_id: &permit.operation_id,
+        action: permit_action(permit.action),
+        runtime_id: &permit.runtime.0,
+        generation: permit.generation,
+        controller_uid: &permit.controller_uid,
+        resource_version: &permit.resource_version,
+    };
+    if provider_permit_matches(&observed, expected) {
+        Ok(())
+    } else {
+        Err(SandboxStoreError::Conflict)
+    }
 }
