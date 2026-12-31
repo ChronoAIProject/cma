@@ -7,10 +7,12 @@ use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentRetryObservation, AgentWorkMutation, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogKind, TypedFailure};
+use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::agent_capacity_recovery::agent_fence::agent_envelope_filter;
+use crate::agent_log_segments::read_format;
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 use rules::{
     CommandCounter, FailedRetry, FailureEvidence, ObservedParents, PacedWork, StoredPacing,
@@ -47,6 +49,30 @@ pub fn command_generation(row: &Document) -> Option<u64> {
         Some(Bson::Int64(value)) => CommandCounter::Signed(*value),
         Some(_) => CommandCounter::Other,
     })
+}
+
+impl CoreStore {
+    /// The command admission counter of one Agent. This is only a pacing hint: admission and
+    /// publication still establish their own current authority.
+    // formal: blocked — Report the counter only of a readable Agent row. | MongoDB driver and BSON | Decided by rules::envelope_mode and agent_failure_pacing::rules::command_counter. | agent_due_work::a_counter_needs_a_readable_agent
+    pub async fn agent_command_admission_generation(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        let row = self
+            .agents()
+            .find_one(doc! {"_id": id.as_str()})
+            .projection(doc! {"agent_command_admission_fence": 1,
+            "document_schema_version": 1, "agent_log_format": 1,
+            "agent_log_incarnation": 1, "agent_log_head_revision": 1})
+            .await
+            .map_err(unavailable)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        read_format(&row)?;
+        Ok(command_generation(&row))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

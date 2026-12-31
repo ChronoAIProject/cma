@@ -992,6 +992,8 @@ mod lifecycle_writes_client;
 mod observation_acquisition_client;
 mod observation_custody_client;
 mod observation_reads_client;
+mod agent_displaced_lease_client;
+mod agent_due_work_client;
 mod adoption_witness_client;
 mod task_activity_client;
 mod task_status_client;

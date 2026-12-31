@@ -11,7 +11,9 @@ pub(crate) use retained_connection::{
     ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
 };
 
-pub(super) use cma_core_store::agent_failure_pacing::{command_generation, Decision};
+#[cfg(test)]
+pub(super) use cma_core_store::agent_failure_pacing::command_generation;
+pub(super) use cma_core_store::agent_failure_pacing::Decision;
 pub(super) mod discovery;
 #[cfg(test)]
 use cma_core_store::agent_failure_pacing::FIELD;

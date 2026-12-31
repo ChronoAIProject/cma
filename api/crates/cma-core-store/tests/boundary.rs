@@ -1478,6 +1478,10 @@ mod agent_admission_replay_source;
 mod agent_connection_observations;
 #[path = "boundary/agent_control_errors.rs"]
 mod agent_control_errors;
+#[path = "boundary/agent_displaced_lease.rs"]
+mod agent_displaced_lease;
+#[path = "boundary/agent_due_work.rs"]
+mod agent_due_work;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
 #[path = "boundary/agent_lifecycle_startup.rs"]
