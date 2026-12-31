@@ -911,3 +911,17 @@ fn retired_client_handoff_requires_all_three_conditions() {
     assert!(!handoff_retired_client(Some(false), true));
     assert!(!handoff_retired_client(Some(true), false));
 }
+
+#[test]
+fn isolated_checkout_uses_the_current_epoch_or_exact_successor() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::checkout_plan;
+
+    assert!(matches!(checkout_plan(Some(17), 11), Ok(17)));
+    for (next, successor) in [(11, 12), (u64::MAX, u64::MAX)] {
+        let Err(plan) = checkout_plan(None::<u64>, next) else {
+            panic!("an empty pool must build a client");
+        };
+        assert_eq!(plan.replacement, next);
+        assert_eq!(plan.next, successor);
+    }
+}

@@ -774,6 +774,7 @@ items = [
     "transaction_terminal::isolated_pool_rules::EpochRotation",
     "transaction_terminal::isolated_pool_rules::EpochRotation::replacement",
     "transaction_terminal::isolated_pool_rules::EpochRotation::next",
+    "transaction_terminal::isolated_pool_rules::checkout_plan",
     "transaction_terminal::isolated_pool_rules::RetiredQueuePlan",
     "transaction_terminal::isolated_pool_rules::RetiredQueuePlan::evict_oldest",
     "transaction_terminal::isolated_pool_rules::RetiredQueuePlan::start_worker",

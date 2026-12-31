@@ -18,6 +18,17 @@ pub struct EpochRotation {
     pub next: u64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures isolated_checkout_rule(current, next, plan)))]
+pub fn checkout_plan<T>(current: Option<T>, next: u64) -> Result<T, EpochRotation> {
+    match current {
+        Some(current) => Ok(current),
+        None => Err(EpochRotation {
+            replacement: next,
+            next: next.saturating_add(1),
+        }),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RetiredQueuePlan {
     pub evict_oldest: bool,
