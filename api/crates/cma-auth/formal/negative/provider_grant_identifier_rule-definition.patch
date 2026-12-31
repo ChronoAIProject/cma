@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn provider_grant_identifier_rule(bytes: Seq<u8>, accepted: bool) -> bool {
+-    accepted <==> (exists|i: int| 0 <= i < bytes.len() && nonzero_grant_hex(#[trigger] bytes[i]))
++    accepted ==> (exists|i: int| 0 <= i < bytes.len() && nonzero_grant_hex(#[trigger] bytes[i]))
+ }

@@ -102,3 +102,17 @@ fn bot_service_requires_an_exact_complete_listing() {
         None
     );
 }
+
+#[test]
+fn normalized_provider_ids_require_nonzero_hex_and_unique_text() {
+    use cma_auth::bot_key_rules::{provider_grant_id_unseen, provider_grant_identifier};
+
+    assert!(!provider_grant_identifier(b""));
+    assert!(!provider_grant_identifier(b"0000-0000"));
+    assert!(!provider_grant_identifier(b"zz-gg-xx"));
+    assert!(provider_grant_identifier(b"0000-1000"));
+    assert!(provider_grant_identifier(b"0000-F000"));
+    assert!(provider_grant_id_unseen("abc", &[]));
+    assert!(provider_grant_id_unseen("abc", &["ABC"]));
+    assert!(!provider_grant_id_unseen("abc", &["ABC", "abc"]));
+}

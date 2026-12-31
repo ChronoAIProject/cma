@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -120,3 +120,3 @@
+         ))]
+-        |byte: &u8| -> bool { *byte != b'0' && byte.is_ascii_hexdigit() },
++        |byte: &u8| -> bool { byte.is_ascii_hexdigit() },
+     )

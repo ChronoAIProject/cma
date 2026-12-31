@@ -55,4 +55,17 @@ pub open spec fn bot_service_selection_rule(
     }
 }
 
+
+pub open spec fn nonzero_grant_hex(byte: u8) -> bool {
+    49 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
+}
+
+pub open spec fn provider_grant_identifier_rule(bytes: Seq<u8>, accepted: bool) -> bool {
+    accepted <==> (exists|i: int| 0 <= i < bytes.len() && nonzero_grant_hex(#[trigger] bytes[i]))
+}
+
+pub open spec fn provider_grant_id_unseen_rule(id: &str, previous: Seq<&str>, accepted: bool) -> bool {
+    !accepted <==> (exists|i: int| 0 <= i < previous.len() && #[trigger] previous[i]@ == id@)
+}
+
 }

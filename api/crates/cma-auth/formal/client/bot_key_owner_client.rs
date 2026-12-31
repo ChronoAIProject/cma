@@ -63,4 +63,25 @@ pub fn check_bot_service_selection(owner: &ResourceOwner, requested: &str, rows:
             && rows@[i].active) && absent is None); // checks bot_service_selection_rule with check_bot_service_selection in bot_key_owner::bot_service_requires_an_exact_complete_listing
 }
 
+
+pub fn check_grant_id(bytes: &[u8]) {
+    let accepted = provider_grant_identifier(bytes);
+    let absent = provider_grant_identifier(&[]);
+    let zero = provider_grant_identifier(&[b'0', b'_']);
+    let nonzero = provider_grant_identifier(&[b'0', b'F']);
+    assert((accepted ==> bytes@.len() > 0) && !absent && !zero && nonzero); // checks provider_grant_identifier_rule with check_grant_id in bot_key_owner::normalized_provider_ids_require_nonzero_hex_and_unique_text
+}
+
+pub fn check_grant_duplicate(id: &str, observed: &str) {
+    let allowed = provider_grant_id_unseen(id, &[observed]);
+    let first = provider_grant_id_unseen("original", &[]);
+    let duplicate = provider_grant_id_unseen("original", &["original"]);
+    let distinct = provider_grant_id_unseen("original", &["other"]);
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("other");
+    }
+    assert((allowed <==> id@ != observed@) && first && !duplicate && distinct); // checks provider_grant_id_unseen_rule with check_grant_duplicate in bot_key_owner::normalized_provider_ids_require_nonzero_hex_and_unique_text
+}
+
 }

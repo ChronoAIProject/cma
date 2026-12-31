@@ -1,16 +1,14 @@
 //! Validate the exact issued grant and persist its authority fingerprint.
 use super::*;
+use crate::bot_key_rules::{provider_grant_id_unseen, provider_grant_identifier};
 
+// formal: core — Normalize with Rust Unicode trimming and order only IDs admitted by the character and duplicate rules. | bot_key_rules::provider_grant_identifier | bot_key_rules::provider_grant_id_unseen
 fn normalized_identifiers(values: &[String]) -> Option<Vec<&str>> {
     let mut normalized = Vec::with_capacity(values.len());
     for value in values {
         let value = value.trim();
-        if value.is_empty()
-            || value
-                .bytes()
-                .filter(u8::is_ascii_hexdigit)
-                .all(|byte| byte == b'0')
-            || normalized.contains(&value)
+        if !provider_grant_identifier(value.as_bytes())
+            || !provider_grant_id_unseen(value, &normalized)
         {
             return None;
         }

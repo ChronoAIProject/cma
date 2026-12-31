@@ -108,3 +108,29 @@ pub fn bot_service_selection<'a>(
         None
     }
 }
+
+// Rule — A normalized provider grant ID must contain at least one nonzero hex digit.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures provider_grant_identifier_rule(bytes@, accepted),
+))]
+pub fn provider_grant_identifier(bytes: &[u8]) -> bool {
+    bytes.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool =>
+            ensures matches == nonzero_grant_hex(*byte),
+        ))]
+        |byte: &u8| -> bool { *byte != b'0' && byte.is_ascii_hexdigit() },
+    )
+}
+
+// Rule — Accept only the first exact occurrence of each normalized provider grant ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures provider_grant_id_unseen_rule(id, previous@, accepted),
+))]
+pub fn provider_grant_id_unseen(id: &str, previous: &[&str]) -> bool {
+    !previous.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool =>
+            ensures matches == (id@ == observed@),
+        ))]
+        |observed: &&str| -> bool { *observed == id },
+    )
+}

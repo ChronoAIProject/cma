@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn provider_grant_id_unseen_rule(id: &str, previous: Seq<&str>, accepted: bool) -> bool {
+-    !accepted <==> (exists|i: int| 0 <= i < previous.len() && #[trigger] previous[i]@ == id@)
++    !accepted ==> (exists|i: int| 0 <= i < previous.len() && #[trigger] previous[i]@ == id@)
+ }

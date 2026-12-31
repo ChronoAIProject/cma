@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -129,3 +129,3 @@
+ pub fn provider_grant_id_unseen(id: &str, previous: &[&str]) -> bool {
+-    !previous.iter().any(
++    previous.iter().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool =>
