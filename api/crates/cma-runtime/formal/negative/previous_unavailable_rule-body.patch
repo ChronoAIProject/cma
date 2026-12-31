@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -43,3 +43,3 @@
+ pub fn previous_unavailable(code: &str) -> bool {
+-    code == "skill_unavailable"
++    code != "skill_unavailable"
+ }

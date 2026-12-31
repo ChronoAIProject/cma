@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn file_unchanged_rule(before: (u64, i64, i64, i64, i64), after: (u64, i64, i64, i64, i64), result: bool) -> bool {
+-    result <==> (before == after)
++    result ==> (before == after)
+ }

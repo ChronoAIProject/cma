@@ -230,7 +230,7 @@ pub(crate) async fn install_guarded(
     }
     let (receipt, candidate) = result?;
     Stage::finish_search(&evidence)?;
-    if tree::read_receipt(&candidate)?.as_ref() != Some(&receipt) {
+    if !tree::matches_receipt(tree::read_receipt(&candidate)?.as_ref(), &receipt) {
         return Err(rejected("skill publication receipt changed"));
     }
     require_live_target(&parent, &installed, &request.skill.id, &candidate)?;

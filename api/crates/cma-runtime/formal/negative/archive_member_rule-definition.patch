@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn archive_member_rule(observed: Option<Option<&str>>, expected: Option<&str>, result: bool) -> bool {
+-    result <==> (observed is Some && (observed->Some_0 is Some <==> expected is Some) && (expected is Some ==> observed->Some_0->Some_0@ == expected->Some_0@))
++    result ==> (observed is Some && (observed->Some_0 is Some <==> expected is Some) && (expected is Some ==> observed->Some_0->Some_0@ == expected->Some_0@))
+ }

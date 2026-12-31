@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -11,3 +11,3 @@
+         Some(fields) => fields.0 == expected.0 && fields.1 == expected.1
+-            && fields.2 == expected.2 && fields.3 == expected.3 && fields.4 == expected.4,
++            && fields.2 == expected.2 && fields.3 == expected.3 && fields.4 != expected.4,
+         None => false,

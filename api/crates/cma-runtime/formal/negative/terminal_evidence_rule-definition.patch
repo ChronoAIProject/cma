@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn terminal_evidence_rule(retryable: Option<bool>, result: bool) -> bool {
+-    result <==> (retryable == Some(false))
++    result ==> (retryable == Some(false))
+ }

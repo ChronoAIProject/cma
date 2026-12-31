@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -71,3 +71,3 @@
+ pub fn retain_extras(observed: usize, expected: usize) -> bool {
+-    observed != expected
++    observed == expected
+ }

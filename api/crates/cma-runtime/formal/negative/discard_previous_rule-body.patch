@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -55,3 +55,3 @@
+ pub fn discard_previous(retain: bool, identity: Option<(u64, u64)>) -> bool {
+-    !retain && identity.is_some()
++    retain && identity.is_some()
+ }

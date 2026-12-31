@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -63,3 +63,3 @@
+         (Some(Some(file)), Some(digest)) => file == digest,
+-        (Some(None), None) => true,
++        (Some(None), None) => false,
+         _ => false,

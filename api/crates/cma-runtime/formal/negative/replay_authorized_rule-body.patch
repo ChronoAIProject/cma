@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -25,3 +25,3 @@
+ pub fn replay_authorized(published: bool, predecessor: bool) -> bool {
+-    published || predecessor
++    published && predecessor
+ }

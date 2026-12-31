@@ -11,6 +11,9 @@ use crate::{
 use cma_runtime::skill_custody::{
     held_directory, missing_entry, receipt_file, receipt_read, same_device,
 };
+use cma_runtime::skill_publication::{
+    archive_member, comparison_path, file_unchanged, published_receipt, retain_extras, root_marker,
+};
 use cma_runtime_wire::agent::AgentSkill;
 use cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt;
 use sha2::{Digest as _, Sha256};
@@ -47,6 +50,25 @@ pub(crate) fn directory(path: &Path) -> Result<File> {
         }
     }
     Ok(current)
+}
+
+// formal: no decision — Borrow every wire identity coordinate in declaration order.
+fn receipt_fields(receipt: &AgentSkillInstallReceipt) -> (&str, &str, &str, &str, &str) {
+    (
+        &receipt.operation_id,
+        &receipt.request_sha256,
+        receipt.agent_id.as_str(),
+        &receipt.skill_id,
+        &receipt.archive_sha256,
+    )
+}
+
+// formal: core — Preserve an absent marker and compare each observed field with its expected counterpart. | skill_publication::published_receipt
+pub(crate) fn matches_receipt(
+    observed: Option<&AgentSkillInstallReceipt>,
+    expected: &AgentSkillInstallReceipt,
+) -> bool {
+    published_receipt(observed.map(receipt_fields), receipt_fields(expected))
 }
 
 #[cfg(test)]
@@ -108,6 +130,7 @@ impl Tree {
         )
     }
 }
+// formal: core — Look up each archive entry in the live snapshot before deciding whether any extra entries require retention. | skill_publication::archive_member
 pub(super) fn prove_previous(
     expected: &File,
     target: &File,
@@ -118,7 +141,12 @@ pub(super) fn prove_previous(
     if expected
         .entries
         .iter()
-        .any(|(path, value)| actual.entries.get(path) != Some(value))
+        .any(|(path, value)| {
+            !archive_member(
+                actual.entries.get(path).map(|entry| entry.as_deref()),
+                value.as_deref(),
+            )
+        })
     {
         return Err(crate::failure::RuntimeError::rejected(
             "agent_skill_upgrade_modified",
@@ -127,7 +155,7 @@ pub(super) fn prove_previous(
     }
     // Additional regular content (including runtime caches) is retained in the
     // exchanged old tree outside discovery, never deleted or copied into the new version.
-    actual.has_extra = actual.entries.len() != expected.entries.len();
+    actual.has_extra = retain_extras(actual.entries.len(), expected.entries.len());
     Ok((actual, expected.digest()))
 }
 
@@ -270,24 +298,23 @@ fn walk(
     entries: &mut usize,
     bytes: &mut u64,
 ) -> Result<()> {
-    if prefix.len() > 4096 || prefix.bytes().filter(|b| *b == b'/').count() > 64 {
+    if !comparison_path(prefix.len(), prefix.bytes().filter(|b| *b == b'/').count()) {
         return Err(conflict("skill tree exceeds comparison bounds"));
     }
     let mut names = fd::names(directory).map_err(|_| conflict("unreadable skill directory"))?;
     names.sort();
-    if prefix.is_empty() && receipt.is_some() && !names.iter().any(|name| name == MARKER) {
+    if receipt.is_some()
+        && !names.iter().any(|name| root_marker(prefix.len(), name, MARKER))
+    {
         return Err(conflict("previous installation receipt is absent"));
     }
     for name in names {
-        if prefix.is_empty() && name == MARKER {
+        if root_marker(prefix.len(), &name, MARKER) {
             let expected = receipt.ok_or_else(|| conflict("unexpected installation receipt"))?;
             let data = fd::read_regular(directory, &name, 4096)
                 .map_err(|_| conflict("invalid installation receipt"))?;
-            if serde_json::from_slice::<AgentSkillInstallReceipt>(&data)
-                .ok()
-                .as_ref()
-                != Some(expected)
-            {
+            let observed = serde_json::from_slice::<AgentSkillInstallReceipt>(&data).ok();
+            if !matches_receipt(observed.as_ref(), expected) {
                 return Err(conflict(
                     "installation receipt does not match the expected version",
                 ));
@@ -354,12 +381,10 @@ fn walk(
             }
             tree.insert(relative, Some(format!("{:x}", hash.finalize())));
             let after = file.metadata().map_err(io)?;
-            if before.len() != after.len()
-                || before.mtime() != after.mtime()
-                || before.mtime_nsec() != after.mtime_nsec()
-                || before.ctime() != after.ctime()
-                || before.ctime_nsec() != after.ctime_nsec()
-            {
+            if !file_unchanged(
+                (before.len(), before.mtime(), before.mtime_nsec(), before.ctime(), before.ctime_nsec()),
+                (after.len(), after.mtime(), after.mtime_nsec(), after.ctime(), after.ctime_nsec()),
+            ) {
                 return Err(conflict("skill file changed during comparison"));
             }
         }

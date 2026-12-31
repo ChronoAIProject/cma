@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn root_marker_rule(length: usize, name: &str, marker: &str, result: bool) -> bool {
+-    result <==> (length == 0 && name@ == marker@)
++    result ==> (length == 0 && name@ == marker@)
+ }

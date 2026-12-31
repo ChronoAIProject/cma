@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn published_receipt_rule(observed: Option<(&str, &str, &str, &str, &str)>, expected: (&str, &str, &str, &str, &str), result: bool) -> bool {
+-    result <==> (observed is Some && observed->Some_0.0@ == expected.0@ && observed->Some_0.1@ == expected.1@ && observed->Some_0.2@ == expected.2@ && observed->Some_0.3@ == expected.3@ && observed->Some_0.4@ == expected.4@)
++    result ==> (observed is Some && observed->Some_0.0@ == expected.0@ && observed->Some_0.1@ == expected.1@ && observed->Some_0.2@ == expected.2@ && observed->Some_0.3@ == expected.3@ && observed->Some_0.4@ == expected.4@)
+ }

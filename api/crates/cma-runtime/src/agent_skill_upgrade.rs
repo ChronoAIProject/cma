@@ -4,6 +4,11 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_preparation::tree_evidence;
+use cma_runtime::skill_publication::{
+    discard_previous, previous_unavailable, proof_optional, replay_authorized, reservation_needed,
+    retry_budget, terminal_evidence,
+};
 use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -112,6 +117,7 @@ async fn install(
     install_guarded(config, client, request, &|| Ok(())).await
 }
 
+// formal: core — Observe the journal only for the terminal replacement outcome selected by the publication rule. | skill_publication::terminal_evidence
 pub(crate) async fn install_guarded(
     config: &RuntimeConfig,
     client: &reqwest::Client,
@@ -124,7 +130,7 @@ pub(crate) async fn install_guarded(
         .state_root
         .join("skill-upgrades")
         .join(format!("{}.json", request.request_sha256));
-    if result.as_ref().is_err_and(|error| !error.retryable)
+    if terminal_evidence(result.as_ref().err().map(|error| error.retryable))
         && std::fs::symlink_metadata(&evidence).is_ok()
     {
         return Err(recovery_conflict());
@@ -157,7 +163,10 @@ async fn replace(
     // confirms an interrupted exchange before handling retained staging.
     let installed = tree::child_directory(&skills, &request.skill.id)
         .map_err(|_| conflict("previous skill destination is not a real directory"))?;
-    let receipt_matches = tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt);
+    let receipt_matches = tree::matches_receipt(
+        tree::read_receipt(&installed).ok().flatten().as_ref(),
+        &receipt,
+    );
     let proof = load_proof(&evidence, request);
     let predecessor = predecessor::recover(
         (config, client),
@@ -174,7 +183,10 @@ async fn replace(
                 .map_err(|_| recovery_conflict())?;
         let proof = match proof {
             Ok(proof) => proof,
-            Err(error) if published && pending_exchange.is_none() => {
+            Err(error) if proof_optional(
+                published,
+                pending_exchange.map(|DirectoryIdentity(device, inode)| (device, inode)),
+            ) => {
                 // A confirmed exchange authorizes the receipt. Damaged cleanup
                 // evidence leaves the displaced and comparison trees retained.
                 tracing::warn!(code = %error.code, "published skill cleanup proof unreadable");
@@ -182,7 +194,7 @@ async fn replace(
             }
             Err(_) => return Err(recovery_conflict()),
         };
-        if !published && !predecessor {
+        if !replay_authorized(published, predecessor) {
             return Err(recovery_conflict());
         }
         if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
@@ -239,7 +251,8 @@ async fn replace(
         Some(proof) => {
             if let Some(stage) = &reservation {
                 stage.require_current().map_err(|_| recovery_conflict())?;
-            } else if proof.comparison_tree.is_some() {
+            }
+            if !reservation_needed(proof.comparison_tree.as_deref(), reservation.is_some()) {
                 return Err(recovery_conflict());
             }
             (proof, reservation)
@@ -290,14 +303,14 @@ async fn replace(
         || proof
             .candidate_directory
             .is_some_and(|identity| !identity.matches(&config.home, &candidate).unwrap_or(false))
-        || tree::digest_open(&installed, upgrade.previous_receipt.as_ref())
-            .ok()
-            .as_deref()
-            != Some(&proof.previous_tree)
-        || tree::digest_open(&candidate, Some(&receipt))
-            .ok()
-            .as_deref()
-            != Some(&proof.new_tree)
+        || !tree_evidence(
+            tree::digest_open(&installed, upgrade.previous_receipt.as_ref()).ok().as_deref(),
+            &proof.previous_tree,
+        )
+        || !tree_evidence(
+            tree::digest_open(&candidate, Some(&receipt)).ok().as_deref(),
+            &proof.new_tree,
+        )
     {
         return Err(recovery_conflict());
     }
@@ -368,7 +381,7 @@ async fn prepare(
         let receipt = AgentSkillInstallReceipt::from_request(request);
         let comparison = install_staged_archive(config, client, &upgrade.previous, reservation, "previous", check)
             .await.map_err(|error| {
-                if error.code == "skill_unavailable" {
+                if previous_unavailable(&error.code) {
                     RuntimeError::rejected("agent_skill_upgrade_previous_unavailable",
                         "Previous archive is absent from the warm cache and cannot be fetched; restore access to that exact version or its checksum-verified cache before a new attempt.")
                 } else { error }
@@ -407,8 +420,7 @@ async fn prepare(
     }.await;
     let before_proof = std::fs::symlink_metadata(evidence)
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    if before_proof
-        && result.as_ref().is_err_and(|error| error.retryable)
+    if retry_budget(before_proof, result.as_ref().err().map(|error| error.retryable))
         && preparation::exhausted(evidence, request)?
     {
         Err(preparation::refusal())
@@ -445,7 +457,7 @@ fn finish_published(
     }
     point(config, "previous_retained")?;
     Stage::finish_search(&Stage::evidence(config, request))?;
-    if tree::read_receipt(target)?.as_ref() != Some(&receipt) {
+    if !tree::matches_receipt(tree::read_receipt(target)?.as_ref(), &receipt) {
         return Err(recovery_conflict());
     }
     require_live_target(parent, skills, &request.skill.id, target)
@@ -465,10 +477,18 @@ fn clean_published(
             .upgrade
             .as_ref()
             .and_then(|u| u.previous_receipt.as_ref());
-        if let Some(identity) = proof.previous_directory.filter(|_| !proof.retain_previous) {
+        let previous = proof
+            .previous_directory
+            .map(|DirectoryIdentity(device, inode)| (device, inode));
+        if let Some(identity) = proof
+            .previous_directory
+            .filter(|_| discard_previous(proof.retain_previous, previous))
+        {
             reservation.clean_entry("new", identity, |directory| {
-                tree::digest_open(directory, previous_receipt).ok().as_ref()
-                    == Some(&proof.previous_tree)
+                tree_evidence(
+                    tree::digest_open(directory, previous_receipt).ok().as_deref(),
+                    &proof.previous_tree,
+                )
             })?;
         }
         if let Some((identity, digest)) = proof
@@ -476,7 +496,7 @@ fn clean_published(
             .zip(proof.comparison_tree.as_ref())
         {
             reservation.clean_entry("previous", identity, |directory| {
-                tree::digest_open(directory, None).ok().as_ref() == Some(digest)
+                tree_evidence(tree::digest_open(directory, None).ok().as_deref(), digest)
             })?;
         }
         reservation.clean_empty(&Stage::evidence(config, request))?;

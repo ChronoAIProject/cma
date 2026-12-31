@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn reservation_needed_rule(comparison: Option<&str>, reserved: bool, result: bool) -> bool {
+-    result <==> (comparison is Some ==> reserved)
++    result ==> (comparison is Some ==> reserved)
+ }

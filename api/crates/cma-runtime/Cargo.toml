@@ -579,6 +579,26 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check installation identity, publication replay and retention of the replaced skill tree."
+items = [
+    "skill_publication",
+    "skill_publication::published_receipt",
+    "skill_publication::proof_optional",
+    "skill_publication::replay_authorized",
+    "skill_publication::reservation_needed",
+    "skill_publication::terminal_evidence",
+    "skill_publication::previous_unavailable",
+    "skill_publication::retry_budget",
+    "skill_publication::discard_previous",
+    "skill_publication::archive_member",
+    "skill_publication::retain_extras",
+    "skill_publication::comparison_path",
+    "skill_publication::root_marker",
+    "skill_publication::file_unchanged",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

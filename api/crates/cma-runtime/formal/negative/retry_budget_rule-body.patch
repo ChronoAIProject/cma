@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -49,3 +49,3 @@
+ pub fn retry_budget(before: bool, retryable: Option<bool>) -> bool {
+-    before && matches!(retryable, Some(true))
++    !before && matches!(retryable, Some(true))
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn replay_authorized_rule(published: bool, predecessor: bool, result: bool) -> bool {
+-    result <==> (!(!published && !predecessor))
++    result ==> (!(!published && !predecessor))
+ }

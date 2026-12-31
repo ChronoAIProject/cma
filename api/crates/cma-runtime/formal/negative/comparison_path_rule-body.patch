@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -77,3 +77,3 @@
+ pub fn comparison_path(length: usize, separators: usize) -> bool {
+-    length <= 4096 && separators <= 64
++    length <= 4096 && separators < 64
+ }

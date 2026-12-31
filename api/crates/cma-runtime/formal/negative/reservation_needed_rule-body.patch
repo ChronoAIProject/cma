@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -31,3 +31,3 @@
+ pub fn reservation_needed(comparison: Option<&str>, reserved: bool) -> bool {
+-    reserved || comparison.is_none()
++    reserved && comparison.is_none()
+ }

@@ -1910,6 +1910,8 @@ mod indexed_authority;
 mod indexed_process;
 #[path = "boundary/skill_preparation.rs"]
 mod skill_preparation;
+#[path = "boundary/skill_publication.rs"]
+mod skill_publication;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

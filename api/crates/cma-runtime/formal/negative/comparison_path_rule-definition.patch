@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn comparison_path_rule(length: usize, separators: usize, result: bool) -> bool {
+-    result <==> (!(length > 4096 || separators > 64))
++    result ==> (!(length > 4096 || separators > 64))
+ }

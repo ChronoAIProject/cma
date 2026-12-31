@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn proof_optional_rule(published: bool, pending: Option<(u64, u64)>, result: bool) -> bool {
+-    result <==> (!(!published || pending is Some))
++    result ==> (!(!published || pending is Some))
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -19,3 +19,3 @@
+ pub fn proof_optional(published: bool, pending: Option<(u64, u64)>) -> bool {
+-    published && pending.is_none()
++    published && pending.is_some()
+ }

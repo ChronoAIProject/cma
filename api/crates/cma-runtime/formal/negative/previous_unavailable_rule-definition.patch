@@ -1,0 +1,7 @@
+--- a/src/skill_publication_spec.rs
++++ b/src/skill_publication_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn previous_unavailable_rule(code: &str, result: bool) -> bool {
+-    result <==> (code@ == "skill_unavailable"@)
++    result ==> (code@ == "skill_unavailable"@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -83,3 +83,3 @@
+ pub fn root_marker(length: usize, name: &str, marker: &str) -> bool {
+-    length == 0 && name == marker
++    length != 0 && name == marker
+ }

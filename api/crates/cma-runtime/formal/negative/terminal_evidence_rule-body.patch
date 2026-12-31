@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -37,3 +37,3 @@
+ pub fn terminal_evidence(retryable: Option<bool>) -> bool {
+-    matches!(retryable, Some(false))
++    matches!(retryable, Some(true))
+ }

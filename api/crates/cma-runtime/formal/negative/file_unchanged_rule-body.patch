@@ -1,0 +1,7 @@
+--- a/src/skill_publication.rs
++++ b/src/skill_publication.rs
+@@ -90,3 +90,3 @@
+     before.0 == after.0 && before.1 == after.1 && before.2 == after.2
+-        && before.3 == after.3 && before.4 == after.4
++        && before.3 == after.3 && before.4 != after.4
+ }
