@@ -769,6 +769,25 @@ pub open spec fn image_update_generation_result(phase: OpExecPhase, target: u64,
         && (result is Some ==> result->Some_0 == expected)
 }
 
+pub open spec fn image_update_replacement_ids_result(
+    expected: (&str, &str),
+    observed: (&str, &str),
+    result: bool,
+) -> bool {
+    result <==> (expected.0@, expected.1@) == (observed.0@, observed.1@)
+}
+
+pub open spec fn image_update_replacement_receipt_result(
+    home: (&str, &str),
+    prior_boot: Option<&str>,
+    boot: &str,
+    generation: (u64, u64),
+    result: bool,
+) -> bool {
+    result <==> (home.0@, generation.0) == (home.1@, generation.1)
+        && !(prior_boot matches Some(previous) && previous@ == boot@)
+}
+
 pub open spec fn image_update_grant_generation_result(
     phase: OpExecPhase, target: u64, observed: u64, accepted: bool,
 ) -> bool {

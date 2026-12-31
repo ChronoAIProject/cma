@@ -691,6 +691,18 @@ fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     replacement.boot_id = REPLACEMENT_BOOT.into();
     let executing = replacement_target(&ctx, &parent, replacement.clone()).unwrap();
     assert_eq!(executing.runtime, replacement);
+    assert!(ReceiverTarget::image_update_replacement(
+        &ctx,
+        &parent,
+        &original,
+        ctx.runtime_generation,
+        "other-runtime".into(),
+        replacement.clone(),
+    )
+    .is_none());
+    let mut foreign_parent = replacement.clone();
+    foreign_parent.sandbox_id = "other-sandbox".into();
+    assert!(replacement_target(&ctx, &parent, foreign_parent).is_none());
     let mut foreign_home = replacement.clone();
     foreign_home.home_identity = "other-home".into();
     assert!(replacement_target(&ctx, &parent, foreign_home).is_none());

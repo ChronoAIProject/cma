@@ -957,6 +957,8 @@ items = [
     "receiver::image_update_grant_generation_matches",
     "receiver::image_update_home_eligible",
     "receiver::image_update_replacement_generation",
+    "receiver::image_update_replacement_ids_match",
+    "receiver::image_update_replacement_receipt_matches",
     "receiver::HandoffFailure",
     "receiver::HandoffFailure::ReceiverUnavailable",
     "receiver::HandoffFailure::ReceiverUnavailable::0",

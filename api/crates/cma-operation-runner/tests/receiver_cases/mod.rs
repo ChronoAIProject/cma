@@ -52,6 +52,7 @@ use cma_operation_runner::receiver::{
 };
 use cma_operation_runner::receiver::{
     active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+    image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     ReceiverQuiescence, ReceiverResource,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
@@ -61,6 +62,39 @@ use cma_sandbox_domain::{
     placement::WorkScope,
     status::{AgentStatus, SandboxStatus},
 };
+
+#[test]
+fn image_update_replacement_checks_home_only_for_its_ids() {
+    let expected = ("runtime", "sandbox");
+    for (observed, ids_match) in [
+        (("runtime", "sandbox"), true),
+        (("other", "sandbox"), false),
+        (("runtime", "other"), false),
+    ] {
+        let mut home_reads = 0;
+        let accepted = image_update_replacement_ids_match(expected, observed)
+            && {
+                home_reads += 1;
+                image_update_replacement_receipt_matches(
+                    ("home", "home"), Some("old"), "new", (7, 7),
+                )
+            };
+        assert_eq!(accepted, ids_match);
+        assert_eq!(home_reads, usize::from(ids_match));
+    }
+    for (home, prior, boot, generation, expected) in [
+        (("home", "home"), Some("old"), "new", (7, 7), true),
+        (("home", "other"), Some("old"), "new", (7, 7), false),
+        (("home", "home"), Some("old"), "old", (7, 7), false),
+        (("home", "home"), Some("old"), "new", (7, 8), false),
+        (("home", "home"), None, "", (7, 7), true),
+    ] {
+        assert_eq!(
+            image_update_replacement_receipt_matches(home, prior, boot, generation),
+            expected
+        );
+    }
+}
 
 #[test]
 fn takeover_receiver_uses_exact_parent_and_retained_identity() {

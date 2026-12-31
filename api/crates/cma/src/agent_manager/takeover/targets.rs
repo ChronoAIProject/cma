@@ -4,8 +4,8 @@ use crate::sandbox::worker::fenced_timeout::{
 use cma_operation_runner::receiver::{
     active_receiver_parent, allocated_receiver_home_matches, anchored_receiver_generation_matches,
     cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
-    idle_reopen_receipt_matches,
-    image_update_home_eligible, image_update_replacement_generation,
+    idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
+    image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
     retained_sandbox_receiver, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
     NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
@@ -258,7 +258,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
-    // formal: blocked — Project runtime bindings and validate the legacy home attachment around the proved replacement generation. | image_update_rollback_refuses_a_generation_past_u64_max
+    // formal: blocked — Read current or suspended binding evidence, select the generation, and apply receiver::image_update_replacement_ids_match before the legacy Home read and receiver::image_update_replacement_receipt_matches after it. | image_update_replacement_requires_the_matching_leg_and_a_fresh_boot
     pub(super) fn image_update_replacement(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -288,13 +288,22 @@ impl ReceiverTarget {
             }
         };
         let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
-        if !source_matches
-            || original.runtime_id != runtime_id
-            || sandbox.id.as_str() != runtime.sandbox_id
-            || attachment.identity().ok()? != runtime.home_identity
-            || original.boot_id.as_ref() == Some(&runtime.boot_id)
-            || runtime.generation != generation
-        {
+        if !source_matches {
+            return None;
+        }
+        if !image_update_replacement_ids_match(
+            (&original.runtime_id, sandbox.id.as_str()),
+            (&runtime_id, &runtime.sandbox_id),
+        ) {
+            return None;
+        }
+        let home_identity = attachment.identity().ok()?;
+        if !image_update_replacement_receipt_matches(
+            (&home_identity, &runtime.home_identity),
+            original.boot_id.as_deref(),
+            &runtime.boot_id,
+            (generation, runtime.generation),
+        ) {
             return None;
         }
         Some(Self {
