@@ -70,7 +70,7 @@ impl PartialEq for HostedContextRefresh {
 impl Eq for HostedContextRefresh {}
 
 impl HostedContextRefresh {
-    // formal: core — Forward the original context and observed runtime identity into the moved receipt encoder. | managed_context_receipt_fields_rule
+    // formal: blocked — Forward the original context and observed runtime identity into the moved receipt encoder. | Cross-crate Adapter receipt encoder | Pass the original handle, runtime status, path, session, and sequence to the checked receipt field projection. | hosted::managed_context::receipt_tests::receipt_hash_matches_the_existing_json_contract_for_every_field
     fn receipt(&self, status: &RuntimeStatus, session: &str, sequence: u64) -> String {
         use cma_sandbox_adapter::managed_context_receipt::{receipt, ManagedContextReceiptFields};
 
