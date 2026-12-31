@@ -261,3 +261,45 @@ pub fn relay_entry<'a, Time, P>(
         _ => RelayEntry::ResolveFresh,
     }
 }
+
+// Rule — Relay authority must carry the exact requested subject and complete ordered capability set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_authority_rule(current, requested, observed, expected@, accepted),
+))]
+pub fn relay_authority_matches(
+    current: &str,
+    requested: &str,
+    observed: Option<&[Capability]>,
+    expected: &[Capability],
+) -> bool {
+    if current != requested {
+        return false;
+    }
+    let Some(observed) = observed else {
+        return false;
+    };
+    if observed.len() != expected.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == observed.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] expected@[i] == observed@[i],
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if expected[index] != observed[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(expected@[index as int] != observed@[index as int]);
+                assert(!(forall|i: int| 0 <= i < expected@.len()
+                    ==> #[trigger] expected@[i] == observed@[i]));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

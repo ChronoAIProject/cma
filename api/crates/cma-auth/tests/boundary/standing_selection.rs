@@ -123,3 +123,38 @@ fn relay_dispatch_keeps_peer_and_request_bound_precedence() {
         RelayEntry::ResolveFresh
     ));
 }
+
+#[test]
+fn relay_authority_requires_the_exact_live_subject_and_grants() {
+    use cma_auth::standing_rules::relay_authority_matches;
+    use cma_types::Capability::{ManageOwnBots, UseOwnSandboxes};
+
+    let expected = &[UseOwnSandboxes];
+    assert!(relay_authority_matches(
+        "subject",
+        "subject",
+        Some(expected),
+        expected
+    ));
+    assert!(!relay_authority_matches(
+        "subject", "subject", None, expected
+    ));
+    assert!(!relay_authority_matches(
+        "other",
+        "subject",
+        Some(expected),
+        expected
+    ));
+    assert!(!relay_authority_matches(
+        "subject",
+        "subject",
+        Some(&[ManageOwnBots]),
+        expected
+    ));
+    assert!(!relay_authority_matches(
+        "subject",
+        "subject",
+        Some(&[UseOwnSandboxes, ManageOwnBots]),
+        expected,
+    ));
+}

@@ -150,4 +150,14 @@ pub open spec fn relay_entry_rule<Time, P>(
     }
 }
 
+
+pub open spec fn relay_authority_rule(
+    current: &str, requested: &str, observed: Option<&[Capability]>,
+    expected: Seq<Capability>, accepted: bool,
+) -> bool {
+    accepted <==> current@ =~= requested@ && (observed matches Some(actual)
+        && actual@.len() == expected.len()
+        && forall|i: int| 0 <= i < expected.len() ==> #[trigger] expected[i] == actual@[i])
+}
+
 }

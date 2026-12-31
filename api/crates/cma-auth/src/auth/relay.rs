@@ -4,7 +4,7 @@ use super::{
     identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
 use crate::rules::{relay_ingress_recent, relay_target_matches};
-use crate::standing_rules::{relay_entry, RelayEntry};
+use crate::standing_rules::{relay_authority_matches, relay_entry, RelayEntry};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use std::{sync::Arc, time::SystemTime};
@@ -104,11 +104,22 @@ impl BrowserRelayProof {
     }
 }
 
+// formal: core — Read the exact provider capability set and compare it with the authenticated caller. | standing_rules::relay_authority_matches
 fn authorizes(proof: &VerifiedSubject, context: &CallerContext) -> bool {
-    matches!(&proof.permissions, super::permissions::PermissionEvidence::Active(permissions)
-        if proof.subject == context.caller.subject
-        && crate::permissions::capabilities_from_permissions(permissions.iter().cloned())
-            == context.caller.authorization)
+    let observed = match &proof.permissions {
+        super::permissions::PermissionEvidence::Active(permissions) => {
+            let authority = crate::permissions::capabilities_from_permissions(permissions);
+            Some(authority.iter().collect::<Vec<_>>())
+        }
+        super::permissions::PermissionEvidence::Inactive => None,
+    };
+    let expected: Vec<_> = context.caller.authorization.iter().collect();
+    relay_authority_matches(
+        proof.subject.as_str(),
+        context.caller.subject.as_str(),
+        observed.as_deref(),
+        &expected,
+    )
 }
 
 impl RelayCaller {

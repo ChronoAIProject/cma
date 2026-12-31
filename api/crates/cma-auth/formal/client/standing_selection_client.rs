@@ -60,4 +60,20 @@ pub fn check_relay_entry(peer: &u64) {
         && fresh is ResolveFresh); // checks relay_entry_rule with standing_selection_client::check_relay_entry in standing_selection::relay_dispatch_keeps_peer_and_request_bound_precedence
 }
 
+
+pub fn check_relay_authority() {
+    use cma_types::Capability;
+    let observed = &[Capability::UseOwnSandboxes, Capability::ManageOwnBots];
+    let expected = &[Capability::UseOwnSandboxes];
+    let exact = relay_authority_matches("subject", "subject", Some(expected), expected);
+    let inactive = relay_authority_matches("subject", "subject", None, expected);
+    let extra = relay_authority_matches("subject", "subject", Some(observed), expected);
+    let other = relay_authority_matches("other", "subject", Some(expected), expected);
+    proof {
+        reveal_strlit("subject");
+        reveal_strlit("other");
+    }
+    assert(exact && !inactive && !extra && !other); // checks relay_authority_rule with standing_selection_client::check_relay_authority in standing_selection::relay_authority_requires_the_exact_live_subject_and_grants
+}
+
 }

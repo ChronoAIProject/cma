@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -274,3 +274,3 @@
+ ) -> bool {
+-    if current != requested {
++    if false {
+         return false;

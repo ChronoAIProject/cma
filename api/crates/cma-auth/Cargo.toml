@@ -1525,6 +1525,7 @@ items = [
     "shutdown::signalled",
     "standing_rules::OpeningStandingCheck",
     "standing_rules::relay_entry",
+    "standing_rules::relay_authority_matches",
     "standing_rules::RelayEntry",
     "standing_rules::RelayEntry::Refuse",
     "standing_rules::RelayEntry::RecheckPeer",
