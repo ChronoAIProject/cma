@@ -725,3 +725,9 @@ mod retirement_root_digest_client;
 
 mod active_certificate_frame_client;
 mod active_certificate_readback_client;
+
+mod lane_settlement_client;
+
+mod lane_counters_client;
+
+mod claim_query_client;

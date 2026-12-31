@@ -1,10 +1,16 @@
 //! Agent command ledger and Agent reconciliation reads.
 
+#[doc(hidden)]
+pub mod claim_query_rules;
 mod claim_reads;
 pub mod command_review;
 pub mod command_review_bounds;
 pub mod command_row_rules;
+#[doc(hidden)]
+pub mod lane_counter_rules;
 pub mod lane_records;
+#[doc(hidden)]
+pub mod lane_settlement_rules;
 mod ledger;
 pub mod pickup;
 pub mod reconcile_head_lookup;

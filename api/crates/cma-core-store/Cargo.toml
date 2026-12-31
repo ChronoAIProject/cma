@@ -659,6 +659,67 @@ items = [
     "agent_log_segments::active_proof::readback::compare_heads",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind destructive command settlement to the retained Agent operation."
+items = [
+    "agent_commands::lane_settlement_rules",
+    "agent_commands::lane_settlement_rules::allows_destructive_settlement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored command lane counters and the original lease custody."
+items = [
+    "agent_commands::lane_counter_rules",
+    "agent_commands::lane_counter_rules::StoredLaneFence",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Missing",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Signed",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Invalid",
+    "agent_commands::lane_counter_rules::lane_scope_matches",
+    "agent_commands::lane_counter_rules::invalid_lane_counters",
+    "agent_commands::lane_counter_rules::lane_counters",
+    "agent_commands::lane_counter_rules::lane_lease_has_custody",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the exact lane and related record for command claim reads."
+items = [
+    "agent_commands::claim_query_rules",
+    "agent_commands::claim_query_rules::ClaimRelation",
+    "agent_commands::claim_query_rules::ClaimRelation::Agent",
+    "agent_commands::claim_query_rules::ClaimRelation::Command",
+    "agent_commands::claim_query_rules::ClaimRelation::Queue",
+    "agent_commands::claim_query_rules::QueueQuery",
+    "agent_commands::claim_query_rules::QueueQuery::agent",
+    "agent_commands::claim_query_rules::QueueQuery::agent_field",
+    "agent_commands::claim_query_rules::QueueQuery::status_field",
+    "agent_commands::claim_query_rules::QueueQuery::statuses",
+    "agent_commands::claim_query_rules::RelatedQuery",
+    "agent_commands::claim_query_rules::RelatedQuery::Id",
+    "agent_commands::claim_query_rules::RelatedQuery::Queued",
+    "agent_commands::claim_query_rules::LaneJoin",
+    "agent_commands::claim_query_rules::LaneJoin::agent",
+    "agent_commands::claim_query_rules::LaneJoin::id_field",
+    "agent_commands::claim_query_rules::LaneJoin::collection",
+    "agent_commands::claim_query_rules::LaneJoin::related",
+    "agent_commands::claim_query_rules::LaneJoin::output",
+    "agent_commands::claim_query_rules::LaneJoin::unwind",
+    "agent_commands::claim_query_rules::LaneJoin::preserve_empty",
+    "agent_commands::claim_query_rules::queue_query",
+    "agent_commands::claim_query_rules::lane_join",
+    "agent_commands::claim_query_rules::JoinedRecord",
+    "agent_commands::claim_query_rules::JoinedRecord::Missing",
+    "agent_commands::claim_query_rules::JoinedRecord::Document",
+    "agent_commands::claim_query_rules::JoinedRecord::Malformed",
+    "agent_commands::claim_query_rules::JoinedRefusal",
+    "agent_commands::claim_query_rules::JoinedRefusal::Missing",
+    "agent_commands::claim_query_rules::JoinedRefusal::Malformed",
+    "agent_commands::claim_query_rules::optional_record",
+    "agent_commands::claim_query_rules::required_record",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
