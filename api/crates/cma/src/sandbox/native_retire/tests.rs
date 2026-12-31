@@ -33,7 +33,7 @@ fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {
         SandboxStatus::Failed,
     ] {
         let RetireAdmission::Seal(lease) =
-            request.classify_admission(status, Some(&prior)).unwrap()
+            classify_retirement_admission(&request, status, Some(&prior)).unwrap()
         else {
             panic!("unexpected replay from {status:?}");
         };
@@ -43,7 +43,7 @@ fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {
     }
     for status in [SandboxStatus::Retiring, SandboxStatus::Retired] {
         assert!(matches!(
-            request.classify_admission(status, Some(&prior)).unwrap(),
+            classify_retirement_admission(&request, status, Some(&prior)).unwrap(),
             RetireAdmission::Replay
         ));
     }

@@ -196,7 +196,9 @@ pub(super) fn decode_raw_batch(
 mod tests {
     use super::super::{build_retiring_sandbox, Parent};
     use super::sandbox_projection_stage;
-    use crate::sandbox::native_retire::{RetireAdmission, RetireRequest};
+    use crate::sandbox::native_retire::{
+        classify_retirement_admission, RetireAdmission, RetireRequest,
+    };
     use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
     use crate::store::sandboxes::admitted_sandbox_document;
     use layer2_core::profiles::{content_digest, EnvironmentVariable};
@@ -296,9 +298,8 @@ mod tests {
             member: "worker",
             now_ms,
         };
-        let RetireAdmission::Seal(lease) = request
-            .classify_admission(parent.status, parent.lease.as_ref())
-            .unwrap()
+        let RetireAdmission::Seal(lease) =
+            classify_retirement_admission(&request, parent.status, parent.lease.as_ref()).unwrap()
         else {
             panic!("an active Machine must admit a new retirement");
         };

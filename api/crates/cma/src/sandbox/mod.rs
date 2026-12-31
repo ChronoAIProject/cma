@@ -37,8 +37,8 @@ pub(crate) mod native_retire {
         retirement_home_intent, retirement_home_payload_covers,
     };
     pub(crate) use cma_sandbox_ops::native_retire::{
-        retirement_time, terminal_agent, RetireAdmission, RetireRequest, RetireTarget,
-        RetirementOutcome, RetirementPublication, RetirementReceipt,
+        classify_retirement_admission, retirement_time, terminal_agent, RetireAdmission,
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
     };
 
     #[cfg(test)]

@@ -2481,7 +2481,7 @@ items = [
     "native_retire::RetireAdmission::Seal",
     "native_retire::RetireAdmission::Seal::0",
     "native_retire::RetireRequest",
-    "native_retire::RetireRequest::classify_admission",
+    "native_retire::classify_retirement_admission",
     "native_retire::RetireRequest::member",
     "native_retire::RetireRequest::now_ms",
     "native_retire::RetireRequest::op_id",

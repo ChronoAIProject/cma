@@ -27,6 +27,7 @@ pub mod placement;
 pub mod profiles;
 pub mod readiness;
 mod repository_credential_requirement;
+pub mod retirement_seal;
 pub mod share_change;
 pub mod status;
 

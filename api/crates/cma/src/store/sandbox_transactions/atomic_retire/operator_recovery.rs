@@ -1,7 +1,9 @@
 //! Complete an older two-step operator admission under its original lease.
 use super::merged_finish::DeferredParentWrite;
 use super::*;
-use crate::sandbox::native_retire::{RetireAdmission, RetireRequest};
+use crate::sandbox::native_retire::{
+    classify_retirement_admission, RetireAdmission, RetireRequest,
+};
 use crate::store::native_retirement_action::slot_release_origin;
 use layer2_core::sandbox::store::operator_retirement_operation_id;
 use serde::Deserialize;
@@ -98,7 +100,7 @@ pub(super) async fn prepare_unsealed(
         member: &lease.owner_member,
         now_ms: accepted_at_ms,
     };
-    if !matches!(request.classify_admission(predecessor.status, predecessor.op_lease.as_ref()),
+    if !matches!(classify_retirement_admission(&request, predecessor.status, predecessor.op_lease.as_ref()),
         Ok(RetireAdmission::Seal(expected)) if expected == *lease)
     {
         return Err(invalid());

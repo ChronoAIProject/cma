@@ -9,7 +9,9 @@ use super::claim_fold::{
 };
 use super::merged_finish::DeferredParentWrite;
 use super::*;
-use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
+use crate::sandbox::native_retire::{
+    classify_retirement_admission, RetireAdmission, RetireRequest, RetirementOutcome,
+};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::agent_receiver_pause::{RetirementPause, RetirementReplacement};
 use crate::store::native_retirement_action::{
@@ -176,8 +178,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
         ));
     }
 
-    let lease = match request
-        .classify_admission(parent.status, parent.lease.as_ref())
+    let lease = match classify_retirement_admission(request, parent.status, parent.lease.as_ref())
         .map_err(ApplyError::Domain)?
     {
         RetireAdmission::Seal(lease) => {

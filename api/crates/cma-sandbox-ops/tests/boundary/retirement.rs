@@ -1,6 +1,6 @@
 use cma_sandbox_ops::native_retire::{
-    retirement_time, terminal_agent, RetireAdmission, RetireRequest, RetirementOutcome,
-    RetirementReceipt,
+    classify_retirement_admission, retirement_time, terminal_agent, RetireAdmission, RetireRequest,
+    RetirementOutcome, RetirementReceipt,
 };
 use cma_sandbox_ops::retirement_rules::{
     retirement_identity_field, retirement_request_allowed, terminal_work_fence,
@@ -47,7 +47,7 @@ fn admission_qualifies_every_request_field() {
     let owner = SubjectId::new("owner");
     let long = "é".repeat(256);
     let too_long = format!("{long}x");
-    let request = RetireRequest {
+    let request = cma_sandbox_domain::retirement_seal::RetireRequest {
         sandbox_id: &sandbox_id,
         owner: &owner,
         op_id: "retire",
@@ -55,11 +55,11 @@ fn admission_qualifies_every_request_field() {
         now_ms: 0,
     };
     assert!(matches!(
-        request.classify_admission(SandboxStatus::Active, None),
+        classify_retirement_admission(&request, SandboxStatus::Active, None),
         Ok(RetireAdmission::Seal(lease)) if lease.owner_member == long
     ));
     assert!(matches!(
-        request.classify_admission(SandboxStatus::Retired, None),
+        classify_retirement_admission(&request, SandboxStatus::Retired, None),
         Ok(RetireAdmission::Replay)
     ));
     let empty_sandbox = SandboxId(String::new());
@@ -87,7 +87,7 @@ fn admission_qualifies_every_request_field() {
         },
     ] {
         assert!(matches!(
-            invalid.classify_admission(SandboxStatus::Retired, None),
+            classify_retirement_admission(&invalid, SandboxStatus::Retired, None),
             Err(SandboxStoreError::InvalidTransaction(
                 "retirement request identity or time is invalid"
             ))
@@ -117,7 +117,7 @@ fn retirement_time_keeps_the_exact_retention_offset() {
 
 #[test]
 fn outcomes_keep_the_original_receipt() {
-    let receipt = RetirementReceipt {
+    let receipt: cma_sandbox_domain::retirement_seal::RetirementReceipt = RetirementReceipt {
         sandbox_id: SandboxId("sandbox".into()),
         owner: SubjectId::new("owner"),
         op_id: "retire".into(),
@@ -132,6 +132,7 @@ fn outcomes_keep_the_original_receipt() {
             purge_after: "2026-12-01T00:00:00Z".into(),
         },
     ] {
+        let outcome: cma_sandbox_domain::retirement_seal::RetirementOutcome = outcome;
         assert_eq!(outcome.receipt(), &receipt);
     }
     assert_eq!(
