@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    credit_pause_episode_facts(episode) == (result.0@, result.1@, result.2)
++    credit_pause_episode_facts(episode).0 == result.0@ && credit_pause_episode_facts(episode).2 == result.2
+ }

@@ -2,7 +2,9 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::store::credit_admission_rules::command_credit_preflight;
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
     current_outer_completion_needs_fallback, current_outer_operation_completion,
     CommandLedgerError, CommandReservation, CommandReservationResult, OuterOperationCompletion,
@@ -19,7 +21,7 @@ use super::super::sandbox_mongo::{
     start_read_first_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
     DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::{reserve, ApplyError};
+use super::{credit_command_kind::command_kind_for_credit, reserve, ApplyError};
 
 use tokio::time::Instant;
 
@@ -227,11 +229,39 @@ impl CommandAdmissionRetries {
     }
 }
 
+// formal: core — Apply the command kind and actual receipt lookup before reading the original Sandbox. | store::credit_admission_rules::command_credit_preflight
+pub(super) async fn credit_preflight(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    let kind = command_kind_for_credit(&request.envelope.command);
+    if !command_credit_preflight::<Document, Error>(kind, None) {
+        return None;
+    }
+    // A known receipt cannot need NyxID. This read only avoids external I/O.
+    // The reservation transaction still qualifies replay and any fresh write.
+    let receipt = store
+        .agent_commands
+        .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
+        .projection(doc! { "_id": 1 })
+        .await;
+    if !command_credit_preflight(kind, Some(receipt)) {
+        return None;
+    }
+    store
+        .credit_preflight_for_sandbox(&request.parent.sandbox_id)
+        .await
+        .ok()
+        .flatten()
+}
+
 pub(super) async fn reserve_command(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     guard: reserve::ReservationGuard<'_>,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
+    let credit = credit_preflight(store, request).await;
     let mut retries = CommandAdmissionRetries::new(request.authority_deadline);
     let mut transient_abort = false;
     while retries.next().await {
@@ -254,7 +284,8 @@ pub(super) async fn reserve_command(
         // Without a separate barrier command, a cancelled first read can still
         // open the server transaction before the driver marks it started.
         let mut session = GuardedSession::new(session, read_first);
-        let reservation = reserve::apply_guarded(store, request, guard, &mut session).await;
+        let reservation =
+            reserve::apply_guarded(store, request, guard, credit.as_ref(), &mut session).await;
         let result = match reservation {
             Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {

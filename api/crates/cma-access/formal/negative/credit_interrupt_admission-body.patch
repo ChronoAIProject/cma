@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt.rs
++++ b/src/credit_interrupt.rs
+@@ -44,3 +44,3 @@
+         && crate::rules::matches_personal_owner(reservation.payer, policy.owner)
+-        && policy.revision == reservation.policy_revision
++        && policy.revision >= reservation.policy_revision
+ }

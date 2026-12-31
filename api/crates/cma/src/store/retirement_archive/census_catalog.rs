@@ -98,6 +98,7 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         cma_notifications::rules::NOTIFICATION_COMMANDS,
         cma_notifications::rules::NOTIFICATION_USER_STATE,
         cma_notifications::rules::NOTIFICATION_RECEIPTS,
+        cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
         // What a Guild workspace reported is about its work, not a Sandbox.
         crate::store::guild_events::COLLECTION,
         // What a workspace was told of a share is about the share, not a

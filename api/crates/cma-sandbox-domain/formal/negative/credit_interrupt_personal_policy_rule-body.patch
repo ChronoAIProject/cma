@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation.rs
++++ b/src/owner_pause/interrupt_reservation.rs
+@@ -52,3 +52,3 @@
+ pub fn credit_interrupt_personal_policy<E>(personal: Option<Result<bool, E>>) -> bool {
+-    matches!(personal, None | Some(Ok(true)))
++    matches!(personal, None | Some(Ok(_)))
+ }

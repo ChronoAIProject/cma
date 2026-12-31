@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -196,3 +196,3 @@
+ ) -> bool {
+-    matches!(status, CreditInterruptStatus::Failed) && matches!(
++    matches!(
+         rejection,

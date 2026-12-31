@@ -1,5 +1,8 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::StoreError;
+use cma_core_store::credit_standing::{
+    CreditAdmission, CreditPreflight, CreditStart, OwnerCreditStanding,
+};
+use layer2_core::{StoreError, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, Collection};
@@ -10,10 +13,14 @@ use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
+mod credit_standing;
+pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
 mod open_reply_loss;
 mod records;
+#[cfg(test)]
+pub(in crate::store) mod runtime_credit_fixture;
 pub(super) use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,
     string_field_matches, unsigned,
@@ -82,6 +89,7 @@ pub struct MongoSandboxStore {
     pub(super) notice_publication:
         Option<Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>>,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    credit_standing: Arc<OnceLock<Arc<dyn OwnerCreditStanding>>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
@@ -225,6 +233,51 @@ impl MongoSandboxStore {
         self
     }
 
+    pub(crate) fn install_credit_standing(
+        &self,
+        standing: Arc<dyn OwnerCreditStanding>,
+    ) -> Result<(), &'static str> {
+        self.credit_standing
+            .set(standing)
+            .map_err(|_| "credit standing was already installed")
+    }
+
+    pub(in crate::store) fn credit_standing(&self) -> Option<&dyn OwnerCreditStanding> {
+        self.credit_standing.get().map(Arc::as_ref)
+    }
+
+    pub(in crate::store) async fn credit_preflight(
+        &self,
+        payer: &SubjectId,
+        start: CreditStart,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        match self.credit_standing() {
+            Some(standing) => standing.preflight(payer, start).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(in crate::store) async fn read_credit_admission(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        preflight: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<CreditAdmission> {
+        let Some(standing) = self.credit_standing() else {
+            return Ok(CreditAdmission::Allowed);
+        };
+        let Some(preflight) = preflight else {
+            return Ok(CreditAdmission::Unavailable);
+        };
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let now_ms = u64::try_from(now_ms).map_err(mongodb::error::Error::custom)?;
+        standing
+            .read_admission_in_session(session, payer, preflight, now_ms)
+            .await
+    }
+}
+
+impl MongoSandboxStore {
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,

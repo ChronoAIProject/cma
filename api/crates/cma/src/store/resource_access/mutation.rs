@@ -1,7 +1,13 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::owner_pause::interrupt_authority::{
+    credit_interrupt_lookup_error, CreditInterruptLookupError, CreditInterruptLookupFailure,
+};
 use layer2_core::resource_access::{
     plan_share_mutation, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceShare,
     ResourceShareStore, ShareChange, ShareMutation, ShareMutationReceipt,
+};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, CommandLedgerError, CreditInterruptReservation,
 };
 use layer2_core::SandboxId;
 use mongodb::bson::doc;
@@ -15,6 +21,37 @@ use super::{records, snapshot, ReadError};
 
 #[async_trait::async_trait]
 impl ResourceShareStore for MongoSandboxStore {
+    // formal: blocked — Read the credit-owned Interrupt on one MongoDB snapshot. | MongoDB driver | Delegate to the exact custody reader and apply credit_interrupt_lookup_error to its failure. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+    async fn credit_interrupt_reservation(
+        &self,
+        candidate: &AdmittedAgentCommand,
+    ) -> Result<Option<CreditInterruptReservation>, ResourceAccessStoreError> {
+        self.read_credit_interrupt_authority(candidate)
+            .await
+            .and_then(|authority| {
+                authority
+                    .map(|authority| authority.into_reservation())
+                    .transpose()
+            })
+            .map_err(|error| {
+                let failure = match error {
+                    CommandLedgerError::StaleClaim => CreditInterruptLookupFailure::StaleClaim,
+                    CommandLedgerError::Conflict => CreditInterruptLookupFailure::Conflict,
+                    CommandLedgerError::NotFound => CreditInterruptLookupFailure::NotFound,
+                    CommandLedgerError::Corrupt => CreditInterruptLookupFailure::Corrupt,
+                    _ => CreditInterruptLookupFailure::Other,
+                };
+                match credit_interrupt_lookup_error(failure) {
+                    CreditInterruptLookupError::Conflict => ResourceAccessStoreError::Conflict,
+                    CreditInterruptLookupError::NotFound => ResourceAccessStoreError::NotFound,
+                    CreditInterruptLookupError::Corrupt => ResourceAccessStoreError::Corrupt,
+                    CreditInterruptLookupError::Unavailable => {
+                        ResourceAccessStoreError::Unavailable
+                    }
+                }
+            })
+    }
+
     async fn share_mutation_receipt(
         &self,
         operation_id: &str,

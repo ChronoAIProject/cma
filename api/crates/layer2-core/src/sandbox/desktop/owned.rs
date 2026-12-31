@@ -189,9 +189,16 @@ impl DesktopService {
         let current = tokio::time::timeout_at(deadline, async {
             let (_, binding) = tokio::try_join!(
                 timing::observe("post_open_credential", authorization.current(caller)),
-                timing::observe("post_open_lineage", self.authorize(caller, id)),
+                timing::observe("post_open_lineage", self.authorize_sandbox(caller, id)),
             )?;
-            Ok::<_, DesktopError>(binding)
+            let (current, runtime) = binding;
+            if let Some(credit) = &self.credit {
+                credit
+                    .require_cached_credit(&current.owner)
+                    .await
+                    .map_err(|_| DesktopError::AuthorityUnavailable)?;
+            }
+            Ok::<_, DesktopError>((current.id, runtime))
         })
         .await;
         if !matches!(current, Ok(Ok((ref sandbox_id, ref runtime)))
@@ -260,9 +267,17 @@ async fn renew(
         let timing = timing::Renewal::start();
         let result = renew_before_expiry(current, async {
             context.authorization.current(&context.caller).await?;
-            let (sandbox_id, runtime) = service.authorize(&context.caller, &context.id).await?;
-            if sandbox_id != request.sandbox_id || runtime != request.runtime {
+            let (sandbox, runtime) = service
+                .authorize_sandbox(&context.caller, &context.id)
+                .await?;
+            if sandbox.id != request.sandbox_id || runtime != request.runtime {
                 return Err(DesktopError::Unavailable);
+            }
+            if let Some(credit) = &service.credit {
+                credit
+                    .require_cached_credit(&sandbox.owner)
+                    .await
+                    .map_err(|_| DesktopError::AuthorityUnavailable)?;
             }
             let started = Instant::now();
             let challenge = control

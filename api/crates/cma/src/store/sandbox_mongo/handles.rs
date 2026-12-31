@@ -16,6 +16,7 @@ impl MongoSandboxStore {
         Self {
             notice_publication: None,
             sandbox_admission_routing: Default::default(),
+            credit_standing: Default::default(),
             sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,
             creation_writer_epoch: None,

@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules.rs
++++ b/src/credit_standing/storage_rules.rs
+@@ -93,1 +93,1 @@
+-                    CreditState::Restricted => StateWire::Restricted,
++                    CreditState::Restricted => StateWire::Normal,

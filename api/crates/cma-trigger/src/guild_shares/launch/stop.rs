@@ -199,7 +199,7 @@ fn stop_refused(error: CommandAdmissionError) -> Result<bool, GuildShareError> {
             Ledger::NotFound => Failure::LedgerNotFound,
             Ledger::StaleClaim => Failure::LedgerStaleClaim,
             Ledger::IdempotencyConflict => Failure::LedgerIdempotencyConflict,
-            Ledger::Unavailable => Failure::LedgerUnavailable,
+            Ledger::Unavailable | Ledger::CreditRestricted => Failure::LedgerUnavailable,
             Ledger::Corrupt => Failure::LedgerCorrupt,
             Ledger::Budget(_) => Failure::LedgerBudget,
             Ledger::OwnerBudgetExhausted { .. } => Failure::LedgerOwnerBudgetExhausted,

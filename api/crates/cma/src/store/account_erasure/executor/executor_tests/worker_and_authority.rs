@@ -6,6 +6,22 @@ async fn a_running_receipt_completes_after_a_real_drain_with_one_evidence_line()
         tracing::subscriber::set_default(tracing_subscriber::registry().with(lines.clone()));
     let db = database().await;
     seed(&db).await;
+    let credit = cma_usage::credit_standing::CreditStandingStore::new(
+        &db,
+        "https://identity.example".into(),
+        "fixture-sandbox-billing".into(),
+    );
+    let other_scope = cma_usage::credit_standing::CreditStandingStore::new(
+        &db,
+        "https://identity.example".into(),
+        "fixture-previous-billing".into(),
+    );
+    let owned = credit.record_hint(OWNER, 7).await.unwrap();
+    let previous = other_scope.record_hint(OWNER, 8).await.unwrap();
+    let kept = credit.record_hint(OTHER, 9).await.unwrap();
+    assert_eq!(credit.read(OWNER).await.unwrap(), owned);
+    assert_eq!(other_scope.read(OWNER).await.unwrap(), previous);
+    assert_eq!(credit.read(OTHER).await.unwrap(), kept);
     qualify(&db, DEPLOYMENT).await;
     let store = MongoAccountDeletionStore::open(&db).await.unwrap();
     // The public route admits the receipt; the same key replays it.
@@ -102,6 +118,10 @@ async fn a_running_receipt_completes_after_a_real_drain_with_one_evidence_line()
     ] {
         assert!(present(&db, collection, id).await, "{collection}/{id}");
     }
+    // Standing belongs to the payer across all previously configured scopes.
+    assert_eq!(credit.read(OWNER).await.unwrap(), Default::default());
+    assert_eq!(other_scope.read(OWNER).await.unwrap(), Default::default());
+    assert_eq!(credit.read(OTHER).await.unwrap(), kept);
     // The identity-bearing progress row went with the completing transaction.
     assert!(!present(&db, PROGRESS, id.as_str()).await);
     let evidence = db

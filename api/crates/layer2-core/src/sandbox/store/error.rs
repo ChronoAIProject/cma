@@ -4,6 +4,8 @@ use crate::sandbox::{SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
 pub enum SandboxStoreError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]

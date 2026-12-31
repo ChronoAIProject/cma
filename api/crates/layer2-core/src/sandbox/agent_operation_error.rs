@@ -5,6 +5,8 @@ use crate::RuntimeCapability;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentOperationError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
@@ -89,6 +91,7 @@ impl AgentOperationError {
         match self {
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
+            Self::CreditRestricted => "insufficient_credits",
             Self::ModelFundingUnsupported => "model_funding_unsupported",
             Self::ModelFunding(_) => "model_funding_refused",
             Self::SessionCapacityUnavailable => "session_capacity_unavailable",

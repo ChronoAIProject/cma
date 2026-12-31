@@ -222,11 +222,14 @@ mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
 pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
+mod credit_admission_rules;
+pub(crate) mod credit_stop;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_colors;
 mod sandbox_controls;
+mod sandbox_credit_admission_rules;
 mod sandbox_credentials;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;

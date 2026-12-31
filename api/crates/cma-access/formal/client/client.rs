@@ -3,6 +3,9 @@ use vstd::prelude::*;
 
 include!("checks.rs");
 
+#[path = "credit_interrupt_client.rs"]
+mod credit_interrupt_client;
+
 #[path = "inventory_client.rs"]
 mod inventory_client;
 

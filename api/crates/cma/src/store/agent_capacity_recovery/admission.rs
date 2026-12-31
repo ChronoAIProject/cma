@@ -1,5 +1,6 @@
 //! Exact storage boundary. The caller owns the existing transaction and MUST
 //! abort it on every error; no recovery effect is permitted until commit proof.
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryRequest, RecoveryWork},
@@ -30,6 +31,7 @@ pub(in crate::store) struct AdmissionRequest<'a> {
     pub bootstrap: Option<&'a BootstrapPlan>,
     pub checkpoint_digest: Option<[u8; 32]>,
     pub now: &'a str,
+    pub credit: Option<&'a CreditPreflight>,
 }
 
 pub(in crate::store) struct AdmittedRecovery {
@@ -83,6 +85,10 @@ pub(in crate::store) async fn persist_admission(
     input
         .admission
         .permits(context.agent, &operation, AdmissionKind::CapacityRecovery)?;
+    scope
+        .check_parent_credit(store, context.sandbox, input.credit)
+        .await
+        .map_err(TransactionLogError::Driver)??;
     let prepared = writer_commit::prepare(
         store,
         scope,

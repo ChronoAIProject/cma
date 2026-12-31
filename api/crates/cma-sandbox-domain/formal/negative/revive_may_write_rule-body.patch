@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -65,3 +65,3 @@
+     match status {
+-        SandboxStatus::Paused => true,
++        SandboxStatus::Paused => false,
+         SandboxStatus::Pausing => has_runtime && matches!(phase, Some(OpExecPhase::Executing)),

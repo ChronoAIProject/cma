@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn is_revive_control(command: SandboxControl) -> bool {
+-    matches!(command, SandboxControl::Revive)
++    matches!(command, SandboxControl::Revive | SandboxControl::Pause)
+ }

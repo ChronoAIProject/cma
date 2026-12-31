@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn control_credit_target(command: SandboxControl, status: SandboxStatus) -> bool {
+-    is_revive_control(command) && matches!(status, SandboxStatus::Paused | SandboxStatus::Pausing)
++    is_revive_control(command)
+ }

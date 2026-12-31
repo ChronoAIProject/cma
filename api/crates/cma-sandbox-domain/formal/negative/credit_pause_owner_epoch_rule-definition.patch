@@ -1,0 +1,6 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -29,3 +29,2 @@
+ ) -> bool {
+-    &&& (epoch.is_none() <==> (stored == 0 && has_lease))
+     &&& (stored > 0 ==> epoch == Some(stored))

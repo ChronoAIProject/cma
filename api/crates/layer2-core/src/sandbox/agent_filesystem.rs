@@ -36,6 +36,8 @@ pub use write_target::FileWriteTarget;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentFileError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     RuntimeCapacity(super::RuntimeCapacityError),
     #[error(transparent)]
@@ -109,6 +111,7 @@ pub struct AgentFileService {
     access: Arc<ResourceAccessService>,
     adapter: Arc<dyn SandboxAdapter>,
     runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    runtime_credit: Option<Arc<dyn super::runtime_credit::RuntimeCreditGate>>,
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
@@ -123,6 +126,7 @@ impl AgentFileService {
             access,
             adapter,
             runtime_hydrator: None,
+            runtime_credit: None,
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
@@ -131,6 +135,16 @@ impl AgentFileService {
             computer_recovery: false,
             recovery_desktop_admitted: false,
         })
+    }
+
+    pub fn with_runtime_credit(
+        mut self: Arc<Self>,
+        gate: Option<Arc<dyn super::runtime_credit::RuntimeCreditGate>>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure runtime credit before sharing file service")
+            .runtime_credit = gate;
+        self
     }
 
     pub fn with_runtime_hydrator(
@@ -159,6 +173,7 @@ impl AgentFileService {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
             runtime_hydrator: self.runtime_hydrator.clone(),
+            runtime_credit: self.runtime_credit.clone(),
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
@@ -174,6 +189,7 @@ impl AgentFileService {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
             runtime_hydrator: self.runtime_hydrator.clone(),
+            runtime_credit: self.runtime_credit.clone(),
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation_spec.rs
++++ b/src/owner_pause/interrupt_reservation_spec.rs
+@@ -18,3 +18,3 @@
+     };
+-    matched <==> (payer@ == owner@ && original == candidate && action)
++    matched <==> (original == candidate && action)
+ }

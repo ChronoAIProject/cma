@@ -262,7 +262,7 @@ pub(in crate::store) async fn active_pause_fixture(
     active_pause_fixture_with(store, suffix, |_| {}).await
 }
 
-async fn active_pause_fixture_with(
+pub(in crate::store) async fn active_pause_fixture_with(
     store: &MongoSandboxStore,
     suffix: &str,
     prepare: impl Fn(&mut Agent),

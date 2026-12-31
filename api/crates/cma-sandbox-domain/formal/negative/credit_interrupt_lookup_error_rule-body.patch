@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -126,3 +126,3 @@
+         CreditInterruptLookupFailure::NotFound => CreditInterruptLookupError::NotFound,
+-        CreditInterruptLookupFailure::Corrupt => CreditInterruptLookupError::Corrupt,
++        CreditInterruptLookupFailure::Corrupt => CreditInterruptLookupError::Unavailable,
+         CreditInterruptLookupFailure::Other => CreditInterruptLookupError::Unavailable,

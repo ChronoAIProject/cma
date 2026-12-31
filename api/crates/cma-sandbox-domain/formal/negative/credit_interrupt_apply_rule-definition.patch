@@ -1,0 +1,9 @@
+--- a/src/owner_pause/interrupt_reservation_spec.rs
++++ b/src/owner_pause/interrupt_reservation_spec.rs
+@@ -30,4 +30,4 @@
+ ) -> bool {
+-    &&& ((effect is StagedPending) <==> (result is Existing))
+-    &&& ((effect is StandingUnconfirmed) <==> (result is NotAdmitted))
++    &&& ((effect is StagedPending) <==> (result is Existing || result is NotAdmitted))
++    &&& !(effect is StandingUnconfirmed)
+     &&& ((effect is Corrupt) <==> (result is Missing || result is MissingAfterOutputAdvance))

@@ -27,6 +27,19 @@ impl DesktopService {
             }),
             timing::observe("pre_open_lineage", self.authorize_sandbox(caller, id)),
         )?;
+        if let Some(credit) = &self.credit {
+            credit
+                .require_runtime_credit(&sandbox.owner)
+                .await
+                .map_err(|error| match error {
+                    super::super::runtime_credit::RuntimeCreditRefusal::Restricted => {
+                        DesktopError::CreditRestricted
+                    }
+                    super::super::runtime_credit::RuntimeCreditRefusal::Unavailable => {
+                        DesktopError::AuthorityUnavailable
+                    }
+                })?;
+        }
         self.open_owned(caller, id, sandbox, runtime, authority)
             .await
     }

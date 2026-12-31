@@ -227,7 +227,7 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
         name: 'Check credits in NyxID (opens in a new tab)',
       });
       if (show) {
-        expect(link).toHaveAttribute('href', creditsUrl);
+        expect(link).toHaveAttribute('href', `${creditsUrl}?tab=billing&action=topup`);
         expect(link).toHaveAttribute('target', '_blank');
         expect(link).toHaveAttribute('rel', 'noreferrer noopener');
       } else {

@@ -46,7 +46,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(crate) fn service_grant_failure_is_repairable(&self) -> bool {
+    pub fn service_grant_failure_is_repairable(&self) -> bool {
         self.status == SandboxStatus::Failed
             && self.failure.as_ref().is_some_and(|failure| {
                 failure.class == "service_not_granted"

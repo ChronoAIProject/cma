@@ -5,6 +5,7 @@ impl OperatorError {
         match error {
             SandboxStoreError::Budget(_)
             | SandboxStoreError::AdmissionPaused
+            | SandboxStoreError::CreditRestricted
             | SandboxStoreError::SessionCapacityUnavailable
             | SandboxStoreError::TransactionCleanupCapacityExhausted => {
                 Self::Unavailable(error.to_string())

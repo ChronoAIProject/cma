@@ -3,7 +3,10 @@
 //! act on them.
 use crate::{config::Config, store::MongoStores};
 use axum::Router;
-use cma_auth::auth::{account_notices::IdentityEventIntake, AuthState};
+use cma_auth::auth::{
+    account_notices::{CreditHintSink, IdentityEventIntake},
+    AuthState,
+};
 use cma_trigger::guild_shares::launch::{GuildLaunchOwners, GuildLaunchService};
 
 use layer2_core::account_presence::{AccountPresence, UnaskedAccounts};
@@ -61,8 +64,9 @@ pub(super) fn compose(
     config: &Config,
     stores: &MongoStores,
     launches: Arc<GuildLaunchService>,
+    credit_hints: Option<Arc<dyn CreditHintSink>>,
 ) -> AccountNotices {
-    if !config.guild.identity_events {
+    if !config.guild.identity_events && credit_hints.is_none() {
         return AccountNotices {
             router: Router::new(),
             worker: None,
@@ -74,13 +78,22 @@ pub(super) fn compose(
         Arc::new(stores.sandbox_model.account_notices()),
         recorded.clone(),
     );
-    let owners = GuildLaunchOwners::new(
-        launches,
-        Arc::new(stores.sandbox_model.account_notices()),
-        Arc::new(stores.sandbox_model.guild_launch_ending()),
-    );
+    let intake = match credit_hints.zip(config.credit_stop_service_id.as_ref()) {
+        Some((hints, service_id)) => {
+            intake.with_credit_hints(hints, service_id.clone(), config.guild.identity_events)
+        }
+        None => intake,
+    };
+    let worker = config.guild.identity_events.then(|| AccountNoticeWorker {
+        owners: GuildLaunchOwners::new(
+            launches,
+            Arc::new(stores.sandbox_model.account_notices()),
+            Arc::new(stores.sandbox_model.guild_launch_ending()),
+        ),
+        recorded,
+    });
     AccountNotices {
         router: layer1_public::rest::signed_deliveries::account_notices_router(Arc::new(intake)),
-        worker: Some(AccountNoticeWorker { owners, recorded }),
+        worker,
     }
 }

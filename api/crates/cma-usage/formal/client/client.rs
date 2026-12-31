@@ -2,8 +2,11 @@ mod allocation_midnight;
 mod allocation_revision_chain;
 mod completeness_delivery;
 mod completeness_prefix;
+mod minute_checkpoint;
 mod aggregate_rules;
+mod credit_active_sweep;
 mod checkpoint_sweep;
+mod credit_storage_336;
 mod quantize;
 mod projection;
 mod projection_batch;
@@ -893,3 +896,5 @@ pub fn check_admission_validation() {
 }
 
 }
+
+mod credit_standing;

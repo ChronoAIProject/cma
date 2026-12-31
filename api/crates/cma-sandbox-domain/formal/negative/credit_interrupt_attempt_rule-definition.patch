@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation_spec.rs
++++ b/src/owner_pause/interrupt_reservation_spec.rs
+@@ -15,3 +15,3 @@
+                 step matches CreditInterruptReservationStep::Reserve { attempt: next, source: bound }
+-                    && next as int == previous.attempt as int + 1 && bound == Some(previous.source)
++                    && bound == Some(previous.source)
+             } else {

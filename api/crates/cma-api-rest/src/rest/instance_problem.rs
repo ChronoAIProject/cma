@@ -15,6 +15,7 @@ pub(super) mod configuration_write;
 
 pub enum InstanceProblem {
     AdmissionPaused,
+    CreditRestricted,
     ModelFundingUnsupported,
     ModelFunding(layer2_core::sandbox::model_credit::FundingError),
     RuntimeCapacity(layer2_core::sandbox::RuntimeCapacityError),
@@ -76,6 +77,7 @@ impl InstanceProblem {
             AgentServiceError::Connection(error) => Self::Connection(error),
             AgentServiceError::Budget(reason) => Self::Budget(reason),
             AgentServiceError::AdmissionPaused => Self::AdmissionPaused,
+            AgentServiceError::CreditRestricted => Self::CreditRestricted,
             AgentServiceError::ModelFundingUnsupported => Self::ModelFundingUnsupported,
             AgentServiceError::Forbidden => Self::Forbidden,
             AgentServiceError::ProfileNotFound => Self::AgentProfileNotFound,
@@ -163,6 +165,7 @@ impl From<AgentOperationError> for InstanceProblem {
             AgentOperationError::Connection(error) => Self::Connection(error),
             AgentOperationError::Budget(reason) => Self::Budget(reason),
             AgentOperationError::AdmissionPaused => Self::AdmissionPaused,
+            AgentOperationError::CreditRestricted => Self::CreditRestricted,
             AgentOperationError::ModelFundingUnsupported => Self::ModelFundingUnsupported,
             AgentOperationError::ModelFunding(reason) => Self::ModelFunding(reason),
             AgentOperationError::SessionCapacityUnavailable => Self::SessionCapacityUnavailable,
@@ -239,6 +242,7 @@ impl IntoResponse for InstanceProblem {
             Self::RuntimeCapacity(capacity) => return super::problems::runtime_capacity(*capacity),
             Self::HistoryExport(error) => return super::agent_history::problem(*error),
             Self::AdmissionPaused => return super::admission_problem::paused(),
+            Self::CreditRestricted => return super::instances_problem::HierarchyProblem::CreditRestricted.into_response(),
             Self::ModelFundingUnsupported => crate::model_funding_problem::projection(
                 layer2_core::sandbox::model_credit::FundingError::Unsupported,
             ),

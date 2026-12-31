@@ -1,0 +1,8 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -218,2 +218,5 @@
+         StandingRead::Cached(_) => {
++            if fresh && matches!(last.state, CreditState::Restricted) {
++                return StartDecision::Refuse;
++            }
+             if fresh && !resume && !matches!(last.state, CreditState::Restricted) {

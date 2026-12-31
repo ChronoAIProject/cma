@@ -5,6 +5,7 @@ mod owner_grant_fence_client;
 mod account_access_client;
 #[path = "notification_credential_client.rs"]
 mod notification_credential_client;
+mod credit_hint_client;
 
 #[path = "service_connection_client.rs"]
 mod service_connection_client;

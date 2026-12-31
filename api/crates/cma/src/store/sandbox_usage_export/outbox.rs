@@ -1,4 +1,5 @@
 use super::{records::hash, *};
+use layer2_core::SubjectId;
 
 /// The retained producer bytes are the transport input, including on retry.
 #[derive(Clone, Debug)]
@@ -10,6 +11,7 @@ pub(crate) struct FrozenUsageEvent {
     pub digest: String,
     pub produced_at_ms: u64,
     pub payload: Vec<u8>,
+    pub receipt_payer: Option<(String, SubjectId)>,
 }
 
 impl FrozenUsageEvent {
@@ -52,6 +54,11 @@ impl FrozenUsageEvent {
         {
             return Err(corrupt());
         }
+        let owner = &value["owner_ref"];
+        let receipt_payer = owner["issuer"]
+            .as_str()
+            .zip(owner["subject"].as_str())
+            .map(|(issuer, subject)| (issuer.to_owned(), SubjectId::new(subject)));
         Ok(Self {
             event_id: event_id.into(),
             stream_id: stream_id.into(),
@@ -60,6 +67,7 @@ impl FrozenUsageEvent {
             digest,
             produced_at_ms,
             payload: payload.clone(),
+            receipt_payer,
         })
     }
 }

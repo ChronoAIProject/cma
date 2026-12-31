@@ -1,6 +1,7 @@
 import {
   ApiError,
   SandboxFundingError,
+  isCreditStopRefusal,
   ProtocolError,
   type Cma,
   type V2ResponseReceipt,
@@ -281,6 +282,7 @@ async function submit(
           (input.afterTurnSequence !== undefined && unsupportedTurnCondition(error)))) ||
         (error.status === 409 && error.code === 'agent_command_not_admissible') ||
         isModelBudgetRefusal(error) ||
+        isCreditStopRefusal(error) ||
         error instanceof SandboxFundingError)
     )
       journal.refused(input.key);

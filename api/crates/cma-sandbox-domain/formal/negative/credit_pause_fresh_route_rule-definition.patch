@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -22,4 +22,2 @@
+     &&& ((route is TargetChanged) <==> !owner)
+-    &&& ((route is PendingDrain) <==> (owner && !eligible))
+-    &&& ((route is Stage) <==> (owner && eligible))
+ }

@@ -38,6 +38,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     cma_notifications::rules::NOTIFICATION_COMMANDS,
     cma_notifications::rules::NOTIFICATION_USER_STATE,
     cma_notifications::rules::NOTIFICATION_RECEIPTS,
+    cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
     crate::store::guild_events::COLLECTION,
     crate::store::guild_registrations::COLLECTION,
     crate::store::guild_runs::COLLECTION,

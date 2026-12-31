@@ -6,6 +6,7 @@ pub mod audit;
 mod authority;
 pub mod binding;
 mod context;
+pub mod credit_interrupt;
 pub mod deferred_standing;
 pub mod inventory_memberships;
 pub mod inventory_rules;

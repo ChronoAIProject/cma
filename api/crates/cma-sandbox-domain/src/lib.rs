@@ -18,6 +18,7 @@ mod execution_phase;
 pub mod home_backup;
 pub mod key_expiry;
 pub mod lease;
+pub mod owner_pause;
 pub mod pause;
 pub mod placement;
 pub mod readiness;

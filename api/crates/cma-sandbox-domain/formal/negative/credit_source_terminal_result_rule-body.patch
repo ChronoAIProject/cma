@@ -1,0 +1,7 @@
+--- a/src/owner_pause/source_terminal.rs
++++ b/src/owner_pause/source_terminal.rs
+@@ -29,3 +29,3 @@
+     match evidence {
+-        Ok(verified) => verified,
++        Ok(_) => Ok(true),
+         Err(CreditSourceEvidenceError::Apply(error)) => Err(error),

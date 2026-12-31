@@ -3,6 +3,8 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
 
+#[path = "command_revival_tests/credit_standing.rs"]
+mod credit_standing;
 #[path = "command_revival_tests/expiry.rs"]
 mod expiry;
 #[path = "command_revival_tests/rollback.rs"]

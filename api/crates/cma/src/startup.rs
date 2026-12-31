@@ -275,6 +275,9 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
             }
         }));
     }
+    if let Some(worker) = composition.credit_refresh {
+        shutdown.push("credit_standing_refresh", worker.spawn(shutdown.subscribe()));
+    }
     if let Some(worker) = composition.guild_work.registrations {
         shutdown.push("guild_registrations", worker.spawn(shutdown.subscribe()));
     }

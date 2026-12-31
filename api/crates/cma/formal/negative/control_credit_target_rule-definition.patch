@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result <==> (command is Revive && (status is Paused || status is Pausing))
++    result <==> command is Revive
+ }
