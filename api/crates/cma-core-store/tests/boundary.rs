@@ -789,6 +789,15 @@ mod writer_link;
 #[path = "boundary/writer_projection_custody.rs"]
 mod writer_projection_custody;
 
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
+
+#[path = "boundary/reopen_receipt.rs"]
+mod reopen_receipt;
+
+#[path = "boundary/retirement_child_fence.rs"]
+mod retirement_child_fence;
+
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 

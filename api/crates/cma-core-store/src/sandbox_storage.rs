@@ -4,11 +4,14 @@ pub mod event_records;
 mod event_retry;
 pub mod event_rules;
 pub mod executing_home_recovery;
+pub mod inactivity_precheck;
 pub mod image_update_dispatch;
 pub mod open_reply_loss;
 pub mod operation_readback;
 pub mod receiver_incarnation_readback;
 mod records;
+pub mod reopen_receipt;
+pub mod retirement_child_fence;
 pub mod retirement_receipt;
 mod topology;
 

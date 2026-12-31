@@ -694,6 +694,9 @@ mod stop_settlement_client;
 mod writer_link_client;
 mod writer_projection_custody_client;
 
+mod inactivity_precheck_client;
+mod reopen_receipt_client;
+mod retirement_child_fence_client;
 mod retirement_receipt_client;
 
 mod command_review_projection_client;

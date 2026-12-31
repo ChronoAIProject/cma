@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -52,3 +52,2 @@
+         &&& operation@ == canonical@
+-        &&& (admitted is None || admitted == Some(fence))
+         &&& (lease matches Some(current) && {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -121,3 +121,3 @@
+     if lease.operation == operation {
+-        lease.revive && lease.origin == fence
++        lease.revive && lease.origin > fence
+     } else {

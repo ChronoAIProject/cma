@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -167,3 +167,3 @@
+     &&& plan.kind.0@ == "origin_type"@ && plan.kind.1@ == "lifecycle"@
+-    &&& plan.operation.0@ == "origin_operation_id"@ && plan.operation.1@ == operation@
++    &&& plan.operation.0@ == "origin_operation_id"@
+     &&& plan.projection@[0]@ == "_id"@ && plan.projection@[1]@ == "document_schema_version"@

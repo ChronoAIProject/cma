@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -148,3 +148,3 @@
+ ) -> bool {
+-    if admitted.is_some()
++    if admitted.is_none()
+         || history.generation == 0

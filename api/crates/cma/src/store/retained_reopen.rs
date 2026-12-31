@@ -26,7 +26,7 @@ pub(in crate::store) mod mongo_fixtures;
 mod mongo_tests;
 mod suspended;
 mod transaction;
-const FIELD: &str = "retained_reopen_receipt_v1";
+use cma_core_store::sandbox_storage::reopen_receipt::RECEIPT_FIELD as FIELD;
 
 pub(super) use history::{indexes as receipt_indexes, read as read_history, read_for_service};
 pub(super) use suspended::{admit_suspended, replay};

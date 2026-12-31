@@ -1376,6 +1376,58 @@ items = [
     "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode retained Sandbox reopen receipts and check their original operation authority."
+items = [
+    "sandbox_storage::reopen_receipt",
+    "sandbox_storage::reopen_receipt::ADMITTED_FENCE_FIELD",
+    "sandbox_storage::reopen_receipt::OPERATION_PREFIX",
+    "sandbox_storage::reopen_receipt::RECEIPT_FIELD",
+    "sandbox_storage::reopen_receipt::admitted_fence",
+    "sandbox_storage::reopen_receipt::numbered_fence",
+    "sandbox_storage::reopen_receipt::operation_id",
+    "sandbox_storage::reopen_receipt::read_receipt",
+    "sandbox_storage::reopen_receipt::rules",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::canonical",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::generation",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::next_authority",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::operation",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::parent_revision",
+    "sandbox_storage::reopen_receipt::rules::HistoricalAuthority::receipt_revision",
+    "sandbox_storage::reopen_receipt::rules::InvalidStoredFence",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::accepted_at",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::key",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::owner",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::predecessor",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::result",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::revision",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::sandbox",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::snapshot",
+    "sandbox_storage::reopen_receipt::rules::ReceiptEnvelope::version",
+    "sandbox_storage::reopen_receipt::rules::ReceiptLease",
+    "sandbox_storage::reopen_receipt::rules::ReceiptLease::operation",
+    "sandbox_storage::reopen_receipt::rules::ReceiptLease::origin",
+    "sandbox_storage::reopen_receipt::rules::ReceiptLease::revive",
+    "sandbox_storage::reopen_receipt::rules::ReceiptParent",
+    "sandbox_storage::reopen_receipt::rules::ReceiptParent::owner",
+    "sandbox_storage::reopen_receipt::rules::ReceiptParent::revision",
+    "sandbox_storage::reopen_receipt::rules::ReceiptParent::sandbox",
+    "sandbox_storage::reopen_receipt::rules::StoredFence",
+    "sandbox_storage::reopen_receipt::rules::StoredFence::Absent",
+    "sandbox_storage::reopen_receipt::rules::StoredFence::Long",
+    "sandbox_storage::reopen_receipt::rules::StoredFence::Other",
+    "sandbox_storage::reopen_receipt::rules::reopen_decimal",
+    "sandbox_storage::reopen_receipt::rules::reopen_envelope",
+    "sandbox_storage::reopen_receipt::rules::reopen_historical_authority",
+    "sandbox_storage::reopen_receipt::rules::reopen_numbered_authority",
+    "sandbox_storage::reopen_receipt::rules::reopen_numbered_suffix",
+    "sandbox_storage::reopen_receipt::rules::stored_reopen_fence",
+    "sandbox_storage::reopen_receipt::validate_receipt",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

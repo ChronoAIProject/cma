@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -44,3 +44,3 @@
+         PauseStatus::Active => honours_keep_alive && row.always_on == Some(true),
+-        PauseStatus::Pausing => false,
++        PauseStatus::Pausing => true,
+         PauseStatus::Other => {
