@@ -184,6 +184,25 @@ async fn revive_replays_a_dispatched_boot_without_resuming_again() {
     );
 
     let port = RecordResume {
+        replay_permit: true,
+        dispatch: Some("new boot"),
+        failure: Some("inspect pinned boot"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Err("inspect pinned boot")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "read persisted dispatch",
+            "inspect pinned boot",
+        ],
+    );
+
+    let port = RecordResume {
         stopped_predecessor: true,
         failure: Some("check current placement"),
         ..RecordResume::default()
@@ -413,6 +432,35 @@ async fn revive_rollback_requires_physical_absence() {
 
     port.resume = Confirmed::Replayed(Some("retained Resume"));
     port.original_stopped = false;
+    *port.replacement_stopped.lock().unwrap() = true;
+    assert_eq!(stop_revive(&port, "original").await, Ok(Some("replacement")));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
+            "verify replacement",
+        ],
+    );
+
+    *port.replacement_stopped.lock().unwrap() = false;
+    port.reserve = false;
+    assert_eq!(stop_revive(&port, "original").await, Ok(None));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
+            "verify replacement",
+            "reserve rollback Suspend",
+        ],
+    );
+
+    port.reserve = true;
     port.placed = false;
     assert_eq!(stop_revive(&port, "original").await, Ok(None));
     assert_eq!(

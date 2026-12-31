@@ -208,6 +208,6 @@ impl ScopedTimeout<'_> {
             doc! {"$set": pin},
         )
         .await?;
-        Ok(startup_write_witness(Confirmed::from(transition), witness))
+        Ok(startup_write_witness(confirmed_transition(transition), witness))
     }
 }

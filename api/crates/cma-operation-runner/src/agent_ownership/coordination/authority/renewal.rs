@@ -112,7 +112,10 @@ impl Authority {
         &self,
         until: Instant,
     ) -> Result<(), OwnershipError> {
-        let operation = self.renewal.lock().unwrap().clone();
+        let operation = {
+            let retained = self.renewal.lock().unwrap();
+            Option::clone(&*retained)
+        };
         let Some(operation) = operation else {
             return Ok(());
         };
@@ -138,7 +141,10 @@ impl Authority {
         &self,
         until: Instant,
     ) -> Result<(), OwnershipError> {
-        let operation: Option<Arc<LeaseWrite>> = self.renewal.lock().unwrap().clone();
+        let operation = {
+            let retained = self.renewal.lock().unwrap();
+            Option::clone(&*retained)
+        };
         if let Some(operation) = operation {
             operation.abort_until(until).await?;
             if let Some(lease) = renewal_abort(operation.completed())? {
@@ -148,7 +154,7 @@ impl Authority {
         Ok(())
     }
 
-    // formal: core — Validate the selected lease and render the exact legacy error for the other-operation plan. | agent_ownership::renewal_settlement::renewal_reply
+    // formal: core — Apply renewal_receipt to the selected lease and render the exact legacy error for the other-operation plan. | ownership::renewal_receipt
     fn apply_renewal_reply(
         &self,
         reply: RenewalReply<OwnershipLease>,

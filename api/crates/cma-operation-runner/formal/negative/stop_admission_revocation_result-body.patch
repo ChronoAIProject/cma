@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -40,3 +40,3 @@
+     if contains_failures {
+-        Some("manager_drain")
++        Some("manager_failure")
+     } else {

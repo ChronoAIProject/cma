@@ -5,6 +5,41 @@ use cma_sandbox_domain::ownership::Membership;
 
 verus! {
 
+pub fn check_signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)) {
+    let positive = signed_duration_difference_ns((2, 1), (1, 2));
+    let negative = signed_duration_difference_ns((1, 2), (2, 1));
+    assert(positive == 999_999_999 && negative == -999_999_999); // checks signed_duration_difference_ns_result with check_signed_duration_difference_ns in ownership::lease_span_is_strictly_positive
+    let observed = signed_duration_difference_ns(ahead, behind);
+    assert(ahead == behind ==> observed == 0);
+}
+
+pub fn check_transport_observation_scope<E>(observed: Option<Result<(), E>>) {
+    let missing = transport_observation_result::<u8>(None);
+    let refused = transport_observation_result(Some(Err(13u8)));
+    assert(missing is Ok && refused == Err(13u8)); // checks transport_observation_scope_result with check_transport_observation_scope in ownership::observation_requires_exact_identity_and_room
+    let ghost supplied = observed;
+    let result = transport_observation_result(observed);
+    assert(result matches Err(error) ==> supplied == Some(Err(error)));
+}
+
+pub fn check_heartbeat_attempt_admission(final_attempted: bool, remaining: Option<i128>) {
+    let latched = heartbeat_attempt_admission(true, None);
+    let at_deadline = heartbeat_attempt_admission(false, Some(0));
+    let live = heartbeat_attempt_admission(false, Some(1));
+    assert(latched is Refuse && at_deadline is Refuse && live == HeartbeatAttemptAdmission::Live(1)); // checks heartbeat_attempt_admission_result with check_heartbeat_attempt_admission in ownership::heartbeat_write_window_keeps_exact_retry_room
+    let result = heartbeat_attempt_admission(final_attempted, remaining);
+    assert(result is ReadSpan <==> !final_attempted && remaining is None);
+}
+
+pub fn check_heartbeat_retry_wake_bound(proposed: i128, window: i128) {
+    let past = heartbeat_retry_wake_bound(-1, 1);
+    let limit = heartbeat_retry_wake_bound(2, 1);
+    let tie = heartbeat_retry_wake_bound(1, 1);
+    assert(past is Now && limit is FinalWindow && tie is Proposed); // checks heartbeat_retry_wake_bound_result with check_heartbeat_retry_wake_bound in ownership::heartbeat_transient_retry_respects_cutoff_and_latch
+    let result = heartbeat_retry_wake_bound(proposed, window);
+    assert(result is Now <==> proposed <= 0 || window <= 0);
+}
+
 pub fn check_serving_member_expiry() {
     let member = cma_sandbox_domain::ownership::Member {
         instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,
@@ -185,6 +220,28 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     let decision = acquired_custody(acquired, retained, receiver);
     assert(retained matches Some(epoch) && acquired <= epoch ==> decision is KeepRetained);
     assert(decision is RemoveSuperseded ==> (receiver matches Some(epoch) && epoch > acquired));
+}
+
+pub fn check_next_acquisition_publication<Deadline>(deadline: Option<Deadline>, facts: AcquisitionPublicationObservations) {
+    let live = AcquisitionPublicationObservations {
+        allowed: true, owner_remaining_ns: Some(1), member_remaining_ns: Some(1),
+        draining: Some(false), failed: Some(false), dependency_held: Some(false), skipped_heartbeats: Some(0),
+    };
+    let expired = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { owner_remaining_ns: Some(0), ..live });
+    assert(expired == AcquisitionPublication::Refuse(AcquisitionRefusal::OwnerExpired));
+    let accepted = next_acquisition_publication(Some(19u64), live);
+    assert(accepted == AcquisitionPublication::Publish(19u64));
+    let unsampled = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { draining: None, dependency_held: Some(true), ..live });
+    assert(unsampled == AcquisitionPublication::SampleDraining); // checks next_acquisition_publication_result with check_next_acquisition_publication in ownership::next_acquisition_publication_reports_the_first_refusal
+    let skipped = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { skipped_heartbeats: Some(1), ..live });
+    assert(skipped == AcquisitionPublication::Refuse(AcquisitionRefusal::HeartbeatSkipped));
+    let ghost confirmed_until = deadline;
+    let decision = next_acquisition_publication(deadline, facts);
+    assert(decision matches AcquisitionPublication::Publish(until) ==>
+        confirmed_until == Some(until) && (facts.owner_remaining_ns matches Some(remaining) && remaining > 0));
+    assert(decision is Publish ==> facts.skipped_heartbeats == Some(0) && facts.failed == Some(false));
+    assert(decision matches AcquisitionPublication::SampleOwner(until) ==>
+        confirmed_until == Some(until) && facts.allowed && facts.owner_remaining_ns is None);
 }
 
 pub fn check_acquisition_publication<Deadline>(deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts) {

@@ -21,6 +21,8 @@ pub mod settlement_rules;
 pub mod effect_owner_rules;
 pub mod failure_record;
 pub mod handoff_rules;
+#[cfg(any(test, feature = "test-support"))]
+pub use coordination::test_support;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_receipt;
 pub mod heartbeat_retry;
@@ -41,6 +43,7 @@ pub mod owner_observation;
 mod policy;
 pub mod provenance;
 pub mod receiver_binding;
+pub mod receiver_containment;
 pub mod record_rules;
 pub mod records;
 pub mod renewal_diagnostics;
@@ -77,11 +80,14 @@ pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const MAX_SANDBOX_LIFECYCLE_AGENTS: usize = 256;
 
-// formal: blocked — Express Tokio deadlines as a signed nanosecond span for the runner rules. | first_write_reserve_and_final_latch_use_exact_deadlines
+// formal: blocked — Sample both saturating Tokio durations and apply signed_duration_difference_ns to their exact seconds and fractional nanoseconds. | ownership::lease_span_is_strictly_positive
 pub fn remaining_ns(deadline: Instant, sample: Instant) -> i128 {
-    let ahead = deadline.saturating_duration_since(sample).as_nanos() as i128;
-    let behind = sample.saturating_duration_since(deadline).as_nanos() as i128;
-    ahead - behind
+    let ahead = deadline.saturating_duration_since(sample);
+    let behind = sample.saturating_duration_since(deadline);
+    crate::ownership::signed_duration_difference_ns(
+        (ahead.as_secs(), ahead.subsec_nanos()),
+        (behind.as_secs(), behind.subsec_nanos()),
+    )
 }
 
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]

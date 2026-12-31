@@ -1,0 +1,7 @@
+--- a/src/manager_renewal.rs
++++ b/src/manager_renewal.rs
+@@ -29,3 +29,3 @@
+ pub fn renewal_stop(phase: &'static str, draining: bool) -> Result<(), RenewalFailure> {
+-    if draining {
++    if !draining {
+         Ok(())

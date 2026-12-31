@@ -1,0 +1,309 @@
+//! Receiver retirement timing and ownership cleanup.
+
+use crate::agent_ownership::{Authority, OwnershipCoordinator, OwnershipError, OwnershipToken, RetirementIntent};
+use crate::ownership::same_owner;
+use crate::receiver::{
+    cooperative_retirement_eligible, receiver_retry_batch, retirement_grace_elapsed,
+    retirement_timer_action, PresentReceiver, RetirementTimerAction, RETRIES_PER_PASS,
+};
+use crate::receiver_maintenance::{cooperative_handoff_blocked, inactive_retirement_eligible};
+use crate::retirement::{inactive_handoff, InactiveHandoff, InactiveRetirementPort};
+use cma_types::AgentId;
+use futures_util::{stream, StreamExt};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("containment_spec.rs");
+
+#[derive(Default)]
+pub struct IntentTimes {
+    entries: BTreeMap<AgentId, Timers>,
+}
+
+struct Timers {
+    token: OwnershipToken,
+    cooperative: Option<Instant>,
+    inactive: Option<Instant>,
+}
+
+impl IntentTimes {
+    // formal: core — Read the runtime authority, then carry the timer action through the token map and Tokio clock. | receiver::retirement_timer_action
+    pub fn eligible(
+        &mut self,
+        authority: &Authority,
+        intent: RetirementIntent,
+        observed: bool,
+    ) -> bool {
+        match retirement_timer_action(authority.is_current(), observed) {
+            RetirementTimerAction::Preserve => false,
+            RetirementTimerAction::Clear => {
+                *self.timer(&authority.token, intent) = None;
+                false
+            }
+            RetirementTimerAction::Measure => {
+                let timer = self.timer(&authority.token, intent);
+                retirement_grace_elapsed(timer.get_or_insert_with(Instant::now).elapsed().as_secs())
+            }
+        }
+    }
+
+    // formal: core — Replace both timers only after the exact owner changes. | ownership::same_owner
+    fn timer(&mut self, token: &OwnershipToken, intent: RetirementIntent) -> &mut Option<Instant> {
+        let timers = self
+            .entries
+            .entry(token.agent_id.clone())
+            .or_insert_with(|| Timers::new(token));
+        if !same_owner(timers.token.identity(), token.identity()) {
+            *timers = Timers::new(token);
+        }
+        match intent {
+            RetirementIntent::Cooperative => &mut timers.cooperative,
+            RetirementIntent::Inactive => &mut timers.inactive,
+        }
+    }
+
+    // formal: core — Remove timing only for the exact completed owner. | ownership::same_owner
+    pub fn remove(&mut self, token: &OwnershipToken) {
+        if self
+            .entries
+            .get(&token.agent_id)
+            .is_some_and(|entry| same_owner(entry.token.identity(), token.identity()))
+        {
+            self.entries.remove(&token.agent_id);
+        }
+    }
+
+    // formal: core — Keep timer entries that still belong to the observed ownership set. | ownership::same_owner
+    pub fn retain(&mut self, owned: &[Arc<Authority>]) {
+        self.entries.retain(|_, entry| {
+            owned.iter().any(|authority| {
+                same_owner(authority.token.identity(), entry.token.identity())
+            })
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    // formal: core — Seed only the selected exact-owner timer in a fixture. | ownership::same_owner
+    pub fn seed_elapsed(&mut self, token: &OwnershipToken, intent: RetirementIntent) {
+        *self.timer(token, intent) = Some(Instant::now() - Duration::from_secs(61));
+    }
+}
+
+impl Timers {
+    // formal: no decision — Initialize both timers for the supplied token.
+    fn new(token: &OwnershipToken) -> Self {
+        Self {
+            token: token.clone(),
+            cooperative: None,
+            inactive: None,
+        }
+    }
+}
+
+/// Evaluate a live cooperative candidate or the elapsed absence of an Agent.
+/// The inner option is the active turn of a present Agent.
+// formal: core — Use the timer sample first and recheck present authority before observing active work. | receiver::cooperative_retirement_eligible
+pub fn cooperative_eligibility(
+    timing: &Mutex<IntentTimes>,
+    authority: &Authority,
+    active_turn: Option<Option<u64>>,
+) -> bool {
+    let missing_elapsed = timing.lock().unwrap().eligible(
+        authority,
+        RetirementIntent::Cooperative,
+        active_turn.is_none(),
+    );
+    let present = active_turn.map(|turn| {
+        let current = authority.is_current();
+        PresentReceiver {
+            current,
+            work_blocked: current && cooperative_handoff_blocked(authority.active_work_count(), turn),
+        }
+    });
+    cooperative_retirement_eligible(missing_elapsed, present)
+}
+
+/// The effects admitted after checking an observed candidate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementStart {
+    Keep,
+    Inactive,
+    ReleaseDisplacedThenCooperate,
+}
+
+/// Cooperative retirement first settles a displaced operation lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_start_result(eligible, intent, result)))]
+pub fn retirement_start(eligible: bool, intent: RetirementIntent) -> RetirementStart {
+    if !eligible {
+        return RetirementStart::Keep;
+    }
+    match intent {
+        RetirementIntent::Inactive => RetirementStart::Inactive,
+        RetirementIntent::Cooperative => RetirementStart::ReleaseDisplacedThenCooperate,
+    }
+}
+
+pub trait ContainmentRetirementPort: InactiveRetirementPort<Authority = Authority> {
+    fn cooperative_eligible(
+        &self,
+        authority: &Authority,
+        agent: Option<&Self::AgentSnapshot>,
+    ) -> bool;
+
+    fn release_displaced(
+        &self,
+        authority: &Authority,
+        agent: Option<&Self::AgentSnapshot>,
+    ) -> impl Future<Output = ()> + Send;
+}
+
+// formal: core — Service cancelled and live receiver custody concurrently with acquisition polling. Apply the exact selected start and detach only after admission. | containment::retirement_start
+pub async fn service_retirements<Port: ContainmentRetirementPort>(
+    port: &Port,
+    coordinator: &OwnershipCoordinator,
+    cursor: &AtomicUsize,
+    hints: Vec<Arc<Authority>>,
+) -> Result<(), OwnershipError> {
+    let owned = coordinator.owned().await;
+    port.retain_timings(&owned);
+    let pending = coordinator.cancelled_receivers().await;
+    let cleanup = stream::iter(pending)
+        .map(|authority| async move {
+            port.detach_owner(&authority);
+            let receipt = coordinator.retirement_background(&authority).await;
+            match inactive_handoff(receipt.map(|settlement| settlement.is_some())) {
+                InactiveHandoff::ClearTiming => port.clear_timing(&authority),
+                InactiveHandoff::KeepTiming => {}
+                InactiveHandoff::Contain(error) => authority.log_retirement_pending(&error),
+            }
+        })
+        .buffer_unordered(RETRIES_PER_PASS)
+        .collect::<()>();
+    let discovery = async {
+        let cursor = cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
+        let ordered = receiver_retry_batch(cursor, owned.len()).into_iter().flat_map(|plan| {
+            let (earlier, later) = owned.split_at(plan.start);
+            later.iter().chain(earlier).take(plan.count)
+        });
+        let inspections = ordered
+            .map(|authority| (authority.clone(), RetirementIntent::Inactive))
+            .chain(
+                hints.into_iter().take(RETRIES_PER_PASS)
+                    .map(|authority| (authority, RetirementIntent::Cooperative)),
+            );
+        stream::iter(inspections)
+            .map(|(authority, intent)| async move {
+                if !authority.is_current() {
+                    return;
+                }
+                let observed = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    port.read_agent(port.agent_id(&authority)),
+                ).await;
+                let Ok(Ok(agent)) = observed else {
+                    return;
+                };
+                let eligible = match intent {
+                    RetirementIntent::Inactive => {
+                        let inactive = agent.as_ref().is_none_or(|agent| {
+                            inactive_retirement_eligible(port.retirement_facts(agent))
+                        });
+                        port.retirement_due(&authority, inactive)
+                    }
+                    RetirementIntent::Cooperative => port.cooperative_eligible(&authority, agent.as_ref()),
+                };
+                let intent = match retirement_start(eligible, intent) {
+                    RetirementStart::Keep => return,
+                    RetirementStart::Inactive => RetirementIntent::Inactive,
+                    RetirementStart::ReleaseDisplacedThenCooperate => {
+                        port.release_displaced(&authority, agent.as_ref()).await;
+                        RetirementIntent::Cooperative
+                    }
+                };
+                match authority.begin_retirement(intent) {
+                    Ok(()) => port.detach_owner(&authority),
+                    Err(error) => authority.log_retirement_pending(&error),
+                }
+            })
+            .buffer_unordered(RETRIES_PER_PASS)
+            .collect::<()>()
+            .await;
+    };
+    let (_, _, acquisitions) =
+        tokio::join!(cleanup, discovery, coordinator.poll_acquisitions());
+    acquisitions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_ownership::PROTOCOL_VERSION;
+
+    #[tokio::test(start_paused = true)]
+    async fn intent_timers_clear_independently_and_admit_at_the_exact_grace() {
+        let authority = Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("agent".into()),
+                instance_id: "manager".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            Instant::now() + Duration::from_secs(240),
+        );
+        let mut times = IntentTimes::default();
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(!times.eligible(&authority, RetirementIntent::Cooperative, true));
+
+        tokio::time::advance(Duration::from_secs(30) - Duration::from_nanos(1)).await;
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        tokio::time::advance(Duration::from_nanos(1)).await;
+        assert!(times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(times.eligible(&authority, RetirementIntent::Cooperative, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+
+        let inactive = times.entries[&authority.token.agent_id].inactive;
+        assert!(inactive.is_some());
+        authority.revoke();
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
+        assert_eq!(times.entries[&authority.token.agent_id].inactive, inactive);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_completion_cannot_clear_successor_intent_timing() {
+        let old = Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("agent".into()),
+                instance_id: "manager".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            Instant::now() + Duration::from_secs(120),
+        );
+        let mut token = old.token.clone();
+        token.epoch += 1;
+        let next = Authority::new(token, Instant::now() + Duration::from_secs(120));
+        let mut times = IntentTimes::default();
+        assert!(!times.eligible(&old, RetirementIntent::Inactive, true));
+        tokio::time::advance(Duration::from_secs(50)).await;
+        assert!(!times.eligible(&next, RetirementIntent::Inactive, true));
+        times.remove(&old.token);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(times.eligible(&next, RetirementIntent::Inactive, true));
+        times.remove(&next.token);
+        assert!(times.entries.is_empty());
+    }
+}

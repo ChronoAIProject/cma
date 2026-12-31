@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -71,3 +71,3 @@
+                 || outcome == LeaseWriteOutcome::ReconciledAcquisition(None))
+-            && (remove_slot <==> !retained || receiver is Some),
++            && (!retained ==> remove_slot),
+         AcquisitionSettlement::NotIssued { error, remove_slot } =>

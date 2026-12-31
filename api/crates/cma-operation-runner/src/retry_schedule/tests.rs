@@ -72,6 +72,13 @@ fn recovery_expiry_eviction_and_restart_only_remove_advisory_history() {
     let (mut disabled, _) = fixture(0, Duration::ZERO);
     assert_eq!(disabled.failed(1), (0, Duration::ZERO));
     assert!(disabled.entries.is_empty());
+
+    let (mut tied, _) = fixture(2, Duration::ZERO);
+    tied.failed(2);
+    tied.failed(1);
+    tied.failed(3);
+    assert!(!tied.contains(&1));
+    assert!(tied.contains(&2) && tied.contains(&3));
 }
 
 #[test]

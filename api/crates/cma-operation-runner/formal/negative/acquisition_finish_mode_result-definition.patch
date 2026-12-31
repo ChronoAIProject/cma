@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    result is Poll <==> skip_busy_agents
++    skip_busy_agents ==> result is Poll
+ }

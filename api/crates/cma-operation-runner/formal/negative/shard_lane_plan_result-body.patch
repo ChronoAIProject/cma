@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -97,3 +97,3 @@
+         ShardLanePlan::Quiet
+-    } else if current > previous && current - previous > 1 {
++    } else if current > previous && current - previous >= 1 {
+         ShardLanePlan::Wake

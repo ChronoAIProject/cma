@@ -1,5 +1,29 @@
 verus! {
 
+pub open spec fn batch_commit_action_result<E>(
+    outcome: Result<BatchCommitAcknowledged<E>, BatchCommitUnacknowledged<E>>,
+    result: BatchCommitAction<E>,
+) -> bool {
+    match result {
+        BatchCommitAction::Committed => outcome == Ok(BatchCommitAcknowledged::Committed),
+        BatchCommitAction::Retry(error) => outcome == Ok(BatchCommitAcknowledged::Retry(error)),
+        BatchCommitAction::ReadBack(error) => outcome == Err(BatchCommitUnacknowledged::Unknown(error)),
+        BatchCommitAction::Fail(error) => outcome == Err(BatchCommitUnacknowledged::Failed(error)),
+    }
+}
+
+pub open spec fn batch_renewal_final_result<Leases>(
+    observed: Result<Result<RenewalBatchReceipt<Leases>, OwnershipError>, ()>,
+    result: BatchRenewalFinal<Leases>,
+) -> bool {
+    match result {
+        BatchRenewalFinal::TimedOut => observed is Err,
+        BatchRenewalFinal::Rejected(error) => observed == Ok(Err(error)),
+        BatchRenewalFinal::PartialMatchAborted => observed == Ok(Ok(RenewalBatchReceipt::PartialMatchAborted)),
+        BatchRenewalFinal::Confirmed(leases) => observed == Ok(Ok(RenewalBatchReceipt::Committed(leases))),
+    }
+}
+
 pub open spec fn batch_commit_readback_result<E, R>(
     commit_error: E, observed: Result<bool, R>, result: Result<Option<E>, R>,
 ) -> bool {

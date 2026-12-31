@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    &&& (result is WaitForActivation <==> !registered && observed is None)
++    &&& (result is WaitForActivation ==> !registered && observed is None)
+     &&& (result is CompleteUnregistered <==> !registered && (observed matches Some(slot) && *slot is Some))

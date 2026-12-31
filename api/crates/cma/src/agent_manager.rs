@@ -1,16 +1,25 @@
 //! One participating process: renew, rebalance, revoke receivers, then release.
+#[path = "agent_manager/containment_port.rs"]
 mod containment;
-mod drain;
+#[cfg(all(test, unix))]
+mod drain {
+    #[tokio::test]
+    #[ignore = "helper invoked only by sigterm_publishes_draining_before_handoff_and_exits_within_25s"]
+    async fn drain_sigterm_child() {
+        super::drain_contained_mongo_tests::run_sigterm_child().await;
+    }
+}
+#[path = "agent_manager/drain_port.rs"]
 mod drain_contained;
 #[cfg(test)]
 mod drain_contained_mongo_tests;
-mod receiver_containment;
 #[cfg(test)]
-pub(crate) use drain::handoff as drain_receiver_for_test;
+pub(crate) use cma_operation_runner::legacy_drain::handoff as drain_receiver_for_test;
 pub(crate) use cma_operation_runner::receiver::DrainCause;
 #[path = "agent_manager/maintenance_port.rs"]
 mod maintenance;
 pub(crate) mod relay;
+#[path = "agent_manager/renewal_port.rs"]
 mod renewal;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;
@@ -19,8 +28,11 @@ use crate::{
     sandbox::LiveAgentRegistry,
     store::MongoSandboxStore,
 };
+use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::manager_registration_plan;
-use cma_operation_runner::drain_episode::DrainEpisode;
+use cma_operation_runner::containment::IntentTimes;
+use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
+use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
 #[cfg(test)]
 use layer2_core::AgentId;
 use layer2_core::{
@@ -51,14 +63,54 @@ pub(crate) struct AgentManager {
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<DrainEpisode>,
-    contained: receiver_containment::ContainedHandoffs,
+    contained: ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
-    containment_times: Mutex<containment::IntentTimes>,
+    containment_times: Mutex<IntentTimes>,
     supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
     supervisor_outcome: OnceLock<Result<(), String>>,
 }
 
 impl AgentManager {
+    // formal: blocked — Close local admission, coordinator admission and lifecycle admission in order. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    pub(crate) fn stop_admission(&self) {
+        self.serving.store(false, Ordering::Release);
+        self.coordinator.stop_admission();
+        if let Some(lifecycle) = self.lifecycle.get() {
+            lifecycle.close();
+        }
+    }
+
+    // formal: blocked — Sample the caller's drain deadline and pass the PreStop cause. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    pub async fn drain(&self) -> Result<(), String> {
+        self.drain_contained(
+            DrainCause::PreStop,
+            Instant::now() + Duration::from_nanos(DRAIN_EPISODE_CAP_NS),
+        )
+        .await
+    }
+
+    // formal: blocked — Provide the application lifecycle and registry effects to the ordered Runner drain. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    async fn drain_inner(&self, until: Instant) -> Result<(), String> {
+        drain_legacy(
+            &self.drain,
+            &self.coordinator,
+            until,
+            |until| async move {
+                let lifecycle = self
+                    .lifecycle
+                    .get()
+                    .ok_or("Agent Manager lifecycle drain is missing")?;
+                let remaining = until.saturating_duration_since(Instant::now());
+                lifecycle
+                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(remaining.as_nanos())))
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            |token| self.registry.detach_owner(token),
+        )
+        .await
+    }
+
     // formal: blocked — Register the Store and registry using the selected plan, then enable legacy receiver containment after success only. | configuration::manager_registration_preserves_both_containment_flags
     pub(crate) async fn register_configured(
         store: Arc<MongoSandboxStore>,

@@ -1,5 +1,9 @@
 use super::*;
-use crate::agent_ownership::coordinator_lifecycle::{late_grant_read_needed, retain_custody_error};
+use crate::agent_ownership::coordinator_lifecycle::{
+    acquisition_finish, acquisition_finish_mode, drain_membership, drain_registration,
+    drain_uses_maintenance_lock, late_grant_read_needed, retain_custody_error, AcquisitionFinish,
+    AcquisitionFinishMode, DrainMembership, DrainRegistration,
+};
 use crate::agent_ownership::coordination::lease_operation::unresolved;
 use crate::ownership::{drained_local_membership, local_member_row};
 
@@ -38,33 +42,39 @@ impl OwnershipCoordinator {
     }
     /// Close admission and confirm the durable placement withdrawal before
     /// waiting for receiver work or releasing any of its authorities.
-    // formal: blocked — Preserve drain admission, store observation, and diagnostics around the runner receipt decision. | durable_drain_requires_one_live_draining_local_row
+    // formal: core — Apply the checked activation, maintenance and heartbeat routes before confirming the durable draining row. | agent_ownership::coordinator_lifecycle::drain_membership
     pub async fn confirm_draining(&self, until: Instant) -> Result<(), OwnershipError> {
         self.stop_admission();
-        if !self.is_registered() {
+        let registered = self.is_registered();
+        if matches!(
+            drain_registration::<Member>(registered, None),
+            DrainRegistration::WaitForActivation
+        ) {
             // Registration checks the drain latch under this same lock. If
             // it was already in flight, its row may exist even after an error.
             let _activation =
                 retirement::stage(until, async { Ok(self.acquisition.write().await) }).await?;
-            if self.registration.lock().unwrap().is_some() {
+            let pending = {
+                let registration = self.registration.lock().unwrap();
+                drain_registration(registered, Some(&*registration))
+            };
+            if matches!(pending, DrainRegistration::CompleteUnregistered) {
                 return Ok(());
             }
         }
         // A normal heartbeat and a durable withdrawal must reach the store in order.
         // stop_admission has already fenced local publication while this waits.
-        let _maintenance = if self.contains_failures() {
-            None
-        } else {
+        let _maintenance = if drain_uses_maintenance_lock(self.policy) {
             Some(retirement::within(until, async { Ok(self.maintenance.lock().await) }).await?)
+        } else {
+            None
         };
-        let membership =
-            match retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await {
-                Ok(membership) => membership,
-                Err(OwnershipError::Unavailable(_)) => {
-                    retirement::stage(until, self.store.membership()).await?
-                }
-                Err(error) => return Err(error),
-            };
+        let heartbeat = retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await;
+        let membership = match drain_membership(heartbeat) {
+            DrainMembership::Confirm(membership) => membership,
+            DrainMembership::ReadMembership => retirement::stage(until, self.store.membership()).await?,
+            DrainMembership::Refuse(error) => return Err(error),
+        };
         membership.require_compatible()?;
         let row = local_member_row(&membership, &self.instance_id);
         let expires_at_ms = drained_local_membership(row, membership.now_ms)?;
@@ -126,7 +136,7 @@ impl OwnershipCoordinator {
         error.map_or(Ok(()), Err)
     }
 
-    // formal: blocked — Preserve lock and await order. Apply late_grant_read_needed and retain_custody_error to store observations. | lifecycle_transition::custody_keeps_late_grants_and_error_priority
+    // formal: core — Settle exact writes under the existing locks and select the final outcome from the real pending acquisitions and observed error. | agent_ownership::coordinator_lifecycle::acquisition_finish
     async fn finish_acquisitions(
         &self,
         until: Instant,
@@ -201,17 +211,21 @@ impl OwnershipCoordinator {
             }
         }
         drop(guards);
-        if !skip_busy_agents
-            && self
+        let mode = acquisition_finish_mode(skip_busy_agents);
+        let remaining = match mode {
+            AcquisitionFinishMode::Poll => false,
+            AcquisitionFinishMode::Drain => self
                 .owned
                 .lock()
                 .unwrap()
                 .values()
-                .any(|slot| slot.acquisition.is_some())
-        {
-            error.get_or_insert_with(unresolved);
+                .any(|slot| slot.acquisition.is_some()),
+        };
+        match acquisition_finish(mode, remaining, error) {
+            AcquisitionFinish::Complete => Ok(()),
+            AcquisitionFinish::Failed(error) => Err(error),
+            AcquisitionFinish::Unresolved => Err(unresolved()),
         }
-        error.map_or(Ok(()), Err)
     }
 
     /// Observe termination of every introduced write task even after drain was

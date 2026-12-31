@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -394,3 +394,3 @@
+     match observed {
+-        Some(epoch) if acquisition_is_newer(epoch, retained) => Some(epoch),
++        Some(epoch) if acquisition_is_newer(epoch, retained) => None,
+         _ => None,

@@ -76,23 +76,27 @@ pub trait RollbackConfirmation {
 }
 
 impl RollbackConfirmation for QuiescenceProof {
+    // formal: core — Delegate to the proof's own contextual evidence check. | fenced_timeout::driver::quiescence_evidence_matches
     fn matches(&self, context: &OperationContext) -> bool {
         QuiescenceProof::matches(self, context)
     }
 }
 
 impl<T> RollbackConfirmation for (QuiescenceProof, T) {
+    // formal: core — Only the paired proof supplies the rollback evidence. | fenced_timeout::driver::quiescence_evidence_matches
     fn matches(&self, context: &OperationContext) -> bool {
         self.0.matches(context)
     }
 }
 
 impl QuiescenceProof {
+    // formal: core — Carry the supplied evidence only when it matches the exact rollback context. | fenced_timeout::driver::quiescence_evidence_matches
     pub fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
         proof.matches(ctx).then_some(proof)
     }
 
+    // formal: no decision — Borrow the evidence held by the proof.
     pub fn observation(&self) -> &QuiescenceEvidence {
         &self.0
     }
@@ -997,6 +1001,7 @@ pub trait TimeoutPersistence: Send + Sync {
     ) -> Result<Confirmed<()>, Self::Error>;
 
     /// Arm a local delayed wake hint after `schedule_retry` commits.
+    // formal: no decision — An adapter without a local wake does nothing.
     fn arm_retry_wake(&self, _wake_at: Instant, _ready_at_ms: i64) {}
 }
 
@@ -1009,6 +1014,7 @@ pub struct FencedTimeoutGuard<'a, E> {
 }
 
 impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
+    // formal: no decision — Store the supplied persistence port and clock.
     pub fn new(
         persistence: &'a dyn TimeoutPersistence<Error = E>,
         now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
@@ -1021,7 +1027,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    // formal: blocked — Tokio measures the attempt, and async store and provider ports carry out the selected action. | phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback
+    // formal: blocked — Run the attempt until its deadline and carry out the selected action. | Tokio timer and async store and provider ports | Decided by fenced_timeout::phase_b_action, fenced_timeout::driver::refreshed_timeout_custody, fenced_timeout::driver::rollback_fence_cause and fenced_timeout::driver::rollback_finality_read. | fenced_timeout::driver::rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
     pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,

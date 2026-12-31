@@ -51,6 +51,35 @@ pub fn retry_eviction_needed(existing: bool, count: usize, capacity: usize) -> b
     !existing && capacity > 0 && count >= capacity
 }
 
+// Rule — A schedule with zero capacity records no failure or jitter draw.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_has_capacity_result(capacity, result)))]
+pub fn retry_has_capacity(capacity: usize) -> bool {
+    capacity > 0
+}
+
+// Rule — Evict the earliest observation, using the first entry in map order to break ties.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_oldest_entry_result(observations, result)))]
+pub fn retry_oldest_entry(observations: &[i128]) -> Option<usize> {
+    if observations.is_empty() {
+        return None;
+    }
+    let mut oldest = 0;
+    let mut next = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        oldest < next <= observations.len(),
+        forall |i: int| 0 <= i < next ==> observations@[oldest as int] <= #[trigger] observations@[i],
+        forall |i: int| 0 <= i < oldest ==> observations@[oldest as int] < #[trigger] observations@[i],
+        decreases observations.len() - next,
+    ))]
+    while next < observations.len() {
+        if observations[next] < observations[oldest] {
+            oldest = next;
+        }
+        next += 1;
+    }
+    Some(oldest)
+}
+
 // Rule — Random jitter may add at most a tenth of the base delay and at most one second.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_jitter_budget_result(base_ns, result)))]
 pub fn retry_jitter_budget_ns(base_ns: u128) -> u128 {
@@ -79,10 +108,38 @@ pub fn retry_jittered_delay_ns(base_ns: u128, maximum_ns: u128, draw_ns: u128) -
     }
 }
 
-// formal: blocked — Rebuild Duration from the bounded nanosecond result. | exponential_delays_and_jitter_are_bounded_even_for_hostile_policy_output
+// Rule — Split nanoseconds into whole seconds and a fractional remainder. A representable Duration loses no seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_duration_parts_result(nanos, result)))]
+pub fn retry_duration_parts(nanos: u128) -> (u64, u32) {
+    let whole = nanos / 1_000_000_000;
+    let fraction = nanos % 1_000_000_000;
+    let seconds = whole as u64;
+    let subsecond = fraction as u32;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert((seconds as u128) == whole % (1u128 << 64)) by (bit_vector)
+            requires seconds == whole as u64;
+        assert(whole <= u64::MAX as u128 ==> whole % (1u128 << 64) == whole) by (bit_vector);
+    }
+    (seconds, subsecond)
+}
+
+// formal: blocked — Construct the standard Duration from the exact components supplied by retry_duration_parts. | retry_schedule::bounded_duration_preserves_seconds_and_fraction
 fn from_bounded_ns(nanos: u128) -> Duration {
-    let second = 1_000_000_000;
-    Duration::new((nanos / second) as u64, (nanos % second) as u32)
+    let (seconds, nanoseconds) = retry_duration_parts(nanos);
+    Duration::new(seconds, nanoseconds)
+}
+
+// Rule — Use the low 64 bits of the UUID draw to choose a millisecond in the inclusive jitter budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires maximum_ms <= 1_000, ensures retry_jitter_millis_result(draw, maximum_ms, result)))]
+pub fn retry_jitter_millis(draw: u128, maximum_ms: u128) -> u64 {
+    let random = draw as u64;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert((random as u128) == draw % (1u128 << 64)) by (bit_vector)
+            requires random == draw as u64;
+    }
+    random % (maximum_ms as u64 + 1)
 }
 
 pub trait Clock: Send + Sync {
@@ -103,10 +160,9 @@ impl Clock for MonotonicClock {
 
 pub struct RandomJitter;
 impl Jitter for RandomJitter {
-    // formal: blocked — Project one random draw from a UUID into the caller's millisecond budget. | production_jitter_never_exceeds_its_supplied_budget
+    // formal: blocked — Draw the UUID and convert the caller's bounded duration with retry_jitter_millis. | retry_schedule::jitter_draw_uses_low_bits_and_inclusive_budget
     fn extra(&self, maximum: Duration) -> Duration {
-        let random = uuid::Uuid::new_v4().as_u128() as u64;
-        Duration::from_millis(random % (maximum.as_millis() as u64 + 1))
+        Duration::from_millis(retry_jitter_millis(uuid::Uuid::new_v4().as_u128(), maximum.as_millis()))
     }
 }
 
@@ -184,10 +240,10 @@ impl<K: Ord + Clone> RetrySchedule<K> {
         self.entries.remove(key);
     }
 
-    // formal: blocked — Read the retained entry, draw jitter and apply the schedule to the BTreeMap. | exponential_delays_and_jitter_are_bounded_even_for_hostile_policy_output
+    // formal: blocked — Apply retry_has_capacity, the existing delay rules and retry_oldest_entry before updating the ordered map and sampling the clock. | retry_schedule::eviction_uses_first_earliest_observation
     pub fn failed(&mut self, key: K) -> (u32, Duration) {
         self.prune();
-        if self.capacity == 0 {
+        if !retry_has_capacity(self.capacity) {
             return (0, Duration::ZERO);
         }
         let previous = self.entries.get(&key).map_or(0, |entry| entry.failures);
@@ -208,12 +264,16 @@ impl<K: Ord + Clone> RetrySchedule<K> {
             self.capacity,
         ) {
             // Eviction only permits an extra attempt. Custody lives elsewhere.
-            if let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.observed)
-                .map(|(key, _)| key.clone())
-            {
+            let oldest = self.entries.first_key_value().and_then(|(_, first)| {
+                let observations: Vec<_> = self
+                    .entries
+                    .values()
+                    .map(|entry| remaining_ns(entry.observed, first.observed))
+                    .collect();
+                let index = retry_oldest_entry(&observations)?;
+                self.entries.keys().nth(index).cloned()
+            });
+            if let Some(oldest) = oldest {
                 self.entries.remove(&oldest);
             }
         }

@@ -1,6 +1,15 @@
 use std::sync::{Arc, Mutex};
 
-use cma_operation_runner::routing::{self, eligible_members, Publication, TopologyPlan};
+use cma_operation_runner::{
+    agent_ownership::remaining_ns,
+    ownership::lease_span_is_live,
+    routing::{self, eligible_members, Publication, TopologyPlan},
+    shard_lifecycle::{
+        shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan,
+        shard_member_offset, shard_member_rank, shard_revision_advance, shard_revision_notice,
+        shard_sample_window, standalone_membership, PlacementChange, ShardLanePlan,
+    },
+};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
@@ -10,15 +19,10 @@ use layer2_core::{
 };
 use tokio::{sync::watch, time::Instant};
 
+#[path = "shard_router/lifecycle_port.rs"]
 mod lifecycle;
 
 const BUCKETS: usize = SHARD_BUCKET_COUNT as usize;
-
-#[derive(Debug, Default, Eq, PartialEq)]
-pub(crate) struct PlacementChange {
-    pub(crate) revised: bool,
-    pub(crate) wake_local_lanes: bool,
-}
 
 #[derive(Default)]
 struct Published {
@@ -104,7 +108,7 @@ impl ShardRouter {
                 }
             };
             let after = published.revision;
-            (result, (after != before).then_some(after))
+            (result, shard_revision_notice(before, after))
         };
         if let Some(revision) = notify_revision {
             self.revisions.send_replace(revision);
@@ -140,19 +144,20 @@ impl ShardRouter {
         previous_generation: u64,
         now: Instant,
     ) -> Result<PlacementChange, OwnershipError> {
-        if sample.sample_started_at > now || sample.valid_until <= now {
+        if !shard_sample_window(
+            remaining_ns(sample.sample_started_at, now),
+            remaining_ns(sample.valid_until, now),
+        ) {
             return Err(OwnershipError::Stale);
         }
         let eligible = eligible_members(&sample.membership)?;
-        if self.standalone
-            && !matches!(eligible.as_slice(), [member] if member.instance_id == self.local_instance_id)
-        {
+        if !standalone_membership(self.standalone, &self.local_instance_id, &eligible) {
             return Err(OwnershipError::Invalid(
                 "standalone requires a confirmed local singleton".into(),
             ));
         }
         let valid_until = local_deadline(sample, &eligible)?;
-        if valid_until <= now {
+        if !lease_span_is_live(remaining_ns(valid_until, now)) {
             return Err(OwnershipError::Stale);
         }
 
@@ -160,7 +165,7 @@ impl ShardRouter {
         let old = published
             .view
             .as_deref()
-            .filter(|view| !self.standalone || now < view.valid_until);
+            .filter(|view| !self.standalone || lease_span_is_live(remaining_ns(view.valid_until, now)));
         let plan = routing::topology_plan(
             old.map(|view| view.members.as_slice()),
             &members,
@@ -182,27 +187,25 @@ impl ShardRouter {
                 )
             }
             TopologyPlan::Rebuild => {
-                let rank = members
-                    .iter()
-                    .position(|member| member.instance_id == self.local_instance_id);
+                let rank = shard_member_rank(&self.local_instance_id, &members);
                 (true, rank, assignments(members.len(), rank))
             }
         };
         let previous_buckets = old.map(ShardView::my_assigned_buckets).unwrap_or_default();
-        // The last value of a watch can hide a loss and regain of the same buckets.
-        let missed_generation = sample
-            .routing_generation
-            .saturating_sub(previous_generation)
-            > 1;
-        let wake_local_lanes = revised
-            && !assigned_buckets.is_empty()
-            && (missed_generation
-                || assigned_buckets
-                    .iter()
-                    .any(|bucket| previous_buckets.binary_search(bucket).is_err()));
-        if revised {
-            published.revision += 1;
-        }
+        let wake_local_lanes = match shard_lane_plan(
+            revised,
+            assigned_buckets.len(),
+            previous_generation,
+            sample.routing_generation,
+        ) {
+            ShardLanePlan::Quiet => false,
+            ShardLanePlan::CompareAssignments => {
+                shard_gained_bucket(previous_buckets, &assigned_buckets)
+            }
+            ShardLanePlan::Wake => true,
+        };
+        published.revision = shard_revision_advance(published.revision, revised)
+            .unwrap_or_else(|| published.revision + 1);
         metrics::gauge!("cma_shard_owned_buckets").set(assigned_buckets.len() as f64);
         published.view = Some(Arc::new(ShardView {
             sample_sequence: sample.sequence,
@@ -258,11 +261,11 @@ impl ShardRouter {
         }
         let now = Instant::now();
         let view = published.view.as_ref()?;
-        if now >= view.valid_until {
+        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
             metrics::gauge!("cma_shard_owned_buckets").set(0);
             return None;
         }
-        (requested_at < view.valid_until).then(|| view.clone())
+        lease_span_is_live(remaining_ns(view.valid_until, requested_at)).then(|| view.clone())
     }
 
     /// Synchronously and permanently withdraw this generation's dispatch scope.
@@ -272,7 +275,7 @@ impl ShardRouter {
             let before = published.revision;
             published.draining = true;
             published.withdraw();
-            (published.revision != before).then_some(published.revision)
+            shard_revision_notice(before, published.revision)
         };
         if let Some(revision) = notify_revision {
             self.revisions.send_replace(revision);
@@ -336,6 +339,7 @@ impl DispatchRouting {
     }
 }
 
+// formal: core — Sample readiness and the watch in their original order, keep the guard through selection, and apply strict live spans. | ownership::lease_span_is_live
 fn dispatch_current<T>(
     updates: &watch::Receiver<MembershipUpdate>,
     now: Instant,
@@ -348,22 +352,28 @@ fn dispatch_current<T>(
     }
     // Hold the last watch read through selection so membership cannot change before it.
     let latest = updates.borrow();
-    let now = now.max(Instant::now());
+    let sampled_at = Instant::now();
+    let now = if lease_span_is_live(remaining_ns(sampled_at, now)) {
+        sampled_at
+    } else {
+        now
+    };
     let MembershipUpdate::Confirmed(sample) = &*latest else {
         return None;
     };
-    if now >= sample.valid_until {
+    if !lease_span_is_live(remaining_ns(sample.valid_until, now)) {
         return None;
     }
-    select(sample, now).filter(|_| Instant::now() < sample.valid_until)
+    select(sample, now)
+        .filter(|_| lease_span_is_live(remaining_ns(sample.valid_until, Instant::now())))
 }
 
 impl Published {
+    // formal: core — Withdraw the retained view, apply its revision and publish the existing zero-bucket gauge. | shard_lifecycle::shard_revision_advance
     fn withdraw(&mut self) -> PlacementChange {
         let revised = self.view.take().is_some();
-        if revised {
-            self.revision += 1;
-        }
+        self.revision = shard_revision_advance(self.revision, revised)
+            .unwrap_or_else(|| self.revision + 1);
         metrics::gauge!("cma_shard_owned_buckets").set(0);
         PlacementChange {
             revised,
@@ -385,9 +395,13 @@ impl ShardView {
         self.valid_until
     }
 
+    // formal: core — Borrow the published table and member rows for the exact owner lookup. | shard_lifecycle::shard_bucket_owner
     pub(crate) fn owner_of(&self, bucket: u16) -> Option<&Member> {
-        let slot = *self.assignments.as_ref()?.get(usize::from(bucket))?;
-        self.members.get(slot)
+        shard_bucket_owner(
+            self.assignments.as_deref().map(|table| table.as_slice()),
+            &self.members,
+            bucket,
+        )
     }
 
     /// Only live, compatible, non-draining members enter a view. Its deadline
@@ -439,6 +453,7 @@ pub(crate) fn preferred_member<'a>(
     }))
 }
 
+// formal: core — Project the proved member offset through checked Tokio addition and retain the earliest deadline. | shard_lifecycle::shard_member_offset
 fn local_deadline(
     sample: &ConfirmedMembership,
     eligible: &[&Member],
@@ -446,14 +461,16 @@ fn local_deadline(
     eligible
         .iter()
         .try_fold(sample.valid_until, |deadline, member| {
-            let remaining = member
-                .expires_at_ms
-                .saturating_sub(sample.membership.now_ms);
+            let remaining = shard_member_offset(sample.membership.now_ms, member.expires_at_ms);
             let projected = sample
                 .sample_started_at
-                .checked_add(std::time::Duration::from_millis(remaining as u64))
+                .checked_add(std::time::Duration::from_millis(remaining))
                 .ok_or_else(|| OwnershipError::Invalid("member expiry out of range".into()))?;
-            Ok(deadline.min(projected))
+            Ok(if lease_span_is_live(remaining_ns(deadline, projected)) {
+                projected
+            } else {
+                deadline
+            })
         })
 }
 
@@ -483,8 +500,9 @@ fn jump_bucket(bucket: u16, member_count: usize) -> usize {
     let mut next = 0;
     while next < member_count {
         previous = next;
-        key = key.wrapping_mul(2_862_933_555_777_941_757).wrapping_add(1);
-        next = (((previous as u64 + 1) << 31) / ((key >> 33) + 1)) as usize;
+        let (updated_key, jump) = shard_jump_step(key, previous as u64);
+        key = updated_key;
+        next = jump as usize;
     }
     previous
 }

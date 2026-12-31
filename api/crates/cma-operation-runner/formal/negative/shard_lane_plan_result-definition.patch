@@ -1,0 +1,8 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -49,3 +49,4 @@
+     &&& (plan is Quiet <==> !revised || assigned == 0)
+-    &&& (plan is Wake <==> revised && assigned > 0 && current as int > previous as int + 1)
++    &&& (current as int == previous as int + 1
++        || (plan is Wake <==> revised && assigned > 0 && current as int > previous as int + 1))
+ }

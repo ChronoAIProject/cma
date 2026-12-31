@@ -1,5 +1,6 @@
 //! Drain and failure-revocation transitions for a process-local ownership coordinator.
 
+use super::MaintenancePolicy;
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{
     future::Future,
@@ -33,6 +34,16 @@ pub fn lifecycle_stop_admission(phase: Lifecycle) -> Option<Lifecycle> {
     }
 }
 
+// Rule — Containment requests immediate retained-authority revocation with the fixed drain reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_admission_revocation_result(contains_failures, result)))]
+pub fn stop_admission_revocation(contains_failures: bool) -> Option<&'static str> {
+    if contains_failures {
+        Some("manager_drain")
+    } else {
+        None
+    }
+}
+
 /// The watched flags and member deadline lock shared by ownership operations.
 pub struct LifecycleSignals<'a> {
     pub member_deadline: &'a Mutex<Instant>,
@@ -57,7 +68,7 @@ pub trait LifecyclePort: Sync {
 }
 
 impl LifecycleSignals<'_> {
-    // formal: blocked — Apply lifecycle_stop_admission with the Tokio watch under the member lock, then revoke retained authorities for containment mode. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
+    // formal: blocked — Apply lifecycle_stop_admission to the Tokio watch under the member lock, then apply stop_admission_revocation after unlock. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
     pub fn stop_admission(&self, port: &impl LifecyclePort) {
         {
             let _deadline = self.member_deadline.lock().unwrap();
@@ -71,8 +82,8 @@ impl LifecycleSignals<'_> {
                 true
             });
         }
-        if port.contains_failures() {
-            port.revoke_retained("manager_drain");
+        if let Some(reason) = stop_admission_revocation(port.contains_failures()) {
+            port.revoke_retained(reason);
         }
     }
 
@@ -138,5 +149,94 @@ pub fn retain_custody_error(
             next
         }
         Some(previous) => previous,
+    }
+}
+
+/// Polling leaves busy acquisitions alone. Drain observes all remaining acquisitions.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AcquisitionFinishMode {
+    Poll,
+    Drain,
+}
+
+// Rule — Only a full drain reads the remaining stopped acquisitions after settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_finish_mode_result(skip_busy_agents, result)))]
+pub fn acquisition_finish_mode(skip_busy_agents: bool) -> AcquisitionFinishMode {
+    if skip_busy_agents {
+        AcquisitionFinishMode::Poll
+    } else {
+        AcquisitionFinishMode::Drain
+    }
+}
+
+/// Final result of joining the outstanding acquisition attempts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AcquisitionFinish<E> {
+    Complete,
+    Failed(E),
+    Unresolved,
+}
+
+// Rule — Retain an observed error. Only a full drain with remaining acquisitions and no prior error is unresolved.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_finish_result(mode, remaining, error, result)))]
+pub fn acquisition_finish<E>(
+    mode: AcquisitionFinishMode,
+    remaining: bool,
+    error: Option<E>,
+) -> AcquisitionFinish<E> {
+    match error {
+        Some(error) => AcquisitionFinish::Failed(error),
+        None if matches!(mode, AcquisitionFinishMode::Drain) && remaining => {
+            AcquisitionFinish::Unresolved
+        }
+        None => AcquisitionFinish::Complete,
+    }
+}
+
+/// Registration states that determine how far drain must proceed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DrainRegistration {
+    WaitForActivation,
+    CompleteUnregistered,
+    Continue,
+}
+
+// Rule — An unregistered process must first synchronize with activation. A retained registration then proves no heartbeat is needed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_registration_result(registered, observed, result)))]
+pub fn drain_registration<R>(
+    registered: bool,
+    observed: Option<&Option<R>>,
+) -> DrainRegistration {
+    match (registered, observed) {
+        (false, None) => DrainRegistration::WaitForActivation,
+        (false, Some(registration)) if registration.is_some() => {
+            DrainRegistration::CompleteUnregistered
+        }
+        _ => DrainRegistration::Continue,
+    }
+}
+
+// Rule — Legacy drain serializes with normal maintenance. Contained failures bypass that lock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_maintenance_result(policy, result)))]
+pub fn drain_uses_maintenance_lock(policy: MaintenancePolicy) -> bool {
+    matches!(policy, MaintenancePolicy::Legacy)
+}
+
+/// The exact action after attempting the durable draining heartbeat.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DrainMembership<M> {
+    Confirm(M),
+    ReadMembership,
+    Refuse(OwnershipError),
+}
+
+// Rule — Verify the exact successful heartbeat. Only an unavailable heartbeat permits a fresh membership read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_membership_result(observed, result)))]
+pub fn drain_membership<M>(observed: Result<M, OwnershipError>) -> DrainMembership<M> {
+    match observed {
+        Ok(membership) => DrainMembership::Confirm(membership),
+        Err(OwnershipError::Unavailable(_)) => DrainMembership::ReadMembership,
+        Err(error) => DrainMembership::Refuse(error),
     }
 }

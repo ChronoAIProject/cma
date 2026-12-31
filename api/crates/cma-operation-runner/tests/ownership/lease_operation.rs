@@ -1,9 +1,13 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
-        lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
-        LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind, LeaseWriteReceipt,
+        acquisition_settlement, apply_receipt, lease_placement_allows_acquisition,
+        lease_task_is_running, lease_write_receipt, replacement_acquisition,
+        settled_acquisition_epoch, supersede_acquisition_receiver, unissued_acquisition,
+        AcquisitionSettlement, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
+        LeaseWriteOutcome, LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition,
         WriteOutcome,
     },
+    MaintenancePolicy, Settlement,
     OwnershipLease, OwnershipToken,
 };
 use cma_sandbox_domain::{
@@ -16,6 +20,82 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[test]
+fn replacement_acquisition_keeps_the_exact_observed_evidence() {
+    type Observed = LeaseWriteOutcome<u8, u8, u8>;
+
+    let grant = Observed::Acquired {
+        started: 11,
+        now_ms: 22,
+        lease: Some(7),
+    };
+    assert!(matches!(
+        replacement_acquisition(&grant),
+        Some(ReplacementAcquisition::Granted {
+            started: &11,
+            now_ms: 22,
+            lease: &7,
+        })
+    ));
+    let reconciled = Observed::ReconciledAcquisition(Some(8));
+    assert!(matches!(
+        replacement_acquisition(&reconciled),
+        Some(ReplacementAcquisition::Reconciled(&8))
+    ));
+    for without_candidate in [
+        Observed::Acquired {
+            started: 11,
+            now_ms: 22,
+            lease: None,
+        },
+        Observed::ReconciledAcquisition(None),
+        Observed::Renewed(7),
+        Observed::RenewalRefused(OwnershipError::Stale),
+        Observed::NotIssued(OwnershipError::Stale),
+        Observed::Uncertain(OwnershipError::Unavailable("readback pending".into())),
+    ] {
+        assert!(replacement_acquisition(&without_candidate).is_none());
+    }
+}
+
+#[test]
+fn acquisition_settlement_preserves_slot_and_receiver_evidence() {
+    for (retained, receiver, remove_slot) in [
+        (false, None, true),
+        (true, None, false),
+        (true, Some(Settlement::Released), true),
+    ] {
+        let outcome = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None);
+        assert!(matches!(
+            acquisition_settlement(outcome, retained, receiver),
+            AcquisitionSettlement::NoOwner { remove_slot: remove } if remove == remove_slot,
+        ));
+        let outcome = LeaseWriteOutcome::<u8, u8, u8>::NotIssued(OwnershipError::Stale);
+        assert!(matches!(
+            acquisition_settlement(outcome, retained, receiver),
+            AcquisitionSettlement::NotIssued { error: OwnershipError::Stale, remove_slot }
+                if remove_slot != retained,
+        ));
+    }
+
+    for (error, policy, may_publish, draining, disposition) in [
+        (OwnershipError::Stale, MaintenancePolicy::Legacy, false, None, UnissuedAcquisition::SampleDraining),
+        (OwnershipError::Stale, MaintenancePolicy::Legacy, false, Some(true), UnissuedAcquisition::IgnoreDraining),
+        (OwnershipError::Stale, MaintenancePolicy::ContainFailures, true, Some(true), UnissuedAcquisition::ReturnError),
+        (OwnershipError::Unavailable("refused".into()), MaintenancePolicy::Legacy, false, None, UnissuedAcquisition::ReturnError),
+        (OwnershipError::Unavailable("refused".into()), MaintenancePolicy::ContainFailures, true, None, UnissuedAcquisition::LogContained),
+    ] {
+        assert_eq!(unissued_acquisition(&error, policy, may_publish, draining), disposition);
+    }
+
+    let replaced = Settlement::Superseded { newer_epoch: 7 };
+    assert_eq!(settled_acquisition_epoch(Some(replaced)), Some(7));
+    assert_eq!(settled_acquisition_epoch(Some(Settlement::Released)), None);
+    assert_eq!(supersede_acquisition_receiver(None, 7), None);
+    assert_eq!(supersede_acquisition_receiver(Some(None), 7), Some(replaced));
+    assert_eq!(supersede_acquisition_receiver(Some(Some(replaced)), 8), None);
+}
 
 #[test]
 fn admitted_write_receipts_keep_uncertainty_and_refusal_distinct() {
@@ -62,6 +142,39 @@ fn admitted_write_receipts_keep_uncertainty_and_refusal_distinct() {
             LeaseWriteReceipt::TimedOut
         );
     }
+    assert!(matches!(
+        apply_receipt::<_, _, u8>(LeaseWriteReceipt::Acquired {
+            sample: (11, 22),
+            lease: Some(7u8),
+        }),
+        LeaseWriteOutcome::Acquired { started: 11, now_ms: 22, lease: Some(7) },
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, _, u8>(LeaseWriteReceipt::Renewed(7u8)),
+        LeaseWriteOutcome::Renewed(7),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::NotIssued(OwnershipError::IncompatibleProtocol)),
+        LeaseWriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalRefused(OwnershipError::Stale)),
+        LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::Uncertain(OwnershipError::Unavailable("lost reply".into()))),
+        LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message)) if message == "lost reply",
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalNotAdmitted),
+        LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+            if message == "renewal admission deadline exceeded",
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut),
+        LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message))
+            if message == "admitted lease write remains unresolved",
+    ));
 }
 
 #[test]

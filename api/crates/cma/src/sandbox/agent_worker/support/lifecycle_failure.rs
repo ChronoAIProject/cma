@@ -7,7 +7,8 @@ use cma_operation_runner::fenced_timeout::{
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
+    confirmed_transition, Confirmed, ExecError, OperationContext, QuiescenceAuthority,
+    QuiescenceEvidence,
     QuiescenceProof, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;

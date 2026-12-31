@@ -3,6 +3,7 @@
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
 use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
+use cma_types::{AgentId, SandboxId};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -19,6 +20,14 @@ pub fn lease_span_is_live(remaining_ns: i128) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_span_minimum_result(remaining_ns, minimum_ns, result)))]
 pub fn lease_span_exceeds_minimum(remaining_ns: u128, minimum_ns: u128) -> bool {
     remaining_ns > minimum_ns
+}
+
+// Rule — Express the exact difference between two sampled durations without truncating seconds or fractional nanoseconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_duration_difference_ns_result(ahead, behind, result)))]
+pub fn signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)) -> i128 {
+    let ahead_ns = (ahead.0 as i128) * 1_000_000_000 + (ahead.1 as i128);
+    let behind_ns = (behind.0 as i128) * 1_000_000_000 + (behind.1 as i128);
+    ahead_ns - behind_ns
 }
 
 /// Rule — Return the exact completed work only while the sampled authority
@@ -73,6 +82,29 @@ pub fn same_owner(admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>) -> b
         && admitted.instance_id == received.instance_id
         && admitted.epoch == received.epoch
         && admitted.protocol == received.protocol
+}
+
+/// The two durable identifiers in an Agent placement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AcquisitionPlacement<'a> {
+    pub agent: &'a AgentId,
+    pub sandbox: &'a SandboxId,
+}
+
+/// A scoped acquisition may reuse only the same captured Agent and Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_placement_result(requested, captured, result)))]
+pub fn acquisition_placement_matches(
+    requested: AcquisitionPlacement<'_>,
+    captured: Option<AcquisitionPlacement<'_>>,
+) -> bool {
+    match captured {
+        Some(captured) => {
+            requested.agent.as_str() == captured.agent.as_str()
+                && requested.sandbox.as_str() == captured.sandbox.as_str()
+        }
+        None => false,
+    }
 }
 
 /// A late grant is confirmed only by the same owner with at least the original expiry.
@@ -235,6 +267,15 @@ pub fn admits_transport_observation(
     compatible && count < limit
 }
 
+// Rule — Missing observation scope admits the no-op. A present scope preserves the exact observation result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transport_observation_scope_result(observed, result)))]
+pub fn transport_observation_result<E>(observed: Option<Result<(), E>>) -> Result<(), E> {
+    match observed {
+        None => Ok(()),
+        Some(result) => result,
+    }
+}
+
 // Rule — An acquired token names the requested Agent, the acquiring member, the expected protocol and a positive epoch.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_identity_result(agent_id, instance_id, protocol, received, result)))]
 pub fn acquisition_identity_matches(
@@ -336,13 +377,14 @@ pub fn acquired_custody(
 /// Observations collected in order under the member-deadline lock.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AcquisitionPublicationFacts {
+pub struct AcquisitionPublicationObservations {
     pub allowed: bool,
+    pub owner_remaining_ns: Option<i128>,
     pub member_remaining_ns: Option<i128>,
-    pub serving: bool,
-    pub coordinator_healthy: bool,
-    pub dependency_ready: bool,
-    pub skipped_heartbeats: u32,
+    pub draining: Option<bool>,
+    pub failed: Option<bool>,
+    pub dependency_held: Option<bool>,
+    pub skipped_heartbeats: Option<u32>,
 }
 
 /// The first missing fact that prevents acquired custody from serving.
@@ -359,32 +401,129 @@ pub enum AcquisitionRefusal {
     HeartbeatSkipped,
 }
 
+/// Request one live sample, publish the exact deadline, or refuse at the first failed gate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AcquisitionPublication<Deadline> {
+    SampleOwner(Deadline),
+    SampleMember,
+    SampleDraining,
+    SampleFailure,
+    SampleDependency,
+    SampleHeartbeats,
+    Publish(Deadline),
+    Refuse(AcquisitionRefusal),
+}
+
+// Rule — Request the first unobserved fact, refuse at the first failed gate, or publish the original deadline after every gate passes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures next_acquisition_publication_result(deadline, facts, result)))]
+pub fn next_acquisition_publication<Deadline>(
+    deadline: Option<Deadline>,
+    facts: AcquisitionPublicationObservations,
+) -> AcquisitionPublication<Deadline> {
+    use AcquisitionPublication::*;
+    use AcquisitionRefusal::*;
+
+    let Some(until) = deadline else {
+        return Refuse(UnconfirmedDeadline);
+    };
+    if !facts.allowed {
+        return Refuse(PublicationDisabled);
+    }
+    let Some(owner_remaining) = facts.owner_remaining_ns else {
+        return SampleOwner(until);
+    };
+    if !lease_span_is_live(owner_remaining) {
+        return Refuse(OwnerExpired);
+    }
+    let Some(member_remaining) = facts.member_remaining_ns else {
+        return SampleMember;
+    };
+    if !lease_span_is_live(member_remaining) {
+        return Refuse(MemberExpired);
+    }
+    match facts.draining {
+        None => return SampleDraining,
+        Some(true) => return Refuse(Draining),
+        Some(false) => (),
+    }
+    match facts.failed {
+        None => return SampleFailure,
+        Some(true) => return Refuse(CoordinatorFailed),
+        Some(false) => (),
+    }
+    match facts.dependency_held {
+        None => return SampleDependency,
+        Some(true) => return Refuse(DependencyHeld),
+        Some(false) => (),
+    }
+    match facts.skipped_heartbeats {
+        None => SampleHeartbeats,
+        Some(0) => Publish(until),
+        Some(_) => Refuse(HeartbeatSkipped),
+    }
+}
+
+/// Observations collected in order under the member-deadline lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcquisitionPublicationFacts {
+    pub allowed: bool,
+    pub member_remaining_ns: Option<i128>,
+    pub serving: bool,
+    pub coordinator_healthy: bool,
+    pub dependency_ready: bool,
+    pub skipped_heartbeats: u32,
+}
+
 // Rule — Publish the original confirmed deadline only when every gate passes. A refusal names the first missing fact in the coordinator's publication order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_publication_result(deadline, facts, result)))]
 pub fn acquisition_publication<Deadline>(
     deadline: Option<SampledDeadline<Deadline>>,
     facts: AcquisitionPublicationFacts,
 ) -> Result<Deadline, AcquisitionRefusal> {
-    let Some(until) = deadline else {
-        return Err(AcquisitionRefusal::UnconfirmedDeadline);
+    let (confirmed, owner_remaining) = match deadline {
+        Some(sample) => (Some(sample.deadline), sample.remaining_ns),
+        None => (None, 0),
     };
-    if !facts.allowed {
-        Err(AcquisitionRefusal::PublicationDisabled)
-    } else if !lease_span_is_live(until.remaining_ns) {
-        Err(AcquisitionRefusal::OwnerExpired)
-    } else if !matches!(facts.member_remaining_ns, Some(remaining) if lease_span_is_live(remaining))
-    {
-        Err(AcquisitionRefusal::MemberExpired)
-    } else if !facts.serving {
-        Err(AcquisitionRefusal::Draining)
-    } else if !facts.coordinator_healthy {
-        Err(AcquisitionRefusal::CoordinatorFailed)
-    } else if !facts.dependency_ready {
-        Err(AcquisitionRefusal::DependencyHeld)
-    } else if facts.skipped_heartbeats != 0 {
-        Err(AcquisitionRefusal::HeartbeatSkipped)
-    } else {
-        Ok(until.deadline)
+    let member_remaining = match facts.member_remaining_ns {
+        Some(remaining) => remaining,
+        None => 0,
+    };
+    let observations = AcquisitionPublicationObservations {
+        allowed: facts.allowed,
+        owner_remaining_ns: Some(owner_remaining),
+        member_remaining_ns: Some(member_remaining),
+        draining: Some(!facts.serving),
+        failed: Some(!facts.coordinator_healthy),
+        dependency_held: Some(!facts.dependency_ready),
+        skipped_heartbeats: Some(facts.skipped_heartbeats),
+    };
+    match next_acquisition_publication(confirmed, observations) {
+        AcquisitionPublication::Publish(until) => Ok(until),
+        AcquisitionPublication::Refuse(reason) => Err(reason),
+        _ => Err(AcquisitionRefusal::UnconfirmedDeadline),
+    }
+}
+
+/// A cancelled legacy owner can be forgotten only after observing a newer stored epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cancelled_successor_result(retained, observed, result)))]
+pub fn legacy_cancelled_successor(retained: u64, observed: Option<u64>) -> Option<u64> {
+    match observed {
+        Some(epoch) if acquisition_is_newer(epoch, retained) => Some(epoch),
+        _ => None,
+    }
+}
+
+/// Unconfirmed legacy retirement retains the exact owner while its token is still stored.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_unconfirmed_may_forget_result(retained, observed, result)))]
+pub fn legacy_unconfirmed_may_forget(
+    retained: OwnerIdentity<'_>,
+    observed: Option<OwnerIdentity<'_>>,
+) -> bool {
+    match observed {
+        Some(owner) => !same_owner(retained, owner),
+        None => true,
     }
 }
 
@@ -710,6 +849,54 @@ pub fn heartbeat_receipt_is_current(current_ns: i128, captured_ns: i128) -> bool
 pub enum HeartbeatWriteWindow {
     ShareLease { reserve_ns: u64 },
     UseStoreBudget { latch_final: bool },
+}
+
+/// Admission before a heartbeat chooses its Store write window.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeartbeatAttemptAdmission {
+    Refuse,
+    ReadSpan,
+    Live(u128),
+}
+
+// Rule — A latched final attempt refuses before any span observation. Otherwise the write window receives only the exact strictly positive span.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_attempt_admission_result(final_attempted, remaining_ns, result)))]
+pub fn heartbeat_attempt_admission(
+    final_attempted: bool,
+    remaining_ns: Option<i128>,
+) -> HeartbeatAttemptAdmission {
+    if final_attempted {
+        return HeartbeatAttemptAdmission::Refuse;
+    }
+    match remaining_ns {
+        None => HeartbeatAttemptAdmission::ReadSpan,
+        Some(remaining) if lease_span_is_live(remaining) => {
+            HeartbeatAttemptAdmission::Live(remaining as u128)
+        }
+        Some(_) => HeartbeatAttemptAdmission::Refuse,
+    }
+}
+
+/// Which exact instant to return after calculating a heartbeat retry's proposed wake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeartbeatWakeBound {
+    Now,
+    Proposed,
+    FinalWindow,
+}
+
+// Rule — Select the earlier proposed wake or final window, clamped to the current sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_retry_wake_bound_result(proposed_ns, final_window_ns, result)))]
+pub fn heartbeat_retry_wake_bound(proposed_ns: i128, final_window_ns: i128) -> HeartbeatWakeBound {
+    if !lease_span_is_live(proposed_ns) || !lease_span_is_live(final_window_ns) {
+        HeartbeatWakeBound::Now
+    } else if proposed_ns <= final_window_ns {
+        HeartbeatWakeBound::Proposed
+    } else {
+        HeartbeatWakeBound::FinalWindow
+    }
 }
 
 // Rule — Share the lease only for a first write that enters the response window and has two response windows left. Otherwise allow the store budget and latch final when a spaced retry cannot fit.

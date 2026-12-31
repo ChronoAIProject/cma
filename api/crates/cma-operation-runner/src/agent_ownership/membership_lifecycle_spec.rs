@@ -1,5 +1,24 @@
 verus! {
 
+pub open spec fn lifecycle_renewal_admission_result(
+    valid: bool, inserted: Option<bool>, live: Option<bool>, result: LifecycleRenewalAdmission,
+) -> bool {
+    let admitted = valid && inserted == Some(true);
+    &&& (result is Reject <==> !valid || inserted == Some(false))
+    &&& (result is IndexClaim <==> valid && inserted is None)
+    &&& (result is CheckLive <==> admitted && live is None)
+    &&& (result is SkipExpired <==> admitted && live == Some(false))
+    &&& (result is Renew <==> admitted && live == Some(true))
+}
+
+pub open spec fn lifecycle_renewal_lease_result<Lease>(
+    original: &Lease, renewed: Option<Lease>, result: LifecycleRenewalLease<'_, Lease>,
+) -> bool {
+    &&& (result is Original <==> renewed is None)
+    &&& (result matches LifecycleRenewalLease::Original(lease) ==> lease == original)
+    &&& (result matches LifecycleRenewalLease::Renewed(lease) ==> renewed == Some(lease))
+}
+
 pub open spec fn lifecycle_collection_result(
     resource: LifecycleResource, names: LifecycleCollections<'_>, result: &str,
 ) -> bool {

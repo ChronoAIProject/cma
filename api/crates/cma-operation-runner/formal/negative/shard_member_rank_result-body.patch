@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -58,3 +58,3 @@
+         if members[index].instance_id.as_str() == local {
+-            return Some(index);
++            return None;
+         }

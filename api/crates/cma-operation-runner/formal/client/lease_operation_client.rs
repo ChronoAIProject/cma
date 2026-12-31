@@ -1,9 +1,107 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
-    LeasePlacementEvidence, LeaseWriteKind, LeaseWriteReceipt, lease_placement_allows_acquisition,
-    lease_task_is_running, lease_task_loss, lease_write_receipt,
+    AcquisitionSettlement, LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome,
+    LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition, acquisition_settlement,
+    apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_task_loss,
+    lease_write_receipt, replacement_acquisition, settled_acquisition_epoch,
+    supersede_acquisition_receiver, unissued_acquisition, unresolved,
 };
+use cma_operation_runner::agent_ownership::{MaintenancePolicy, Settlement};
 
 verus! {
+
+pub fn check_acquisition_settlement<Clock, Lease, Token>(
+    outcome: LeaseWriteOutcome<Clock, Lease, Token>,
+    retained: bool,
+    receiver: Option<Settlement>,
+) {
+    let absent = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None);
+    let cleared = acquisition_settlement(absent, true, Some(Settlement::Released));
+    let kept = acquisition_settlement(LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None), true, None);
+    assert((cleared matches AcquisitionSettlement::NoOwner { remove_slot: true }) && (kept matches AcquisitionSettlement::NoOwner { remove_slot: false })); // checks acquisition_settlement_result with check_acquisition_settlement in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let ghost observed = outcome;
+    let actual = acquisition_settlement(outcome, retained, receiver);
+    assert(actual matches AcquisitionSettlement::Granted { started, now_ms, lease } ==>
+        observed == (LeaseWriteOutcome::Acquired { started, now_ms, lease: Some(lease) }));
+    assert(actual matches AcquisitionSettlement::NotIssued { error, remove_slot } ==>
+        observed == LeaseWriteOutcome::NotIssued(error) && remove_slot == !retained);
+    assert(actual is WrongOperation <==> observed is Renewed || observed is RenewalRefused);
+}
+
+pub fn check_unissued_acquisition(error: &OwnershipError, policy: MaintenancePolicy, draining: Option<bool>) {
+    let stale = OwnershipError::Stale;
+    let missing = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, None);
+    let draining_stale = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, Some(true));
+    let running_stale = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, Some(false));
+    assert(missing is SampleDraining && draining_stale is IgnoreDraining && running_stale is ReturnError); // checks unissued_acquisition_result with check_unissued_acquisition in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let publishing = unissued_acquisition(error, policy, true, draining);
+    assert(publishing is LogContained <==> *error is Unavailable && policy is ContainFailures);
+    assert(!(publishing is SampleDraining) && !(publishing is IgnoreDraining));
+}
+
+pub fn check_settled_acquisition_epoch(receiver: Option<Settlement>) {
+    let exact = settled_acquisition_epoch(Some(Settlement::Superseded { newer_epoch: 7 }));
+    let released = settled_acquisition_epoch(Some(Settlement::Released));
+    assert(exact == Some(7) && released is None); // checks settled_acquisition_epoch_result with check_settled_acquisition_epoch in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let observed = settled_acquisition_epoch(receiver);
+    assert(observed matches Some(epoch) ==> receiver == Some(Settlement::Superseded { newer_epoch: epoch }));
+}
+
+pub fn check_supersede_acquisition_receiver(receiver: Option<Option<Settlement>>, epoch: u64) {
+    let pending = supersede_acquisition_receiver(Some(None), 7);
+    let settled = supersede_acquisition_receiver(Some(Some(Settlement::Released)), 7);
+    assert(pending == Some(Settlement::Superseded { newer_epoch: 7 }) && settled is None); // checks supersede_acquisition_receiver_result with check_supersede_acquisition_receiver in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let actual = supersede_acquisition_receiver(receiver, epoch);
+    assert(actual is None <==> receiver != Some(None));
+    assert(actual is Some ==> actual == Some(Settlement::Superseded { newer_epoch: epoch }));
+}
+
+pub fn check_unresolved_write_error() {
+    let error = unresolved();
+    let timed = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut);
+    let ghost direct = &error matches OwnershipError::Unavailable(message)
+        && message@ == "admitted lease write remains unresolved"@;
+    let ghost mapped = &timed matches LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message))
+        && message@ == "admitted lease write remains unresolved"@;
+    assert(direct && mapped); // checks unresolved_write_error_result with check_unresolved_write_error in lease_operation::admitted_write_receipts_keep_uncertainty_and_refusal_distinct
+}
+
+pub fn check_applied_lease_receipt<Clock, Lease, Token>(
+    receipt: LeaseWriteReceipt<Lease, (Clock, i64)>,
+) {
+    let ghost observed = receipt;
+    let actual = apply_receipt::<Clock, Lease, Token>(receipt);
+    let missing = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalNotAdmitted);
+    let timed = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut);
+    let refused = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalRefused(OwnershipError::Stale));
+    let grant = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::Acquired { sample: (11, 22), lease: Some(7) });
+    let ghost missing_not_issued = &missing matches LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+        && message@ == "renewal admission deadline exceeded"@;
+    let ghost uncertainty = actual is Uncertain <==> observed is TimedOut || observed is Uncertain;
+    let ghost replacement_absent = !(actual is ReconciledAcquisition);
+    assert(missing_not_issued && timed is Uncertain && uncertainty && replacement_absent && (&refused matches LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale)) && (&grant matches LeaseWriteOutcome::Acquired { started, now_ms, lease } && (*started, *now_ms, *lease) == (11, 22, Some(7)))); // checks applied_lease_receipt_result with check_applied_lease_receipt in lease_operation::admitted_write_receipts_keep_uncertainty_and_refusal_distinct
+}
+
+pub fn check_replacement_acquisition<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) {
+    let selected = replacement_acquisition(outcome);
+    let grant = LeaseWriteOutcome::<u8, u8, u8>::Acquired { started: 11, now_ms: 22, lease: Some(7) };
+    let granted = replacement_acquisition(&grant);
+    let reconciled = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(Some(8));
+    let token = replacement_acquisition(&reconciled);
+    let unresolved = LeaseWriteOutcome::<u8, u8, u8>::Uncertain(OwnershipError::Stale);
+    let refused = replacement_acquisition(&unresolved);
+    let ghost no_candidate = !(*outcome matches LeaseWriteOutcome::Acquired { lease: Some(_), .. })
+        && !(*outcome matches LeaseWriteOutcome::ReconciledAcquisition(Some(_)));
+    let ghost keeps_grant = selected matches Some(ReplacementAcquisition::Granted { started, now_ms, lease })
+        ==> *outcome == (LeaseWriteOutcome::Acquired { started: *started, now_ms, lease: Some(*lease) });
+    let ghost keeps_token = selected matches Some(ReplacementAcquisition::Reconciled(token))
+        ==> *outcome == LeaseWriteOutcome::ReconciledAcquisition(Some(*token));
+    let ghost exact_grant = granted matches Some(ReplacementAcquisition::Granted { started, now_ms, lease })
+        && (*started, now_ms, *lease) == (11, 22, 7);
+    let ghost exact_token = token matches Some(ReplacementAcquisition::Reconciled(token)) && *token == 8;
+    assert((selected is None <==> no_candidate) && keeps_grant && keeps_token && exact_grant && exact_token && refused is None); // checks replacement_acquisition_result with check_replacement_acquisition in lease_operation::replacement_acquisition_keeps_the_exact_observed_evidence
+}
 
 pub fn check_lease_write_receipt(error: OwnershipError)
     requires error is Unavailable,

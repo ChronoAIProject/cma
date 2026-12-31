@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn lifecycle_lane_wake_result(revised: bool, requested: bool, wake: bool) -> bool {
+-    !wake <==> !revised || !requested
++    wake ==> revised && requested
+ }

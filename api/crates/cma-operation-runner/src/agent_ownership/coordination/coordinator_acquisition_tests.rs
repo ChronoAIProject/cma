@@ -1,10 +1,14 @@
 use super::*;
 use crate::agent_ownership::coordination::{
     receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
-    HeartbeatError, Member, RetirementIntent,
+    HeartbeatError, Member, RetirementIntent, Settlement,
 };
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
+    coordinator_with_policy(MaintenancePolicy::ContainFailures).await
+}
+
+async fn coordinator_with_policy(policy: MaintenancePolicy) -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register_with_policy(
         Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
         Member {
@@ -17,7 +21,7 @@ async fn coordinator() -> Arc<OwnershipCoordinator> {
             max_owned_agents: 1,
         },
         false,
-        MaintenancePolicy::ContainFailures,
+        policy,
     )
     .await
     .unwrap()
@@ -50,15 +54,28 @@ async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_ac
     let id = AgentId("agent".into());
     let prior = manager.acquire(&id).await.unwrap().unwrap();
     manager.stop_admission();
-    for (outcome, expected) in [
-        (WriteOutcome::NotIssued(OwnershipError::Stale), None),
+    let wrong_operation = OwnershipError::Invalid("acquisition returned another operation".into());
+    for (outcome, expected, still_pending) in [
+        (WriteOutcome::NotIssued(OwnershipError::Stale), None, false),
         (
             WriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
             Some(OwnershipError::IncompatibleProtocol),
+            false,
+        ),
+        (
+            WriteOutcome::NotIssued(OwnershipError::Unavailable("refused".into())),
+            None,
+            false,
         ),
         (
             WriteOutcome::Uncertain(OwnershipError::Unavailable("unknown".into())),
             Some(OwnershipError::Unavailable("unknown".into())),
+            true,
+        ),
+        (
+            WriteOutcome::RenewalRefused(OwnershipError::Stale),
+            Some(wrong_operation),
+            true,
         ),
     ] {
         let pending = install_pending(&manager, &id);
@@ -68,6 +85,12 @@ async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_ac
             expected.map_or(Ok(false), Err)
         );
         assert!(Arc::ptr_eq(&manager.owned().await[0], &prior));
+        let owned = manager.owned.lock().unwrap();
+        assert_eq!(owned[&id].acquisition.is_some(), still_pending);
+        if let Some(current) = &owned[&id].acquisition {
+            assert!(Arc::ptr_eq(current, &pending));
+        }
+        drop(owned);
         assert!(!prior.is_current());
         assert!(manager.local(&id).await.is_none());
         assert!(manager.start_acquisition(&id, Some(&prior)).is_none());
@@ -159,6 +182,43 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
 async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody() {
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());
+    let started = Instant::now();
+    let until = started + Duration::from_secs(1);
+    let foreign = AgentId("agt_foreign".into());
+    let reconciled = WriteOutcome::ReconciledAcquisition(Some(token(&foreign, 2)));
+    assert_eq!(
+        manager.join_replaced_renewal(&id, &reconciled, until).await,
+        Err(OwnershipError::Invalid(
+            "acquisition returned an invalid token".into(),
+        )),
+    );
+    let expired_grant = WriteOutcome::Acquired {
+        started,
+        now_ms: 22,
+        lease: Some(OwnershipLease {
+            token: token(&id, 2),
+            expires_at_ms: 22,
+        }),
+    };
+    assert_eq!(
+        manager
+            .join_replaced_renewal(&id, &expired_grant, until)
+            .await,
+        Err(OwnershipError::Invalid(
+            "acquisition returned an invalid duration".into(),
+        )),
+    );
+    assert_eq!(
+        manager
+            .join_replaced_renewal(
+                &id,
+                &WriteOutcome::ReconciledAcquisition(Some(token(&id, 2))),
+                until,
+            )
+            .await,
+        Ok(()),
+    );
+
     let obsolete = install_pending(&manager, &id);
     let pending = install_pending(&manager, &id);
     assert!(matches!(
@@ -859,5 +919,24 @@ async fn late_grants_need_a_confirmed_local_lease_for_both_commands_and_relays()
                 assert!(manager.local(&id).await.is_none(), "{outcome}");
             }
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrong_parent_does_not_join_or_consume_a_pending_acquisition() {
+    for policy in [MaintenancePolicy::Legacy, MaintenancePolicy::ContainFailures] {
+        let manager = coordinator_with_policy(policy).await;
+        let id = AgentId("agent".into());
+        let target = manager.store.placement_target(&id).await.unwrap().unwrap();
+        let pending = manager.start_acquisition_for(&id, None, Some(&target)).unwrap();
+        let wrong = AgentPlacementTarget {
+            agent_id: id.clone(),
+            sandbox_id: cma_types::SandboxId("other-parent".into()),
+        };
+        assert!(manager.acquire_target(&wrong).await.unwrap().is_none());
+        let slots = manager.owned.lock().unwrap();
+        let slot = slots.get(&id).unwrap();
+        assert!(slot.authority.is_none());
+        assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
     }
 }

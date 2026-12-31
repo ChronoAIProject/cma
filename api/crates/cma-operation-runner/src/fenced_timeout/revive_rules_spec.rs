@@ -16,6 +16,13 @@ pub open spec fn revive_resume_dispatch_read_result(
     !read <==> (!replay_permit && stopped_predecessor)
 }
 
+pub open spec fn revive_resume_action_result<D>(
+    dispatch: &Option<D>, result: ReviveResumeAction<'_, D>,
+) -> bool {
+    &&& (result is ReserveAndResume <==> *dispatch == None)
+    &&& (result matches ReviveResumeAction::Inspect(record) ==> *dispatch == Some(*record))
+}
+
 
 pub open spec fn revive_rollback_lookup_result<P>(
     lookup: Confirmed<Option<P>>, result: ReviveRollbackAction<P>,
@@ -37,6 +44,20 @@ pub open spec fn revive_original_stop_result<E>(
         Err(error) => (resume_fenced && result is VerifyReplacement)
             || (!resume_fenced && (result matches ReviveOriginalStop::Refused(failure) && failure == error)),
     }
+}
+
+pub open spec fn revive_replacement_stop_result<E>(
+    observed: Result<(), E>, result: ReviveReplacementStop,
+) -> bool {
+    result is Verified <==> observed is Ok
+}
+
+pub open spec fn revive_replacement_suspend_result<P>(
+    permit: Option<P>, placement: Option<bool>, result: Option<P>,
+) -> bool {
+    &&& (result is Some ==> permit is Some && placement == Some(true))
+    &&& (permit is Some && placement == Some(true) ==> result is Some)
+    &&& (result is Some ==> result == permit)
 }
 
 pub open spec fn revive_rollback_claim_result(claim: ReviveRollbackClaim, result: bool) -> bool {

@@ -1,8 +1,9 @@
 use super::{remaining_ns, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use crate::ownership::{
-    heartbeat_episode_start, heartbeat_retry_spacing_ms, heartbeat_transient_generation,
-    heartbeat_transient_retry, heartbeat_wake_interval_ns, heartbeat_write_window,
-    lease_span_is_live, HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWriteWindow,
+    heartbeat_attempt_admission, heartbeat_episode_start, heartbeat_retry_spacing_ms,
+    heartbeat_retry_wake_bound, heartbeat_transient_generation, heartbeat_transient_retry,
+    heartbeat_wake_interval_ns, heartbeat_write_window, HeartbeatAttemptAdmission,
+    HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWakeBound, HeartbeatWriteWindow,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::time::Duration;
@@ -71,20 +72,22 @@ impl Episode {
             .map(|generation| TransientEpisode { generation })
     }
 
-    // formal: blocked — Project the Tokio span and apply the runner's live guard and write window. | first_write_reserve_and_final_latch_use_exact_deadlines
+    // formal: blocked — Use heartbeat_attempt_admission before and after projecting the Tokio span, then apply heartbeat_write_window to the exact live span. | first_write_reserve_and_final_latch_use_exact_deadlines
     pub fn attempt_until(&mut self, now: Instant) -> Option<Instant> {
-        if self.final_attempted {
+        let admission = match heartbeat_attempt_admission(self.final_attempted, None) {
+            HeartbeatAttemptAdmission::ReadSpan => heartbeat_attempt_admission(
+                self.final_attempted, Some(remaining_ns(self.confirmed_until, now)),
+            ),
+            result => result,
+        };
+        let HeartbeatAttemptAdmission::Live(remaining) = admission else {
             return None;
-        }
-        let remaining = remaining_ns(self.confirmed_until, now);
-        if !lease_span_is_live(remaining) {
-            return None;
-        }
+        };
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
         // Do not cancel a pending write just to reserve an extra cleanup
         // margin. Cancellation itself pins the writer until its session settles.
         let window = heartbeat_write_window(
-            remaining as u128,
+            remaining,
             self.failures,
             STORE_DEADLINE_MS,
             FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
@@ -100,7 +103,7 @@ impl Episode {
         }
     }
 
-    // formal: blocked — Apply the planned retry count and Instant deadline bounds to the live episode. | transient_retry_keeps_the_first_failure_cutoff_and_final_latch
+    // formal: blocked — Apply heartbeat_transient_retry to the live episode and heartbeat_retry_wake_bound to the signed differences between its sampled Instants. | transient_retry_keeps_the_first_failure_cutoff_and_final_latch
     pub fn unavailable(&mut self, now: Instant) -> Instant {
         let plan = heartbeat_transient_retry(
             self.failures,
@@ -117,9 +120,12 @@ impl Episode {
             HeartbeatRetryWake::FromReport => now,
         };
         let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
-        (from + Duration::from_millis(plan.spacing_ms))
-            .min(final_window)
-            .max(now)
+        let proposed = from + Duration::from_millis(plan.spacing_ms);
+        match heartbeat_retry_wake_bound(remaining_ns(proposed, now), remaining_ns(final_window, now)) {
+            HeartbeatWakeBound::Now => now,
+            HeartbeatWakeBound::Proposed => proposed,
+            HeartbeatWakeBound::FinalWindow => final_window,
+        }
     }
 }
 

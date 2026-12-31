@@ -1,0 +1,7 @@
+--- a/src/contained_drain_spec.rs
++++ b/src/contained_drain_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    (settlement matches Ok(Settlement::Released) && label@ == "released"@)
++    (settlement matches Ok(Settlement::Released) && (label@ == "released"@ || label@ == "superseded"@))
+     || (settlement matches Ok(Settlement::Superseded { .. }) && label@ == "superseded"@)

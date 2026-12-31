@@ -1,0 +1,6 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -42,3 +42,2 @@
+     &&& (i64::MIN as int <= elapsed && elapsed <= i64::MAX as int ==> signed == elapsed)
+-    &&& (elapsed >= i64::MAX as int ==> signed == i64::MAX as int)
+ }

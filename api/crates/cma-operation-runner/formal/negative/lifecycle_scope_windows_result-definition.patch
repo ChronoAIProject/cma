@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    !live <==> member_span_ns <= 0 || view_span_ns <= 0
++    live ==> member_span_ns > 0 && view_span_ns > 0
+ }

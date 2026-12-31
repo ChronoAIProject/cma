@@ -1,4 +1,4 @@
-use super::{remaining_ns, OwnershipLease, OwnershipToken, STORE_DEADLINE_MS};
+use super::{remaining_ns, MaintenancePolicy, OwnershipLease, OwnershipToken, Settlement, STORE_DEADLINE_MS};
 use crate::ownership::lease_span_is_live;
 use cma_sandbox_domain::{
     ownership::{Membership, OwnershipError},
@@ -152,6 +152,129 @@ pub enum LeaseWriteOutcome<Clock, Lease, Token> {
 }
 
 pub type WriteOutcome = LeaseWriteOutcome<Instant, OwnershipLease, OwnershipToken>;
+
+/// The exact ownership receipt and the change it permits to the pending slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AcquisitionSettlement<Clock, Lease, Token> {
+    Granted { started: Clock, now_ms: i64, lease: Lease },
+    Reconciled(Token),
+    NoOwner { remove_slot: bool },
+    NotIssued { error: OwnershipError, remove_slot: bool },
+    Uncertain(OwnershipError),
+    WrongOperation,
+}
+
+// Rule — Carry the exact grant or reconciliation. Clear a settled empty acquisition and remove only the slot whose existing custody is absent or already settled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_settlement_result(outcome, retained, receiver, result)))]
+pub fn acquisition_settlement<Clock, Lease, Token>(
+    outcome: LeaseWriteOutcome<Clock, Lease, Token>,
+    retained: bool,
+    receiver: Option<Settlement>,
+) -> AcquisitionSettlement<Clock, Lease, Token> {
+    match outcome {
+        LeaseWriteOutcome::Acquired { started, now_ms, lease: Some(lease) } => {
+            AcquisitionSettlement::Granted { started, now_ms, lease }
+        }
+        LeaseWriteOutcome::ReconciledAcquisition(Some(token)) => AcquisitionSettlement::Reconciled(token),
+        LeaseWriteOutcome::Acquired { lease: None, .. }
+        | LeaseWriteOutcome::ReconciledAcquisition(None) => AcquisitionSettlement::NoOwner {
+            remove_slot: !retained || receiver.is_some(),
+        },
+        LeaseWriteOutcome::NotIssued(error) => AcquisitionSettlement::NotIssued {
+            error,
+            remove_slot: !retained,
+        },
+        LeaseWriteOutcome::Uncertain(error) => AcquisitionSettlement::Uncertain(error),
+        LeaseWriteOutcome::Renewed(_) | LeaseWriteOutcome::RenewalRefused(_) => {
+            AcquisitionSettlement::WrongOperation
+        }
+    }
+}
+
+/// The next effect or final disposition for a write that was never issued.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnissuedAcquisition {
+    SampleDraining,
+    IgnoreDraining,
+    LogContained,
+    ReturnError,
+}
+
+// Rule — Ask for the drain flag only for a nonpublishing stale acquisition. Contain only an unavailable error under the containment policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unissued_acquisition_result(error, policy, may_publish, draining, result)))]
+pub fn unissued_acquisition(
+    error: &OwnershipError,
+    policy: MaintenancePolicy,
+    may_publish: bool,
+    draining: Option<bool>,
+) -> UnissuedAcquisition {
+    match error {
+        OwnershipError::Stale if !may_publish => match draining {
+            None => UnissuedAcquisition::SampleDraining,
+            Some(true) => UnissuedAcquisition::IgnoreDraining,
+            Some(false) => UnissuedAcquisition::ReturnError,
+        },
+        OwnershipError::Unavailable(_) if matches!(policy, MaintenancePolicy::ContainFailures) => {
+            UnissuedAcquisition::LogContained
+        }
+        _ => UnissuedAcquisition::ReturnError,
+    }
+}
+
+// Rule — Only a superseded receiver reports a successor epoch. Keep the exact epoch from the settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settled_acquisition_epoch_result(receiver, result)))]
+pub fn settled_acquisition_epoch(receiver: Option<Settlement>) -> Option<u64> {
+    match receiver {
+        Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
+        _ => None,
+    }
+}
+
+// Rule — Only an attached and unsettled receiver can be superseded, by the exact acquired epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supersede_acquisition_receiver_result(receiver, epoch, result)))]
+pub fn supersede_acquisition_receiver(
+    receiver: Option<Option<Settlement>>,
+    epoch: u64,
+) -> Option<Settlement> {
+    match receiver {
+        Some(None) => Some(Settlement::Superseded { newer_epoch: epoch }),
+        _ => None,
+    }
+}
+
+/// Evidence that can displace an older authority after validation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReplacementAcquisition<'a, Clock, Lease, Token> {
+    Granted {
+        started: &'a Clock,
+        now_ms: i64,
+        lease: &'a Lease,
+    },
+    Reconciled(&'a Token),
+}
+
+// Rule — Only a granted lease or a reconciled token can displace an older authority. Preserve its exact evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_acquisition_result(outcome, result)))]
+pub fn replacement_acquisition<Clock, Lease, Token>(
+    outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
+) -> Option<ReplacementAcquisition<'_, Clock, Lease, Token>> {
+    match outcome {
+        LeaseWriteOutcome::Acquired {
+            started,
+            now_ms,
+            lease: Some(lease),
+        } => Some(ReplacementAcquisition::Granted {
+            started,
+            now_ms: *now_ms,
+            lease,
+        }),
+        LeaseWriteOutcome::ReconciledAcquisition(Some(token)) => {
+            Some(ReplacementAcquisition::Reconciled(token))
+        }
+        _ => None,
+    }
+}
 
 /// The coordinator slot or exact authority owns the actual store task and its
 /// result. A timed-out or cancelled waiter cannot drop either one.
@@ -354,25 +477,32 @@ impl Drop for LeaseWrite {
     }
 }
 
-// formal: blocked — Apply lease_write_receipt's typed result to the retained task output with its native Tokio Instant. | admitted_write_receipts_keep_uncertainty_and_refusal_distinct
-fn apply_receipt(receipt: LeaseWriteReceipt<OwnershipLease, (Instant, i64)>) -> WriteOutcome {
+// Rule — Keep the exact observed acquisition, renewal or refusal. An unadmitted renewal was not issued. A timed-out write remains uncertain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applied_lease_receipt_result(receipt, result)))]
+pub fn apply_receipt<Clock, Lease, Token>(
+    receipt: LeaseWriteReceipt<Lease, (Clock, i64)>,
+) -> LeaseWriteOutcome<Clock, Lease, Token> {
     match receipt {
         LeaseWriteReceipt::Acquired {
             sample: (started, now_ms),
             lease,
-        } => WriteOutcome::Acquired {
+        } => LeaseWriteOutcome::Acquired {
             started,
             now_ms,
             lease,
         },
-        LeaseWriteReceipt::Renewed(lease) => WriteOutcome::Renewed(lease),
-        LeaseWriteReceipt::RenewalNotAdmitted => WriteOutcome::NotIssued(
-            OwnershipError::Unavailable("renewal admission deadline exceeded".into()),
-        ),
-        LeaseWriteReceipt::NotIssued(error) => WriteOutcome::NotIssued(error),
-        LeaseWriteReceipt::RenewalRefused(error) => WriteOutcome::RenewalRefused(error),
-        LeaseWriteReceipt::Uncertain(error) => WriteOutcome::Uncertain(error),
-        LeaseWriteReceipt::TimedOut => WriteOutcome::Uncertain(unresolved()),
+        LeaseWriteReceipt::Renewed(lease) => LeaseWriteOutcome::Renewed(lease),
+        LeaseWriteReceipt::RenewalNotAdmitted => {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { reveal_strlit("renewal admission deadline exceeded"); }
+            LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(
+                "renewal admission deadline exceeded".to_owned(),
+            ))
+        }
+        LeaseWriteReceipt::NotIssued(error) => LeaseWriteOutcome::NotIssued(error),
+        LeaseWriteReceipt::RenewalRefused(error) => LeaseWriteOutcome::RenewalRefused(error),
+        LeaseWriteReceipt::Uncertain(error) => LeaseWriteOutcome::Uncertain(error),
+        LeaseWriteReceipt::TimedOut => LeaseWriteOutcome::Uncertain(unresolved()),
     }
 }
 
@@ -390,7 +520,10 @@ pub fn deadline_exceeded() -> OwnershipError {
     OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
 }
 
-// formal: no decision — Construct the fixed unresolved-write error.
+/// Projection — Construct the unavailable error with the fixed unresolved-write message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unresolved_write_error_result(result)))]
 pub fn unresolved() -> OwnershipError {
-    OwnershipError::Unavailable("admitted lease write remains unresolved".into())
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("admitted lease write remains unresolved"); }
+    OwnershipError::Unavailable("admitted lease write remains unresolved".to_owned())
 }

@@ -1,0 +1,7 @@
+--- a/src/manager_renewal.rs
++++ b/src/manager_renewal.rs
+@@ -313,3 +313,3 @@
+         | MembershipStreamEvidence::Read(Err(_) | Ok(None)) => {
+-            MembershipStreamAction::RetryAfterMs(1_000)
++            MembershipStreamAction::RetryAfterMs(0)
+         }

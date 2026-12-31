@@ -1,0 +1,7 @@
+--- a/src/manager_renewal.rs
++++ b/src/manager_renewal.rs
+@@ -63,3 +63,3 @@
+         Ok(()) => RenewalRefreshReceipt::ObserveView,
+-        Err(OwnershipError::Stale) => RenewalRefreshReceipt::ObserveDrain,
++        Err(OwnershipError::Stale) => RenewalRefreshReceipt::Unavailable,
+         Err(OwnershipError::Unavailable(_)) => RenewalRefreshReceipt::Unavailable,

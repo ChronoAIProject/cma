@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -59,3 +59,3 @@
+     result matches OwnershipError::Unavailable(message)
+-        && message@ == "admitted lease write remains unresolved"@
++        && message@.len() > 0
+ }

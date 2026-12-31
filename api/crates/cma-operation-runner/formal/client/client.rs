@@ -812,3 +812,27 @@ mod membership_watch_client;
 
 #[path = "late_acquisition_client.rs"]
 mod late_acquisition_client;
+
+#[path = "legacy_handoff_client.rs"]
+mod legacy_handoff_client;
+
+#[path = "acquisition_placement_client.rs"]
+mod acquisition_placement_client;
+
+#[path = "receiver_containment_client.rs"]
+mod receiver_containment_client;
+
+#[path = "legacy_drain_client.rs"]
+mod legacy_drain_client;
+
+#[path = "contained_drain_client.rs"]
+mod contained_drain_client;
+
+#[path = "retirement_start_client.rs"]
+mod retirement_start_client;
+
+#[path = "manager_renewal_client.rs"]
+mod manager_renewal_client;
+
+#[path = "shard_lifecycle_client.rs"]
+mod shard_lifecycle_client;

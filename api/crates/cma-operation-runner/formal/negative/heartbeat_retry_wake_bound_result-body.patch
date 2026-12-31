@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -894,3 +894,3 @@
+         HeartbeatWakeBound::Now
+-    } else if proposed_ns <= final_window_ns {
++    } else if proposed_ns >= final_window_ns {
+         HeartbeatWakeBound::Proposed

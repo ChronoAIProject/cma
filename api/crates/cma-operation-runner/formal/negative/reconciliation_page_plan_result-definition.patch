@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/coordinator_reconciliation_spec.rs
++++ b/src/agent_ownership/coordinator_reconciliation_spec.rs
+@@ -11,3 +11,4 @@
+     let accepted = ready && candidates_empty == Some(false);
+-    &&& (result is Skip <==> !ready || candidates_empty == Some(true))
++    &&& (result is Skip ==> !ready || candidates_empty == Some(true) || (accepted && supplied is Some))
++    &&& ((!ready || candidates_empty == Some(true)) ==> result is Skip)
+     &&& (result is CollectCandidates <==> ready && candidates_empty is None)

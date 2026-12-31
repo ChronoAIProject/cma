@@ -1,0 +1,9 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -407,4 +407,4 @@
+     &&& (result is Now <==> !live)
+-    &&& (result is Proposed <==> live && proposed_ns <= final_window_ns)
+-    &&& (result is FinalWindow <==> live && final_window_ns < proposed_ns)
++    &&& (result is Proposed ==> live)
++    &&& (result is FinalWindow ==> live && final_window_ns < proposed_ns)
+ }

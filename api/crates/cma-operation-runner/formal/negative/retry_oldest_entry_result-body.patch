@@ -1,0 +1,7 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -79,3 +79,3 @@
+     }
+-    Some(oldest)
++    Some(0)
+ }

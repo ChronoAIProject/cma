@@ -6,6 +6,7 @@ use crate::agent_ownership::handoff_rules::{
     cleanup_stays_deferred, drain_handoff_is_admitted, handoff_ends_pacing, hold_is_lifted,
     holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change, LegacySlotChange,
 };
+use crate::ownership::{legacy_cancelled_successor, legacy_unconfirmed_may_forget};
 use std::collections::BTreeSet;
 
 impl OwnershipCoordinator {
@@ -87,6 +88,7 @@ impl OwnershipCoordinator {
     /// proves a newer epoch replaced it. Absence may race an uncertain renewal,
     /// so it retains the cancelled token until ACK/release or a new acquisition.
     /// This never releases a lease or changes a replacement epoch.
+    // formal: core — Check the original cancellation and cached settlement under the cleanup lock. Only the proved newer epoch from the Store clears the old authority. | ownership::legacy_cancelled_successor
     pub async fn forget_cancelled(
         &self,
         authority: &Arc<Authority>,
@@ -102,16 +104,14 @@ impl OwnershipCoordinator {
             return Ok(true);
         }
         let owner = bounded(self.store.owner(&authority.token.agent_id)).await?;
-        if owner
-            .as_ref()
-            .is_none_or(|lease| lease.token.epoch <= authority.token.epoch)
-        {
+        let Some(newer_epoch) = legacy_cancelled_successor(
+            authority.token.epoch,
+            owner.map(|lease| lease.token.epoch),
+        ) else {
             return Ok(false);
-        }
-        self.forget_legacy_authority(authority);
-        let settlement = super::super::Settlement::Superseded {
-            newer_epoch: owner.unwrap().token.epoch,
         };
+        self.forget_legacy_authority(authority);
+        let settlement = super::super::Settlement::Superseded { newer_epoch };
         complete.settlement = Some(settlement);
         authority.log_ownership_cleanup_completed(settlement);
         Ok(true)
@@ -119,6 +119,7 @@ impl OwnershipCoordinator {
 
     /// Preserve the receiver-only policy's existing expiry handling. The
     /// combined policy always retains its epoch floor until proved settlement.
+    // formal: core — Preserve legacy retirement admission and cached settlement. After the Store read, apply the proved exact-owner decision before clearing the local slot. | ownership::legacy_unconfirmed_may_forget
     pub async fn forget_unconfirmed_retirement(
         &self,
         authority: &Arc<Authority>,
@@ -134,7 +135,10 @@ impl OwnershipCoordinator {
             return Ok(true);
         }
         let owner = bounded(self.store.owner(&authority.token.agent_id)).await?;
-        if owner.is_some_and(|lease| lease.token == authority.token) {
+        if !legacy_unconfirmed_may_forget(
+            authority.token.identity(),
+            owner.as_ref().map(|lease| lease.token.identity()),
+        ) {
             return Ok(false);
         }
         self.forget_legacy_authority(authority);

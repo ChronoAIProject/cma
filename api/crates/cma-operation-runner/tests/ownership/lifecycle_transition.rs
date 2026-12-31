@@ -2,7 +2,7 @@ use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
     late_grant_read_needed, retain_custody_error, Lifecycle, LifecyclePort, LifecycleSignals,
 };
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
-    heartbeat_cancelled, heartbeat_outcome,
+    heartbeat_cancelled, heartbeat_diagnostic_millis, heartbeat_outcome,
 };
 use cma_operation_runner::agent_ownership::renewal_diagnostics::{
     renewal_log_plan, RenewalLogEvent,
@@ -49,6 +49,7 @@ impl LifecyclePort for RecordingPort<'_> {
     }
 
     fn contains_failures(&self) -> bool {
+        assert!(self.signals.member_deadline.try_lock().is_ok());
         self.contain
     }
 
@@ -159,6 +160,10 @@ async fn drain_and_failure_preserve_watch_and_revocation_order() {
 
 #[test]
 fn custody_keeps_late_grants_and_error_priority() {
+    use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
+        acquisition_finish, acquisition_finish_mode, AcquisitionFinish, AcquisitionFinishMode,
+    };
+
     assert!(!late_grant_read_needed(false, &None::<u8>));
     assert!(late_grant_read_needed(true, &None::<u8>));
     assert!(!late_grant_read_needed(true, &Some(7u8)));
@@ -182,12 +187,80 @@ fn custody_keeps_late_grants_and_error_priority() {
         retain_custody_error(None, OwnershipError::IncompatibleProtocol),
         OwnershipError::IncompatibleProtocol,
     );
+
+    let poll = acquisition_finish_mode(true);
+    let drain = acquisition_finish_mode(false);
+    assert!(matches!(poll, AcquisitionFinishMode::Poll));
+    assert!(matches!(drain, AcquisitionFinishMode::Drain));
+    assert!(matches!(
+        acquisition_finish::<u8>(poll, true, None),
+        AcquisitionFinish::Complete,
+    ));
+    assert!(matches!(
+        acquisition_finish::<u8>(drain, false, None),
+        AcquisitionFinish::Complete,
+    ));
+    assert!(matches!(
+        acquisition_finish::<u8>(drain, true, None),
+        AcquisitionFinish::Unresolved,
+    ));
+    assert!(matches!(
+        acquisition_finish(drain, true, Some("exact first error")),
+        AcquisitionFinish::Failed("exact first error"),
+    ));
+}
+
+#[test]
+fn durable_drain_keeps_registration_and_heartbeat_order() {
+    use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
+        drain_membership, drain_registration, drain_uses_maintenance_lock, DrainMembership,
+        DrainRegistration,
+    };
+    use cma_operation_runner::agent_ownership::MaintenancePolicy;
+
+    let unregistered = Some("pending registration");
+    let registered: Option<&str> = None;
+    assert!(matches!(
+        drain_registration::<&str>(false, None),
+        DrainRegistration::WaitForActivation,
+    ));
+    assert!(matches!(
+        drain_registration(false, Some(&unregistered)),
+        DrainRegistration::CompleteUnregistered,
+    ));
+    assert!(matches!(
+        drain_registration(false, Some(&registered)),
+        DrainRegistration::Continue,
+    ));
+    assert!(matches!(
+        drain_registration::<&str>(true, None),
+        DrainRegistration::Continue,
+    ));
+    assert!(drain_uses_maintenance_lock(MaintenancePolicy::Legacy));
+    assert!(!drain_uses_maintenance_lock(MaintenancePolicy::ContainFailures));
+    assert!(matches!(
+        drain_membership(Ok(7)),
+        DrainMembership::Confirm(7),
+    ));
+    assert!(matches!(
+        drain_membership::<u8>(Err(OwnershipError::Unavailable("lost reply".into()))),
+        DrainMembership::ReadMembership,
+    ));
+    assert!(matches!(
+        drain_membership::<u8>(Err(OwnershipError::Stale)),
+        DrainMembership::Refuse(OwnershipError::Stale),
+    ));
 }
 
 #[test]
 fn heartbeat_diagnostics_preserve_original_outcomes() {
     use HeartbeatError::{Deadline, Store};
     use OwnershipError::{IncompatibleProtocol, Invalid, Stale, Unavailable};
+
+    assert_eq!(heartbeat_diagnostic_millis(0), 0);
+    assert_eq!(heartbeat_diagnostic_millis(u64::MAX as u128), u64::MAX);
+    assert_eq!(heartbeat_diagnostic_millis((u64::MAX as u128) + 1), 0);
+    assert_eq!(heartbeat_diagnostic_millis(u128::MAX), u64::MAX);
 
     for (error, code, expected) in [
         (None, Some(50), None),

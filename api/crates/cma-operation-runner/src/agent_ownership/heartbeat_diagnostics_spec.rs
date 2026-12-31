@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn heartbeat_diagnostic_millis_result(millis: u128, result: u64) -> bool {
+    (result as u128) == millis % (1u128 << 64)
+}
+
 pub open spec fn heartbeat_outcome_result(
     error: Option<&HeartbeatError>, driver_code: Option<i32>, result: Option<&str>,
 ) -> bool {

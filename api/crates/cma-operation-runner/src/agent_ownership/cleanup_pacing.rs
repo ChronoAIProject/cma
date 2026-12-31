@@ -1,6 +1,7 @@
 //! Admission and result handling for background receiver cleanup.
 
 use super::OwnershipToken;
+use crate::receiver::HandoffFailure;
 use crate::ownership::{
     cleanup_history_action, cleanup_replacement_clears, lease_span_exceeds_minimum, CleanupHistory,
     CleanupHistoryAction, CleanupReplacement,
@@ -54,10 +55,62 @@ pub fn background_handoff_error(
     }
 }
 
+/// Preserve the original failure and sample release policy only for an unavailable release.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_retry_evidence_result(error, result)))]
+pub fn handoff_retry_evidence(error: BackgroundHandoffError) -> (HandoffFailure, bool) {
+    match error {
+        BackgroundHandoffError::ReceiverUnavailable(detail) => {
+            (HandoffFailure::ReceiverUnavailable(detail), false)
+        }
+        BackgroundHandoffError::Ownership(error) => {
+            let sample_release_policy = matches!(error, OwnershipError::Unavailable(_));
+            (HandoffFailure::Ownership(error), sample_release_policy)
+        }
+    }
+}
+
+/// The acknowledged Agent is eligible for advisory history cleanup only while pacing is enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_history_agent_result(enabled, agent, result)))]
+pub fn cleanup_history_agent<Agent>(enabled: bool, agent: &Agent) -> Option<&Agent> {
+    if enabled { Some(agent) } else { None }
+}
+
 // Rule — Admit a background cleanup attempt exactly when the Agent has no active cleanup and the process has a spare cleanup slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_attempt_slot_result(agent_active, active_count, capacity, result)))]
 pub fn cleanup_attempt_slot(agent_active: bool, active_count: usize, capacity: usize) -> bool {
     !agent_active && active_count < capacity
+}
+
+/// The next observation or final disposition of the cleanup pacing state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CleanupDeferral {
+    Disabled,
+    ReadActive,
+    ReadCooldown,
+    Deferred,
+    Due,
+}
+
+// Rule — Disabled pacing needs no observation. Active cleanup defers immediately. Inactive cleanup defers only for a strictly positive cooldown.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_deferral_result(enabled, active, cooldown_ns, result)))]
+pub fn cleanup_deferral(
+    enabled: bool,
+    active: Option<bool>,
+    cooldown_ns: Option<u128>,
+) -> CleanupDeferral {
+    if !enabled {
+        return CleanupDeferral::Disabled;
+    }
+    match active {
+        None => CleanupDeferral::ReadActive,
+        Some(true) => CleanupDeferral::Deferred,
+        Some(false) => match cooldown_ns {
+            None => CleanupDeferral::ReadCooldown,
+            Some(remaining) if lease_span_exceeds_minimum(remaining, 0) => CleanupDeferral::Deferred,
+            Some(_) => CleanupDeferral::Due,
+        },
+    }
 }
 
 // Rule — An unsettled cleanup first requests intervention after ten failures, and continues to request it on further failures.
@@ -167,9 +220,9 @@ impl CleanupPacing {
         }
     }
 
-    // formal: blocked — Sample the receiver and lock the pacing maps, apply cleanup_attempt_slot before inspecting replacement evidence or the clock, and refuse deferral through lease_span_exceeds_minimum. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before observing the receiver or taking the pacing lock. Then apply cleanup_attempt_slot and the exact cooldown to the tracked attempt. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn begin<'a>(&'a self, authority: &'a dyn CleanupAuthority) -> Option<Attempt<'a>> {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return Some(Attempt {
                 pacing: None,
                 authority,
@@ -201,19 +254,25 @@ impl CleanupPacing {
         })
     }
 
-    // formal: blocked — Inspect active custody under the mutex and use lease_span_exceeds_minimum on the advisory retry clock. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before taking the lock, after the active Agent lookup, and after the requested retry-clock sample. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn deferred(&self, id: &AgentId) -> bool {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return false;
         }
         let mut state = self.state.lock().unwrap();
-        state.active.contains_key(id)
-            || lease_span_exceeds_minimum(state.schedule.remaining(id).as_nanos(), 0)
+        let active = Some(state.active.contains_key(id));
+        let result = match cleanup_deferral(self.enabled, active, None) {
+            CleanupDeferral::ReadCooldown => cleanup_deferral(
+                self.enabled, active, Some(state.schedule.remaining(id).as_nanos()),
+            ),
+            observed => observed,
+        };
+        matches!(result, CleanupDeferral::Deferred)
     }
 
-    // formal: blocked — Read the pacing maps under the mutex and use lease_span_is_live through the retry schedule's deferred_keys. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — Use cleanup_deferral before taking the mutex, then take the union of the schedule's deferred keys and the active map keys. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn deferred_ids(&self) -> BTreeSet<AgentId> {
-        if !self.enabled {
+        if matches!(cleanup_deferral(self.enabled, None, None), CleanupDeferral::Disabled) {
             return BTreeSet::new();
         }
         let mut state = self.state.lock().unwrap();
@@ -222,11 +281,11 @@ impl CleanupPacing {
         ids
     }
 
-    // formal: no decision — Apply the caller's confirmed cleanup to the matching advisory history when pacing is enabled.
+    // formal: core — Clear the exact acknowledged Agent history under the pacing lock. | agent_ownership::cleanup_pacing::cleanup_history_agent
     pub fn receiver_cleanup_completed(&self, id: &AgentId) {
-        if self.enabled {
+        if let Some(agent) = cleanup_history_agent(self.enabled, id) {
             let mut state = self.state.lock().unwrap();
-            state.clear_history(id);
+            state.clear_history(agent);
         }
     }
 

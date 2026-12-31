@@ -1,14 +1,19 @@
 use super::*;
 use crate::agent_ownership::coordination::{
     authority::CleanupState,
-    lease_operation::{LeaseWrite, WriteOutcome},
+    lease_operation::{
+        acquisition_settlement, replacement_acquisition, settled_acquisition_epoch,
+        supersede_acquisition_receiver, unissued_acquisition, AcquisitionSettlement, LeaseWrite,
+        ReplacementAcquisition, UnissuedAcquisition, WriteOutcome,
+    },
     receiver_diagnostics::acquisition_refused,
-    Settlement, PROTOCOL_VERSION,
+    PROTOCOL_VERSION,
 };
 use crate::ownership::{
-    acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
-    late_acquisition_readback_matches, lease_span_is_live, renewal_lifetime_ms, same_owner,
-    AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal, SampledDeadline,
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer,
+    acquisition_placement_matches, next_acquisition_publication, late_acquisition_readback_matches,
+    renewal_lifetime_ms, same_owner, AcquiredCustody, AcquisitionPlacement,
+    AcquisitionPublication, AcquisitionPublicationObservations, AcquisitionRefusal,
 };
 
 impl OwnershipCoordinator {
@@ -84,7 +89,9 @@ impl OwnershipCoordinator {
             None => None,
         };
         if let Some(operation) = existing {
-            if target.is_some_and(|target| operation.placement_target() != Some(target)) {
+            if target.is_some_and(|target| {
+                !Self::matches_captured_placement(target, operation.placement_target())
+            }) {
                 return Ok(None);
             }
             return self
@@ -123,11 +130,30 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: core — Borrow the Agent and Sandbox identifiers carried by the canonical placement records. | ownership::acquisition_placement_matches
+    pub(super) fn matches_captured_placement(
+        requested: &AgentPlacementTarget,
+        captured: Option<&AgentPlacementTarget>,
+    ) -> bool {
+        let requested = AcquisitionPlacement {
+            agent: &requested.agent_id,
+            sandbox: &requested.sandbox_id,
+        };
+        let captured = captured.map(|placement| AcquisitionPlacement {
+            agent: &placement.agent_id,
+            sandbox: &placement.sandbox_id,
+        });
+        acquisition_placement_matches(requested, captured)
+    }
+
+    // formal: core — A scoped request needs the proved exact placement before returning the retained Arc. | ownership::acquisition_placement_matches
     pub(super) fn match_acquired_parent(
         authority: Arc<Authority>,
         target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        if target.is_some_and(|target| authority.placement_target() != Some(target)) {
+        if target.is_some_and(|target| {
+            !Self::matches_captured_placement(target, authority.placement_target())
+        }) {
             return Err(OwnershipError::Stale);
         }
         Ok(Some(authority))
@@ -280,27 +306,27 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — The owned slot lock and retained Tokio task supply the epoch and settle the fenced write. | stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
+    // formal: core — Validate the exact acquired or reconciled evidence and checked newer epoch before aborting the retained Tokio write. | agent_ownership::lease_operation::replacement_acquisition
     pub(super) async fn join_replaced_renewal(
         &self,
         id: &AgentId,
         outcome: &WriteOutcome,
         until: Instant,
     ) -> Result<(), OwnershipError> {
-        let token = match outcome {
-            WriteOutcome::Acquired {
-                lease: Some(lease),
+        let token = match replacement_acquisition(outcome) {
+            Some(ReplacementAcquisition::Granted {
+                lease,
                 started,
                 now_ms,
-            } => {
-                self.acquired_deadline(id, lease, *started, *now_ms)?;
+            }) => {
+                self.acquired_deadline(id, lease, *started, now_ms)?;
                 &lease.token
             }
-            WriteOutcome::ReconciledAcquisition(Some(token)) => {
+            Some(ReplacementAcquisition::Reconciled(token)) => {
                 self.validate_acquisition_token(id, token)?;
                 token
             }
-            _ => return Ok(()),
+            None => return Ok(()),
         };
         let old = self
             .owned
@@ -353,7 +379,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — The coordinator samples the clocks and watches under the slot and member locks, then applies the custody and publication decisions. | acquired_grant_is_retained_for_each_publication_refusal
+    // formal: blocked — Compare the retained Arc under the slot lock and execute acquisition_settlement, unissued_acquisition and next_acquisition_publication with the live clock and watch samples. | acquired_grant_is_retained_for_each_publication_refusal
     pub(super) fn apply_acquisition(
         &self,
         id: &AgentId,
@@ -371,58 +397,56 @@ impl OwnershipCoordinator {
                     .is_some_and(|current| Arc::ptr_eq(current, operation))
             })
             .ok_or(OwnershipError::Stale)?;
-        let acquisition = match outcome {
-            WriteOutcome::Acquired {
-                started,
-                now_ms,
-                lease,
-            } => lease
-                .map(|lease| {
-                    let until = self.acquired_deadline(id, &lease, started, now_ms)?;
-                    Ok((lease.token, Some(until)))
-                })
-                .transpose()?,
-            WriteOutcome::ReconciledAcquisition(token) => token.map(|token| (token, None)),
-            WriteOutcome::NotIssued(error) => {
+        let receiver = completion.as_ref().map(|state| state.settlement);
+        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
+        let settlement = acquisition_settlement(outcome, retained_epoch.is_some(), receiver.flatten());
+        let (token, until) = match settlement {
+            AcquisitionSettlement::Granted { started, now_ms, lease } => {
+                let until = self.acquired_deadline(id, &lease, started, now_ms)?;
+                (lease.token, Some(until))
+            }
+            AcquisitionSettlement::Reconciled(token) => (token, None),
+            AcquisitionSettlement::NoOwner { remove_slot } => {
+                acquisition_refused("store_returned_no_owner");
                 slot.acquisition = None;
-                if slot.authority.is_none() {
+                if remove_slot {
                     owned.remove(id);
                 }
-                return match error {
-                    // The store refused this exact attempt without committing.
-                    // Withdrawal still owns any earlier authority in the slot.
-                    OwnershipError::Stale if !may_publish && self.is_draining() => Ok(None),
-                    OwnershipError::Unavailable(_) if self.contains_failures() => {
+                return Ok(None);
+            }
+            AcquisitionSettlement::NotIssued { error, remove_slot } => {
+                slot.acquisition = None;
+                if remove_slot {
+                    owned.remove(id);
+                }
+                // Withdrawal still owns any earlier authority in the slot.
+                let disposition = match unissued_acquisition(&error, self.policy, may_publish, None) {
+                    UnissuedAcquisition::SampleDraining => {
+                        unissued_acquisition(
+                            &error, self.policy, may_publish, Some(self.is_draining()),
+                        )
+                    }
+                    settled => settled,
+                };
+                return match disposition {
+                    UnissuedAcquisition::IgnoreDraining => Ok(None),
+                    UnissuedAcquisition::LogContained => {
                         acquisition_refused("acquisition_not_issued");
                         Ok(None)
                     }
-                    error => Err(error),
+                    UnissuedAcquisition::ReturnError | UnissuedAcquisition::SampleDraining => {
+                        Err(error)
+                    }
                 };
             }
-            WriteOutcome::Uncertain(error) => return Err(error),
-            WriteOutcome::Renewed(_) | WriteOutcome::RenewalRefused(_) => {
+            AcquisitionSettlement::Uncertain(error) => return Err(error),
+            AcquisitionSettlement::WrongOperation => {
                 return Err(OwnershipError::Invalid(
                     "acquisition returned another operation".into(),
                 ))
             }
         };
-        let Some((token, until)) = acquisition else {
-            acquisition_refused("store_returned_no_owner");
-            slot.acquisition = None;
-            if slot.authority.is_none()
-                || completion
-                    .as_ref()
-                    .is_some_and(|state| state.settlement.is_some())
-            {
-                owned.remove(id);
-            }
-            return Ok(None);
-        };
-        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
-        let receiver_epoch = match completion.as_ref().and_then(|state| state.settlement) {
-            Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
-            _ => None,
-        };
+        let receiver_epoch = settled_acquisition_epoch(receiver.flatten());
         match acquired_custody(token.epoch, retained_epoch, receiver_epoch) {
             AcquiredCustody::KeepRetained => {
                 acquisition_refused("store_returned_retained_epoch");
@@ -437,47 +461,47 @@ impl OwnershipCoordinator {
             AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let owner = until.map(|deadline| SampledDeadline {
-            deadline,
-            remaining_ns: if may_publish {
-                super::super::remaining_ns(deadline, Instant::now())
-            } else {
-                0
-            },
-        });
-        let member_remaining_ns = (may_publish
-            && owner.is_some_and(|owner| lease_span_is_live(owner.remaining_ns)))
-        .then(|| super::super::remaining_ns(*member_until, Instant::now()));
-        let serving = member_remaining_ns.is_some_and(lease_span_is_live) && !self.is_draining();
-        let coordinator_healthy = serving && !*self.failed.borrow();
-        let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
-        let skipped_heartbeats = if dependency_ready {
-            self.skipped_heartbeats.load(Ordering::Acquire)
-        } else {
-            0
-        };
-        let facts = AcquisitionPublicationFacts {
+        let mut facts = AcquisitionPublicationObservations {
             allowed: may_publish,
-            member_remaining_ns,
-            serving,
-            coordinator_healthy,
-            dependency_ready,
-            skipped_heartbeats,
+            owner_remaining_ns: None,
+            member_remaining_ns: None,
+            draining: None,
+            failed: None,
+            dependency_held: None,
+            skipped_heartbeats: None,
         };
-        let publish_until = match acquisition_publication(owner, facts) {
-            Ok(until) => Some(until),
-            Err(reason) => {
-                acquisition_refused(match reason {
-                    AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
-                    AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
-                    AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
-                    AcquisitionRefusal::MemberExpired => "publication_member_deadline",
-                    AcquisitionRefusal::Draining => "publication_draining",
-                    AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
-                    AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
-                    AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
-                });
-                None
+        let publish_until = loop {
+            match next_acquisition_publication(until, facts) {
+                AcquisitionPublication::SampleOwner(deadline) => {
+                    facts.owner_remaining_ns =
+                        Some(super::super::remaining_ns(deadline, Instant::now()));
+                }
+                AcquisitionPublication::SampleMember => {
+                    facts.member_remaining_ns =
+                        Some(super::super::remaining_ns(*member_until, Instant::now()));
+                }
+                AcquisitionPublication::SampleDraining => facts.draining = Some(self.is_draining()),
+                AcquisitionPublication::SampleFailure => facts.failed = Some(*self.failed.borrow()),
+                AcquisitionPublication::SampleDependency => {
+                    facts.dependency_held = Some(self.dependency_hold.load(Ordering::Acquire));
+                }
+                AcquisitionPublication::SampleHeartbeats => {
+                    facts.skipped_heartbeats = Some(self.skipped_heartbeats.load(Ordering::Acquire));
+                }
+                AcquisitionPublication::Publish(until) => break Some(until),
+                AcquisitionPublication::Refuse(reason) => {
+                    acquisition_refused(match reason {
+                        AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
+                        AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
+                        AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
+                        AcquisitionRefusal::MemberExpired => "publication_member_deadline",
+                        AcquisitionRefusal::Draining => "publication_draining",
+                        AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
+                        AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
+                        AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
+                    });
+                    break None;
+                }
             }
         };
         let epoch = token.epoch;
@@ -497,9 +521,9 @@ impl OwnershipCoordinator {
         }
         let mut superseded = None;
         if let Some(state) = completion {
-            if state.settlement.is_none() {
-                state.settlement = Some(Settlement::Superseded { newer_epoch: epoch });
-                superseded = slot.authority.clone();
+            if let Some(settlement) = supersede_acquisition_receiver(receiver, epoch) {
+                state.settlement = Some(settlement);
+                superseded = slot.authority.as_ref().map(|old| (old.clone(), settlement));
             }
             self.cleanup_pacing.receiver_cleanup_completed(id);
         }
@@ -508,8 +532,8 @@ impl OwnershipCoordinator {
         let published = publish_until.map(|_| authority);
         drop(member_until);
         drop(owned);
-        if let Some(old) = superseded {
-            old.log_ownership_cleanup_completed(Settlement::Superseded { newer_epoch: epoch });
+        if let Some((old, settlement)) = superseded {
+            old.log_ownership_cleanup_completed(settlement);
         }
         if published.is_some() {
             self.notify_ownership_change(id);

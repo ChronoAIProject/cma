@@ -600,7 +600,13 @@ async fn observe_retirement(
     intent: RetirementIntent,
 ) {
     match intent {
-        RetirementIntent::Cooperative => manager.maintain_handoffs(vec![authority.clone()]).await,
+        RetirementIntent::Cooperative => {
+            cma_operation_runner::retirement::cooperative_handoff::maintain_handoffs(
+                manager,
+                vec![authority.clone()],
+            )
+            .await
+        }
         RetirementIntent::Inactive => manager.retire_inactive().await,
     }
     .unwrap();

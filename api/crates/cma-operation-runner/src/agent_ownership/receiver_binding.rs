@@ -49,30 +49,77 @@ pub fn receiver_confirmation_prefix_complete(
     confirmed_count == registered_count
 }
 
-// formal: blocked — Read the two locked receiver sets in registry order, use receiver_identity_prefix with SHA-256, then apply receiver_confirmation_prefix_complete. | receiver_binding_preserves_registry_order_and_acknowledgements
+// Rule — Only a nonempty receiver registry supplies an identity binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_registry_present_result(registered, result)))]
+pub fn receiver_registry_present(registered: &[&str]) -> bool {
+    !registered.is_empty()
+}
+
+// Rule — Return the first exact acknowledgement for this name, if one exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_acknowledgement_index_result(name, acknowledged, result)))]
+pub fn receiver_acknowledgement_index(name: &str, acknowledged: &[&str]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= acknowledged.len(),
+        forall |i: int| 0 <= i < index ==> (#[trigger] acknowledged@[i])@ != name@,
+        decreases acknowledged.len() - index,
+    ))]
+    while index < acknowledged.len() {
+        if acknowledged[index] == name {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < acknowledged.len()
+                    && (#[trigger] acknowledged@[i])@ == name@);
+            }
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+// Rule — Acknowledge the receiver set exactly when every registered name has an exact acknowledgement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_name_coverage_result(registered, acknowledged, result)))]
+pub fn receiver_name_coverage(registered: &[&str], acknowledged: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= registered.len(),
+        forall |i: int| 0 <= i < index ==>
+            #[trigger] receiver_acknowledged(acknowledged@, registered@[i]@),
+        decreases registered.len() - index,
+    ))]
+    while index < registered.len() {
+        if receiver_acknowledgement_index(registered[index], acknowledged).is_none() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!receiver_acknowledged(acknowledged@, registered@[index as int]@));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// formal: blocked — Read both locked registries in map order, use receiver_registry_present and receiver_name_coverage on the actual keys, and frame those same receiver keys for SHA-256. | receiver_binding_preserves_registry_order_and_acknowledgements
 pub fn receiver_binding<R>(
     receivers: &Mutex<BTreeMap<String, R>>,
     confirmed: &Mutex<BTreeSet<String>>,
 ) -> Option<([u8; 32], bool)> {
     let receivers = receivers.lock().unwrap();
-    if receivers.is_empty() {
+    let registered: Vec<&str> = receivers.keys().map(String::as_str).collect();
+    if !receiver_registry_present(&registered) {
         return None;
     }
     let confirmed = confirmed.lock().unwrap();
     let mut hash = Sha256::new();
-    for identity in receivers.keys() {
+    for identity in &registered {
         hash.update(receiver_identity_prefix(identity.len() as u64));
         hash.update(identity.as_bytes());
     }
     let digest = hash.finalize().into();
-    let confirmed_count = receivers
-        .keys()
-        .take_while(|key| confirmed.contains(*key))
-        .count();
-    Some((
-        digest,
-        receiver_confirmation_prefix_complete(confirmed_count, receivers.len()),
-    ))
+    let acknowledged: Vec<&str> = confirmed.iter().map(String::as_str).collect();
+    Some((digest, receiver_name_coverage(&registered, &acknowledged)))
 }
 
 // formal: blocked — Hold the registry lock across the live sample and use receiver_handshake_action before recording the exact acknowledgement under the second lock. | receiver_binding_preserves_registry_order_and_acknowledgements

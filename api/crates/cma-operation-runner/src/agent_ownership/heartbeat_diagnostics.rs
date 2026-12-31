@@ -52,7 +52,7 @@ impl HeartbeatAttempt {
         }
     }
 
-    // formal: blocked — The Tokio clock and tracing emit the supplied heartbeat_outcome label with elapsed observations. | lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
+    // formal: blocked — Sample the Tokio clock once and convert its four elapsed values through heartbeat_diagnostic_millis before tracing. | lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
     fn emit(&self, outcome: &'static str) {
         let now = Instant::now();
         tracing::warn!(
@@ -62,10 +62,10 @@ impl HeartbeatAttempt {
             phase = self.phase,
             outcome,
             driver_code = self.driver_code,
-            budget_ms = self.until.saturating_duration_since(self.started).as_millis() as u64,
-            elapsed_ms = (now - self.started).as_millis() as u64,
-            phase_ms = (now - self.phase_started).as_millis() as u64,
-            remaining_ms = self.until.saturating_duration_since(now).as_millis() as u64,
+            budget_ms = heartbeat_diagnostic_millis(self.until.saturating_duration_since(self.started).as_millis()),
+            elapsed_ms = heartbeat_diagnostic_millis((now - self.started).as_millis()),
+            phase_ms = heartbeat_diagnostic_millis((now - self.phase_started).as_millis()),
+            remaining_ms = heartbeat_diagnostic_millis(self.until.saturating_duration_since(now).as_millis()),
             "Membership heartbeat was not confirmed"
         );
     }
@@ -80,6 +80,18 @@ impl Drop for HeartbeatAttempt {
             self.emit(outcome);
         }
     }
+}
+
+// Rule — Preserve the low 64 bits of the elapsed milliseconds in the diagnostic field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_diagnostic_millis_result(millis, result)))]
+pub fn heartbeat_diagnostic_millis(millis: u128) -> u64 {
+    let observed = millis as u64;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert((observed as u128) == millis % (1u128 << 64)) by (bit_vector)
+            requires observed == millis as u64;
+    }
+    observed
 }
 
 /// Rule — A completed heartbeat is silent. A failure keeps its typed label, with a separate label for a server deadline.

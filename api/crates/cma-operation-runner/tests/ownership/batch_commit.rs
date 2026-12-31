@@ -1,8 +1,9 @@
 use cma_operation_runner::agent_ownership::{
     batch_commit::{
-        batch_renewal_warning, resolve_batch_commit, settle_batch_commit, BatchCommit,
-        BatchCommitUnconfirmed,
+        batch_renewal_final, batch_renewal_warning, resolve_batch_commit, settle_batch_commit,
+        BatchCommit, BatchCommitUnconfirmed, BatchRenewalFinal,
     },
+    batch_write::RenewalBatchReceipt,
     renewal_diagnostics::RenewalDiagnostic,
     OwnershipError, OwnershipToken, PROTOCOL_VERSION,
 };
@@ -29,6 +30,19 @@ fn batch_diagnostics_distinguish_timeout_store_failure_and_success() {
         None
     );
     assert_eq!(batch_renewal_warning(Ok(None)), None);
+    assert!(matches!(batch_renewal_final::<u8>(Err(())), BatchRenewalFinal::TimedOut));
+    assert!(matches!(
+        batch_renewal_final::<u8>(Ok(Err(OwnershipError::IncompatibleProtocol))),
+        BatchRenewalFinal::Rejected(OwnershipError::IncompatibleProtocol),
+    ));
+    assert!(matches!(
+        batch_renewal_final::<u8>(Ok(Ok(RenewalBatchReceipt::PartialMatchAborted))),
+        BatchRenewalFinal::PartialMatchAborted,
+    ));
+    assert!(matches!(
+        batch_renewal_final(Ok(Ok(RenewalBatchReceipt::Committed([3, 7])))),
+        BatchRenewalFinal::Confirmed([3, 7]),
+    ));
 }
 
 #[tokio::test]

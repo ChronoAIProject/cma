@@ -15,10 +15,15 @@ pub mod transaction;
 pub mod writer;
 
 pub mod agent_ownership;
+pub mod contained_drain;
+pub mod containment;
 pub mod fenced_timeout;
+pub mod legacy_drain;
+pub mod manager_renewal;
 pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;
 pub mod retirement;
 pub mod retry_schedule;
+pub mod shard_lifecycle;
 pub mod workspace;

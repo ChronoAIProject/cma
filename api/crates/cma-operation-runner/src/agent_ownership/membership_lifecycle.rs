@@ -56,7 +56,61 @@ pub type LifecycleRenewalSets<'a> = std::collections::BTreeMap<
     Vec<(&'a LifecycleLeaseClaim, LifecycleLeaseClaim)>,
 >;
 
-// formal: blocked — The standard maps retain resource grouping and detect a duplicate. Apply lifecycle_resource_identity before indexing and lifecycle_resource_live before renewing. | membership_lifecycle::lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback
+/// The next step for one claim before it enters a renewal set.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LifecycleRenewalAdmission {
+    Reject,
+    IndexClaim,
+    CheckLive,
+    SkipExpired,
+    Renew,
+}
+
+// Rule — Reject invalid or duplicate claims before testing expiry. Only a unique live claim is renewed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_renewal_admission_result(valid, inserted, live, result)))]
+pub fn lifecycle_renewal_admission(
+    valid: bool,
+    inserted: Option<bool>,
+    live: Option<bool>,
+) -> LifecycleRenewalAdmission {
+    use LifecycleRenewalAdmission::*;
+
+    if !valid {
+        return Reject;
+    }
+    match inserted {
+        None => IndexClaim,
+        Some(false) => Reject,
+        Some(true) => match live {
+            None => CheckLive,
+            Some(false) => SkipExpired,
+            Some(true) => Renew,
+        },
+    }
+}
+
+/// A renewal result or the original lease to retain.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LifecycleRenewalLease<'a, Lease> {
+    Original(&'a Lease),
+    Renewed(Lease),
+}
+
+// Rule — Use the exact renewed lease when present and retain the exact original lease when renewal returned none.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_renewal_lease_result(original, renewed, result)))]
+pub fn lifecycle_renewal_lease<Lease>(
+    original: &Lease,
+    renewed: Option<Lease>,
+) -> LifecycleRenewalLease<'_, Lease> {
+    match renewed {
+        Some(lease) => LifecycleRenewalLease::Renewed(lease),
+        None => LifecycleRenewalLease::Original(original),
+    }
+}
+
+// formal: blocked — Apply lifecycle_renewal_admission to identity, ordered-set insertion and expiry. Apply lifecycle_renewal_lease to the actual renewal result before grouping. | membership_lifecycle::lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback
 pub fn lifecycle_renewal_sets<'a>(
     member: &str,
     claims: &'a [LifecycleLeaseClaim],
@@ -64,21 +118,31 @@ pub fn lifecycle_renewal_sets<'a>(
 ) -> Result<LifecycleRenewalSets<'a>, OwnershipError> {
     let mut grouped = std::collections::BTreeMap::new();
     let mut ids = std::collections::BTreeSet::new();
-    for claim in claims {
-        if !lifecycle_resource_identity(&claim.resource_id, member, &claim.lease)
-            || !ids.insert((claim.resource, claim.resource_id.as_str()))
-        {
-            return Err(OwnershipError::Invalid(
-                "expected one exact lifecycle claim per resource of the serving member".into(),
-            ));
+    'claims: for claim in claims {
+        let valid = lifecycle_resource_identity(&claim.resource_id, member, &claim.lease);
+        let mut inserted = None;
+        let mut live = None;
+        loop {
+            match lifecycle_renewal_admission(valid, inserted, live) {
+                LifecycleRenewalAdmission::Reject => {
+                    return Err(OwnershipError::Invalid(
+                        "expected one exact lifecycle claim per resource of the serving member".into(),
+                    ));
+                }
+                LifecycleRenewalAdmission::IndexClaim => {
+                    inserted = Some(ids.insert((claim.resource, claim.resource_id.as_str())));
+                }
+                LifecycleRenewalAdmission::CheckLive => {
+                    live = Some(lifecycle_resource_live(&claim.lease, now_ms));
+                }
+                LifecycleRenewalAdmission::SkipExpired => continue 'claims,
+                LifecycleRenewalAdmission::Renew => break,
+            }
         }
-        if !lifecycle_resource_live(&claim.lease, now_ms) {
-            continue;
-        }
-        let renewed = claim
-            .lease
-            .renew(now_ms)
-            .unwrap_or_else(|| claim.lease.clone());
+        let renewed = match lifecycle_renewal_lease(&claim.lease, claim.lease.renew(now_ms)) {
+            LifecycleRenewalLease::Original(lease) => lease.clone(),
+            LifecycleRenewalLease::Renewed(lease) => lease,
+        };
         grouped
             .entry(claim.resource)
             .or_insert_with(Vec::new)
