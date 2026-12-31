@@ -875,3 +875,6 @@ mod retained_metadata_receipt;
 
 #[path = "boundary/runtime_stream_receiver.rs"]
 mod runtime_stream_receiver;
+
+#[path = "boundary/runtime_stream.rs"]
+mod runtime_stream;

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+stream-test-support = []
+
 [dependencies]
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -754,6 +757,30 @@ items = [
     "relay_readiness_retry_policy::relay_retained_text", "relay_readiness_retry_policy::relay_prepare_binding",
     "relay_readiness_retry_policy::relay_retry_outcome", "relay_readiness_retry_policy::relay_retry_before_deadline",
     "relay_readiness_retry_policy::relay_trace_outcome",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own native runtime stream I/O, its provider task and its original guard until teardown."
+items = [
+    "runtime_stream", "runtime_stream::RuntimeStream", "runtime_stream::RuntimeStream::from_exec",
+    "runtime_stream::RuntimeStream::take_guards", "runtime_stream::RuntimeStream::with_teardown_slot",
+    "runtime_stream::StreamGuards", "runtime_stream::admit_stream",
+    "runtime_stream::open_verified_stream", "runtime_stream::portforward_stream",
+    "runtime_stream::test_support", "runtime_stream::test_support::TeardownBarrierSlot",
+    "runtime_stream::test_support::TeardownBarrier", "runtime_stream::test_support::TeardownControl",
+    "runtime_stream::test_support::arm_teardown_barrier",
+    "runtime_stream_policy", "runtime_stream_policy::OPEN_BUDGET_NANOS",
+    "runtime_stream_policy::RuntimeStreamKind", "runtime_stream_policy::RuntimeStreamKind::Request",
+    "runtime_stream_policy::RuntimeStreamKind::Conversation", "runtime_stream_policy::RuntimeStreamKind::Desktop",
+    "runtime_stream_policy::RuntimeStreamKind::ContinuityConversation", "runtime_stream_policy::StreamAdmission",
+    "runtime_stream_policy::StreamAdmission::OrdinaryRequest", "runtime_stream_policy::StreamAdmission::OrdinaryStream",
+    "runtime_stream_policy::StreamAdmission::ContinuityStream", "runtime_stream_policy::StreamUpgradeRefusal",
+    "runtime_stream_policy::StreamUpgradeRefusal::Capacity", "runtime_stream_policy::StreamUpgradeRefusal::Rejected",
+    "runtime_stream_policy::StreamUpgradeRefusal::Unavailable", "runtime_stream_policy::runtime_stream_admission",
+    "runtime_stream_policy::runtime_stream_remaining", "runtime_stream_policy::runtime_stream_upgrade_refusal",
+    "runtime_stream_policy::runtime_stream_terminal", "runtime_stream_policy::runtime_stream_refuses_io",
+    "runtime_stream_policy::runtime_stream_eof",
 ]
 
 [[package.metadata.cma.does_not]]

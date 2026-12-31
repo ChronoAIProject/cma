@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy.rs
++++ b/src/agent_sandbox/runtime_stream_policy.rs
+@@ -54,3 +54,3 @@
+         429 => StreamUpgradeRefusal::Capacity,
+-        400 | 401 | 403 | 405 | 422 => StreamUpgradeRefusal::Rejected,
++        400 | 401 | 403 | 405 => StreamUpgradeRefusal::Rejected,
+         _ => StreamUpgradeRefusal::Unavailable,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy.rs
++++ b/src/agent_sandbox/runtime_stream_policy.rs
+@@ -62,3 +62,3 @@
+     match terminal {
+-        Some(success) => (true, !success),
++        Some(success) => (true, success),
+         None => (closed, failed),

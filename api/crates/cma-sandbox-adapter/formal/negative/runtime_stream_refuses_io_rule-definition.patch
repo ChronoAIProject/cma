@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn runtime_stream_refuses_io_rule(closed: bool, failed: bool, writing: bool, result: bool) -> bool {
+-    !result <==> !failed && (!closed || !writing)
++    !result <==> !failed && !closed
+ }

@@ -97,21 +97,14 @@ async fn open_with_command(
         Ok(relay) => relay,
         Err(error) => return Err((RelayOpenError::Other(error), (permit, completion_guard))),
     };
-    let mut stream = RuntimeStream {
-        stream: Some(Box::new(relay.io)),
-        owner: Some(StreamOwner::Exec(relay.process)),
-        terminal: Some(relay.terminal),
-        closed: false,
-        failed: false,
-        _permit: permit,
-        completion_guard,
-        #[cfg(test)]
-        teardown_slot: client.stream_teardown_barrier.clone(),
-    };
+    let stream = RuntimeStream::from_exec(relay, (permit, completion_guard));
+    #[cfg(test)]
+    let stream = stream.with_teardown_slot(client.stream_teardown_barrier.clone());
+    let mut stream = stream;
     match read_ready(&mut stream).await {
         Ok(()) => Ok(stream),
         Err(failure) => {
-            let guards = (stream._permit.take(), stream.completion_guard.take());
+            let guards = stream.take_guards();
             Err((RelayOpenError::Readiness(failure), guards))
         }
     }

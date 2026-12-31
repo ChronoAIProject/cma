@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy.rs
++++ b/src/agent_sandbox/runtime_stream_policy.rs
+@@ -46,3 +46,3 @@
+     } else {
+-        OPEN_BUDGET_NANOS - elapsed_nanos as u64
++        0
+     }

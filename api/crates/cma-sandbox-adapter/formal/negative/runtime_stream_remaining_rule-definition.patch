@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
+@@ -14,3 +14,3 @@
+     } else {
+-        result + elapsed_nanos == 10_000_000_000
++        result == 0
+     }

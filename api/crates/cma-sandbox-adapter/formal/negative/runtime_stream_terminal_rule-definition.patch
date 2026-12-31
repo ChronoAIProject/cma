@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
+@@ -26,3 +26,3 @@
+     match terminal {
+-        Some(true) => result == (true, false),
++        Some(true) => result == (true, true),
+         Some(false) => result == (true, true),

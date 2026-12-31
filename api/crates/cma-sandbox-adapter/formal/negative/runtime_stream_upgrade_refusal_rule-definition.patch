@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/runtime_stream_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
+@@ -20,4 +20,4 @@
+     &&& (result is Capacity <==> status == 429)
+-    &&& (result is Rejected <==> status == 400 || status == 401 || status == 403 || status == 405 || status == 422)
+-    &&& (result is Unavailable <==> status != 429 && status != 400 && status != 401 && status != 403 && status != 405 && status != 422)
++    &&& (result is Rejected <==> status == 400 || status == 401 || status == 403 || status == 405 )
++    &&& (result is Unavailable <==> status != 429 && status != 400 && status != 401 && status != 403 && status != 405)
+ }

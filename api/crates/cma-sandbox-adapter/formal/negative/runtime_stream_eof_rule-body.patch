@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy.rs
++++ b/src/agent_sandbox/runtime_stream_policy.rs
+@@ -74,3 +74,3 @@
+ pub fn runtime_stream_eof(completed: bool, before: usize, after: usize, remaining: usize) -> bool {
+-    completed && before == after && remaining > 0
++    completed && before == after
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn runtime_stream_eof_rule(completed: bool, before: usize, after: usize, remaining: usize, result: bool) -> bool {
+-    !result <==> !completed || before != after || remaining == 0
++    !result <==> !completed || before != after
+ }
