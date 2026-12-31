@@ -2776,6 +2776,8 @@ mod home_recovery;
 
 #[path = "boundary/scoped_sandbox_dispatch.rs"]
 mod scoped_sandbox_dispatch;
+#[path = "boundary/native_image_anchor.rs"]
+mod native_image_anchor;
 #[path = "boundary/native_image_boot.rs"]
 mod native_image_boot;
 #[path = "boundary/native_image_reopen.rs"]

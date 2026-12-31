@@ -6213,3 +6213,29 @@ items = [
     "worker::lifecycle::image_stopped_source::StoppedImageTarget::generation",
     "worker::lifecycle::image_stopped_source::prove_stopped_image_source",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reopen the reserved rollback anchor under its deadline or confirm the exact stopped runtime."
+items = [
+    "native_image_anchor",
+    "native_image_anchor::recover_image_anchor",
+    "native_image_anchor::ImageAnchor",
+    "native_image_anchor::ImageAnchor::original",
+    "native_image_anchor::ImageAnchor::source",
+    "native_image_anchor::ImageAnchor::binding",
+    "native_image_anchor::ImageAnchor::generation",
+    "native_image_anchor::ImageAnchor::deadline_ms",
+    "native_image_anchor::ImageAnchorResult",
+    "native_image_anchor::ImageAnchorResult::Reopened",
+    "native_image_anchor::ImageAnchorResult::Reopened::0",
+    "native_image_anchor::ImageAnchorResult::Paused",
+    "native_image_anchor::ImageAnchorResult::Paused::0",
+    "native_image_anchor::ImageAnchorEffects",
+    "native_image_anchor::ImageAnchorEffects::clock",
+    "native_image_anchor::ImageAnchorEffects::reopen",
+    "native_image_anchor::ImageAnchorEffects::close",
+    "native_image_anchor::ImageAnchorEffects::verify",
+    "native_image_anchor::ImageAnchorEffects::park",
+    "native_image_anchor::ImageAnchorEffects::suspend",
+]

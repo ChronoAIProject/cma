@@ -175,6 +175,7 @@ pub mod rules;
 pub mod runtime_attachment;
 pub mod scoped_sandbox_dispatch_rules;
 pub mod scoped_sandbox_effects;
+pub mod native_image_anchor;
 pub mod native_image_boot;
 pub mod native_image_boot_rules;
 pub mod native_image_reopen;

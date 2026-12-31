@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::image_update::{
     park_image_anchor, stop_before_anchor, AnchorParkPort, StoppedSource, TargetStopPort,
 };
 
-use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark,
+use cma_sandbox_ops::native_image_anchor::{
+    recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
 };
 
 use super::{
@@ -231,123 +231,80 @@ impl NativeImageUpdate {
             (original.generation, &original),
             &successor,
         );
-        if let Some(remaining) = self.remaining_rollback_time(leg.deadline_at_ms).await? {
-            let reopened = tokio::time::timeout(remaining, async {
-                let permit = self
-                    .reserve_permit(ctx, source, ImageUpdateEffect::StartAnchor)
-                    .await?;
-                let (runtime, observed, context) = self
-                    .boot(
-                        ctx,
-                        &sandbox,
-                        source,
-                        &permit,
-                        &target.original.runtime_version,
-                        leg.generation,
-                    )
-                    .await?;
-                self.reopen(
-                    ImageUpdateBoot {
-                        context,
-                        sandbox: sandbox.clone(),
-                        runtime,
-                        observed,
-                        image: target.original.runtime_version.clone(),
+        let image = target.original.runtime_version.as_str();
+        let held = &leg;
+        let recovered =
+            recover_image_anchor(
+                ImageAnchor {
+                    original: &original,
+                    source,
+                    binding: &target.original,
+                    generation: leg.generation,
+                    deadline_ms: leg.deadline_at_ms,
+                },
+                ImageAnchorEffects {
+                    clock: || async {
+                        self.store.sandbox_phases("rotating").server_time_ms().await
                     },
-                    ReopenAttempt::UpdateRollback {
-                        deadline_at_ms: leg.deadline_at_ms,
+                    reopen: || async {
+                        let permit = self
+                            .reserve_permit(ctx, source, ImageUpdateEffect::StartAnchor)
+                            .await?;
+                        let (runtime, observed, context) = self
+                            .boot(ctx, &sandbox, source, &permit, image, held.generation)
+                            .await?;
+                        self.reopen(
+                            ImageUpdateBoot {
+                                context,
+                                sandbox: sandbox.clone(),
+                                runtime,
+                                observed,
+                                image: image.to_owned(),
+                            },
+                            ReopenAttempt::UpdateRollback {
+                                deadline_at_ms: held.deadline_at_ms,
+                            },
+                        )
+                        .await
                     },
-                )
-                .await
-            })
-            .await;
-            match anchor_after_attempt(reopened.ok()) {
-                AnchorNext::PublishReopen(receipt) => {
-                    return Ok(Some((
-                        rollback_proof(receipt.context(), &leg.target_finality)?,
-                        ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
-                    )));
-                }
-                AnchorNext::Yield => return Ok(None),
-                AnchorNext::RetainedRuntimeUnverified => {
-                    return Err(PhaseBError::RetainedRuntimeUnverified);
-                }
-                AnchorNext::ReadServerTime => {
-                    if self
-                        .remaining_rollback_time(leg.deadline_at_ms)
-                        .await?
-                        .is_some()
-                    {
-                        return Ok(None);
-                    }
-                }
-            }
-        }
-        let closed_anchor = self
-            .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
+                    close: || self.close_launch(ctx, source, ImageUpdateEffect::StartAnchor),
+                    verify: |request| async move {
+                        self.adapter.verify_suspended_runtime(&request).await
+                    },
+                    park: |anchor| async move {
+                        let policy = self
+                            .adapter
+                            .retained_startup_policy()
+                            .ok_or(PhaseBError::Fatal)?;
+                        park_image_anchor(&AnchorParkEffects {
+                            update: self,
+                            context: ctx,
+                            policy,
+                            source,
+                            anchor: &anchor,
+                            image,
+                            held,
+                        })
+                        .await
+                    },
+                    suspend: |anchor| async move {
+                        self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
+                            .await
+                    },
+                },
+            )
             .await?;
-        let anchor =
-            image_runtime_request(&original, &target.original.runtime_version, leg.generation);
-        let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
-            // The anchor may have stopped or the previous park may already have applied.
-            suspended_anchor(target.original, leg.generation)
-        } else {
-            let source_stop = self
-                .adapter
-                .verify_suspended_runtime(source)
-                .await
-                .map_err(adapter_error);
-            match anchor_park_source(
-                source_stop,
-                target.original.provision_generation,
-                source.generation,
-                closed_anchor,
-            ) {
-                AnchorPark::KeepOriginal => target.original,
-                AnchorPark::ParkSource => {
-                    let policy = self
-                        .adapter
-                        .retained_startup_policy()
-                        .ok_or(PhaseBError::Fatal)?;
-                    if !park_image_anchor(&AnchorParkEffects {
-                        update: self,
-                        context: ctx,
-                        policy,
-                        source,
-                        anchor: &anchor,
-                        image: &target.original.runtime_version,
-                        held: &leg,
-                    })
-                    .await?
-                    {
-                        return Ok(None);
-                    }
-                    suspended_anchor(target.original, leg.generation)
-                }
-                AnchorPark::SuspendAnchor => {
-                    self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
-                        .await?;
-                    suspended_anchor(target.original, leg.generation)
-                }
-                AnchorPark::Refuse(error) => return Err(error),
-            }
-        };
-        Ok(Some((
-            rollback_proof(ctx, &leg.target_finality)?,
-            ImageUpdateRollbackReceipt::Paused(suspended),
-        )))
-    }
-
-    async fn remaining_rollback_time(
-        &self,
-        deadline_ms: i64,
-    ) -> Result<Option<Duration>, PhaseBError> {
-        self.store
-            .sandbox_phases("rotating")
-            .server_time_ms()
-            .await
-            .map(|now| anchor_budget_ms(deadline_ms, now).map(Duration::from_millis))
-            .map_err(store_error)
+        match recovered {
+            Some(ImageAnchorResult::Reopened(receipt)) => Ok(Some((
+                rollback_proof(receipt.context(), &leg.target_finality)?,
+                ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
+            ))),
+            Some(ImageAnchorResult::Paused(binding)) => Ok(Some((
+                rollback_proof(ctx, &leg.target_finality)?,
+                ImageUpdateRollbackReceipt::Paused(binding),
+            ))),
+            None => Ok(None),
+        }
     }
 
     async fn close_launch(
@@ -412,14 +369,6 @@ fn stopped_image_target(target: &ImageUpdateTarget) -> StoppedImageTarget<'_> {
         image: target_image,
         original,
         generation: *generation,
-    }
-}
-
-fn suspended_anchor(original: RuntimeBinding, generation: u64) -> RuntimeBinding {
-    RuntimeBinding {
-        provision_generation: Some(generation),
-        boot_id: None,
-        ..original
     }
 }
 
