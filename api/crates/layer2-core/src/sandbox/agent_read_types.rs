@@ -1,14 +1,12 @@
 //! Public contracts for owner-scoped Agent reads.
 
 use async_trait::async_trait;
-use cma_conversation_domain::agent_usage::{usage_from_summary, UsageRecord, UsageTotals};
+use cma_conversation_domain::agent_usage::UsageTotals;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId};
 
-use super::{
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, TypedFailure, Workspace, Worktree,
-};
+use super::{Agent, AgentStatus, Sandbox, TypedFailure, Workspace, Worktree};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,47 +112,6 @@ impl From<UsageTotals> for AgentUsage {
             context_used: totals.context_used,
             context_window: totals.context_window,
         }
-    }
-}
-
-impl UsageRecord for AgentLogEntry {
-    type Usage = AgentUsage;
-
-    fn cumulative_usage(&self) -> Option<AgentUsage> {
-        let AgentLogKind::UsageUpdated {
-            input_tokens,
-            output_tokens,
-            context_used,
-            context_window,
-            turn_sequence,
-            turn_input_tokens,
-            turn_output_tokens,
-        } = self.kind
-        else {
-            return None;
-        };
-        Some(AgentUsage {
-            input_tokens,
-            output_tokens,
-            context_used,
-            context_window,
-            current_turn: turn_sequence.map(|turn_sequence| super::AgentTurnUsage {
-                turn_sequence,
-                input_tokens: turn_input_tokens,
-                output_tokens: turn_output_tokens,
-            }),
-        })
-    }
-}
-
-impl AgentUsageReading {
-    /// The Agent's cumulative usage from the last usage summary of its proven log.
-    pub fn from_summary(agent: &Agent, entry: &AgentLogEntry) -> Result<Self, String> {
-        Ok(Self {
-            agent_id: agent.id.clone(),
-            through_seq: agent.conversation.last_seq,
-            usage: usage_from_summary(&agent.id, agent.conversation.last_seq, entry)?,
-        })
     }
 }
 

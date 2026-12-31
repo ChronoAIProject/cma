@@ -1,5 +1,0 @@
---- a/src/agent_usage_spec.rs
-+++ b/src/agent_usage_spec.rs
-@@ -41,1 +41,1 @@
--    valid <==> same_agent && timed && 0 < sequence <= last_sequence
-+    valid ==> same_agent && timed && 0 < sequence <= last_sequence

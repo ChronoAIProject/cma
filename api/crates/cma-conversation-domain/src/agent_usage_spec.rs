@@ -37,10 +37,6 @@ pub open spec fn usage_totals_rule(counters: UsageCounters, totals: UsageTotals)
     &&& totals.context_used == counters.context_used && totals.context_window == counters.context_window
 }
 
-pub open spec fn usage_summary_source_valid_rule(same_agent: bool, sequence: u64, last_sequence: u64, timed: bool, valid: bool) -> bool {
-    valid <==> same_agent && timed && 0 < sequence <= last_sequence
-}
-
 /// An explicit reset reports zero counters.
 pub open spec fn reset_to_zero(snapshot: UsageSnapshot) -> bool {
     snapshot.counters_reset && snapshot.input_tokens == 0 && snapshot.output_tokens == 0

@@ -1,5 +1,5 @@
 use cma_conversation_domain::agent_usage::{
-    turn_usage_counted, usage_advanced, usage_consumed, usage_generation_opened, usage_observed, usage_sum, usage_summary_source_valid,
+    turn_usage_counted, usage_advanced, usage_consumed, usage_generation_opened, usage_observed, usage_sum,
     usage_totals, TurnUsage, UsageCounters, UsageProgress, UsageSnapshot, UsageTotals,
 };
 
@@ -29,13 +29,6 @@ pub fn check_usage_observed() {
 pub fn check_usage_totals() {
     let totals = usage_totals(UsageCounters { closed_input: 10, closed_output: 1, generation: Some(2), input_peak: 5, output_peak: 3, context_used: 7, context_window: Some(100) });
     assert(totals.input_tokens == 15 && totals.output_tokens == 4 && totals.context_used == 7); // checks usage_totals_rule with check_usage_totals in agent_usage::generations_add_up_and_never_wrap
-}
-
-pub fn check_usage_summary_source_valid() {
-    let last = usage_summary_source_valid(true, 9, 9, true);
-    let beyond = usage_summary_source_valid(true, 10, 9, true);
-    let foreign = usage_summary_source_valid(false, 9, 9, true);
-    assert(last && !beyond && !foreign); // checks usage_summary_source_valid_rule with check_usage_summary_source_valid in agent_usage::a_summary_counts_only_from_its_own_committed_log
 }
 
 pub fn check_usage_consumed() {

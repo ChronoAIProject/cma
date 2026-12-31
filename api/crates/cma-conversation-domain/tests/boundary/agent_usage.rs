@@ -1,10 +1,8 @@
-use cma_conversation_domain::agent_log_event::{AgentLogEvent, AgentLogRecord};
 use cma_conversation_domain::agent_usage::{
-    turn_usage_counted, usage_advanced, usage_consumed, usage_from_summary,
-    usage_generation_opened, usage_observed, usage_sum, usage_summary_source_valid, usage_totals,
-    TurnUsage, UsageCounters, UsageFold, UsageProgress, UsageRecord, UsageSnapshot, UsageTotals,
+    turn_usage_counted, usage_advanced, usage_consumed, usage_generation_opened, usage_observed,
+    usage_sum, usage_totals, TurnUsage, UsageCounters, UsageFold, UsageProgress, UsageSnapshot,
+    UsageTotals,
 };
-use cma_types::AgentId;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Shown {
@@ -22,35 +20,6 @@ impl From<UsageTotals> for Shown {
             context: totals.context_used,
             window: totals.context_window,
         }
-    }
-}
-
-struct Entry {
-    agent: AgentId,
-    sequence: u64,
-    at: &'static str,
-    usage: Option<Shown>,
-}
-
-impl AgentLogRecord for Entry {
-    fn agent_id(&self) -> &AgentId {
-        &self.agent
-    }
-    fn sequence(&self) -> u64 {
-        self.sequence
-    }
-    fn appended_at(&self) -> &str {
-        self.at
-    }
-    fn event(&self) -> AgentLogEvent<'_> {
-        AgentLogEvent::Other
-    }
-}
-
-impl UsageRecord for Entry {
-    type Usage = Shown;
-    fn cumulative_usage(&self) -> Option<Shown> {
-        self.usage
     }
 }
 
@@ -183,50 +152,6 @@ fn the_stored_fold_keeps_its_fields() {
     let mut unknown = stored;
     unknown["extra"] = 1.into();
     assert!(serde_json::from_value::<UsageFold<Shown>>(unknown).is_err());
-}
-
-#[test]
-fn a_summary_counts_only_from_its_own_committed_log() {
-    assert!(usage_summary_source_valid(true, 1, 1, true));
-    for (same_agent, sequence, last, timed) in [
-        (false, 1, 1, true),
-        (true, 0, 1, true),
-        (true, 2, 1, true),
-        (true, 1, 1, false),
-    ] {
-        assert!(!usage_summary_source_valid(
-            same_agent, sequence, last, timed
-        ));
-    }
-    let agent = AgentId("agt_usage".into());
-    let usage = Shown {
-        input: 7,
-        ..Shown::default()
-    };
-    let entry = |sequence, at, usage| Entry {
-        agent: agent.clone(),
-        sequence,
-        at,
-        usage,
-    };
-    let at = "2026-08-23T01:02:03Z";
-    let read = |entry: &Entry| usage_from_summary(&agent, 9, entry);
-    assert_eq!(read(&entry(9, at, Some(usage))), Ok(usage));
-    let refused = "usage summary source identity is invalid";
-    assert_eq!(read(&entry(10, at, Some(usage))).unwrap_err(), refused);
-    assert_eq!(
-        read(&entry(9, "yesterday", Some(usage))).unwrap_err(),
-        refused
-    );
-    assert_eq!(
-        usage_from_summary(&AgentId("agt_other".into()), 9, &entry(9, at, Some(usage)))
-            .unwrap_err(),
-        refused
-    );
-    assert_eq!(
-        read(&entry(9, at, None)).unwrap_err(),
-        "usage summary has no cumulative observation"
-    );
 }
 
 #[test]

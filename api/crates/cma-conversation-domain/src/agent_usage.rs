@@ -1,22 +1,11 @@
 //! Token usage of an Agent, kept across runtime generations and context compaction.
 
-use cma_types::{seconds_from_rfc3339, AgentId};
 use serde::{Deserialize, Serialize};
-
-use crate::agent_log_event::AgentLogRecord;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_usage_spec.rs");
-
-/// A committed log entry that can carry the Agent's cumulative usage.
-pub trait UsageRecord: AgentLogRecord {
-    type Usage;
-
-    /// The cumulative usage of a usage summary, and nothing for any other entry.
-    fn cumulative_usage(&self) -> Option<Self::Usage>;
-}
 
 /// The usage that a log without a cumulative observation shows.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -119,17 +108,6 @@ pub fn usage_totals(counters: UsageCounters) -> UsageTotals {
     }
 }
 
-// Rule — A usage summary counts only when it is a timed entry of the same Agent within its committed log.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures usage_summary_source_valid_rule(same_agent, sequence, last_sequence, timed, valid)))]
-pub fn usage_summary_source_valid(
-    same_agent: bool,
-    sequence: u64,
-    last_sequence: u64,
-    timed: bool,
-) -> bool {
-    same_agent && timed && sequence > 0 && sequence <= last_sequence
-}
-
 /// The usage that an Agent's committed log adds up to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -204,29 +182,6 @@ impl<Usage: Copy + From<UsageTotals>> UsageFold<Usage> {
         self.context_used = next.context_used;
         self.context_window = next.context_window;
     }
-}
-
-/// The last durable cumulative observation is authoritative even when older
-/// generation counters or later raw usage events remain in the log. Callers
-/// must first prove the complete prefix and select its last usage summary.
-// formal: core — Read the usage only from a valid summary entry. | agent_usage::usage_summary_source_valid
-pub fn usage_from_summary<Entry: UsageRecord>(
-    agent_id: &AgentId,
-    last_sequence: u64,
-    entry: &Entry,
-) -> Result<Entry::Usage, String> {
-    let timed = seconds_from_rfc3339(entry.appended_at()).is_some();
-    if !usage_summary_source_valid(
-        entry.agent_id() == agent_id,
-        entry.sequence(),
-        last_sequence,
-        timed,
-    ) {
-        return Err("usage summary source identity is invalid".into());
-    }
-    entry
-        .cumulative_usage()
-        .ok_or_else(|| "usage summary has no cumulative observation".into())
 }
 
 /// The tokens that one turn used.

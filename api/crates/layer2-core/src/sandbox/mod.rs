@@ -123,6 +123,7 @@ pub use admission_checkpoint::AgentLogCheckpoint;
 mod agent_log_projection;
 mod agent_reads_fold;
 mod agent_reads_transcript;
+mod agent_reads_usage;
 mod agent_transcript_window;
 pub use agent_log_projection::{
     AgentLogAnswerEvidence, AgentLogAnswerLookup, AgentLogEvidenceChange, AgentLogProjectionState,

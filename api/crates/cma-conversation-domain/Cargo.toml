@@ -816,9 +816,6 @@ items = [
     "agent_usage::UsageProgress::source_input",
     "agent_usage::UsageProgress::source_output",
     "agent_usage::UsageProgress::turn",
-    "agent_usage::UsageRecord",
-    "agent_usage::UsageRecord::Usage",
-    "agent_usage::UsageRecord::cumulative_usage",
     "agent_usage::UsageSnapshot",
     "agent_usage::UsageSnapshot::counters_reset",
     "agent_usage::UsageSnapshot::input_tokens",
@@ -833,11 +830,9 @@ items = [
     "agent_usage::turn_usage_counted",
     "agent_usage::usage_advanced",
     "agent_usage::usage_consumed",
-    "agent_usage::usage_from_summary",
     "agent_usage::usage_generation_opened",
     "agent_usage::usage_observed",
     "agent_usage::usage_sum",
-    "agent_usage::usage_summary_source_valid",
     "agent_usage::usage_totals",
 ]
 

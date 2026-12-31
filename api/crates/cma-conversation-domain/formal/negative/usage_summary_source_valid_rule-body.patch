@@ -1,5 +1,0 @@
---- a/src/agent_usage.rs
-+++ b/src/agent_usage.rs
-@@ -130,1 +130,1 @@
--    same_agent && timed && sequence > 0 && sequence <= last_sequence
-+    same_agent && timed && sequence <= last_sequence
