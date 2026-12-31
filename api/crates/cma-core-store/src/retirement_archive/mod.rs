@@ -5,6 +5,9 @@ pub mod activity_rules;
 pub mod budget;
 #[doc(hidden)]
 pub mod budget_rules;
+pub mod catalog;
+#[doc(hidden)]
+pub mod catalog_rules;
 mod census;
 #[doc(hidden)]
 pub mod census_rules;
@@ -24,6 +27,9 @@ pub mod pre_resource_execution_census;
 pub mod pre_usage_capture_account_census;
 pub mod pre_usage_capture_backup_census;
 pub mod pre_usage_capture_census;
+pub mod selection;
+#[doc(hidden)]
+pub mod selection_rules;
 pub use census::{compatible_historical_record, validate_census};
 pub use model::*;
 

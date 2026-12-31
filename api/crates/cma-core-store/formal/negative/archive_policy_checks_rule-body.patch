@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -48,3 +48,3 @@
+         known_version: owned,
+-        empty: matches!(policy, Policy::Empty),
++        empty: false,
+         independent: matches!(policy, Policy::Independent),

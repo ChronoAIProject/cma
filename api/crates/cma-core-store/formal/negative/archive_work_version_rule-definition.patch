@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn archive_work_version_rule(collection: &str, work: bool) -> bool {
+-    work == (collection@ == "sandboxes"@)
++    collection@ == "sandboxes"@ ==> work
+ }

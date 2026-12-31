@@ -4,16 +4,14 @@ use super::{
     *,
 };
 use crate::retirement_archive::Manifest;
-use cma_core_store::{
-    retirement_archive::{
-        compatible_historical_record, legacy_census as legacy,
-        pre_backup_account_census as pre_backup_accounts, pre_backup_census as pre_backup,
-        pre_resource_execution_census as pre_execution,
-        pre_usage_capture_account_census as pre_capture_accounts,
-        pre_usage_capture_backup_census as pre_capture_backups,
-        pre_usage_capture_census as pre_capture, validate_census,
-    },
-    rules::namespace_in_census,
+use cma_core_store::retirement_archive::catalog::{Catalog, CurrentCensus};
+#[cfg(test)]
+use cma_core_store::retirement_archive::{
+    legacy_census as legacy, pre_backup_account_census as pre_backup_accounts,
+    pre_backup_census as pre_backup, pre_resource_execution_census as pre_execution,
+    pre_usage_capture_account_census as pre_capture_accounts,
+    pre_usage_capture_backup_census as pre_capture_backups,
+    pre_usage_capture_census as pre_capture,
 };
 use std::sync::LazyLock;
 
@@ -46,85 +44,40 @@ pub(super) const LEGACY_SHA256: &str = legacy::SHA256;
 // Creation evidence follows its owner across Sandbox retirement.
 const CREATION_PROOFS: &str = super::super::creation_outcomes::COLLECTION;
 
+/// The audited collections of this application.
+pub(super) fn catalog() -> Catalog<'static> {
+    Catalog {
+        audit: AUDIT,
+        outside: &OUTSIDE_MANIFEST,
+        deployment: DEPLOYMENT_ONLY,
+        declared: super::super::isolation::COLLECTIONS,
+        creation: CREATION_PROOFS,
+    }
+}
+
 pub(crate) fn manifest_collections() -> &'static [&'static str] {
-    static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-        super::super::isolation::COLLECTIONS
-            .iter()
-            .copied()
-            .filter(|name| {
-                *name != CREATION_PROOFS
-                    && !OUTSIDE_MANIFEST.contains(name)
-                    && !DEPLOYMENT_ONLY.contains(name)
-            })
-            .collect()
-    });
+    static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| catalog().manifest_collections());
     &NAMES
 }
 
 pub(crate) fn schema_sha256() -> String {
-    let audit: Vec<_> = AUDIT
-        .iter()
-        .copied()
-        .filter(|(name, _)| *name != CREATION_PROOFS && !DEPLOYMENT_ONLY.contains(name))
-        .collect();
-    digest(
-        format!(
-            "archive-census-v2\n{audit:?}\n{}",
-            manifest_collections().join("\n")
-        )
-        .as_bytes(),
-    )
+    catalog().schema_sha256(manifest_collections())
 }
 
-fn collections(schema: &str) -> Result<&'static [&'static str]> {
-    if schema == schema_sha256() {
-        Ok(manifest_collections())
-    } else if schema == pre_execution::SHA256 {
-        Ok(pre_execution::COLLECTIONS)
-    } else if schema == pre_capture::SHA256 {
-        Ok(pre_capture::COLLECTIONS)
-    } else if schema == pre_capture_accounts::SHA256 {
-        Ok(pre_capture_accounts::COLLECTIONS)
-    } else if schema == pre_capture_backups::SHA256 {
-        Ok(pre_capture_backups::COLLECTIONS)
-    } else if schema == pre_backup::SHA256 {
-        Ok(pre_backup::COLLECTIONS)
-    } else if schema == pre_backup_accounts::SHA256 {
-        Ok(pre_backup_accounts::COLLECTIONS)
-    } else if schema == legacy::SHA256 {
-        Ok(legacy::COLLECTIONS)
-    } else {
-        Err(REFUSED)
-    }
+fn with_current<T>(read: impl FnOnce(CurrentCensus<'_>) -> T) -> T {
+    let schema_sha256 = schema_sha256();
+    read(CurrentCensus {
+        schema_sha256: &schema_sha256,
+        collections: manifest_collections(),
+    })
 }
 
 pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
-    let expected = collections(&manifest.schema_sha256)?;
-    validate_census(manifest, expected)
+    with_current(|census| census.validate_manifest(manifest))
 }
 
-/// Reconcile a pending old archive with a fresh CURRENT census. A new namespace
-/// may be removed from this comparison only when its complete owned inventory is
-/// canonically empty. Operational debt remains outside archive custody.
-pub(crate) fn matches_current(manifest: &Manifest, mut current: Manifest) -> Result<bool> {
-    validate_manifest_census(manifest)?;
-    validate_manifest_census(&current)?;
-    if current.schema_sha256 != schema_sha256() {
-        return Err(REFUSED);
-    }
-    if manifest.schema_sha256 != current.schema_sha256 {
-        let previous = collections(&manifest.schema_sha256)?;
-        for record in &current.database {
-            if !compatible_historical_record(previous, record) {
-                return Ok(false);
-            }
-        }
-        current
-            .database
-            .retain(|r| namespace_in_census(previous, &r.collection));
-        current.schema_sha256 = manifest.schema_sha256.clone();
-    }
-    Ok(&current == manifest)
+pub(crate) fn matches_current(manifest: &Manifest, current: Manifest) -> Result<bool> {
+    with_current(|census| census.matches(manifest, current))
 }
 
 #[cfg(test)]

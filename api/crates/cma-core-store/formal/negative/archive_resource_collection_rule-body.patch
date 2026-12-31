@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules.rs
++++ b/src/retirement_archive/selection_rules.rs
+@@ -26,3 +26,3 @@
+         ResourceKind::Workspace => "workspaces",
+-        ResourceKind::Worktree => "worktrees",
++        ResourceKind::Worktree => "workspaces",
+         ResourceKind::Agent => "agents",

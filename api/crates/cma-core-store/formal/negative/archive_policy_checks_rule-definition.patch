@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& checks.known_version == !(policy is Independent || policy is Empty || policy is Documents)
+-    &&& checks.empty == (policy is Empty)
++    &&& (checks.empty ==> policy is Empty)
+     &&& checks.independent == (policy is Independent)

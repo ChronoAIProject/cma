@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules.rs
++++ b/src/retirement_archive/selection_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn archive_rows_absent(found: bool) -> bool {
+-    !found
++    found
+ }

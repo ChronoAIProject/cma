@@ -158,8 +158,13 @@ async fn enumerate(
     {
         return Err(REFUSED);
     }
-    super::census_catalog::require_settled_debt(&store.database, &request.sandbox_id, &mut session)
-        .await?;
+    cma_core_store::retirement_archive::selection::require_settled_debt(
+        &store.database,
+        cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS,
+        &request.sandbox_id,
+        &mut session,
+    )
+    .await?;
     let closure =
         super::census::identities(&store.database, &request.sandbox_id, &mut session).await?;
     super::census::validate_catalog()?;
