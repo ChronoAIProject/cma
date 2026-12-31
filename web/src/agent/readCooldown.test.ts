@@ -40,3 +40,14 @@ it('bounds stored deadlines without evicting live retry floors', () => {
   vi.advanceTimersByTime(91_000);
   expect(readCooldown(client, 'alice', '199')).toBe(0);
 });
+
+it("replaces an Agent's own cooldown with its latest state, even when that is earlier", () => {
+  vi.useFakeTimers();
+  const client = agentClient();
+  const now = Date.now();
+  rememberReadCooldown(client, 'alice', 'a', now + 90_000);
+  rememberReadCooldown(client, 'alice', 'a', now + 5000);
+  expect(readCooldown(client, 'alice', 'a')).toBe(now + 5000);
+  rememberReadCooldown(client, 'alice', 'a', 0);
+  expect(readCooldown(client, 'alice', 'a')).toBe(0);
+});

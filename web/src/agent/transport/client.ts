@@ -17,7 +17,6 @@ import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
 import { createTransportPreparation } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
-import { StopRetryObservation } from './stopRetryObservation';
 import {
   createIdentityGate,
   createIdentityHandoff,
@@ -46,7 +45,6 @@ export class AgentV2Session {
 
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
-  readonly stopRetry = new StopRetryObservation();
   private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private lastReplay?: { epoch: number; at: number };
@@ -173,6 +171,15 @@ export class AgentV2Session {
   /** Cancel must not wait for an unrelated projection's identity request. */
   async authorizeCancel(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.cancelUser, signal);
+  }
+
+  async requireStopAccess(signal: AbortSignal, timeoutMs?: number): Promise<void> {
+    const access = await this.sdk.resourceAccess.effective('agent', this.journal.agentId, {
+      signal,
+      timeoutMs,
+    });
+    if (!access.capabilities.includes('operate_agent'))
+      throw new ApiError(403, 'You do not have access to this Agent.');
   }
 
   private async checkIdentity(currentUser: CurrentUser, signal?: AbortSignal): Promise<void> {

@@ -1,22 +1,11 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AgentCommand, AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
 import { backgrounded, StopObservation } from './stopObservation';
-import type { StopRetryPhase } from './stopRetryObservation';
-import { checkRestoredStop } from './controls';
-
-const noObservation = () => undefined;
-const noSubscription = () => () => {};
+import type { StopRetryPhase } from './stopPresentation';
+import { checkStop } from './controls';
 
 export function useStopObservation(
   session: AgentV2Session | undefined,
@@ -71,15 +60,11 @@ export function useStopObservation(
       visibleSession.current = undefined;
     };
   }, [session]);
-  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey } = useControlStatus(
+  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStop } = useControlStatus(
     session,
     binding,
     onIdentityChange,
     stop,
-  );
-  const retry = useSyncExternalStore(
-    session?.stopRetry.subscribe ?? noSubscription,
-    session?.stopRetry.read ?? noObservation,
   );
   // Only a Stop retained before this view opened needs a receipt check.
   const restored = useMemo(() => {
@@ -92,14 +77,11 @@ export function useStopObservation(
   }, [session]);
   const [checked, setChecked] = useState<typeof restored>();
   const checkingStopReceipt =
-    restored !== undefined &&
-    restored !== checked &&
-    pending === undefined &&
-    retry?.key !== restored.key;
+    restored !== undefined && restored !== checked && pending === undefined;
   useEffect(() => {
     if (!checkingStopReceipt || !session || !restored) return;
     const controller = new AbortController();
-    void checkRestoredStop(session, restored, controller.signal)
+    void checkStop(session, restored, { signal: controller.signal, timeoutMs: 5000 })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) onIdentityChange(error);
       })
@@ -108,13 +90,10 @@ export function useStopObservation(
       });
     return () => controller.abort();
   }, [checkingStopReceipt, session, restored, onIdentityChange]);
-  let stopRetry: StopRetryPhase | undefined;
-  if (pendingStopKey !== undefined && !checkingStopReceipt) {
-    const stage = retry?.key === pendingStopKey ? retry.stage : undefined;
-    stopRetry =
-      stage ??
-      (pending === undefined ? { phase: 'needs-recovery', automaticRetryEnded: false } : undefined);
-  }
+  const stopRetry: StopRetryPhase | undefined =
+    pendingStop !== undefined && !checkingStopReceipt && pending === undefined
+      ? { phase: 'needs-recovery', ...pendingStop }
+      : undefined;
   const stopPresentation = presentation && {
     phase: presentation.phase,
     delivered: presentation.delivered,

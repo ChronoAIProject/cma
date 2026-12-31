@@ -378,7 +378,7 @@ it('does not forward a Restart refusal from the previous owner to the current st
       ),
     },
   );
-  let action: Promise<void> | undefined;
+  let action: Promise<unknown> | undefined;
   act(() => {
     action = hook.result.current.command('restart', operation);
   });
