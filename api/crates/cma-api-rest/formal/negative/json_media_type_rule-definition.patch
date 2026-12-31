@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    &&& (result ==> major@ == "application"@)
++    &&& (result ==> major@ == "application"@ || major@ == "text"@)
+     &&& (major@ == "application"@ ==> (result <==>

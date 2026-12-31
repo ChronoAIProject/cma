@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -65,3 +65,3 @@
+     match decoded {
+-        Ok(body) => Some(body),
++        Ok(_) => None,
+         Err(_) => None,

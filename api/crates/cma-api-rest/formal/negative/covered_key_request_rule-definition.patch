@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -80,3 +80,3 @@
+     !result <==> covered && (!backend_present || query_present || method@ != "POST"@
+-        || !set!["/api/v1/sandboxes"@, "/api/v1/agents"@].contains(path@))
++        || !set!["/api/v1/sandboxes"@, "/api/v1/agents"@, "/api/v1/agents/"@].contains(path@))
+ }

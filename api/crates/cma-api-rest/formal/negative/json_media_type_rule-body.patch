@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -79,3 +79,3 @@
+ pub fn json_media_type(major: &str, subtype: &str, suffix: Option<&str>) -> bool {
+-    if major != "application" {
++    if major == "application" {
+         return false;

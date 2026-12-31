@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -96,3 +96,3 @@
+         covered,
+-        method == "POST",
++        method == "GET",
+         path == "/api/v1/sandboxes" || path == "/api/v1/agents",

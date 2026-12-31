@@ -14,7 +14,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::idempotency_guard::{
-    acquired_claim, completion_target, fresh_guard, legacy_guard, IdempotencyGuard,
+    acquired_claim, capture_creation_digest, completion_target, covered_key_request, decoded_body,
+    fresh_guard, json_media_type, legacy_guard, IdempotencyGuard,
 };
 pub use crate::IdempotencyProblem;
 
@@ -44,8 +45,9 @@ impl<T> RequestBody<T> {
         (self.value, self.fingerprint)
     }
 
+    // formal: core — Borrow the exact successful decoded value. | idempotency_guard::decoded_body
     pub(super) fn value(&self) -> Option<&T> {
-        self.value.as_ref().ok()
+        decoded_body(&self.value)
     }
 
     // formal: no decision — Borrow the captured optional creation evidence.
@@ -63,11 +65,13 @@ where
 
     // formal: core — Read or refuse the body using the original media and key observations. | request_rules::read_idempotent_body
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        let capture_creation = request
-            .extensions()
-            .get::<Arc<dyn super::creation_outcomes::Backend>>()
-            .is_some()
-            && matches!(request.uri().path(), "/api/v1/sandboxes" | "/api/v1/agents");
+        let capture_creation = capture_creation_digest(
+            request.uri().path(),
+            request
+                .extensions()
+                .get::<Arc<dyn super::creation_outcomes::Backend>>()
+                .is_some(),
+        );
         let is_json = is_json_content_type(request.headers());
         // Unkeyed requests retain Axum's content-type-first rejection. A keyed
         // refusal still needs the raw bytes so its fingerprint can be replayed.
@@ -93,6 +97,7 @@ where
     }
 }
 
+// formal: core — Apply the exact JSON decision to the media parser's canonical names. | idempotency_guard::json_media_type
 fn is_json_content_type(headers: &HeaderMap) -> bool {
     let Some(content_type) = headers
         .get(header::CONTENT_TYPE)
@@ -101,14 +106,19 @@ fn is_json_content_type(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    content_type.type_() == mime::APPLICATION
-        && (content_type.subtype() == mime::JSON || content_type.suffix() == Some(mime::JSON))
+    // mime 0.3.17 normalizes the type names during parsing in src/parse.rs.
+    json_media_type(
+        content_type.type_().as_str(),
+        content_type.subtype().as_str(),
+        content_type.suffix().map(|name| name.as_str()),
+    )
 }
 
 /// A validated optional operation key.
 pub struct IdempotencyKey(Option<String>);
 
 impl IdempotencyKey {
+    // formal: no decision — Borrow the exact optional key stored by the extractor.
     pub fn value(&self) -> Option<&str> {
         self.0.as_deref()
     }
@@ -157,10 +167,10 @@ where
         let key = std::str::from_utf8(bytes)
             .map_err(|_| IdempotencyProblem::Invalid)?
             .to_owned();
-        if !crate::key_allowed(
+        if !covered_key_request(
             super::creation_outcomes::is_covered_key(&key),
-            parts.method == axum::http::Method::POST,
-            matches!(parts.uri.path(), "/api/v1/sandboxes" | "/api/v1/agents"),
+            parts.method.as_str(),
+            parts.uri.path(),
             parts.uri.query().is_some(),
             parts
                 .extensions

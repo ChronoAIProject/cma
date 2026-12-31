@@ -53,4 +53,32 @@ pub open spec fn fresh_guard_rule<S, C, R>(
     })
 }
 
+pub open spec fn decoded_body_rule<T, E>(
+    decoded: &Result<T, E>, result: Option<&T>,
+) -> bool {
+    &&& (result.is_some() <==> decoded.is_ok())
+    &&& (if let Ok(body) = decoded { result == Some(body) } else { true })
+}
+
+pub open spec fn capture_creation_digest_rule(path: &str, backend_present: bool, result: bool) -> bool {
+    result <==> backend_present
+        && set!["/api/v1/sandboxes"@, "/api/v1/agents"@].contains(path@)
+}
+
+pub open spec fn json_media_type_rule(
+    major: &str, subtype: &str, suffix: Option<&str>, result: bool,
+) -> bool {
+    &&& (result ==> major@ == "application"@)
+    &&& (major@ == "application"@ ==> (result <==>
+        subtype@ == "json"@ || (suffix.is_some() && suffix.unwrap()@ == "json"@)))
+}
+
+pub open spec fn covered_key_request_rule(
+    covered: bool, method: &str, path: &str, query_present: bool, backend_present: bool,
+    result: bool,
+) -> bool {
+    !result <==> covered && (!backend_present || query_present || method@ != "POST"@
+        || !set!["/api/v1/sandboxes"@, "/api/v1/agents"@].contains(path@))
+}
+
 }

@@ -2180,3 +2180,50 @@ fn rest_required_commands_stop_on_the_original_replay_or_refusal() {
         })
     ));
 }
+
+#[test]
+fn rest_request_body_keeps_the_exact_decoded_value() {
+    use cma_api_rest::idempotency_guard::decoded_body;
+
+    let original = b"decoded input".to_vec();
+    assert_eq!(decoded_body(&Ok::<_, &str>(original.clone())), Some(&original));
+    assert_eq!(decoded_body(&Err::<Vec<u8>, _>("invalid input")), None);
+}
+
+#[test]
+fn rest_wire_digest_is_limited_to_backed_creations() {
+    use cma_api_rest::idempotency_guard::capture_creation_digest;
+
+    for collection in ["/api/v1/agents", "/api/v1/sandboxes"] {
+        assert!(capture_creation_digest(collection, true));
+        assert!(!capture_creation_digest(collection, false));
+    }
+    for other in ["/api/v1/agents/", "/api/v1/workspaces", "/api/v1/sandboxes/id"] {
+        assert!(!capture_creation_digest(other, true));
+    }
+}
+
+#[test]
+fn rest_request_json_requires_application_and_a_json_type_or_suffix() {
+    use cma_api_rest::idempotency_guard::json_media_type;
+
+    assert!(json_media_type("application", "json", None));
+    assert!(json_media_type("application", "problem", Some("json")));
+    assert!(json_media_type("application", "json", Some("xml")));
+    assert!(!json_media_type("application", "problem", Some("xml")));
+    assert!(!json_media_type("text", "json", None));
+}
+
+#[test]
+fn rest_covered_creation_key_requires_the_original_creation_request() {
+    use cma_api_rest::idempotency_guard::covered_key_request;
+
+    for collection in ["/api/v1/agents", "/api/v1/sandboxes"] {
+        assert!(covered_key_request(true, "POST", collection, false, true));
+        assert!(!covered_key_request(true, "POST", collection, true, true));
+        assert!(!covered_key_request(true, "POST", collection, false, false));
+        assert!(!covered_key_request(true, "GET", collection, false, true));
+    }
+    assert!(!covered_key_request(true, "POST", "/api/v1/agents/", false, true));
+    assert!(covered_key_request(false, "GET", "/somewhere", true, false));
+}

@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -59,3 +59,3 @@
+     &&& (result.is_some() <==> decoded.is_ok())
+-    &&& (if let Ok(body) = decoded { result == Some(body) } else { true })
++    &&& (if let Ok(_) = decoded { result.is_some() } else { true })
+ }

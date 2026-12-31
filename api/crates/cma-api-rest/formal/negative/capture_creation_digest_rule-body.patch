@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -73,3 +73,3 @@
+ pub fn capture_creation_digest(path: &str, backend_present: bool) -> bool {
+-    backend_present && (path == "/api/v1/sandboxes" || path == "/api/v1/agents")
++    backend_present && path == "/api/v1/sandboxes"
+ }

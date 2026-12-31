@@ -58,3 +58,45 @@ pub fn fresh_guard<S, C, R>(
         Ok(guard) => Ok(guard),
     }
 }
+
+/// Borrow the decoded request only when its original decoder succeeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures decoded_body_rule(decoded, result)))]
+pub fn decoded_body<T, E>(decoded: &Result<T, E>) -> Option<&T> {
+    match decoded {
+        Ok(body) => Some(body),
+        Err(_) => None,
+    }
+}
+
+/// Capture a wire digest only for the backed creation collections.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_creation_digest_rule(path, backend_present, result)))]
+pub fn capture_creation_digest(path: &str, backend_present: bool) -> bool {
+    backend_present && (path == "/api/v1/sandboxes" || path == "/api/v1/agents")
+}
+
+/// Classify the parsed, canonical media-type names.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures json_media_type_rule(major, subtype, suffix, result)))]
+pub fn json_media_type(major: &str, subtype: &str, suffix: Option<&str>) -> bool {
+    if major != "application" {
+        return false;
+    }
+    subtype == "json" || matches!(suffix, Some(name) if name == "json")
+}
+
+/// Apply the existing covered-key policy to the original method and route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures covered_key_request_rule(covered, method, path, query_present, backend_present, result)))]
+pub fn covered_key_request(
+    covered: bool,
+    method: &str,
+    path: &str,
+    query_present: bool,
+    backend_present: bool,
+) -> bool {
+    crate::key_allowed(
+        covered,
+        method == "POST",
+        path == "/api/v1/sandboxes" || path == "/api/v1/agents",
+        query_present,
+        backend_present,
+    )
+}

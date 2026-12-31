@@ -107,3 +107,19 @@ async fn response_encoding_preserves_status_headers_and_body() {
         r#"{"id":"resource-a"}"#
     );
 }
+
+#[test]
+fn parsed_json_media_names_match_the_existing_http_content_type_rule() {
+    for (field, expected) in [
+        ("APPLICATION/JSON; Charset=UTF-8", true),
+        ("APPLICATION/PROBLEM+JSON; x=\"Retained Value\"", true),
+        ("application/json+xml", true),
+        ("application/problem+xml", false),
+        ("text/json", false),
+        ("wrong", false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(field));
+        assert_eq!(is_json_content_type(&headers), expected, "{field}");
+    }
+}
