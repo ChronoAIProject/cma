@@ -1,0 +1,7 @@
+--- a/src/agent_read_filter.rs
++++ b/src/agent_read_filter.rs
+@@ -49,3 +49,3 @@
+         && usage.is_none()
+-        && task.is_none()
++        && task.is_some()
+ }

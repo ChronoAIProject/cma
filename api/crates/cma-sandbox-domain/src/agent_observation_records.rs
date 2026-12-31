@@ -28,10 +28,21 @@ pub struct AgentObservations {
 }
 
 impl AgentObservations {
-    // formal: open — Prove exact absence of retained metadata, usage and task observations.
+    // formal: core — Check every field of the original metadata and observation options. | agent_read_filter::agent_observations_empty
     pub fn is_empty(&self) -> bool {
-        self.metadata == AgentRuntimeMetadata::default()
-            && self.usage.is_none()
-            && self.task_acceptance.is_none()
+        let AgentRuntimeMetadata {
+            working_directory,
+            description,
+            description_source,
+            description_is_setup_preview,
+        } = &self.metadata;
+        crate::agent_read_filter::agent_observations_empty(
+            working_directory.as_deref(),
+            description.as_deref(),
+            description_source.as_ref(),
+            *description_is_setup_preview,
+            self.usage.as_ref(),
+            self.task_acceptance.as_ref(),
+        )
     }
 }

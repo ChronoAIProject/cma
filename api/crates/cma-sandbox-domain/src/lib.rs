@@ -17,6 +17,7 @@ pub mod agent_observation_records;
 pub mod agent_operation;
 pub mod agent_operation_delivery;
 pub mod agent_preference_record;
+pub mod agent_read_filter;
 pub mod agent_read_records;
 mod agent_recovery_validation;
 pub mod agent_retirement_stop;
