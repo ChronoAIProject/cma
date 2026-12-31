@@ -164,6 +164,9 @@ use cma_api_rest::answer_deliverable_rules;
 use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
 
 #[cfg(test)]
+use cma_api_rest::exact_prefer_field_matches;
+
+#[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
 
 #[cfg(test)]

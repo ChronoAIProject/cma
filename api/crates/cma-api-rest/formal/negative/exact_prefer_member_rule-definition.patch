@@ -1,0 +1,4 @@
+--- a/src/preference_spec.rs
++++ b/src/preference_spec.rs
+@@ -84,1 +83,0 @@
+-    &&& (exact_prefer_token(token, requested) ==> result)

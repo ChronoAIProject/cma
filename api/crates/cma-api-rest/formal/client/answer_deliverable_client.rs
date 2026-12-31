@@ -37,4 +37,44 @@ pub fn check_delivery_task_id(task: &[u8]) {
     assert(actual == (1 <= task@.len() <= 80) && max && !oversized); // checks delivery_task_id_rule with answer_deliverable_client::check_delivery_task_id in delivery_task_id_limits_the_original_utf8_bytes
 }
 
+pub fn check_native_media_preference() {
+    use cma_api_rest::{
+        exact_prefer_field_matches,
+        preference::{exact_prefer_token, member, trimmed},
+    };
+    let uppercase: &[u8] = &[b'A'];
+    let lowercase: &[u8] = &[b'a'];
+    let wrong_case = exact_prefer_field_matches(uppercase, lowercase);
+    let accepted = exact_prefer_field_matches(lowercase, lowercase);
+    proof {
+        assert(lowercase@ =~= seq![b'a']);
+        assert(uppercase@ =~= seq![b'A']);
+        assert(member(lowercase@, 0, 1));
+        assert(trimmed(lowercase@, 0, 1));
+        assert(lowercase@.subrange(0, 1) =~= lowercase@);
+        assert(exact_prefer_token(lowercase@, lowercase@));
+        assert forall|a: int, b: int| member(uppercase@, a, b) implies a == 0 && b == 1 by {
+            assert(uppercase@[0] != b',');
+        }
+        assert forall|a: int, b: int| trimmed(uppercase@, a, b) implies a == 0 && b == 1 by {
+            assert(!cma_api_rest::preference::whitespace(uppercase@[0]));
+        }
+    }
+    assert(accepted && !wrong_case); // checks exact_prefer_field_rule with answer_deliverable_client::check_native_media_preference in native_media_preference_matches_whole_case_sensitive_members
+}
+
+pub fn check_native_media_member() {
+    use cma_api_rest::{exact_prefer_member_matches, preference::trimmed};
+    let lowercase: &[u8] = &[b'a'];
+    let token: &[u8] = &[b' ', b'a', b'\t'];
+    let accepted = exact_prefer_member_matches(token, lowercase);
+    proof {
+        assert(lowercase@ =~= seq![b'a']);
+        assert(token@ =~= seq![b' ', b'a', b'\t']);
+        assert(trimmed(token@, 1, 2));
+        assert(token@.subrange(1, 2) =~= lowercase@);
+    }
+    assert(accepted); // checks exact_prefer_member_rule with answer_deliverable_client::check_native_media_member in native_media_preference_matches_whole_case_sensitive_members
+}
+
 }

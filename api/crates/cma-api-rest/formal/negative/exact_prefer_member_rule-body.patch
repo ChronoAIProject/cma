@@ -1,0 +1,5 @@
+--- a/src/preference.rs
++++ b/src/preference.rs
+@@ -193,1 +193,1 @@
+-    crate::entity_tag_equal(&token[start..end], requested)
++    crate::entity_tag_equal(token, requested)

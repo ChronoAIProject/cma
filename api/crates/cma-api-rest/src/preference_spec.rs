@@ -46,4 +46,21 @@ pub open spec fn prefer_case_rule(byte: u8, result: u8) -> bool {
     result == fold(byte)
 }
 
+pub open spec fn exact_prefer_token(token: Seq<u8>, requested: Seq<u8>) -> bool {
+    exists|start: int, end: int| #![trigger trimmed(token, start, end)]
+        trimmed(token, start, end) && token.subrange(start, end) == requested
+}
+
+pub open spec fn exact_prefer_member_rule(token: Seq<u8>, requested: Seq<u8>, result: bool) -> bool {
+    &&& (result ==> exact_prefer_token(token, requested))
+    &&& (exact_prefer_token(token, requested) ==> result)
+}
+
+pub open spec fn exact_prefer_field_rule(field: Seq<u8>, requested: Seq<u8>, result: bool) -> bool {
+    let present = exists|a: int, b: int| #[trigger] member(field, a, b)
+        && exact_prefer_token(field.subrange(a, b), requested);
+    &&& (result ==> present)
+    &&& (present ==> result)
+}
+
 }

@@ -1,0 +1,4 @@
+--- a/src/preference_spec.rs
++++ b/src/preference_spec.rs
+@@ -91,1 +90,0 @@
+-    &&& (present ==> result)

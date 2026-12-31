@@ -72,12 +72,11 @@ async fn private_headers(
     response
 }
 
+// formal: core — Consider each successfully decoded Prefer field in order and recognize only the exact native media member. | preference::exact_prefer_field_matches
 fn prefers_native_media(headers: &HeaderMap) -> bool {
     headers.get_all("prefer").iter().any(|value| {
         value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim() == "cma-native-attachment-media")
+            crate::exact_prefer_field_matches(value.as_bytes(), b"cma-native-attachment-media")
         })
     })
 }

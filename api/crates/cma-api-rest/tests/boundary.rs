@@ -5530,3 +5530,22 @@ fn creation_submission_keeps_original_fields() {
     assert_eq!(acquired.fence, Some(17));
     assert_eq!(acquired.replay_operation_id, None);
 }
+
+#[test]
+fn native_media_preference_matches_whole_case_sensitive_members() {
+    use cma_api_rest::{exact_prefer_field_matches, exact_prefer_member_matches};
+
+    let native = b"cma-native-attachment-media";
+    assert!(exact_prefer_field_matches(native, native));
+    assert!(exact_prefer_field_matches(b"unknown,\t cma-native-attachment-media ,", native));
+    assert!(exact_prefer_member_matches(b"\t cma-native-attachment-media \t", native));
+    for wrong in [
+        &b"CMA-native-attachment-media"[..],
+        b"x-cma-native-attachment-media",
+        b"cma-native-attachment-media;param=1",
+        b"\"cma-native-attachment-media\"",
+        b",,",
+    ] {
+        assert!(!exact_prefer_field_matches(wrong, native));
+    }
+}

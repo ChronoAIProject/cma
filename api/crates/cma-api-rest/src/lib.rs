@@ -64,8 +64,9 @@ pub mod operator_rules;
 #[doc(hidden)]
 pub mod openapi_cache_rules;
 #[doc(hidden)]
+pub #[doc(hidden)]
 pub mod preference;
-pub use preference::prefer_field_matches;
+pub use preference::{exact_prefer_field_matches, exact_prefer_member_matches, prefer_field_matches};
 mod problem_response;
 #[doc(hidden)]
 pub mod identity_custody;
