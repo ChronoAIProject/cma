@@ -1,5 +1,10 @@
 //! Confirm retained owner instructions and repair a documented legacy reload.
 use super::super::retained_json::{JsonFrame, JsonPools};
+use super::rules::{
+    instruction_acknowledged, instruction_error_prefix, instruction_payload_allowed,
+    instruction_support, legacy_instruction_error, InstructionAck, InstructionError,
+    InstructionRefusal, InstructionSupport, LEGACY_INSTRUCTIONS_PREFIX,
+};
 use super::{permission_mode, Bridge, SettingsRequest, CALL_DEADLINE};
 use crate::ingress_budget::diagnostic::{text, OperationError as InstructionRecoveryError};
 use crate::AdapterError;
@@ -22,12 +27,14 @@ struct ReloadInstructions<'a> {
 }
 
 impl Bridge {
-    // formal: blocked — Check runtime support and the bounded instruction payload.
+    // formal: blocked — Await the provider's support query through Tokio only after instruction_payload_allowed accepts. instruction_support requires the positive provider result. | hosted::acp_settings::validation_tests::acp_instruction_payload_checks_before_asking_the_provider
     pub(in crate::hosted) async fn validate_instructions(&self, prompt: &str) -> crate::Result<()> {
         use crate::ConversationSettingsSupport;
-        if prompt.len() > 32 * 1024
-            || prompt.contains('\0')
-            || !self.system_prompt_supported().await
+        if !instruction_payload_allowed(prompt.as_bytes())
+            || matches!(
+                instruction_support(self.system_prompt_supported().await),
+                InstructionSupport::Unsupported
+            )
         {
             return Err(AdapterError::Unsupported(text(
                 "this runtime cannot update Agent instructions; update the Sandbox when idle",
@@ -54,7 +61,7 @@ impl Bridge {
         .await
     }
 
-    // formal: blocked — Verify the applied instructions and repair the documented legacy reload once.
+    // formal: blocked — Await ACP and reload effects through Tokio, compute the SHA-256 with sha2, and project Serde JSON into legacy_instruction_error and instruction_acknowledged. | hosted::acp::tests::settings_tests::legacy_instruction_recovery_loads_exact_thread_once_without_interrupting_or_writing_files
     pub(in crate::hosted) async fn apply_instructions<T: Send>(
         &self,
         session: &str,
@@ -113,10 +120,12 @@ impl Bridge {
             })
             .transpose()?;
         let expected = format!("{:x}", Sha256::digest(prompt.as_bytes()));
-        if answer.get("applied").and_then(serde_json::Value::as_bool) != Some(true)
-            || answer.get("sessionId").and_then(serde_json::Value::as_str) != Some(session)
-            || answer.get("sha256").and_then(serde_json::Value::as_str) != Some(expected.as_str())
-        {
+        let reply = InstructionAck {
+            applied: answer.get("applied").and_then(serde_json::Value::as_bool),
+            session: answer.get("sessionId").and_then(serde_json::Value::as_str),
+            digest: answer.get("sha256").and_then(serde_json::Value::as_str),
+        };
+        if !instruction_acknowledged(reply, session, &expected) {
             return Err(AdapterError::Rejected(text(
                 "runtime did not confirm Agent instructions",
             )));
@@ -238,14 +247,19 @@ impl Bridge {
     }
 }
 
+// formal: blocked — Decode the actual rejected frame with the admitted JsonPools or Serde JSON. instruction_error_prefix and legacy_instruction_error select the exact method and shape. | hosted::acp_settings::validation_tests::acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape
 pub(in crate::hosted) fn legacy_instruction_resume_failed(
     error: &AdapterError,
     pools: Option<&JsonPools>,
 ) -> crate::Result<bool> {
-    let AdapterError::Rejected(detail) = error else {
+    let refusal = match error {
+        AdapterError::Rejected(detail) => InstructionRefusal::Rejected(detail),
+        _ => InstructionRefusal::Other,
+    };
+    let Some(detail) = instruction_error_prefix(refusal) else {
         return Ok(false);
     };
-    let Some(json) = detail.strip_prefix("cma/agent-instructions: ") else {
+    let Some(json) = detail.get(LEGACY_INSTRUCTIONS_PREFIX.len()..) else {
         return Ok(false);
     };
     let value = match pools {
@@ -265,15 +279,14 @@ pub(in crate::hosted) fn legacy_instruction_resume_failed(
             Err(_) => return Ok(false),
         },
     };
-    Ok(value.as_object().is_some_and(|fields| fields.len() == 3)
-        && value.get("code").and_then(serde_json::Value::as_i64) == Some(-32603)
-        && value.get("message").and_then(serde_json::Value::as_str) == Some("Internal error")
-        && value
-            .get("data")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|data| {
-                data.len() == 1
-                    && data.get("details").and_then(serde_json::Value::as_str)
-                        == Some("Cannot read properties of undefined (reading 'replace')")
-            }))
+    let data = value.get("data").and_then(serde_json::Value::as_object);
+    Ok(legacy_instruction_error(InstructionError {
+        fields: value.as_object().map(|fields| fields.len()),
+        code: value.get("code").and_then(serde_json::Value::as_i64),
+        message: value.get("message").and_then(serde_json::Value::as_str),
+        data_fields: data.map(|fields| fields.len()),
+        details: data
+            .and_then(|fields| fields.get("details"))
+            .and_then(serde_json::Value::as_str),
+    }))
 }

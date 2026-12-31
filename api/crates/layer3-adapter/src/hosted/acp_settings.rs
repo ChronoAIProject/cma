@@ -2,6 +2,9 @@ use super::acp::{Bridge, CALL_DEADLINE};
 use crate::ingress_budget::diagnostic::text;
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
+#[path = "acp_settings_rules.rs"]
+mod rules;
+
 #[derive(serde::Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub(super) enum SettingsRequest<'a> {
@@ -66,24 +69,26 @@ pub(super) fn confirm_mode_ack(frame: &super::retained_json::JsonFrame) -> crate
     }
 }
 
-// formal: blocked — Validate the selected effort in the acknowledged runtime reply.
+// formal: blocked — Project the actual Serde JSON array into borrowed option fields for effort_acknowledged and format the refused result. | hosted::acp_settings::validation_tests::acp_effort_ack_must_use_one_well_formed_option
 pub(super) fn confirm_effort(
     frame: &super::retained_json::JsonFrame,
     effort: ReasoningEffort,
 ) -> crate::Result<()> {
-    if frame
+    let options = frame
         .get("configOptions")
         .and_then(serde_json::Value::as_array)
-        .is_some_and(|options| {
-            options.iter().any(|option| {
-                option.get("id").and_then(serde_json::Value::as_str) == Some("reasoning_effort")
-                    && option
-                        .get("currentValue")
-                        .and_then(serde_json::Value::as_str)
-                        == Some(effort.as_str())
-            })
-        })
-    {
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|option| {
+            (
+                option.get("id").and_then(serde_json::Value::as_str),
+                option
+                    .get("currentValue")
+                    .and_then(serde_json::Value::as_str),
+            )
+        });
+    if rules::effort_acknowledged(options, effort.as_str()) {
         Ok(())
     } else {
         Err(AdapterError::Rejected(text(
@@ -92,13 +97,9 @@ pub(super) fn confirm_effort(
     }
 }
 
-// formal: blocked — Validate the bounded model identifier using Rust string operations.
+// formal: core — Map the selected model validation result to the original diagnostic. | hosted::acp_settings::rules::model_id_allowed
 fn validate_model(model: &str) -> crate::Result<()> {
-    if model.is_empty()
-        || model.len() > 256
-        || model.trim() != model
-        || model.chars().any(char::is_control)
-    {
+    if !rules::model_id_allowed(model) {
         Err(AdapterError::Unsupported(text(
             "invalid conversation model",
         )))
@@ -198,7 +199,7 @@ impl Bridge {
             .map(drop)
     }
 
-    // formal: blocked — Await the exact runtime model write and effort readback.
+    // formal: blocked — Await ACP frames through Tokio and decode the Serde JSON RPC result through the diagnostic budget. model_reply selects the effort write and effort_acknowledged checks its readback. | hosted::acp::tests::settings_tests::rejected_model_has_no_configuration_effect_and_keeps_writer_usable
     async fn configure_model_and_effort(
         &self,
         session: &str,
@@ -206,12 +207,21 @@ impl Bridge {
         effort: ReasoningEffort,
     ) -> crate::Result<()> {
         let response = self.set_model(session, model, effort).await?;
-        super::acp::rpc_result("session/set_model", response).map_err(|error| match error {
-            AdapterError::Rejected(_) => AdapterError::Unsupported(text(
-                "runtime does not support the requested model and reasoning effort",
-            )),
-            other => other,
-        })?;
+        let reply = super::acp::rpc_result("session/set_model", response).map(drop);
+        let observed = match &reply {
+            Ok(()) => rules::ModelObservation::Acknowledged,
+            Err(AdapterError::Rejected(_)) => rules::ModelObservation::Rejected,
+            Err(_) => rules::ModelObservation::Failed,
+        };
+        match rules::model_reply(observed) {
+            rules::ModelReply::SetEffort => (),
+            rules::ModelReply::Unsupported => {
+                return Err(AdapterError::Unsupported(text(
+                    "runtime does not support the requested model and reasoning effort",
+                )));
+            }
+            rules::ModelReply::Propagate => reply?,
+        }
         let response = self.set_effort(session, effort).await?;
         let result = super::acp::rpc_result("session/set_config_option", response)?;
         confirm_effort(&result, effort)
@@ -262,3 +272,7 @@ pub(super) use retained_instructions::legacy_instruction_resume_failed;
 
 #[path = "acp_settings_support.rs"]
 mod support;
+
+#[cfg(test)]
+#[path = "acp_settings_validation_tests.rs"]
+mod validation_tests;
