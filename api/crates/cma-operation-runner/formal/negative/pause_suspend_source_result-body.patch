@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -342,4 +342,4 @@
+ ) -> Result<(&'a RuntimeBinding, &'a H), PauseSuspendSourceError> {
++    let home = home.ok_or(PauseSuspendSourceError::MissingHome)?;
+     let runtime = runtime.ok_or(PauseSuspendSourceError::MissingRuntime)?;
+-    let home = home.ok_or(PauseSuspendSourceError::MissingHome)?;
+     Ok((runtime, home))

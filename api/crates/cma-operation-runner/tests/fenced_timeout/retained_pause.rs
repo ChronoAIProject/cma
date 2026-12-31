@@ -1136,3 +1136,36 @@ fn pause_snapshot_read_preserves_loaded_row_and_distinguishes_failure() {
         Err(PhaseBError::RetryAfter(delay))
     );
 }
+
+#[test]
+fn pause_suspend_source_returns_the_original_pair_and_first_refusal() {
+    use cma_operation_runner::fenced_timeout::pause_rules::{
+        pause_suspend_source, PauseSuspendSourceError,
+    };
+    use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+
+    let binding = RuntimeBinding {
+        runtime_id: "runtime-a".into(),
+        boot_id: Some("boot-a".into()),
+        runtime_version: "image-a".into(),
+        provision_generation: Some(8),
+        bound_at: "first binding".into(),
+    };
+    let home = String::from("home-a");
+    let (selected_binding, selected_home) =
+        pause_suspend_source(Some(&binding), Some(&home)).unwrap();
+    assert!(std::ptr::eq(selected_binding, &binding));
+    assert!(std::ptr::eq(selected_home, &home));
+    assert_eq!(
+        pause_suspend_source(None, Some(&home)).unwrap_err(),
+        PauseSuspendSourceError::MissingRuntime
+    );
+    assert_eq!(
+        pause_suspend_source::<String>(None, None).unwrap_err(),
+        PauseSuspendSourceError::MissingRuntime
+    );
+    assert_eq!(
+        pause_suspend_source::<String>(Some(&binding), None).unwrap_err(),
+        PauseSuspendSourceError::MissingHome
+    );
+}

@@ -3,8 +3,8 @@ use cma_operation_runner::fenced_timeout::{
     OperationResource, PhaseBError,
 };
 use cma_operation_runner::fenced_timeout::pause_rules::{
-    pause_restore_plan, pause_restore_step, pause_snapshot_read, ParkedAgent, ParkedAgentRecord,
-    PauseRestoreStep,
+    pause_restore_plan, pause_restore_step, pause_snapshot_read, pause_suspend_source, ParkedAgent,
+    ParkedAgentRecord, PauseRestoreStep, PauseSuspendSourceError,
 };
 use cma_operation_runner::fenced_timeout::{
     pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, pause_publication_receipt, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
@@ -238,6 +238,26 @@ pub fn check_pause_snapshot_read(
     assert(loaded == Ok(47));
     assert(missing == Err(PhaseBError::CustodyLost));
     assert(failed == Err(PhaseBError::RetryAfter(1)));
+}
+
+pub fn check_pause_suspend_source(
+    binding: &RuntimeBinding,
+    observed: Option<&RuntimeBinding>,
+    home: Option<&u64>,
+) {
+    let result = pause_suspend_source(observed, home);
+    let both_present = pause_suspend_source(Some(binding), Some(&47u64));
+    let both_absent = pause_suspend_source::<u64>(None, None);
+    let home_absent = pause_suspend_source::<u64>(Some(binding), None);
+    let ghost exact = {
+        &&& (result == Err(PauseSuspendSourceError::MissingRuntime) <==> observed is None)
+        &&& (result == Err(PauseSuspendSourceError::MissingHome) <==> observed is Some && home is None)
+        &&& (result matches Ok((runtime, retained_home)) ==> observed == Some(runtime) && home == Some(retained_home))
+        &&& both_present == Ok((binding, &47u64))
+        &&& both_absent == Err(PauseSuspendSourceError::MissingRuntime)
+        &&& home_absent == Err(PauseSuspendSourceError::MissingHome)
+    };
+    assert(exact); // checks pause_suspend_source_result with pause_client::check_pause_suspend_source in fenced_timeout::retained_pause::pause_suspend_source_returns_the_original_pair_and_first_refusal
 }
 
 }

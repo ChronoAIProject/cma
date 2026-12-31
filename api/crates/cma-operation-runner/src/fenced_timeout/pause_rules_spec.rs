@@ -193,4 +193,16 @@ pub open spec fn pause_snapshot_read_result<T, E, Delay, Wake>(
     &&& forall|snapshot: T| result == Ok(snapshot) <==> observed == Ok(Some(snapshot))
 }
 
+pub open spec fn pause_suspend_source_result<H>(
+    runtime: Option<&RuntimeBinding>,
+    home: Option<&H>,
+    result: Result<(&RuntimeBinding, &H), PauseSuspendSourceError>,
+) -> bool {
+    match result {
+        Ok((binding, retained_home)) => runtime == Some(binding) && home == Some(retained_home),
+        Err(PauseSuspendSourceError::MissingRuntime) => runtime is None,
+        Err(PauseSuspendSourceError::MissingHome) => runtime is Some && home is None,
+    }
+}
+
 }

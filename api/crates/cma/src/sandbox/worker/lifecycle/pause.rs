@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
         pause_action, pause_cancellation_runtime_ready, pause_cancellation_snapshot_matches,
-        pause_generation, pause_publication_receipt, pause_snapshot_read, PauseAction,
-        PauseCancellationRuntime, PauseCancellationSnapshot,
+        pause_generation, pause_publication_receipt, pause_snapshot_read, pause_suspend_source,
+        PauseAction, PauseCancellationRuntime, PauseCancellationSnapshot, PauseSuspendSourceError,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -153,16 +153,19 @@ impl<'a> RetainedPausePort for PauseEffects<'a> {
 }
 
 impl<'a> PauseEffects<'a> {
+    // formal: core — Select the original source before checking Home and generation, then read its permit and roster. | fenced_timeout::pause_rules::pause_suspend_source
     async fn prepare_suspend(&self) -> std::result::Result<PauseInputs<'a>, RetainedEffectError> {
         let sandbox = self.sandbox;
         let ctx = self.ctx;
-        let runtime = sandbox
-            .runtime
-            .as_ref()
-            .ok_or_else(|| AdapterError::Rejected("Op 6 runtime binding is absent".into()))?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or_else(|| AdapterError::Rejected("Op 6 retained home is absent".into()))?;
+        let (runtime, home) =
+            pause_suspend_source(sandbox.runtime.as_ref(), sandbox.retained_home_recovery())
+                .map_err(|missing| {
+                    let message = match missing {
+                        PauseSuspendSourceError::MissingRuntime => "Op 6 runtime binding is absent",
+                        PauseSuspendSourceError::MissingHome => "Op 6 retained home is absent",
+                    };
+                    AdapterError::Rejected(message.into())
+                })?;
         home.validate_for(sandbox)
             .map_err(|error| AdapterError::Rejected(error.to_string()))?;
         if !pause_generation(runtime.provision_generation, ctx.runtime_generation) {

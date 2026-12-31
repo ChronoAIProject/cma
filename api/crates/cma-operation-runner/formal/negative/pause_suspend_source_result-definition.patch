@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -203,3 +203,3 @@
+         Err(PauseSuspendSourceError::MissingRuntime) => runtime is None,
+-        Err(PauseSuspendSourceError::MissingHome) => runtime is Some && home is None,
++        Err(PauseSuspendSourceError::MissingHome) => home is None,
+     }

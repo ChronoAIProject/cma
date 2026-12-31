@@ -325,3 +325,22 @@ pub fn pause_snapshot_read<T, E, Delay, Wake>(
         Err(_) => Err(PhaseBError::RetryAfter(retry_delay)),
     }
 }
+
+/// Which part of the retained Suspend source was absent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseSuspendSourceError {
+    MissingRuntime,
+    MissingHome,
+}
+
+// Rule — Return the observed runtime and Home together, with missing runtime taking precedence over missing Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_suspend_source_result(runtime, home, result)))]
+pub fn pause_suspend_source<'a, H>(
+    runtime: Option<&'a RuntimeBinding>,
+    home: Option<&'a H>,
+) -> Result<(&'a RuntimeBinding, &'a H), PauseSuspendSourceError> {
+    let runtime = runtime.ok_or(PauseSuspendSourceError::MissingRuntime)?;
+    let home = home.ok_or(PauseSuspendSourceError::MissingHome)?;
+    Ok((runtime, home))
+}
