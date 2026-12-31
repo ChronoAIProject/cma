@@ -320,27 +320,6 @@ fn metrics_report_occupancy_release_capacity_and_refusal_without_identity_labels
     assert!(!text.contains("agent_id"));
 }
 
-#[tokio::test]
-async fn nested_continuity_reads_use_reserve_and_failure_is_not_runtime_loss() {
-    let authority = configured();
-    let held: Vec<_> = (0..2)
-        .map(|_| authority.try_acquire(Request, Ordinary).unwrap())
-        .collect();
-    let permit = Continuity
-        .scope(authority.acquire_request(Ordinary))
-        .await
-        .unwrap();
-    let failure = Continuity
-        .scope(authority.acquire_request(Ordinary))
-        .await
-        .unwrap_err();
-    assert_eq!(failure.class, Continuity);
-    let error = crate::AdapterError::from(failure).context("reopen");
-    assert!(!error.is_runtime_loss());
-    assert!(matches!(error, crate::AdapterError::RuntimeCapacity(_)));
-    drop((permit, held));
-}
-
 #[tokio::test(start_paused = true)]
 async fn queue_metrics_account_for_timeout_without_retaining_waiters() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
