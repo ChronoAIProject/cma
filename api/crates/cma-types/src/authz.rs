@@ -62,7 +62,7 @@ pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
     /// An authorization that grants nothing.
-    // Projection — Start with no capabilities.
+    // Rule — Start with no capabilities.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures grants_nothing(granted_set(&r))))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn none() -> Self {

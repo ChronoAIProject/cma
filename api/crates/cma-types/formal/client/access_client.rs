@@ -4,6 +4,7 @@ use cma_types::Capability::*;
 verus! {
 pub fn check_empty_grants(q: Capability) {
     let empty = Authorization::none();
+    assert(authz::granted_set(&empty) == Set::<Capability>::empty()); // checks grants_nothing with check_empty_grants in checks::basics::capabilities_are_ordered_and_independent
     assert(!authz::granted_set(&empty).contains(q));
 }
 
