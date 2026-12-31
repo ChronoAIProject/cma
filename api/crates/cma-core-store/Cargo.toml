@@ -1619,4 +1619,3 @@ items = [
     "agent_observation_lease::rules::lease_identity_shape",
     "agent_observation_lease::rules::refresh_within_expiry",
 ]
-
