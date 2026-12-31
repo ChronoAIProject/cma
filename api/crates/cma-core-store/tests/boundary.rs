@@ -1265,6 +1265,8 @@ mod owner_hierarchy;
 mod work_publication;
 #[path = "boundary/workspace_revival.rs"]
 mod workspace_revival;
+#[path = "boundary/snapshot_hierarchy.rs"]
+mod snapshot_hierarchy;
 #[path = "boundary/active_receiver.rs"]
 mod active_receiver;
 
