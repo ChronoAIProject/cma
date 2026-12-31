@@ -589,12 +589,14 @@ pub fn check_association_parent(parent: Option<u32>) {
     let actual = association_parent(parent);
     let retained = association_parent(Some(7u32));
     let missing = association_parent(None::<u32>);
-    assert((match (parent, actual) {
-        (Some(available), Ok(found)) => available == found,
-        (None, Err(reason)) => reason@ == "provider association parent is missing"@,
-        _ => false,
-    }) && retained == Ok(7u32)
-        && (missing matches Err(reason) && reason@ == "provider association parent is missing"@)); // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+    assert( // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+        (match (parent, actual) {
+            (Some(available), Ok(found)) => available == found,
+            (None, Err(reason)) => reason@ == "provider association parent is missing"@,
+            _ => false,
+        }) && retained == Ok(7u32)
+        && (missing matches Err(reason) && reason@ == "provider association parent is missing"@)
+    );
 }
 
 pub fn check_conversation_authority_read(parent: &str, child_binding: &str, child_id: &str) {
