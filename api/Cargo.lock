@@ -999,6 +999,7 @@ dependencies = [
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "http",
+ "hyper-util",
  "k8s-openapi",
  "kube",
  "serde",

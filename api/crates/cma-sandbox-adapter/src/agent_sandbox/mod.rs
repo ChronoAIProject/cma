@@ -1,5 +1,6 @@
 //! Native Sandbox observations.
 
+pub mod create_outcome;
 pub mod observation;
 pub mod pods;
 pub mod pool;

@@ -10,6 +10,7 @@ base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
+hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
 serde = { workspace = true }
@@ -181,6 +182,11 @@ items = [
 check = "exports"
 text = "Render the native Sandbox controller tracking hint used in Pod discovery."
 items = ["pods", "pods::name_hash", "pods::TRACKING_LABEL"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate typed Kubernetes Create results into the unchanged provider disposition."
+items = ["create_outcome", "create_outcome::outcome"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

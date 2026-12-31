@@ -6,7 +6,19 @@ pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
 mod assignment;
 pub(crate) mod connection;
-mod create_outcome;
+mod create_outcome {
+    use super::connection::MetadataPreDispatchError;
+    use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
+
+    // formal: core — Classify the same provider result with this transport's pre-dispatch error identity. | cma_sandbox_adapter::create_outcome::outcome
+    pub(super) fn outcome<T>(policy: CreatePolicy, result: &kube::Result<T>) -> CreateDisposition {
+        cma_sandbox_adapter::create_outcome::outcome::<T, MetadataPreDispatchError>(policy, result)
+    }
+
+    #[cfg(test)]
+    #[path = "tests.rs"]
+    mod tests;
+}
 pub(crate) mod funding;
 mod idle_bootstrap;
 mod lifecycle;

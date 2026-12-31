@@ -1,14 +1,15 @@
 use std::error::Error as StdError;
 
-use cma_sandbox_adapter::{create_disposition, CreateDisposition, CreateEvidence, CreatePolicy};
+use crate::{create_disposition, CreateDisposition, CreateEvidence, CreatePolicy};
 use hyper_util::client::legacy::Error as ClientError;
 use kube::client::AuthError;
 
-use super::connection::MetadataPreDispatchError;
-
 /// Translate the pinned Kubernetes client's own response and error evidence.
 // formal: core — Translate API status and typed failures before request dispatch. | cma_sandbox_adapter::create_disposition
-pub(super) fn outcome<T>(policy: CreatePolicy, result: &kube::Result<T>) -> CreateDisposition {
+pub fn outcome<T, PreDispatch: StdError + 'static>(
+    policy: CreatePolicy,
+    result: &kube::Result<T>,
+) -> CreateDisposition {
     let evidence = match result {
         Ok(_) => CreateEvidence::Applied,
         Err(kube::Error::Api(status)) => CreateEvidence::Status {
@@ -19,7 +20,7 @@ pub(super) fn outcome<T>(policy: CreatePolicy, result: &kube::Result<T>) -> Crea
             cause.source()
         })
         .find_map(|cause| {
-            if cause.is::<MetadataPreDispatchError>() || cause.is::<AuthError>() {
+            if cause.is::<PreDispatch>() || cause.is::<AuthError>() {
                 // Both credential layers return these errors before calling the cluster client.
                 Some(CreateEvidence::FailedBeforeDispatch)
             } else {
@@ -37,7 +38,3 @@ pub(super) fn outcome<T>(policy: CreatePolicy, result: &kube::Result<T>) -> Crea
     };
     create_disposition(policy, evidence)
 }
-
-#[cfg(test)]
-#[path = "create_outcome/tests.rs"]
-mod tests;

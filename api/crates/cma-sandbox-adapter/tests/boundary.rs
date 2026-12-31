@@ -7,6 +7,9 @@ mod acp_credit_diagnostic;
 #[path = "boundary/acp_credit_evidence.rs"]
 mod acp_credit_evidence;
 
+#[path = "boundary/native_create_outcome.rs"]
+mod native_create_outcome;
+
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 

@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{error::Error as StdError, net::SocketAddr, time::Duration};
 
 use serde_json::Value;
 use tokio::{
