@@ -96,27 +96,24 @@ async fn read_lifecycle(
     session: &mut ClientSession,
     id: &str,
 ) -> Result<Option<Document>, GuardedWriteError> {
-    Ok(coll
-        .find_one(doc! { "_id": id })
+    coll.find_one(doc! { "_id": id })
         .projection(doc! { "_id": 0, LEASE: 1, STATUS: 1 })
         .comment(Bson::from("lifecycle.read_fence"))
         .session(session)
-        .await?)
+        .await
+        .map_err(GuardedWriteError::from)
 }
 
-// formal: core — Classify the original fence from MongoDB readback. | driver boundary | Decode BSON and apply the fence rule before returning. | guarded::rules::guarded_fence_read
-async fn read_fence_check(
+// formal: core — Return the observed fence, including absence, after decoding the original MongoDB row. | driver boundary | The same session supplies the stored lease. | guarded::rules::guarded_lease_record
+async fn read_stored_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     id: &str,
-    expected: Option<i64>,
-) -> Result<FenceCheck, GuardedWriteError> {
-    let document = read_lifecycle(coll, session, id).await?;
-    let stored = match document {
-        Some(document) => stored_fence(&document)?,
-        None => None,
-    };
-    Ok(rules::guarded_fence_read(stored, expected))
+) -> Result<Option<i64>, GuardedWriteError> {
+    match read_lifecycle(coll, session, id).await? {
+        Some(document) => stored_fence(&document),
+        None => Ok(None),
+    }
 }
 
 /// Verify the fence before consulting an operation receipt in the same transaction.
@@ -131,7 +128,8 @@ pub async fn check_fence(
     expected_fence: u64,
 ) -> Result<FenceCheck, GuardedWriteError> {
     let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
-    read_fence_check(coll, session, id, Some(expected)).await
+    let stored = read_stored_fence(coll, session, id).await?;
+    Ok(rules::guarded_fence_read(stored, Some(expected)))
 }
 
 /// Apply an operator update to the in-flight lifecycle state held by this fence.
@@ -183,7 +181,8 @@ pub async fn transition_with_fence_where(
         return Ok(TransitionOutcome::Applied);
     }
     // Classify ordering before status so an old receipt cannot mask a stale worker.
-    let fence = read_fence_check(coll, session, id, Some(expected)).await?;
+    let stored = read_stored_fence(coll, session, id).await?;
+    let fence = rules::guarded_fence_read(stored, Some(expected));
     Ok(rules::guarded_transition_miss(fence))
 }
 
@@ -256,7 +255,8 @@ pub async fn preempt_with_fence(
         return Ok(PreemptionOutcome::Superseded);
     };
     let current = stored_fence(document)?;
-    preempt_cas(coll, session, id, current, new_lease, mutation).await
+    let plan = preemption_plan(current, &mutation)?;
+    preempt_cas(coll, session, id, current, plan, new_lease, mutation).await
 }
 
 /// Take over a nonterminal document whose fence was already read in this
@@ -275,21 +275,30 @@ pub async fn preempt_with_known_fence(
         .map(|fence| crate::signed(fence, FENCE))
         .transpose()
         .map_err(GuardedWriteError::Invalid)?;
-    preempt_cas(coll, session, id, current, new_lease, mutation).await
+    let plan = preemption_plan(current, &mutation)?;
+    preempt_cas(coll, session, id, current, plan, new_lease, mutation).await
 }
 
-// formal: core — Apply the lease advance, then reread only after a compare-and-swap miss. | driver boundary | MongoDB supplies the match count and the fence at readback. | guarded::rules::guarded_preemption_write
+// formal: core — Apply the next-fence and missing-$set rule to the observed mutation. | BSON boundary | Read the exact $set field presence. | guarded::rules::guarded_preemption_write
+fn preemption_plan(
+    current: Option<i64>,
+    mutation: &Document,
+) -> Result<rules::GuardedPreemptionWrite, GuardedWriteError> {
+    rules::guarded_preemption_write(current, mutation.contains_key("$set")).ok_or_else(|| {
+        GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into())
+    })
+}
+
+// formal: core — Apply the lease advance, then reread only after a compare-and-swap miss. | driver boundary | MongoDB supplies the match count and the fence at readback. | guarded::rules::guarded_write_matched
 async fn preempt_cas(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     id: &str,
     current: Option<i64>,
+    plan: rules::GuardedPreemptionWrite,
     mut new_lease: Document,
     mut mutation: Document,
 ) -> Result<PreemptionOutcome, GuardedWriteError> {
-    let plan = rules::guarded_preemption_write(current, mutation.contains_key("$set")).ok_or_else(
-        || GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into()),
-    )?;
     new_lease.insert(FENCE, plan.next_fence);
     if plan.create_set {
         mutation.insert("$set", Document::new());
@@ -309,7 +318,8 @@ async fn preempt_cas(
         let fence = crate::unsigned(plan.next_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
         return Ok(PreemptionOutcome::Applied { fence });
     }
-    let fence = read_fence_check(coll, session, id, current).await?;
+    let stored = read_stored_fence(coll, session, id).await?;
+    let fence = rules::guarded_fence_read(stored, current);
     Ok(rules::guarded_preemption_miss(fence))
 }
 
@@ -327,7 +337,8 @@ pub async fn side_write_with_generation(
     validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
     let mut filter = doc! { "_id": id, GENERATION: generation };
     filter.extend(nonterminal());
-    apply_side_write(coll, session, filter, mutation).await
+    let matched = apply_side_write(coll, session, filter, mutation).await?;
+    Ok(rules::guarded_side_write_outcome(matched))
 }
 
 /// Attach metadata to a terminal publication under its exact revision and
@@ -372,7 +383,8 @@ pub async fn side_write_on_terminal(
             { "$eq": ["$op_lease", { "$literal": expected_lease }] },
         ] },
     };
-    apply_side_write(coll, session, filter, mutation).await
+    let matched = apply_side_write(coll, session, filter, mutation).await?;
+    Ok(rules::guarded_side_write_outcome(matched))
 }
 
 /// Apply a metadata write for a persisted Agent or Sandbox generation.
@@ -390,7 +402,8 @@ pub async fn side_write_with_generation_where(
 ) -> Result<TransitionOutcome, GuardedWriteError> {
     let filter =
         side_write_generation_filter(id, field, expected_generation, predicate, &mutation)?;
-    apply_side_write(coll, session, filter, mutation).await
+    let matched = apply_side_write(coll, session, filter, mutation).await?;
+    Ok(rules::guarded_side_write_outcome(matched))
 }
 
 /// Build the same metadata guard for an update owned by a transaction wrapper.
@@ -437,19 +450,19 @@ pub fn side_write_generation_filter(
     })
 }
 
-// formal: core — Apply the side-write rule to the original driver match count. | driver boundary | MongoDB controls the update and the original error path. | guarded::rules::guarded_side_write_outcome
+// formal: no decision — Send the original side write and return the observed match count or driver error.
 async fn apply_side_write(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     filter: Document,
     mutation: Document,
-) -> Result<TransitionOutcome, GuardedWriteError> {
-    let result = coll
-        .update_one(filter, mutation)
+) -> Result<u64, GuardedWriteError> {
+    coll.update_one(filter, mutation)
         .comment(Bson::from("lifecycle.side_write"))
         .session(session)
-        .await?;
-    Ok(rules::guarded_side_write_outcome(result.matched_count))
+        .await
+        .map(|result| result.matched_count)
+        .map_err(GuardedWriteError::from)
 }
 
 /// Build a lifecycle transition future with mandatory fence and status predicates.
