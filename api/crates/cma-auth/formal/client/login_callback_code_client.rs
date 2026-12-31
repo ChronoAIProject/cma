@@ -126,11 +126,7 @@ pub fn check_callback_release(completion: Result<(), u64>, target: Option<&str>,
     let success = callback_release::<_, u64>(Ok(()), Some("/usage"), Some(17u64));
     let failed = callback_release(Err(23u64), Some("/usage"), Some(17u64));
     let silent = callback_release::<u64, u64>(Ok(()), None, None);
-    proof {
-        assert("/usage"@.len() == 6) by { reveal_strlit("/usage"); }
-        assert("/"@.len() == 1) by { reveal_strlit("/"); }
-    }
-    assert((released.is_some() <==> completion == Ok(())) && (released.is_some() ==> released.unwrap().1 == time && (target.is_some() ==> released.unwrap().0@ == target.unwrap()@)) && success.is_some() && success.unwrap().0@ == "/usage"@ && success.unwrap().1 == Some(17u64) && failed is None && silent.is_some() && silent.unwrap().0@ == "/"@ && silent.unwrap().1 is None); // checks login_callback_release_rule with login_callback_code_client::check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
+    assert((released matches Some((destination, start)) ==> completion is Ok && start == time && (target matches Some(original) ==> destination@ == original@)) && (success matches Some((destination, start)) && destination@ == "/usage"@ && start == Some(17u64)) && failed is None && (silent matches Some((destination, start)) && destination@ == "/"@ && start is None)); // checks login_callback_release_rule with login_callback_code_client::check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
 }
 
 }

@@ -114,9 +114,17 @@ pub open spec fn login_callback_release_rule<T, E>(
     completion: Result<(), E>, target: Option<&str>, explicit_start: Option<T>,
     release: Option<(&str, Option<T>)>,
 ) -> bool {
-    &&& release.is_some() == completion.is_ok()
-    &&& release matches Some((destination, started_at)) ==>
-        login_callback_target_rule(target, destination) && started_at == explicit_start
+    match release {
+        None => completion is Err,
+        Some((destination, started_at)) => {
+            &&& completion is Ok
+            &&& started_at == explicit_start
+            &&& (match target {
+                Some(original) => destination@ == original@,
+                None => destination@ == "/"@,
+            })
+        },
+    }
 }
 
 }

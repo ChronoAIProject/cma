@@ -1,7 +1,7 @@
 --- a/src/login_callback_rules_spec.rs
 +++ b/src/login_callback_rules_spec.rs
-@@ -118,3 +118,3 @@
-     &&& release matches Some((destination, started_at)) ==>
--        login_callback_target_rule(target, destination) && started_at == explicit_start
-+        started_at == explicit_start
- }
+@@ -122,3 +122,3 @@
+             &&& (match target {
+-                Some(original) => destination@ == original@,
++                Some(_) => true,
+                 None => destination@ == "/"@,
