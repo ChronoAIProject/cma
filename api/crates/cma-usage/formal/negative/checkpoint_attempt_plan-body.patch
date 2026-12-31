@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -58,3 +58,3 @@
+     let aborted = match attempt {
+-        CheckpointAttempt::ReadOnly(outcome) => CheckpointAbort::Return(outcome),
++        CheckpointAttempt::ReadOnly(outcome) => return CheckpointAttemptPlan::Commit(outcome),
+         CheckpointAttempt::Recorded(outcome) => return CheckpointAttemptPlan::Commit(outcome),

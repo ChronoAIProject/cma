@@ -21,6 +21,89 @@ pub enum CheckpointFailure<E> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointAttempt<T, D, E> {
+    ReadOnly(T),
+    Recorded(T),
+    TransientDriver,
+    Driver(D),
+    Domain(E),
+    Conflict(CheckpointConflict),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointAbort<T, D, E> {
+    Return(T),
+    Retry,
+    Driver(D),
+    Domain(E),
+    Conflict(CheckpointConflict),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointAttemptPlan<T, D, E> {
+    Abort(CheckpointAbort<T, D, E>),
+    Commit(T),
+}
+
+/// Commit only an attempt that recorded usage. Abort every read-only or failed attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    checkpoint_attempt_rule(attempt, result)
+))]
+pub fn checkpoint_attempt_plan<T, D, E>(
+    attempt: CheckpointAttempt<T, D, E>,
+) -> CheckpointAttemptPlan<T, D, E> {
+    let aborted = match attempt {
+        CheckpointAttempt::ReadOnly(outcome) => CheckpointAbort::Return(outcome),
+        CheckpointAttempt::Recorded(outcome) => return CheckpointAttemptPlan::Commit(outcome),
+        CheckpointAttempt::TransientDriver => CheckpointAbort::Retry,
+        CheckpointAttempt::Driver(error) => CheckpointAbort::Driver(error),
+        CheckpointAttempt::Domain(error) => CheckpointAbort::Domain(error),
+        CheckpointAttempt::Conflict(cause) => CheckpointAbort::Conflict(cause),
+    };
+    CheckpointAttemptPlan::Abort(aborted)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointCommit<D> {
+    Committed,
+    Retry,
+    Unknown(D),
+    Failed(D),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointCommitPlan<D> {
+    Return,
+    Retry,
+    Stop(D),
+}
+
+/// An unknown or failed commit stops this sweep with its original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    checkpoint_commit_rule(outcome, result)
+))]
+pub fn checkpoint_commit_plan<D>(outcome: CheckpointCommit<D>) -> CheckpointCommitPlan<D> {
+    match outcome {
+        CheckpointCommit::Committed => CheckpointCommitPlan::Return,
+        CheckpointCommit::Retry => CheckpointCommitPlan::Retry,
+        CheckpointCommit::Unknown(error) | CheckpointCommit::Failed(error) => {
+            CheckpointCommitPlan::Stop(error)
+        }
+    }
+}
+
+/// Exhaustion is counted separately from a conflict observed during an attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_exhausted_rule(result)))]
+pub fn checkpoint_exhausted<E>() -> CheckpointFailure<E> {
+    CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct CheckpointConflicts {
     pub attempts_exhausted: u64,

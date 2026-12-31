@@ -9,7 +9,9 @@ use cma_am_mongo_primitives::guarded::{
     side_write_with_generation, GuardedWriteError, TransitionOutcome,
 };
 use cma_usage::checkpoint_sweep::{
-    checkpoint_step, CheckpointConflict, CheckpointConflicts, CheckpointFailure,
+    checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
+    CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan, CheckpointCommit,
+    CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
 };
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
@@ -205,7 +207,7 @@ impl MongoSandboxStore {
             })
     }
 
-    // formal: blocked — Retry the MongoDB transaction and return its actual conflict cause to the proved sweep rule. | cma_usage::checkpoint_sweep::checkpoint_step
+    // formal: blocked — mongodb::ClientSession supplies the asynchronous transaction outcomes consumed by checkpoint_attempt_plan, checkpoint_commit_plan and checkpoint_exhausted. | store::sandbox_mongo_integration_tests::sandbox_usage_tests::sandbox_usage_checkpoint_concurrency_restart_and_summary_are_exact
     async fn checkpoint_usage_detailed(
         &self,
         id: &str,
@@ -222,48 +224,63 @@ impl MongoSandboxStore {
             start_transaction(&mut session)
                 .await
                 .map_err(|error| CheckpointFailure::Stop(unavailable(error)))?;
-            let outcome =
+            let attempt =
                 match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
                     Ok(
                         outcome @ (UsageCheckpointOutcome::Unchanged
                         | UsageCheckpointOutcome::Superseded),
-                    ) => {
-                        let _ = session.abort_guarded().await;
-                        return Ok(outcome);
+                    ) => CheckpointAttempt::ReadOnly(outcome),
+                    Ok(outcome @ UsageCheckpointOutcome::Recorded(_)) => {
+                        CheckpointAttempt::Recorded(outcome)
                     }
-                    Ok(outcome) => outcome,
-                    Err(UsageRecordError::Transaction(TransactionEventError::Driver(error)))
-                        if is_transient(&error) =>
-                    {
-                        let _ = session.abort_guarded().await;
-                        continue;
+                    Err(UsageRecordError::Conflict(cause)) => CheckpointAttempt::Conflict(cause),
+                    Err(UsageRecordError::Transaction(TransactionEventError::Driver(error))) => {
+                        if is_transient(&error) {
+                            CheckpointAttempt::TransientDriver
+                        } else {
+                            CheckpointAttempt::Driver(error)
+                        }
                     }
-                    Err(error) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(match error {
-                            UsageRecordError::Conflict(cause) => CheckpointFailure::Conflict(cause),
-                            UsageRecordError::Transaction(TransactionEventError::Driver(error)) => {
-                                CheckpointFailure::Stop(unavailable(error))
-                            }
-                            UsageRecordError::Transaction(TransactionEventError::Domain(error)) => {
-                                CheckpointFailure::Stop(error)
-                            }
-                        });
+                    Err(UsageRecordError::Transaction(TransactionEventError::Domain(error))) => {
+                        CheckpointAttempt::Domain(error)
                     }
                 };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(outcome),
-                CommitOutcome::Retry(_) => continue,
+            let outcome = match checkpoint_attempt_plan(attempt) {
+                CheckpointAttemptPlan::Commit(outcome) => outcome,
+                CheckpointAttemptPlan::Abort(outcome) => {
+                    let _ = session.abort_guarded().await;
+                    match outcome {
+                        CheckpointAbort::Return(outcome) => return Ok(outcome),
+                        CheckpointAbort::Retry => continue,
+                        CheckpointAbort::Driver(error) => {
+                            return Err(CheckpointFailure::Stop(unavailable(error)))
+                        }
+                        CheckpointAbort::Domain(error) => {
+                            return Err(CheckpointFailure::Stop(error))
+                        }
+                        CheckpointAbort::Conflict(cause) => {
+                            return Err(CheckpointFailure::Conflict(cause))
+                        }
+                    }
+                }
+            };
+            let commit = match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => CheckpointCommit::Committed,
+                CommitOutcome::Retry(_) => CheckpointCommit::Retry,
+                CommitOutcome::Unknown(error) => CheckpointCommit::Unknown(error),
+                CommitOutcome::Failed(error) => CheckpointCommit::Failed(error),
+            };
+            match checkpoint_commit_plan(commit) {
+                CheckpointCommitPlan::Return => return Ok(outcome),
+                CheckpointCommitPlan::Retry => continue,
                 // Retry on the next sweep with the same source records. A committed
                 // interval will already have advanced last_observed_at.
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                CheckpointCommitPlan::Stop(error) => {
                     return Err(CheckpointFailure::Stop(unavailable(error)))
                 }
             }
         }
-        Err(CheckpointFailure::Conflict(
-            CheckpointConflict::AttemptsExhausted,
-        ))
+        Err(checkpoint_exhausted())
     }
 }
 
