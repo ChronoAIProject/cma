@@ -659,3 +659,74 @@ fn workspace_removal_trash_name_offsets() {
     assert_eq!(workspace_removal_trash_name(b"~artifact"), Legacy);
     assert_eq!(workspace_removal_trash_name(b"legacy"), Legacy);
 }
+
+#[test]
+fn workspace_trash_requires_exact_native_identity() {
+    use AgentFileEntryKind::{Directory, Symlink};
+    assert!(workspace_trash_owned(Directory, 7, 9, 7, 9));
+    assert!(!workspace_trash_owned(Directory, 7, 9, 8, 9));
+    assert!(!workspace_trash_owned(Directory, 7, 9, 7, 10));
+    assert!(!workspace_trash_owned(Symlink, 7, 9, 7, 9));
+    assert!(!workspace_trash_identity_probe(0));
+    assert!(workspace_trash_identity_probe(1));
+    assert!(!workspace_trash_identity_probe(2));
+    assert!(workspace_trash_relative(&[Normal(b"workspace"), Normal(b".trash")]));
+    assert!(workspace_trash_relative(&[Normal(b".trash-archive")]));
+    assert!(!workspace_trash_relative(&[Normal(b".trash"), Normal(b"owned")]));
+}
+
+#[test]
+fn workspace_trash_keeps_original_record_scope() {
+    assert!(workspace_trash_record(b"op", b"id", b"name", b"op", b"id", b"name"));
+    assert!(!workspace_trash_record(b"op", b"id", b"name", b"new", b"id", b"name"));
+    assert!(!workspace_trash_record(b"op", b"id", b"name", b"op", b"new", b"name"));
+    assert!(!workspace_trash_record(b"op", b"id", b"name", b"op", b"id", b"new"));
+    assert_eq!(workspace_trash_record_prefix(false), "");
+    assert_eq!(workspace_trash_record_prefix(true), "historical-");
+    assert!(workspace_trash_successor(true, Presence::Successor));
+    assert!(!workspace_trash_successor(false, Presence::Successor));
+    assert!(!workspace_trash_successor(true, Presence::Absent));
+    assert!(workspace_trash_release(Presence::Absent));
+    assert!(workspace_trash_release(Presence::Successor));
+    assert!(!workspace_trash_release(Presence::Original));
+    assert!(workspace_trash_mismatch(b"workspace_incarnation_mismatch"));
+    assert!(!workspace_trash_mismatch(b"workspace_incarnation_unknown"));
+}
+
+#[test]
+fn workspace_trash_absence_is_the_only_io_fallback() {
+    assert_eq!(workspace_trash_move::<_, i32>(Ok(9)), Ok(Some(9)));
+    assert_eq!(workspace_trash_move::<i32, _>(Err((HomeIoKind::Missing, 8))), Ok(None));
+    assert_eq!(workspace_trash_move::<i32, _>(Err((HomeIoKind::Occupied, 7))), Err(7));
+    assert_eq!(workspace_trash_move::<i32, _>(Err((HomeIoKind::Other, 6))), Err(6));
+}
+
+#[test]
+fn workspace_trash_verified_move_after_rename() {
+    use AgentFileEntryKind::{Directory, Symlink};
+    use WorkspaceTrashAfterRename::{Preserve, Refuse, Restore};
+    assert_eq!(workspace_trash_after_rename(Directory, 7, 9, 7, 9, None, None), Preserve);
+    assert_eq!(workspace_trash_after_rename(Directory, 7, 9, 7, 9, Some("id"), Some((Directory, 7, 9))), Preserve);
+    assert_eq!(workspace_trash_after_rename(Directory, 7, 9, 7, 9, Some("id"), Some((Directory, 7, 10))), Restore);
+    assert_eq!(workspace_trash_after_rename(Directory, 7, 9, 7, 9, Some("id"), None), Restore);
+    assert_eq!(workspace_trash_after_rename(Symlink, 7, 9, 7, 9, Some("id"), None), Refuse);
+    assert_eq!(workspace_trash_after_rename(Directory, 7, 9, 7, 10, None, None), Refuse);
+    let reclaim = &[Normal(b"trash"), Normal(b".reclaim")];
+    let ready = &[Normal(b"trash"), Normal(b"ready")];
+    assert!(workspace_trash_authorization(Directory, 7, 9, 7, 9, reclaim, reclaim));
+    assert!(!workspace_trash_authorization(Directory, 7, 9, 7, 9, ready, reclaim));
+    assert!(!workspace_trash_authorization(Directory, 7, 9, 7, 10, reclaim, reclaim));
+}
+
+#[test]
+fn workspace_trash_preserves_replay_and_release_order() {
+    assert_eq!(workspace_trash_release_order("held", "legacy"), ["held", "legacy"]);
+    assert_eq!(workspace_trash_replay_order("ready", "reclaim", Some("legacy")), [
+        Some("ready"), Some("reclaim"), Some("legacy"),
+    ]);
+    assert_eq!(workspace_trash_replay_order("ready", "reclaim", None), [
+        Some("ready"), Some("reclaim"), None,
+    ]);
+    assert!(workspace_trash_resume(false));
+    assert!(!workspace_trash_resume(true));
+}

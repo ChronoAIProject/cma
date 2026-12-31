@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -778,4 +778,4 @@
+     ready: T, reclaiming: T, legacy: Option<T>, paths: Seq<Option<T>>,
+ ) -> bool {
+-    paths == seq![Some(ready), Some(reclaiming), legacy]
++    paths.len() == 3 && paths[2] == legacy
+ }

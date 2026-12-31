@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -719,3 +719,3 @@
+ pub open spec fn workspace_trash_successor_rule(historical: bool, presence: Presence, refuse: bool) -> bool {
+-    refuse <==> historical && presence is Successor
++    (historical && presence is Successor) ==> refuse
+ }

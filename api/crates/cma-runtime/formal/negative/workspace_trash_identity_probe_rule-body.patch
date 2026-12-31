@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1399,3 +1399,3 @@
+ pub fn workspace_trash_identity_probe(count: usize) -> bool {
+-    count == 1
++    count <= 1
+ }

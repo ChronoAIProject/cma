@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -766,5 +766,4 @@
+     path: Seq<PathPart<'_>>, reclaiming: Seq<PathPart<'_>>, probe: bool,
+ ) -> bool {
+-    probe <==> (kind is Directory && device == current_device && inode == current_inode
+-        && checkpoint_capture_path_equal_rule(path, reclaiming, true))
++    probe ==> (kind is Directory && device == current_device && inode == current_inode)
+ }

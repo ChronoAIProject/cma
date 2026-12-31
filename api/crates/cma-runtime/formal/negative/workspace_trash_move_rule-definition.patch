@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -735,5 +735,5 @@
+     match current {
+         Ok(input) => action == Ok(Some(input)),
+-        Err((kind, error)) => if kind is Missing { action == Ok(None) } else { action == Err(error) },
++        Err((kind, error)) => if kind is Missing { action == Ok(None) } else { action == Err(error) || action == Ok(None) },
+     }
+ }

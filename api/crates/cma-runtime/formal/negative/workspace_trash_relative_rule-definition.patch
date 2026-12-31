@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -742,4 +742,4 @@
+ pub open spec fn workspace_trash_relative_rule(parts: Seq<PathPart<'_>>, allowed: bool) -> bool {
+     let under_trash = parts.len() > 0 && (parts[0] matches PathPart::Normal(bytes) && bytes@ == b".trash"@);
+-    allowed <==> !under_trash
++    !allowed ==> under_trash
+ }

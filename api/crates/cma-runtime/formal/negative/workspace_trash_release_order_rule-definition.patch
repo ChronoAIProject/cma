@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -773,3 +773,3 @@
+ pub open spec fn workspace_trash_release_order_rule<T>(held: T, legacy: T, paths: Seq<T>) -> bool {
+-    paths == seq![held, legacy]
++    paths.len() == 2 && paths[1] == legacy
+ }

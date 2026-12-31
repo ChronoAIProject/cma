@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1529,3 +1529,3 @@
+ pub fn workspace_trash_resume(isolated: bool) -> bool {
+-    !isolated
++    isolated
+ }

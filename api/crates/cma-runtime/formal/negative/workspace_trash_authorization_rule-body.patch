@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1511,4 +1511,3 @@
+     workspace_removal_directory(kind)
+         && descriptor_identity_matches(device, inode, current_device, current_inode)
+-        && checkpoint_capture_path_equal(path, reclaiming)
+ }

@@ -1381,3 +1381,151 @@ pub fn workspace_removal_trash_name(name: &[u8]) -> WorkspaceTrashName {
         WorkspaceTrashName::Legacy
     }
 }
+
+/// A trash target must be the same no-follow directory on the original Home device.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures workspace_trash_owned_rule(
+    kind, expected_device, expected_inode, observed_device, observed_inode, matched
+)))]
+pub fn workspace_trash_owned(
+    kind: AgentFileEntryKind, expected_device: u64, expected_inode: u64,
+    observed_device: u64, observed_inode: u64,
+) -> bool {
+    workspace_removal_directory(kind)
+        && descriptor_identity_matches(expected_device, expected_inode, observed_device, observed_inode)
+}
+
+/// Only direct children of the Home can carry a workspace identity marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe => ensures workspace_trash_identity_probe_rule(count, probe)))]
+pub fn workspace_trash_identity_probe(count: usize) -> bool {
+    count == 1
+}
+
+/// Bind every recorded identifier before accepting the stored source.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures workspace_trash_record_rule(
+    operation@, workspace@, name@, saved_operation@, saved_workspace@, saved_name@, matched
+)))]
+pub fn workspace_trash_record(
+    operation: &[u8], workspace: &[u8], name: &[u8],
+    saved_operation: &[u8], saved_workspace: &[u8], saved_name: &[u8],
+) -> bool {
+    descriptor_file_version_matches(operation, saved_operation)
+        && descriptor_file_version_matches(workspace, saved_workspace)
+        && descriptor_file_version_matches(name, saved_name)
+}
+
+/// Reject a historical successor when there is no saved record or original source.
+#[cfg_attr(verus_keep_ghost, verus_spec(refuse => ensures workspace_trash_successor_rule(
+    historical, presence, refuse
+)))]
+pub fn workspace_trash_successor(historical: bool, presence: Presence) -> bool {
+    historical && matches!(presence, Presence::Successor)
+}
+
+/// Use the retained path only after the exact original identity was confirmed.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures workspace_trash_release_rule(
+    presence, source
+)))]
+pub fn workspace_trash_release(presence: Presence) -> bool {
+    !matches!(presence, Presence::Original)
+}
+
+/// Select the scope-specific isolation record name.
+#[cfg_attr(verus_keep_ghost, verus_spec(prefix => ensures workspace_trash_record_prefix_rule(
+    historical, prefix
+)))]
+pub fn workspace_trash_record_prefix(historical: bool) -> &'static str {
+    if historical { "historical-" } else { "" }
+}
+
+/// A move's initial observation may require a verified replay or a fresh move.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_trash_move_rule(
+    current, action
+)))]
+pub fn workspace_trash_move<T, E>(current: Result<T, (HomeIoKind, E)>) -> Result<Option<T>, E> {
+    match current {
+        Ok(value) => Ok(Some(value)),
+        Err((HomeIoKind::Missing, _)) => Ok(None),
+        Err((_, error)) => Err(error),
+    }
+}
+
+
+/// The trash root and all of its descendants are outside the movable namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_trash_relative_rule(parts@, allowed)))]
+pub fn workspace_trash_relative(parts: &[PathPart<'_>]) -> bool {
+    match parts.first() {
+        Some(PathPart::Normal(name)) => !descriptor_file_version_matches(name, b".trash"),
+        _ => true,
+    }
+}
+
+/// Preserve a historical mismatch while mapping other errors to the cleanup refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(mismatch => ensures workspace_trash_mismatch_rule(code@, mismatch)))]
+pub fn workspace_trash_mismatch(code: &[u8]) -> bool {
+    descriptor_file_version_matches(code, b"workspace_incarnation_mismatch")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceTrashAfterRename {
+    Preserve,
+    Restore,
+    Refuse,
+}
+
+/// Restore only a still-owned inode whose Workspace verification failed.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_trash_after_rename_rule(
+    kind, device, inode, current_device, current_inode, workspace_id, checkout, action
+)))]
+pub fn workspace_trash_after_rename(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    workspace_id: Option<&str>, checkout: Option<(AgentFileEntryKind, u64, u64)>,
+) -> WorkspaceTrashAfterRename {
+    if !workspace_removal_directory(kind)
+        || !descriptor_identity_matches(device, inode, current_device, current_inode)
+    {
+        return WorkspaceTrashAfterRename::Refuse;
+    }
+    if workspace_id.is_none() {
+        return WorkspaceTrashAfterRename::Preserve;
+    }
+    if let Some((checkout_kind, dev, ino)) = checkout {
+        if workspace_removal_directory(checkout_kind)
+            && descriptor_identity_matches(device, inode, dev, ino)
+        {
+            return WorkspaceTrashAfterRename::Preserve;
+        }
+    }
+    WorkspaceTrashAfterRename::Restore
+}
+
+
+/// Look up the reclaim authorization only for a matching directory at that exact path.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe => ensures workspace_trash_authorization_rule(
+    kind, device, inode, current_device, current_inode, path@, reclaiming@, probe
+)))]
+pub fn workspace_trash_authorization(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    path: &[PathPart<'_>], reclaiming: &[PathPart<'_>],
+) -> bool {
+    workspace_removal_directory(kind)
+        && descriptor_identity_matches(device, inode, current_device, current_inode)
+        && checkpoint_capture_path_equal(path, reclaiming)
+}
+/// The durable held entry is checked before the legacy alias for the same identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(paths => ensures workspace_trash_release_order_rule(held, legacy, paths@)))]
+pub fn workspace_trash_release_order<T>(held: T, legacy: T) -> [T; 2] {
+    [held, legacy]
+}
+
+/// A retry checks the ready entry, then the reclaiming entry, then the legacy alias.
+#[cfg_attr(verus_keep_ghost, verus_spec(paths => ensures workspace_trash_replay_order_rule(ready, reclaiming, legacy, paths@)))]
+pub fn workspace_trash_replay_order<T>(ready: T, reclaiming: T, legacy: Option<T>) -> [Option<T>; 3] {
+    [Some(ready), Some(reclaiming), legacy]
+}
+
+/// A durable isolation marker skips the earlier hold and sync effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(resume => ensures workspace_trash_resume_rule(isolated, resume)))]
+pub fn workspace_trash_resume(isolated: bool) -> bool {
+    !isolated
+}

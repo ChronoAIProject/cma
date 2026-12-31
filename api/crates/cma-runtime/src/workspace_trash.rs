@@ -10,6 +10,14 @@ use cma_runtime_wire::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt,
 };
 
+use cma_runtime::enforcement::lower_hex;
+use cma_runtime::filesystem_rules::{
+    workspace_trash_identity_probe, workspace_trash_move,
+    workspace_trash_after_rename, workspace_trash_authorization, workspace_trash_owned,
+    workspace_trash_relative, workspace_trash_release_order, workspace_trash_replay_order,
+    WorkspaceTrashAfterRename,
+};
+use crate::agent_home::{home_entry_kind, home_io_kind};
 use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::workspace_journal::run_sweeper;
 #[cfg(test)]
@@ -83,10 +91,11 @@ fn finality_unconfirmed() -> RuntimeError {
 }
 
 impl OwnedPath {
+    // formal: core — Check the direct-child identity probe before reading its marker. | filesystem_rules::workspace_trash_identity_probe
     pub(crate) fn capture(home: &Path, path: &Path) -> Result<Self> {
         let relative = Self::relative(home, path)?;
         let metadata = checked_directory(home, &relative)?;
-        let workspace = if relative.components().count() == 1 {
+        let workspace = if workspace_trash_identity_probe(relative.components().count()) {
             artifact_workspace(path)?
         } else {
             None
@@ -100,6 +109,7 @@ impl OwnedPath {
         })
     }
 
+    // formal: core — Apply the checked relative scope before retaining the original name device and inode. | filesystem_rules::workspace_trash_relative
     pub(crate) fn expected(home: &Path, path: &Path, (device, inode): (u64, u64)) -> Result<Self> {
         Ok(Self {
             relative: Self::relative(home, path)?,
@@ -110,24 +120,30 @@ impl OwnedPath {
         })
     }
 
+    // formal: no decision — Carry the retained name device and inode.
     pub(crate) fn identity(&self) -> (u64, u64) {
         (self.name_device, self.inode)
     }
 
+    // formal: core — Refuse the trash root after normalizing the observed path. | filesystem_rules::workspace_trash_relative
     fn relative(home: &Path, path: &Path) -> Result<PathBuf> {
         let relative = path.strip_prefix(home).map_err(|_| unsafe_path())?;
         let relative =
             paths::safe_relative(relative.to_str().ok_or_else(unsafe_path)?, "owned path")?;
-        if relative.starts_with(".trash") {
+        if !workspace_trash_relative(&paths::path_parts(&relative)) {
             return Err(unsafe_path());
         }
         Ok(relative)
     }
 
+    // formal: core — Require the same device and inode on an actual directory. | filesystem_rules::workspace_trash_owned
     pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
-        metadata.is_dir() && metadata.dev() == self.home_device && metadata.ino() == self.inode
+        workspace_trash_owned(
+            home_entry_kind(metadata), self.home_device, self.inode, metadata.dev(), metadata.ino(),
+        )
     }
 
+    // formal: core — Check the original identity before and after the Workspace reader. | filesystem_rules::workspace_trash_owned
     fn matches_workspace(&self, path: &Path, metadata: &fs::Metadata, id: &str) -> bool {
         self.matches(metadata)
             && super::checked_checkout(path, id).is_ok_and(|checked| self.matches(&checked))
@@ -135,18 +151,14 @@ impl OwnedPath {
 }
 
 /// Publish removal after fencing child admissions and joining their processes.
+// formal: core — Apply the original operation byte contract before isolation. | enforcement::lower_hex
 pub(crate) fn remove_workspace(
     home: &Path,
     request: &RemoveWorkspacePayload,
 ) -> Result<RemoveWorkspaceReceipt> {
     paths::safe_component(&request.workspace_id, "workspace ID")?;
     paths::safe_component(&request.name, "workspace name")?;
-    if request.rt_op_id.len() != 64
-        || !request
-            .rt_op_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !lower_hex(request.rt_op_id.as_bytes(), 64) {
         return Err(unsafe_path());
     }
     crate::workspace_removal_paths::isolate_removed_workspace(home, request)
@@ -157,6 +169,7 @@ pub(crate) fn remove_workspace(
     })
 }
 
+// formal: core — Probe the exact legacy name for the still-owned Workspace. | filesystem_rules::workspace_removal_prefix
 pub(crate) fn has_legacy_trash_entry(
     home: &Path,
     target: &OwnedPath,
@@ -175,25 +188,25 @@ pub(crate) fn has_legacy_trash_entry(
     verified_entry(&path, target, workspace_id)
 }
 
+// formal: core — Read the native observation through the checked missing classification before identity verification. | filesystem_rules::workspace_trash_move
 fn verified_entry(path: &Path, target: &OwnedPath, workspace_id: &str) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if target.matches_workspace(path, &metadata, workspace_id) => Ok(true),
-        Ok(_) if path_missing(path)? => Ok(false),
-        Ok(_) => Err(unsafe_path()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io_error(error)),
+    let observed = fs::symlink_metadata(path).map_err(|error| (home_io_kind(&error), error));
+    match workspace_trash_move(observed).map_err(io_error)? {
+        Some(metadata) if target.matches_workspace(path, &metadata, workspace_id) => Ok(true),
+        Some(_) if path_missing(path)? => Ok(false),
+        Some(_) => Err(unsafe_path()),
+        None => Ok(false),
     }
 }
 
+// formal: core — Use the missing observation only, and retain other failures. | filesystem_rules::workspace_trash_move
 fn path_missing(path: &Path) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(io_error(error)),
-    }
+    let observed = fs::symlink_metadata(path).map(|_| ()).map_err(|error| (home_io_kind(&error), error));
+    workspace_trash_move(observed).map(|present| present.is_none()).map_err(io_error)
 }
 
 /// Publish a reclaimable destination only after durable isolation.
+// formal: core — Verify held before legacy, rechecking custody before publication. | filesystem_rules::workspace_trash_release_order
 pub(crate) fn release_held_trash(
     home: &Path,
     target: &OwnedPath,
@@ -212,7 +225,7 @@ pub(crate) fn release_held_trash(
         )
     };
     let ready = path(Some(workspace_id), false)?;
-    for source in [path(None, true)?, path(None, false)?] {
+    for source in workspace_trash_release_order(path(None, true)?, path(None, false)?) {
         if verified_entry(&source, target, workspace_id)? {
             #[cfg(all(test, target_os = "linux"))]
             crate::supervisor::Supervisor::run_workspace_discard_hook(&source);
@@ -224,6 +237,7 @@ pub(crate) fn release_held_trash(
     verify_published(&root, &ready, None, target, Some(workspace_id))
 }
 
+// formal: core — Use the held name for the exact recorded identity. | filesystem_rules::workspace_removal_prefix
 pub(crate) fn hold_in_trash(
     home: &Path,
     target: &OwnedPath,
@@ -242,6 +256,7 @@ pub(crate) fn hold_in_trash(
     move_verified(home, target, &destination, operation_id, Some(workspace_id))
 }
 
+// formal: core — Use checked native observations to choose replay before persisting and moving a fresh entry. | filesystem_rules::workspace_trash_move
 pub(crate) fn atomic_move_to_trash(
     home: &Path,
     target: &OwnedPath,
@@ -277,10 +292,12 @@ pub(crate) fn atomic_move_to_trash(
     pending.publish(home, &root)
 }
 
+// formal: core — Publish with the checked parent synchronization after the no-replace rename. | fs_durability_rules::durability_distinct_parents
 fn publish_ready(source: &Path, ready: &Path) -> Result<()> {
     fs_durability::rename_noreplace(source, ready).map_err(io_error)
 }
 
+// formal: core — Check ready, reclaiming and legacy in order, accepting authorization only at the matching reclaim path. | filesystem_rules::workspace_trash_replay_order
 fn verify_published(
     root: &Path,
     ready: &Path,
@@ -289,29 +306,33 @@ fn verify_published(
     workspace: Option<&str>,
 ) -> Result<()> {
     let reclaiming = reclaim_path(ready)?;
-    for path in [Some(ready), Some(reclaiming.as_path()), legacy]
-        .into_iter()
-        .flatten()
-    {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) => {
-                if target.matches(&metadata)
-                    && ((path == reclaiming && has_reclaim_authorization(path)?)
-                        || matches_owned(target, path, &metadata, workspace))
-                {
-                    break;
+    for path in workspace_trash_replay_order(ready, reclaiming.as_path(), legacy).into_iter().flatten() {
+        let observed = fs::symlink_metadata(path).map_err(|error| (home_io_kind(&error), error));
+        match workspace_trash_move(observed).map_err(io_error)? {
+            Some(metadata) => {
+                if target.matches(&metadata) {
+                    let may_read_authorization = workspace_trash_authorization(
+                        home_entry_kind(&metadata), target.home_device, target.inode,
+                        metadata.dev(), metadata.ino(), &paths::path_parts(path),
+                        &paths::path_parts(&reclaiming),
+                    );
+                    if (may_read_authorization && has_reclaim_authorization(path)?)
+                        || matches_owned(target, path, &metadata, workspace)
+                    {
+                        break;
+                    }
                 }
                 if !path_missing(path)? {
                     return Err(unsafe_path());
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(error)),
+            None => {}
         }
     }
     fs_durability::sync_directory(root).map_err(io_error)
 }
 
+// formal: core — Check the observed ownership with the optional retained Workspace identity. | filesystem_rules::workspace_trash_owned
 fn matches_owned(
     target: &OwnedPath,
     path: &Path,
@@ -324,6 +345,7 @@ fn matches_owned(
     }
 }
 
+// formal: core — Keep destination replay separate from fresh rename and restore only the still-owned inode. | filesystem_rules::workspace_trash_after_rename
 fn move_verified(
     home: &Path,
     target: &OwnedPath,
@@ -334,8 +356,9 @@ fn move_verified(
     let source = home.join(&target.relative);
     let matches =
         |path: &Path, metadata: &fs::Metadata| matches_owned(target, path, metadata, workspace_id);
-    match fs::symlink_metadata(destination) {
-        Ok(metadata) => {
+    let observed = fs::symlink_metadata(destination).map_err(|error| (home_io_kind(&error), error));
+    match workspace_trash_move(observed).map_err(io_error)? {
+        Some(metadata) => {
             if !matches(destination, &metadata) {
                 return Err(unsafe_path());
             }
@@ -352,7 +375,7 @@ fn move_verified(
                 outcome = "replay"
             );
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        None => {
             let actual = checked_directory(home, &target.relative)?;
             if !matches(&source, &actual) {
                 return Err(unsafe_path());
@@ -364,12 +387,28 @@ fn move_verified(
             let elapsed_ms = started.elapsed().as_millis();
             let synced = fs_durability::sync_renamed_entry(&source, destination);
             let isolated = fs::symlink_metadata(destination).map_err(io_error)?;
-            if !matches(destination, &isolated) {
-                synced.map_err(io_error)?;
-                if target.matches(&isolated) {
-                    fs_durability::rename_noreplace(destination, &source).map_err(io_error)?;
+            let checkout = if target.matches(&isolated) {
+                workspace_id.and_then(|id| super::checked_checkout(destination, id).ok())
+            } else {
+                None
+            };
+            let verified = checkout.as_ref().map(|metadata| {
+                (home_entry_kind(metadata), metadata.dev(), metadata.ino())
+            });
+            match workspace_trash_after_rename(
+                home_entry_kind(&isolated), target.home_device, target.inode,
+                isolated.dev(), isolated.ino(), workspace_id, verified,
+            ) {
+                WorkspaceTrashAfterRename::Preserve => {}
+                WorkspaceTrashAfterRename::Refuse => {
+                    synced.map_err(io_error)?;
+                    return Err(unsafe_path());
                 }
-                return Err(unsafe_path());
+                WorkspaceTrashAfterRename::Restore => {
+                    synced.map_err(io_error)?;
+                    fs_durability::rename_noreplace(destination, &source).map_err(io_error)?;
+                    return Err(unsafe_path());
+                }
             }
             tracing::debug!(
                 event = "trash_transition",
@@ -381,7 +420,6 @@ fn move_verified(
             );
             synced.map_err(io_error)?;
         }
-        Err(error) => return Err(io_error(error)),
     }
     Ok(())
 }

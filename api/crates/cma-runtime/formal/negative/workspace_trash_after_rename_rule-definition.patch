@@ -1,0 +1,10 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -758,5 +758,5 @@
+         && observed is Directory && dev == device && ino == inode);
+     &&& ((action is Preserve) <==> (owned && verified))
+-    &&& ((action is Refuse) <==> !owned)
+-    &&& ((action is Restore) <==> (owned && !verified))
++    &&& (action is Refuse ==> !owned)
++    &&& ((owned && !verified) ==> action is Restore)
+ }

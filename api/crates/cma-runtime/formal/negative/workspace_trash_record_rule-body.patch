@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1411,4 +1411,3 @@
+     descriptor_file_version_matches(operation, saved_operation)
+         && descriptor_file_version_matches(workspace, saved_workspace)
+-        && descriptor_file_version_matches(name, saved_name)
+ }

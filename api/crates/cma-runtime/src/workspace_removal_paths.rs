@@ -6,6 +6,8 @@ use cma_runtime::filesystem_rules::{
     workspace_removal_live, workspace_removal_parent, workspace_removal_trash_name,
     workspace_removal_location, workspace_removal_marker,
     workspace_removal_prefix, workspace_removal_record_source, workspace_removal_source,
+    workspace_trash_mismatch, workspace_trash_record, workspace_trash_record_prefix,
+    workspace_trash_release, workspace_trash_resume, workspace_trash_successor,
     HomeParent, WorkspaceLocation, WorkspaceTrashName, WorkspaceTrashPrefix,
 };
 use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
@@ -295,6 +297,7 @@ struct RemovalIsolation {
     isolated: bool,
 }
 
+// formal: core — Apply the current-format inspection and durable isolation to the original request. | filesystem_rules::workspace_removal_inspection
 pub(crate) fn isolate_removed_workspace(
     home: &Path,
     request: &RemoveWorkspacePayload,
@@ -308,6 +311,7 @@ pub(crate) fn isolate_removed_workspace(
     .isolate(home)
 }
 
+// formal: core — Retain historical scope and preserve the checked mismatch refusal. | filesystem_rules::workspace_trash_mismatch
 pub(crate) fn isolate_historical_workspace(
     home: &Path,
     request: &WorkspaceRemoveRequest,
@@ -321,7 +325,7 @@ pub(crate) fn isolate_historical_workspace(
     }
     .isolate(home)
     .map_err(|error| {
-        if error.code == "workspace_incarnation_mismatch" {
+        if workspace_trash_mismatch(error.code.as_bytes()) {
             error
         } else {
             discard_unconfirmed(error.detail)
@@ -357,11 +361,12 @@ impl RemovalScope<'_> {
         )
     }
 
+    // formal: core — Bind the record and confirm isolation before releasing the original directory. | filesystem_rules::workspace_trash_record
     fn isolate(&self, home: &Path) -> Result<()> {
         let (presence, original) = self.inspect(home)?;
         let control = home.join(".cma");
         let records = control.join("workspace-removals");
-        let prefix = if self.historical { "historical-" } else { "" };
+        let prefix = workspace_trash_record_prefix(self.historical);
         let marker = records.join(format!("{prefix}{}.json", self.operation));
         if original.is_some() || exists(&control)? {
             ensure_directory(home, &control)?;
@@ -374,9 +379,10 @@ impl RemovalScope<'_> {
         };
         let mut saved = match saved {
             Some(saved)
-                if saved.operation == self.operation
-                    && saved.workspace_id == self.workspace_id
-                    && saved.name == self.name
+                if workspace_trash_record(
+                    self.operation.as_bytes(), self.workspace_id.as_bytes(), self.name.as_bytes(),
+                    saved.operation.as_bytes(), saved.workspace_id.as_bytes(), saved.name.as_bytes(),
+                )
                     && self
                         .recorded_source(&saved)
                         .is_some_and(|source| self.permits_source(source)) =>
@@ -390,7 +396,7 @@ impl RemovalScope<'_> {
             }
             None => {
                 let Some(source) = original else {
-                    if self.historical && presence == Presence::Successor {
+                    if workspace_trash_successor(self.historical, presence) {
                         return Err(RuntimeError::rejected(
                             "workspace_incarnation_mismatch",
                             "workspace path belongs to a successor",
@@ -421,14 +427,14 @@ impl RemovalScope<'_> {
                 .ok_or_else(trash_identity_error)?,
         );
         let target = trash::OwnedPath::expected(home, &source, saved.identity)?;
-        if !saved.isolated {
+        if workspace_trash_resume(saved.isolated) {
             if !trash::has_legacy_trash_entry(home, &target, self.operation, self.workspace_id)? {
                 trash::hold_in_trash(home, &target, self.operation, self.workspace_id)?;
             }
             saved.isolated = true;
             save_cleanup(&marker, &saved)?;
         }
-        if self.inspect(home)?.0 == Presence::Original {
+        if !workspace_trash_release(self.inspect(home)?.0) {
             return Err(discard_unconfirmed("workspace reappeared during removal"));
         }
         trash::release_held_trash(home, &target, self.operation, self.workspace_id)?;

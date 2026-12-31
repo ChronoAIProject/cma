@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1391,5 +1391,4 @@
+     observed_device: u64, observed_inode: u64,
+ ) -> bool {
+-    workspace_removal_directory(kind)
+-        && descriptor_identity_matches(expected_device, expected_inode, observed_device, observed_inode)
++    workspace_removal_directory(kind) && expected_device == observed_device
+ }

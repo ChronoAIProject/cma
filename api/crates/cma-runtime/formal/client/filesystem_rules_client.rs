@@ -1055,4 +1055,157 @@ pub fn check_workspace_removal_trash_name(name: &[u8]) {
         ==> route == WorkspaceTrashName::Workspace { digest_start: 10, digest_end: 74, operation_start: 75 });
 }
 
+pub fn check_workspace_trash_owned(
+    kind: AgentFileEntryKind, device: u64, inode: u64, present_device: u64, present_inode: u64,
+) {
+    let owned = workspace_trash_owned(kind, device, inode, present_device, present_inode);
+    assert(owned == (kind is Directory && device == present_device && inode == present_inode)); // checks workspace_trash_owned_rule with filesystem_rules_client::check_workspace_trash_owned in filesystem_rules::workspace_trash_requires_exact_native_identity
+    let original = workspace_trash_owned(AgentFileEntryKind::Directory, 7, 9, 7, 9);
+    let foreign = workspace_trash_owned(AgentFileEntryKind::Symlink, 7, 9, 7, 9);
+    assert(original && !foreign);
+}
+
+pub fn check_workspace_trash_identity_probe(count: usize) {
+    let probe = workspace_trash_identity_probe(count);
+    assert(probe == (count == 1)); // checks workspace_trash_identity_probe_rule with filesystem_rules_client::check_workspace_trash_identity_probe in filesystem_rules::workspace_trash_requires_exact_native_identity
+    let child = workspace_trash_identity_probe(1);
+    let nested = workspace_trash_identity_probe(2);
+    assert(child && !nested);
+}
+
+pub fn check_workspace_trash_record(
+    operation: &[u8], workspace: &[u8], name: &[u8],
+    saved_operation: &[u8], saved_workspace: &[u8], saved_name: &[u8],
+) {
+    let matched = workspace_trash_record(operation, workspace, name, saved_operation, saved_workspace, saved_name);
+    assert(matched ==> name@ == saved_name@); // checks workspace_trash_record_rule with filesystem_rules_client::check_workspace_trash_record in filesystem_rules::workspace_trash_keeps_original_record_scope
+    assert(matched ==> operation@ == saved_operation@ && workspace@ == saved_workspace@);
+    let first: &[u8] = &[];
+    let second: &[u8] = &[b'x'];
+    assert(first@.len() == 0 && second@.len() == 1);
+    let exact = workspace_trash_record(first, first, first, first, first, first);
+    let wrong = workspace_trash_record(first, first, first, first, first, second);
+    assert(exact && !wrong);
+}
+
+pub fn check_workspace_trash_successor(historical: bool, presence: Presence) {
+    let refusal = workspace_trash_successor(historical, presence);
+    assert(refusal == (historical && presence is Successor)); // checks workspace_trash_successor_rule with filesystem_rules_client::check_workspace_trash_successor in filesystem_rules::workspace_trash_keeps_original_record_scope
+    let historical_successor = workspace_trash_successor(true, Presence::Successor);
+    let current_successor = workspace_trash_successor(false, Presence::Successor);
+    let historical_missing = workspace_trash_successor(true, Presence::Absent);
+    assert(historical_successor && !current_successor && !historical_missing);
+}
+
+pub fn check_workspace_trash_release(presence: Presence) {
+    let release = workspace_trash_release(presence);
+    assert(release == !(presence is Original)); // checks workspace_trash_release_rule with filesystem_rules_client::check_workspace_trash_release in filesystem_rules::workspace_trash_keeps_original_record_scope
+    let removed = workspace_trash_release(Presence::Absent);
+    let reappeared = workspace_trash_release(Presence::Original);
+    let successor = workspace_trash_release(Presence::Successor);
+    assert(removed && !reappeared && successor);
+}
+
+pub fn check_workspace_trash_record_prefix(historical: bool) {
+    let prefix = workspace_trash_record_prefix(historical);
+    assert(historical ==> prefix == "historical-"); // checks workspace_trash_record_prefix_rule with filesystem_rules_client::check_workspace_trash_record_prefix in filesystem_rules::workspace_trash_keeps_original_record_scope
+    assert(!historical ==> prefix == "");
+    let history = workspace_trash_record_prefix(true);
+    let current = workspace_trash_record_prefix(false);
+    assert(history == "historical-" && current == "");
+}
+
+pub fn check_workspace_trash_move(current: Result<i32, (HomeIoKind, i32)>) {
+    let action = workspace_trash_move(current);
+    if let Err((kind, error)) = current {
+        assert(!(kind is Missing) ==> action == Err(error)); // checks workspace_trash_move_rule with filesystem_rules_client::check_workspace_trash_move in filesystem_rules::workspace_trash_absence_is_the_only_io_fallback
+    }
+    assert(current matches Ok(value) ==> action == Ok(Some(value)));
+    assert(current matches Err((kind, _)) && kind is Missing ==> action == Ok(None));
+    let existing = workspace_trash_move::<_, i32>(Ok(9));
+    let missing = workspace_trash_move::<i32, _>(Err((HomeIoKind::Missing, 8)));
+    let unknown = workspace_trash_move::<i32, _>(Err((HomeIoKind::Other, 7)));
+    assert(existing == Ok(Some(9)) && missing == Ok(None) && unknown == Err(7));
+}
+
+pub fn check_workspace_trash_relative(parts: &[PathPart<'_>]) {
+    let allowed = workspace_trash_relative(parts);
+    assert(parts@.len() > 0 && (parts@[0] matches PathPart::Normal(bytes) && bytes@ == b".trash"@) ==> !allowed); // checks workspace_trash_relative_rule with filesystem_rules_client::check_workspace_trash_relative in filesystem_rules::workspace_trash_requires_exact_native_identity
+    let ordinary = workspace_trash_relative(&[PathPart::Root]);
+    let base = workspace_trash_relative(&[]);
+    assert(ordinary && base);
+    let name: &[u8] = b".trash";
+    let protected: &[PathPart<'_>] = &[PathPart::Normal(name), PathPart::Parent];
+    assert(protected@.len() == 2 && protected@[0] == PathPart::Normal(name) && name@ == b".trash"@);
+    let descendant = workspace_trash_relative(protected);
+    assert(!descendant);
+}
+
+pub fn check_workspace_trash_mismatch(code: &[u8]) {
+    let mismatch = workspace_trash_mismatch(code);
+    assert(mismatch ==> code@ == b"workspace_incarnation_mismatch"@); // checks workspace_trash_mismatch_rule with filesystem_rules_client::check_workspace_trash_mismatch in filesystem_rules::workspace_trash_keeps_original_record_scope
+    let code_name: &[u8] = b"workspace_incarnation_mismatch";
+    let empty_code: &[u8] = &[];
+    assert(code_name@.len() == 30 && empty_code@.len() == 0);
+    assert(code_name@ == b"workspace_incarnation_mismatch"@);
+    let exact = workspace_trash_mismatch(code_name);
+    let empty = workspace_trash_mismatch(empty_code);
+    assert(exact && !empty);
+}
+
+pub fn check_workspace_trash_after_rename(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    identity: Option<&str>, checkout: Option<(AgentFileEntryKind, u64, u64)>,
+) {
+    let action = workspace_trash_after_rename(kind, device, inode, current_device, current_inode, identity, checkout);
+    assert(action is Restore ==> kind is Directory && device == current_device && inode == current_inode); // checks workspace_trash_after_rename_rule with filesystem_rules_client::check_workspace_trash_after_rename in filesystem_rules::workspace_trash_verified_move_after_rename
+    assert(action is Restore ==> identity is Some);
+    assert(action is Preserve && identity is Some ==> (checkout matches Some((kind, observed_dev, observed_inode))
+        && kind is Directory && observed_dev == device && observed_inode == inode));
+    let lost = workspace_trash_after_rename(AgentFileEntryKind::Directory, 1, 2, 1, 3, Some("old"), None);
+    let restore = workspace_trash_after_rename(AgentFileEntryKind::Directory, 1, 2, 1, 2, Some("old"), None);
+    let artifact = workspace_trash_after_rename(AgentFileEntryKind::Directory, 1, 2, 1, 2, None, None);
+    assert(lost is Refuse && restore is Restore && artifact is Preserve);
+}
+
+pub fn check_workspace_trash_authorization(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    path: &[PathPart<'_>], reclaiming: &[PathPart<'_>],
+) {
+    let probe = workspace_trash_authorization(kind, device, inode, current_device, current_inode, path, reclaiming);
+    assert(probe ==> path@.len() == reclaiming@.len()); // checks workspace_trash_authorization_rule with filesystem_rules_client::check_workspace_trash_authorization in filesystem_rules::workspace_trash_verified_move_after_rename
+    assert(probe ==> kind is Directory && device == current_device && inode == current_inode);
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    assert(root@.len() == 1);
+    let admitted = workspace_trash_authorization(AgentFileEntryKind::Directory, 1, 2, 1, 2, &[], &[]);
+    let different = workspace_trash_authorization(AgentFileEntryKind::Directory, 1, 2, 1, 2, &[], root);
+    assert(admitted && !different);
+}
+
+
+pub fn check_workspace_trash_release_order(held: i32, legacy: i32) {
+    let paths = workspace_trash_release_order(held, legacy);
+    assert(paths@[0] == held); // checks workspace_trash_release_order_rule with filesystem_rules_client::check_workspace_trash_release_order in filesystem_rules::workspace_trash_preserves_replay_and_release_order
+    assert(paths@[1] == legacy);
+    let ordered = workspace_trash_release_order(1, 2);
+    assert(ordered@[0] == 1 && ordered@[1] == 2);
+}
+
+pub fn check_workspace_trash_replay_order(ready: i32, reclaiming: i32, legacy: Option<i32>) {
+    let paths = workspace_trash_replay_order(ready, reclaiming, legacy);
+    assert(paths@[0] == Some(ready) && paths@[1] == Some(reclaiming)); // checks workspace_trash_replay_order_rule with filesystem_rules_client::check_workspace_trash_replay_order in filesystem_rules::workspace_trash_preserves_replay_and_release_order
+    assert(paths@[2] == legacy);
+    let ordered = workspace_trash_replay_order(1, 2, Some(3));
+    let only = workspace_trash_replay_order(1, 2, None);
+    assert(ordered@[0] == Some(1) && ordered@[1] == Some(2) && ordered@[2] == Some(3) && only@[2] is None);
+}
+
+pub fn check_workspace_trash_resume(isolated: bool) {
+    let resume = workspace_trash_resume(isolated);
+    assert(resume == !isolated); // checks workspace_trash_resume_rule with filesystem_rules_client::check_workspace_trash_resume in filesystem_rules::workspace_trash_preserves_replay_and_release_order
+    let pending = workspace_trash_resume(false);
+    let complete = workspace_trash_resume(true);
+    assert(pending && !complete);
+}
+
 }

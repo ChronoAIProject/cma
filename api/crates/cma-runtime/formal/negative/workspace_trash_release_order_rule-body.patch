@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1517,3 +1517,3 @@
+ pub fn workspace_trash_release_order<T>(held: T, legacy: T) -> [T; 2] {
+-    [held, legacy]
++    [legacy, held]
+ }

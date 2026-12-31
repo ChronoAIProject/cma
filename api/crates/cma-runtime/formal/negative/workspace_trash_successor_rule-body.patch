@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1420,3 +1420,3 @@
+ pub fn workspace_trash_successor(historical: bool, presence: Presence) -> bool {
+-    historical && matches!(presence, Presence::Successor)
++    matches!(presence, Presence::Successor)
+ }

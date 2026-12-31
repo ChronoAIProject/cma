@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -703,4 +703,4 @@
+     observed_device: u64, observed_inode: u64, matched: bool,
+ ) -> bool {
+-    matched <==> (kind is Directory && expected_device == observed_device && expected_inode == observed_inode)
++    matched ==> (kind is Directory && expected_device == observed_device)
+ }

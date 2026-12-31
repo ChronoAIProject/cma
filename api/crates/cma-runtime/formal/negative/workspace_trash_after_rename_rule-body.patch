@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1485,5 +1485,5 @@
+         || !descriptor_identity_matches(device, inode, current_device, current_inode)
+     {
+-        return WorkspaceTrashAfterRename::Refuse;
++        return WorkspaceTrashAfterRename::Restore;
+     }
+     if workspace_id.is_none() {

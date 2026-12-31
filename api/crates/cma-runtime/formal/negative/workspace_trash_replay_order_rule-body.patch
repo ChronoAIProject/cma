@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1523,3 +1523,3 @@
+ pub fn workspace_trash_replay_order<T>(ready: T, reclaiming: T, legacy: Option<T>) -> [Option<T>; 3] {
+-    [Some(ready), Some(reclaiming), legacy]
++    [Some(reclaiming), Some(ready), legacy]
+ }

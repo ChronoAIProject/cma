@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -747,3 +747,3 @@
+ pub open spec fn workspace_trash_mismatch_rule(code: Seq<u8>, mismatch: bool) -> bool {
+-    mismatch <==> code == b"workspace_incarnation_mismatch"@
++    code == b"workspace_incarnation_mismatch"@ ==> mismatch
+ }

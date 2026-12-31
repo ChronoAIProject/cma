@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1436,3 +1436,3 @@
+ pub fn workspace_trash_record_prefix(historical: bool) -> &'static str {
+-    if historical { "historical-" } else { "" }
++    if historical { "" } else { "historical-" }
+ }

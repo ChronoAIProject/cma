@@ -699,4 +699,90 @@ pub open spec fn workspace_removal_trash_name_rule(name: Seq<u8>, route: Workspa
     &&& (route matches WorkspaceTrashName::Artifact { operation_start } ==> operation_start == 10)
 }
 
+pub open spec fn workspace_trash_owned_rule(
+    kind: AgentFileEntryKind, expected_device: u64, expected_inode: u64,
+    observed_device: u64, observed_inode: u64, matched: bool,
+) -> bool {
+    matched <==> (kind is Directory && expected_device == observed_device && expected_inode == observed_inode)
+}
+
+pub open spec fn workspace_trash_identity_probe_rule(count: usize, probe: bool) -> bool {
+    probe <==> count == 1
+}
+
+pub open spec fn workspace_trash_record_rule(
+    operation: Seq<u8>, workspace: Seq<u8>, name: Seq<u8>,
+    saved_operation: Seq<u8>, saved_workspace: Seq<u8>, saved_name: Seq<u8>, matched: bool,
+) -> bool {
+    matched <==> (operation == saved_operation && workspace == saved_workspace && name == saved_name)
+}
+
+pub open spec fn workspace_trash_successor_rule(historical: bool, presence: Presence, refuse: bool) -> bool {
+    refuse <==> historical && presence is Successor
+}
+
+pub open spec fn workspace_trash_release_rule(presence: Presence, source: bool) -> bool {
+    source <==> !(presence is Original)
+}
+
+pub open spec fn workspace_trash_record_prefix_rule(historical: bool, prefix: &str) -> bool {
+    &&& (historical ==> prefix == "historical-")
+    &&& (!historical ==> prefix == "")
+}
+
+pub open spec fn workspace_trash_move_rule<T, E>(
+    current: Result<T, (HomeIoKind, E)>, action: Result<Option<T>, E>,
+) -> bool {
+    match current {
+        Ok(input) => action == Ok(Some(input)),
+        Err((kind, error)) => if kind is Missing { action == Ok(None) } else { action == Err(error) },
+    }
+}
+
+
+pub open spec fn workspace_trash_relative_rule(parts: Seq<PathPart<'_>>, allowed: bool) -> bool {
+    let under_trash = parts.len() > 0 && (parts[0] matches PathPart::Normal(bytes) && bytes@ == b".trash"@);
+    allowed <==> !under_trash
+}
+
+pub open spec fn workspace_trash_mismatch_rule(code: Seq<u8>, mismatch: bool) -> bool {
+    mismatch <==> code == b"workspace_incarnation_mismatch"@
+}
+
+pub open spec fn workspace_trash_after_rename_rule(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    workspace_id: Option<&str>, checkout: Option<(AgentFileEntryKind, u64, u64)>,
+    action: WorkspaceTrashAfterRename,
+) -> bool {
+    let owned = kind is Directory && device == current_device && inode == current_inode;
+    let verified = workspace_id is None || (checkout matches Some((observed, dev, ino))
+        && observed is Directory && dev == device && ino == inode);
+    &&& ((action is Preserve) <==> (owned && verified))
+    &&& ((action is Refuse) <==> !owned)
+    &&& ((action is Restore) <==> (owned && !verified))
+}
+
+pub open spec fn workspace_trash_authorization_rule(
+    kind: AgentFileEntryKind, device: u64, inode: u64, current_device: u64, current_inode: u64,
+    path: Seq<PathPart<'_>>, reclaiming: Seq<PathPart<'_>>, probe: bool,
+) -> bool {
+    probe <==> (kind is Directory && device == current_device && inode == current_inode
+        && checkpoint_capture_path_equal_rule(path, reclaiming, true))
+}
+
+
+pub open spec fn workspace_trash_release_order_rule<T>(held: T, legacy: T, paths: Seq<T>) -> bool {
+    paths == seq![held, legacy]
+}
+
+pub open spec fn workspace_trash_replay_order_rule<T>(
+    ready: T, reclaiming: T, legacy: Option<T>, paths: Seq<Option<T>>,
+) -> bool {
+    paths == seq![Some(ready), Some(reclaiming), legacy]
+}
+
+pub open spec fn workspace_trash_resume_rule(isolated: bool, resume: bool) -> bool {
+    resume <==> !isolated
+}
+
 }
