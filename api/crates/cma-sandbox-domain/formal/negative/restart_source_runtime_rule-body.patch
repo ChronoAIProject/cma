@@ -1,6 +1,6 @@
 --- a/src/store/agent_restart.rs
 +++ b/src/store/agent_restart.rs
-@@ -89,3 +89,3 @@
+@@ -88,3 +88,3 @@
          match &self.qualified_runtime {
 -            Some(qualified) => qualified,
 +            Some(_) => &self.stop.runtime,

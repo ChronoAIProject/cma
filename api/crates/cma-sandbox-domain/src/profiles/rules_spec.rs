@@ -170,17 +170,17 @@ pub open spec fn sandbox_capacity_rule(
 }
 
 #[verifier::prophetic]
-pub open spec fn profile_command_checks_defined<'a, T>(
-    commands: &'a [T], maximum: usize, validate: impl Fn(&'a T) -> bool,
+pub open spec fn profile_command_checks_defined<'a, T, Check: Fn(&'a T) -> bool>(
+    commands: &'a [T], maximum: usize, validate: Check,
 ) -> bool {
     commands@.len() <= maximum ==> forall|i: int| 0 <= i < commands@.len()
         ==> #[trigger] validate.requires((&commands@[i],))
 }
 
 #[verifier::prophetic]
-pub open spec fn profile_command_batch_rule<'a, T, E>(
+pub open spec fn profile_command_batch_rule<'a, T, E, Check: Fn(&'a T) -> bool>(
     commands: &'a [T], maximum: usize, too_many: E, invalid: E,
-    validate: impl Fn(&'a T) -> bool, result: Result<(), E>,
+    validate: Check, result: Result<(), E>,
 ) -> bool {
     let all_pass = forall|i: int| 0 <= i < commands@.len()
         ==> #[trigger] validate.ensures((&commands@[i],), true);
@@ -198,16 +198,16 @@ pub open spec fn profile_command_batch_rule<'a, T, E>(
 }
 
 #[verifier::prophetic]
-pub open spec fn profile_heredoc_observation_defined(
-    bytes: &[u8], has_heredoc: impl FnOnce() -> bool,
+pub open spec fn profile_heredoc_observation_defined<Observe: FnOnce() -> bool>(
+    bytes: &[u8], has_heredoc: Observe,
 ) -> bool {
     profile_command_kind_rule(bytes, Some(ProfileCommandKind::Multiline))
         ==> has_heredoc.requires(())
 }
 
 #[verifier::prophetic]
-pub open spec fn profile_raw_command_rule<E>(
-    bytes: &[u8], has_heredoc: impl FnOnce() -> bool, refusal: E, result: Result<(), E>,
+pub open spec fn profile_raw_command_rule<E, Observe: FnOnce() -> bool>(
+    bytes: &[u8], has_heredoc: Observe, refusal: E, result: Result<(), E>,
 ) -> bool {
     let multiline = profile_command_kind_rule(bytes, Some(ProfileCommandKind::Multiline));
     match result {

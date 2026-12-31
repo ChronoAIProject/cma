@@ -22,8 +22,8 @@ pub fn binding_command_requires_the_current_provider_conversation() {
 pub fn unbound_commands_cannot_use_binding_authority_or_external_events() {
     let ordinary = unbound_command_authority_allowed(&[b'a'], false);
     let reserved = unbound_command_authority_allowed(&[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'], false);
-    let external = unbound_command_authority_allowed(&[b'a'], true);
-    assert(ordinary && !reserved && !external); // checks unbound_command_authority_rule with unbound_commands_cannot_use_binding_authority_or_external_events in unbound_commands_respect_the_binding_namespace
+    let outside = unbound_command_authority_allowed(&[b'a'], true);
+    assert(ordinary && !reserved && !outside); // checks unbound_command_authority_rule with unbound_commands_cannot_use_binding_authority_or_external_events in unbound_commands_respect_the_binding_namespace
 }
 
 pub fn continuation_requires_the_parent_response_and_actor() {

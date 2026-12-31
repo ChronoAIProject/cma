@@ -35,7 +35,7 @@ pub fn parse_answer_sequence(input: &str) -> Option<u64> {
         let digit = (byte - b'0') as u64;
         if value > (u64::MAX - digit) / 10 {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 proof fn decimal_value_keeps_prefix(bytes: Seq<u8>, prefix: nat, end: nat)
                     requires prefix <= end <= bytes.len(), decimal_digits(bytes, end),
                     ensures 0 <= answer_decimal_value(bytes, prefix) <= answer_decimal_value(bytes, end),
@@ -58,7 +58,7 @@ pub fn parse_answer_sequence(input: &str) -> Option<u64> {
         }
         let next = 10 * value + digit;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             reveal_with_fuel(answer_decimal_value, 2);
             assert(decimal_digits(bytes@, index as nat + 1));
         }

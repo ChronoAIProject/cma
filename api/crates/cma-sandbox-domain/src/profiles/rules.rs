@@ -430,7 +430,7 @@ pub fn require_profile_command_batch<'a, T, E>(
     while index < commands.len() {
         if !validate(&commands[index]) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(validate.ensures((&commands@[index as int],), false));
             }
             return Err(invalid);

@@ -367,7 +367,7 @@ pub fn workspace_commands_for_phase(commands: &[String], after_credentials: bool
     let mut selected = Vec::new();
     let mut index = 0;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         reveal(Seq::filter);
         assert(commands@.take(0) =~= Seq::<String>::empty());
     }
@@ -382,7 +382,7 @@ pub fn workspace_commands_for_phase(commands: &[String], after_credentials: bool
             selected.push(command.clone());
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             reveal(Seq::filter);
             let next = commands@.take(index as int + 1);
             assert(next.drop_last() =~= commands@.take(index as int));
@@ -391,7 +391,7 @@ pub fn workspace_commands_for_phase(commands: &[String], after_credentials: bool
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(commands@.take(index as int) =~= commands@); }
+    ::vstd::prelude::proof! { assert(commands@.take(index as int) =~= commands@); }
     selected
 }
 
@@ -543,7 +543,7 @@ pub fn workspace_repository_path_is_pair(path: &str) -> bool {
             count += 1;
         }
         #[cfg(verus_keep_ghost)]
-        proof! { reveal_with_fuel(workspace_repository_segment_count, 2); }
+        ::vstd::prelude::proof! { reveal_with_fuel(workspace_repository_segment_count, 2); }
         index += 1;
     }
     count == 2

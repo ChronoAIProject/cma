@@ -1,3 +1,5 @@
+use crate::lease::lease_facts;
+
 verus! {
 
 pub open spec fn sandbox_operation_owns_work(
