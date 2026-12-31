@@ -2576,6 +2576,8 @@ mod outbox_debt;
 #[path = "boundary/outbox_candidate.rs"]
 mod outbox_candidate;
 
+#[path = "boundary/outbox_reauthorization_admission.rs"]
+mod outbox_reauthorization_admission;
 #[path = "boundary/outbox_refill_recovery.rs"]
 mod outbox_refill_recovery;
 
@@ -2724,3 +2726,6 @@ mod outbox_row_state;
 mod outbox_pool_claim_diagnostic;
 #[path = "boundary/outbox_pool_rollback.rs"]
 mod outbox_pool_rollback;
+
+#[path = "boundary/outbox_shared_values.rs"]
+mod outbox_shared_values;

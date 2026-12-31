@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::dependency_test_support::{Exchange, Peer};

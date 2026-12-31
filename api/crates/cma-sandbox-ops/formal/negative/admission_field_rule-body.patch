@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -25,3 +25,3 @@
+         || name == "granted_at_ms"
+-        || name == "token_generation"
++        || name == "token_generation" || name == "generation"
+ }

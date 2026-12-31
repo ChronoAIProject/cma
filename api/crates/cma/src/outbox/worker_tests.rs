@@ -522,7 +522,7 @@ mod mongo_tests {
         tx.start_transaction().await.unwrap();
         fixture
             .store
-            .activate_guard(&mut tx, &guard, &Op1RollbackAuthority, rollback_now_ms)
+            .activate_guard(&mut tx, &guard, &Op1RollbackAuthority::for_test(), rollback_now_ms)
             .await
             .unwrap();
         tx.commit_transaction().await.unwrap();
@@ -1126,7 +1126,7 @@ mod mongo_tests {
         tx.start_transaction().await.unwrap();
         fixture
             .store
-            .activate_guard(&mut tx, &guard, &Op1RollbackAuthority, rollback_now_ms)
+            .activate_guard(&mut tx, &guard, &Op1RollbackAuthority::for_test(), rollback_now_ms)
             .await
             .unwrap();
         tx.commit_transaction().await.unwrap();

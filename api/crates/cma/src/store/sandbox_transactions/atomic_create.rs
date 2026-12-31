@@ -1,5 +1,6 @@
 //! Same-session persistence for the admitted Sandbox create operation.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::sync::Arc;
 
 use cma_am_mongo_primitives::guarded::{
@@ -22,14 +23,45 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use crate::store::outbox_debts::{
-    DebtResource, DebtWriter, GuardRef, HomeTarget, Op1RollbackAuthority, Op1SuccessAuthority,
-    Origin, OwnerSlotReleaseOrigin, PendingIntent, WriterError,
+    DebtResource, DebtWriter, GuardRef, HomeTarget, Origin, OwnerSlotReleaseOrigin, PendingIntent,
+    PreparedMintIdentity, WriterError,
 };
 use crate::store::released_runtimes::pin_first_dispatch;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+
+/// Phase C supplies the reservation used by the successful issuer request
+/// after publishing Active and exact issuance custody in the caller's transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Op1SuccessAuthority {
+    prepared: PreparedMintIdentity,
+}
+
+impl Op1SuccessAuthority {
+    // formal: no decision — Borrow the original immutable prepared identity.
+    pub(in crate::store) fn prepared(&self) -> &PreparedMintIdentity {
+        &self.prepared
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(prepared: PreparedMintIdentity) -> Self {
+        Self { prepared }
+    }
+}
+
+/// Phase R constructs this only after physical rollback finality and
+/// publication of Failed with the slot released under the original lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Op1RollbackAuthority(());
+
+#[cfg(test)]
+impl Op1RollbackAuthority {
+    pub(crate) fn for_test() -> Self {
+        Self(())
+    }
+}
 
 pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
@@ -312,7 +344,7 @@ pub(in crate::store) async fn record_create_rollback_debts(
     let guard = create_guard(sandbox, ctx);
     if sandbox.credential.source.is_managed() {
         writer
-            .activate_guard(tx, &guard, &Op1RollbackAuthority, now_ms)
+            .activate_guard(tx, &guard, &Op1RollbackAuthority(()), now_ms)
             .await
             .map_err(debt_error)?;
     }

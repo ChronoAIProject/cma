@@ -1,0 +1,9 @@
+--- a/src/outbox_reauthorization_admission_spec.rs
++++ b/src/outbox_reauthorization_admission_spec.rs
+@@ -62,4 +62,4 @@
+     match result {
+-        Some(decoded) => text@.len() == 2 * N &&
+-            forall |i: int| 0 <= i < N ==> admission_hex_pair(#[trigger] decoded@[i], text@[2 * i], text@[2 * i + 1]),
++        Some(decoded) => !admission_hex_text(text@) || (text@.len() == 2 * N &&
++            forall |i: int| 0 <= i < N ==> admission_hex_pair(#[trigger] decoded@[i], text@[2 * i], text@[2 * i + 1])),
+         None => text@.len() != 2 * N || !admission_hex_text(text@),

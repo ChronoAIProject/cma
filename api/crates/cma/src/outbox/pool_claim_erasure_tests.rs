@@ -7,6 +7,7 @@
 //! removes the settled debt. System prepared-refill leases and guards stay
 //! byte-identical throughout.
 
+use crate::store::outbox_debts::SettlementGateExt as _;
 use std::{collections::BTreeMap, sync::Arc};
 
 use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};

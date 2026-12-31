@@ -1,5 +1,6 @@
 //! Unit and live-MongoDB tests for claim cleanup, lease settlement, and owner isolation.
 
+use crate::store::outbox_debts::SettlementGateExt as _;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,

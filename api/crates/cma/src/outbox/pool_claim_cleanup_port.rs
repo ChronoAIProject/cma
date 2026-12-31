@@ -114,7 +114,12 @@ impl PoolClaimCleanupEffects {
         current: &(dyn Fn() -> bool + Send + Sync),
         now_ms: i64,
     ) -> PoolClaimCleanupOutcome {
-        let checkpoint = payload.checkpoint();
+        let checkpoint = AbortedClaimCheckpoint {
+            claim_uid: payload.claim_uid.clone(),
+            sandbox_name: payload.last_known_sandbox_name.clone(),
+            sandbox_uid: payload.last_known_sandbox_uid.clone(),
+            pvc_uid: payload.last_known_pvc_uid.clone(),
+        };
         let mut port = CleanupContext {
             effects: self,
             store,

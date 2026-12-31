@@ -4,6 +4,7 @@
 //! Bot routes and connection custody are the production code paths. The NyxID,
 //! Event Gateway and Kubernetes peers are local HTTP fixtures.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,

@@ -1,0 +1,10 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -58,2 +58,7 @@
+     let Some(time) = stored_signed_fence(granted_at_ms) else {
++        if let Some(generation) = generation {
++            if generation > i64::MAX as u64 {
++                return Err(AdmissionNumberRefusal::GenerationRange);
++            }
++        }
+         return Err(AdmissionNumberRefusal::Admission);

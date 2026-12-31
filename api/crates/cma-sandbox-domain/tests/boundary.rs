@@ -578,3 +578,6 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[path = "boundary/outbox_debt.rs"]
+mod outbox_debt;

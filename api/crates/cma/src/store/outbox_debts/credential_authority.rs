@@ -161,7 +161,7 @@ impl OutboxDebtStore {
             if !matches!(origin.resource, DebtResource::Sandbox(_)) {
                 return Err(WriterError::Invalid("sandbox aggregate origin"));
             }
-            if row.get_str("_id").ok() != Some(origin.resource.id()) {
+            if row.get_str("_id").ok() != Some(cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0) {
                 return Err(WriterError::Superseded);
             }
             super::fields::verify_origin_lease(row, origin)?;

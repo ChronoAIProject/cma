@@ -94,7 +94,7 @@ pub(super) fn origin_identity(origin: &Origin) -> RetirementOriginIdentity<'_> {
     };
     RetirementOriginIdentity {
         kind,
-        resource: origin.resource.id(),
+        resource: cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0,
         sandbox: origin.sandbox_id.as_str(),
         owner: origin.owner_id.as_str(),
     }

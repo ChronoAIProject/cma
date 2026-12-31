@@ -1,5 +1,7 @@
 //! The parent write and debt records share the caller's MongoDB transaction.
 
+use crate::store::outbox_debts::SettlementGateExt as _;
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::future::Future;
 use std::time::Duration;
 

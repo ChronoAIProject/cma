@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -104,3 +104,3 @@
+     }
+-    encoded
++    Vec::new()
+ }

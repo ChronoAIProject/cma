@@ -1605,7 +1605,12 @@ mod outbox_retire_plan_client;
 #[path = "outbox_row_state_client.rs"]
 mod outbox_row_state_client;
 
+#[path = "outbox_reauthorization_admission_client.rs"]
+mod outbox_reauthorization_admission_client;
 #[path = "outbox_pool_claim_diagnostic_client.rs"]
 mod outbox_pool_claim_diagnostic_client;
 #[path = "outbox_pool_rollback_client.rs"]
 mod outbox_pool_rollback_client;
+
+#[path = "outbox_shared_values_client.rs"]
+mod outbox_shared_values_client;

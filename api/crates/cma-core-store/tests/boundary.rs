@@ -719,3 +719,6 @@ mod numbered_phase;
 
 #[path = "boundary/operation_readback.rs"]
 mod operation_readback;
+
+#[path = "boundary/outbox_effect_match.rs"]
+mod outbox_effect_match;

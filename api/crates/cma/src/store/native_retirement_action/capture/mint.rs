@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::{invalid, DebtRef, GuardRef, Origin, RetirementApplyError};
 use crate::store::outbox_debts::DebtResource;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};

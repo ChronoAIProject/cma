@@ -74,7 +74,7 @@ impl OutboxDebtStore {
             DebtResource::Agent(_) => &self.agents,
         };
         let row = collection
-            .find_one(doc! {"_id": origin.resource.id()})
+            .find_one(doc! {"_id": cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0})
             .session(&mut *tx)
             .await?
             .ok_or(WriterError::Superseded)?;
@@ -363,7 +363,7 @@ impl DebtWriter for OutboxDebtStore {
         let parent = self.aggregate(tx, &guard.origin).await?;
         require_lease(&parent, &["active"], CREATE_KINDS, "executing")?;
         let row = self.read_guard(tx, guard).await?;
-        if optional_document(&row, "prepared")? != Some(&encode(&completion.prepared)?) {
+        if optional_document(&row, "prepared")? != Some(&encode(completion.prepared())?) {
             return Err(WriterError::Superseded);
         }
         self.resolve_guard(

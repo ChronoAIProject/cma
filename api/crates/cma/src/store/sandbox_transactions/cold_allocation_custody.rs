@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::outbox_debts::{
     DebtResource, Origin, PoolClaimCleanupPayload, RollbackClaimGuardState,

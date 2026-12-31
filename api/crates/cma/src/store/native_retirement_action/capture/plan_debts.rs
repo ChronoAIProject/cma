@@ -1,5 +1,6 @@
 //! In-memory outbox debt write planning for unified retirement `bulk_write`.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::collections::BTreeSet;
 
 use layer2_core::CompensationDebtKind;

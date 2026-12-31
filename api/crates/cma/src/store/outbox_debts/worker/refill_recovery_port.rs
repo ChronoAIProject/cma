@@ -1,5 +1,6 @@
 //! Bind abandoned refill recovery to the existing outbox and membership stores.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::{bucket_filter, candidate::candidate};
 use crate::store::{
     agent_ownership::MongoAgentOwnership,

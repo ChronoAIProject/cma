@@ -1,4 +1,5 @@
 //! Writer-shaped ownership fixtures, independent of the executable catalog.
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::{tests::*, *};
 use mongodb::bson::{doc, Bson, Document};
 use sha2::{Digest, Sha256};

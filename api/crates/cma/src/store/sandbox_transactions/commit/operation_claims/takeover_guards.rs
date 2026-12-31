@@ -1,5 +1,6 @@
 //! Takeover guard verification.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::sandbox::{IssuanceIdentity, IssuanceState};

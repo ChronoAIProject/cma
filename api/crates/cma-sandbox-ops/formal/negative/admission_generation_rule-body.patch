@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -47,3 +47,3 @@
+         },
+-        StoredField::Invalid => Err(()),
++        StoredField::Invalid => Ok(None),
+     }

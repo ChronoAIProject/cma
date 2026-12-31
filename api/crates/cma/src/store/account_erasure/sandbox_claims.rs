@@ -1,4 +1,5 @@
 //! The parent serializes erasure with retention admission and ordinary purge.
+use crate::store::outbox_debts::SettlementGateExt as _;
 use super::{context::Context, guards, ErasureBlock, Error};
 use crate::store::{
     account_deletions::{fence_subject_in_session, MongoAccountDeletionStore},

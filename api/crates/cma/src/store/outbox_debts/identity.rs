@@ -1,89 +1,54 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
-use cma_sandbox_ops::outbox_settlement_rules::debt_origin_lineage;
-use layer2_core::{
-    sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, DeterministicKeyTree, SandboxId,
-    SubjectId, WorkspaceId,
+use cma_sandbox_ops::{
+    outbox_settlement_rules::debt_origin_lineage,
+    outbox_shared_values::{
+        debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_origin_shard,
+    },
 };
+use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
 use layer3_adapter::agent_sandbox::NativePoolClaim;
 use mongodb::bson::{doc, Bson, Document};
-use serde::{Deserialize, Serialize};
 
 use super::{
-    integer, optional_document, signed, string, CredentialTarget, DebtRef, WriterError, CREDENTIAL,
+    integer, optional_document, signed, string, CredentialTarget, DebtRef, DebtResource, GuardRef,
+    Origin, PreparedMintIdentity, WriterError, CREDENTIAL,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DebtResource {
-    Sandbox(SandboxId),
-    Workspace(WorkspaceId),
-    Agent(AgentId),
+pub(crate) trait DebtOriginExt {
+    fn key_tree(&self) -> DeterministicKeyTree;
+    fn debt_key(&self, kind: CompensationDebtKind) -> String;
+    fn shard_id(&self) -> u16;
 }
 
-impl DebtResource {
-    pub(super) fn id(&self) -> &str {
-        match self {
-            Self::Sandbox(id) => id.as_str(),
-            Self::Workspace(id) => id.as_str(),
-            Self::Agent(id) => id.as_str(),
-        }
+impl DebtOriginExt for Origin {
+    // formal: no decision — Reuse the original Ops key tree for the unchanged shared value.
+    fn key_tree(&self) -> DeterministicKeyTree {
+        outbox_origin_key_tree(self)
+    }
+
+    // formal: no decision — Reuse the original Ops debt key for the unchanged shared value.
+    fn debt_key(&self, kind: CompensationDebtKind) -> String {
+        outbox_origin_debt_key(self, kind)
+    }
+
+    // formal: no decision — Reuse the original Sandbox shard calculation.
+    fn shard_id(&self) -> u16 {
+        outbox_origin_shard(self)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Origin {
-    pub resource: DebtResource,
-    pub sandbox_id: SandboxId,
-    pub owner_id: SubjectId,
-    pub op_id: String,
-    /// Fence that admitted the operation and derived its immutable debt keys.
-    pub op_fence: u64,
-    /// Current custody fence used for aggregate checks after lease takeover.
-    pub write_fence: u64,
+pub(super) trait DebtOriginStorageExt {
+    fn validate(&self) -> Result<(), WriterError>;
+    fn envelope(&self, kind: CompensationDebtKind) -> Result<Document, WriterError>;
+    fn reference(&self, kind: CompensationDebtKind) -> DebtRef;
+    fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str>;
 }
 
-impl Origin {
-    pub fn key_tree(&self) -> DeterministicKeyTree {
-        DeterministicKeyTree::new(self.resource.id(), self.op_id.as_str(), self.op_fence)
-    }
-
-    pub fn debt_key(&self, kind: CompensationDebtKind) -> String {
-        self.key_tree().compensation_debt_key(kind)
-    }
-
-    pub fn shard_id(&self) -> u16 {
-        sandbox_shard_id(self.sandbox_id.as_str())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GuardRef {
-    pub origin: Origin,
-    pub debt_key: String,
-    pub mint_key: DerivedOpKey,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PreparedMintIdentity {
-    pub provider_identity: String,
-    pub request_digest: String,
-}
-
-impl DebtResource {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Sandbox(_) => "sandbox",
-            Self::Workspace(_) => "workspace",
-            Self::Agent(_) => "agent",
-        }
-    }
-}
-
-impl Origin {
-    pub(super) fn validate(&self) -> Result<(), WriterError> {
+impl DebtOriginStorageExt for Origin {
+    fn validate(&self) -> Result<(), WriterError> {
         for value in [
-            self.resource.id(),
+            debt_resource_text(&self.resource).0,
             self.sandbox_id.as_str(),
             self.owner_id.as_str(),
             &self.op_id,
@@ -102,19 +67,19 @@ impl Origin {
         Ok(())
     }
 
-    pub(super) fn envelope(&self, kind: CompensationDebtKind) -> Result<Document, WriterError> {
+    fn envelope(&self, kind: CompensationDebtKind) -> Result<Document, WriterError> {
         self.validate()?;
         let key = self.debt_key(kind);
         Ok(doc! {
             "_id": &key, "debt_key": &key, "kind": kind.as_str(),
-            "resource_kind": self.resource.kind(), "resource_id": self.resource.id(),
+            "resource_kind": debt_resource_text(&self.resource).1, "resource_id": debt_resource_text(&self.resource).0,
             "sandbox_id": self.sandbox_id.as_str(), "owner_id": self.owner_id.as_str(),
             "op_id": &self.op_id, "op_fence": signed(self.op_fence)?,
             "shard_id": i32::from(self.shard_id()),
         })
     }
 
-    pub(super) fn reference(&self, kind: CompensationDebtKind) -> DebtRef {
+    fn reference(&self, kind: CompensationDebtKind) -> DebtRef {
         DebtRef {
             key: self.debt_key(kind),
             kind,
@@ -122,7 +87,7 @@ impl Origin {
         }
     }
 
-    pub(super) fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
+    fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
         if !matches!(self.resource, DebtResource::Sandbox(_)) || payload.len() != 1 {
             return None;
         }
@@ -131,8 +96,12 @@ impl Origin {
     }
 }
 
-impl GuardRef {
-    pub(super) fn envelope(&self) -> Result<Document, WriterError> {
+pub(super) trait GuardStorageExt {
+    fn envelope(&self) -> Result<Document, WriterError>;
+}
+
+impl GuardStorageExt for GuardRef {
+    fn envelope(&self) -> Result<Document, WriterError> {
         if !matches!(self.origin.resource, DebtResource::Sandbox(_))
             || self.debt_key != self.origin.debt_key(CREDENTIAL)
             || self.mint_key != self.origin.key_tree().credential_issuance_key()
@@ -145,8 +114,13 @@ impl GuardRef {
     }
 }
 
-impl PreparedMintIdentity {
-    pub(super) fn validate(&self) -> Result<(), WriterError> {
+pub(super) trait MintIdentityStorageExt {
+    fn validate(&self) -> Result<(), WriterError>;
+    fn target(&self, mint_op_id: &str) -> CredentialTarget;
+}
+
+impl MintIdentityStorageExt for PreparedMintIdentity {
+    fn validate(&self) -> Result<(), WriterError> {
         nonempty(&self.provider_identity)?;
         if !digest(&self.request_digest) {
             return Err(WriterError::Invalid("prepared mint digest"));
@@ -154,7 +128,7 @@ impl PreparedMintIdentity {
         Ok(())
     }
 
-    pub(super) fn target(&self, mint_op_id: &str) -> CredentialTarget {
+    fn target(&self, mint_op_id: &str) -> CredentialTarget {
         CredentialTarget::Mint {
             mint_op_id: mint_op_id.to_owned(),
             provider_identity: self.provider_identity.clone(),

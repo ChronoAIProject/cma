@@ -13,14 +13,12 @@ use cma_sandbox_ops::pool_cleanup_rules::{
 };
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
-use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
-use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 
 #[path = "pool_claim_guard/rollback_port.rs"]
 mod rollback;
@@ -28,35 +26,13 @@ pub(crate) use rollback::RollbackClaimGuardState;
 
 pub(crate) use cma_sandbox_ops::outbox_pool_rollback_rules::POOL_CLAIM_ADOPTED_EVIDENCE;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PoolClaimCleanupPayload {
-    pub claim_key: String,
-    pub pool_id: String,
-    pub claim_name: String,
-    pub sandbox_id: String,
-    pub is_prepared_refill: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_sandbox_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_sandbox_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_pvc_uid: Option<String>,
+pub(super) trait PoolClaimCleanupPayloadExt {
+    fn validate(&self, origin: &Origin) -> Result<(), WriterError>;
+    fn identity(&self) -> PoolClaimIdentity<'_>;
 }
 
-impl PoolClaimCleanupPayload {
-    pub(crate) fn checkpoint(&self) -> AbortedClaimCheckpoint {
-        AbortedClaimCheckpoint {
-            claim_uid: self.claim_uid.clone(),
-            sandbox_name: self.last_known_sandbox_name.clone(),
-            sandbox_uid: self.last_known_sandbox_uid.clone(),
-            pvc_uid: self.last_known_pvc_uid.clone(),
-        }
-    }
-
-    pub(super) fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
+impl PoolClaimCleanupPayloadExt for PoolClaimCleanupPayload {
+    fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
         let required_valid = [
             &self.claim_key,
             &self.pool_id,
@@ -101,16 +77,6 @@ impl PoolClaimCleanupPayload {
             prepared: self.is_prepared_refill,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PoolClaimSettlement {
-    pub disposition: WriteDisposition,
-    /// Present iff this transaction deleted a live lease and decremented `active_claims` by 1.
-    pub decremented_pool_id: Option<String>,
-    /// True when bare-404 absence lacked durable send finality or matching Claim UID;
-    /// the transaction aborted without settling so the outbox worker retries later.
-    pub deferred_for_finality: bool,
 }
 
 fn core_pool_claim_matches(

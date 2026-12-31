@@ -1,5 +1,6 @@
 //! Bind the stored envelope verifier to the existing BSON and origin decoders.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::settlement::{fence, native_origin};
 use super::worker::kind;
 use super::{

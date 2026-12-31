@@ -1,5 +1,6 @@
 //! Admit the original pool claim guard and classify its durable rollback state.
 
+pub use cma_sandbox_domain::outbox_debt::RollbackClaimGuardState;
 use cma_types::{CompensationDebtKind, OutboxStatus};
 
 use crate::rules::byte_prefix;
@@ -18,15 +19,6 @@ pub enum RollbackGuardRoute {
     Activate,
     Settlement,
     Pending,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RollbackClaimGuardState {
-    NotCurrent,
-    ActivatedPending,
-    Pending,
-    Settled { evidence_id: String },
 }
 
 // Rule — Activate only a guard-pending claim and read terminal evidence only on a settled claim.

@@ -1,5 +1,6 @@
 //! Retire predecessor reservations whose native VCT Home is still owned by its Claim.
 //! The predecessor's detach transaction released the Mongo lease and active-claim count.
+use crate::store::outbox_debts::DebtOriginExt as _;
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use futures_util::TryStreamExt as _;
 use layer2_core::{

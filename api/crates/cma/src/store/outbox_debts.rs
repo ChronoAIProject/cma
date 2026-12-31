@@ -19,51 +19,23 @@ use serde::{Deserialize, Serialize};
 
 use super::MongoSandboxStore;
 
+pub(crate) use super::sandbox_admission::atomic_create::{
+    Op1RollbackAuthority, Op1SuccessAuthority,
+};
+pub(crate) use cma_sandbox_ops::outbox_shared_values::{
+    CredentialTarget, DebtRef, DebtResource, DispatchReservation, ExpectedDebtGroup,
+    ExpectedDebtGroups, GuardOutcome, GuardRef, InsertOutcome, Origin, OwnerSlotReleaseOrigin,
+    PoolClaimCleanupPayload, PoolClaimSettlement, PreparedMintIdentity, RetireCredentialGroup,
+    RetirementNoEffectProof, SettlementGate, UnbindTarget, WriteDisposition,
+};
+pub(crate) use identity::DebtOriginExt;
+use identity::{DebtOriginStorageExt, GuardStorageExt, MintIdentityStorageExt};
+use pool_claim_guard::PoolClaimCleanupPayloadExt;
+
 const CREDENTIAL: CompensationDebtKind = CompensationDebtKind::CredentialRevoke;
 const GUARD: OutboxStatus = OutboxStatus::GuardPending;
 const PENDING: OutboxStatus = OutboxStatus::Pending;
 const SETTLED: OutboxStatus = OutboxStatus::Settled;
-
-/// Phase C supplies the reservation used by the successful issuer request
-/// after publishing Active and exact issuance custody in the caller's transaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Op1SuccessAuthority {
-    pub prepared: PreparedMintIdentity,
-}
-
-/// Phase R supplies this after proving physical rollback finality and
-/// publishing Failed with the slot released and the original rollback lease.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Op1RollbackAuthority;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DispatchReservation {
-    Reserved,
-    Existing,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum CredentialTarget {
-    Mint {
-        mint_op_id: String,
-        provider_identity: String,
-        request_digest: String,
-    },
-    Key {
-        provider_identity: String,
-        provider_key_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UnbindTarget {
-    pub channel_id: String,
-    pub connection_ref: String,
-    pub binding_id: String,
-    pub version: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PendingIntent {
@@ -72,77 +44,6 @@ pub(crate) enum PendingIntent {
     HomeStorageRelease(Box<HomeTarget>),
     HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
     HomeReleaseGroup(Vec<HomeReleaseTarget>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum InsertOutcome {
-    Inserted,
-    Existing(OutboxStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GuardOutcome {
-    Applied(OutboxStatus),
-    Existing(OutboxStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DebtRef {
-    pub key: String,
-    pub kind: CompensationDebtKind,
-    pub origin_fence: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "disposition", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum ExpectedDebtGroup {
-    Debts { debts: Vec<DebtRef> },
-    NoEffect { evidence_id: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ExpectedDebtGroups {
-    pub credential: ExpectedDebtGroup,
-    pub channel: ExpectedDebtGroup,
-    pub home: ExpectedDebtGroup,
-}
-
-/// Written with the first slot release and retained across later operations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OwnerSlotReleaseOrigin {
-    pub op_id: Option<String>,
-    pub op_fence: u64,
-}
-
-/// The Sandbox retirement seal transaction stores this proof after inventory
-/// finds that the group has no owned targets.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RetirementNoEffectProof {
-    pub evidence_id: String,
-    pub kind: CompensationDebtKind,
-    pub owner_id: SubjectId,
-    pub sandbox_id: SandboxId,
-    pub op_id: String,
-    pub origin_fence: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RetireCredentialGroup {
-    /// Persist these exact references in the expected credential group.
-    /// A never-reserved predecessor remains a reference even when this group
-    /// also owes debt for other targets. Its retained guard resolution binds
-    /// the predecessor to this exact winning retirement operation and fence.
-    pub debts: Vec<DebtRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SettlementGate {
-    pub missing: Vec<String>,
-    pub unresolved: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,17 +166,16 @@ pub(crate) enum AttemptResult {
 
 pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WriteDisposition {
-    Applied(OutboxStatus),
-    Superseded,
-}
-
 pub(crate) use cma_sandbox_ops::outbox_metrics::OutboxInventory;
 
-impl SettlementGate {
-    pub fn is_closed(&self) -> bool {
-        self.missing.is_empty() && self.unresolved.is_empty()
+pub(crate) trait SettlementGateExt {
+    fn is_closed(&self) -> bool;
+}
+
+impl SettlementGateExt for SettlementGate {
+    // formal: core — Use the exact missing and unresolved debt lists. | cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed
+    fn is_closed(&self) -> bool {
+        cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed(self)
     }
 }
 
@@ -444,6 +344,7 @@ mod pool_claim_guard;
 mod prepared_home;
 #[path = "outbox_debts/quota_port.rs"]
 mod quota;
+#[path = "outbox_debts/reauthorization_port.rs"]
 mod reauthorization;
 #[path = "outbox_debts/row_state_port.rs"]
 mod row_state;
@@ -461,12 +362,8 @@ pub(crate) use home_state::{
     DispatchedHome, HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
 };
 use identity::{digest, nonempty};
-pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
-pub(crate) use pool_claim_guard::{
-    PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
-    POOL_CLAIM_ADOPTED_EVIDENCE,
-};
+pub(crate) use pool_claim_guard::{RollbackClaimGuardState, POOL_CLAIM_ADOPTED_EVIDENCE};
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
 pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;

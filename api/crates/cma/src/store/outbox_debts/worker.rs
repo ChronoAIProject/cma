@@ -15,7 +15,10 @@ use super::row_state::{
 };
 use super::settlement::{fence, verify_stored_identity};
 use candidate::candidate;
-use cma_core_store::outbox_debt_state::counters_exhausted;
+use cma_core_store::{
+    outbox_debt_state::counters_exhausted,
+    outbox_effect_match::{exact_field, restrict_effect},
+};
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
@@ -65,27 +68,6 @@ fn claim_available(now: Bson) -> Document {
         {"$not": [{"$in": [{"$type": "$claim.expires_at_ms"}, ["int", "long"]]}]},
         {"$lte": ["$claim.expires_at_ms", now]},
     ]}
-}
-
-fn exact_field(path: &str, value: Option<&Bson>) -> Document {
-    value.map_or_else(
-        || doc! {"$eq": [{"$type": path}, "missing"]},
-        |stored| doc! {"$eq": [path, {"$literal": stored.clone()}]},
-    )
-}
-
-fn restrict_effect(filter: &mut Document, effect: &Document) {
-    let expr = filter
-        .get_document_mut("$expr")
-        .expect("effect CAS uses an expression");
-    let clauses = expr
-        .get_array_mut("$and")
-        .expect("effect CAS uses conjunctive predicates");
-    clauses.extend(
-        CANDIDATE_EFFECT_FIELDS
-            .iter()
-            .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
-    );
 }
 
 impl OutboxDebtStore {
@@ -253,7 +235,7 @@ impl OutboxDebtStore {
                 exact_field("$claim_revision", candidate.stored_claim_revision.as_ref()),
             ]},
         };
-        restrict_effect(&mut filter, &candidate.stored_effect);
+        restrict_effect(&mut filter, &candidate.stored_effect, CANDIDATE_EFFECT_FIELDS);
         if counters_exhausted(candidate.attempts, candidate.claim_revision) {
             let changed = self.rows.update_one(filter, doc! {
                 "$set": {"status": OutboxStatus::DeadLetter.as_str(), "last_error": AttemptError::CounterExhausted.as_str()},
@@ -358,7 +340,7 @@ impl OutboxDebtStore {
                 {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
             ]},
         };
-        restrict_effect(&mut filter, &claim.stored_effect);
+        restrict_effect(&mut filter, &claim.stored_effect, CANDIDATE_EFFECT_FIELDS);
         let attempts = integer(&claim.stored_effect, "attempts")?;
         if attempts == i64::MAX && !matches!(outcome, AttemptResult::DeadLetter { .. }) {
             return Err(WriterError::Invalid("debt attempt counter is exhausted"));

@@ -1,4 +1,5 @@
 //! Fresh delivery, retirement and exact checked-snapshot fences.
+use crate::store::outbox_debts::SettlementGateExt as _;
 use super::{context::Context, *};
 use crate::store::{
     durability::majority_collection,

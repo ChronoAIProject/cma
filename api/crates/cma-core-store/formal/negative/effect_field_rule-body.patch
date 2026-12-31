@@ -1,0 +1,8 @@
+--- a/src/outbox_effect_match.rs
++++ b/src/outbox_effect_match.rs
+@@ -19,4 +19,3 @@
+     match value {
+-        Some(value) => EffectField::Literal(value),
+-        None => EffectField::Missing,
++        Some(_) | None => EffectField::Missing,
+     }
