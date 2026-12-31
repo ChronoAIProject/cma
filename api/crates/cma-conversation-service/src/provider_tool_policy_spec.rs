@@ -65,4 +65,19 @@ pub open spec fn provider_tool_credential_bytes_rule(
         && #[trigger] bytes.subrange(i, i + credential.len() as int) == credential)
 }
 
+pub open spec fn provider_tool_media_byte(observed: u8, lower: u8) -> bool {
+    observed == lower || (b'A' <= observed <= b'Z' && observed as int + 32 == lower as int)
+}
+
+pub open spec fn provider_tool_json_bytes() -> Seq<u8> {
+    seq![b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't',
+        b'i', b'o', b'n', b'/', b'j', b's', b'o', b'n']
+}
+
+pub open spec fn provider_tool_json_media_rule(token: Seq<u8>, allowed: bool) -> bool {
+    let json = provider_tool_json_bytes();
+    allowed == (token.len() == json.len() &&
+        forall |i: int| 0 <= i < json.len() ==> provider_tool_media_byte(#[trigger] token[i], json[i]))
+}
+
 }

@@ -1,6 +1,7 @@
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_credential_bytes, provider_tool_response_chunk,
-    provider_tool_response_head, provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
+    provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
+    provider_tool_target,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -90,6 +91,14 @@ pub fn check_provider_tool_credential_bytes() {
     assert(!unmatched);
     let no_value = provider_tool_credential_bytes(&original, &empty);
     assert(!no_value);
+}
+
+pub fn check_provider_tool_json_media(token: &[u8]) {
+    let allowed = provider_tool_json_media(token);
+    assert(allowed ==> token@.len() == 16); // checks provider_tool_json_media_rule with check_provider_tool_json_media in provider_tool_media_type_uses_exact_ascii_case_folding
+    let wrong_token = [b'j', b's', b'o', b'n'];
+    let wrong = provider_tool_json_media(&wrong_token);
+    assert(!wrong);
 }
 
 }

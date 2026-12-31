@@ -11,8 +11,9 @@ use axum::{
 #[cfg(test)]
 use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_credential_bytes, provider_tool_response_chunk,
-    provider_tool_response_head, provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
+    provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
+    provider_tool_target,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -103,7 +104,7 @@ async fn accept(state: RelayState, request: Request) -> Response {
         .next()
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
-        .is_none_or(|v| !v.trim().eq_ignore_ascii_case("application/json"))
+        .is_none_or(|v| !provider_tool_json_media(v.trim().as_bytes()))
         || content_types.next().is_some()
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();

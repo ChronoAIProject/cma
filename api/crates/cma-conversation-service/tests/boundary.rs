@@ -3098,3 +3098,17 @@ fn provider_tool_credential_checks_every_nonempty_byte_window() {
     assert!(!provider_tool_credential_bytes(b"fixture", b""));
     assert!(!provider_tool_credential_bytes(b"", b""));
 }
+
+#[test]
+fn provider_tool_media_type_uses_exact_ascii_case_folding() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_json_media;
+
+    assert!(provider_tool_json_media(b"application/json"));
+    assert!(provider_tool_json_media(b"APPLICATION/JSON"));
+    assert!(provider_tool_json_media(b"Application/Json"));
+    assert!(!provider_tool_json_media(b"application/json "));
+    assert!(!provider_tool_json_media(b"application/json;v=2"));
+    assert!(!provider_tool_json_media(b"application/xson"));
+    assert!(!provider_tool_json_media(b"application/xml"));
+    assert!(!provider_tool_json_media("applicatiön/json".as_bytes()));
+}

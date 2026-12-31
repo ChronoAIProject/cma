@@ -12,6 +12,11 @@ const BEARER_PREFIX: [u8; 7] = [b'B', b'e', b'a', b'r', b'e', b'r', b' '];
 const IDENTITY_ENCODING: [u8; 8] = [b'i', b'd', b'e', b'n', b't', b'i', b't', b'y'];
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const JSON_MEDIA: [u8; 16] = [
+    b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'j', b's', b'o', b'n',
+];
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 // Rule — Require a relative request target without a query or declared content encoding.
@@ -154,4 +159,36 @@ pub fn provider_tool_credential_bytes(bytes: &[u8], credential: &[u8]) -> bool {
         offset += 1;
     }
     false
+}
+
+// Rule — Match the trimmed media type token to application/json using only ASCII case folding.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures provider_tool_json_media_rule(token@, allowed)))]
+pub fn provider_tool_json_media(token: &[u8]) -> bool {
+    // RFC 9110 section 8.3.1 makes media type and subtype names case-insensitive.
+    let expected = JSON_MEDIA;
+    if token.len() != expected.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= token@.len(),
+            token@.len() == expected@.len(),
+            expected@ == provider_tool_json_bytes(),
+            forall |i: int| 0 <= i < index ==> provider_tool_media_byte(#[trigger] token@[i], expected@[i]),
+        decreases token@.len() - index,
+    ))]
+    while index < expected.len() {
+        let byte = token[index];
+        let target = expected[index];
+        if byte != target && (!matches!(byte, b'A'..=b'Z') || byte + (b'a' - b'A') != target) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!provider_tool_media_byte(token@[index as int], expected@[index as int]));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
