@@ -2,6 +2,19 @@ use cma_conversation_service::execution_policy::*;
 
 verus! {
 
+pub fn renewed_readback_preserves_the_exact_claim(expected: ReadbackClaim<'_>, observed: ReadbackClaim<'_>) {
+    let claim = ReadbackClaim { agent: "agent", command: "command", holder: "one", fence: 7 };
+    let successor = ReadbackClaim { fence: 8, ..claim };
+    let stale = same_readback_claim(Some(claim), Some(successor));
+    assert(!stale); // checks readback_claim_rule with renewed_readback_preserves_the_exact_claim in command_fast_paths_keep_exact_authority_and_queue_window
+    let unchanged = same_readback_claim(Some(claim), Some(claim));
+    assert(unchanged);
+    let absent = same_readback_claim(Some(claim), None);
+    assert(!absent);
+    let equal = same_readback_claim(Some(expected), Some(observed));
+    assert(equal <==> expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && expected.holder@ == observed.holder@ && expected.fence == observed.fence);
+}
+
 pub fn short_lease_requires_durable_readback(current: bool, target: bool, window: Option<QueueLeaseWindow>) {
     let selected = command_readback_route(current, target, window);
     let exact = QueueLeaseWindow { expiry: "deadline", deadline: "deadline", expiry_second: None, deadline_second: None };

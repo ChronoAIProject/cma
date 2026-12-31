@@ -1,0 +1,8 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -9,3 +9,4 @@
+         || (expected is Some && observed is Some
+-            && readback_claim_identity(expected->Some_0) == readback_claim_identity(observed->Some_0))
++            && (readback_claim_identity(expected->Some_0) == readback_claim_identity(observed->Some_0)
++                || expected->Some_0.fence < observed->Some_0.fence))
+ }

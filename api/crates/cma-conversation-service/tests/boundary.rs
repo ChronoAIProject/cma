@@ -386,6 +386,20 @@ fn media_upload_receipt_renders_the_exact_stored_path() {
 fn command_fast_paths_keep_exact_authority_and_queue_window() {
     use cma_conversation_service::execution_policy::*;
 
+    let claim = ReadbackClaim { agent: "agt_a", command: "cmd_a", holder: "worker-a", fence: 7 };
+    assert!(same_readback_claim(Some(claim), Some(claim)));
+    assert!(same_readback_claim(None, None));
+    assert!(!same_readback_claim(Some(claim), None));
+    assert!(!same_readback_claim(None, Some(claim)));
+    for changed in [
+        ReadbackClaim { agent: "agt_b", ..claim },
+        ReadbackClaim { command: "cmd_b", ..claim },
+        ReadbackClaim { holder: "worker-b", ..claim },
+        ReadbackClaim { fence: 8, ..claim },
+    ] {
+        assert!(!same_readback_claim(Some(claim), Some(changed)));
+    }
+
     let equal = QueueLeaseWindow {
         expiry: "2030-01-01T00:00:01Z",
         deadline: "2030-01-01T00:00:01Z",

@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn readback_claim_identity(claim: ReadbackClaim<'_>) -> (Seq<char>, Seq<char>, Seq<char>, u64) {
+    (claim.agent@, claim.command@, claim.holder@, claim.fence)
+}
+
+pub open spec fn readback_claim_rule(expected: Option<ReadbackClaim<'_>>, observed: Option<ReadbackClaim<'_>>, result: bool) -> bool {
+    result <==> (expected is None && observed is None)
+        || (expected is Some && observed is Some
+            && readback_claim_identity(expected->Some_0) == readback_claim_identity(observed->Some_0))
+}
+
 pub open spec fn command_readback_route_rule(
     current: bool, interrupt_target: bool, window: Option<QueueLeaseWindow>, result: CommandReadbackRoute,
 ) -> bool {

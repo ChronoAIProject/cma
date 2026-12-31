@@ -12,8 +12,8 @@ use layer2_core::sandbox::{
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
     authorized_command_route, cached_lineage_route, command_readback_route,
-    interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage, CachedLineageRoute,
-    CommandReadbackRoute, QueueLeaseWindow,
+    interrupt_queue_expired, same_readback_claim, AuthorizedCommandRoute, CachedLineage,
+    CachedLineageRoute, CommandReadbackRoute, QueueLeaseWindow, ReadbackClaim,
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
@@ -304,8 +304,10 @@ impl AgentCommandExecution for ResourceCommandExecution {
         let state = ReadbackState {
             valid: current.validate().is_ok(),
             same_receipt: current.receipt == command.receipt,
-            same_claim: current.work.lease.as_ref().map(|lease| &lease.claim)
-                == command.work.lease.as_ref().map(|lease| &lease.claim),
+            same_claim: same_readback_claim(
+                command.work.lease.as_ref().map(|lease| readback_claim(&lease.claim)),
+                current.work.lease.as_ref().map(|lease| readback_claim(&lease.claim)),
+            ),
             dispatched: current.work.dispatch.is_some(),
             terminal: current.status.is_terminal(),
         };
@@ -313,6 +315,16 @@ impl AgentCommandExecution for ResourceCommandExecution {
             return CommandAttempt::Retry;
         }
         self.execute_current(&authority, &current).await
+    }
+}
+
+// formal: no decision — Borrow the original two identifiers, holder and fence from the claim.
+fn readback_claim(claim: &CommandClaim) -> ReadbackClaim<'_> {
+    ReadbackClaim {
+        agent: &claim.agent_id.0,
+        command: &claim.command_id.0,
+        holder: &claim.holder,
+        fence: claim.fence,
     }
 }
 

@@ -7,6 +7,33 @@ include!("execution_policy_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub struct ReadbackClaim<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub holder: &'a str,
+    pub fence: u64,
+}
+
+// Rule — The readback claim must have the exact Agent, command, holder and fence. Two absent claims also match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures readback_claim_rule(expected, observed, result)))]
+pub fn same_readback_claim(
+    expected: Option<ReadbackClaim<'_>>,
+    observed: Option<ReadbackClaim<'_>>,
+) -> bool {
+    match (expected, observed) {
+        (None, None) => true,
+        (Some(expected), Some(observed)) => {
+            expected.agent == observed.agent
+                && expected.command == observed.command
+                && expected.holder == observed.holder
+                && expected.fence == observed.fence
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct QueueLeaseWindow<'a> {
     pub expiry: &'a str,
     pub deadline: &'a str,
