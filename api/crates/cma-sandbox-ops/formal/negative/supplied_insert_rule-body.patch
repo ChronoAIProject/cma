@@ -1,0 +1,7 @@
+--- a/src/credential_provided_rules.rs
++++ b/src/credential_provided_rules.rs
+@@ -48,3 +48,3 @@
+         Ok(()) => SuppliedInsert::Stored,
+-        Err(CredentialCustodyError::Duplicate) => SuppliedInsert::Readback,
++        Err(CredentialCustodyError::Duplicate) => SuppliedInsert::Unavailable,
+         Err(CredentialCustodyError::Unavailable(_) | CredentialCustodyError::Corrupt(_)) => {

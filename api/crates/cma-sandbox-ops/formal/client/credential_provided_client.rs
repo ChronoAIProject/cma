@@ -1,3 +1,4 @@
+use cma_sandbox_ops::credential_material::CredentialCustodyError;
 use cma_sandbox_ops::credential_provided_rules::*;
 use vstd::prelude::*;
 
@@ -17,5 +18,30 @@ pub fn check_supplied_replay_matches_rule(expected: SuppliedIdentity<'_>, observ
         SuppliedIdentity { sandbox: "s", owner: "o", supplied_hash: Some("h"), grant_fingerprint: "g", bearer: "b" },
     );
     assert(!changed);
+}
+
+pub fn check_supplied_insert_rule(result: Result<(), CredentialCustodyError>) {
+    let ghost observed = result;
+    let route = supplied_insert_route(result);
+    assert(route is Readback ==> observed is Err && observed.unwrap_err() is Duplicate); // checks supplied_insert_rule with credential_provided_client::check_supplied_insert_rule in credential_provided::supplied_custody_reads_back_only_a_duplicate
+    assert(observed is Err && observed.unwrap_err() is Duplicate ==> route is Readback);
+    assert((route is Stored) <==> (observed is Ok));
+    let stored = supplied_insert_route(Ok(()));
+    let duplicate = supplied_insert_route(Err(CredentialCustodyError::Duplicate));
+    let corrupt = supplied_insert_route(Err(CredentialCustodyError::Corrupt(String::new())));
+    assert(stored is Stored && duplicate is Readback && corrupt is Unavailable);
+}
+
+pub fn check_supplied_readback_rule(result: Result<Option<u64>, CredentialCustodyError>) {
+    let ghost observed = result;
+    let route = supplied_readback_route(result);
+    assert((route is Missing) <==> (observed is Ok && observed.unwrap().is_none())); // checks supplied_readback_rule with credential_provided_client::check_supplied_readback_rule in credential_provided::supplied_custody_reads_back_only_a_duplicate
+    assert((route is Unavailable) <==> (observed is Err));
+    assert(route is Present ==> observed == Ok(Some(route->Present_0)));
+    let found = supplied_readback_route(Ok(Some(71u64)));
+    assert(found is Present && found->Present_0 == 71);
+    let missing = supplied_readback_route(Ok(None::<u64>));
+    let failed = supplied_readback_route::<u64>(Err(CredentialCustodyError::Duplicate));
+    assert(missing is Missing && failed is Unavailable);
 }
 }

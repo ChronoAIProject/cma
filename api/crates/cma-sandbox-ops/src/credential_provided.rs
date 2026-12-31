@@ -1,7 +1,10 @@
 //! Retain and replay the original supplied credential through the custody store.
 
 use crate::credential_material::{CredentialCustodyError, CredentialMaterial};
-use crate::credential_provided_rules::{supplied_replay_matches, SuppliedIdentity};
+use crate::credential_provided_rules::{
+    supplied_insert_route, supplied_readback_route, supplied_replay_matches, SuppliedIdentity,
+    SuppliedInsert, SuppliedReadback,
+};
 use layer2_core::sandbox::SandboxCredentialSource;
 use layer2_core::{CoreError, SandboxId};
 
@@ -15,21 +18,25 @@ pub trait SuppliedCredentialStore: Send + Sync {
     ) -> Result<Option<CredentialMaterial>, CredentialCustodyError>;
 }
 
-// formal: blocked — The async store supplies insertion and generation readback. supplied_replay_matches qualifies the durable duplicate before it is accepted. | credential_provided::duplicate_supplied_key_requires_exact_durable_material
+// formal: blocked — Async store effects follow supplied_insert_route and supplied_readback_route. supplied_replay_matches qualifies the durable duplicate before acceptance. | credential_provided::supplied_custody_reads_back_only_a_duplicate
 pub async fn retain_supplied(
     store: &dyn SuppliedCredentialStore,
     material: CredentialMaterial,
 ) -> Result<(), CoreError> {
-    match store.insert(material.clone()).await {
-        Ok(()) => Ok(()),
-        Err(CredentialCustodyError::Duplicate) => {
-            let existing = store
-                .get(&material.sandbox_id, 1)
-                .await
-                .map_err(|_| custody_unavailable())?
-                .ok_or_else(|| {
-                    CoreError::RuntimeUnavailable("provided credential custody disappeared".into())
-                })?;
+    match supplied_insert_route(store.insert(material.clone()).await) {
+        SuppliedInsert::Stored => Ok(()),
+        SuppliedInsert::Unavailable => Err(custody_unavailable()),
+        SuppliedInsert::Readback => {
+            let result = store.get(&material.sandbox_id, 1).await;
+            let existing = match supplied_readback_route(result) {
+                SuppliedReadback::Present(existing) => existing,
+                SuppliedReadback::Missing => {
+                    return Err(CoreError::RuntimeUnavailable(
+                        "provided credential custody disappeared".into(),
+                    ));
+                }
+                SuppliedReadback::Unavailable => return Err(custody_unavailable()),
+            };
             if !supplied_replay_matches(identity(&material), identity(&existing)) {
                 return Err(CoreError::InvalidState(
                     "provided credential custody conflicts with this binding".into(),
@@ -37,7 +44,6 @@ pub async fn retain_supplied(
             }
             Ok(())
         }
-        Err(_) => Err(custody_unavailable()),
     }
 }
 

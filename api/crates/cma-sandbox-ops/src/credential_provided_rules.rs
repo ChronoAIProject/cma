@@ -1,5 +1,7 @@
 //! Duplicate replay authority for supplied Sandbox credentials.
 
+use crate::credential_material::CredentialCustodyError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -29,5 +31,43 @@ pub fn supplied_replay_matches(
                 && expected.bearer == observed.bearer
         }
         _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SuppliedInsert {
+    Stored,
+    Readback,
+    Unavailable,
+}
+
+// Rule — Only a duplicate insert requires reading the retained supplied credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures supplied_insert_rule(result, route)))]
+pub fn supplied_insert_route(result: Result<(), CredentialCustodyError>) -> SuppliedInsert {
+    match result {
+        Ok(()) => SuppliedInsert::Stored,
+        Err(CredentialCustodyError::Duplicate) => SuppliedInsert::Readback,
+        Err(CredentialCustodyError::Unavailable(_) | CredentialCustodyError::Corrupt(_)) => {
+            SuppliedInsert::Unavailable
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SuppliedReadback<T> {
+    Present(T),
+    Missing,
+    Unavailable,
+}
+
+// Rule — Preserve the original stored material and distinguish missing custody from a failed read.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures supplied_readback_rule(result, route)))]
+pub fn supplied_readback_route<T>(
+    result: Result<Option<T>, CredentialCustodyError>,
+) -> SuppliedReadback<T> {
+    match result {
+        Ok(Some(material)) => SuppliedReadback::Present(material),
+        Ok(None) => SuppliedReadback::Missing,
+        Err(_) => SuppliedReadback::Unavailable,
     }
 }

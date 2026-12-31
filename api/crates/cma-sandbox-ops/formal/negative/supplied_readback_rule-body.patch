@@ -1,0 +1,7 @@
+--- a/src/credential_provided_rules.rs
++++ b/src/credential_provided_rules.rs
+@@ -69,3 +69,3 @@
+         Ok(Some(material)) => SuppliedReadback::Present(material),
+-        Ok(None) => SuppliedReadback::Missing,
++        Ok(None) => SuppliedReadback::Unavailable,
+         Err(_) => SuppliedReadback::Unavailable,
