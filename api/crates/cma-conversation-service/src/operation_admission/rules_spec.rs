@@ -1,5 +1,23 @@
 verus! {
 
+pub open spec fn command_evidence_rule<E, A>(kind: CommandEvidence, evidence: Option<&E>, authority: Option<&A>, result: Result<(), &'static str>) -> bool {
+    let unsupported = evidence is Some && authority is None;
+    &&& result is Ok <==> !unsupported
+    &&& result is Err ==> if kind is ExternalEvent {
+        result->Err_0@ == "external events require durable command execution"@
+    } else {
+        result->Err_0@ == "task acceptance requires durable admission"@
+    }
+}
+
+pub open spec fn message_route_rule(order: AgentInputOrder, result: MessageRoute) -> bool {
+    match result {
+        MessageRoute::Submit => order is Append || order is InterruptAfterTurn,
+        MessageRoute::Linear(predecessor) => order == AgentInputOrder::AfterTurn { turn_sequence: predecessor },
+        MessageRoute::Refuse(reason) => order is AfterLatestTurn && reason@ == "conditional input requires durable admission"@,
+    }
+}
+
 pub open spec fn active_turn_rule(status: AgentStatus, allowed: &[AgentStatus], turn: Option<u64>, result: ActiveTurn) -> bool {
     let admitted = exists|i: int| 0 <= i < allowed@.len() && #[trigger] allowed@[i] == status;
     match result {

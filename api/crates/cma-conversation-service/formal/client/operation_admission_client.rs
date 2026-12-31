@@ -1,9 +1,30 @@
 use cma_conversation_service::operation_admission::rules::*;
+use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_command_evidence() {
+    let event = command_evidence(CommandEvidence::ExternalEvent, Some(&"source"), None::<&u64>);
+    assert(event is Err && event->Err_0@ == "external events require durable command execution"@); // checks command_evidence_rule with operation_admission_client::check_command_evidence in operation_admission::command_admission_preserves_evidence_and_order
+    let task = command_evidence(CommandEvidence::TaskAcceptance, Some(&"task"), None::<&u64>);
+    assert(task is Err && task->Err_0@ == "task acceptance requires durable admission"@);
+    let ordinary = command_evidence(CommandEvidence::ExternalEvent, None::<&&str>, None::<&u64>);
+    assert(ordinary is Ok);
+    let captured = command_evidence(CommandEvidence::TaskAcceptance, Some(&"task"), Some(&7u64));
+    assert(captured is Ok);
+}
+
+pub fn check_message_route(predecessor: Option<u64>) {
+    let latest = message_route(AgentInputOrder::AfterLatestTurn { turn_sequence: 7 });
+    assert(match latest { MessageRoute::Refuse(detail) => detail@ == "conditional input requires durable admission"@, _ => false }); // checks message_route_rule with operation_admission_client::check_message_route in operation_admission::command_admission_preserves_evidence_and_order
+    let linear = message_route(AgentInputOrder::AfterTurn { turn_sequence: predecessor });
+    assert(linear == MessageRoute::Linear(predecessor));
+    let queued = message_route(AgentInputOrder::InterruptAfterTurn { turn_sequence: 12 });
+    assert(queued is Submit);
+}
 
 pub fn check_active_turn(status: AgentStatus, allowed: &[AgentStatus], sequence: Option<u64>) {
     let denied = active_turn(AgentStatus::Ready, &[AgentStatus::Working], Some(8));

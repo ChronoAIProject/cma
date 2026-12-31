@@ -12,6 +12,7 @@ metrics = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 layer2-core = { workspace = true }
 reqwest = { workspace = true }
@@ -45,6 +46,15 @@ items = [
     "operation_admission",
     "operation_admission::rules",
     "operation_admission::rules::active_turn",
+    "operation_admission::rules::command_evidence",
+    "operation_admission::rules::CommandEvidence",
+    "operation_admission::rules::CommandEvidence::ExternalEvent",
+    "operation_admission::rules::CommandEvidence::TaskAcceptance",
+    "operation_admission::rules::message_route",
+    "operation_admission::rules::MessageRoute",
+    "operation_admission::rules::MessageRoute::Submit",
+    "operation_admission::rules::MessageRoute::Linear",
+    "operation_admission::rules::MessageRoute::Refuse",
     "operation_admission::rules::first_message_reservation",
     "operation_admission::rules::FirstMessageBoundary",
     "operation_admission::rules::FirstMessageBoundary::Terminal",

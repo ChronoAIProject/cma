@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -26,3 +26,3 @@
+ ) -> Result<(), &'static str> {
+-    if evidence.is_none() || authority.is_some() {
++    if evidence.is_none() || authority.is_none() {
+         return Ok(());

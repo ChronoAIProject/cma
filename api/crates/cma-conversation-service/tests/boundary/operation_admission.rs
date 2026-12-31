@@ -1,6 +1,44 @@
 use cma_conversation_service::operation_admission::rules::*;
+use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
+
+#[test]
+fn command_admission_preserves_evidence_and_order() {
+    assert_eq!(
+        command_evidence(CommandEvidence::ExternalEvent, Some(&"source"), None::<&u64>),
+        Err("external events require durable command execution")
+    );
+    assert_eq!(
+        command_evidence(CommandEvidence::TaskAcceptance, Some(&"task"), None::<&u64>),
+        Err("task acceptance requires durable admission")
+    );
+    assert_eq!(
+        command_evidence(CommandEvidence::ExternalEvent, None::<&&str>, None::<&u64>),
+        Ok(())
+    );
+    assert_eq!(
+        command_evidence(CommandEvidence::TaskAcceptance, Some(&"task"), Some(&7u64)),
+        Ok(())
+    );
+    assert_eq!(message_route(AgentInputOrder::Append), MessageRoute::Submit);
+    assert_eq!(
+        message_route(AgentInputOrder::InterruptAfterTurn { turn_sequence: 7 }),
+        MessageRoute::Submit
+    );
+    assert_eq!(
+        message_route(AgentInputOrder::AfterLatestTurn { turn_sequence: 7 }),
+        MessageRoute::Refuse("conditional input requires durable admission")
+    );
+    assert_eq!(
+        message_route(AgentInputOrder::AfterTurn { turn_sequence: None }),
+        MessageRoute::Linear(None)
+    );
+    assert_eq!(
+        message_route(AgentInputOrder::AfterTurn { turn_sequence: Some(23) }),
+        MessageRoute::Linear(Some(23))
+    );
+}
 
 #[test]
 fn operation_admission_keeps_refusal_precedence() {

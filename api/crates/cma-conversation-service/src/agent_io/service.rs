@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::{AgentId, Caller};
+use crate::operation_admission::rules::{command_evidence, message_route, CommandEvidence, MessageRoute};
 
 use super::super::{
     AgentApprovalDecision, AgentMessageOutcome, AgentOperationError, AgentOperationReceipt,
@@ -40,6 +41,7 @@ impl AgentOperationService {
         self.execute_input(caller, id, command, None).await
     }
 
+    // formal: core — Require the original durable evidence before executing event or task input. | operation_admission::rules::command_evidence
     pub(super) async fn execute_input(
         &self,
         caller: &Caller,
@@ -48,11 +50,12 @@ impl AgentOperationService {
         admitted: Option<&super::AdmittedAgentCommand>,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
         self.require_owner_authority(caller)?;
-        if command.external_event().is_some() && self.execution_authority.is_none() {
-            return Err(super::input::invalid(
-                "external events require durable command execution",
-            ));
-        }
+        command_evidence(
+            CommandEvidence::ExternalEvent,
+            command.external_event(),
+            self.execution_authority.as_ref(),
+        )
+        .map_err(|detail| AgentOperationError::InvalidRequest(detail.into()))?;
         match command.canonical()? {
             AgentCommand::Message {
                 input,
@@ -60,21 +63,20 @@ impl AgentOperationService {
                 metadata,
             } => {
                 let task_acceptance = input.task_acceptance.clone();
-                if task_acceptance.is_some() && self.command_claim.is_none() {
-                    return Err(super::input::invalid(
-                        "task acceptance requires durable admission",
-                    ));
-                }
+                command_evidence(
+                    CommandEvidence::TaskAcceptance,
+                    task_acceptance.as_ref(),
+                    self.command_claim.as_ref(),
+                )
+                .map_err(|detail| AgentOperationError::InvalidRequest(detail.into()))?;
                 let text = input.into_text()?;
-                match order {
-                    AgentInputOrder::AfterLatestTurn { .. } => Err(super::input::invalid(
-                        "conditional input requires durable admission",
-                    )),
-                    AgentInputOrder::Append | AgentInputOrder::InterruptAfterTurn { .. } => {
+                match message_route(order) {
+                    MessageRoute::Refuse(detail) => Err(AgentOperationError::InvalidRequest(detail.into())),
+                    MessageRoute::Submit => {
                         self.execute_message(caller, id, text, metadata, task_acceptance.as_ref())
                             .await
                     }
-                    AgentInputOrder::AfterTurn { turn_sequence } => self
+                    MessageRoute::Linear(turn_sequence) => self
                         .execute_linear_message(
                             caller,
                             id,

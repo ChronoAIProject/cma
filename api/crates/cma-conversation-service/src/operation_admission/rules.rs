@@ -1,5 +1,6 @@
 //! Preserve active-turn admission and the order of withheld dispatches.
 
+use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 pub use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, status::AgentStatus};
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
@@ -8,6 +9,49 @@ use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CommandEvidence {
+    ExternalEvent,
+    TaskAcceptance,
+}
+
+// Rule — Supplied event evidence requires command authority. Supplied task acceptance requires its durable claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_evidence_rule(kind, evidence, authority, result)))]
+pub fn command_evidence<E, A>(
+    kind: CommandEvidence,
+    evidence: Option<&E>,
+    authority: Option<&A>,
+) -> Result<(), &'static str> {
+    if evidence.is_none() || authority.is_some() {
+        return Ok(());
+    }
+    Err(match kind {
+        CommandEvidence::ExternalEvent => "external events require durable command execution",
+        CommandEvidence::TaskAcceptance => "task acceptance requires durable admission",
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MessageRoute {
+    Submit,
+    Linear(Option<u64>),
+    Refuse(&'static str),
+}
+
+// Rule — Admit ordinary submission and explicit linear order, retaining the exact optional predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_route_rule(order, result)))]
+pub fn message_route(order: AgentInputOrder) -> MessageRoute {
+    match order {
+        AgentInputOrder::Append | AgentInputOrder::InterruptAfterTurn { .. } => MessageRoute::Submit,
+        AgentInputOrder::AfterTurn { turn_sequence } => MessageRoute::Linear(turn_sequence),
+        AgentInputOrder::AfterLatestTurn { .. } => {
+            MessageRoute::Refuse("conditional input requires durable admission")
+        }
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
