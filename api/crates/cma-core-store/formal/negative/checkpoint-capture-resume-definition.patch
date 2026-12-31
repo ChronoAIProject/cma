@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn checkpoint_resume_rule(observed: Option<Option<u64>>, result: Option<u64>) -> bool {
+-    &&& observed is None ==> result == Some(0u64)
++    &&& observed is None ==> result is Some
+     &&& observed matches Some(value) ==> result == value

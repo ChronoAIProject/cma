@@ -10,6 +10,7 @@ pub mod numbered_phase;
 pub mod settled_rollback;
 
 pub use checkpoint_capture::normalize_checkpoint_capture;
+pub use checkpoint_capture::rules as checkpoint_capture_rules;
 pub use legacy_work_step::rules as historical_step_rules;
 pub use legacy_work_step::strip_historical_sandbox_work_step;
 

@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -24,3 +24,3 @@
+     match observed {
+-        Some(value) if value >= 0 => Some(value as u64),
++        Some(value) if value > 0 => Some(value as u64),
+         _ => None,

@@ -10,6 +10,8 @@ mod turn_timeout_publication;
 mod agent_access_owner_authority;
 #[path = "boundary/legacy_work_step.rs"]
 mod legacy_work_step;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
