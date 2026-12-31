@@ -172,4 +172,17 @@ pub open spec fn notice_commit_order_result<Id>(
     }
 }
 
+
+/// Compare the first field on which the total keys differ.
+pub open spec fn inbox_continuation_result(
+    row: &NoticeCommitOrder<&[u8]>, cursor: &NoticeCommitOrder<&[u8]>, result: bool,
+) -> bool {
+    let id_is_lower = cma_types::content_digest::order::lex_less(row.id@, cursor.id@);
+    result == (
+        row.seconds < cursor.seconds
+        || (row.seconds == cursor.seconds && row.increment < cursor.increment)
+        || (row.seconds == cursor.seconds && row.increment == cursor.increment && id_is_lower)
+    )
+}
+
 }

@@ -1,5 +1,7 @@
 //! Authorization and read-state rules for the authenticated inbox.
 
+use cma_types::content_digest::order::compare;
+
 use crate::rules::{
     advance_read_through, is_unread, visible, CredentialClass, InboxWatermark, Registration,
     Visibility,
@@ -276,5 +278,24 @@ pub fn plan_commit_order<Id>(
             increment,
         }),
         _ => None,
+    }
+}
+
+
+/// A row continues the page only when its full descending sort key is lower.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_continuation_result(row, cursor, result)))]
+pub fn falls_after(
+    row: &NoticeCommitOrder<&[u8]>,
+    cursor: &NoticeCommitOrder<&[u8]>,
+) -> bool {
+    if row.seconds != cursor.seconds {
+        return row.seconds < cursor.seconds;
+    }
+    if row.increment != cursor.increment {
+        return row.increment < cursor.increment;
+    }
+    match compare(row.id, cursor.id) {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => false,
     }
 }

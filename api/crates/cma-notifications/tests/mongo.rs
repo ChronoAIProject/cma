@@ -2019,40 +2019,65 @@ async fn notification_order_uses_mongo_commit_time_across_transactions() {
     let mut starts_later = client.start_session().await.unwrap();
     starts_first.start_transaction().await.unwrap();
     notices
-        .insert_one(item("commit-later", 3, now - 2_000))
+        .insert_one(item("commit-later", 27, now - 2_000))
         .session(&mut starts_first)
         .await
         .unwrap();
     starts_later.start_transaction().await.unwrap();
+    let tied = (0_i64..=25)
+        .map(|index| item(&format!("id{index:02}"), index + 1, now - 1_000))
+        .collect::<Vec<_>>();
     notices
-        .insert_many([
-            item("commit-first-z", 1, now - 1_000),
-            item("commit-first-a", 2, now - 1_000),
-        ])
+        .insert_many(tied)
         .session(&mut starts_later)
         .await
         .unwrap();
     starts_later.commit_transaction().await.unwrap();
     starts_first.commit_transaction().await.unwrap();
-    notices
-        .insert_one(doc! { "_id": "inbox_sequence", "position": 3_i64 })
-        .await
-        .unwrap();
-    order.index_batch().await.unwrap();
 
     let stamp = |row: &Document| -> Timestamp { row.get_timestamp("commit_order").unwrap() };
+    order.index_batch().await.unwrap();
     let later = notice_by_id(&notices, "commit-later").await;
-    let first_z = notice_by_id(&notices, "commit-first-z").await;
-    let first_a = notice_by_id(&notices, "commit-first-a").await;
+    let first = notice_by_id(&notices, "id25").await;
+    let last = notice_by_id(&notices, "id00").await;
     assert_eq!(later.get_str("inbox_id").unwrap(), "commit-later");
-    assert!(stamp(&later) > stamp(&first_z));
-    assert_eq!(stamp(&first_z), stamp(&first_a));
+    assert!(stamp(&later) > stamp(&first));
+    assert_eq!(stamp(&first), stamp(&last));
 
+    notices
+        .insert_one(doc! { "_id": "inbox_sequence", "position": 26_i64 })
+        .await
+        .unwrap();
     let owner = plan_inbox_subject("recipient", "recipient", CredentialClass::Key).unwrap();
     let page = inbox.list(owner, None, now).await.unwrap();
     let ids: Vec<_> = page.items.iter().map(|entry| entry.id.as_str()).collect();
-    assert_eq!(ids, ["commit-later", "commit-first-z", "commit-first-a"]);
-    assert_eq!(page.unread_count, 3);
+    let tied_ids = (1..=25)
+        .rev()
+        .map(|id| format!("id{id:02}"))
+        .collect::<Vec<_>>();
+    assert_eq!(ids, tied_ids);
+    let next = inbox.list(owner, page.next.as_deref(), now).await.unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].id, "id00");
+    assert_eq!(next.watermark, page.watermark);
+    assert!(next.next.is_none());
+    assert_eq!(next.unread_count, 26);
+
+    notices
+        .update_one(
+            doc! { "_id": "inbox_sequence" },
+            doc! { "$set": { "position": 27_i64 } },
+        )
+        .await
+        .unwrap();
+    let merged = inbox.list(owner, None, now).await.unwrap();
+    let ordered = merged
+        .items
+        .iter()
+        .take(3)
+        .map(|entry| entry.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ordered, ["commit-later", "id25", "id24"]);
     database.drop().await.unwrap();
 }
 

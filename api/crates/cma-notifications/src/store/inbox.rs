@@ -20,9 +20,9 @@ use super::{
 };
 use crate::{
     inbox::{
-        inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
+        falls_after, inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
         plan_inbox_read_all_write, plan_inbox_selection, InboxItem, InboxPositions, InboxSelection,
-        InboxSnapshot, InboxSubject,
+        InboxSnapshot, InboxSubject, NoticeCommitOrder,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
@@ -83,7 +83,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Apply one retained subject, registration and read boundary to all three Mongo queries. | crate::inbox::plan_inbox_selection
+    // formal: core — Apply one retained subject, registration and read boundary to all three Mongo queries. | crate::inbox::plan_inbox_selection | crate::inbox::falls_after
     fn list_in_session<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -160,7 +160,20 @@ impl MongoInbox {
                 if !entry.read {
                     unread_count = unread_count.checked_add(1).ok_or(SendError::Corrupt)?;
                 }
-                if before.is_some_and(|before| !falls_after(&order_id, stamp, before)) {
+                if before.is_some_and(|before| {
+                    !falls_after(
+                        &NoticeCommitOrder {
+                            seconds: stamp.time,
+                            increment: stamp.increment,
+                            id: order_id.as_bytes(),
+                        },
+                        &NoticeCommitOrder {
+                            seconds: before.seconds,
+                            increment: before.increment,
+                            id: before.id.as_bytes(),
+                        },
+                    )
+                }) {
                     continue;
                 }
                 if page.len() < PAGE_SIZE {
@@ -728,11 +741,6 @@ async fn finish<T>(
             other.map_err(super::service::send_error)
         }
     }
-}
-
-// formal: core — Apply MongoDB descending timestamp and mixed ID order to the signed continuation. | crate::inbox::plan_commit_order
-fn falls_after(id: &str, stamp: Timestamp, before: &PageBoundary) -> bool {
-    (stamp.time, stamp.increment, id) < (before.seconds, before.increment, before.id.as_str())
 }
 
 struct AutomaticItem<'a> {
