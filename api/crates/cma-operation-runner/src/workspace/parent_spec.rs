@@ -34,4 +34,19 @@ pub open spec fn workspace_parent_witness_result(
     &&& (result is CheckOperation <==> relevant && same)
 }
 
+pub open spec fn workspace_parent_operation_result(
+    original: Option<&ActiveOpLease>, observed: Option<&ActiveOpLease>, result: bool,
+) -> bool {
+    match (original, observed) {
+        (None, None) => result,
+        (Some(before), Some(after)) => {
+            let before = cma_sandbox_domain::lease::lease_facts(before);
+            let after = cma_sandbox_domain::lease::lease_facts(after);
+            result <==> (before.0, before.1, before.2, before.4, before.6, before.7)
+                == (after.0, after.1, after.2, after.4, after.6, after.7)
+        }
+        _ => !result,
+    }
+}
+
 }
