@@ -578,6 +578,52 @@ items = [
     "retirement_archive::budget_rules::all_budget_shapes_known",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored Agent log codec fields and preserve digest framing."
+items = [
+    "agent_log_segments::codec_rules",
+    "agent_log_segments::codec_rules::MAX_SEAL_BYTES",
+    "agent_log_segments::codec_rules::head_integer_fields",
+    "agent_log_segments::codec_rules::seal_integer_fields",
+    "agent_log_segments::codec_rules::exact_integer_fields",
+    "agent_log_segments::codec_rules::seal_encoded_size_fits",
+    "agent_log_segments::codec_rules::seal_predecessor_matches",
+    "agent_log_segments::codec_rules::stored_segment_end",
+    "agent_log_segments::codec_rules::AgentVersion",
+    "agent_log_segments::codec_rules::AgentVersion::Int32",
+    "agent_log_segments::codec_rules::AgentVersion::Int64",
+    "agent_log_segments::codec_rules::AgentVersion::Other",
+    "agent_log_segments::codec_rules::stored_agent_version",
+    "agent_log_segments::codec_rules::generic_binary_parts",
+    "agent_log_segments::codec_rules::framed_digest_bytes",
+    "agent_log_segments::codec_rules::DigestPart",
+    "agent_log_segments::codec_rules::DigestPart::Text",
+    "agent_log_segments::codec_rules::DigestPart::Bytes",
+    "agent_log_segments::codec_rules::DigestPart::Signed",
+    "agent_log_segments::codec_rules::leaf_digest_input",
+    "agent_log_segments::codec_rules::incarnation_digest_input",
+    "agent_log_segments::codec_rules::SealDigestInput",
+    "agent_log_segments::codec_rules::seal_digest_input",
+    "agent_log_segments::codec_rules::SealDigestInput::id",
+    "agent_log_segments::codec_rules::SealDigestInput::agent",
+    "agent_log_segments::codec_rules::SealDigestInput::incarnation",
+    "agent_log_segments::codec_rules::SealDigestInput::format",
+    "agent_log_segments::codec_rules::SealDigestInput::ordinal",
+    "agent_log_segments::codec_rules::SealDigestInput::first",
+    "agent_log_segments::codec_rules::SealDigestInput::last",
+    "agent_log_segments::codec_rules::SealDigestInput::entries",
+    "agent_log_segments::codec_rules::SealDigestInput::bytes",
+    "agent_log_segments::codec_rules::SealDigestInput::prefix_count",
+    "agent_log_segments::codec_rules::SealDigestInput::prefix_bytes",
+    "agent_log_segments::codec_rules::SealDigestInput::previous",
+    "agent_log_segments::codec_rules::SealDigestInput::leaves",
+    "agent_log_segments::codec_rules::SealDigestInput::digest_version",
+    "agent_log_segments::codec_rules::SealDigestInput::operation",
+    "agent_log_segments::codec_rules::SealDigestInput::source_format",
+    "agent_log_segments::codec_rules::SealDigestInput::storage_kind",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
