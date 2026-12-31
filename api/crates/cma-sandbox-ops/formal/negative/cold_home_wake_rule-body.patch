@@ -1,0 +1,7 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -37,2 +37,2 @@
+-            1_000_000_000
+-        } else {
++            1_000_000_001
++        } else {

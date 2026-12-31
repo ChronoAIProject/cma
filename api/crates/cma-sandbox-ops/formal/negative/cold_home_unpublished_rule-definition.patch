@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules_spec.rs
++++ b/src/worker/retry_rules_spec.rs
+@@ -7,1 +7,1 @@
+-    accepted <==> confirmed == Some(false)
++    accepted ==> confirmed == Some(false)

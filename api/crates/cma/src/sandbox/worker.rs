@@ -44,7 +44,8 @@ pub(crate) mod native_create;
 use cma_sandbox_ops::worker::provision_timing;
 mod provisioning;
 pub(crate) mod retirement;
-mod retry;
+#[cfg(test)]
+mod retry_test_adapters;
 mod scheduling;
 #[cfg(test)]
 pub(in crate::sandbox) use scheduling::receiver_authority::with_fixture_receiver_scope;

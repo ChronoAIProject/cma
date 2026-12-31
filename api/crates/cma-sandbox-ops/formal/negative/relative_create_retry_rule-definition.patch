@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules_spec.rs
++++ b/src/worker/retry_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    accepted <==> (*failure) is RetryAfter
++    accepted ==> (*failure) is RetryAfter

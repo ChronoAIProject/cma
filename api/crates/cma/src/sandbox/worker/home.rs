@@ -22,6 +22,49 @@ use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
+    pub(super) fn initial_home_recheck_enabled(&self, sandbox: &Sandbox, attempt: u32) -> bool {
+        cma_sandbox_ops::worker::retry::initial_home_recheck_enabled(
+            sandbox,
+            self.config.native_home_readiness_recheck_enabled,
+            self.config.native_create_retry_enabled,
+            attempt,
+        )
+    }
+
+    pub(super) fn initial_native_retry_class(
+        &self,
+        sandbox: &Sandbox,
+        attempt: u32,
+    ) -> Option<&'static str> {
+        cma_sandbox_ops::worker::retry::initial_native_retry_class(
+            sandbox,
+            self.config.native_create_retry_enabled,
+            attempt,
+        )
+    }
+
+    pub(super) fn cold_home_failure(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        observed: layer3_adapter::AdapterError,
+        started: Instant,
+    ) -> PhaseBError {
+        use cma_sandbox_ops::worker::create_retry::{cold_home_failure, ColdHomeRetry};
+
+        cold_home_failure(
+            sandbox,
+            observed,
+            ColdHomeRetry {
+                attempt: ctx.attempt,
+                enabled: self.config.native_create_retry_enabled,
+                delay: self.config.retry_delay,
+                started,
+            },
+            |error| provider_failure(ctx, error),
+        )
+    }
+
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,

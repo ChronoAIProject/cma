@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -25,1 +25,1 @@
+-    confirmed == Some(false)
++    confirmed.is_some()

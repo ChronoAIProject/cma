@@ -1,6 +1,34 @@
 use cma_sandbox_ops::worker::retry_rules::*;
+use cma_operation_runner::fenced_timeout::PhaseBError as ColdCreateFailure;
 
 verus! {
+pub fn check_relative_create_retry_rule(failure: &ColdCreateFailure<u32, u32>) {
+    let accepted = relative_create_retry(failure);
+    let delayed = relative_create_retry(&ColdCreateFailure::<u32, u32>::RetryAfter(50));
+    let fatal = relative_create_retry(&ColdCreateFailure::<u32, u32>::Fatal);
+    assert(delayed && !fatal && (accepted <==> (*failure) is RetryAfter)); // checks relative_create_retry_rule with check_relative_create_retry_rule in retry_worker::only_relative_create_retries_can_schedule_a_native_wake
+}
+pub fn check_cold_home_unpublished_rule(confirmed: Option<bool>) {
+    let accepted = cold_home_unpublished(confirmed);
+    let unpublished = cold_home_unpublished(Some(false));
+    let published = cold_home_unpublished(Some(true));
+    let missing = cold_home_unpublished(None);
+    assert(unpublished && !published && !missing && (accepted <==> confirmed == Some(false))); // checks cold_home_unpublished_rule with check_cold_home_unpublished_rule in retry_worker::cold_home_wake_requires_a_qualified_unpublished_home
+}
+pub fn check_cold_home_wake_rule(readiness: ColdHomeReadiness, class: Option<&str>, delay_nanos: u128) {
+    let wake = cold_home_wake(readiness, class, delay_nanos);
+    let start = cold_home_wake(ColdHomeReadiness::Other, Some("plain"), 2_000_000_000);
+    let bounded = cold_home_wake(ColdHomeReadiness::Pending, Some("plain"), 2_000_000_000);
+    let ghost exact = match (readiness, class) {
+        (ColdHomeReadiness::Pending, Some(label)) => wake matches ColdHomeWake::FromObservation { class: actual, delay_nanos: scaled }
+            && actual@ == label@ && scaled as int
+                == if delay_nanos > 1_000_000_000 { 1_000_000_000int } else { delay_nanos as int },
+        _ => wake is FromStart,
+    };
+    let ghost bounded_exact = bounded matches ColdHomeWake::FromObservation { class: label, delay_nanos: cap }
+        && label@ == "plain"@ && cap == 1_000_000_000;
+    assert(exact && start is FromStart && bounded_exact); // checks cold_home_wake_rule with check_cold_home_wake_rule in retry_worker::cold_home_wake_retains_the_configured_base_and_pending_class
+}
 pub fn check_initial_native_home_rule(facts: InitialNativeHome) {
     let ghost generation = facts.credential_generation;
     let ghost runtime = facts.runtime;

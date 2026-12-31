@@ -184,6 +184,7 @@ pub mod worker {
     mod claim_guard_tests;
     pub mod cold_workspace_publication;
     pub mod cold_workspace_rules;
+    pub mod create_retry;
     pub mod credential_delivery_policy;
     pub mod credential_policy;
     pub mod credential_rotation;

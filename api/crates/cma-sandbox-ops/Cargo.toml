@@ -1775,6 +1775,13 @@ items = [
 check = "exports"
 text = "Qualify unfinished native Create and readiness rechecks against existing lifecycle facts."
 items = [
+    "worker::create_retry",
+    "worker::create_retry::ColdHomeRetry",
+    "worker::create_retry::ColdHomeRetry::attempt",
+    "worker::create_retry::ColdHomeRetry::enabled",
+    "worker::create_retry::ColdHomeRetry::delay",
+    "worker::create_retry::ColdHomeRetry::started",
+    "worker::create_retry::cold_home_failure",
     "worker::retry",
     "worker::retry::initial_home_recheck_enabled",
     "worker::retry::initial_native_home",
@@ -1799,6 +1806,17 @@ items = [
     "worker::retry_rules::initial_home_recheck",
     "worker::retry_rules::initial_native_class",
     "worker::retry_rules::initial_native_home",
+    "worker::retry_rules::ColdHomeReadiness",
+    "worker::retry_rules::ColdHomeReadiness::Pending",
+    "worker::retry_rules::ColdHomeReadiness::Other",
+    "worker::retry_rules::ColdHomeWake",
+    "worker::retry_rules::ColdHomeWake::FromStart",
+    "worker::retry_rules::ColdHomeWake::FromObservation",
+    "worker::retry_rules::ColdHomeWake::FromObservation::class",
+    "worker::retry_rules::ColdHomeWake::FromObservation::delay_nanos",
+    "worker::retry_rules::cold_home_unpublished",
+    "worker::retry_rules::cold_home_wake",
+    "worker::retry_rules::relative_create_retry",
 ]
 
 [[package.metadata.cma.does]]

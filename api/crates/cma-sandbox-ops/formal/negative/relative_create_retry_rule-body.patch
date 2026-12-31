@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -19,1 +19,1 @@
+-    matches!(failure, PhaseBError::RetryAfter(_))
++    matches!(failure, PhaseBError::RetryAfter(_) | PhaseBError::Fatal)

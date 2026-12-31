@@ -1,4 +1,21 @@
 verus! {
+pub open spec fn relative_create_retry_rule<Delay, Wake>(failure: &PhaseBError<Delay, Wake>, accepted: bool) -> bool {
+    accepted <==> (*failure) is RetryAfter
+}
+
+pub open spec fn cold_home_unpublished_rule(confirmed: Option<bool>, accepted: bool) -> bool {
+    accepted <==> confirmed == Some(false)
+}
+
+pub open spec fn cold_home_wake_rule(readiness: ColdHomeReadiness, class: Option<&str>, delay_nanos: u128, wake: ColdHomeWake) -> bool {
+    match wake {
+        ColdHomeWake::FromStart => readiness is Other || class is None,
+        ColdHomeWake::FromObservation { class: selected, delay_nanos: capped } =>
+            readiness is Pending && class == Some(selected) && capped <= 1_000_000_000 && capped as int <= delay_nanos as int
+            && (capped as int == delay_nanos as int || capped == 1_000_000_000),
+    }
+}
+
 pub open spec fn initial_native_home_rule(f: InitialNativeHome, result: bool) -> bool {
     let untouched_runtime = !f.runtime && !f.suspended && !f.retirement && !f.interruption
         && !f.home_recovery && !f.unpublished_recovery && !f.runtime_update && f.runtime_high_water <= 1;

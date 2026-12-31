@@ -1,23 +1,12 @@
-//! The ordinary and lifecycle publishers use the same durable retry policy.
-use super::fenced_timeout::{OperationContext, PhaseBError};
-#[cfg(test)]
+//! Compatibility fixtures for Worker retry classification and telemetry.
 use super::support::WorkerFailure;
 use super::SandboxWorker;
-#[cfg(test)]
 use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
-use cma_sandbox_ops::worker::retry::{
-    initial_home_recheck_enabled, initial_native_home, initial_native_retry_class,
-};
-#[cfg(test)]
 use cma_sandbox_ops::worker::startup_hold;
-#[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-#[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
 use layer2_core::sandbox::Sandbox;
-use std::time::Duration;
-#[cfg(test)]
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 impl SandboxWorker {
@@ -91,54 +80,6 @@ impl SandboxWorker {
             return None;
         }
         self.initial_native_retry_class(sandbox, sandbox.work.attempts)
-    }
-
-    pub(super) fn initial_home_recheck_enabled(&self, sandbox: &Sandbox, attempt: u32) -> bool {
-        initial_home_recheck_enabled(
-            sandbox,
-            self.config.native_home_readiness_recheck_enabled,
-            self.config.native_create_retry_enabled,
-            attempt,
-        )
-    }
-
-    pub(super) fn cold_home_failure(
-        &self,
-        sandbox: &Sandbox,
-        ctx: &OperationContext,
-        observed: layer3_adapter::AdapterError,
-        started: tokio::time::Instant,
-    ) -> PhaseBError {
-        use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
-        let pending = matches!(
-            &observed,
-            layer3_adapter::AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)
-        );
-        let failure = super::native_create::provider_failure(ctx, observed);
-        if !matches!(failure, PhaseBError::RetryAfter(_))
-            || initial_native_home(sandbox).is_none_or(|home| home.receipt.is_some())
-        {
-            return failure;
-        }
-        // Mint can still be in flight after the observation. Carry the due
-        // instant across the join so mint latency cannot extend the delay.
-        let class = pending
-            .then(|| self.initial_native_retry_class(sandbox, ctx.attempt))
-            .flatten();
-        let ready_at = if class.is_some() {
-            tokio::time::Instant::now() + self.config.retry_delay.min(Duration::from_secs(1))
-        } else {
-            started + self.config.retry_delay
-        };
-        PhaseBError::RetryNativeHomeAt { ready_at, class }
-    }
-
-    pub(super) fn initial_native_retry_class(
-        &self,
-        sandbox: &Sandbox,
-        attempt: u32,
-    ) -> Option<&'static str> {
-        initial_native_retry_class(sandbox, self.config.native_create_retry_enabled, attempt)
     }
 
     #[cfg(test)]
