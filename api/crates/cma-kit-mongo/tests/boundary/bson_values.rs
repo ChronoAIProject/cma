@@ -51,6 +51,10 @@ fn a_stored_record_needs_its_exact_version_and_aggregate() {
         Err("unsupported document schema version 2".into())
     );
     assert_eq!(
+        read_record::<Record>(&doc! {"document_schema_version": 2}, 3),
+        Err("unsupported document schema version 2".into())
+    );
+    assert_eq!(
         read_record::<Record>(&doc! {"document_schema_version": 3}, 3),
         Err("stored document has no aggregate record".into())
     );
