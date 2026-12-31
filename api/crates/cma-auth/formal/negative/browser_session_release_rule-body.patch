@@ -1,10 +1,7 @@
 --- a/src/standing_rules.rs
 +++ b/src/standing_rules.rs
-@@ -725,4 +725,4 @@
+@@ -725,3 +725,3 @@
          Some((request, None)) => BrowserSessionRelease::Request(request),
 -        Some((request, Some(receipt))) => BrowserSessionRelease::WithReceipt { request, receipt },
--    }
--}
 +        Some((request, Some(_))) => BrowserSessionRelease::Request(request),
-+    }
-+}
+     }
