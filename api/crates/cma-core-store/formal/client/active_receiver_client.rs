@@ -1,6 +1,6 @@
+use cma_core_store::work_claim_authority::rules::StoredValue;
 use cma_core_store::work_schema::active_receiver::rules::*;
 use cma_sandbox_domain::status::SandboxStatus;
-use cma_core_store::work_claim_authority::rules::StoredValue;
 use vstd::prelude::*;
 
 verus! {
