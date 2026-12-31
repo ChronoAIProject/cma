@@ -2,7 +2,10 @@
 use super::idempotency::IdempotencyKey;
 use super::transfer_budget::TransferBudget;
 use crate::{
-    attachment_upload_rules::{attachment_body_complete, attachment_chunk, AttachmentChunk},
+    attachment_upload_rules::{
+        attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
+        AttachmentChunk, AttachmentLengthRefusal,
+    },
     AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential,
 };
 use axum::{
@@ -111,10 +114,14 @@ pub(crate) async fn upload(
         return AttachmentProblem(AttachmentError::Invalid).into_response();
     }
     let expected = match single_header(&headers, header::CONTENT_LENGTH) {
-        Ok(Some(v)) => match v.parse::<usize>() {
-            Ok(n) if n <= MAX_ATTACHMENT_BYTES => Some(n),
-            Ok(_) => return AttachmentProblem(AttachmentError::TooLarge).into_response(),
-            Err(_) => return AttachmentProblem(AttachmentError::Invalid).into_response(),
+        Ok(Some(v)) => match attachment_declared_length(MAX_ATTACHMENT_BYTES, v.parse::<usize>()) {
+            Ok(length) => Some(length),
+            Err(AttachmentLengthRefusal::TooLarge) => {
+                return AttachmentProblem(AttachmentError::TooLarge).into_response();
+            }
+            Err(AttachmentLengthRefusal::Invalid) => {
+                return AttachmentProblem(AttachmentError::Invalid).into_response();
+            }
         },
         Ok(None) => body
             .size_hint()
@@ -177,16 +184,15 @@ pub(crate) async fn upload(
         Err(e) => AttachmentProblem(e).into_response(),
     }
 }
+// formal: core — Refuse a repeated field before decoding and retain the first observed value. | attachment_upload_rules::attachment_header
 fn single_header(
     headers: &HeaderMap,
     name: header::HeaderName,
 ) -> Result<Option<&str>, AttachmentProblem> {
     let mut values = headers.get_all(name).iter();
-    let value = values.next();
-    if values.next().is_some() {
-        return Err(AttachmentProblem(AttachmentError::Invalid));
-    }
-    value
+    let first = values.next();
+    attachment_header(first, values.next().is_some())
+        .map_err(|()| AttachmentProblem(AttachmentError::Invalid))?
         .map(|v| {
             v.to_str()
                 .map_err(|_| AttachmentProblem(AttachmentError::Invalid))

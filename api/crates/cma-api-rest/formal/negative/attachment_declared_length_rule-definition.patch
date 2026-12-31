@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -35,3 +35,3 @@
+     &&& match result {
+-        Ok(length) => parsed == Ok(length) && length <= limit,
++        Ok(length) => length <= limit,
+         Err(_) => true,

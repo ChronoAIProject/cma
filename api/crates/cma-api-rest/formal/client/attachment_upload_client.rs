@@ -1,5 +1,6 @@
 use cma_api_rest::attachment_upload_rules::{
-    attachment_body_complete, attachment_chunk,
+    attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
+    AttachmentLengthRefusal,
 };
 use vstd::prelude::*;
 
@@ -23,6 +24,23 @@ pub fn check_attachment_body_complete(received: usize) {
     let empty = attachment_body_complete(Some(0), 0);
     let unexpected = attachment_body_complete(Some(0), 1);
     assert(full && unspecified && empty && !unexpected);
+}
+
+pub fn check_attachment_header(value: u8) {
+    let duplicate = attachment_header(Some(value), true);
+    assert(duplicate == Err(())); // checks attachment_header_rule with attachment_upload_client::check_attachment_header in agent_attachment_header_preserves_presence_and_refuses_repetition
+    let single = attachment_header(Some(value), false);
+    let absent = attachment_header::<u8>(None, false);
+    assert(single == Ok(Some(value)) && absent == Ok(None));
+}
+
+pub fn check_attachment_declared_length() {
+    let malformed = attachment_declared_length(8, Err(1u8));
+    let exact = attachment_declared_length::<u8>(8, Ok(8));
+    let above = attachment_declared_length::<u8>(8, Ok(9));
+    assert(exact == Ok(8)); // checks attachment_declared_length_rule with attachment_upload_client::check_attachment_declared_length in agent_attachment_declared_length_preserves_parse_and_limit_refusals
+    assert(malformed == Err(AttachmentLengthRefusal::Invalid)
+        && above == Err(AttachmentLengthRefusal::TooLarge));
 }
 
 }

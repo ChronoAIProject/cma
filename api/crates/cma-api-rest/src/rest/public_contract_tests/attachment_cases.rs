@@ -89,3 +89,62 @@ async fn attachment_route_accepts_binary_above_the_ordinary_body_limit_and_enfor
         }
     }
 }
+
+#[tokio::test]
+async fn attachment_upload_refuses_invalid_header_observations_before_admission() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{header, HeaderValue, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let scenario = scenario("attachment_exact_length").await.unwrap();
+    let oversized = HeaderValue::from_str(&(MAX_ATTACHMENT_BYTES + 1).to_string()).unwrap();
+    let cases = [
+        (
+            HeaderValue::from_static("abc"),
+            None,
+            StatusCode::BAD_REQUEST,
+            "invalid_attachment",
+        ),
+        (
+            oversized.clone(),
+            Some(HeaderValue::from_static("11")),
+            StatusCode::BAD_REQUEST,
+            "invalid_attachment",
+        ),
+        (
+            oversized,
+            None,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "attachment_too_large",
+        ),
+    ];
+    for (first, repeated, status, code) in cases {
+        let mut request =
+            Request::post("/api/v1/agents/agt_shared_read/attachments?name=binary.dat")
+                .header("idempotency-key", "header-refusal")
+                .header("content-type", "application/octet-stream")
+                .body(Body::from("owner file\n"))
+                .unwrap();
+        request
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, first);
+        if let Some(value) = repeated {
+            request.headers_mut().append(header::CONTENT_LENGTH, value);
+        }
+        request
+            .extensions_mut()
+            .insert(crate::AuthenticatedSubject(layer2_core::SubjectId(
+                "owner-a".into(),
+            )));
+        request
+            .extensions_mut()
+            .insert(scenario.authorization.clone());
+        let response = scenario.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], code);
+    }
+}

@@ -39,3 +39,32 @@ pub fn attachment_body_complete(declared: Option<usize>, received: usize) -> boo
         None => true,
     }
 }
+
+/// A duplicate header is refused before the first value is interpreted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_header_rule(first, repeated, result)))]
+pub fn attachment_header<T>(first: Option<T>, repeated: bool) -> Result<Option<T>, ()> {
+    if repeated {
+        Err(())
+    } else {
+        Ok(first)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AttachmentLengthRefusal {
+    Invalid,
+    TooLarge,
+}
+
+/// A parsed explicit length is usable only within the attachment limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_declared_length_rule(limit, parsed, result)))]
+pub fn attachment_declared_length<E>(
+    limit: usize,
+    parsed: Result<usize, E>,
+) -> Result<usize, AttachmentLengthRefusal> {
+    match parsed {
+        Err(_) => Err(AttachmentLengthRefusal::Invalid),
+        Ok(length) if length > limit => Err(AttachmentLengthRefusal::TooLarge),
+        Ok(length) => Ok(length),
+    }
+}

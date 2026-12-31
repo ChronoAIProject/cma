@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -45,3 +45,3 @@
+ pub fn attachment_header<T>(first: Option<T>, repeated: bool) -> Result<Option<T>, ()> {
+-    if repeated {
++    if !repeated {
+         Err(())

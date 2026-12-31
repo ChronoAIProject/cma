@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    &&& (result.is_err() <==> repeated)
++    &&& (result.is_err() ==> repeated)
+     &&& (result.is_ok() ==> result == Ok(first))

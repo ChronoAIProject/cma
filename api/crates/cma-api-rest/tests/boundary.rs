@@ -2535,3 +2535,39 @@ fn agent_attachment_body_requires_the_exact_declared_length() {
     assert!(attachment_body_complete(Some(0), 0));
     assert!(!attachment_body_complete(Some(0), 1));
 }
+
+#[test]
+fn agent_attachment_header_preserves_presence_and_refuses_repetition() {
+    use cma_api_rest::attachment_upload_rules::attachment_header;
+
+    assert_eq!(attachment_header(Some("original"), true), Err(()));
+    assert_eq!(
+        attachment_header(Some("original"), false),
+        Ok(Some("original"))
+    );
+    assert_eq!(attachment_header::<&str>(None, false), Ok(None));
+}
+
+#[test]
+fn agent_attachment_declared_length_preserves_parse_and_limit_refusals() {
+    use cma_api_rest::attachment_upload_rules::{
+        attachment_declared_length, AttachmentLengthRefusal,
+    };
+
+    assert!(matches!(
+        attachment_declared_length(8, Err("invalid number")),
+        Err(AttachmentLengthRefusal::Invalid)
+    ));
+    assert!(matches!(
+        attachment_declared_length::<&str>(8, Ok(0)),
+        Ok(0)
+    ));
+    assert!(matches!(
+        attachment_declared_length::<&str>(8, Ok(8)),
+        Ok(8)
+    ));
+    assert!(matches!(
+        attachment_declared_length::<&str>(8, Ok(9)),
+        Err(AttachmentLengthRefusal::TooLarge)
+    ));
+}

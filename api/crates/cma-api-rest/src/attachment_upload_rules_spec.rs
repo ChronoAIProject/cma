@@ -19,4 +19,23 @@ pub open spec fn attachment_body_complete_rule(
     result <==> (declared.is_none() || declared == Some(received))
 }
 
+pub open spec fn attachment_header_rule<T>(
+    first: Option<T>, repeated: bool, result: Result<Option<T>, ()>,
+) -> bool {
+    &&& (result.is_err() <==> repeated)
+    &&& (result.is_ok() ==> result == Ok(first))
+}
+
+pub open spec fn attachment_declared_length_rule<E>(
+    limit: usize, parsed: Result<usize, E>, result: Result<usize, AttachmentLengthRefusal>,
+) -> bool {
+    &&& ((result == Err(AttachmentLengthRefusal::Invalid)) <==> parsed.is_err())
+    &&& ((result == Err(AttachmentLengthRefusal::TooLarge))
+        <==> (if let Ok(length) = parsed { length > limit } else { false }))
+    &&& match result {
+        Ok(length) => parsed == Ok(length) && length <= limit,
+        Err(_) => true,
+    }
+}
+
 }

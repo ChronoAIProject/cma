@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -67,3 +67,3 @@
+         Ok(length) if length > limit => Err(AttachmentLengthRefusal::TooLarge),
+-        Ok(length) => Ok(length),
++        Ok(length) => Ok(length.saturating_sub(1)),
+     }
