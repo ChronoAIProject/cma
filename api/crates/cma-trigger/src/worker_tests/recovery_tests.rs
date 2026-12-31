@@ -938,6 +938,30 @@ async fn service_grant_repair_refuses_unlisted_and_crossed_service_evidence() {
         }
         assert_eq!(*calls.lock().unwrap(), expected);
         assert_eq!(harness.driver.calls().len(), 1);
+        if listed {
+            let service = stored.requirements.services[0].service.clone();
+            let requirement = ServiceRequirement {
+                service: service.clone(),
+                state: ServiceRequirementState::Satisfied,
+            };
+            harness
+                .driver
+                .set_next_requirements(vec![requirement.clone(), requirement]);
+            calls.lock().unwrap().clear();
+            harness.run(3).await;
+            assert_eq!(
+                *calls.lock().unwrap(),
+                [WorkerCall::ReadRequirements(
+                    stored.owner,
+                    vec![service.clone()]
+                )],
+            );
+            assert_eq!(
+                harness.launch().blocked_reason,
+                Some(LaunchBlockedReason::ConnectionRequired { service }),
+            );
+            assert_eq!(harness.driver.calls().len(), 1);
+        }
     }
 }
 

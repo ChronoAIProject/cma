@@ -2642,14 +2642,16 @@ pub enum WorkerServiceRepair<T> {
 
 // Rule — Only the exact satisfied service can authorize repair. Keep the exact unmet status of a matching service.
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_service_repair_observation_result(service, observed, action)))]
-pub fn worker_service_repair_observation<T>(
+pub fn worker_service_repair_observation<T: Copy>(
     service: &str,
-    observed: Option<(&str, WorkerServiceStatus<T>)>,
+    observed: &[(&str, WorkerServiceStatus<T>)],
 ) -> WorkerServiceRepair<T> {
-    match observed {
-        Some((id, WorkerServiceStatus::Satisfied)) if id == service => WorkerServiceRepair::Repair,
-        Some((id, WorkerServiceStatus::Unmet(state))) if id == service => WorkerServiceRepair::Block(Some(state)),
-        _ => WorkerServiceRepair::Block(None),
+    if observed.len() != 1 || observed[0].0 != service {
+        return WorkerServiceRepair::Block(None);
+    }
+    match observed[0].1 {
+        WorkerServiceStatus::Satisfied => WorkerServiceRepair::Repair,
+        WorkerServiceStatus::Unmet(state) => WorkerServiceRepair::Block(Some(state)),
     }
 }
 

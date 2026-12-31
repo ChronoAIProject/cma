@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2545,3 +2545,3 @@
-     match observed {
--        Some((id, WorkerServiceStatus::Satisfied)) if id == service => WorkerServiceRepair::Repair,
-+        Some((_, WorkerServiceStatus::Satisfied)) => WorkerServiceRepair::Repair,
-         Some((id, WorkerServiceStatus::Unmet(state))) if id == service => WorkerServiceRepair::Block(Some(state)),
+@@ -2648,3 +2648,3 @@
+ ) -> WorkerServiceRepair<T> {
+-    if observed.len() != 1 || observed[0].0 != service {
++    if observed.len() != 1 {
+         return WorkerServiceRepair::Block(None);

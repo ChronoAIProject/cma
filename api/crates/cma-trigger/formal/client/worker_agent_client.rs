@@ -267,17 +267,17 @@ pub fn check_worker_service_repair_scope() {
     assert(!absent);
 }
 
-pub fn check_worker_service_repair_observation(service: &str, observed: Option<(&str, WorkerServiceStatus<u32>)>) {
+pub fn check_worker_service_repair_observation(service: &str, observed: &[(&str, WorkerServiceStatus<u32>)]) {
     proof {
         reveal_strlit("source-control");
         reveal_strlit("other");
     }
-    let crossed = worker_service_repair_observation::<u32>("source-control", Some(("other", WorkerServiceStatus::Satisfied)));
+    let crossed = worker_service_repair_observation::<u32>("source-control", &[("other", WorkerServiceStatus::Satisfied)]);
     let action = worker_service_repair_observation(service, observed);
-    assert(crossed == WorkerServiceRepair::Block(None) && (action is Repair ==> observed is Some && (observed->0).0@ == service@ && (observed->0).1 is Satisfied)); // checks worker_service_repair_observation_result with check_worker_service_repair_observation in sandbox_service_repair_preserves_only_the_matching_observation
-    let original = worker_service_repair_observation::<u32>("source-control", Some(("source-control", WorkerServiceStatus::Satisfied)));
+    assert(crossed == WorkerServiceRepair::Block(None) && (action is Repair ==> observed@.len() == 1 && observed@[0].0@ == service@ && observed@[0].1 is Satisfied)); // checks worker_service_repair_observation_result with check_worker_service_repair_observation in sandbox_service_repair_preserves_only_the_matching_observation
+    let original = worker_service_repair_observation::<u32>("source-control", &[("source-control", WorkerServiceStatus::Satisfied)]);
     assert(original is Repair);
-    let unmet = worker_service_repair_observation("source-control", Some(("source-control", WorkerServiceStatus::Unmet(23u32))));
+    let unmet = worker_service_repair_observation("source-control", &[("source-control", WorkerServiceStatus::Unmet(23u32))]);
     assert(unmet == WorkerServiceRepair::Block(Some(23)));
 }
 

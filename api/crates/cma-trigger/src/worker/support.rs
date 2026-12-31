@@ -1,7 +1,8 @@
 use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_effect_result_id,
-    worker_fence, worker_origin_text_allowed, FailureDisposition, FrozenProfileObservation,
-    WorkerEffectKind,
+    worker_fence, worker_origin_text_allowed, worker_service_repair_observation,
+    FailureDisposition, FrozenProfileObservation, WorkerEffectKind, WorkerServiceRepair,
+    WorkerServiceStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -9,7 +10,8 @@ use std::time::{Duration, SystemTime};
 use layer2_core::profiles::content_digest;
 use layer2_core::trigger_domain::{
     Launch, LaunchCommit, LaunchEffectState, LaunchEventKind, LaunchState, ResolvedResource,
-    ResolvedTriggerProfiles, TriggerRevision, TriggerTarget, MAX_LAUNCH_RETRY_DELAY_SECONDS,
+    ResolvedTriggerProfiles, ServiceRequirement, ServiceRequirementState, TriggerRevision,
+    TriggerTarget, MAX_LAUNCH_RETRY_DELAY_SECONDS,
 };
 use layer2_core::{rfc3339_at, AgentId, Authorization, Caller, Capability, SandboxId, WorkspaceId};
 
@@ -26,6 +28,24 @@ pub(super) fn resource_assignment<T>(
         ResolvedResource::Reused(id) => WorkerResourceAssignment::Reused(id),
         ResolvedResource::Created(id) => WorkerResourceAssignment::Created(id),
     }
+}
+
+// formal: core — Observe the exact returned IDs and service states before authorizing a refresh. | rules::worker_service_repair_observation
+pub(super) fn service_requirement_observation(
+    requested: &str,
+    requirements: &[ServiceRequirement],
+) -> WorkerServiceRepair<ServiceRequirementState> {
+    let observed = requirements
+        .iter()
+        .map(|requirement| {
+            let status = match requirement.state {
+                ServiceRequirementState::Satisfied => WorkerServiceStatus::Satisfied,
+                unmet => WorkerServiceStatus::Unmet(unmet),
+            };
+            (requirement.service.as_str(), status)
+        })
+        .collect::<Vec<_>>();
+    worker_service_repair_observation(requested, &observed)
 }
 
 pub(super) struct FrozenLaunchContext {

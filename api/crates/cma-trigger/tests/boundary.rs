@@ -2712,23 +2712,30 @@ fn sandbox_service_repair_preserves_only_the_matching_observation() {
     use WorkerServiceStatus::{Satisfied, Unmet};
     let service = "source-control";
     assert_eq!(
-        worker_service_repair_observation::<u32>(service, Some((service, Satisfied))),
+        worker_service_repair_observation::<u32>(service, &[(service, Satisfied)]),
         Repair
     );
     assert_eq!(
-        worker_service_repair_observation::<u32>(service, Some(("other", Satisfied))),
+        worker_service_repair_observation::<u32>(service, &[("other", Satisfied)]),
         Block(None)
     );
     assert_eq!(
-        worker_service_repair_observation(service, Some((service, Unmet(23u32)))),
+        worker_service_repair_observation(service, &[(service, Unmet(23u32))]),
         Block(Some(23))
     );
     assert_eq!(
-        worker_service_repair_observation(service, Some(("other", Unmet(23u32)))),
+        worker_service_repair_observation(service, &[("other", Unmet(23u32))]),
         Block(None)
     );
     assert_eq!(
-        worker_service_repair_observation::<u32>(service, None),
+        worker_service_repair_observation::<u32>(service, &[]),
+        Block(None)
+    );
+    assert_eq!(
+        worker_service_repair_observation::<u32>(
+            service,
+            &[(service, Satisfied), (service, Satisfied)]
+        ),
         Block(None)
     );
 }

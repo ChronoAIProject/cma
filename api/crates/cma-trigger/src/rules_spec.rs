@@ -881,13 +881,13 @@ pub open spec fn worker_service_repair_scope_result(service: &str, required: &[&
 }
 
 pub open spec fn worker_service_repair_observation_result<T>(
-    service: &str, observed: Option<(&str, WorkerServiceStatus<T>)>, action: WorkerServiceRepair<T>,
+    service: &str, observed: &[(&str, WorkerServiceStatus<T>)], action: WorkerServiceRepair<T>,
 ) -> bool {
-    let exact = observed is Some && (observed->0).0@ == service@;
-    &&& (action is Repair) == (exact && (observed->0).1 is Satisfied)
+    let exact = observed@.len() == 1 && observed@[0].0@ == service@;
+    &&& (action is Repair) == (exact && observed@[0].1 is Satisfied)
     &&& !exact ==> action == WorkerServiceRepair::Block(None)
-    &&& match observed {
-        Some((_, WorkerServiceStatus::Unmet(state))) => exact ==> action == WorkerServiceRepair::Block(Some(state)),
+    &&& match observed@[0].1 {
+        WorkerServiceStatus::Unmet(state) => exact ==> action == WorkerServiceRepair::Block(Some(state)),
         _ => true,
     }
 }

@@ -7,10 +7,10 @@ use layer2_core::trigger_domain::{
     ServiceRequirementState,
 };
 
-use crate::rules::{boundary_action, BoundaryAction, LaunchBlock};
+use crate::rules::{boundary_action, BoundaryAction, LaunchBlock, WorkerServiceRepair};
 
 use super::driver::LaunchResourceError;
-use super::support::domain_error;
+use super::support::{domain_error, service_requirement_observation};
 use super::{LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -62,27 +62,28 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Use only one matching service observation before resuming or reblocking the Launch. | rules::worker_service_repair_observation
     async fn refresh_connection_block(
         &self,
         launch: Launch,
         service: layer2_core::ServiceId,
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
-        let state = match self
+        let observed = match self
             .resources
             .requirements(&launch.owner, std::slice::from_ref(&service))
             .await
         {
-            Ok(requirements) if matches!(requirements.as_slice(), [requirement] if requirement.service == service) => {
-                requirements[0].state
-            }
-            Ok(_) => {
-                tracing::error!(
-                    launch_id = %launch.id,
-                    service = %service,
-                    "service requirement refresh crossed its requested boundary"
-                );
-                ServiceRequirementState::Unknown
+            Ok(requirements) => {
+                let observed = service_requirement_observation(service.as_str(), &requirements);
+                if matches!(observed, WorkerServiceRepair::Block(None)) {
+                    tracing::error!(
+                        launch_id = %launch.id,
+                        service = %service,
+                        "service requirement refresh crossed its requested boundary"
+                    );
+                }
+                observed
             }
             Err(error) => {
                 tracing::warn!(
@@ -91,7 +92,13 @@ impl LaunchWorker {
                     error = %error,
                     "service requirement refresh failed"
                 );
-                ServiceRequirementState::Unknown
+                WorkerServiceRepair::Block(None)
+            }
+        };
+        let (resume, state) = match observed {
+            WorkerServiceRepair::Repair => (true, ServiceRequirementState::Satisfied),
+            WorkerServiceRepair::Block(state) => {
+                (false, state.unwrap_or(ServiceRequirementState::Unknown))
             }
         };
         let refresh = Some(LaunchRequirementRefresh {
@@ -100,7 +107,7 @@ impl LaunchWorker {
             checked_at: rfc3339_at(now),
         });
         let reason = LaunchBlockedReason::ConnectionRequired { service };
-        if state == ServiceRequirementState::Satisfied {
+        if resume {
             self.resume(launch, reason, refresh, now).await.map(Some)
         } else {
             self.block(launch, reason, refresh, now).await?;

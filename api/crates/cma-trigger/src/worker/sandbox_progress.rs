@@ -13,14 +13,16 @@ use layer2_core::trigger_domain::{
 use crate::rules::{
     discovered_workspace_target, launch_resource_identity_matches, worker_agent_readback,
     worker_discover_workspace, worker_sandbox_origin, worker_sandbox_profile_matches,
-    worker_sandbox_read_deferred, worker_service_repair_allowed, worker_service_repair_observation,
-    worker_wait_sandbox_progress, worker_workspace_origin, worker_workspace_profile_matches,
-    DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, SandboxOriginView,
-    SandboxProfileView, WaitSandboxProgress, WorkerServiceRepair, WorkerServiceStatus,
+    worker_sandbox_read_deferred, worker_service_repair_allowed, worker_wait_sandbox_progress,
+    worker_workspace_origin, worker_workspace_profile_matches, DiscoveredWorkspaceTarget,
+    LaunchProfilePin, LaunchResourceIdentity, SandboxOriginView, SandboxProfileView,
+    WaitSandboxProgress, WorkerServiceRepair,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::support::{domain_error, missing_resource, resource_assignment};
+use super::support::{
+    domain_error, missing_resource, resource_assignment, service_requirement_observation,
+};
 use super::workspace::{profile_view, workspace_origin_view};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
@@ -98,27 +100,18 @@ impl LaunchWorker {
                 .settle_resource_failure(launch, invalid_service_failure(), now)
                 .await;
         }
-        let observed = self
+        let action = match self
             .resources
             .requirements(&launch.owner, std::slice::from_ref(&service))
-            .await;
-        let observation = match &observed {
-            Ok(requirements) => match requirements.as_slice() {
-                [requirement] => Some((
-                    requirement.service.as_str(),
-                    match requirement.state {
-                        ServiceRequirementState::Satisfied => WorkerServiceStatus::Satisfied,
-                        unmet => WorkerServiceStatus::Unmet(unmet),
-                    },
-                )),
-                _ => None,
-            },
+            .await
+        {
+            Ok(requirements) => service_requirement_observation(service.as_str(), &requirements),
             Err(error) => {
                 tracing::warn!(launch_id = %launch.id, error = %error, "Sandbox service grant refresh failed");
-                None
+                WorkerServiceRepair::Block(None)
             }
         };
-        match worker_service_repair_observation(service.as_str(), observation) {
+        match action {
             WorkerServiceRepair::Repair => {
                 let (caller, _) = self.caller(&launch);
                 let id = sandbox.id.clone();
