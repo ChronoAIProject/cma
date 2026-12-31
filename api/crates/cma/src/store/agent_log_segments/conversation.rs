@@ -508,8 +508,6 @@ use cma_core_store::agent_log_segments::{
     conversation::{identity, prepare_mutation, result_digest},
     writer_plan::AppendCapacity,
 };
-#[cfg(test)]
-use mongodb::bson::doc;
 
 #[cfg(test)]
 #[path = "conversation_tests.rs"]

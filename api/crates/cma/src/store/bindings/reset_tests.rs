@@ -1,4 +1,3 @@
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 include!("gateway_reset_tests.rs");
 use layer2_core::{

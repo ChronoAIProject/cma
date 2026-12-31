@@ -432,8 +432,11 @@ pub(crate) mod transaction_terminal {
         box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
         session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
         AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
-        QuarantinedSession, TerminalSession,
+        QuarantinedSession,
     };
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     pub(crate) use cma_core_store::transaction_terminal::guarded::{

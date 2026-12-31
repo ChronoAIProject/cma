@@ -229,8 +229,8 @@ pub(in crate::store) mod writer_reconcile {
 pub(in crate::store) use cma_core_store::agent_log_segments::RECOVERY_WORK;
 pub(in crate::store) use cma_core_store::agent_log_segments::{
     audit_command, incarnation, incarnation_fields, publication, read_format,
-    require_agent_version, valid_digest, validate_identity, Head, Seal, SegmentCollections, AUDITS,
-    COLLECTIONS, EVIDENCE, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
+    require_agent_version, valid_digest, Head, Seal, SegmentCollections, AUDITS, COLLECTIONS,
+    EVIDENCE, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
 };
 #[cfg(test)]
 pub(in crate::store) use cma_core_store::agent_log_segments::{FORMAT, MAX_ENTRIES, MAX_SEQUENCE};

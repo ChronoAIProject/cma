@@ -13,9 +13,8 @@ pub(crate) use admitted::ActiveReceiverPurpose;
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 pub(super) use envelope::{
     add_runtime_generation, for_collection, query, read, require, runtime_generation_matches,
-    sandbox_version, take_record, version, versions, MANAGED_MACHINE_ORIGIN_VERSION,
-    PREPARED_VERSION, RENEWED_VERSION, RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION,
-    SANDBOX_VERSIONS,
+    sandbox_version, take_record, versions, MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION,
+    RENEWED_VERSION, RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION, SANDBOX_VERSIONS,
 };
 
 pub(super) mod admitted;

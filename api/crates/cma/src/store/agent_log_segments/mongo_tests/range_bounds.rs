@@ -82,7 +82,7 @@ async fn source_bound_probes_share_the_captured_page_snapshot() {
     let (agent, entries) = segmented(&store, 3).await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let captured = PreparedIntegrity
-        .read_head(&store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await
         .unwrap()
         .unwrap();
