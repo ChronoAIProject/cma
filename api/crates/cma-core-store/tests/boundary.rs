@@ -731,3 +731,6 @@ mod exclusive_sessions;
 
 #[path = "boundary/control_records.rs"]
 mod control_records;
+
+#[path = "boundary/sandbox_record_fields.rs"]
+mod sandbox_record_fields;

@@ -12,7 +12,7 @@ pub mod failed_admission;
 pub mod inactivity_precheck;
 pub mod legacy_sessions;
 pub mod operation_readback;
-mod records;
+pub mod records;
 pub mod retirement_child_fence;
 pub mod retirement_credential_marker;
 pub mod retirement_receipt;
