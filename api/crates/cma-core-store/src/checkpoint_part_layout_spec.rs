@@ -28,21 +28,4 @@ pub open spec fn checkpoint_part_size_rule(raw: Seq<u8>, maximum: u64, size: Opt
     }
 }
 
-proof fn part_size_prefix_bound(raw: Seq<u8>, length: int)
-    requires 0 <= length <= raw.len(), part_size_digits(raw),
-    ensures 0 <= part_size_decimal(raw.take(length)) <= part_size_decimal(raw),
-    decreases raw.len(),
-{
-    if raw.len() as int == length {
-        assert(raw.take(length) =~= raw);
-        if length > 0 {
-            part_size_prefix_bound(raw.drop_last(), length - 1);
-        }
-    } else {
-        part_size_prefix_bound(raw.drop_last(), length);
-        part_size_prefix_bound(raw.drop_last(), raw.len() - 1);
-        assert(raw.drop_last().take(length) =~= raw.take(length));
-    }
-}
-
 }
