@@ -284,6 +284,8 @@ items = [
     "status::WorktreeStatus::Removing",
     "status::WorktreeStatus::name",
     "status::WorktreeStatus::transition",
+    "status::sandbox_status_form",
+    "status::stored_sandbox_status",
 ]
 
 [[package.metadata.cma.does]]
