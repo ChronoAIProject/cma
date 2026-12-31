@@ -1,17 +1,61 @@
-use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
+use cma_sandbox_domain::workspace_bootstrap::*;
 use cma_sandbox_ops::agent_worker::restart_rules::*;
+use cma_sandbox_ops::operation_rules::{cleanup_retry_custody, CleanupObservation};
 use cma_sandbox_ops::workspace_worker::authority_rules::*;
+use std::cmp::Ordering;
 
 verus! {
 
-pub fn check_workspace_effect_deadline_rule(executing: bool, deadline: i64) {
-    let result = workspace_effect_deadline(executing, deadline);
-    assert(result.is_some() ==> executing && result.unwrap() as int == deadline as int); // checks workspace_effect_deadline_rule with check_workspace_effect_deadline_rule in worker_custody::workspace_effect_deadline_rule
-    let ready = workspace_effect_deadline(true, 10);
+pub fn check_cleanup_retry_custody_rule(lease: &ActiveOpLease)
+    requires
+        lease_facts(lease).1 is DeleteAgent,
+        lease_facts(lease).7 is Executing,
+        lease_facts(lease).2 > 0,
+{
+    let observed = lease.observe();
+    let holder = observed.owner;
+    let current = CleanupObservation {
+        status: AgentStatus::Deleting,
+        lease: Some(lease),
+        fence: observed.fence,
+        revision: 9,
+        last_sequence: 11,
+    };
+    let stale = CleanupObservation { fence: 0, ..current };
+    let refused = cleanup_retry_custody(stale, current, holder, Some(Ordering::Less));
+    assert(!refused); // checks cleanup_retry_custody_rule with check_cleanup_retry_custody_rule in worker_custody::cleanup_retries_only_an_exact_current_authority
+    let allowed = cleanup_retry_custody(current, current, holder, Some(Ordering::Less));
+    assert(allowed);
+    let expired = cleanup_retry_custody(current, current, holder, Some(Ordering::Equal));
+    assert(!expired);
+    let absent = CleanupObservation { lease: None, ..current };
+    let missing = cleanup_retry_custody(current, absent, holder, Some(Ordering::Less));
+    assert(!missing);
+    let wrong_stage = CleanupObservation { status: AgentStatus::Stopped, ..current };
+    let displaced = cleanup_retry_custody(current, wrong_stage, holder, Some(Ordering::Less));
+    assert(!displaced);
+}
+
+pub fn check_workspace_effect_deadline_rule(phase: OpExecPhase, deadline: i64) {
+    let result = workspace_effect_deadline(phase, deadline);
+    assert(result.is_some() ==> phase == OpExecPhase::Executing && result.unwrap() as int == deadline as int); // checks workspace_effect_deadline_rule with check_workspace_effect_deadline_rule in worker_custody::workspace_effect_deadline_rule
+    let ready = workspace_effect_deadline(OpExecPhase::Executing, 10);
     assert(ready == Some(10));
-    let refused = workspace_effect_deadline(false, 10);
+    let refused = workspace_effect_deadline(OpExecPhase::FencingRollback, 10);
     assert(refused.is_none());
+}
+
+pub fn check_workspace_remaining_budget_rule(deadline_ms: u64, sample: Result<u128, u128>) {
+    let result = workspace_remaining_budget(deadline_ms, sample);
+    assert(match sample { Ok(elapsed) => result.is_some() == (elapsed <= deadline_ms as int * 1_000_000), Err(_) => true }); // checks workspace_remaining_budget_rule with check_workspace_remaining_budget_rule in worker_custody::workspace_budget_preserves_clock_boundary
+    let equal = workspace_remaining_budget(3, Ok(3_000_000));
+    assert(equal == Some((0, 0)));
+    let late = workspace_remaining_budget(3, Ok(3_000_001));
+    assert(late.is_none());
+    let before = workspace_remaining_budget(3, Err(997_000_009));
+    assert(before == Some((1, 9)));
 }
 
 pub fn check_workspace_claimed_fence_rule(lease: Option<(&str, u64)>, holder: &str) {
@@ -23,37 +67,62 @@ pub fn check_workspace_claimed_fence_rule(lease: Option<(&str, u64)>, holder: &s
     assert(foreign.is_none());
 }
 
-pub fn check_workspace_parent_rule(parent: WorkspaceParent<'_>, sandbox: &str, owner: &str) {
-    let ghost expected = parent.owner;
-    let result = workspace_parent_allows(parent, sandbox, owner);
-    assert(result ==> owner@ == expected@); // checks workspace_parent_rule with check_workspace_parent_rule in worker_custody::workspace_parent_rule
-    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
-    let ready = workspace_parent_allows(parent, "sandbox", "owner");
+pub fn check_workspace_parent_rule(
+    parent: WorkspaceParent<'_>, child: BootstrapWorkspace<'_>, runtime: BootstrapRuntime<'_>,
+) {
+    let ghost expected = parent.bootstrap.owner;
+    let result = workspace_parent_allows(parent, child, runtime);
+    assert(result ==> child.owner@ == expected@); // checks workspace_parent_rule with check_workspace_parent_rule in worker_custody::workspace_parent_rule
+    let bootstrap = BootstrapParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active,
+        lifecycle: None, profiles: &[], credential_delivered: true };
+    let child = BootstrapWorkspace { sandbox_id: "sandbox", owner: "owner", status: WorkspaceStatus::Ready,
+        profile_slot: None, profile_id: "profile", profile_revision: 1, has_work_lease: false, failed: false, removed: false };
+    let supported = WorkspaceParent { bootstrap, capturing_checkpoint: false, archive_verified: None };
+    let ready = workspace_parent_allows(supported, child, runtime);
     assert(ready);
-    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
-    let foreign = workspace_parent_allows(parent, "sandbox", "other");
-    assert(!foreign);
+    let held = WorkspaceParent { bootstrap, capturing_checkpoint: false, archive_verified: Some(false) };
+    let refused = workspace_parent_allows(held, child, runtime);
+    assert(!refused);
+    let provision = WorkspaceParent {
+        bootstrap: BootstrapParent { status: SandboxStatus::Provisioning, ..bootstrap },
+        capturing_checkpoint: false, archive_verified: None,
+    };
+    let nonprofile = workspace_parent_allows(provision, child, runtime);
+    assert(!nonprofile);
 }
 
 pub fn check_workspace_mutation_plan_rule(
-    parent: WorkspaceParent<'_>, sandbox: &str, owner: &str,
-    runtime: Option<(Option<u64>, &str)>, high_water: u64,
+    parent: WorkspaceParent<'_>, child: BootstrapWorkspace<'_>,
+    runtime: Option<(Option<u64>, Option<&str>)>, high_water: u64,
     home: Option<WorkspaceHome<u64, u64>>, fence: u64,
 ) {
-    let ghost original_id = parent.sandbox_id;
+    let ghost original_id = parent.bootstrap.sandbox_id;
     let ghost original_home = home;
-    let plan = workspace_mutation_plan(parent, sandbox, owner, runtime, high_water, home, fence);
+    let plan = workspace_mutation_plan(parent, child, runtime, high_water, home, fence);
     assert(match plan { WorkspaceMutationPlan::Authorized { .. } => original_home.is_some() && !original_home.unwrap().released, _ => true }); // checks workspace_mutation_plan_rule with check_workspace_mutation_plan_rule in worker_custody::workspace_provenance_binds_the_retained_parent
     if let WorkspaceMutationPlan::Authorized { originating_fence, sandbox_id, generation, boot_id, request, receipt } = plan {
         assert(originating_fence == fence && sandbox_id@ == original_id@);
-        assert(runtime.unwrap().1@ == boot_id@ && generation == high_water);
+        assert(runtime.unwrap().1.unwrap()@ == boot_id@ && generation == high_water);
         assert(original_home.unwrap().request == request && original_home.unwrap().receipt == Some(receipt));
     }
-    let active = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active,
-        profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
+    let bootstrap = BootstrapParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active,
+        lifecycle: None, profiles: &[], credential_delivered: true };
+    let child = BootstrapWorkspace { sandbox_id: "sandbox", owner: "owner", status: WorkspaceStatus::Preparing,
+        profile_slot: None, profile_id: "profile", profile_revision: 1, has_work_lease: false, failed: false, removed: false };
+    let active = WorkspaceParent { bootstrap, capturing_checkpoint: false, archive_verified: None };
     let home = WorkspaceHome { request: 3_u64, receipt: Some(4_u64), released: true };
-    let released = workspace_mutation_plan(active, "sandbox", "owner", Some((Some(7), "boot")), 7, Some(home), 9);
+    let released = workspace_mutation_plan(active, child, Some((Some(7), Some("boot"))), 7, Some(home), 9);
     assert(released is NotReady);
+    proof { reveal_strlit("boot"); }
+    let active = WorkspaceParent { bootstrap, capturing_checkpoint: false, archive_verified: None };
+    let home = WorkspaceHome { request: 3_u64, receipt: Some(4_u64), released: false };
+    let authorized = workspace_mutation_plan(active, child, Some((Some(7), Some("boot"))), 7, Some(home), 9);
+    assert(match authorized {
+        WorkspaceMutationPlan::Authorized { originating_fence, sandbox_id, generation, boot_id, request, receipt } =>
+            (originating_fence, sandbox_id@, generation, boot_id@, request, receipt)
+                == (9_u64, "sandbox"@, 7_u64, "boot"@, 3_u64, 4_u64),
+        _ => false,
+    });
 }
 
 pub fn check_workspace_runtime_rule(high: u64, recorded: Option<u64>, boot: Option<&str>) {

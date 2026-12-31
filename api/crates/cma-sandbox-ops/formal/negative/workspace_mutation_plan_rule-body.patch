@@ -1,6 +1,6 @@
 --- a/src/workspace_worker/authority_rules.rs
 +++ b/src/workspace_worker/authority_rules.rs
-@@ -115,3 +115,3 @@
+@@ -129,3 +129,3 @@
              receipt: Some(receipt),
 -            released: false,
 +            released: _,

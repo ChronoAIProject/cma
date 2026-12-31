@@ -1,4 +1,5 @@
 use cma_sandbox_domain::lease::LeaseObservation;
+use cma_sandbox_domain::workspace_bootstrap::BootstrapRuntime;
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::workspace::parent::workspace_parent_operation_matches;
@@ -9,12 +10,15 @@ use cma_sandbox_ops::agent_worker::{
     restart_rules::*,
 };
 use cma_sandbox_ops::workspace_worker::{authority::*, authority_rules::*};
-use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
+use layer2_core::profiles::{
+    WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    retirement_archive::RetirementArchiveRequirement,
     store::{AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt},
-    Sandbox, SandboxStatus, SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
+    Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
 };
 use layer2_core::{SubjectId, WorkspaceId, WorkspaceProfileId};
 use layer3_adapter::{AdapterError, AgentOpenRequest, AgentSlot, RuntimeOptions, RuntimeStatus};
@@ -55,14 +59,88 @@ fn cleanup_retry_refuses_expiry_equality_and_negative_time() {
 }
 
 #[test]
+fn cleanup_retries_only_an_exact_current_authority() {
+    let mut claimed = agent_fixture();
+    claimed.status = layer2_core::sandbox::AgentStatus::Deleting;
+    claimed.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "cleanup".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    ));
+    use cma_sandbox_ops::agent_worker::cleanup_retry::same_cleanup_claim;
+    let now = SystemTime::UNIX_EPOCH + Duration::from_millis(1);
+    let mut current = claimed.clone();
+    current.title = Some("renamed".into());
+    current.updated_at = "2026-09-05T00:00:01Z".into();
+    current.revision += 1;
+    current.conversation.last_seq += 1;
+    current.hydrate_operation_lease(claimed.operation_lease().unwrap().renew(1));
+    assert!(same_cleanup_claim(&claimed, &current, "worker", now));
+    assert!(!same_cleanup_claim(&claimed, &current, "other", now));
+    assert!(!same_cleanup_claim(&current, &claimed, "worker", now));
+
+    let mut stale_fence = claimed.clone();
+    stale_fence.hydrate_operation_fence(2);
+    assert!(!same_cleanup_claim(&stale_fence, &current, "worker", now));
+
+    let mut rolled_back = current.clone();
+    let mut lease = rolled_back.operation_lease().unwrap().clone();
+    lease.phase = OpExecPhase::FencingRollback;
+    rolled_back.hydrate_operation_lease(Some(lease));
+    assert!(!same_cleanup_claim(&claimed, &rolled_back, "worker", now));
+
+    let mut raw_origin_changed = current.clone();
+    let mut lease = serde_json::to_value(raw_origin_changed.operation_lease().unwrap()).unwrap();
+    lease["admitted_fence"] = serde_json::json!(1);
+    raw_origin_changed.hydrate_operation_lease(Some(serde_json::from_value(lease).unwrap()));
+    assert!(!same_cleanup_claim(
+        &claimed,
+        &raw_origin_changed,
+        "worker",
+        now
+    ));
+
+    current.work.attempts += 1;
+    assert!(!same_cleanup_claim(&claimed, &current, "worker", now));
+}
+
+#[test]
 fn workspace_effect_deadline_rule() {
     assert_eq!(
-        workspace_effect_deadline(true, i64::MAX),
+        workspace_effect_deadline(OpExecPhase::Executing, i64::MAX),
         Some(i64::MAX as u64)
     );
-    assert_eq!(workspace_effect_deadline(true, 0), Some(0));
-    assert_eq!(workspace_effect_deadline(true, -1), None);
-    assert_eq!(workspace_effect_deadline(false, 1), None);
+    assert_eq!(
+        workspace_effect_deadline(OpExecPhase::Executing, 0),
+        Some(0)
+    );
+    assert_eq!(workspace_effect_deadline(OpExecPhase::Executing, -1), None);
+    assert_eq!(
+        workspace_effect_deadline(OpExecPhase::FencingRollback, 1),
+        None
+    );
+}
+
+#[test]
+fn workspace_budget_preserves_clock_boundary() {
+    assert_eq!(workspace_remaining_budget(3, Ok(2_999_999)), Some((0, 1)));
+    assert_eq!(workspace_remaining_budget(3, Ok(3_000_000)), Some((0, 0)));
+    assert_eq!(workspace_remaining_budget(3, Ok(3_000_001)), None);
+    assert_eq!(
+        workspace_remaining_budget(3, Err(997_000_009)),
+        Some((1, 9))
+    );
+    assert_eq!(
+        workspace_remaining_budget(0, Err(Duration::MAX.as_nanos())),
+        Some((u64::MAX, 999_999_999))
+    );
+    assert_eq!(
+        workspace_remaining_budget(1, Err(Duration::MAX.as_nanos())),
+        None
+    );
+    assert_eq!(workspace_remaining_budget(u64::MAX, Err(u128::MAX)), None);
 }
 
 #[test]
@@ -90,45 +168,67 @@ fn workspace_claimed_fence_rule() {
 
 #[test]
 fn workspace_parent_rule() {
-    let parent = || WorkspaceParent {
-        sandbox_id: "sandbox",
-        owner: "owner",
-        status: SandboxStatus::Active,
-        profile_bootstrap_ready: false,
-        credential_delivered: true,
-        capturing_checkpoint: false,
-        archive_verified: None,
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut workspace = workspace_fixture(&sandbox);
+    sandbox.profile.content.workspace_profiles = vec![
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_other".into()),
+            revision: workspace.profile.revision,
+        },
+        WorkspaceProfileRef {
+            id: workspace.profile.id.clone(),
+            revision: workspace.profile.revision,
+        },
+    ];
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+    let runtime = BootstrapRuntime {
+        high_water: 7,
+        binding: Some((Some(7), Some("boot"))),
+        home: Some((true, false)),
     };
-    assert!(workspace_parent_allows(parent(), "sandbox", "owner"));
+    fn parent(sandbox: &Sandbox) -> WorkspaceParent<'_> {
+        WorkspaceParent {
+            bootstrap: sandbox.workspace_bootstrap_parent(),
+            capturing_checkpoint: false,
+            archive_verified: None,
+        }
+    }
+    let foreign = Workspace {
+        owner: SubjectId::new("another-owner"),
+        ..workspace.clone()
+    };
+    assert!(workspace_parent_allows(
+        parent(&sandbox),
+        workspace.workspace_bootstrap_child(),
+        runtime
+    ));
     assert!(!workspace_parent_allows(
-        parent(),
-        "sandbox",
-        "another-owner"
+        parent(&sandbox),
+        foreign.workspace_bootstrap_child(),
+        runtime
     ));
     assert!(!workspace_parent_allows(
         WorkspaceParent {
             archive_verified: Some(false),
-            ..parent()
+            ..parent(&sandbox)
         },
-        "sandbox",
-        "owner"
+        workspace.workspace_bootstrap_child(),
+        runtime,
     ));
     assert!(!workspace_parent_allows(
         WorkspaceParent {
             capturing_checkpoint: true,
-            ..parent()
+            ..parent(&sandbox)
         },
-        "sandbox",
-        "owner"
+        workspace.workspace_bootstrap_child(),
+        runtime,
     ));
+    sandbox.status = SandboxStatus::Provisioning;
+    sandbox.origin = SandboxOrigin::Manual;
     assert!(workspace_parent_allows(
-        WorkspaceParent {
-            status: SandboxStatus::Provisioning,
-            profile_bootstrap_ready: true,
-            ..parent()
-        },
-        "sandbox",
-        "owner"
+        parent(&sandbox),
+        workspace.workspace_bootstrap_child(),
+        runtime
     ));
 }
 
@@ -350,6 +450,69 @@ fn workspace_provenance_binds_the_retained_parent() {
     assert!(matches!(
         workspace_mutation_provenance(&workspace, &sandbox, 9),
         Err(SandboxStoreError::SandboxNotReady)
+    ));
+}
+
+#[test]
+fn workspace_provenance_qualifies_the_exact_bootstrap_child() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut workspace = workspace_fixture(&sandbox);
+    sandbox.status = SandboxStatus::Provisioning;
+    sandbox.origin = SandboxOrigin::Lifecycle {
+        operation_id: "start".into(),
+    };
+    sandbox.profile.content.workspace_profiles = vec![
+        WorkspaceProfileRef {
+            id: workspace.profile.id.clone(),
+            revision: workspace.profile.revision + 1,
+        },
+        WorkspaceProfileRef {
+            id: workspace.profile.id.clone(),
+            revision: workspace.profile.revision,
+        },
+    ];
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("create:{}", sandbox.id),
+        MajorOpKind::ClaimPreparedSandbox,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(
+        workspace_mutation_provenance(&workspace, &sandbox, 9)
+            .unwrap()
+            .originating_fence,
+        9
+    );
+
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    assert!(matches!(
+        workspace_mutation_provenance(&workspace, &sandbox, 9),
+        Err(SandboxStoreError::Conflict)
+    ));
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+    lease.op_id = format!("create:{}-other", sandbox.id);
+    sandbox.hydrate_operation_lease(Some(lease));
+    assert!(matches!(
+        workspace_mutation_provenance(&workspace, &sandbox, 9),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    sandbox.status = SandboxStatus::Active;
+    sandbox.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
+        format: 1,
+        operation_id: "00000000-0000-4000-8000-000000000001".into(),
+        plan_sha256: "0".repeat(64),
+        source_sha256: "1".repeat(64),
+        exclusion_sha256: "2".repeat(64),
+        verified: None,
+    });
+    assert!(matches!(
+        workspace_mutation_provenance(&workspace, &sandbox, 9),
+        Err(SandboxStoreError::Conflict)
     ));
 }
 

@@ -1,3 +1,5 @@
+use cma_sandbox_domain::lease::{lease_facts, lease_renews_rule};
+
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -27,6 +29,26 @@ pub open spec fn cleanup_expiry_millis_rule(stored: i64, result: Option<u64>) ->
 pub open spec fn cleanup_lease_rule(holder: &str, owner: &str, fence: u64, current_fence: u64, now_to_expiry: Option<Ordering>, result: bool) -> bool {
     result == (holder@ == owner@ && fence > 0 && fence == current_fence && now_to_expiry == Some(Ordering::Less))
 }
+pub open spec fn cleanup_retry_custody_rule(
+    claimed: CleanupObservation<'_>, current: CleanupObservation<'_>,
+    holder: &str, expiry: Option<Ordering>, result: bool,
+) -> bool {
+    result == match (claimed.lease, current.lease) {
+        (Some(original), Some(live)) => {
+            let earlier = lease_facts(original);
+            let observed = lease_facts(live);
+            let cleanup = (claimed.status == AgentStatus::Stopping && earlier.1 == MajorOpKind::StopAgent)
+                || (claimed.status == AgentStatus::Deleting && earlier.1 == MajorOpKind::DeleteAgent);
+            &&& cleanup && current.status == claimed.status && earlier.7 == OpExecPhase::Executing
+            &&& claimed.revision <= current.revision && claimed.last_sequence <= current.last_sequence
+            &&& claimed.fence == current.fence && observed.2 == current.fence && current.fence > 0
+            &&& observed.4 == holder@ && expiry == Some(Ordering::Less)
+            &&& lease_renews_rule(original, live, true)
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn batch_slot_rule(error_observed: bool, active: usize, limit: usize, result: bool) -> bool {
     result == (!error_observed && active < limit)
 }

@@ -6,6 +6,7 @@ use layer3_adapter::{
     WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource as RuntimeWorkspaceSource,
 };
 
+use crate::reconciliation_telemetry_rules::telemetry_millis;
 use crate::runtime_attachment::retained_runtime_request;
 
 use super::prepared_rules::{
@@ -24,7 +25,7 @@ pub fn transfer_is_eligible(workspace: &Workspace) -> bool {
     admits_prepared_transfer(profile_index, workspace.work.prepare_recovery.is_some())
 }
 
-// formal: blocked — Inspect the retained runtime once before accepting preparation evidence. | async SandboxAdapter, Instant and tracing | validate_prepared_inspection applies the proved observation and readiness rules before publication. | prepared_workspace::inspects_exact_retained_runtime_once
+// formal: blocked — Inspect the retained runtime once before accepting preparation evidence. | async SandboxAdapter, Instant and tracing | telemetry_millis preserves elapsed millisecond narrowing, and validate_prepared_inspection checks the observed runtime. | prepared_workspace::inspects_exact_retained_runtime_once
 pub async fn inspect_prepared(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -37,7 +38,7 @@ pub async fn inspect_prepared(
     let request = retained_runtime_request(sandbox, binding, deployment_id)?;
     let started = std::time::Instant::now();
     let result = adapter.inspect_runtime(&request).await;
-    tracing::info!(sandbox_id = %sandbox.id, elapsed_ms = started.elapsed().as_millis() as u64, succeeded = result.is_ok(), "Prepared Workspace runtime inspection completed");
+    tracing::info!(sandbox_id = %sandbox.id, elapsed_ms = telemetry_millis(started.elapsed().as_nanos()), succeeded = result.is_ok(), "Prepared Workspace runtime inspection completed");
     let inspected =
         result?.ok_or_else(|| AdapterError::Unavailable("prepared runtime absent".into()))?;
     validate_prepared_inspection(sandbox, &inspected)

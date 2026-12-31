@@ -1,0 +1,210 @@
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::profiles::WorkspaceProfileRef;
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
+use cma_sandbox_domain::workspace_bootstrap::{
+    is_create_lease_id, lifecycle_bootstrap_allows, workspace_bootstrap_allows,
+    workspace_profile_slot_matches, BootstrapParent, BootstrapRuntime, BootstrapUse,
+    BootstrapWorkspace, LifecycleBootstrap,
+};
+use cma_types::WorkspaceProfileId;
+
+#[test]
+fn create_lease_names_exact_sandbox() {
+    assert!(is_create_lease_id("create:箱".as_bytes(), "箱".as_bytes()));
+    assert!(!is_create_lease_id(b"delete:sbx_1", b"sbx_1"));
+    assert!(!is_create_lease_id(b"create:sbx_2", b"sbx_1"));
+    assert!(!is_create_lease_id(b"create:sbx_10", b"sbx_1"));
+}
+
+#[test]
+fn lifecycle_bootstrap_requires_live_create() {
+    let lifecycle = |kind, phase, operation| LifecycleBootstrap {
+        origin_operation: "launch",
+        lease: Some((kind, phase, operation)),
+        has_suspension: false,
+        retired: false,
+        failed: false,
+    };
+    let permits = |retained| {
+        lifecycle_bootstrap_allows(
+            SandboxStatus::Provisioning,
+            b"sbx_1",
+            "launch",
+            Some(retained),
+        )
+    };
+    for kind in [
+        MajorOpKind::ProvisionSandbox,
+        MajorOpKind::ClaimPreparedSandbox,
+    ] {
+        assert!(permits(lifecycle(
+            kind,
+            OpExecPhase::Executing,
+            b"create:sbx_1"
+        )));
+    }
+    assert!(!permits(lifecycle(
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::FencingRollback,
+        b"create:sbx_1"
+    )));
+    assert!(!permits(lifecycle(
+        MajorOpKind::ReviveSandbox,
+        OpExecPhase::Executing,
+        b"create:sbx_1"
+    )));
+    assert!(!permits(lifecycle(
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::Executing,
+        b"create:sbx_2"
+    )));
+    let retained = lifecycle(
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::Executing,
+        b"create:sbx_1",
+    );
+    assert!(!permits(LifecycleBootstrap {
+        has_suspension: true,
+        ..retained
+    }));
+    assert!(!permits(LifecycleBootstrap {
+        origin_operation: "other",
+        ..retained
+    }));
+    assert!(!permits(LifecycleBootstrap {
+        retired: true,
+        ..retained
+    }));
+    assert!(!permits(LifecycleBootstrap {
+        failed: true,
+        ..retained
+    }));
+}
+
+#[test]
+fn profile_slot_requires_id_and_revision() {
+    let profiles = [
+        WorkspaceProfileRef::new(WorkspaceProfileId("wkp_other".into()), 7),
+        WorkspaceProfileRef::new(WorkspaceProfileId("wkp_expected".into()), 8),
+    ];
+    assert!(workspace_profile_slot_matches(
+        &profiles,
+        Some(1),
+        "wkp_expected",
+        8
+    ));
+    assert!(!workspace_profile_slot_matches(
+        &profiles,
+        Some(0),
+        "wkp_expected",
+        7
+    ));
+    assert!(!workspace_profile_slot_matches(
+        &profiles,
+        Some(1),
+        "wkp_expected",
+        7
+    ));
+    assert!(!workspace_profile_slot_matches(
+        &profiles,
+        Some(2),
+        "wkp_expected",
+        8
+    ));
+    assert!(workspace_profile_slot_matches(
+        &profiles,
+        None,
+        "unrelated",
+        0
+    ));
+}
+
+#[test]
+fn ready_replays_inspection_but_cannot_prepare() {
+    let profiles = [WorkspaceProfileRef::new(
+        WorkspaceProfileId("wkp_expected".into()),
+        4,
+    )];
+    let parent = BootstrapParent {
+        sandbox_id: "sbx_1",
+        owner: "owner",
+        status: SandboxStatus::Provisioning,
+        lifecycle: None,
+        profiles: &profiles,
+        credential_delivered: true,
+    };
+    let child = BootstrapWorkspace {
+        sandbox_id: "sbx_1",
+        owner: "owner",
+        status: WorkspaceStatus::Ready,
+        profile_slot: Some(0),
+        profile_id: "wkp_expected",
+        profile_revision: 4,
+        has_work_lease: false,
+        failed: false,
+        removed: false,
+    };
+    let runtime = BootstrapRuntime {
+        high_water: 2,
+        binding: Some((Some(2), Some("boot"))),
+        home: Some((true, false)),
+    };
+    assert!(workspace_bootstrap_allows(
+        parent,
+        child,
+        runtime,
+        BootstrapUse::Inspect
+    ));
+    assert!(!workspace_bootstrap_allows(
+        parent,
+        child,
+        runtime,
+        BootstrapUse::Prepare
+    ));
+    assert!(!workspace_bootstrap_allows(
+        parent,
+        BootstrapWorkspace {
+            has_work_lease: true,
+            ..child
+        },
+        runtime,
+        BootstrapUse::Inspect
+    ));
+    let preparing = BootstrapWorkspace {
+        status: WorkspaceStatus::Preparing,
+        ..child
+    };
+    assert!(workspace_bootstrap_allows(
+        parent,
+        preparing,
+        runtime,
+        BootstrapUse::Prepare
+    ));
+    assert!(!workspace_bootstrap_allows(
+        parent,
+        preparing,
+        BootstrapRuntime {
+            home: Some((true, true)),
+            ..runtime
+        },
+        BootstrapUse::Prepare
+    ));
+    assert!(!workspace_bootstrap_allows(
+        parent,
+        preparing,
+        BootstrapRuntime {
+            high_water: 3,
+            ..runtime
+        },
+        BootstrapUse::Prepare
+    ));
+    assert!(!workspace_bootstrap_allows(
+        parent,
+        BootstrapWorkspace {
+            owner: "foreign",
+            ..preparing
+        },
+        runtime,
+        BootstrapUse::Prepare
+    ));
+}

@@ -1,3 +1,4 @@
+mod workspace_bootstrap_client;
 mod profile_snapshot_client;
 mod workspace_profile_equality_client;
 mod agent_profile_equality_client;

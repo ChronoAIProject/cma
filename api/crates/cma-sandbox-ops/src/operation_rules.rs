@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use cma_sandbox_domain::{
     first_message_shape::FirstMessageDelivery,
-    lease::ActiveOpLease,
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     profiles::{PermissionLevel, ThinkingEffort},
     status::AgentStatus,
 };
@@ -70,6 +70,56 @@ pub fn cleanup_lease(
         && fence != 0
         && fence == current_fence
         && matches!(now_to_expiry, Some(Ordering::Less))
+}
+
+/// The Agent fields used to qualify retry against a numbered cleanup lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CleanupObservation<'a> {
+    pub status: AgentStatus,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub fence: u64,
+    pub revision: u64,
+    pub last_sequence: u64,
+}
+
+// Rule — Retry requires the same executing Stop or Delete, monotone recorded progress and the exact live lease or its forward renewal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_retry_custody_rule(claimed, current, holder, expiry, result)))]
+pub fn cleanup_retry_custody(
+    claimed: CleanupObservation<'_>,
+    current: CleanupObservation<'_>,
+    holder: &str,
+    expiry: Option<Ordering>,
+) -> bool {
+    let (Some(before), Some(after)) = (claimed.lease, current.lease) else {
+        return false;
+    };
+    let original = before.observe();
+    let live = after.observe();
+    matches!(
+        (
+            claimed.status,
+            current.status,
+            original.kind,
+            original.phase
+        ),
+        (
+            AgentStatus::Stopping,
+            AgentStatus::Stopping,
+            MajorOpKind::StopAgent,
+            OpExecPhase::Executing
+        ) | (
+            AgentStatus::Deleting,
+            AgentStatus::Deleting,
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing
+        )
+    ) && observation_progress(
+        (claimed.revision, claimed.last_sequence),
+        (current.revision, current.last_sequence),
+    ) && claimed.fence == current.fence
+        && cleanup_lease(holder, live.owner, live.fence, current.fence, expiry)
+        && after.renews(before)
 }
 
 // Rule — An observed error closes admission permanently; a new operation needs a spare slot.

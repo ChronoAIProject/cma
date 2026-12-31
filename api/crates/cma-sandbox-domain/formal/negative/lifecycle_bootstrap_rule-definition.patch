@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    lifecycle_bootstrap_decision(status, sandbox@, requested, retained, result)
++    lifecycle_bootstrap_decision(status, sandbox@, requested, retained, true) ==> result
+ }

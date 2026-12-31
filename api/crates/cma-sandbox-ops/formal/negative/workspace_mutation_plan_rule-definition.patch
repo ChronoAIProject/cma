@@ -1,6 +1,6 @@
 --- a/src/workspace_worker/authority_rules_spec.rs
 +++ b/src/workspace_worker/authority_rules_spec.rs
-@@ -46,3 +46,3 @@
+@@ -56,3 +56,3 @@
          WorkspaceMutationPlan::Authorized { originating_fence, sandbox_id, generation, boot_id, request, receipt } =>
 -            allowed && receiver && storage
 +            allowed && receiver && home.is_some() && home.unwrap().receipt.is_some()

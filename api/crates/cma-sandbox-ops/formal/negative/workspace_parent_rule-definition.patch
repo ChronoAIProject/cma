@@ -1,6 +1,9 @@
 --- a/src/workspace_worker/authority_rules_spec.rs
 +++ b/src/workspace_worker/authority_rules_spec.rs
-@@ -22,2 +22,3 @@
-         && (parent.status == SandboxStatus::Active || parent.profile_bootstrap_ready))
-+        || (result && parent.sandbox_id@ == sandbox@ && parent.owner@ != owner@)
+@@ -24,4 +24,4 @@
+         && parent.archive_verified != Some(false);
+-    result == (matching && unobstructed && (parent.bootstrap.status == SandboxStatus::Active
+-        || workspace_bootstrap_rule(parent.bootstrap, child, runtime, BootstrapUse::Prepare, true)))
++    (matching && unobstructed && (parent.bootstrap.status == SandboxStatus::Active
++        || workspace_bootstrap_rule(parent.bootstrap, child, runtime, BootstrapUse::Prepare, true))) ==> result
  }
