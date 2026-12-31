@@ -2038,14 +2038,12 @@ pub fn text_step(stage: u8, bytes: &[u8], offset: usize) -> TextStep {
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert forall|i: int| end < i <= bytes.len() && i <= offset + 8192 implies
-            i < bytes.len() && 128 <= #[trigger] bytes@[i] < 192 by {
-            assert(i <= bound);
-            assert(!text_boundary(bytes@, i));
+        if end < bytes.len() && end < offset + 8192 {
+            assert(end < bound);
+            assert(!text_boundary(bytes@, bound as int));
+            assert(bound < bytes.len());
+            assert(bound == offset + 8192);
         }
-        assert(end == offset || text_boundary(bytes@, end as int));
-        assert(end <= offset + 8192);
-        assert(text_step_rule(stage, bytes@, offset, TextStep::Delta { end, complete: end == bytes.len() }));
     }
     TextStep::Delta { end, complete: end == bytes.len() }
 }

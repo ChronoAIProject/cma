@@ -979,8 +979,9 @@ verus! {
                 &&& end <= offset + 8192
                 &&& end == offset || text_boundary(bytes, end as int)
                 &&& complete == (end == bytes.len())
-                &&& forall|i: int| end < i <= bytes.len() && i <= offset + 8192 ==>
-                    i < bytes.len() && 128 <= #[trigger] bytes[i] < 192
+                &&& forall|i: int| end < i <= bytes.len() && i <= offset + 8192 ==> !text_boundary(bytes, i)
+                &&& end < bytes.len() && end < offset + 8192 ==>
+                    offset + 8192 < bytes.len() && 128 <= bytes[offset + 8192] < 192
             },
         }
     }
