@@ -52,6 +52,26 @@ text = "Keep the public Agent relay's exact authorization refusal code for its o
 items = [
     "relay_public_access_policy",
     "relay_public_access_policy::relay_public_refusal_code",
+    "relay_public_access_policy::relay_public_route",
+    "relay_public_access_policy::relay_browser_query_key",
+    "relay_public_access_policy::relay_browser_read",
+    "relay_public_access_policy::RelayPublicOperation",
+    "relay_public_access_policy::RelayPublicRoute",
+    "relay_public_access_policy::RelayPublicRefusal",
+    "relay_public_access_policy::RelayPublicOperation::Preferences",
+    "relay_public_access_policy::RelayPublicOperation::Settings",
+    "relay_public_access_policy::RelayPublicOperation::Models",
+    "relay_public_access_policy::RelayPublicOperation::Skills",
+    "relay_public_access_policy::RelayPublicOperation::Recovery",
+    "relay_public_access_policy::RelayPublicOperation::Attachment",
+    "relay_public_access_policy::RelayPublicOperation::Files",
+    "relay_public_access_policy::RelayPublicOperation::Files::0",
+    "relay_public_access_policy::RelayPublicOperation::Files::1",
+    "relay_public_access_policy::RelayPublicRoute::Operation",
+    "relay_public_access_policy::RelayPublicRoute::Operation::0",
+    "relay_public_access_policy::RelayPublicRoute::BrowserControlRead",
+    "relay_public_access_policy::RelayPublicRefusal::MissingAgentRoute",
+    "relay_public_access_policy::RelayPublicRefusal::UnsupportedOperation",
 ]
 
 [[package.metadata.cma.does]]

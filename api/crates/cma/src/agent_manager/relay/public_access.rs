@@ -5,6 +5,10 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use cma_conversation_service::relay_public_access_policy::{
+    relay_browser_query_key, relay_browser_read, relay_public_route,
+    RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
+};
 use layer2_core::{
     resource_access::{
         AccessPurpose, CallerContext, ResourceAccessService, ResourceCapability, ResourceTarget,
@@ -294,58 +298,23 @@ impl PublicAccess {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Operation {
-    Preferences,
-    Settings,
-    Models,
-    Skills,
-    Recovery,
-    Attachment,
-    Files(ResourceCapability, bool),
-}
 fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
-    use ResourceCapability::*;
     let suffix = uri
         .path()
         .strip_prefix("/api/v1/agents/")
         .and_then(|path| path.split_once('/'))
-        .map(|(_, suffix)| suffix)
-        .ok_or(StatusCode::FORBIDDEN)?;
-    let read = method == Method::GET || method == Method::HEAD;
-    Ok(match suffix {
-        "preferences" if method == Method::PATCH => Operation::Preferences,
-        "settings" if method == Method::PATCH => Operation::Settings,
-        "models" if read => Operation::Models,
-        "skills" if read || method == Method::POST => Operation::Skills,
-        "recover-worktree" if method == Method::POST => Operation::Recovery,
-        "attachments" if method == Method::POST => Operation::Attachment,
-        "environment" if read => Operation::Files(ViewDetails, false),
-        "files/tree" | "files/content" | "files/download" if read => {
-            Operation::Files(ViewFiles, false)
-        }
-        "files" if method == Method::POST || method == Method::DELETE => {
-            Operation::Files(OperateAgent, true)
-        }
-        "files/rename" if method == Method::POST => Operation::Files(OperateAgent, true),
-        "browser" if read || method == Method::DELETE => Operation::Files(ViewHistory, false),
-        "browser" if method == Method::PUT => Operation::Files(ManageSharing, true),
-        "browser/control" if read => {
-            let has_operation =
+        .map(|(_, suffix)| suffix);
+    match relay_public_route(method.as_str(), suffix) {
+        Ok(RelayPublicRoute::Operation(operation)) => Ok(operation),
+        Ok(RelayPublicRoute::BrowserControlRead) => {
+            let operation_id_present =
                 url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-                    .any(|(key, _)| key == "operation_id");
-            Operation::Files(
-                if has_operation {
-                    ManageSharing
-                } else {
-                    ViewHistory
-                },
-                false,
-            )
+                    .any(|(key, _)| relay_browser_query_key(key.as_ref()));
+            Ok(relay_browser_read(operation_id_present))
         }
-        "browser/control" if method == Method::POST => Operation::Files(ManageSharing, true),
-        _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
-    })
+        Err(RouteRefusal::MissingAgentRoute) => Err(StatusCode::FORBIDDEN),
+        Err(RouteRefusal::UnsupportedOperation) => Err(StatusCode::METHOD_NOT_ALLOWED),
+    }
 }
 
 fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> PublicRefusal {

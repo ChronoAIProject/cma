@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn relay_browser_query_key_rule(key: &str, found: bool) -> bool {
+-    found <==> key@ == "operation_id"@
++    found ==> key@ == "operation_id"@
+ }

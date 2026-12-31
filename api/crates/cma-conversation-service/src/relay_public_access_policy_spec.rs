@@ -13,4 +13,58 @@ pub open spec fn relay_public_refusal_code_rule(status: u16, code: &str) -> bool
     }
 }
 
+pub open spec fn matches_operation(operation: Option<&str>, expected: &str) -> bool {
+    operation matches Some(actual) && actual@ == expected@
+}
+
+pub open spec fn relay_public_route_is(
+    method: &str, operation: Option<&str>, route: RelayPublicRoute,
+) -> bool {
+    let read = method@ == "GET"@ || method@ == "HEAD"@;
+    let post = method@ == "POST"@;
+    let delete = method@ == "DELETE"@;
+    let patch = method@ == "PATCH"@;
+    let put = method@ == "PUT"@;
+    match route {
+        RelayPublicRoute::BrowserControlRead => read && matches_operation(operation, "browser/control"),
+        RelayPublicRoute::Operation(selected) => match selected {
+            RelayPublicOperation::Preferences => patch && matches_operation(operation, "preferences"),
+            RelayPublicOperation::Settings => patch && matches_operation(operation, "settings"),
+            RelayPublicOperation::Models => read && matches_operation(operation, "models"),
+            RelayPublicOperation::Skills => (read || post) && matches_operation(operation, "skills"),
+            RelayPublicOperation::Recovery => post && matches_operation(operation, "recover-worktree"),
+            RelayPublicOperation::Attachment => post && matches_operation(operation, "attachments"),
+            RelayPublicOperation::Files(ResourceCapability::ViewDetails, false) => read && matches_operation(operation, "environment"),
+            RelayPublicOperation::Files(ResourceCapability::ViewFiles, false) => read && (matches_operation(operation, "files/tree") || matches_operation(operation, "files/content") || matches_operation(operation, "files/download")),
+            RelayPublicOperation::Files(ResourceCapability::OperateAgent, true) => ((post || delete) && matches_operation(operation, "files")) || (post && matches_operation(operation, "files/rename")),
+            RelayPublicOperation::Files(ResourceCapability::ViewHistory, false) => (read || delete) && matches_operation(operation, "browser"),
+            RelayPublicOperation::Files(ResourceCapability::ManageSharing, true) => (put && matches_operation(operation, "browser")) || (post && matches_operation(operation, "browser/control")),
+            _ => false,
+        },
+    }
+}
+
+pub open spec fn relay_public_route_rule(
+    method: &str, operation: Option<&str>, result: &Result<RelayPublicRoute, RelayPublicRefusal>,
+) -> bool {
+    match result {
+        Ok(route) => relay_public_route_is(method, operation, *route),
+        Err(RelayPublicRefusal::MissingAgentRoute) => operation is None,
+        Err(RelayPublicRefusal::UnsupportedOperation) => operation is Some
+            && forall|route: RelayPublicRoute| !#[trigger] relay_public_route_is(method, operation, route),
+    }
+}
+
+pub open spec fn relay_browser_query_key_rule(key: &str, found: bool) -> bool {
+    found <==> key@ == "operation_id"@
+}
+
+pub open spec fn relay_browser_read_rule(operation_id_present: bool, operation: &RelayPublicOperation) -> bool {
+    if operation_id_present {
+        *operation == RelayPublicOperation::Files(ResourceCapability::ManageSharing, false)
+    } else {
+        *operation == RelayPublicOperation::Files(ResourceCapability::ViewHistory, false)
+    }
+}
+
 }

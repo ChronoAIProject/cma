@@ -1,4 +1,9 @@
-use cma_conversation_service::relay_public_access_policy::relay_public_refusal_code;
+use cma_conversation_service::relay_public_access_policy::{
+    relay_browser_query_key, relay_browser_read, relay_public_refusal_code, relay_public_route,
+    relay_public_route_is,
+    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+};
+use cma_types::resource_access::ResourceCapability;
 use vstd::prelude::*;
 
 verus! {
@@ -10,6 +15,49 @@ pub fn check_relay_public_refusal_code() {
     let unavailable = relay_public_refusal_code(503);
     assert(anonymous@ == "authentication_required"@ && forbidden@ == "resource_forbidden"@); // checks relay_public_refusal_code_rule with check_relay_public_refusal_code in relay_public_access_policy::preserves_the_literal_problem_code_for_each_status
     assert(changed@ == "resource_access_changed"@ && unavailable@ == "resource_access_unavailable"@);
+}
+
+
+pub fn check_relay_public_route() {
+    proof {
+        reveal_strlit("DELETE");
+        reveal_strlit("HEAD");
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+        reveal_strlit("PATCH");
+        reveal_strlit("PUT");
+        reveal_strlit("files");
+        reveal_strlit("browser/control");
+        reveal_strlit("browser");
+        reveal_strlit("models");
+        reveal_strlit("skills");
+        reveal_strlit("environment");
+        reveal_strlit("files/tree");
+        reveal_strlit("files/content");
+        reveal_strlit("files/download");
+        assert(relay_public_route_is("DELETE", Some("files"), RelayPublicRoute::Operation(RelayPublicOperation::Files(ResourceCapability::OperateAgent, true))));
+        assert(relay_public_route_is("HEAD", Some("browser/control"), RelayPublicRoute::BrowserControlRead));
+    }
+    let file = relay_public_route("DELETE", Some("files"));
+    let missing = relay_public_route("HEAD", None);
+    let browser = relay_public_route("HEAD", Some("browser/control"));
+    assert(file == Ok(RelayPublicRoute::Operation(RelayPublicOperation::Files(ResourceCapability::OperateAgent, true)))); // checks relay_public_route_rule with check_relay_public_route in relay_public_access_policy::keeps_the_exact_route_capability_and_refusal_order
+    assert(missing == Err(RelayPublicRefusal::MissingAgentRoute));
+    assert(browser == Ok(RelayPublicRoute::BrowserControlRead));
+}
+
+pub fn check_relay_browser_query_key() {
+    proof { reveal_strlit("operation_id"); reveal_strlit("operation"); }
+    let exact = relay_browser_query_key("operation_id");
+    let ignored = relay_browser_query_key("operation");
+    assert(exact && !ignored); // checks relay_browser_query_key_rule with check_relay_browser_query_key in relay_public_access_policy::keeps_the_exact_browser_read_authority
+}
+
+pub fn check_relay_browser_read() {
+    let default = relay_browser_read(false);
+    let operation = relay_browser_read(true);
+    assert(default == RelayPublicOperation::Files(ResourceCapability::ViewHistory, false)); // checks relay_browser_read_rule with check_relay_browser_read in relay_public_access_policy::keeps_the_exact_browser_read_authority
+    assert(operation == RelayPublicOperation::Files(ResourceCapability::ManageSharing, false));
 }
 
 }

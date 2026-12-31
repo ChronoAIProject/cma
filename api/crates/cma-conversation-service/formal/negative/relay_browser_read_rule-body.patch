@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -128,3 +128,3 @@
+     } else {
+-        ResourceCapability::ViewHistory
++        ResourceCapability::ViewFiles
+     };

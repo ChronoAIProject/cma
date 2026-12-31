@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -65,3 +65,3 @@
+     } else {
+-        *operation == RelayPublicOperation::Files(ResourceCapability::ViewHistory, false)
++        true
+     }

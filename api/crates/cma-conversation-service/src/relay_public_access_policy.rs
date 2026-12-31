@@ -1,5 +1,7 @@
 //! Public relay admission and refusal policy.
 
+use cma_types::resource_access::ResourceCapability;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -36,4 +38,95 @@ pub fn relay_public_refusal_code(status: u16) -> &'static str {
         HTTP_TOO_MANY_REQUESTS => "share_capacity",
         _ => "resource_access_unavailable",
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicOperation {
+    Preferences,
+    Settings,
+    Models,
+    Skills,
+    Recovery,
+    Attachment,
+    Files(ResourceCapability, bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicRoute {
+    Operation(RelayPublicOperation),
+    BrowserControlRead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicRefusal {
+    MissingAgentRoute,
+    UnsupportedOperation,
+}
+
+// Rule — Qualify the exact public method and operation before any access effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_public_route_rule(method, operation, &result)))]
+pub fn relay_public_route(
+    method: &str,
+    operation: Option<&str>,
+) -> Result<RelayPublicRoute, RelayPublicRefusal> {
+    use RelayPublicOperation::*;
+    use ResourceCapability::*;
+
+    let Some(suffix) = operation else {
+        return Err(RelayPublicRefusal::MissingAgentRoute);
+    };
+    let read = method == "GET" || method == "HEAD";
+    let post = method == "POST";
+    let delete = method == "DELETE";
+    let patch = method == "PATCH";
+    let selected = if patch && suffix == "preferences" {
+        Preferences
+    } else if patch && suffix == "settings" {
+        Settings
+    } else if read && suffix == "models" {
+        Models
+    } else if (read || post) && suffix == "skills" {
+        Skills
+    } else if post && suffix == "recover-worktree" {
+        Recovery
+    } else if post && suffix == "attachments" {
+        Attachment
+    } else if read && suffix == "environment" {
+        Files(ViewDetails, false)
+    } else if read
+        && (suffix == "files/tree" || suffix == "files/content" || suffix == "files/download")
+    {
+        Files(ViewFiles, false)
+    } else if ((post || delete) && suffix == "files") || (post && suffix == "files/rename") {
+        Files(OperateAgent, true)
+    } else if (read || delete) && suffix == "browser" {
+        Files(ViewHistory, false)
+    } else if (method == "PUT" && suffix == "browser") || (post && suffix == "browser/control") {
+        Files(ManageSharing, true)
+    } else if read && suffix == "browser/control" {
+        return Ok(RelayPublicRoute::BrowserControlRead);
+    } else {
+        return Err(RelayPublicRefusal::UnsupportedOperation);
+    };
+    Ok(RelayPublicRoute::Operation(selected))
+}
+
+// Rule — Only the decoded operation_id key requests browser-control authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures relay_browser_query_key_rule(key, found)))]
+pub fn relay_browser_query_key(key: &str) -> bool {
+    key == "operation_id"
+}
+
+// Rule — Browser-control reads with an operation ID need ManageSharing and other reads need ViewHistory.
+#[cfg_attr(verus_keep_ghost, verus_spec(operation => ensures relay_browser_read_rule(operation_id_present, &operation)))]
+pub fn relay_browser_read(operation_id_present: bool) -> RelayPublicOperation {
+    let capability = if operation_id_present {
+        ResourceCapability::ManageSharing
+    } else {
+        ResourceCapability::ViewHistory
+    };
+    RelayPublicOperation::Files(capability, false)
 }

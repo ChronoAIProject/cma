@@ -1,4 +1,8 @@
-use cma_conversation_service::relay_public_access_policy::relay_public_refusal_code;
+use cma_conversation_service::relay_public_access_policy::{
+    relay_browser_query_key, relay_browser_read, relay_public_refusal_code, relay_public_route,
+    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+};
+use cma_types::resource_access::ResourceCapability;
 
 #[test]
 fn preserves_the_literal_problem_code_for_each_status() {
@@ -15,4 +19,68 @@ fn preserves_the_literal_problem_code_for_each_status() {
     ] {
         assert_eq!(relay_public_refusal_code(status), code);
     }
+}
+
+#[test]
+fn keeps_the_exact_route_capability_and_refusal_order() {
+    use RelayPublicOperation::*;
+    use RelayPublicRoute::*;
+    use ResourceCapability::*;
+
+    for (method, name, route) in [
+        ("PATCH", "preferences", Operation(Preferences)),
+        ("PATCH", "settings", Operation(Settings)),
+        ("GET", "models", Operation(Models)),
+        ("HEAD", "skills", Operation(Skills)),
+        ("POST", "skills", Operation(Skills)),
+        ("POST", "recover-worktree", Operation(Recovery)),
+        ("POST", "attachments", Operation(Attachment)),
+        ("HEAD", "environment", Operation(Files(ViewDetails, false))),
+        ("GET", "files/tree", Operation(Files(ViewFiles, false))),
+        ("HEAD", "files/content", Operation(Files(ViewFiles, false))),
+        ("GET", "files/download", Operation(Files(ViewFiles, false))),
+        ("POST", "files", Operation(Files(OperateAgent, true))),
+        ("DELETE", "files", Operation(Files(OperateAgent, true))),
+        ("POST", "files/rename", Operation(Files(OperateAgent, true))),
+        ("DELETE", "browser", Operation(Files(ViewHistory, false))),
+        ("PUT", "browser", Operation(Files(ManageSharing, true))),
+        (
+            "POST",
+            "browser/control",
+            Operation(Files(ManageSharing, true)),
+        ),
+        ("HEAD", "browser/control", BrowserControlRead),
+    ] {
+        assert_eq!(relay_public_route(method, Some(name)), Ok(route));
+    }
+    assert_eq!(
+        relay_public_route("DELETE", None),
+        Err(RelayPublicRefusal::MissingAgentRoute)
+    );
+    for (method, name) in [
+        ("GET", ""),
+        ("POST", "files/download"),
+        ("DELETE", "files/rename"),
+        ("GET", "browser/control/extra"),
+    ] {
+        assert_eq!(
+            relay_public_route(method, Some(name)),
+            Err(RelayPublicRefusal::UnsupportedOperation)
+        );
+    }
+}
+
+#[test]
+fn keeps_the_exact_browser_read_authority() {
+    assert!(relay_browser_query_key("operation_id"));
+    assert!(!relay_browser_query_key("operation"));
+    assert!(!relay_browser_query_key("Operation_id"));
+    assert_eq!(
+        relay_browser_read(false),
+        RelayPublicOperation::Files(ResourceCapability::ViewHistory, false)
+    );
+    assert_eq!(
+        relay_browser_read(true),
+        RelayPublicOperation::Files(ResourceCapability::ManageSharing, false)
+    );
 }

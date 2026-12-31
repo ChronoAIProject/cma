@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -51,3 +51,3 @@
+         Ok(route) => relay_public_route_is(method, operation, *route),
+-        Err(RelayPublicRefusal::MissingAgentRoute) => operation is None,
++        Err(RelayPublicRefusal::MissingAgentRoute) => true,
+         Err(RelayPublicRefusal::UnsupportedOperation) => operation is Some
