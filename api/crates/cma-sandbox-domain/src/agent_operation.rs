@@ -5,6 +5,8 @@ use cma_types::seconds_from_rfc3339;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_operation_kind_spec.rs");
 
 use crate::SandboxModelError;
 use crate::agent_operation_delivery::{
@@ -26,11 +28,13 @@ pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationK
 
 pub use crate::agent_operation_delivery::AgentOperationDelivery;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "type", rename_all = "snake_case", deny_unknown_fields))]
 pub enum AgentOperationIntent {
     RefreshContext {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         service_origin: Option<String>,
         revision: u64,
         readiness_receipt: String,
@@ -83,7 +87,8 @@ impl AgentOperationIntent {
         })
     }
 
-    // formal: open — Prove every payload variant maps to its operation kind.
+    /// Return the exact kind of the original typed payload variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures operation_intent_kind_rule(self, kind)))]
     pub const fn kind(&self) -> AgentOperationKind {
         match self {
             Self::RefreshContext { .. } => AgentOperationKind::RefreshContext,
