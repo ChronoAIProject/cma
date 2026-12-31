@@ -1,13 +1,20 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
-use super::rules::{
-    detached_cleanup_member_matches, detached_home_route, detached_stored_home, ordinary_home_route,
-    DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+use super::{
+    rules::{
+        detached_cleanup_member_matches, detached_home_route, detached_stored_home,
+        ordinary_home_route, DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+    },
+    terminal_custody::{
+        create_cleanup_read, create_status_projection, create_terminal_custody,
+        create_terminal_predicate, settled_create_read, CreateCleanupRead, CreateStatusError,
+        SettledCreateRead,
+    },
+    DetachedHomeAuthority, RollbackHome,
 };
-use super::{DetachedHomeAuthority, RollbackHome};
 use crate::{work_schema::sandbox_terminal_receipt_fence, CoreStore};
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lifecycle::{ActiveOpLease, MajorOpKind},
     Sandbox, SandboxHome, SandboxStatus, SandboxStoreError,
 };
 use layer2_core::SandboxId;
@@ -19,38 +26,41 @@ use mongodb::{
 };
 
 pub const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
-pub const PREPARED_CLAIM_CLEANUP: &str = "op_prepared_claim_cleanup";
+pub use super::terminal_custody::PREPARED_CLAIM_CLEANUP;
 
-// formal: open — Require both Failed status projections and the rollback lease phase on the terminal predicate. | checks::create_rollback::terminal_predicate_keeps_status_and_phase
+// formal: core — Encode the ordered terminal equality terms. | BSON Document | create_rollback::terminal_custody::create_terminal_predicate
 pub fn predicate(mut replay: Document) -> Document {
     // The receipt digest does not prove the current rollback status and phase.
+    let plan = create_terminal_predicate();
+    let terms = plan
+        .terms
+        .map(|(field, value)| doc! { (plan.equality): [field, value] });
     replay.insert(
-        "$expr",
-        doc! {"$and": [
-            {"$eq": ["$status", SandboxStatus::Failed.as_str()]},
-            {"$eq": ["$record.status", SandboxStatus::Failed.as_str()]},
-            {"$eq": ["$op_lease.phase", "fencing_rollback"]},
-        ]},
+        plan.expression,
+        doc! { (plan.conjunction): Vec::from(terms) },
     );
     replay
 }
 
-// formal: open — Decode the status only when both stored copies agree. | checks::create_rollback::status_requires_equal_top_level_and_record
+// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | create_rollback::terminal_custody::create_status_projection
 pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox status".into());
-    let Some(value @ Bson::String(top_level)) = row.get("status") else {
-        return Err(invalid());
-    };
-    let record_status = row
-        .get_document("record")
-        .and_then(|record| record.get_str("status"))
-        .map_err(|_| SandboxStoreError::Corrupt("invalid Sandbox record status".into()))?;
-    if top_level.as_str() != record_status {
-        return Err(SandboxStoreError::Corrupt(
-            "Sandbox query status disagrees with its record".into(),
-        ));
-    }
-    bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())
+    let top_level = row.get_str("status").ok();
+    let record_status = top_level.and_then(|_| {
+        row.get_document("record")
+            .and_then(|record| record.get_str("status"))
+            .ok()
+    });
+    let tag = create_status_projection(top_level, record_status).map_err(|error| match error {
+        CreateStatusError::InvalidStatus => invalid(),
+        CreateStatusError::InvalidRecord => {
+            SandboxStoreError::Corrupt("invalid Sandbox record status".into())
+        }
+        CreateStatusError::Disagrees => {
+            SandboxStoreError::Corrupt("Sandbox query status disagrees with its record".into())
+        }
+    })?;
+    bson::deserialize_from_bson(Bson::String(tag.to_owned())).map_err(|_| invalid())
 }
 
 // formal: open — Bind the observed Home and reject incompatible release or cleanup authority. | checks::create_rollback::rollback_home_requires_exact_custody
@@ -144,31 +154,33 @@ fn rollback_home_candidate(
         })
 }
 
-// formal: open — Select the correct cleanup record and compare it to the complete expected plan. | checks::create_rollback::cleanup_replay_preserves_claim_identity
+// formal: open — The exact cleanup selector is verified. Whole BSON document comparison against the typed cleanup encoding still needs verification. | create_rollback::terminal_custody::create_cleanup_read
 pub fn validate_cleanup<'a>(
     row: &'a Document,
     kind: MajorOpKind,
     cleanup: Option<&NativePoolCleanup>,
 ) -> Result<Option<(&'static str, &'a Document)>, SandboxStoreError> {
-    let detached_v2 = kind == MajorOpKind::ProvisionSandbox && row.contains_key(DETACHED_AUTHORITY);
-    let Some(cleanup) = cleanup else {
-        return if kind == MajorOpKind::ClaimPreparedSandbox || detached_v2 {
-            Err(SandboxStoreError::Conflict)
-        } else {
-            Ok(None)
+    let (path, recorded, cleanup) =
+        match create_cleanup_read(kind, row.contains_key(DETACHED_AUTHORITY), cleanup) {
+            CreateCleanupRead::Absent => return Ok(None),
+            CreateCleanupRead::Required => return Err(SandboxStoreError::Conflict),
+            CreateCleanupRead::Prepared { cleanup, field } => {
+                (field, row.get_document(field), cleanup)
+            }
+            CreateCleanupRead::Journal {
+                cleanup,
+                posts,
+                claim,
+                field,
+                path,
+            } => (
+                path,
+                row.get_document(posts)
+                    .and_then(|posts| posts.get_document(claim))
+                    .and_then(|claim| claim.get_document(field)),
+                cleanup,
+            ),
         };
-    };
-    let (path, recorded) = if kind == MajorOpKind::ClaimPreparedSandbox || detached_v2 {
-        let path = PREPARED_CLAIM_CLEANUP;
-        (path, row.get_document(path))
-    } else {
-        (
-            "op_create_provider_posts.claim.claim_cleanup",
-            row.get_document("op_create_provider_posts")
-                .and_then(|posts| posts.get_document("claim"))
-                .and_then(|claim| claim.get_document("claim_cleanup")),
-        )
-    };
     let recorded = recorded.map_err(|_| SandboxStoreError::Conflict)?;
     let expected = mongodb::bson::serialize_to_document(cleanup)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -194,7 +206,7 @@ pub enum CreateRollbackState {
     Replayed,
 }
 
-// formal: open — Require the original terminal lease, receipt fence and matching cleanup evidence. | checks::create_rollback::terminal_replay_binds_the_original_lease
+// formal: open — The retained status, exact lease and fence confirmation is verified. The subsequent cleanup comparison still needs verification. | create_rollback::terminal_custody::create_terminal_custody
 pub fn confirm_terminal_replay(
     row: &Document,
     expected: &ActiveOpLease,
@@ -206,14 +218,7 @@ pub fn confirm_terminal_replay(
     let status = status(row)?;
     let lease = (decoder.read_lease)(row)?.ok_or_else(invalid)?;
     let fence = sandbox_terminal_receipt_fence(row)?;
-    if status != SandboxStatus::Failed
-        || lease.op_id != expected.op_id
-        || lease.op_kind != expected.op_kind
-        || lease.op_fence != expected.op_fence
-        || lease.owner_member != expected.owner_member
-        || lease.phase != OpExecPhase::FencingRollback
-        || fence.and_then(|fence| u64::try_from(fence).ok()) != Some(lease.op_fence)
-    {
+    if !create_terminal_custody(status, &lease, expected, fence) {
         return Err(invalid());
     }
     validate_cleanup(row, expected.op_kind, cleanup)?;
@@ -222,7 +227,7 @@ pub fn confirm_terminal_replay(
 
 /// Classify a terminal parent without starting a transaction or writing a row.
 impl CoreStore {
-    // formal: open — Classify a terminal parent on the original session without writing. | checks::create_rollback::settled_replay_preserves_scope
+    // formal: open — The first read and exact confirmation are verified. Full cleanup comparison still needs verification. | create_rollback::terminal_custody::settled_create_read
     pub async fn read_settled_create_rollback(
         &self,
         session: &mut ClientSession,
@@ -245,24 +250,16 @@ impl CoreStore {
         let status = status(&row)?;
         let lease = (decoder.read_lease)(&row)?;
         let receipt_fence = sandbox_terminal_receipt_fence(&row)?;
-        let Some(lease) = lease else {
-            return Ok(CreateRollbackState::Superseded);
-        };
-        if lease.op_fence != expected.op_fence {
-            return Ok(CreateRollbackState::StaleFence);
-        }
-        if status == SandboxStatus::Provisioning {
-            return Ok(CreateRollbackState::Continue);
-        }
-        if status == SandboxStatus::Failed
-            && lease.op_id == expected.op_id
-            && lease.op_kind == expected.op_kind
-            && receipt_fence.and_then(|fence| u64::try_from(fence).ok()) == Some(lease.op_fence)
-            && lease.phase != OpExecPhase::FencingRollback
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "settled Create rollback has the wrong lease phase".into(),
-            ));
+        match settled_create_read(status, lease.as_ref(), expected, receipt_fence) {
+            SettledCreateRead::Superseded => return Ok(CreateRollbackState::Superseded),
+            SettledCreateRead::StaleFence => return Ok(CreateRollbackState::StaleFence),
+            SettledCreateRead::ContinueProvisioning => return Ok(CreateRollbackState::Continue),
+            SettledCreateRead::WrongPhase => {
+                return Err(SandboxStoreError::Corrupt(
+                    "settled Create rollback has the wrong lease phase".into(),
+                ));
+            }
+            SettledCreateRead::CheckCleanup => {}
         }
         let recorded_cleanup = validate_cleanup(&row, expected.op_kind, cleanup)?;
 
