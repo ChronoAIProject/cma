@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -291,3 +291,3 @@
+     match (runtime, home, attachment) {
+-        (Some(binding), Some(home), Some(attachment)) if launch_runtime_identity_rule(binding, high_water, true) =>
++        (Some(binding), Some(home), Some(attachment)) if launch_runtime_identity_rule(binding, high_water, false) =>
+             result == Some((binding, home, attachment)),

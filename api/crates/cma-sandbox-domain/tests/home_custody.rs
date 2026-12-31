@@ -1,7 +1,43 @@
 use cma_sandbox_domain::home_custody::{
     cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
+    retained_home_attachment, validate_home_sandbox, validate_native_home_storage,
     NativeClaimIdentity, NativeClaimState,
 };
+
+#[test]
+fn native_home_validation_preserves_scope_and_cleanup() {
+    let invalid = Err(cma_sandbox_domain::SandboxModelError::InvalidValue {
+        field: "sandbox.home",
+    });
+    assert_eq!(validate_home_sandbox("box", "box"), Ok(()));
+    assert_eq!(validate_home_sandbox("box", "other"), invalid);
+    assert_eq!(validate_native_home_storage(false, false, None, None), Ok(()));
+    assert_eq!(validate_native_home_storage(true, false, None, None), invalid);
+    assert_eq!(validate_native_home_storage(true, true, None, None), Ok(()));
+    assert_eq!(
+        validate_native_home_storage(false, false, Some(b"box"), Some(b"home-box")),
+        Ok(())
+    );
+    assert_eq!(
+        validate_native_home_storage(false, false, Some(b"box"), Some(b"home-other")),
+        invalid
+    );
+    assert_eq!(
+        validate_native_home_storage(false, false, None, Some(b"home-box")),
+        invalid
+    );
+}
+
+#[test]
+fn attachment_requires_an_unreleased_home_and_a_retained_receipt() {
+    let request = String::from("retained request");
+    let receipt = String::from("retained receipt");
+    let selected = retained_home_attachment(false, &request, Some(&receipt)).unwrap();
+    assert!(std::ptr::eq(selected.0, &request));
+    assert!(std::ptr::eq(selected.1, &receipt));
+    assert_eq!(retained_home_attachment(true, &request, Some(&receipt)), None);
+    assert_eq!(retained_home_attachment::<_, String>(false, &request, None), None);
+}
 
 #[test]
 fn native_claim_custody_uses_the_original_storage_identity() {

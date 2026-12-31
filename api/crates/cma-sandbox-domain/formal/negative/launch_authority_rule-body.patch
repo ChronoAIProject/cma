@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -283,3 +283,3 @@
+     let authority = selected.authority;
+-    authority.generation == selected.generation
++    authority.generation >= selected.generation
+         && valid_safe_text(authority.provider_key_id.as_str(), 512)

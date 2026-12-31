@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/initial.rs
++++ b/src/sandbox/launch_recovery/initial.rs
+@@ -73,3 +73,3 @@
+         && lifecycle.rotations == 0
+-        && !lifecycle.owner_slot_released
++        && lifecycle.owner_slot_released
+         && !lifecycle.settled_rollback_update

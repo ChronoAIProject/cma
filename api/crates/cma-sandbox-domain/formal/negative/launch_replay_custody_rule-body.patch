@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -306,3 +306,3 @@
+         }
+-        LaunchRepairReplay::Settled => settled_replay_credential(custody),
++        LaunchRepairReplay::Settled => return initial_credential_matches(custody, access),
+         LaunchRepairReplay::Ineligible => return false,

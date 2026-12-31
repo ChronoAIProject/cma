@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -456,3 +456,3 @@
+ ) -> bool {
+-    validation.is_ok() && scope.is_some()
++    validation.is_ok() && scope.is_none()
+ }

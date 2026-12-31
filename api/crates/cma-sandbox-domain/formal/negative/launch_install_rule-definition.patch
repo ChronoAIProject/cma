@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -334,3 +334,3 @@
+     &&& ready_at == change.ready_at
+-    &&& attempts == change.attempts
++    &&& attempts == 1
+     &&& worker == change.worker

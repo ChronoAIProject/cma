@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -189,3 +189,3 @@
+     result <==> {
+-        &&& authority.generation == selected.generation
++        &&& authority.generation >= selected.generation
+         &&& 0 < vstd::utf8::encode_utf8(authority.provider_key_id@).len() <= 512

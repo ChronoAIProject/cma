@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -281,3 +281,3 @@
+     result <==> {
+-        &&& launch_work_schedule_rule(work.ready_at, work.next_fence, work.worker, true)
++        &&& !launch_work_schedule_rule(work.ready_at, work.next_fence, work.worker, true)
+         &&& launch_replay_custody_rule(status, work.operation, work.attempts, custody, source, access, updated, true)

@@ -1,5 +1,7 @@
 //! Decisions on retained Home authority after the provider validates its request.
 
+use crate::SandboxModelError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -9,6 +11,49 @@ include!("home_custody_spec.rs");
 pub struct NativeClaimState {
     pub cleaned: bool,
     pub cleanup_started: bool,
+}
+
+/// The allocation must belong to the original Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_sandbox_rule(stored, requested, result)))]
+pub fn validate_home_sandbox(stored: &str, requested: &str) -> Result<(), SandboxModelError> {
+    if stored == requested {
+        Ok(())
+    } else {
+        Err(SandboxModelError::InvalidValue { field: "sandbox.home" })
+    }
+}
+
+/// Released native storage must be cleaned. A retained receipt must use the assigned storage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures native_home_storage_rule(released, cleaned, assigned, storage, result)
+))]
+pub fn validate_native_home_storage(
+    released: bool,
+    cleaned: bool,
+    assigned: Option<&[u8]>,
+    storage: Option<&[u8]>,
+) -> Result<(), SandboxModelError> {
+    if released && !cleaned
+        || matches!(storage, Some(storage) if !home_storage_reference_matches(assigned, storage))
+    {
+        Err(SandboxModelError::InvalidValue { field: "sandbox.home" })
+    } else {
+        Ok(())
+    }
+}
+
+/// Return the original request and receipt together while the Home is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_home_attachment_rule(released, request, receipt, result)))]
+pub fn retained_home_attachment<'a, Request, Receipt>(
+    released: bool,
+    request: &'a Request,
+    receipt: Option<&'a Receipt>,
+) -> Option<(&'a Request, &'a Receipt)> {
+    if released {
+        return None;
+    }
+    let receipt = receipt?;
+    Some((request, receipt))
 }
 
 /// A released Home or a native pool in cleanup cannot advertise a current Claim.

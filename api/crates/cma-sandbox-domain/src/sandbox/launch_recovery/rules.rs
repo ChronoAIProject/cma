@@ -1,7 +1,9 @@
 use crate::credential::{
     SandboxCredentialAuthority, SandboxCredentialSource, SandboxRevokeDebt, SandboxSignInState,
 };
-use crate::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
+use crate::SandboxModelError;
+use crate::execution::ProvisioningExecution;
+use crate::lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase};
 use crate::status::SandboxStatus;
 use crate::runtime_binding::RuntimeBinding;
 use crate::profiles::ModelAccess;
@@ -209,7 +211,7 @@ pub fn settled_replay_credential(credential: LaunchCredentialSnapshot<'_>) -> Op
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_bound_time_rule(bound, updated, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_bound_time_rule(bound@, updated, result)))]
 pub fn launch_bound_time_matches(bound: &str, updated: &str) -> bool {
     let Some(bound) = seconds_from_rfc3339(bound) else {
         return false;
@@ -272,4 +274,236 @@ pub fn launch_runtime_identity_matches(runtime: &RuntimeBinding, high_water: u64
         && high_water > 0
         && runtime.boot_id.is_some()
         && runtime.valid_boot_id()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_authority_rule(source, selected, updated, result)))]
+pub fn launch_authority_matches(
+    source: &SandboxCredentialSource,
+    selected: ReplayCredentialAuthority<'_>,
+    updated: &str,
+) -> bool {
+    let authority = selected.authority;
+    authority.generation == selected.generation
+        && valid_safe_text(authority.provider_key_id.as_str(), 512)
+        && source.accepts(authority)
+        && launch_credential_time_matches(source, authority, updated)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_replay_custody_rule(status, lease, attempts, custody, source, access, updated, result)))]
+pub fn launch_replay_credentials_match(
+    status: SandboxStatus,
+    lease: Option<&LeaseObservation<'_>>,
+    attempts: u32,
+    custody: LaunchCredentialSnapshot<'_>,
+    source: &SandboxCredentialSource,
+    access: ModelAccess,
+    updated: &str,
+) -> bool {
+    let selected = match launch_replay_route(status, lease, attempts) {
+        LaunchRepairReplay::Provisioning => {
+            if initial_credential_matches(custody, access) {
+                return true;
+            }
+            provision_replay_credential(custody)
+        }
+        LaunchRepairReplay::Settled => settled_replay_credential(custody),
+        LaunchRepairReplay::Ineligible => return false,
+    };
+    match selected {
+        None => false,
+        Some(selected) => {
+            launch_authority_matches(source, selected, updated)
+                && sign_in_matches_model(access, custody.sign_in)
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LaunchRepairChange {
+    pub revision: u64,
+    pub status: SandboxStatus,
+    pub failure: Option<TypedFailure>,
+    pub updated_at: String,
+    pub ready_at: String,
+    pub attempts: u32,
+    pub worker: Option<SandboxWorkLease>,
+    pub operation: ActiveOpLease,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_change_rule(requested_at@, previous, lease, revision, result)))]
+pub fn plan_launch_repair(
+    requested_at: String,
+    previous: Option<&ActiveOpLease>,
+    lease: ActiveOpLease,
+    revision: u64,
+) -> Result<LaunchRepairChange, SandboxModelError> {
+    let invalid = SandboxModelError::InvalidValue { field: "sandbox.launch_recovery" };
+    if seconds_from_rfc3339(requested_at.as_str()).is_none() {
+        return Err(invalid);
+    }
+    let wrong_lease = SandboxModelError::InvalidValue { field: "sandbox.operation_lease" };
+    let observed = lease.observe();
+    let Some(admitted_at) = observed.until_ms.checked_sub(5_000) else {
+        return Err(wrong_lease);
+    };
+    if admitted_at < 0 {
+        return Err(wrong_lease);
+    }
+    let Some(expected) = ActiveOpLease::successor(
+        previous, observed.id.to_owned(), MajorOpKind::ProvisionSandbox,
+        observed.owner.to_owned(), admitted_at,
+    ) else {
+        return Err(wrong_lease);
+    };
+    if !expected.same_retained_custody(&lease) {
+        return Err(wrong_lease);
+    }
+    let Some(revision) = next_launch_repair_revision(revision) else {
+        return Err(invalid);
+    };
+    Ok(LaunchRepairChange {
+        revision,
+        status: SandboxStatus::Provisioning,
+        failure: None,
+        updated_at: requested_at.clone(),
+        ready_at: requested_at,
+        attempts: 0,
+        worker: None,
+        operation: lease,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_runtime_details_rule(runtime, execution, updated, result)))]
+pub fn launch_runtime_details_match(
+    runtime: &RuntimeBinding,
+    execution: Option<ProvisioningExecution>,
+    updated: &str,
+) -> bool {
+    let Some(execution) = execution else {
+        return false;
+    };
+    execution.validate().is_ok()
+        && valid_safe_text(runtime.runtime_id.as_str(), 512)
+        && valid_safe_text(runtime.runtime_version.as_str(), 512)
+        && launch_bound_time_matches(runtime.bound_at.as_str(), updated)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_failure_admission_rule(status, failure, reaches@, result)))]
+pub fn launch_failure_is_eligible(
+    status: SandboxStatus,
+    failure: &Option<TypedFailure>,
+    reaches: &[ServiceId],
+) -> bool {
+    matches!(status, SandboxStatus::Failed) && failed_service_grant_is_bound(failure, reaches)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LaunchWorkObservation<'a> {
+    pub ready_at: &'a str,
+    pub next_fence: u64,
+    pub worker: &'a Option<SandboxWorkLease>,
+    pub attempts: u32,
+    pub operation: Option<&'a LeaseObservation<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_work_rule(work, custody, access, result)))]
+pub fn launch_repair_work_matches(
+    work: LaunchWorkObservation<'_>,
+    custody: LaunchCredentialSnapshot<'_>,
+    access: ModelAccess,
+) -> bool {
+    initial_credential_matches(custody, access)
+        && repair_work_is_quiescent(work.operation, work.worker, work.attempts, work.ready_at)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_replay_admission_rule(work, status, custody, source, access, updated, result)))]
+pub fn launch_replay_is_admitted(
+    work: LaunchWorkObservation<'_>,
+    status: SandboxStatus,
+    custody: LaunchCredentialSnapshot<'_>,
+    source: &SandboxCredentialSource,
+    access: ModelAccess,
+    updated: &str,
+) -> bool {
+    valid_work_schedule(work.ready_at, work.next_fence, work.worker)
+        && launch_replay_credentials_match(
+            status, work.operation, work.attempts, custody, source, access, updated,
+        )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_runtime_candidate_rule(runtime, high_water, home, attachment, result)))]
+pub fn launch_runtime_candidate<'a, Home, Attachment>(
+    runtime: Option<&'a RuntimeBinding>,
+    high_water: u64,
+    home: Option<&'a Home>,
+    attachment: Option<&'a Attachment>,
+) -> Option<(&'a RuntimeBinding, &'a Home, &'a Attachment)> {
+    let runtime = runtime?;
+    let home = home?;
+    let attachment = attachment?;
+    if launch_runtime_identity_matches(runtime, high_water) {
+        Some((runtime, home, attachment))
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_scoped_home_rule(validation, scope, result)))]
+pub fn launch_scoped_home<Scope>(
+    validation: Result<(), SandboxModelError>,
+    scope: Option<&Scope>,
+) -> bool {
+    validation.is_ok() && scope.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_checked_runtime_rule(validation, identity, runtime, execution, updated, result)))]
+pub fn launch_checked_runtime<Error>(
+    validation: Result<(), Error>,
+    identity: Option<Result<String, Error>>,
+    runtime: &RuntimeBinding,
+    execution: Option<ProvisioningExecution>,
+    updated: &str,
+) -> bool {
+    validation.is_ok()
+        && matches!(identity, Some(Ok(_)))
+        && launch_runtime_details_match(runtime, execution, updated)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_publication_rule(candidate, validation, result)))]
+pub fn validated_launch_candidate<Candidate>(
+    candidate: Candidate,
+    validation: Result<(), SandboxModelError>,
+) -> Result<Candidate, SandboxModelError> {
+    match validation {
+        Ok(()) => Ok(candidate),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures launch_install_rule(change,
+        *final(revision), *final(status), *final(failure), *final(updated_at),
+        *final(ready_at), *final(attempts), *final(worker), *final(operation),
+    )
+))]
+pub fn install_launch_change(
+    change: LaunchRepairChange,
+    revision: &mut u64,
+    status: &mut SandboxStatus,
+    failure: &mut Option<TypedFailure>,
+    updated_at: &mut String,
+    ready_at: &mut String,
+    attempts: &mut u32,
+    worker: &mut Option<SandboxWorkLease>,
+    operation: &mut Option<ActiveOpLease>,
+) {
+    *revision = change.revision;
+    *status = change.status;
+    *failure = change.failure;
+    *updated_at = change.updated_at;
+    *ready_at = change.ready_at;
+    *attempts = change.attempts;
+    *worker = change.worker;
+    *operation = Some(change.operation);
 }

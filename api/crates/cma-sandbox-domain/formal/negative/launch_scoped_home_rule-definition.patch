@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -300,3 +300,3 @@
+ ) -> bool {
+-    result <==> validation is Ok && scope is Some
++    result <==> validation is Ok && scope is None
+ }

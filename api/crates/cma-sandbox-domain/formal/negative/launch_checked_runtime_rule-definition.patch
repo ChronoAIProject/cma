@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -309,3 +309,3 @@
+         &&& validation is Ok
+-        &&& identity is Some && identity->Some_0 is Ok
++        &&& identity is None
+         &&& launch_runtime_details_rule(runtime, execution, updated, true)

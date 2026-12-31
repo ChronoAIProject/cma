@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -396,3 +396,3 @@
+ ) -> bool {
+-    matches!(status, SandboxStatus::Failed) && failed_service_grant_is_bound(failure, reaches)
++    matches!(status, SandboxStatus::Active) && failed_service_grant_is_bound(failure, reaches)
+ }

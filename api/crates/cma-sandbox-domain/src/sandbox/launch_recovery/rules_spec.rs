@@ -131,11 +131,10 @@ pub open spec fn launch_settled_credential_rule(
     }
 }
 
-pub open spec fn launch_bound_time_rule(bound: &str, updated: &str, result: bool) -> bool {
-    result <==> exists|bound_seconds: u64, update_seconds: u64|
-        #[trigger] cma_types::clock::utc_text_result(bound, Some(bound_seconds))
-        && #[trigger] cma_types::clock::utc_text_result(updated, Some(update_seconds))
-        && bound_seconds <= update_seconds
+pub open spec fn launch_bound_time_rule(bound: Seq<char>, updated: &str, result: bool) -> bool {
+    let start = choose |value: Option<u64>| cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(bound), value);
+    let end = choose |value: Option<u64>| cma_types::clock::utc_text_result(updated, value);
+    result <==> start is Some && end is Some && start->Some_0 <= end->Some_0
 }
 
 pub open spec fn launch_repair_revision_rule(revision: u64, result: Option<u64>) -> bool {
@@ -150,13 +149,15 @@ pub open spec fn launch_credential_time_rule(
 ) -> bool {
     let issued = vstd::utf8::encode_utf8(authority.issued_at@);
     let expiry = vstd::utf8::encode_utf8(authority.expires_at@);
-    result <==> exists|issue: u64, update: u64|
-        #[trigger] cma_types::clock::checked::timestamp(issued, Some(issue))
-        && #[trigger] cma_types::clock::utc_text_result(updated, Some(update))
-        && issue <= update
-        && (source is Provided || source is Binding
-            || exists|end: u64| #[trigger] cma_types::clock::checked::timestamp(expiry, Some(end))
-                && issue < end)
+    let issue = choose |value: Option<u64>| cma_types::clock::checked::timestamp(issued, value);
+    let update = choose |value: Option<u64>| cma_types::clock::utc_text_result(updated, value);
+    let end = choose |value: Option<u64>| cma_types::clock::checked::timestamp(expiry, value);
+    result <==> {
+        &&& issue is Some
+        &&& update is Some
+        &&& issue->Some_0 <= update->Some_0
+        &&& source is Provided || source is Binding || (end is Some && issue->Some_0 < end->Some_0)
+    }
 }
 
 pub open spec fn launch_quiescent_work_rule(
@@ -178,6 +179,162 @@ pub open spec fn launch_runtime_identity_rule(runtime: &RuntimeBinding, high_wat
         &&& runtime.boot_id is Some
         &&& crate::runtime_binding::runtime_boot_id_shape_rule(runtime, true)
     }
+}
+
+pub open spec fn launch_authority_rule(
+    source: &SandboxCredentialSource, selected: ReplayCredentialAuthority, updated: &str, result: bool,
+) -> bool {
+    let authority = selected.authority;
+    result <==> {
+        &&& authority.generation == selected.generation
+        &&& 0 < vstd::utf8::encode_utf8(authority.provider_key_id@).len() <= 512
+        &&& launch_trimmed(authority.provider_key_id@)
+        &&& !launch_has_control(authority.provider_key_id@)
+        &&& crate::credential::credential_receipt_rule(source, authority, true)
+        &&& launch_credential_time_rule(source, authority, updated, true)
+    }
+}
+
+pub open spec fn launch_replay_custody_rule(
+    status: SandboxStatus, lease: Option<&LeaseObservation>, attempts: u32,
+    custody: LaunchCredentialSnapshot, source: &SandboxCredentialSource,
+    access: ModelAccess, updated: &str, result: bool,
+) -> bool {
+    let provision = launch_replay_route_rule(status, lease, attempts, LaunchRepairReplay::Provisioning);
+    let settled = launch_replay_route_rule(status, lease, attempts, LaunchRepairReplay::Settled);
+    let selected = choose |candidate: Option<ReplayCredentialAuthority>|
+        if provision { launch_provision_credential_rule(custody, candidate) }
+        else { launch_settled_credential_rule(custody, candidate) };
+    result <==> {
+        &&& provision || settled
+        &&& launch_sign_in_rule(access, custody.sign_in, true)
+        &&& (provision && launch_initial_credential_rule(custody, access, true))
+            || (selected is Some && launch_authority_rule(source, selected->Some_0, updated, true))
+    }
+}
+
+pub open spec fn launch_repair_change_rule(
+    requested: Seq<char>, previous: Option<&ActiveOpLease>, lease: ActiveOpLease,
+    revision: u64, result: Result<LaunchRepairChange, SandboxModelError>,
+) -> bool {
+    let valid_time = !cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(requested), None);
+    let facts = crate::lease::lease_facts(&lease);
+    let admitted = facts.5 as int - 5000;
+    let valid_lease = admitted >= 0 && crate::lease::lease_successor_rule(
+        previous, facts.0, MajorOpKind::ProvisionSandbox, facts.4,
+        admitted as i64, Some(lease),
+    );
+    if !valid_time {
+        result == Err(SandboxModelError::InvalidValue { field: "sandbox.launch_recovery" })
+    } else if !valid_lease {
+        result == Err(SandboxModelError::InvalidValue { field: "sandbox.operation_lease" })
+    } else if revision == u64::MAX {
+        result == Err(SandboxModelError::InvalidValue { field: "sandbox.launch_recovery" })
+    } else {
+        &&& result is Ok
+        &&& result->Ok_0.revision as int == revision as int + 1
+        &&& result->Ok_0.status is Provisioning
+        &&& result->Ok_0.failure is None
+        &&& result->Ok_0.updated_at@ == requested
+        &&& result->Ok_0.ready_at@ == requested
+        &&& result->Ok_0.attempts == 0
+        &&& result->Ok_0.worker is None
+        &&& crate::lease::exact_lease_equality_rule(&result->Ok_0.operation, &lease, true)
+    }
+}
+
+pub open spec fn launch_runtime_details_rule(
+    runtime: &RuntimeBinding, execution: Option<ProvisioningExecution>, updated: &str, result: bool,
+) -> bool {
+    let identifier = runtime.runtime_id@;
+    let version = runtime.runtime_version@;
+    result <==> {
+        &&& execution is Some
+        &&& crate::execution::provisioning_execution_bounds(execution->Some_0)
+        &&& 0 < vstd::utf8::encode_utf8(identifier).len() <= 512
+        &&& launch_trimmed(identifier) && !launch_has_control(identifier)
+        &&& 0 < vstd::utf8::encode_utf8(version).len() <= 512
+        &&& launch_trimmed(version) && !launch_has_control(version)
+        &&& launch_bound_time_rule(runtime.bound_at@, updated, true)
+    }
+}
+
+pub open spec fn launch_failure_admission_rule(
+    status: SandboxStatus, failure: &Option<TypedFailure>, reaches: Seq<ServiceId>, result: bool,
+) -> bool {
+    result <==> status is Failed && launch_failed_grant_rule(failure, reaches, true)
+}
+
+pub open spec fn launch_repair_work_rule(
+    work: LaunchWorkObservation, custody: LaunchCredentialSnapshot, access: ModelAccess, result: bool,
+) -> bool {
+    result <==> {
+        &&& launch_initial_credential_rule(custody, access, true)
+        &&& launch_quiescent_work_rule(work.operation, work.worker, work.attempts, work.ready_at, true)
+    }
+}
+
+pub open spec fn launch_replay_admission_rule(
+    work: LaunchWorkObservation, status: SandboxStatus, custody: LaunchCredentialSnapshot,
+    source: &SandboxCredentialSource, access: ModelAccess, updated: &str, result: bool,
+) -> bool {
+    result <==> {
+        &&& launch_work_schedule_rule(work.ready_at, work.next_fence, work.worker, true)
+        &&& launch_replay_custody_rule(status, work.operation, work.attempts, custody, source, access, updated, true)
+    }
+}
+
+pub open spec fn launch_runtime_candidate_rule<Home, Attachment>(
+    runtime: Option<&RuntimeBinding>, high_water: u64, home: Option<&Home>,
+    attachment: Option<&Attachment>, result: Option<(&RuntimeBinding, &Home, &Attachment)>,
+) -> bool {
+    match (runtime, home, attachment) {
+        (Some(binding), Some(home), Some(attachment)) if launch_runtime_identity_rule(binding, high_water, true) =>
+            result == Some((binding, home, attachment)),
+        _ => result is None,
+    }
+}
+
+pub open spec fn launch_scoped_home_rule<Scope>(
+    validation: Result<(), SandboxModelError>, scope: Option<&Scope>, result: bool,
+) -> bool {
+    result <==> validation is Ok && scope is Some
+}
+
+pub open spec fn launch_checked_runtime_rule<Error>(
+    validation: Result<(), Error>, identity: Option<Result<String, Error>>,
+    runtime: &RuntimeBinding, execution: Option<ProvisioningExecution>, updated: &str, result: bool,
+) -> bool {
+    result <==> {
+        &&& validation is Ok
+        &&& identity is Some && identity->Some_0 is Ok
+        &&& launch_runtime_details_rule(runtime, execution, updated, true)
+    }
+}
+
+pub open spec fn launch_publication_rule<Candidate>(
+    candidate: Candidate, validation: Result<(), SandboxModelError>,
+    result: Result<Candidate, SandboxModelError>,
+) -> bool {
+    match validation {
+        Ok(()) => result == Ok(candidate),
+        Err(reason) => result == Err(reason),
+    }
+}
+
+pub open spec fn launch_install_rule(
+    change: LaunchRepairChange, revision: u64, status: SandboxStatus,
+    failure: Option<TypedFailure>, updated_at: String, ready_at: String,
+    attempts: u32, worker: Option<SandboxWorkLease>, operation: Option<ActiveOpLease>,
+) -> bool {
+    &&& revision == change.revision
+    &&& status == change.status
+    &&& failure == change.failure
+    &&& updated_at == change.updated_at
+    &&& ready_at == change.ready_at
+    &&& attempts == change.attempts
+    &&& worker == change.worker
+    &&& operation == Some(change.operation)
 }
 
 }

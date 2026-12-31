@@ -1,7 +1,7 @@
 --- a/src/sandbox/launch_recovery/rules_spec.rs
 +++ b/src/sandbox/launch_recovery/rules_spec.rs
-@@ -137,3 +137,3 @@
-         && #[trigger] cma_types::clock::utc_text_result(updated, Some(update_seconds))
--        && bound_seconds <= update_seconds
-+        && bound_seconds < update_seconds
+@@ -136,3 +136,3 @@
+     let end = choose |value: Option<u64>| cma_types::clock::utc_text_result(updated, value);
+-    result <==> start is Some && end is Some && start->Some_0 <= end->Some_0
++    result <==> start is Some && end is Some && start->Some_0 < end->Some_0
  }

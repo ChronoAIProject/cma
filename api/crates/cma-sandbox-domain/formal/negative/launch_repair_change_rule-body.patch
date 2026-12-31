@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -367,3 +367,3 @@
+         ready_at: requested_at,
+-        attempts: 0,
++        attempts: 1,
+         worker: None,

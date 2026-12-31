@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -254,3 +254,3 @@
+         &&& execution is Some
+-        &&& crate::execution::provisioning_execution_bounds(execution->Some_0)
++        &&& !crate::execution::provisioning_execution_bounds(execution->Some_0)
+         &&& 0 < vstd::utf8::encode_utf8(identifier).len() <= 512

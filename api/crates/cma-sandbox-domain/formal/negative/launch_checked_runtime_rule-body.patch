@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -468,3 +468,3 @@
+     validation.is_ok()
+-        && matches!(identity, Some(Ok(_)))
++        && matches!(identity, None)
+         && launch_runtime_details_match(runtime, execution, updated)

@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -211,3 +211,3 @@
+         &&& launch_sign_in_rule(access, custody.sign_in, true)
+-        &&& (provision && launch_initial_credential_rule(custody, access, true))
++        &&& ((provision || settled) && launch_initial_credential_rule(custody, access, true))
+             || (selected is Some && launch_authority_rule(source, selected->Some_0, updated, true))

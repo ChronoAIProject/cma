@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -428,3 +428,3 @@
+ ) -> bool {
+-    valid_work_schedule(work.ready_at, work.next_fence, work.worker)
++    !valid_work_schedule(work.ready_at, work.next_fence, work.worker)
+         && launch_replay_credentials_match(

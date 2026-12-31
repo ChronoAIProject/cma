@@ -1,10 +1,15 @@
 use cma_sandbox_domain::{
     credential::{SandboxCredentialAuthority, SandboxCredentialSource, SandboxSignInState},
+    execution::ProvisioningExecution,
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     profiles::ModelAccess,
     provision::SandboxWorkLease,
     runtime_binding::RuntimeBinding,
     sandbox::launch_recovery::{
+        install_launch_change, launch_runtime_candidate, launch_scoped_home, launch_checked_runtime, validated_launch_candidate,
+        launch_failure_is_eligible, launch_replay_is_admitted, launch_repair_work_matches,
+        LaunchWorkObservation, launch_runtime_details_match, initial_lifecycle_matches, InitialLifecycle,
+        plan_launch_repair, launch_authority_matches, launch_replay_credentials_match,
         failed_service_grant_is_bound, initial_credential_matches, launch_bound_time_matches,
         launch_credential_time_matches, launch_origin_matches, launch_replay_route,
         launch_runtime_identity_matches, next_launch_repair_revision, provision_replay_credential,
@@ -108,6 +113,8 @@ fn launch_recovery_binds_one_exact_service() {
         detail: "fixture".into(),
     });
     assert!(failed_service_grant_is_bound(&failure, &scope));
+    assert!(launch_failure_is_eligible(SandboxStatus::Failed, &failure, &scope));
+    assert!(!launch_failure_is_eligible(SandboxStatus::Active, &failure, &scope));
     assert!(!failed_service_grant_is_bound(&failure, &both));
     assert!(!unique_reached_service("fixture", &both));
     assert!(!unique_reached_service("other", &scope));
@@ -250,6 +257,15 @@ fn launch_repair_requires_quiescent_work() {
     )
     .unwrap();
     assert!(repair_work_is_quiescent(None, &None, 0, at));
+    let services = [cma_types::ServiceId::new("service")];
+    let work = LaunchWorkObservation {
+        ready_at: at, next_fence: 0, worker: &None, attempts: 0, operation: None,
+    };
+    let initial = LaunchCredentialSnapshot {
+        reaches: &services, generation: 0, delivered: false, current: &None,
+        pending: &None, revocations: &[], sign_in: SandboxSignInState::NotRequired,
+    };
+    assert!(launch_repair_work_matches(work, initial, ModelAccess::ChronoaiManaged));
     assert!(!repair_work_is_quiescent(None, &None, 1, at));
     assert!(!repair_work_is_quiescent(
         Some(&lease.observe()),
@@ -284,4 +300,299 @@ fn launch_recovery_requires_the_exact_boot_and_generation() {
     runtime.boot_id = Some("0".repeat(32));
     runtime.provision_generation = Some(0);
     assert!(!launch_runtime_identity_matches(&runtime, 0));
+}
+
+#[test]
+fn launch_credential_endpoint_has_a_byte_limit() {
+    use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
+
+    assert!(valid_tool_endpoint(&"é".repeat(2048)));
+    assert!(!valid_tool_endpoint(&"é".repeat(2049)));
+    for invalid in ["", "a b", "a\u{2003}b", "a\u{0080}b", "a\u{007f}b"] {
+        assert!(!valid_tool_endpoint(invalid));
+    }
+}
+
+#[test]
+fn launch_credential_source_is_exact() {
+    let managed = SandboxCredentialSource::Managed;
+    assert!(managed.is_managed());
+    assert!(managed.validate());
+    for (digest, expected) in [
+        ("a".repeat(64), true),
+        ("A".repeat(64), false),
+        ("a".repeat(63), false),
+        ("g".repeat(64), false),
+    ] {
+        let source = SandboxCredentialSource::Provided { key_sha256: digest };
+        assert!(!source.is_managed());
+        assert_eq!(source.validate(), expected);
+    }
+    for (id, endpoint, expected) in [
+        ("bind", None, true),
+        ("bind", Some("host"), true),
+        ("", None, false),
+        ("bind", Some("bad host"), false),
+    ] {
+        let source = SandboxCredentialSource::Binding {
+            binding_id: id.into(),
+            tool_endpoint: endpoint.map(str::to_owned),
+        };
+        assert_eq!(source.validate(), expected);
+    }
+}
+
+#[test]
+fn launch_credential_receipt_matches_source() {
+    let supplied = SandboxCredentialSource::Provided { key_sha256: "a".repeat(64) };
+    let binding = SandboxCredentialSource::Binding {
+        binding_id: "bind".into(),
+        tool_endpoint: None,
+    };
+    let mut authority = SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: format!("provided-{}", "a".repeat(64)),
+        provider_state_version: 1,
+        issued_at: "2026-11-16T00:00:00Z".into(),
+        expires_at: String::new(),
+        grant_fingerprint: "fixture".into(),
+    };
+    assert!(supplied.accepts(&authority));
+    assert!(binding.accepts(&authority));
+    authority.provider_state_version = 2;
+    assert!(!supplied.accepts(&authority));
+    assert!(!binding.accepts(&authority));
+    authority.provider_state_version = 1;
+    authority.provider_key_id = format!("provided-{}", "b".repeat(64));
+    assert!(!supplied.accepts(&authority));
+    assert!(binding.accepts(&authority));
+    authority.provider_key_id.replace_range(0..1, "P");
+    assert!(!binding.accepts(&authority));
+    authority.provider_key_id = format!("provided-{}", "A".repeat(64));
+    assert!(!binding.accepts(&authority));
+    authority.provider_key_id = format!("provided-{}", "a".repeat(64));
+    authority.expires_at = "2026-11-16T00:00:01Z".into();
+    assert!(!binding.accepts(&authority));
+    assert!(!supplied.accepts(&authority));
+    assert!(SandboxCredentialSource::Managed.accepts(&authority));
+}
+
+#[test]
+fn launch_replay_checks_selected_authority() {
+    let at = "2026-11-16T00:00:00Z";
+    let source = SandboxCredentialSource::Managed;
+    let services = [cma_types::ServiceId::new("service")];
+    let authority = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "fixture-key".into(),
+        provider_state_version: 1,
+        issued_at: at.into(),
+        expires_at: "2026-11-16T00:01:00Z".into(),
+        grant_fingerprint: "fixture".into(),
+    });
+    let lease = ActiveOpLease::successor(
+        None, "operation".into(), MajorOpKind::ProvisionSandbox, "member".into(), 10,
+    ).unwrap();
+    let observed = lease.observe();
+    let pending = LaunchCredentialSnapshot {
+        reaches: &services, generation: 1, delivered: false,
+        pending: &authority, current: &None, revocations: &[],
+        sign_in: SandboxSignInState::NotRequired,
+    };
+    let selected = provision_replay_credential(pending).unwrap();
+    assert!(launch_authority_matches(&source, selected, at));
+    assert!(!launch_authority_matches(&source, ReplayCredentialAuthority {
+        generation: 2, ..selected
+    }, at));
+    let check = |status, custody, access| {
+        launch_replay_credentials_match(status, Some(&observed), 0, custody, &source, access, at)
+    };
+    let managed = ModelAccess::ChronoaiManaged;
+    let initial = LaunchCredentialSnapshot { generation: 0, pending: &None, ..pending };
+    assert!(check(SandboxStatus::Provisioning, initial, managed));
+    let work = LaunchWorkObservation {
+        ready_at: at, next_fence: 0, worker: &None, attempts: 0, operation: Some(&observed),
+    };
+    assert!(!launch_replay_is_admitted(work, SandboxStatus::Provisioning, initial, &source, managed, at));
+    assert!(launch_replay_is_admitted(
+        LaunchWorkObservation { next_fence: 1, ..work },
+        SandboxStatus::Provisioning, initial, &source, managed, at,
+    ));
+    assert!(!check(SandboxStatus::Active, initial, managed));
+    assert!(check(SandboxStatus::Provisioning, pending, managed));
+    assert!(!check(SandboxStatus::Active, pending, managed));
+    let current = LaunchCredentialSnapshot {
+        delivered: true, current: &authority, pending: &None, ..pending
+    };
+    assert!(check(SandboxStatus::Active, current, managed));
+    assert!(!check(SandboxStatus::Active, current, ModelAccess::OwnCredentials));
+    assert!(!check(SandboxStatus::Active, LaunchCredentialSnapshot {
+        generation: 2, ..current
+    }, managed));
+}
+
+#[test]
+fn launch_repair_plan_preserves_refusal_order() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let at = "2026-11-16T00:00:00Z";
+    let lease = ActiveOpLease::successor(
+        None, "launch".into(), MajorOpKind::ProvisionSandbox, "member".into(), 100,
+    ).unwrap();
+    let change = plan_launch_repair(at.into(), None, lease.clone(), 7).unwrap();
+    assert_eq!(change.revision, 8);
+    assert_eq!(change.status, SandboxStatus::Provisioning);
+    assert_eq!(change.updated_at, at);
+    assert_eq!(change.ready_at, at);
+    assert_eq!(change.attempts, 0);
+    assert!(change.failure.is_none() && change.worker.is_none());
+    assert_eq!(change.operation, lease);
+    let mut revision = 7;
+    let mut status = SandboxStatus::Failed;
+    let mut failure = Some(TypedFailure { class: "failed".into(), detail: "service".into() });
+    let mut updated_at = String::new();
+    let mut ready_at = String::new();
+    let mut attempts = 8;
+    let mut worker = Some(SandboxWorkLease { holder: "worker".into(), fence: 4, expires_at: at.into() });
+    let mut operation = None;
+    install_launch_change(
+        change, &mut revision, &mut status, &mut failure, &mut updated_at,
+        &mut ready_at, &mut attempts, &mut worker, &mut operation,
+    );
+    assert_eq!(revision, 8);
+    assert_eq!(status, SandboxStatus::Provisioning);
+    assert_eq!(attempts, 0);
+    assert_eq!(operation, Some(lease.clone()));
+    assert_eq!(updated_at, at);
+    assert_eq!(ready_at, at);
+    assert!(failure.is_none() && worker.is_none());
+    let mut wrong = lease.clone();
+    wrong.deadline_at_ms += 1;
+    let invalid = SandboxModelError::invalid_value("sandbox.launch_recovery");
+    let fenced = SandboxModelError::invalid_value("sandbox.operation_lease");
+    assert_eq!(plan_launch_repair("bad".into(), None, wrong.clone(), u64::MAX).err(), Some(invalid.clone()));
+    assert_eq!(plan_launch_repair(at.into(), None, wrong, u64::MAX).err(), Some(fenced.clone()));
+    assert_eq!(plan_launch_repair(at.into(), Some(&lease), lease.clone(), 7).err(), Some(fenced));
+    assert_eq!(plan_launch_repair(at.into(), None, lease, u64::MAX).err(), Some(invalid));
+}
+
+#[test]
+fn launch_recovery_checks_the_entire_initial_frame() {
+    let runtime = RuntimeBinding {
+        runtime_id: "runtime".into(),
+        runtime_version: "version".into(),
+        provision_generation: Some(4),
+        boot_id: Some("0".repeat(32)),
+        bound_at: "2026-11-16T00:00:00Z".into(),
+    };
+    let mut state = InitialLifecycle {
+        runtime: Some(&runtime),
+        high_water: 4,
+        next_authority: 1,
+        checkpoint_epoch: 0,
+        rotations: 0,
+        owner_slot_released: false,
+        settled_rollback_update: false,
+        unpublished_recovery_attempted: false,
+        committed_revive_failure: None,
+        suspended_runtime: None,
+        retirement_archive: None::<&()>,
+        interruption: None::<&()>,
+        home_recovery: None::<&()>,
+        home_restore: None::<&()>,
+        superseded_homes: &[] as &[()],
+        runtime_provision: None::<&()>,
+        failed_provision: None::<&()>,
+        checkpoint_capture: None::<&()>,
+        background_checkpoint: None::<&()>,
+        latest: None::<&()>,
+        previous: None::<&()>,
+        runtime_update: None::<&()>,
+        pending_followup_update: None::<&()>,
+        runtime_image_origin: None::<&()>,
+        retained_startup_policy: None::<&()>,
+        custom_runtime: None::<&()>,
+        runtime_migration_admission: None::<&()>,
+        unpublished_recovery: None::<&()>,
+        checkpoint_capture_completed_at: None,
+        rotated_at: None,
+        paused_notice: None,
+        rollback_image: None,
+        trigger_machine_image: None,
+        retired_at: None,
+        purge_after: None,
+    };
+    assert!(initial_lifecycle_matches(&state));
+    state.owner_slot_released = true;
+    assert!(!initial_lifecycle_matches(&state));
+    state.owner_slot_released = false;
+    state.committed_revive_failure = Some(&(5, "failure"));
+    assert!(!initial_lifecycle_matches(&state));
+    state.committed_revive_failure = None;
+    state.latest = Some(&());
+    assert!(!initial_lifecycle_matches(&state));
+    state.latest = None;
+    state.unpublished_recovery_attempted = true;
+    assert!(!initial_lifecycle_matches(&state));
+    state.unpublished_recovery_attempted = false;
+    state.high_water = 5;
+    assert!(!initial_lifecycle_matches(&state));
+}
+
+#[test]
+fn launch_recovery_checks_runtime_execution() {
+    let at = "2026-11-16T00:00:00Z";
+    let mut runtime = RuntimeBinding {
+        runtime_id: "runtime".into(),
+        runtime_version: "version".into(),
+        provision_generation: Some(4),
+        boot_id: Some("0".repeat(32)),
+        bound_at: at.into(),
+    };
+    let mut execution = ProvisioningExecution::default();
+    assert!(launch_runtime_details_match(&runtime, Some(execution), at));
+    assert!(!launch_runtime_details_match(&runtime, None, at));
+    execution.clone_depth = 0;
+    assert!(!launch_runtime_details_match(&runtime, Some(execution), at));
+    execution.clone_depth = 1;
+    runtime.runtime_version.push(' ');
+    assert!(!launch_runtime_details_match(&runtime, Some(execution), at));
+    runtime.runtime_version.pop();
+    assert!(!launch_runtime_details_match(
+        &runtime, Some(execution), "2026-11-15T23:59:59Z",
+    ));
+}
+
+#[test]
+fn launch_runtime_needs_the_original_home_and_attachment() {
+    let at = "2026-11-16T00:00:00Z";
+    let mut runtime = RuntimeBinding {
+        runtime_id: "runtime".into(),
+        runtime_version: "version".into(),
+        provision_generation: Some(4),
+        boot_id: None,
+        bound_at: at.into(),
+    };
+    let home = 1u64;
+    let attachment = 2u64;
+    assert!(launch_runtime_candidate(Some(&runtime), 4, Some(&home), Some(&attachment)).is_none());
+    runtime.boot_id = Some("0".repeat(32));
+    assert_eq!(launch_runtime_candidate(Some(&runtime), 4, Some(&home), Some(&attachment)),
+        Some((&runtime, &home, &attachment)));
+    assert!(launch_runtime_candidate::<u64, u64>(Some(&runtime), 4, Some(&home), None).is_none());
+    assert!(launch_scoped_home(Ok(()), Some(&home)));
+    assert!(!launch_scoped_home::<u64>(Ok(()), None));
+    assert!(!launch_scoped_home(Err(cma_sandbox_domain::SandboxModelError::invalid_value("sandbox.home")), Some(&home)));
+    let execution = Some(ProvisioningExecution::default());
+    assert!(launch_checked_runtime::<u64>(Ok(()), Some(Ok("identity".into())), &runtime, execution, at));
+    assert!(!launch_checked_runtime::<u64>(Ok(()), None, &runtime, execution, at));
+    assert!(!launch_checked_runtime(Ok(()), Some(Err(1u64)), &runtime, execution, at));
+    assert!(!launch_checked_runtime(Err(1u64), Some(Ok("identity".into())), &runtime, execution, at));
+}
+
+#[test]
+fn launch_repair_publishes_only_a_valid_candidate() {
+    let invalid = cma_sandbox_domain::SandboxModelError::invalid_value("sandbox.name");
+    assert_eq!(validated_launch_candidate(7u64, Err(invalid.clone())), Err(invalid));
+    assert_eq!(validated_launch_candidate(7u64, Ok(())), Ok(7));
 }

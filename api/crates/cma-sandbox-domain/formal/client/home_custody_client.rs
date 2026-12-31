@@ -1,10 +1,38 @@
 use cma_sandbox_domain::home_custody::{
     cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
+    retained_home_attachment, validate_home_sandbox, validate_native_home_storage,
     NativeClaimIdentity, NativeClaimState,
 };
+use cma_sandbox_domain::SandboxModelError;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_home_sandbox(stored: &str, requested: &str) {
+    let result = validate_home_sandbox(stored, requested);
+    let matched = validate_home_sandbox("sandbox-a", "sandbox-a");
+    let foreign = validate_home_sandbox("sandbox-a", "sandbox-b");
+    assert(matched == Ok(()) && foreign == Err(SandboxModelError::InvalidValue { field: "sandbox.home" })); // checks home_sandbox_rule with home_custody_client::check_home_sandbox in home_custody::native_home_validation_preserves_scope_and_cleanup
+    assert((result is Ok) == (stored@ == requested@));
+}
+
+pub fn check_native_home_storage() {
+    let retained = validate_native_home_storage(false, false, None, None);
+    let released = validate_native_home_storage(true, false, None, None);
+    let cleaned = validate_native_home_storage(true, true, None, None);
+    let unassigned = validate_native_home_storage(false, false, None, Some(b"home-x"));
+    let invalid: Result<(), SandboxModelError> = Err(SandboxModelError::InvalidValue { field: "sandbox.home" });
+    assert(retained == Ok(()) && released == invalid && cleaned == Ok(()) && unassigned == invalid); // checks native_home_storage_rule with home_custody_client::check_native_home_storage in home_custody::native_home_validation_preserves_scope_and_cleanup
+}
+
+pub fn check_retained_home_attachment(request: &u64, receipt: &u32, released: bool) {
+    let original = retained_home_attachment(released, request, Some(receipt));
+    let admitted = retained_home_attachment(false, &17u64, Some(&19u32));
+    let refused = retained_home_attachment(true, &17u64, Some(&19u32));
+    let missing = retained_home_attachment::<_, u32>(false, &17u64, None);
+    assert(refused is None && admitted == Some((&17u64, &19u32)) && missing is None); // checks retained_home_attachment_rule with home_custody_client::check_retained_home_attachment in home_custody::attachment_requires_an_unreleased_home_and_a_retained_receipt
+    assert(original == if released { None } else { Some((request, receipt)) });
+}
 
 pub fn check_native_claim_visibility(released: bool, cleaned: bool, cleanup_started: bool) {
     let visible = native_claim_visible(released, Some(NativeClaimState { cleaned, cleanup_started }));

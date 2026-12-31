@@ -1,7 +1,7 @@
 --- a/src/sandbox/launch_recovery/rules.rs
 +++ b/src/sandbox/launch_recovery/rules.rs
-@@ -198,3 +198,3 @@
-     match seconds_from_rfc3339(updated) {
--        Some(updated) => bound <= updated,
-+        Some(updated) => bound < updated,
-         None => false,
+@@ -220,3 +220,3 @@
+         Some(updated) => bound <= updated,
+-        None => false,
++        None => true,
+     }

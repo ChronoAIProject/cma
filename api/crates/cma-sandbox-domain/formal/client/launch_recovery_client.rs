@@ -1,10 +1,18 @@
 use cma_sandbox_domain::{
+    SandboxModelError,
+    binding::endpoint::valid_tool_endpoint,
     credential::{SandboxCredentialAuthority, SandboxCredentialSource, SandboxSignInState},
-    lease::LeaseObservation,
+    execution::ProvisioningExecution,
+    lease::{lease_facts, ActiveOpLease, LeaseObservation},
     profiles::ModelAccess,
     runtime_binding::RuntimeBinding,
     provision::SandboxWorkLease,
     sandbox::launch_recovery::{
+        install_launch_change, LaunchRepairChange,
+        launch_runtime_candidate, launch_scoped_home, launch_checked_runtime, validated_launch_candidate,
+        launch_failure_is_eligible, launch_replay_is_admitted, launch_repair_work_matches,
+        LaunchWorkObservation, launch_runtime_details_match, initial_lifecycle_matches, InitialLifecycle,
+        plan_launch_repair, launch_authority_matches, launch_replay_credentials_match, ReplayCredentialAuthority,
         failed_service_grant_is_bound, initial_credential_matches, launch_origin_matches,
         launch_runtime_identity_matches, repair_work_is_quiescent, launch_credential_time_matches, launch_bound_time_matches, launch_replay_route, next_launch_repair_revision, provision_replay_credential, settled_replay_credential, sign_in_matches_model, unique_reached_service,
         valid_safe_text, valid_work_schedule, LaunchCredentialSnapshot, LaunchRepairReplay,
@@ -191,6 +199,299 @@ pub fn check_launch_runtime_identity(runtime: &RuntimeBinding)
     let current = launch_runtime_identity_matches(runtime, 4);
     let displaced = launch_runtime_identity_matches(runtime, 5);
     assert(current && !displaced); // checks launch_runtime_identity_rule with launch_recovery_client::check_launch_runtime_identity in launch_recovery_cases::launch_recovery_requires_the_exact_boot_and_generation
+}
+
+pub fn check_tool_endpoint(endpoint: &str)
+    requires
+        vstd::utf8::encode_utf8(endpoint@).len() == 4096,
+        forall|i: int| 0 <= i < endpoint@.len() ==>
+            ! (#[trigger] endpoint@[i]).is_whitespace() && (endpoint@[i] as u32) >= 32
+                && ((endpoint@[i] as u32) < 127 || (endpoint@[i] as u32) > 159),
+{
+    let at_limit = valid_tool_endpoint(endpoint);
+    let missing = valid_tool_endpoint("");
+    proof { reveal_strlit(""); }
+    assert(at_limit && !missing); // checks tool_endpoint_rule with launch_recovery_client::check_tool_endpoint in launch_recovery_cases::launch_credential_endpoint_has_a_byte_limit
+}
+
+pub fn check_credential_managed(source: &SandboxCredentialSource)
+    requires source is ManagedConnection,
+{
+    let managed = source.is_managed();
+    let supplied = SandboxCredentialSource::Provided { key_sha256: String::new() }.is_managed();
+    assert(managed && !supplied); // checks credential_managed_rule with launch_recovery_client::check_credential_managed in launch_recovery_cases::launch_credential_source_is_exact
+}
+
+pub open spec fn supplied_digest(source: &SandboxCredentialSource) -> Seq<char> {
+    match source {
+        SandboxCredentialSource::Provided { key_sha256 } => key_sha256@,
+        _ => Seq::empty(),
+    }
+}
+
+pub fn check_credential_source(source: &SandboxCredentialSource)
+    requires source is Provided,
+        vstd::utf8::encode_utf8(supplied_digest(source)).len() == 64,
+        forall|i: int| 0 <= i < 64 ==>
+            #[trigger] vstd::utf8::encode_utf8(supplied_digest(source))[i] == b'a',
+{
+    let valid = source.validate();
+    let empty = SandboxCredentialSource::Provided { key_sha256: String::new() }.validate();
+    assert(valid && !empty); // checks credential_source_rule with launch_recovery_client::check_credential_source in launch_recovery_cases::launch_credential_source_is_exact
+}
+
+pub fn check_credential_receipt(
+    source: &SandboxCredentialSource, authority: &SandboxCredentialAuthority,
+)
+    requires
+        source is Provided,
+        vstd::utf8::encode_utf8(supplied_digest(source)).len() == 64,
+        forall|i: int| 0 <= i < 64 ==>
+            #[trigger] vstd::utf8::encode_utf8(supplied_digest(source))[i] == b'a',
+        authority.provider_state_version == 2,
+        authority.expires_at@.len() == 0,
+        vstd::utf8::encode_utf8(authority.provider_key_id@) ==
+            vstd::utf8::encode_utf8("provided-"@) + vstd::utf8::encode_utf8(supplied_digest(source)),
+{
+    let wrong_version = source.accepts(authority);
+    proof {
+        reveal_strlit("provided-");
+        vstd::string::is_ascii_spec_bytes("provided-");
+    }
+    assert(!wrong_version); // checks credential_receipt_rule with launch_recovery_client::check_credential_receipt in launch_recovery_cases::launch_credential_receipt_matches_source
+}
+
+pub fn check_launch_authority(authority: &SandboxCredentialAuthority, updated: &str)
+    requires authority.generation == 3,
+        authority.provider_key_id@ == "a"@,
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(authority.issued_at@), Some(10)),
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(authority.expires_at@), Some(20)),
+        cma_types::clock::utc_text_result(updated, Some(10)),
+{
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let source = SandboxCredentialSource::Managed;
+    let accepted = launch_authority_matches(&source, ReplayCredentialAuthority { authority, generation: 3 }, updated);
+    let stale = launch_authority_matches(&source, ReplayCredentialAuthority { authority, generation: 2 }, updated);
+    assert(accepted && !stale); // checks launch_authority_rule with launch_recovery_client::check_launch_authority in launch_recovery_cases::launch_replay_checks_selected_authority
+}
+
+pub fn check_launch_replay_custody(
+    lease: &LeaseObservation, custody: LaunchCredentialSnapshot, updated: &str,
+)
+    requires
+        lease.kind is ProvisionSandbox, lease.phase is Executing,
+        custody.reaches@.len() > 0, custody.generation == 0, !custody.delivered,
+        custody.pending is None, custody.current is None, custody.revocations@.len() == 0,
+        custody.sign_in is NotRequired,
+{
+    let source = SandboxCredentialSource::Managed;
+    let pending = launch_replay_credentials_match(
+        SandboxStatus::Provisioning, Some(lease), 0, custody, &source, ModelAccess::ChronoaiManaged, updated,
+    );
+    let active = launch_replay_credentials_match(
+        SandboxStatus::Active, Some(lease), 0, custody, &source, ModelAccess::ChronoaiManaged, updated,
+    );
+    proof {
+        use cma_sandbox_domain::sandbox::launch_recovery::{
+            launch_initial_credential_rule, launch_replay_route_rule, launch_settled_credential_rule,
+        };
+        assert(launch_replay_route_rule(SandboxStatus::Provisioning, Some(lease), 0, LaunchRepairReplay::Provisioning));
+        assert(launch_replay_route_rule(SandboxStatus::Active, Some(lease), 0, LaunchRepairReplay::Settled));
+        assert(launch_initial_credential_rule(custody, ModelAccess::ChronoaiManaged, true));
+        assert(launch_settled_credential_rule(custody, None));
+    }
+    assert(pending && !active); // checks launch_replay_custody_rule with launch_recovery_client::check_launch_replay_custody in launch_recovery_cases::launch_replay_checks_selected_authority
+}
+
+pub fn check_launch_repair_change(requested: String, lease: ActiveOpLease)
+    requires
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(requested@), Some(12)),
+        lease_facts(&lease).5 == 5_100,
+        cma_sandbox_domain::lease::lease_successor_rule(
+            None, lease_facts(&lease).0, cma_sandbox_domain::lease::MajorOpKind::ProvisionSandbox,
+            lease_facts(&lease).4, 100, Some(lease),
+        ),
+{
+    let change = plan_launch_repair(requested.clone(), None, lease.copy_exact(), 7);
+    assert(change is Ok && change->Ok_0.revision == 8 && change->Ok_0.attempts == 0); // checks launch_repair_change_rule with launch_recovery_client::check_launch_repair_change in launch_recovery_cases::launch_repair_plan_preserves_refusal_order
+    assert(change->Ok_0.ready_at@ == requested@ && change->Ok_0.updated_at@ == requested@);
+    let full = plan_launch_repair(requested, None, lease, u64::MAX);
+    assert(full is Err);
+}
+
+pub fn check_launch_initial_lifecycle(
+    state: &InitialLifecycle<
+        '_,
+        (), (), (), (), (), (),
+        (), (), (), (), (), (),
+        (), (), (), (), (),
+    >,
+)
+    requires
+        state.runtime is Some, state.runtime->Some_0.provision_generation == Some(state.high_water),
+        state.next_authority == 1,
+        state.checkpoint_epoch == 0,
+        state.rotations == 0,
+        !state.settled_rollback_update,
+        !state.unpublished_recovery_attempted,
+        state.committed_revive_failure is None,
+        state.suspended_runtime is None,
+        state.retirement_archive is None,
+        state.interruption is None,
+        state.home_recovery is None,
+        state.home_restore is None,
+        state.superseded_homes@.len() == 0,
+        state.runtime_provision is None,
+        state.failed_provision is None,
+        state.checkpoint_capture is None,
+        state.background_checkpoint is None,
+        state.latest is None,
+        state.previous is None,
+        state.runtime_update is None,
+        state.pending_followup_update is None,
+        state.runtime_image_origin is None,
+        state.retained_startup_policy is None,
+        state.custom_runtime is None,
+        state.runtime_migration_admission is None,
+        state.unpublished_recovery is None,
+        state.checkpoint_capture_completed_at is None,
+        state.rotated_at is None,
+        state.paused_notice is None,
+        state.rollback_image is None,
+        state.trigger_machine_image is None,
+        state.retired_at is None,
+        state.purge_after is None,
+        state.owner_slot_released,
+{
+    let accepted = initial_lifecycle_matches(state);
+    assert(!accepted); // checks launch_initial_lifecycle_rule with launch_recovery_client::check_launch_initial_lifecycle in launch_recovery_cases::launch_recovery_checks_the_entire_initial_frame
+}
+
+pub fn check_launch_runtime_details(runtime: &RuntimeBinding, updated: &str)
+    requires
+        runtime.runtime_id@ == "a"@,
+        runtime.runtime_version@ == "a"@,
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(runtime.bound_at@), Some(2)),
+        cma_types::clock::utc_text_result(updated, Some(2)),
+{
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let valid = Some(ProvisioningExecution {
+        command_timeout_seconds: 30, total_timeout_seconds: 90, clone_depth: 1,
+    });
+    let invalid = Some(ProvisioningExecution {
+        command_timeout_seconds: 30, total_timeout_seconds: 90, clone_depth: 0,
+    });
+    let accepted = launch_runtime_details_match(runtime, valid, updated);
+    let rejected = launch_runtime_details_match(runtime, invalid, updated);
+    let missing = launch_runtime_details_match(runtime, None, updated);
+    assert(accepted && !rejected && !missing); // checks launch_runtime_details_rule with launch_recovery_client::check_launch_runtime_details in launch_recovery_cases::launch_recovery_checks_runtime_execution
+}
+
+pub fn check_launch_failure_admission(failure: &Option<TypedFailure>, services: &[ServiceId])
+    requires
+        failure is Some, failure->Some_0.class@ == "service_not_granted"@,
+        failure->Some_0.detail@ == "a"@, services@.len() == 1, services@[0].0@ == "a"@,
+{
+    proof {
+        reveal_strlit("service_not_granted");
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let failed = launch_failure_is_eligible(SandboxStatus::Failed, failure, services);
+    let active = launch_failure_is_eligible(SandboxStatus::Active, failure, services);
+    assert(failed && !active); // checks launch_failure_admission_rule with launch_recovery_client::check_launch_failure_admission in launch_recovery_cases::launch_recovery_binds_one_exact_service
+}
+
+pub fn check_launch_repair_work(work: LaunchWorkObservation, custody: LaunchCredentialSnapshot)
+    requires
+        cma_types::clock::utc_text_result(work.ready_at, Some(1)), work.attempts == 0,
+        work.operation is None, work.worker is None, work.next_fence == 0,
+        custody.reaches@.len() > 0, custody.generation == 0, !custody.delivered,
+        custody.pending is None, custody.current is None, custody.revocations@.len() == 0,
+        custody.sign_in is NotRequired,
+{
+    let accepted = launch_repair_work_matches(work, custody, ModelAccess::ChronoaiManaged);
+    assert(accepted); // checks launch_repair_work_rule with launch_recovery_client::check_launch_repair_work in launch_recovery_cases::launch_repair_requires_quiescent_work
+}
+
+pub fn check_launch_replay_admission(
+    work: LaunchWorkObservation, custody: LaunchCredentialSnapshot, updated: &str,
+)
+    requires
+        cma_types::clock::utc_text_result(work.ready_at, Some(1)), work.attempts == 0,
+        work.operation is Some, work.operation->Some_0.kind is ProvisionSandbox,
+        work.operation->Some_0.phase is Executing, work.worker is None, work.next_fence == 0,
+        custody.reaches@.len() > 0, custody.generation == 0, !custody.delivered,
+        custody.pending is None, custody.current is None, custody.revocations@.len() == 0,
+        custody.sign_in is NotRequired,
+{
+    let accepted = launch_replay_is_admitted(
+        work, SandboxStatus::Provisioning, custody, &SandboxCredentialSource::Managed,
+        ModelAccess::ChronoaiManaged, updated,
+    );
+    assert(!accepted); // checks launch_replay_admission_rule with launch_recovery_client::check_launch_replay_admission in launch_recovery_cases::launch_replay_checks_selected_authority
+}
+
+pub fn check_launch_runtime_candidate(runtime: &RuntimeBinding)
+    requires runtime.provision_generation == Some(4), runtime.boot_id is None,
+{
+    let selected = launch_runtime_candidate(Some(runtime), 4, Some(&1u64), Some(&2u64));
+    assert(selected is None); // checks launch_runtime_candidate_rule with launch_recovery_client::check_launch_runtime_candidate in launch_recovery_cases::launch_runtime_needs_the_original_home_and_attachment
+}
+
+pub fn check_launch_scoped_home() {
+    let scoped = launch_scoped_home(Ok(()), Some(&1u64));
+    let missing = launch_scoped_home::<u64>(Ok(()), None);
+    assert(scoped && !missing); // checks launch_scoped_home_rule with launch_recovery_client::check_launch_scoped_home in launch_recovery_cases::launch_runtime_needs_the_original_home_and_attachment
+}
+
+pub fn check_launch_checked_runtime(runtime: &RuntimeBinding, updated: &str)
+    requires
+        runtime.runtime_id@ == "a"@, runtime.runtime_version@ == "a"@,
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(runtime.bound_at@), Some(2)),
+        cma_types::clock::utc_text_result(updated, Some(2)),
+{
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let execution = Some(ProvisioningExecution {
+        command_timeout_seconds: 30, total_timeout_seconds: 90, clone_depth: 1,
+    });
+    let absent = launch_checked_runtime::<u64>(Ok(()), None, runtime, execution, updated);
+    let valid = launch_checked_runtime::<u64>(Ok(()), Some(Ok(String::new())), runtime, execution, updated);
+    assert(!absent && valid); // checks launch_checked_runtime_rule with launch_recovery_client::check_launch_checked_runtime in launch_recovery_cases::launch_runtime_needs_the_original_home_and_attachment
+}
+
+pub fn check_launch_publication(candidate: u64) {
+    let refused = validated_launch_candidate(candidate, Err(SandboxModelError::InvalidValue { field: "sandbox.name" }));
+    let accepted = validated_launch_candidate(candidate, Ok(()));
+    assert(refused is Err && accepted == Ok(candidate)); // checks launch_publication_rule with launch_recovery_client::check_launch_publication in launch_recovery_cases::launch_repair_publishes_only_a_valid_candidate
+    assert(refused == Err(SandboxModelError::InvalidValue { field: "sandbox.name" }));
+}
+
+pub fn check_launch_install(change: LaunchRepairChange)
+    requires change.attempts == 0, change.status is Provisioning,
+{
+    let mut revision = 0;
+    let mut status = SandboxStatus::Failed;
+    let mut failure = None;
+    let mut updated_at = String::new();
+    let mut ready_at = String::new();
+    let mut attempts = 8;
+    let mut worker = None;
+    let mut operation = None;
+    install_launch_change(
+        change, &mut revision, &mut status, &mut failure, &mut updated_at,
+        &mut ready_at, &mut attempts, &mut worker, &mut operation,
+    );
+    assert(attempts == 0 && status is Provisioning && operation is Some); // checks launch_install_rule with launch_recovery_client::check_launch_install in launch_recovery_cases::launch_repair_plan_preserves_refusal_order
 }
 
 }

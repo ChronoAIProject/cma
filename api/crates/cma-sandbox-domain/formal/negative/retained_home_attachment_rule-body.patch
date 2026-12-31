@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -20,3 +20,3 @@
+ ) -> Option<(&'a Request, &'a Receipt)> {
+-    if released {
++    if released && receipt.is_none() {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -384,3 +384,3 @@
+     };
+-    execution.validate().is_ok()
++    execution.validate().is_err()
+         && valid_safe_text(runtime.runtime_id.as_str(), 512)

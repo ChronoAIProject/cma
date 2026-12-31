@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/initial_spec.rs
++++ b/src/sandbox/launch_recovery/initial_spec.rs
+@@ -21,3 +21,3 @@
+         &&& lifecycle.rotations == 0
+-        &&& lifecycle.owner_slot_released == false
++        &&& lifecycle.owner_slot_released == true
+         &&& lifecycle.settled_rollback_update == false

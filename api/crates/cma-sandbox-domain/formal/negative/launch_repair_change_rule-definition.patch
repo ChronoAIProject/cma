@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -239,3 +239,3 @@
+         &&& result->Ok_0.ready_at@ == requested
+-        &&& result->Ok_0.attempts == 0
++        &&& result->Ok_0.attempts == 1
+         &&& result->Ok_0.worker is None

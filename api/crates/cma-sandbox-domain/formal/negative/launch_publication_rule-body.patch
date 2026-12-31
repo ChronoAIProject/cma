@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -479,3 +479,3 @@
+         Ok(()) => Ok(candidate),
+-        Err(error) => Err(error),
++        Err(error) => Ok(candidate),
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -444,3 +444,3 @@
+     let attachment = attachment?;
+-    if launch_runtime_identity_matches(runtime, high_water) {
++    if !launch_runtime_identity_matches(runtime, high_water) {
+         Some((runtime, home, attachment))
