@@ -113,7 +113,7 @@ async fn response_snapshot_fallback(response: Response, next: Next, request: Req
     {
         // The public snapshot handler reauthorizes the same request and reads
         // durable history. This path creates no subscription or execution.
-        return control::durable(next, request).await;
+        return control::durable(next.run(request)).await;
     }
     Response::from_parts(parts, Body::from(bytes))
 }
@@ -234,7 +234,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     let permit = match relay.acquire(capacity::Class::Observer) {
         Ok(permit) => permit,
         Err(_) if control_fallback => {
-            return control::durable(next, request).await;
+            return control::durable(next.run(request)).await;
         }
         Err(_) => return capacity::refused(true),
     };
@@ -328,7 +328,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     };
     if peer.is_none() && control::finite_agui_replay(&request) {
         request.extensions_mut().insert(authorized);
-        return http::retain(control::durable(next, request).await, permit);
+        return http::retain(control::durable(next.run(request)).await, permit);
     }
     // The command ledger already serializes submissions and delivers them to
     // the execution owner. A personal caller can follow its durable response
@@ -339,7 +339,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         && request.method() == Method::POST
         && authorized.is_personal_owner()
     {
-        let response = control::durable(next, request).await;
+        let response = control::durable(next.run(request)).await;
         if let Some(trace) = trace {
             trace.opened(&response, None);
         }
@@ -355,7 +355,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
         Ok(Ok(value)) => value,
         _ if snapshot_fallback => {
-            return http::retain(control::durable(next, request).await, permit);
+            return http::retain(control::durable(next.run(request)).await, permit);
         }
         Ok(Err(error)) => {
             use crate::store::agent_observation::ObservationDestinationError;

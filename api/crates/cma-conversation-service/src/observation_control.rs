@@ -86,10 +86,7 @@ pub fn finite_agui_replay(request: &Request) -> bool {
     bounded_replay(first.as_deref(), second.as_deref())
 }
 
-// formal: no decision — Pass this handler future to the existing durable read scope.
-pub async fn durable(next: Next, request: Request) -> Response {
-    layer2_core::sandbox::agent_observation::durable_read_scope(next.run(request)).await
-}
+pub use layer2_core::sandbox::agent_observation::durable_read_scope as durable;
 
 // formal: core — Buffer only the indicated transport refusal and dispatch locally only for the exact observer response. | observation_control::observer_refusal
 pub async fn remote_fallback(
@@ -113,7 +110,7 @@ pub async fn remote_fallback(
         .and_then(|value| value.get("code"))
         .and_then(|value| value.as_str());
     if observer_refusal(code) {
-        return durable(next, request).await;
+        return durable(next.run(request)).await;
     }
     Response::from_parts(parts, Body::from(bytes))
 }
