@@ -10,7 +10,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget,
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
-use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
+use crate::store::{ImageUpdateEffect, ImageUpdateRows, ImageUpdateTargetFinality};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -328,7 +328,8 @@ impl NativeImageUpdate {
     ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
         let permit = self
             .store
-            .image_update_launch_permit_for_rollback(ctx, effect)
+            .core()
+            .image_update_launch_permit_for_rollback(&ImageUpdateRows, ctx, effect)
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;

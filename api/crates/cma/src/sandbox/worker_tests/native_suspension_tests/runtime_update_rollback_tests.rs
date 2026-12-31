@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::worker::SandboxWorkerConfig;
 use crate::sandbox::worker_tests::runtime_image;
-use crate::store::ImageUpdateEffect;
+use crate::store::{ImageUpdateEffect, ImageUpdateRows};
 use layer2_core::sandbox::SandboxEventKind;
 
 pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
@@ -125,7 +125,12 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
     }
     let target_permit = leg.target_finality.closed_launch.as_ref().unwrap();
     let Confirmed::Replayed(anchor_permit) = store
-        .image_update_launch_permit_for_rollback(&fencing, ImageUpdateEffect::StartAnchor)
+        .core()
+        .image_update_launch_permit_for_rollback(
+            &ImageUpdateRows,
+            &fencing,
+            ImageUpdateEffect::StartAnchor,
+        )
         .await
         .unwrap()
     else {
@@ -548,7 +553,8 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
         .is_none());
     let effect = ImageUpdateEffect::SuspendTarget;
     let Confirmed::Replayed(Some(spent)) = store
-        .image_update_permit(&fencing, effect, None)
+        .core()
+        .image_update_permit(&ImageUpdateRows, &fencing, effect, None)
         .await
         .unwrap()
     else {
@@ -570,7 +576,14 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
     refreshed.transition.resource_version = "2".into();
     assert_eq!(
         store
-            .refresh_image_update_suspend_permit(&fencing, effect, &spent, &refreshed)
+            .core()
+            .refresh_image_update_suspend_permit(
+                &ImageUpdateRows,
+                &fencing,
+                effect,
+                &spent,
+                &refreshed
+            )
             .await
             .unwrap(),
         Confirmed::StaleFence
@@ -590,7 +603,8 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
     );
     assert_eq!(
         store
-            .image_update_permit(&successor, effect, None)
+            .core()
+            .image_update_permit(&ImageUpdateRows, &successor, effect, None)
             .await
             .unwrap(),
         Confirmed::Replayed(Some(refreshed.clone()))
@@ -606,7 +620,14 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
     after_stop.transition.resource_version = "3".into();
     assert_eq!(
         store
-            .refresh_image_update_suspend_permit(&successor, effect, &refreshed, &after_stop)
+            .core()
+            .refresh_image_update_suspend_permit(
+                &ImageUpdateRows,
+                &successor,
+                effect,
+                &refreshed,
+                &after_stop
+            )
             .await
             .unwrap(),
         Confirmed::Superseded

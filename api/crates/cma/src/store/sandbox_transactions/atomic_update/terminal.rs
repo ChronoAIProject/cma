@@ -1,9 +1,12 @@
 use super::dispatch::{read_batch_dispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
-use super::{conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch};
+use super::{
+    conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch, ImageUpdateRows,
+};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, RollbackCause};
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
 use cma_core_store::sandbox_transactions::operation_phase_rules::{update_parking, UpdateParking};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
@@ -69,7 +72,7 @@ pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     let mut sandbox = super::read_sandbox(row).map_err(ApplyError::Domain)?;
     let parking = update_parking(
         sandbox.admitted_runtime_update_target(),
-        || read_target(row, ctx).map(|target| target.target_image),
+        || read_target(&ImageUpdateRows, row, ctx).map(|target| target.target_image),
         |admitted: &str, retained: String| admitted == retained,
         sandbox.in_flight_operation().map(|lease| lease.phase),
         sandbox
@@ -105,7 +108,7 @@ impl MongoSandboxStore {
         publication: ImageUpdateTerminal<'_>,
     ) -> Result<(SandboxTerminalWrite, Option<i64>), ApplyError> {
         let next = publication.next;
-        let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
+        let target = read_target(&ImageUpdateRows, row, ctx).map_err(ApplyError::Domain)?;
         if !super::valid_digest(publication.receipt_sha256)
             || next.id != current.id
             || next.owner != current.owner
@@ -123,8 +126,7 @@ impl MongoSandboxStore {
                 target.generation
             }
             (true, SandboxStatus::Active | SandboxStatus::Paused) => {
-                let leg =
-                    super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
+                let leg = read_rollback(row, &target, current)?.ok_or_else(conflict)?;
                 rollback_deadline = Some(leg.deadline_at_ms);
                 if next.status == SandboxStatus::Active {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;

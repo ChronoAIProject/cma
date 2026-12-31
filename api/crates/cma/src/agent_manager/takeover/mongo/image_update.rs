@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::ImageUpdateEffect;
+use crate::store::{ImageUpdateEffect, ImageUpdateRows};
 
 impl MongoOperationGrant {
     pub(super) async fn observe_image_update(
@@ -68,7 +68,13 @@ impl MongoOperationGrant {
             let prior_launch = match ctx.lease.phase {
                 OpExecPhase::Executing => {
                     self.store
-                        .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
+                        .core()
+                        .image_update_permit(
+                            &ImageUpdateRows,
+                            ctx,
+                            ImageUpdateEffect::StartTarget,
+                            None,
+                        )
                         .await?
                 }
                 OpExecPhase::FencingRollback => {
@@ -81,7 +87,9 @@ impl MongoOperationGrant {
                         return Ok(None);
                     }
                     self.store
+                        .core()
                         .image_update_launch_permit_for_rollback(
+                            &ImageUpdateRows,
                             ctx,
                             ImageUpdateEffect::StartTarget,
                         )

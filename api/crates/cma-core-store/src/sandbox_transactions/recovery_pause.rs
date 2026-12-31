@@ -92,7 +92,7 @@ pub fn recovery_pause_identity(
 
 /// Find any Pause that continues the published update, for a caller whose
 /// fence is already stale. It never settles a prepared write.
-// formal: no decision — Ask for no recorded Pause in particular.
+// formal: blocked — Ask for no recorded Pause in particular. | BSON and Serde | No choice here. successor_terms leaves out the recorded Pause. | sandbox_recovery_pause::a_later_holder_still_continues_the_update
 pub fn recovery_pause_lookup<D: Serialize>(
     ctx: &OperationContext,
     update: RecoveryPauseHandoff<'_, D>,

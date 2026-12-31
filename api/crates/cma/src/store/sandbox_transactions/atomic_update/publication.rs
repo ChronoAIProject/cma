@@ -6,6 +6,7 @@ use super::pause_handoff::{
 use super::terminal::{image_update_replay, require_dispatch, ImageUpdateTerminal};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateBatchDispatch,
+    ImageUpdateRows,
 };
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
@@ -19,6 +20,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_core_store::guarded::{check_fence, FenceCheck};
+use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
@@ -100,9 +102,9 @@ impl MongoSandboxStore {
                     .session(&mut session).await.map_err(ApplyError::Driver)?.is_some();
                 return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
             };
-            let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
+            let target = read_target(&ImageUpdateRows, &row, ctx).map_err(ApplyError::Domain)?;
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let leg = super::permits::read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
+            let leg = read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
             let generation = suspended.provision_generation.ok_or_else(conflict)?;
             if suspended.runtime_id != target.original.runtime_id
                 || suspended.runtime_version != target.original.runtime_version

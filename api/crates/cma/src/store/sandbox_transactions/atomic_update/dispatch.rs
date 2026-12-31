@@ -1,7 +1,6 @@
-use super::permits::{read_permit, read_rollback, validate_permit, ImageUpdateEffect};
 use super::{
-    conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateRollback,
-    ImageUpdateTarget,
+    conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateEffect,
+    ImageUpdateRollback, ImageUpdateRows, ImageUpdateTarget,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -10,6 +9,9 @@ use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
 use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+};
+use cma_core_store::sandbox_transactions::image_update_permits::{
+    read_permit, read_rollback, validate_permit,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
@@ -68,7 +70,7 @@ impl MongoSandboxStore {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .map(|row| {
-                let target = read_target(&row, ctx)?;
+                let target = read_target(&ImageUpdateRows, &row, ctx)?;
                 Ok((read_sandbox(&row)?, target))
             })
             .transpose()
@@ -115,7 +117,7 @@ impl MongoSandboxStore {
         if !dispatch_phase_matches(ctx.lease.phase, &row) {
             return Ok(None);
         }
-        let target = read_target(&row, ctx)?;
+        let target = read_target(&ImageUpdateRows, &row, ctx)?;
         let sandbox = read_sandbox(&row)?;
         let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
         let generation = match ctx.lease.phase {
@@ -184,7 +186,7 @@ impl MongoSandboxStore {
         if !dispatch_phase_matches(ctx.lease.phase, &row) {
             return Ok(None);
         }
-        let target = read_target(&row, ctx)?;
+        let target = read_target(&ImageUpdateRows, &row, ctx)?;
         let sandbox = read_sandbox(&row)?;
         let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
         if ctx.lease.phase == OpExecPhase::FencingRollback
@@ -381,15 +383,14 @@ impl MongoSandboxStore {
         if !dispatch_phase_matches(ctx.lease.phase, &row) {
             return Ok(Confirmed::Superseded);
         }
-        let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
+        let target = read_target(&ImageUpdateRows, &row, ctx).map_err(ApplyError::Domain)?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
         let (field, generation, deadline) = match ctx.lease.phase {
             OpExecPhase::Executing => {
                 (TARGET_DISPATCH, target.generation, ctx.lease.deadline_at_ms)
             }
             OpExecPhase::FencingRollback => {
-                let leg =
-                    super::permits::read_rollback(&row, &target, &sandbox)?.ok_or_else(conflict)?;
+                let leg = read_rollback(&row, &target, &sandbox)?.ok_or_else(conflict)?;
                 (ANCHOR_DISPATCH, leg.generation, leg.deadline_at_ms)
             }
         };

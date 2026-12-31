@@ -1266,6 +1266,8 @@ mod checkpoint_receipt;
 mod command_successor;
 #[path = "boundary/image_update_permit.rs"]
 mod image_update_permit;
+#[path = "boundary/image_update_permits.rs"]
+mod image_update_permits;
 #[path = "boundary/lifecycle_cleanup.rs"]
 mod lifecycle_cleanup;
 #[path = "boundary/lifecycle_publication.rs"]

@@ -1,5 +1,5 @@
 use super::{
-    conflict, corrupt, dispatch, guarded, permits, read_sandbox, rfc3339_from_millis,
+    conflict, corrupt, dispatch, guarded, read_sandbox, rfc3339_from_millis,
     sandbox_replacement_fields, signed, ActiveImageUpdate, ApplyError, ImageUpdateIntent,
     ImageUpdateTarget, MongoSandboxStore, PausedImageUpdate,
 };
@@ -15,6 +15,7 @@ use cma_core_store::sandbox_transactions::image_update_admission::{
 use cma_core_store::sandbox_transactions::image_update_followup::{
     FollowupAdmission, ImageUpdateFollowupStore, StagedFollowup,
 };
+use cma_core_store::sandbox_transactions::image_update_permits::reset_permits;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -509,7 +510,7 @@ impl MongoSandboxStore {
                 "controller": Bson::Null,
             },
         });
-        let mut reset = permits::reset_permits();
+        let mut reset = reset_permits();
         reset.extend(doc! {
             "op_retry_at_ms": "",
             "op_rollback_cause": "",

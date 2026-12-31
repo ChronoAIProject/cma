@@ -4,7 +4,7 @@ use layer3_adapter::RuntimeTransitionPermit;
 
 use super::{require_sandbox_provider_placement, RECEIVER_SCOPE};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
-use crate::store::{ImageUpdateEffect, ImageUpdatePermit, MongoSandboxStore};
+use crate::store::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRows, MongoSandboxStore};
 
 #[derive(Clone)]
 pub(super) enum ProviderReplay {
@@ -66,14 +66,18 @@ async fn read_image_update_replay(
     if claim.lease.phase == OpExecPhase::Executing {
         return Ok(accepted_image_permit(
             target,
-            store.image_update_permit(claim, target, None).await?,
+            store
+                .core()
+                .image_update_permit(&ImageUpdateRows, claim, target, None)
+                .await?,
         ));
     }
 
     let anchor = ImageUpdateEffect::StartAnchor;
     if store.read_anchored_image_rollback(claim).await?.is_some() {
         let permit = store
-            .image_update_launch_permit_for_rollback(claim, anchor)
+            .core()
+            .image_update_launch_permit_for_rollback(&ImageUpdateRows, claim, anchor)
             .await?;
         if let Some(replay) = accepted_image_permit(anchor, permit) {
             return Ok(Some(replay));
@@ -82,7 +86,8 @@ async fn read_image_update_replay(
     Ok(accepted_image_permit(
         target,
         store
-            .image_update_launch_permit_for_rollback(claim, target)
+            .core()
+            .image_update_launch_permit_for_rollback(&ImageUpdateRows, claim, target)
             .await?,
     ))
 }

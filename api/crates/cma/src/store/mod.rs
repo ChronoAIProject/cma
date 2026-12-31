@@ -279,7 +279,7 @@ mod sandbox_sessions;
 mod sandbox_transactions;
 pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+    ImageUpdateReopenChanges, ImageUpdateRows, ImageUpdateTargetFinality,
 };
 pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};

@@ -1,5 +1,7 @@
 use super::super::dispatch::ANCHOR_DISPATCH;
-use super::super::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRollback, ImageUpdateTarget};
+use super::super::{
+    ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRollback, ImageUpdateRows, ImageUpdateTarget,
+};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -60,7 +62,8 @@ async fn reserve_launch(
     };
     assert_eq!(
         store
-            .image_update_permit(ctx, effect, Some(&permit))
+            .core()
+            .image_update_permit(&ImageUpdateRows, ctx, effect, Some(&permit))
             .await
             .unwrap(),
         Confirmed::Applied(Some(permit.clone())),

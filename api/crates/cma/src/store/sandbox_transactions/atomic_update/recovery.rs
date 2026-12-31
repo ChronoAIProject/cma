@@ -1,5 +1,5 @@
 use super::{
-    conflict, corrupt, guarded, permits, read_target, ApplyError, ImageUpdateRollback,
+    conflict, corrupt, guarded, read_target, ApplyError, ImageUpdateRollback, ImageUpdateRows,
     ImageUpdateTargetFinality,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, QuiescenceProof};
@@ -11,6 +11,7 @@ use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };
+use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
@@ -158,12 +159,11 @@ impl MongoSandboxStore {
         else {
             return Ok(Confirmed::Superseded);
         };
-        let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
+        let target = read_target(&ImageUpdateRows, &row, ctx).map_err(ApplyError::Domain)?;
         let generation = target.generation.checked_add(1).ok_or_else(conflict)?;
         let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
-        if !target_finality.matches(&target, target.original_provider_generation(&sandbox)?)
-            || !permits::closed_target_launch_matches(&row, &target_finality.closed_launch)?
-        {
+        let source = target.original_provider_generation(&sandbox)?;
+        if !target_finality.ends(&row, &target, source)? {
             return Err(conflict());
         }
         let proposed = ImageUpdateRollback {
@@ -172,7 +172,7 @@ impl MongoSandboxStore {
             deadline_at_ms: anchor_rollback_deadline_ms(now_ms, ctx.lease.deadline_at_ms)
                 .ok_or_else(conflict)?,
         };
-        if let Some(stored) = permits::read_rollback(&row, &target, &sandbox)? {
+        if let Some(stored) = read_rollback(&row, &target, &sandbox)? {
             return if stored.target_finality == proposed.target_finality {
                 Ok(Confirmed::Replayed(stored))
             } else {
@@ -238,14 +238,14 @@ impl MongoSandboxStore {
         else {
             return Err(SandboxStoreError::Conflict);
         };
-        let target = read_target(&row, ctx)?;
+        let target = read_target(&ImageUpdateRows, &row, ctx)?;
         if target.original.provision_generation.is_none() {
             return Err(domain(corrupt(
                 "image rollback lost its original generation".into(),
             )));
         }
         let sandbox = super::read_sandbox(&row)?;
-        super::permits::read_rollback(&row, &target, &sandbox).map_err(domain)
+        read_rollback(&row, &target, &sandbox).map_err(domain)
     }
 }
 

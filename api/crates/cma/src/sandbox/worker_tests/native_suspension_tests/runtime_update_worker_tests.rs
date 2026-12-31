@@ -19,7 +19,9 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::ret
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::{ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore};
+use crate::store::{
+    ImageUpdateEffect, ImageUpdateRows, MongoSandboxCredentialStore, MongoSandboxStore,
+};
 use futures_util::future::LocalBoxFuture;
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
@@ -793,8 +795,11 @@ pub(super) async fn replay_launch_after_takeover() {
             } else {
                 wait_for_retry(&store, &admitted).await
             };
-            let Confirmed::Replayed(Some(original_permit)) =
-                store.image_update_permit(&claim, leg, None).await.unwrap()
+            let Confirmed::Replayed(Some(original_permit)) = store
+                .core()
+                .image_update_permit(&ImageUpdateRows, &claim, leg, None)
+                .await
+                .unwrap()
             else {
                 panic!("launch must have a durable permit before receiver publication");
             };
