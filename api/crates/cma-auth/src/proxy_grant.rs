@@ -31,14 +31,15 @@ impl ProxyGrant {
         )
         .into()
     }
-    // formal: open — Require bounded fields and the exact stored proxy admission identity. | validate_proxy_grant
+    // Also uses custody_rules::custody_identity_matches on both complete digests.
+    // formal: core — Check the original authority fields before hashing the canonical JSON tuple and comparing its digest. | custody_rules::proxy_grant_fields_allow_digest
     pub fn validate(&self) -> Result<(), StoreError> {
-        if !crate::rules::proxy_grant_lengths_are_valid(
-            self.issuer.len(),
-            self.service_id.len(),
-            self.assertion_id.len(),
-            self.subject.as_str().len(),
-            self.owner_incarnation.len(),
+        if !crate::custody_rules::proxy_grant_fields_allow_digest(
+            &self.issuer,
+            &self.service_id,
+            &self.assertion_id,
+            self.subject.as_str(),
+            &self.owner_incarnation,
         ) || !crate::custody_rules::custody_identity_matches(
             &self.id,
             &Self::identity(

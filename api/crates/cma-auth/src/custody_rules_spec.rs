@@ -64,4 +64,14 @@ pub open spec fn custody_identity_rule(stored: &[u8; 32], expected: &[u8; 32], r
     result == (stored@ =~= expected@)
 }
 
+pub open spec fn proxy_grant_fields_rule(
+    issuer: &str, service: &str, assertion: &str, subject: &str, incarnation: &str, allowed: bool,
+) -> bool {
+    allowed == (1 <= issuer.spec_bytes().len() <= 2048
+        && 1 <= service.spec_bytes().len() <= 256
+        && 1 <= assertion.spec_bytes().len() <= 256
+        && 1 <= subject.spec_bytes().len() <= 256
+        && 1 <= incarnation.spec_bytes().len() <= 256)
+}
+
 }

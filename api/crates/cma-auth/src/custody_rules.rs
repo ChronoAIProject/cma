@@ -90,6 +90,27 @@ pub fn custody_identity_matches(stored: &[u8; 32], expected: &[u8; 32]) -> bool 
     stored == expected
 }
 
+// Rule — Check all five original text fields against the retained grant limits before reading the digest.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures proxy_grant_fields_rule(issuer, service, assertion, subject, incarnation, allowed),
+))]
+pub fn proxy_grant_fields_allow_digest(
+    issuer: &str,
+    service: &str,
+    assertion: &str,
+    subject: &str,
+    incarnation: &str,
+) -> bool {
+    crate::rules::proxy_grant_lengths_are_valid(
+        issuer.as_bytes().len(),
+        service.as_bytes().len(),
+        assertion.as_bytes().len(),
+        subject.as_bytes().len(),
+        incarnation.as_bytes().len(),
+    )
+}
+
 // Rule — Return the exact shared malformed-record error used for bearer custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures malformed_bearer(result)))]
 pub fn invalid_bearer() -> StoreError {

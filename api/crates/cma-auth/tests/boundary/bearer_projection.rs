@@ -49,3 +49,19 @@ fn subject_fencing_keeps_counters_lease_and_epoch_boundary() {
         assert!(!lease.has_tokens);
     }
 }
+
+#[test]
+fn proxy_grant_fields_use_the_original_utf8_byte_lengths() {
+    use cma_auth::custody_rules::proxy_grant_fields_allow_digest;
+
+    let issuer = "é".repeat(1024);
+    let subject = "é".repeat(128);
+    assert!(proxy_grant_fields_allow_digest(&issuer, "s", "a", &subject, "generation"));
+    assert!(!proxy_grant_fields_allow_digest(&issuer, "s", "a", "", "generation"));
+    assert!(!proxy_grant_fields_allow_digest(
+        &issuer, "s", "a", &format!("{subject}x"), "generation"
+    ));
+    assert!(!proxy_grant_fields_allow_digest(
+        &format!("{issuer}x"), "s", "a", &subject, "generation"
+    ));
+}

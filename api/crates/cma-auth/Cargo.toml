@@ -1666,6 +1666,7 @@ items = [
     "custody_rules::invalid_bearer",
     "custody_rules::observe_bearer_fields",
     "custody_rules::observe_bearer_clock",
+    "custody_rules::proxy_grant_fields_allow_digest",
     "fencing",
     "fencing::RefreshLeaseFacts",
     "fencing::RefreshLeaseFacts::after_epoch",

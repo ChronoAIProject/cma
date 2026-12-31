@@ -289,7 +289,7 @@ pub fn personal_inventory_route(method: &str, path: &str) -> Option<PersonalInve
     }
 }
 
-// Rule — An organization parameter excludes either personal inventory; shared Sandboxes require an exact false value.
+// Rule — Exclude organization queries from personal inventory and require the exact false value for Sandbox sharing.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
     ensures personal_inventory_query_rule(route, key, value, allowed),
 ))]
