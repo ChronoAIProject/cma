@@ -173,6 +173,11 @@ fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
+    // formal: no decision — Pass on a hint. The durable records decide the check.
+    fn result_copied(&self, command: &AdmittedAgentCommand) {
+        self.operations.request_command_proof(command);
+    }
+
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
         self.check_queued_with_authority(command).await.0
     }

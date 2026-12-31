@@ -357,16 +357,11 @@ impl Worker {
                 let producer =
                     producer_for(&expected.runtime).ok_or("producer_seal_unavailable")?;
                 let awaiting_input = candidate.interrupt.is_none()
-                    && !evidence
-                        .command
-                        .work
-                        .lease
-                        .as_ref()
-                        .is_some_and(|lease| lease.live_at(&layer2_core::now_rfc3339()))
                     && expected.stream_id.is_some()
-                    && StaleTurnSettlement::awaiting_input(
+                    && StaleTurnSettlement::may_ask_now(
                         &evidence.snapshot.agent,
                         &evidence.command,
+                        &layer2_core::now_rfc3339(),
                     )
                     && evidence
                         .snapshot

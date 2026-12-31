@@ -95,6 +95,10 @@ pub trait AgentCommandExecution: Send + Sync {
     ) -> CommandAttempt {
         self.execute(command).await
     }
+    /// The ledger copied the recorded result of this bound command. A check
+    /// that reads the ledger can use it from now on.
+    // formal: no decision — Do nothing where no check waits for a result.
+    fn result_copied(&self, _command: &AdmittedAgentCommand) {}
 }
 
 #[derive(Clone)]
@@ -675,9 +679,9 @@ impl AgentCommandWorker {
             SettlementReadback::Corrupt => return Err(CommandLedgerError::Corrupt),
             SettlementReadback::Terminal => return Ok(Duration::ZERO),
             SettlementReadback::ReconcileBound => {
-                return bounded(self.store.reconcile_command(id))
-                    .await
-                    .map(|_| Duration::ZERO);
+                let copied = bounded(self.store.reconcile_command(id)).await?;
+                self.execution.result_copied(&copied);
+                return Ok(Duration::ZERO);
             }
             SettlementReadback::SettleUnbound => {}
         }

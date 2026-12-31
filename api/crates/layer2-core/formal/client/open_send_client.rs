@@ -134,6 +134,20 @@ pub fn check_asks_runtime() {
     assert(!written);
 }
 
+pub fn check_asks_now() {
+    let copied = Some(AgentOperationDelivery::RecoveryRequired);
+    let ended = asks_now(command_send(copied), Some(operation_send(7, 8, 2)), Some(10), 9);
+    assert(ended); // checks asks_now_rule with check_asks_now in open_send::a_live_claim_holds_the_question_back_until_both_records_say_that_the_writer_ended
+    let behind = asks_now(command_send(None), Some(operation_send(7, 8, 2)), Some(10), 9);
+    assert(!behind);
+    let expired = asks_now(command_send(None), Some(operation_send(7, 8, 2)), Some(9), 9);
+    assert(expired);
+    let free = asks_now(command_send(None), Some(operation_send(7, 8, 2)), None, 9);
+    assert(free);
+    let turn = asks_now(command_send(copied), Some(operation_send(7, 10, 2)), None, 9);
+    assert(!turn);
+}
+
 pub fn check_settled_end() {
     let unwritten = SealCheck {
         unwritten: true,
