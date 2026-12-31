@@ -1049,6 +1049,234 @@ items = [
     "log_projection::validate_turn_fact_evidence",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide who may generate, retry, complete or replace the automatic title of an Agent."
+items = [
+    "title_custody",
+    "title_custody::HeldTitle",
+    "title_custody::HeldTitle::Fallback",
+    "title_custody::HeldTitle::Final",
+    "title_custody::HeldTitle::Missing",
+    "title_custody::LiveTitleClaim",
+    "title_custody::LiveTitleClaim::None",
+    "title_custody::LiveTitleClaim::Other",
+    "title_custody::LiveTitleClaim::Same",
+    "title_custody::TitleClaimPlan",
+    "title_custody::TitleClaimPlan::FallbackOnly",
+    "title_custody::TitleClaimPlan::Generate",
+    "title_custody::TitleClaimPlan::Generate::attempts",
+    "title_custody::TitleClaimPlan::Refuse",
+    "title_custody::TitleClaimPlan::Replay",
+    "title_custody::TitleCompletion",
+    "title_custody::TitleCompletion::claim_expired",
+    "title_custody::TitleCompletion::claim_generates",
+    "title_custody::TitleCompletion::claim_terminal",
+    "title_custody::TitleCompletion::completed",
+    "title_custody::TitleCompletion::effect",
+    "title_custody::TitleCompletion::fallback",
+    "title_custody::TitleCompletion::generated",
+    "title_custody::TitleCompletion::held",
+    "title_custody::TitleCompletion::same_title",
+    "title_custody::TitleCompletion::title",
+    "title_custody::TitleCompletionPlan",
+    "title_custody::TitleCompletionPlan::Refuse",
+    "title_custody::TitleCompletionPlan::Replay",
+    "title_custody::TitleCompletionPlan::Store",
+    "title_custody::TitleCompletionPlan::Store::settled",
+    "title_custody::TitleEffectHold",
+    "title_custody::TitleEffectHold::Accepted",
+    "title_custody::TitleEffectHold::Ready",
+    "title_custody::TitleEffectHold::Unknown",
+    "title_custody::TitleEffectHold::Unresolved",
+    "title_custody::TitleEffectHold::Untracked",
+    "title_custody::TitleEffectWrite",
+    "title_custody::TitleEffectWrite::Refuse",
+    "title_custody::TitleEffectWrite::Replay",
+    "title_custody::TitleEffectWrite::Retain",
+    "title_custody::TitleSearch",
+    "title_custody::TitleSearch::AfterTurn",
+    "title_custody::TitleSearch::AfterTurn::0",
+    "title_custody::TitleSearch::NotYet",
+    "title_custody::TitleSearch::WholeLog",
+    "title_custody::TitleWork",
+    "title_custody::TitleWork::attempts",
+    "title_custody::TitleWork::due",
+    "title_custody::TitleWork::effect",
+    "title_custody::TitleWork::settled",
+    "title_custody::TitleWork::title",
+    "title_custody::TitleWork::transcript",
+    "title_custody::title_candidate",
+    "title_custody::title_claim_plan",
+    "title_custody::title_completion_plan",
+    "title_custody::title_effect_live",
+    "title_custody::title_effect_permits",
+    "title_custody::title_effect_unknown",
+    "title_custody::title_effect_write",
+    "title_custody::title_search",
+    "title_custody::valid_title_page",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a retained title effect names one exact claim, and how long a failed title waits for its next attempt."
+items = [
+    "title_effect_claim",
+    "title_effect_claim::TitleClaimIdentity",
+    "title_effect_claim::TitleClaimIdentity::acquired_ms",
+    "title_effect_claim::TitleClaimIdentity::agent",
+    "title_effect_claim::TitleClaimIdentity::expires_ms",
+    "title_effect_claim::TitleClaimIdentity::holder",
+    "title_effect_claim::TitleClaimIdentity::token",
+    "title_effect_claim::title_effect_matches_claim",
+    "title_effect_claim::title_retry_multiplier",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether the retained fields of one title effect are complete and bounded."
+items = [
+    "title_effect_intent",
+    "title_effect_intent::TitleEffectFields",
+    "title_effect_intent::TitleEffectFields::acquired_ms",
+    "title_effect_intent::TitleEffectFields::claim_token",
+    "title_effect_intent::TitleEffectFields::digests_valid",
+    "title_effect_intent::TitleEffectFields::expires_ms",
+    "title_effect_intent::TitleEffectFields::holder",
+    "title_effect_intent::TitleEffectFields::strategy",
+    "title_effect_intent::TitleEffectFields::turn_sequence",
+    "title_effect_intent::valid_title_effect_agent",
+    "title_effect_intent::valid_title_effect_fields",
+    "title_effect_intent::valid_title_holder",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Find the first complete turn that can name an Agent, one log row at a time."
+items = [
+    "title_transcript",
+    "title_transcript::TitleTranscriptEvent",
+    "title_transcript::TitleTranscriptEvent::Assistant",
+    "title_transcript::TitleTranscriptEvent::Assistant::0",
+    "title_transcript::TitleTranscriptEvent::Complete",
+    "title_transcript::TitleTranscriptEvent::Complete::0",
+    "title_transcript::TitleTranscriptEvent::Other",
+    "title_transcript::TitleTranscriptEvent::Owner",
+    "title_transcript::TitleTranscriptEvent::Owner::0",
+    "title_transcript::TitleTranscriptEvent::Start",
+    "title_transcript::TitleTranscriptEvent::Start::0",
+    "title_transcript::TitleTranscriptEvent::Unsuccessful",
+    "title_transcript::TitleTranscriptPrefix",
+    "title_transcript::TitleTranscriptPrefix::assistant",
+    "title_transcript::TitleTranscriptPrefix::owner",
+    "title_transcript::TitleTranscriptPrefix::turn",
+    "title_transcript::TitleTranscriptStep",
+    "title_transcript::TitleTranscriptStep::Complete",
+    "title_transcript::TitleTranscriptStep::Complete::assistant",
+    "title_transcript::TitleTranscriptStep::Complete::owner",
+    "title_transcript::TitleTranscriptStep::Complete::turn",
+    "title_transcript::TitleTranscriptStep::Continue",
+    "title_transcript::TitleTranscriptStep::Continue::0",
+    "title_transcript::TitleTranscriptStep::Refuse",
+    "title_transcript::title_transcript_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether later committed rows of the same Agent explain an output capture that moved on."
+items = [
+    "capture_replay",
+    "capture_replay::CaptureEvent",
+    "capture_replay::CaptureEvent::ActiveTurnOnly",
+    "capture_replay::CaptureEvent::End",
+    "capture_replay::CaptureEvent::End::0",
+    "capture_replay::CaptureEvent::IncarnationBoundary",
+    "capture_replay::CaptureEvent::Start",
+    "capture_replay::CaptureEvent::Start::0",
+    "capture_replay::CaptureEvent::Status",
+    "capture_replay::CaptureEvent::Status::allowed",
+    "capture_replay::CaptureEvent::Status::from_current",
+    "capture_replay::CaptureEvent::Status::to_stopped",
+    "capture_replay::CaptureEvent::Stop",
+    "capture_replay::CaptureEvent::Stop::allowed",
+    "capture_replay::CaptureEvent::Text",
+    "capture_replay::CaptureEvent::Text::empty",
+    "capture_replay::CaptureEvent::Unchanged",
+    "capture_replay::CaptureReplay",
+    "capture_replay::CaptureReplay::active_turn",
+    "capture_replay::CaptureReplay::pending_stop",
+    "capture_replay::CapturedHead",
+    "capture_replay::CapturedHead::active_turn",
+    "capture_replay::CapturedHead::last_seq",
+    "capture_replay::CapturedHead::revision",
+    "capture_replay::keeps_output_head",
+    "capture_replay::keeps_transcript_prefix",
+    "capture_replay::matches_captured_head",
+    "capture_replay::replay_capture_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound the retained rows and revisions that one output capture may examine."
+items = [
+    "capture_window",
+    "capture_window::MAX_OUTPUT_ADVANCE_REVISIONS",
+    "capture_window::captured_row_matches",
+    "capture_window::permits_capture_window",
+    "capture_window::permits_captured_batch",
+    "capture_window::permits_captured_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound and order one page of the owner votes on the messages of an Agent."
+items = [
+    "feedback_page",
+    "feedback_page::feedback_page_more",
+    "feedback_page::valid_feedback_page_limit",
+    "feedback_page::valid_feedback_page_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the part of a live message that was not sent yet."
+items = [
+    "live_fragment_text",
+    "live_fragment_text::live_fragment_suffix",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound one page of a transcript that was read from one verified log head."
+items = [
+    "transcript_page",
+    "transcript_page::transcript_page_end",
+    "transcript_page::transcript_page_includes_message",
+    "transcript_page::transcript_page_matches_head",
+    "transcript_page::transcript_page_successor",
+    "transcript_page::valid_transcript_page",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether retained log rows form one ordered transcript of an Agent."
+items = [
+    "transcript_rows",
+    "transcript_rows::TranscriptCreation",
+    "transcript_rows::TranscriptCreation::Accept",
+    "transcript_rows::TranscriptCreation::Duplicate",
+    "transcript_rows::TranscriptCreation::Foreign",
+    "transcript_rows::inside_transcript_window",
+    "transcript_rows::transcript_creation",
+    "transcript_rows::transcript_matches_conversation",
+    "transcript_rows::transcript_window_end",
+    "transcript_rows::valid_open_window",
+    "transcript_rows::valid_transcript_owner",
+    "transcript_rows::valid_transcript_row",
+    "transcript_rows::valid_transcript_turn",
+    "transcript_rows::valid_window_owner",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
