@@ -172,8 +172,36 @@ verus! {
         bytes <= 1_024
     }
 
-    pub open spec fn query_field_rule(allowed: bool, already_seen: bool) -> bool {
-        allowed && !already_seen
+    pub open spec fn query_field_rule(allowed: Seq<&str>, seen: Seq<&str>, key: &str) -> bool {
+        (exists|i: int| 0 <= i < allowed.len() && #[trigger] allowed[i]@ == key@)
+            && (forall|i: int| 0 <= i < seen.len() ==> #[trigger] seen[i]@ != key@)
+    }
+
+    pub open spec fn agent_snapshot_default_rule(value: Option<&str>) -> Option<u16> {
+        if value is None { Some(100) }
+        else {
+            let decoded = crate::decimal_cursor::decoded_decimal(value->Some_0);
+            if decoded is Some && 1 <= decoded->Some_0 <= 200 {
+                Some(decoded->Some_0 as u16)
+            } else { None }
+        }
+    }
+
+    pub open spec fn agent_follow_default_rule(value: Option<&str>) -> Option<bool> {
+        if value is None || value->Some_0@ == "true"@ { Some(true) }
+        else if value->Some_0@ == "false"@ { Some(false) }
+        else { None }
+    }
+
+    pub open spec fn agent_ui_transport_rule(
+        flag: bool, responses: bool, controls: bool, recorder: bool, result: AgentUiTransport,
+    ) -> bool {
+        result.live_fragments == recorder
+            && (result.enabled <==> (flag && responses && controls && result.live_fragments))
+    }
+
+    pub open spec fn agent_wake_floor_rule(nanos: u128) -> Option<u64> {
+        if nanos >= 100 * 1_000_000 { None } else { Some(100) }
     }
 
     pub open spec fn boolean_query_rule(value: &str) -> Option<bool> {

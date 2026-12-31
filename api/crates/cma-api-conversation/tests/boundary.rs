@@ -808,6 +808,46 @@ async fn agui_refuses_conflicting_replay_positions() {
 }
 
 #[tokio::test]
+async fn agent_ui_requires_all_routes_and_a_recorder() {
+    for (flag, responses, controls, recorder, enabled, fragments) in [
+        (true, true, true, true, true, true),
+        (false, true, true, true, false, true),
+        (true, false, true, true, false, true),
+        (true, true, false, true, false, true),
+        (true, true, true, false, false, false),
+    ] {
+        let router = agent::ui_router(flag, responses, controls, recorder);
+        let response = router
+            .clone()
+            .oneshot(agent::request("/api/v2/ui/transport", None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["enabled"], enabled);
+        assert_eq!(body["live_fragments"], fragments);
+        let response = router
+            .oneshot(agent::request("/api/v2/ui/task-experience", None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["account_id"], "owner-a");
+        assert_eq!(body["capabilities"], json!({
+            "task_home_admission": true,
+            "suggested_followup_admission": false,
+            "desktop_enable": false,
+            "browser_takeover": true,
+            "replay_presentation": false
+        }));
+    }
+}
+
+#[tokio::test]
 async fn agent_event_query_and_snapshot_limit_are_bounded() {
     let router = agent::router(false).await;
     let valid_query = format!("limit=200{}", "&".repeat(1_015));
@@ -830,6 +870,9 @@ async fn agent_event_query_and_snapshot_limit_are_bounded() {
         "limit=201".into(),
         "limit=0".into(),
         "limit=0200".into(),
+        "limit=".into(),
+        "limit=1&%6cimit=2".into(),
+        "page_cursor=x&page%5Fcursor=y".into(),
         "limit=1&limit=1".into(),
         "other=1".into(),
     ] {

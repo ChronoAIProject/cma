@@ -27,6 +27,7 @@ pub(super) struct TaskExperienceView {
 
 #[utoipa::path(get, path = "/api/v2/ui/task-experience", tag = "agent events v2",
     responses((status = 200, body = TaskExperienceView), (status = 401, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Forward each named policy grant for the authenticated subject to its matching field.
 pub(super) async fn read(
     State(state): State<AgentV2State>,
     auth: AuthenticatedResourceCaller,

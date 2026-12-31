@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -203,3 +203,3 @@
+     pub open spec fn agent_wake_floor_rule(nanos: u128) -> Option<u64> {
+-        if nanos >= 100 * 1_000_000 { None } else { Some(100) }
++        if nanos >= 100 * 1_000_000 - 1 { None } else { Some(100) }
+     }

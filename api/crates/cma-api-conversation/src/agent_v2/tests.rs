@@ -196,6 +196,26 @@ async fn binding_is_verified_and_legacy_turns_remain_explicitly_unbound() {
 }
 
 #[tokio::test]
+async fn event_wake_floors_only_intervals_shorter_than_one_hundred_milliseconds() {
+    use std::time::Duration;
+    let f = fixture(false, false).await;
+    for (configured, expected) in [
+        (Duration::ZERO, Duration::from_millis(100)),
+        (Duration::from_nanos(99_999_999), Duration::from_millis(100)),
+        (Duration::from_millis(100), Duration::from_millis(100)),
+        (
+            Duration::from_nanos(100_000_001),
+            Duration::from_nanos(100_000_001),
+        ),
+        (Duration::MAX, Duration::MAX),
+    ] {
+        let state = f.state.clone().with_event_wake(true, configured);
+        assert!(state.event_wake);
+        assert_eq!(state.fallback_poll, expected);
+    }
+}
+
+#[tokio::test]
 async fn eligibility_requires_full_composition_and_flag_off_keeps_recovery_routes() {
     let f = fixture(false, false).await;
     assert!(!super::eligibility::view(&f.state).enabled);

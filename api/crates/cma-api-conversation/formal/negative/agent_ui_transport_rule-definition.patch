@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -199,3 +199,3 @@
+         result.live_fragments == recorder
+-            && (result.enabled <==> (flag && responses && controls && result.live_fragments))
++            && (result.enabled <==> (flag && responses && controls))
+     }

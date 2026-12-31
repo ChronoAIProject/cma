@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -104,3 +104,3 @@
+     match value {
+-        None => Some(100),
++        None => Some(200),
+         Some(text) => snapshot_limit(parse_decimal_bytes(text.as_bytes())),

@@ -43,6 +43,7 @@ use cma_api_conversation::{
 use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, coordinate_dot, coordinate_separator,
     cursor_fields, cursor_shape_matches, cursor_wire_valid, decide_fragment_release, equal_cursor_bytes,
+    agent_follow_default, agent_snapshot_default, agent_ui_transport, agent_wake_floor,
     decoded_query_field_valid, event_context_versions_match, event_cursor, event_query_fits,
     external_approval_projection, fragment_release_check, frame_release_check,
     historical_model_for_turn, historical_model_name, historical_model_step, first_model_turn,
@@ -58,7 +59,7 @@ use cma_api_conversation::{
     FragmentRelease, IndexedTextSource, ModelRow, ModelStep, ReleaseCheck, ReplayHeader,
     ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
-use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
+use cma_api_conversation::{decimal_value, decoded_decimal_bytes, parse_decimal, parse_decimal_bytes, response_id_fields};
 use cma_api_conversation::{
     previous_response, response_conversation, response_creation_field_allowed,
     response_message_count_fits, response_model, response_predecessor, response_true_flag,
@@ -1144,16 +1145,74 @@ verus! {
         }
     }
 
-    pub fn check_decoded_query_field(allowed: bool, already_seen: bool) {
-        let duplicate = decoded_query_field_valid(true, true);
+    pub fn check_decoded_query_field(allowed: &[&str], seen: &[&str], key: &str) {
+        proof! { reveal_strlit("limit"); reveal_strlit("follow"); }
+        let endpoints = ["limit"];
+        let duplicate = decoded_query_field_valid(&endpoints, &endpoints, "limit");
         assert(!duplicate); // checks query_field_rule with check_decoded_query_field in agent_event_query_and_snapshot_limit_are_bounded
-        let unknown = decoded_query_field_valid(false, false);
+        let unknown = decoded_query_field_valid(&endpoints, &[], "follow");
         assert(!unknown);
-        let first = decoded_query_field_valid(true, false);
+        let empty: [&str; 0] = [];
+        let first = decoded_query_field_valid(&endpoints, &empty, "limit");
+        assert(endpoints@[0]@ == "limit"@);
+        assert(empty@.len() == 0);
         assert(first);
+        let accepted = decoded_query_field_valid(allowed, seen, key);
+        assert(accepted == ((exists|i: int| 0 <= i < allowed@.len() && #[trigger] allowed@[i]@ == key@)
+            && (forall|i: int| 0 <= i < seen@.len() ==> #[trigger] seen@[i]@ != key@)));
+    }
 
-        let accepted = decoded_query_field_valid(allowed, already_seen);
-        assert(accepted == (allowed && !already_seen));
+    pub fn check_agent_snapshot_default(value: Option<&str>) {
+        let absent = agent_snapshot_default(None);
+        assert(absent == Some(100)); // checks agent_snapshot_default_rule with check_agent_snapshot_default in agent_event_query_and_snapshot_limit_are_bounded
+        let empty = agent_snapshot_default(Some(""));
+        proof! { reveal_strlit(""); }
+        assert(empty.is_none());
+        let result = agent_snapshot_default(value);
+        if let Some(text) = value {
+            let ghost n = decoded_decimal_bytes(text.spec_bytes());
+            assert(result.is_some() == (n.is_some() && 1 <= n->Some_0 <= 200));
+            if let Some(limit) = result {
+                assert(n == Some(limit as u64));
+            }
+        } else {
+            assert(result == Some(100));
+        }
+    }
+
+    pub fn check_agent_follow_default(value: Option<&str>) {
+        let absent = agent_follow_default(None);
+        assert(absent == Some(true)); // checks agent_follow_default_rule with check_agent_follow_default in agent_event_query_refuses_invalid_follow_and_conflicting_cursor_sources
+        let invalid = agent_follow_default(Some("1"));
+        proof! { reveal_strlit("1"); reveal_strlit("true"); reveal_strlit("false"); }
+        assert(invalid.is_none());
+        let disabled = agent_follow_default(Some("false"));
+        assert(disabled == Some(false));
+        let result = agent_follow_default(value);
+        assert((result == Some(true)) == (value is None || value->Some_0@ == "true"@));
+        assert((result == Some(false)) == (value is Some && value->Some_0@ == "false"@));
+    }
+
+    pub fn check_agent_ui_transport(flag: bool, responses: bool, controls: bool, recorder: bool) {
+        let missing = agent_ui_transport(true, true, true, false);
+        assert(!missing.enabled && !missing.live_fragments); // checks agent_ui_transport_rule with check_agent_ui_transport in agent_ui_requires_all_routes_and_a_recorder
+        let full = agent_ui_transport(true, true, true, true);
+        assert(full.enabled && full.live_fragments);
+        let partial = agent_ui_transport(false, true, true, true);
+        assert(!partial.enabled && partial.live_fragments);
+        let result = agent_ui_transport(flag, responses, controls, recorder);
+        assert(result.enabled == (flag && responses && controls && recorder));
+        assert(result.live_fragments == recorder);
+    }
+
+    pub fn check_agent_wake_floor(nanos: u128) {
+        let short = agent_wake_floor(99_999_999);
+        assert(short == Some(100)); // checks agent_wake_floor_rule with check_agent_wake_floor in agent_ui_requires_all_routes_and_a_recorder
+        let exact = agent_wake_floor(100_000_000);
+        assert(exact.is_none());
+        let result = agent_wake_floor(nanos);
+        assert((result == Some(100)) == (nanos < 100_000_000));
+        assert(result.is_none() == (nanos >= 100_000_000));
     }
 
     pub fn check_replay_boolean(input: &str) {

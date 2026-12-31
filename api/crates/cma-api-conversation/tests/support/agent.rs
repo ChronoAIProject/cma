@@ -150,6 +150,35 @@ impl AgentCommandAdmissionAuthority for ReadOnly {
     }
 }
 
+pub(crate) fn ui_router(flag: bool, responses: bool, controls: bool, recorder: bool) -> Router {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let ports = Arc::new(ReadOnly);
+    let access = Arc::new(ResourceAccessService::new(store.clone(), ports.clone()));
+    let reads =
+        AgentReadService::new(store.clone(), ports.clone()).with_resource_access(access.clone());
+    let commands = AgentCommandService::new(store.clone(), access, ports);
+    let policy = serde_json::from_value(serde_json::json!({
+        "mode": "accounts",
+        "accounts": [records::OWNER],
+        "capabilities": ["task_home_admission", "browser_takeover"]
+    }))
+    .unwrap();
+    let mut state = agent_v2::AgentV2State::new(reads, commands)
+        .with_ui_transport(
+            flag,
+            agent_v2::UiTransportDependencies {
+                responses,
+                controls,
+            },
+        )
+        .with_task_experience(Arc::new(policy))
+        .with_event_wake(true, std::time::Duration::ZERO);
+    if recorder {
+        state = state.with_updates(layer2_core::sandbox::DurableAgentUpdateRecorder::new(store));
+    }
+    agent_v2::router(state)
+}
+
 pub(crate) async fn router(seed_paged_response: bool) -> Router {
     router_with_history(seed_paged_response, vec![]).await
 }

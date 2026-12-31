@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -113,3 +113,3 @@
+     match value {
+-        None => Some(true),
++        None => Some(false),
+         Some(text) => parse_replay_boolean(text),

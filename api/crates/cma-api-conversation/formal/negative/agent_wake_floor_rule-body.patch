@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -142,3 +142,3 @@
+ pub fn agent_wake_floor(nanos: u128) -> Option<u64> {
+-    if nanos < 100_000_000 {
++    if nanos <= 100_000_000 {
+         Some(100)

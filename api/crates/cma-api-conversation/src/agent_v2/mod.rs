@@ -56,6 +56,7 @@ pub struct AgentV2State {
 }
 
 impl AgentV2State {
+    // formal: no decision — Install the provided services with fixed initial settings.
     pub fn new(reads: Arc<AgentReadService>, commands: Arc<AgentCommandService>) -> Self {
         Self {
             reads,
@@ -70,23 +71,29 @@ impl AgentV2State {
             external_review_origin: Default::default(),
         }
     }
+    // formal: no decision — Store the supplied page mode.
     pub fn with_single_fence_pages(mut self, enabled: bool) -> Self {
         self.single_fence_pages = enabled;
         self
     }
+    // formal: core — Configure the origin using the validated review URL. | replay_rules::approval_url
     pub fn with_external_approval_review_origin(mut self, origin: &str) -> Self {
         self.external_review_origin = external_approval::ReviewOrigin::configured(origin);
         self
     }
+    // formal: core — Select the fallback floor at nanosecond precision and retain the original interval above it. | replay_rules::agent_wake_floor
     pub fn with_event_wake(mut self, enabled: bool, fallback: std::time::Duration) -> Self {
         self.event_wake = enabled;
-        self.fallback_poll = fallback.max(std::time::Duration::from_millis(100));
+        self.fallback_poll = crate::replay_rules::agent_wake_floor(fallback.as_nanos())
+            .map_or(fallback, std::time::Duration::from_millis);
         self
     }
+    // formal: no decision — Install the supplied update recorder.
     pub fn with_updates(mut self, updates: Arc<dyn AgentUpdateRecorder>) -> Self {
         self.updates = Some(updates);
         self
     }
+    // formal: no decision — Store the supplied account policy.
     pub fn with_task_experience(
         mut self,
         policy: Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
@@ -94,6 +101,7 @@ impl AgentV2State {
         self.task_experience = policy;
         self
     }
+    // formal: no decision — Retain the flag and both composition facts for the authenticated view.
     pub fn with_ui_transport(
         mut self,
         enabled: bool,
@@ -105,6 +113,7 @@ impl AgentV2State {
     }
 }
 
+// formal: no decision — Mount the fixed Agent v2 routes with the supplied state.
 pub fn router(state: AgentV2State) -> Router {
     Router::new()
         .route("/api/v2/ui/transport", get(eligibility::read))

@@ -92,10 +92,59 @@ pub fn event_query_fits(bytes: usize) -> bool {
     bytes <= 1024
 }
 
-// Rule — Each decoded query field must be supported and must occur exactly once.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == query_field_rule(allowed, already_seen)))]
-pub fn decoded_query_field_valid(allowed: bool, already_seen: bool) -> bool {
-    matches!((allowed, already_seen), (true, false))
+// Rule — A decoded field must belong to the endpoint and have no earlier occurrence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == query_field_rule(allowed@, seen@, key)))]
+pub fn decoded_query_field_valid(allowed: &[&str], seen: &[&str], key: &str) -> bool {
+    item_position(allowed, key).is_some() && item_position(seen, key).is_none()
+}
+
+// Rule — Only an absent snapshot limit selects the default. A supplied limit must decode and fit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_snapshot_default_rule(value)))]
+pub fn agent_snapshot_default(value: Option<&str>) -> Option<u16> {
+    match value {
+        None => Some(100),
+        Some(text) => snapshot_limit(parse_decimal_bytes(text.as_bytes())),
+    }
+}
+
+// Rule — A missing follow flag opens a subscription. An invalid supplied flag refuses the query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_follow_default_rule(value)))]
+pub fn agent_follow_default(value: Option<&str>) -> Option<bool> {
+    match value {
+        None => Some(true),
+        Some(text) => parse_replay_boolean(text),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct AgentUiTransport {
+    pub enabled: bool,
+    pub live_fragments: bool,
+}
+
+// Rule — New tabs need both routes, the rollout flag and a recorder. Live fragments need only a recorder.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_ui_transport_rule(flag, responses, controls, recorder, result)))]
+pub fn agent_ui_transport(
+    flag: bool,
+    responses: bool,
+    controls: bool,
+    recorder: bool,
+) -> AgentUiTransport {
+    AgentUiTransport {
+        enabled: flag && responses && controls && recorder,
+        live_fragments: recorder,
+    }
+}
+
+// Rule — Replace sub-100 ms polling intervals. Keep the entire supplied duration otherwise.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_wake_floor_rule(nanos)))]
+pub fn agent_wake_floor(nanos: u128) -> Option<u64> {
+    if nanos < 100_000_000 {
+        Some(100)
+    } else {
+        None
+    }
 }
 
 // Rule — A supplied boolean query value is lower-case true or false.

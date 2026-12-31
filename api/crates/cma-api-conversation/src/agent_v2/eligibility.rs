@@ -31,20 +31,24 @@ pub(super) struct UiTransportView {
     command_status: &'static str,
 }
 
+// formal: core — Report the eligibility of new tabs and the independent live recorder availability. | replay_rules::agent_ui_transport
 pub(super) fn view(state: &AgentV2State) -> UiTransportView {
+    let transport = crate::replay_rules::agent_ui_transport(
+        state.ui_flag,
+        state.dependencies.responses,
+        state.dependencies.controls,
+        state.updates.is_some(),
+    );
     UiTransportView {
         object: "cma.ui.transport",
         schema_version: 1,
-        enabled: state.ui_flag
-            && state.dependencies.responses
-            && state.dependencies.controls
-            && state.updates.is_some(),
+        enabled: transport.enabled,
         selection: "new_tabs",
         input: "responses_v2",
         snapshot_schema: 1,
         event_schema: 1,
         control_schema: 1,
-        live_fragments: state.updates.is_some(),
+        live_fragments: transport.live_fragments,
         snapshot: "/api/v2/agents/{agent_id}/events/snapshot",
         events: "/api/v2/agents/{agent_id}/events",
         controls: "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
@@ -54,6 +58,7 @@ pub(super) fn view(state: &AgentV2State) -> UiTransportView {
 
 #[utoipa::path(get, path = "/api/v2/ui/transport", tag = "agent events v2",
     responses((status = 200, body = UiTransportView), (status = 401, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Return the authenticated transport view with a fixed private cache policy.
 pub(super) async fn read(
     State(state): State<AgentV2State>,
     _auth: AuthenticatedResourceCaller,

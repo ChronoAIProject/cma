@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -190,3 +190,3 @@
+     pub open spec fn agent_follow_default_rule(value: Option<&str>) -> Option<bool> {
+-        if value is None || value->Some_0@ == "true"@ { Some(true) }
++        if value is Some && value->Some_0@ == "true"@ { Some(true) }
+         else if value->Some_0@ == "false"@ { Some(false) }

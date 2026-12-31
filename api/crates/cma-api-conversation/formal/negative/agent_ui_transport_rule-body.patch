@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -134,3 +134,3 @@
+     AgentUiTransport {
+-        enabled: flag && responses && controls && recorder,
++        enabled: flag && responses && controls,
+         live_fragments: recorder,
