@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn acp_mode_ack_requires_a_result_object() {
+    use crate::hosted::{acp_settings::confirm_mode_ack, retained_json::JsonFrame};
+    use serde_json::json;
+
+    assert!(confirm_mode_ack(&JsonFrame::legacy(json!({}))).is_ok());
+    for reply in [json!(null), json!([]), json!(true), json!("read-only")] {
+        assert!(matches!(
+            confirm_mode_ack(&JsonFrame::legacy(reply)),
+            Err(AdapterError::Unavailable(detail))
+                if &*detail == "runtime did not acknowledge requested permission"
+        ));
+    }
+}
+
 #[tokio::test]
 async fn legacy_instruction_probe_caches_only_the_original_support_evidence() {
     use std::sync::atomic::Ordering;

@@ -73,7 +73,7 @@ pub(super) fn permission_mode(permission: PermissionLevel) -> &'static str {
     }
 }
 
-// formal: blocked — Require the success object of the acknowledged mode RPC.
+// formal: blocked — Require the success object of the acknowledged mode RPC. | Serde JSON | Observe the real response shape and preserve the unavailable diagnostic. | hosted::acp::tests::settings_tests::acp_mode_ack_requires_a_result_object
 pub(super) fn confirm_mode_ack(result: &super::retained_json::JsonFrame) -> crate::Result<()> {
     if result.is_object() {
         Ok(())
@@ -133,7 +133,7 @@ impl Bridge {
         }
     }
 
-    // formal: blocked — Apply acknowledged settings through the live provider.
+    // formal: blocked — Apply acknowledged settings through the live provider. | Tokio ACP transport | Await settings and the optional exact instruction acknowledgment before clearing the deferred permission. | hosted::acp::tests::settings_tests::instruction_update_requires_exact_native_thread_and_content_acknowledgement
     pub(super) async fn configure_settings(
         &self,
         session: &str,
@@ -231,7 +231,7 @@ impl Bridge {
         Ok(())
     }
 
-    // formal: blocked — Apply model, effort and permission through acknowledged runtime calls.
+    // formal: blocked — Apply model, effort and permission through acknowledged runtime calls. | Tokio ACP transport | Await the model and effort acknowledgments before requesting permission on the same session. | hosted::acp::tests::settings_tests::live_settings_wait_for_all_runtime_acknowledgements_without_prompting
     async fn configure_choices(
         &self,
         session: &str,
