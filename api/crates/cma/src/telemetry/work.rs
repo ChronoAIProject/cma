@@ -25,12 +25,13 @@ pub(crate) mod lifecycle {
     use cma_am_mongo_primitives::guarded::{
         GuardedWriteError, PreemptionOutcome, TransitionOutcome,
     };
+    use cma_operation_runner::work_telemetry::CasOutcome;
+    pub(crate) use cma_operation_runner::work_telemetry::{record_cas, CasWorker};
     pub(crate) use layer2_core::sandbox::lifecycle::MajorOpKind;
     use std::time::Instant;
 
     const TRANSACTION_SECONDS: &str = "cma_lifecycle_transaction_seconds";
     const EXTERNAL_IO_TOTAL: &str = "cma_lifecycle_transaction_external_io_total";
-    const CAS_ATTEMPTS_TOTAL: &str = "cma_lifecycle_cas_attempts_total";
 
     pub(super) fn initialize() {
         metrics::describe_histogram!(
@@ -41,10 +42,7 @@ pub(crate) mod lifecycle {
             EXTERNAL_IO_TOTAL,
             "External calls attempted while a lifecycle transaction was open"
         );
-        metrics::describe_counter!(
-            CAS_ATTEMPTS_TOTAL,
-            "Actual conditional write attempts by worker and outcome"
-        );
+        cma_operation_runner::work_telemetry::describe_cas_counter();
     }
 
     #[derive(Clone, Copy)]
@@ -140,87 +138,41 @@ pub(crate) mod lifecycle {
         }
     }
 
-    #[derive(Clone, Copy)]
-    pub(crate) enum CasWorker {
-        Sandbox,
-        Workspace,
-        Agent,
-        Outbox,
-        Ownership,
-        Reconciliation,
+    pub(crate) trait GuardedCasOutcome {
+        fn cas_outcome(self) -> CasOutcome;
     }
-    impl CasWorker {
-        fn label(self) -> &'static str {
+
+    impl GuardedCasOutcome for TransitionOutcome {
+        // formal: no decision — Project the guarded transition tag to the corresponding metric tag.
+        fn cas_outcome(self) -> CasOutcome {
             match self {
-                Self::Sandbox => "sandbox",
-                Self::Workspace => "workspace",
-                Self::Agent => "agent",
-                Self::Outbox => "outbox",
-                Self::Ownership => "ownership",
-                Self::Reconciliation => "reconciliation",
+                Self::Applied => CasOutcome::Applied,
+                Self::StaleFence => CasOutcome::StaleFence,
+                Self::Superseded => CasOutcome::Superseded,
             }
         }
     }
 
-    #[derive(Clone, Copy)]
-    pub(crate) enum CasOutcome {
-        Applied,
-        WriteConflict,
-        StaleFence,
-        Superseded,
-        Unknown,
-        Other,
-    }
-    impl CasOutcome {
-        fn label(self) -> &'static str {
+    impl GuardedCasOutcome for PreemptionOutcome {
+        // formal: no decision — Project the guarded preemption tag without the diagnostic-only fence.
+        fn cas_outcome(self) -> CasOutcome {
             match self {
-                Self::Applied => "applied",
-                Self::WriteConflict => "write_conflict",
-                Self::StaleFence => "stale_fence",
-                Self::Superseded => "superseded",
-                Self::Unknown => "unknown",
-                Self::Other => "other",
-            }
-        }
-        pub(crate) fn from_guarded<T: Copy + Into<Self>>(
-            result: &Result<T, GuardedWriteError>,
-        ) -> Self {
-            use mongodb::error::{ErrorKind as K, WriteFailure as W};
-            match result {
-                Ok(outcome) => (*outcome).into(),
-                Err(GuardedWriteError::Mongo(error)) => match error.kind.as_ref() {
-                    K::Command(f) if f.code == 112 => Self::WriteConflict,
-                    K::Write(W::WriteError(f)) if f.code == 112 => Self::WriteConflict,
-                    K::Io(_) | K::Write(W::WriteConcernError(_)) => Self::Unknown,
-                    _ => Self::Other,
-                },
-                Err(GuardedWriteError::Invalid(_)) => Self::Other,
-            }
-        }
-    }
-    impl From<TransitionOutcome> for CasOutcome {
-        fn from(outcome: TransitionOutcome) -> Self {
-            match outcome {
-                TransitionOutcome::Applied => Self::Applied,
-                TransitionOutcome::StaleFence => Self::StaleFence,
-                TransitionOutcome::Superseded => Self::Superseded,
-            }
-        }
-    }
-    impl From<PreemptionOutcome> for CasOutcome {
-        fn from(outcome: PreemptionOutcome) -> Self {
-            match outcome {
-                PreemptionOutcome::Applied { .. } => Self::Applied,
-                PreemptionOutcome::StaleFence => Self::StaleFence,
-                PreemptionOutcome::Superseded => Self::Superseded,
+                Self::Applied { .. } => CasOutcome::Applied,
+                Self::StaleFence => CasOutcome::StaleFence,
+                Self::Superseded => CasOutcome::Superseded,
             }
         }
     }
 
-    /// Count once at the actual conditional write boundary, including each issued retry.
-    pub(crate) fn record_cas(worker: CasWorker, outcome: CasOutcome) {
-        metrics::counter!(CAS_ATTEMPTS_TOTAL, "worker" => worker.label(), "outcome" => outcome.label())
-            .increment(1);
+    // formal: core — Forward the guarded result tag or the exact failing Mongo driver reply. | work_telemetry::CasOutcome::from_mongo
+    pub(crate) fn guarded_cas_outcome<T: Copy + GuardedCasOutcome>(
+        result: &Result<T, GuardedWriteError>,
+    ) -> CasOutcome {
+        match result {
+            Ok(outcome) => outcome.cas_outcome(),
+            Err(GuardedWriteError::Mongo(error)) => CasOutcome::from_mongo(error),
+            Err(GuardedWriteError::Invalid(_)) => CasOutcome::Other,
+        }
     }
 }
 
@@ -383,8 +335,8 @@ mod tests {
             GuardedWriteError, PreemptionOutcome, TransitionOutcome,
         };
         use lifecycle::{
-            record_cas, CasOutcome, CasWorker, MajorOpKind, Transaction, TransactionOutcome,
-            TransactionPhase,
+            guarded_cas_outcome, record_cas, CasWorker, MajorOpKind, Transaction,
+            TransactionOutcome, TransactionPhase,
         };
         use mongodb::bson::{deserialize_from_document, doc};
         use mongodb::error::{CommandError, Error, ErrorKind, WriteConcernError, WriteFailure};
@@ -410,11 +362,11 @@ mod tests {
             drop(begin());
 
             let rec = |o| record_cas(CasWorker::Sandbox, o);
-            let err = |e| CasOutcome::from_guarded::<TransitionOutcome>(&Err(e));
+            let err = |e| guarded_cas_outcome::<TransitionOutcome>(&Err(e));
             let mongo = |k: ErrorKind| err(GuardedWriteError::Mongo(Error::from(k)));
-            rec(CasOutcome::from_guarded(&Ok(TransitionOutcome::Applied)));
-            rec(TransitionOutcome::StaleFence.into());
-            rec(PreemptionOutcome::Superseded.into());
+            rec(guarded_cas_outcome(&Ok(TransitionOutcome::Applied)));
+            rec(guarded_cas_outcome(&Ok(TransitionOutcome::StaleFence)));
+            rec(guarded_cas_outcome(&Ok(PreemptionOutcome::Superseded)));
             rec(mongo(ErrorKind::Command(conflict)));
             rec(mongo(ErrorKind::Write(WriteFailure::WriteConcernError(
                 concern,

@@ -26,4 +26,5 @@ pub mod removal;
 pub mod retirement;
 pub mod retry_schedule;
 pub mod shard_lifecycle;
+pub mod work_telemetry;
 pub mod workspace;

@@ -45,6 +45,31 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Count issued operation writes using the exact worker and confirmed or uncertain result tags."
+items = [
+    "work_telemetry",
+    "work_telemetry::CasWorker",
+    "work_telemetry::CasWorker::Sandbox",
+    "work_telemetry::CasWorker::Workspace",
+    "work_telemetry::CasWorker::Agent",
+    "work_telemetry::CasWorker::Outbox",
+    "work_telemetry::CasWorker::Ownership",
+    "work_telemetry::CasWorker::Reconciliation",
+    "work_telemetry::CasOutcome",
+    "work_telemetry::CasOutcome::Applied",
+    "work_telemetry::CasOutcome::WriteConflict",
+    "work_telemetry::CasOutcome::StaleFence",
+    "work_telemetry::CasOutcome::Superseded",
+    "work_telemetry::CasOutcome::Unknown",
+    "work_telemetry::CasOutcome::Other",
+    "work_telemetry::CasOutcome::from_mongo",
+    "work_telemetry::cas_acquisition_outcome",
+    "work_telemetry::describe_cas_counter",
+    "work_telemetry::record_cas",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select and construct Workspace custody, and check the claim and publication decisions on store snapshots."
 items = [
     "claim",

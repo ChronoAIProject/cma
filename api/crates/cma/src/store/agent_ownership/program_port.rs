@@ -9,7 +9,8 @@ use crate::store::{
         GuardedSession, GuardedTerminal as _,
     },
 };
-use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+use crate::telemetry::work::lifecycle::{record_cas, CasWorker};
+use cma_operation_runner::work_telemetry::cas_acquisition_outcome;
 use cma_operation_runner::agent_ownership::{
     acquisition_ops::AcquisitionCasOutcome,
     failure_record,
@@ -305,16 +306,7 @@ impl OwnershipSession for GuardedSession {
     }
 
     fn record_acquisition(outcome: AcquisitionCasOutcome) {
-        record_cas(
-            CasWorker::Ownership,
-            match outcome {
-                AcquisitionCasOutcome::Applied => CasOutcome::Applied,
-                AcquisitionCasOutcome::StaleFence => CasOutcome::StaleFence,
-                AcquisitionCasOutcome::WriteConflict => CasOutcome::WriteConflict,
-                AcquisitionCasOutcome::Unknown => CasOutcome::Unknown,
-                AcquisitionCasOutcome::Other => CasOutcome::Other,
-            },
-        );
+        record_cas(CasWorker::Ownership, cas_acquisition_outcome(outcome));
     }
 
     fn record_fence_refusal(refusal: FenceRefusal) {

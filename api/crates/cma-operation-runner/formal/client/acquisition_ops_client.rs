@@ -1,6 +1,8 @@
 use cma_operation_runner::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, owner_write_matched, renewed_owner_row, AcquisitionCasObservation,
+    AcquisitionCasOutcome,
 };
+use cma_operation_runner::work_telemetry::cas_acquisition_outcome;
 
 verus! {
 
@@ -29,6 +31,17 @@ pub fn check_acquisition_cas() {
     let other = classify_acquisition_cas(AcquisitionCasObservation::Other);
     assert(other_statement is Other && uncertain is Unknown && applied is Applied
         && miss is StaleFence && other is Other);
+}
+
+pub fn check_cas_acquisition_outcome(outcome: AcquisitionCasOutcome) {
+    let uncertain = cas_acquisition_outcome(AcquisitionCasOutcome::Unknown);
+    assert(uncertain is Unknown); // checks cas_acquisition_outcome_result with check_cas_acquisition_outcome in work_telemetry::conditional_write_metrics_preserve_worker_and_driver_result
+    assert(!(uncertain is WriteConflict));
+    let conflict = cas_acquisition_outcome(AcquisitionCasOutcome::WriteConflict);
+    assert(conflict is WriteConflict);
+    let result = cas_acquisition_outcome(outcome);
+    assert(result is StaleFence <==> outcome is StaleFence);
+    assert(result is Applied <==> outcome is Applied);
 }
 
 }
