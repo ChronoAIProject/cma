@@ -29,18 +29,18 @@ impl AgentTitleService {
         )
         .await
         .map_err(|_| AgentTitleServiceError::EffectUnknown)??;
-        if title_step(TitleStage::Begin, begun) != TitleStep::Validate {
+        let TitleStep::Validate = title_step(TitleStage::Begin, begun) else {
             return Err(AgentTitleServiceError::EffectUnknown);
-        }
+        };
         let validated = timeout_at(
             deadline,
             self.store.validate_agent_title_effect(claim, &intent),
         )
         .await
         .map_err(|_| AgentTitleServiceError::EffectUnknown)??;
-        if title_step(TitleStage::Validate, validated) != TitleStep::Dispatch {
+        let TitleStep::Dispatch = title_step(TitleStage::Validate, validated) else {
             return Err(AgentTitleServiceError::EffectUnknown);
-        }
+        };
         let response = timeout_at(deadline, prepared.dispatch())
             .await
             .map_err(|_| AgentTitleServiceError::EffectUnknown)?
@@ -51,9 +51,9 @@ impl AgentTitleService {
             .store
             .accept_agent_title_effect(claim, &intent, &title)
             .await?;
-        if title_step(TitleStage::Accept, accepted) != TitleStep::Publish {
+        let TitleStep::Publish = title_step(TitleStage::Accept, accepted) else {
             return Err(AgentTitleServiceError::EffectUnknown);
-        }
+        };
         self.publish(claim, &title, TitlePublication::Generated)
             .await
     }
