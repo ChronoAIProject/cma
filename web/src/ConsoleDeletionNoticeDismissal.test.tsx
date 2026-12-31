@@ -94,6 +94,7 @@ it.each([
 });
 
 it('remembers dismissal across navigation and reload while all progress remains reachable', async () => {
+  await import('./sandbox/SandboxPage');
   const actor = userEvent.setup();
   const requests = [
     {
@@ -149,12 +150,11 @@ it('remembers dismissal across navigation and reload while all progress remains 
   expect(deleteSandbox).not.toHaveBeenCalled();
   await actor.keyboard('{Escape}');
   readSandbox.mockResolvedValue(sandboxFixture('retired'));
-  reloaded.rerender(draw({ kind: 'home' }));
-  reloaded.rerender(draw(environment));
-  await act(async () => {});
+  await act(async () => reloaded.rerender(draw({ kind: 'home' })));
+  await act(async () => reloaded.rerender(draw(environment)));
+  await waitFor(() => expect(restoreDeletions('owner')).toHaveLength(2));
   expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
   expect(restoreDeletions('owner')).toEqual(expect.arrayContaining(requests.slice(1)));
-  expect(restoreDeletions('owner')).toHaveLength(2);
 });
 
 it('keeps restored notices in the single overlay across navigation', async () => {

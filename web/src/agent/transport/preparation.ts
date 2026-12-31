@@ -169,7 +169,7 @@ export function createTransportPreparation(
       const value =
         prepared?.agent === agent && prepared.owner === owner && !prepared.request.signal.aborted
           ? prepared
-          : create(agent, owner);
+          : create(agent, owner, true);
       return retain(value, 'navigation');
     },
     /** Overlap route classification without replacing an exact creation handoff. */
