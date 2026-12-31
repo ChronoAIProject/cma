@@ -1120,3 +1120,5 @@ mod agent_profile_client;
 mod sandbox_profile_client;
 
 mod marketplace_profile_client;
+
+mod binding_route_client;

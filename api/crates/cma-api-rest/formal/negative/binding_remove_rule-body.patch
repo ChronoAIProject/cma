@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -168,2 +168,2 @@
+-    if existing_agent || !source_user {
++    if existing_agent && !source_user {
+         BindingRemovalAction::Domain

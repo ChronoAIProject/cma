@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -120,2 +120,2 @@
+     &&& (reason is ResourcesUnavailable ==> result == BindingFailureReply::Problem(409,"binding_resources_unavailable",false))
+-    &&& (reason is Unavailable ==> result == BindingFailureReply::Problem(503,"binding_unavailable",true))
++    &&& (reason is Unavailable ==> result is Problem)

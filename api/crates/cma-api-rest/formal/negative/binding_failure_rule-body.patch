@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -303,3 +303,3 @@
+         ResourcesUnavailable => Problem(409, "binding_resources_unavailable", false),
+-        Unavailable => Problem(503, "binding_unavailable", true),
++        Unavailable => Problem(503, "binding_unavailable", false),
+     }

@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -237,3 +237,3 @@
+         BindingStatus::Retired => ("retired", None),
+-        BindingStatus::Failed(reason) => ("failed", Some(reason)),
++        BindingStatus::Failed(_) => ("failed", None),
+     }

@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -188,2 +188,2 @@
+-    let status = if created { 201 } else { 200 };
++    let status = if created { 200 } else { 200 };
+     let internal =

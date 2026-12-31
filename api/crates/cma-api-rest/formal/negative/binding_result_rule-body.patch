@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -217,3 +217,3 @@
+     match observed {
+-        Ok(value) => Ok((status, value)),
++        Ok(value) => Ok((200, value)),
+         Err(error) => Err(error),

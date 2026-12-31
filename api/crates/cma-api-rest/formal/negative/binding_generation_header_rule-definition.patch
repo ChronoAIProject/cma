@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (result == Ok(None) <==> first.is_none())
+-    &&& (result == Err(()) <==> first.is_some() && (duplicate || !binding_generation_digits(first.unwrap()@)))
++    &&& (result == Err(()) ==> first.is_some() && (duplicate || !binding_generation_digits(first.unwrap()@)))
+     &&& (first.is_some() && !duplicate && binding_generation_digits(first.unwrap()@)

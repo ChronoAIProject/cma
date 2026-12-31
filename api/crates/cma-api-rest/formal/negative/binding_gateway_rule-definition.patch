@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -34,2 +34,2 @@
+-    result <==> expected.is_none() || expected.unwrap()@ == advertised@
++    result ==> expected.is_none() || expected.unwrap()@ == advertised@
+         || exists|i:int| 0 <= i < aliases.len() && (#[trigger] aliases[i])@ == advertised@

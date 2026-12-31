@@ -218,23 +218,12 @@ pub(crate) async fn prepare(
 
 /// A single canonical integer is required; duplicate or combined headers are
 /// never silently accepted as an unpinned legacy request.
+// formal: core — Decode the original absent or exact single canonical generation header. | binding_route_rules::binding_generation_header
 pub(super) fn generation_header(headers: &HeaderMap) -> Result<Option<u64>, BindingError> {
     let mut values = headers.get_all("x-cma-binding-generation").iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let generation = value.to_str().ok().and_then(|value| {
-        value
-            .parse::<u64>()
-            .ok()
-            .filter(|generation| *generation > 0 && generation.to_string() == value)
-    });
-    if values.next().is_some() || generation.is_none() {
-        return Err(BindingError::InvalidRequest(
-            "invalid binding generation header".into(),
-        ));
-    }
-    Ok(generation)
+    let first = values.next().map(|value| value.as_bytes());
+    crate::binding_route_rules::binding_generation_header(first, values.next().is_some())
+        .map_err(|()| BindingError::InvalidRequest("invalid binding generation header".into()))
 }
 
 #[cfg(test)]

@@ -3840,3 +3840,6 @@ mod marketplace_profile;
 
 #[path = "support/profile_routes.rs"]
 mod profile_routes;
+
+#[path = "support/binding_routes.rs"]
+mod binding_routes;

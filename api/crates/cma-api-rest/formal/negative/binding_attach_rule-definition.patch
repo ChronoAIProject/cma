@@ -1,0 +1,9 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -64,4 +64,4 @@
+     &&& (result == BindingConversationAction::Domain <==> !transport)
+-    &&& (result == BindingConversationAction::Conflict <==> transport && conflict)
+-    &&& (result == BindingConversationAction::Unavailable <==> transport && !conflict && !ready)
++    &&& (result == BindingConversationAction::Conflict ==> transport && conflict)
++    &&& (transport && !conflict && !ready ==> result == BindingConversationAction::Unavailable)
+     &&& (result == BindingConversationAction::Transport <==> transport && !conflict && ready && binding_conversation_shape(conversation))

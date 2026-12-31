@@ -1,0 +1,8 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -72,3 +72,3 @@
+-    &&& (result == BindingRemovalAction::Domain <==> existing_agent || !source_user)
+-    &&& (result == BindingRemovalAction::Transport <==> !existing_agent && source_user && binding_conversation_shape(conversation))
++    &&& (result == BindingRemovalAction::Domain ==> existing_agent || !source_user)
++    &&& (!existing_agent && source_user && binding_conversation_shape(conversation) ==> result == BindingRemovalAction::Transport)
+     &&& (result == BindingRemovalAction::InvalidIdentifier <==> !existing_agent && source_user && !binding_conversation_shape(conversation))
