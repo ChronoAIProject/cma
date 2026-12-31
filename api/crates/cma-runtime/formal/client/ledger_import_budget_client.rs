@@ -1,6 +1,6 @@
 use cma_runtime::ledger_import_budget::{
     charge_import_entry, charge_import_metadata, charge_import_read, import_within_deadline,
-    Charge, EntryRefusal,
+    Charge, EntryRefusal, ImportLimits, default_import_limits, remaining_import_limits,
 };
 use vstd::prelude::*;
 
@@ -54,6 +54,20 @@ pub fn check_deadline(elapsed: u128, deadline: u128) {
     assert(exact && !refused); // checks import_deadline_rule with ledger_import_budget_client::check_deadline in ledger_import_budget::deadline_accepts_equality
     let allowed = import_within_deadline(elapsed, deadline);
     assert(allowed == (elapsed <= deadline));
+}
+
+
+pub fn check_default_limits() {
+    let limits = default_import_limits();
+    assert(limits.entries == 65_536 && limits.bytes == 2_147_483_648 && limits.metadata_bytes == 25_165_824 && limits.deadline == (300, 0)); // checks default_import_limits_rule with ledger_import_budget_client::check_default_limits in ledger_import_budget::default_limits_keep_the_original_capacity_and_deadline
+}
+
+pub fn check_remaining_limits() {
+    let first = ImportLimits { entries: 3, bytes: 7, metadata_bytes: 11, deadline: (2, 1) };
+    let exact = remaining_import_limits(first, (1, 2));
+    let second = ImportLimits { entries: 3, bytes: 7, metadata_bytes: 11, deadline: (2, 1) };
+    let expired = remaining_import_limits(second, (2, 2));
+    assert(exact.entries == 3 && exact.bytes == 7 && exact.metadata_bytes == 11 && exact.deadline == (0, 999_999_999) && expired.deadline == (0, 0)); // checks remaining_import_limits_rule with ledger_import_budget_client::check_remaining_limits in ledger_import_budget::remaining_limits_keep_capacities_and_saturate_elapsed_time
 }
 
 }

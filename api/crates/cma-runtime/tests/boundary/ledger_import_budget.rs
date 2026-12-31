@@ -1,6 +1,6 @@
 use cma_runtime::ledger_import_budget::{
-    Charge, EntryRefusal, charge_import_entry, charge_import_metadata, charge_import_read,
-    import_within_deadline,
+    Charge, EntryRefusal, ImportLimits, charge_import_entry, charge_import_metadata,
+    charge_import_read, default_import_limits, import_within_deadline, remaining_import_limits,
 };
 
 #[test]
@@ -68,4 +68,36 @@ fn deadline_accepts_equality() {
     assert!(import_within_deadline(17, 17));
     assert!(!import_within_deadline(18, 17));
     assert!(import_within_deadline(u128::MAX, u128::MAX));
+}
+
+#[test]
+fn default_limits_keep_the_original_capacity_and_deadline() {
+    let limits = default_import_limits();
+    assert_eq!(limits.entries, 65_536);
+    assert_eq!(limits.bytes, 2_147_483_648);
+    assert_eq!(limits.metadata_bytes, 25_165_824);
+    assert_eq!(limits.deadline, (300, 0));
+}
+
+#[test]
+fn remaining_limits_keep_capacities_and_saturate_elapsed_time() {
+    for (deadline, elapsed, expected) in [
+        ((2, 1), (1, 2), (0, 999_999_999)),
+        ((2, 1), (2, 1), (0, 0)),
+        ((2, 1), (2, 2), (0, 0)),
+        ((u64::MAX, 999_999_999), (0, 0), (u64::MAX, 999_999_999)),
+    ] {
+        let limits = ImportLimits {
+            entries: 3,
+            bytes: 7,
+            metadata_bytes: 11,
+            deadline,
+        };
+        let remaining = remaining_import_limits(limits, elapsed);
+        assert_eq!(remaining.deadline, expected);
+        assert_eq!(
+            (remaining.entries, remaining.bytes, remaining.metadata_bytes),
+            (3, 7, 11)
+        );
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget_spec.rs
++++ b/src/ledger_import_budget_spec.rs
+@@ -72,3 +72,3 @@
+     &&& (observed >= end ==> remainder == 0)
+-    &&& (observed < end ==> remainder + observed == end)
++    &&& (observed < end ==> remainder == end)
+ }

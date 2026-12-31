@@ -43,4 +43,34 @@ pub open spec fn import_deadline_rule(elapsed: u128, deadline: u128, allowed: bo
     allowed <==> !(deadline < elapsed)
 }
 
+
+pub open spec fn default_import_limits_rule(limits: ImportLimits) -> bool {
+    &&& limits.entries == 65_536
+    &&& limits.bytes == 2_147_483_648
+    &&& limits.metadata_bytes == 25_165_824
+    &&& limits.deadline == (300, 0)
+}
+
+pub open spec fn import_time_normalized(time: (u64, u32)) -> bool {
+    time.1 < 1_000_000_000
+}
+
+pub open spec fn import_time_nanoseconds(time: (u64, u32)) -> int {
+    time.0 as int * 1_000_000_000 + time.1
+}
+
+pub open spec fn remaining_import_limits_rule(
+    limits: ImportLimits, elapsed: (u64, u32), remaining: ImportLimits,
+) -> bool {
+    let observed = import_time_nanoseconds(elapsed);
+    let end = import_time_nanoseconds(limits.deadline);
+    let remainder = import_time_nanoseconds(remaining.deadline);
+    &&& remaining.entries == limits.entries
+    &&& remaining.bytes == limits.bytes
+    &&& remaining.metadata_bytes == limits.metadata_bytes
+    &&& import_time_normalized(remaining.deadline)
+    &&& (observed >= end ==> remainder == 0)
+    &&& (observed < end ==> remainder + observed == end)
+}
+
 }

@@ -111,3 +111,42 @@ pub fn charge_import_read(previous: u64, bytes: u64, maximum: u64) -> Charge<u64
 pub fn import_within_deadline(elapsed: u128, deadline: u128) -> bool {
     elapsed <= deadline
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ImportLimits {
+    pub entries: usize,
+    pub bytes: u64,
+    pub metadata_bytes: usize,
+    pub deadline: (u64, u32),
+}
+
+// Rule — The default migration budget keeps 24 MiB for inventory metadata within the 64 MiB working budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(limits =>
+    ensures default_import_limits_rule(limits),
+))]
+pub fn default_import_limits() -> ImportLimits {
+    ImportLimits {
+        entries: 65_536,
+        bytes: 2 * 1024 * 1024 * 1024,
+        metadata_bytes: 24 * 1024 * 1024,
+        deadline: (300, 0),
+    }
+}
+
+// Rule — Carry the original capacity limits and retain only the time remaining at the second observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining =>
+    requires import_time_normalized(limits.deadline), import_time_normalized(elapsed),
+    ensures remaining_import_limits_rule(limits, elapsed, remaining),
+))]
+pub fn remaining_import_limits(limits: ImportLimits, elapsed: (u64, u32)) -> ImportLimits {
+    let deadline = limits.deadline.0 as u128 * 1_000_000_000 + limits.deadline.1 as u128;
+    let elapsed = elapsed.0 as u128 * 1_000_000_000 + elapsed.1 as u128;
+    let remaining = deadline.saturating_sub(elapsed);
+    ImportLimits {
+        deadline: (
+            (remaining / 1_000_000_000) as u64,
+            (remaining % 1_000_000_000) as u32,
+        ),
+        ..limits
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget.rs
++++ b/src/ledger_import_budget.rs
+@@ -128,3 +128,3 @@
+     ImportLimits {
+-        entries: 65_536,
++        entries: 65_535,
+         bytes: 2 * 1024 * 1024 * 1024,

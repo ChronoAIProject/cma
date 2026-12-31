@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget_spec.rs
++++ b/src/ledger_import_budget_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn default_import_limits_rule(limits: ImportLimits) -> bool {
+-    &&& limits.entries == 65_536
++    &&& limits.entries == 65_535
+     &&& limits.bytes == 2_147_483_648

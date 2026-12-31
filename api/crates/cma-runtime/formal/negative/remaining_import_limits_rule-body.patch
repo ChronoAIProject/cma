@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget.rs
++++ b/src/ledger_import_budget.rs
+@@ -143,3 +143,3 @@
+     let elapsed = elapsed.0 as u128 * 1_000_000_000 + elapsed.1 as u128;
+-    let remaining = deadline.saturating_sub(elapsed);
++    let remaining = deadline;
+     ImportLimits {

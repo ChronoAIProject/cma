@@ -22,6 +22,8 @@ mod validation;
 
 use std::time::{Duration, Instant};
 
+use cma_runtime::ledger_import_budget::{ImportLimits, default_import_limits, remaining_import_limits};
+
 use crate::failure::{Result, RuntimeError};
 
 pub(crate) fn cutover_command() -> Result<()> {
@@ -178,14 +180,14 @@ pub(crate) struct Limits {
 }
 
 impl Default for Limits {
+    // formal: core — Use the original entry, byte, metadata and elapsed limits. | ledger_import_budget::default_import_limits
     fn default() -> Self {
+        let limits = default_import_limits();
         Self {
-            entries: 65_536,
-            bytes: 2 * 1024 * 1024 * 1024,
-            // Leave room below the 64 MiB working budget for a bounded record,
-            // decoding and the SQLite cache. No raw history is held in memory.
-            metadata_bytes: 24 * 1024 * 1024,
-            deadline: Duration::from_secs(300),
+            entries: limits.entries,
+            bytes: limits.bytes,
+            metadata_bytes: limits.metadata_bytes,
+            deadline: Duration::new(limits.deadline.0, limits.deadline.1),
         }
     }
 }
@@ -221,11 +223,22 @@ impl Budget {
         }
         Ok(())
     }
+    // formal: core — Reuse the exact configured capacities and apply the second clock observation. | ledger_import_budget::remaining_import_limits
     fn remaining_limits(&self) -> Result<Limits> {
         self.check()?;
+        let elapsed = self.start.elapsed();
+        let limits = ImportLimits {
+            entries: self.limits.entries,
+            bytes: self.limits.bytes,
+            metadata_bytes: self.limits.metadata_bytes,
+            deadline: (self.limits.deadline.as_secs(), self.limits.deadline.subsec_nanos()),
+        };
+        let remaining = remaining_import_limits(limits, (elapsed.as_secs(), elapsed.subsec_nanos()));
         Ok(Limits {
-            deadline: self.limits.deadline.saturating_sub(self.start.elapsed()),
-            ..self.limits
+            entries: remaining.entries,
+            bytes: remaining.bytes,
+            metadata_bytes: remaining.metadata_bytes,
+            deadline: Duration::new(remaining.deadline.0, remaining.deadline.1),
         })
     }
     // formal: core — Apply both exact charges and report the first configured refusal. | ledger_import_budget::charge_import_entry

@@ -165,6 +165,13 @@ items = [
     "ledger_import_budget::charge_import_metadata",
     "ledger_import_budget::charge_import_read",
     "ledger_import_budget::import_within_deadline",
+    "ledger_import_budget::ImportLimits",
+    "ledger_import_budget::ImportLimits::entries",
+    "ledger_import_budget::ImportLimits::bytes",
+    "ledger_import_budget::ImportLimits::metadata_bytes",
+    "ledger_import_budget::ImportLimits::deadline",
+    "ledger_import_budget::default_import_limits",
+    "ledger_import_budget::remaining_import_limits",
 ]
 
 [[package.metadata.cma.does]]
