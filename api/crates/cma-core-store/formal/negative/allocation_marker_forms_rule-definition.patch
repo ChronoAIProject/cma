@@ -1,11 +1,7 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -53,7 +53,7 @@
-     pub open spec fn allocation_marker_forms_rule(
-         dispatch: ColdDispatch<'_>, forms: &[AllocationMarker<'_>; 2],
+@@ -57,3 +57,3 @@
      ) -> bool {
 -        &&& forms@[0].dispatch == dispatch && forms@[0].version is None
 +        &&& forms@[0].dispatch == dispatch
          &&& journaled_marker_rule(dispatch, &forms@[1])
-     }
- }
