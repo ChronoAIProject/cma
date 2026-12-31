@@ -14,3 +14,9 @@ pub fn service_access_floor(scope: Option<u64>, last_grant: Option<u64>) -> u64 
         (None, None) => 0,
     }
 }
+
+/// A fresh credential reservation advances exactly once unless the stored counter is exhausted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_generation_successor_rule(reserved, result)))]
+pub fn credential_generation_successor(reserved: u64) -> Option<u64> {
+    reserved.checked_add(1)
+}

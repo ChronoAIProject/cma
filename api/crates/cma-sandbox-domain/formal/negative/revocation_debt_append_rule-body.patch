@@ -1,0 +1,6 @@
+--- a/src/credential/revocation_debt.rs
++++ b/src/credential/revocation_debt.rs
+@@ -30,2 +30,3 @@
+             }
++            debts.push(SandboxRevokeDebt { provider_key_id, queued_at });
+             return;

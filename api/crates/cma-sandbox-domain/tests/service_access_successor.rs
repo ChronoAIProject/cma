@@ -293,3 +293,22 @@ fn credential_authority_requires_every_receipt_field() {
         assert!(!live_delivery_authority_matches(&original, &changed));
     }
 }
+
+#[test]
+fn revocation_debt_and_generation_boundaries() {
+    use cma_sandbox_domain::credential::{append_revocation_debt, credential_generation_successor};
+
+    assert_eq!(credential_generation_successor(0), Some(1));
+    assert_eq!(credential_generation_successor(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(credential_generation_successor(u64::MAX), None);
+
+    let mut debts = Vec::new();
+    append_revocation_debt(&mut debts, "first".into(), "first-time".into());
+    append_revocation_debt(&mut debts, "second".into(), "second-time".into());
+    append_revocation_debt(&mut debts, "first".into(), "replayed-time".into());
+    assert_eq!(debts.len(), 2);
+    assert_eq!(debts[0].provider_key_id, "first");
+    assert_eq!(debts[0].queued_at, "first-time");
+    assert_eq!(debts[1].provider_key_id, "second");
+    assert_eq!(debts[1].queued_at, "second-time");
+}

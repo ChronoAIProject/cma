@@ -331,3 +331,4 @@ mod agent_worktree_validation_client;
 mod reprovision_input_client;
 
 mod revive_failure_client;
+mod revocation_debt_client;
