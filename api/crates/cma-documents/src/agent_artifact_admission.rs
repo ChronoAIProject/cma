@@ -35,3 +35,17 @@ pub fn valid_artifact_publication_key(key: &[u8]) -> bool {
 pub fn has_artifact_capacity(count: u64) -> bool {
     count < MAX_AGENT_ARTIFACTS as u64
 }
+
+/// Rule — Count only rows for the exact Agent and refuse the first row that fills its quota.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_capacity_step_result(agent, retained_agent, count, result)))]
+pub fn artifact_capacity_step(agent: &str, retained_agent: &str, count: u64) -> Option<u64> {
+    if !has_artifact_capacity(count) {
+        return None;
+    }
+    let next = if agent == retained_agent { count + 1 } else { count };
+    if has_artifact_capacity(next) {
+        Some(next)
+    } else {
+        None
+    }
+}

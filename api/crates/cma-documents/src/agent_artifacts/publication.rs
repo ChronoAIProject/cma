@@ -34,9 +34,11 @@ pub struct ArtifactPublication<A: ArtifactAccess> {
 }
 impl<A: ArtifactAccess> ArtifactPublication<A> {
     pub(super) const LIFETIME: Duration = Duration::from_secs(15);
+    // formal: no decision — Borrow the requested record.
     pub fn record(&self) -> &StoredAgentArtifact<A::Audit> {
         &self.record
     }
+    // formal: no decision — Construct the Agent target from the bound Agent ID.
     pub fn target(&self) -> ResourceTarget {
         ResourceTarget::Agent {
             agent_id: self.record.binding.agent_id.clone(),

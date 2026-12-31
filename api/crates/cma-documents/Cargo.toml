@@ -56,6 +56,7 @@ text = "Own durable documents, immutable sources, sharing, comments, deletion, q
 items = [
     "agent_artifact_admission",
     "agent_artifact_admission::MAX_AGENT_ARTIFACTS",
+    "agent_artifact_admission::artifact_capacity_step",
     "agent_artifact_admission::has_artifact_capacity",
     "agent_artifact_admission::valid_artifact_publication_key",
     "agent_artifact_ancestry",

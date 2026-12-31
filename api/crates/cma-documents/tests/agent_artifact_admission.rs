@@ -1,5 +1,6 @@
 use cma_documents::agent_artifact_admission::{
-    has_artifact_capacity, valid_artifact_publication_key, MAX_AGENT_ARTIFACTS,
+    artifact_capacity_step, has_artifact_capacity, valid_artifact_publication_key,
+    MAX_AGENT_ARTIFACTS,
 };
 
 #[test]
@@ -23,4 +24,13 @@ fn artifact_capacity_refuses_new_content_at_256() {
     assert!(has_artifact_capacity(255));
     assert!(!has_artifact_capacity(256));
     assert!(!has_artifact_capacity(u64::MAX));
+}
+
+#[test]
+fn artifact_capacity_counts_only_the_same_agent() {
+    assert_eq!(artifact_capacity_step("wanted", "other", 255), Some(255));
+    assert_eq!(artifact_capacity_step("wanted", "wanted", 254), Some(255));
+    assert_eq!(artifact_capacity_step("wanted", "wanted", 255), None);
+    assert_eq!(artifact_capacity_step("wanted", "other", 256), None);
+    assert_eq!(artifact_capacity_step("wanted", "wanted", u64::MAX), None);
 }

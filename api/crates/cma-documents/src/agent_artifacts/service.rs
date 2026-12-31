@@ -52,6 +52,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))?
     }
 
+    // formal: no decision — Store the supplied artifact and access ports.
     pub fn new(store: Arc<dyn AgentArtifactStore<A>>, access: Arc<A>) -> Arc<Self> {
         Arc::new(Self { store, access })
     }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::{
-    agent_artifact_admission::has_artifact_capacity,
+    agent_artifact_admission::artifact_capacity_step,
     agent_artifact_store_page::{artifact_page_ordered_prefix, artifact_store_candidate, ArtifactStorePage},
 };
 
@@ -18,29 +18,27 @@ pub fn artifact_metadata_from_table<A: ArtifactAudit>(
 }
 
 /// Run the insert under the lock that supplied the live snapshot.
+// formal: core — Apply the snapshot, exact Agent capacity, content and current authority rules to the original record under the caller's lock. | agent_artifact_admission::artifact_capacity_step
 pub fn publish_to_artifact_table<A: ArtifactAccess>(
     rows: &mut HashMap<String, StoredAgentArtifact<A::Audit>>,
     snapshot: &A::Snapshot,
     request: &ArtifactPublication<A>,
 ) -> Result<StoredAgentArtifact<A::Audit>, A::Error> {
     request.validate_snapshot(snapshot)?;
-    if let Some(old) = rows.get(&request.record().metadata.id) {
+    let record = request.record();
+    if let Some(old) = rows.get(&record.metadata.id) {
         return request.replay(old.clone());
     }
-    let count = rows
-        .values()
-        .filter(|value| value.binding.agent_id == request.record().binding.agent_id)
-        .count();
-    if !has_artifact_capacity(count as u64) {
-        return Err(A::StoreError::from(ArtifactStoreFailure::Capacity).into());
+    let agent = record.binding.agent_id.as_str();
+    let mut count = 0;
+    for retained in rows.values() {
+        count = artifact_capacity_step(agent, retained.binding.agent_id.as_str(), count)
+            .ok_or_else(|| A::StoreError::from(ArtifactStoreFailure::Capacity))?;
     }
-    request.record().content()?;
+    record.content()?;
     request.require_current()?;
-    rows.insert(
-        request.record().metadata.id.clone(),
-        request.record().clone(),
-    );
-    Ok(request.record().clone())
+    rows.insert(record.metadata.id.clone(), record.clone());
+    Ok(record.clone())
 }
 
 // formal: blocked — HashMap::values supplies retained rows. artifact_store_candidate checks custody and the cursor, and artifact_page_ordered_prefix selects the stable lookahead page.
