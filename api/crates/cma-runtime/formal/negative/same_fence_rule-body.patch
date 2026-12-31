@@ -1,0 +1,5 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -221,1 +221,1 @@
+-        && a.admission_rank == b.admission_rank
++        && a.admission_rank <= b.admission_rank

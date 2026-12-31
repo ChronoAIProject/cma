@@ -1,7 +1,0 @@
---- a/src/mutation_receipt_spec.rs
-+++ b/src/mutation_receipt_spec.rs
-@@ -91,3 +91,3 @@
- pub open spec fn publish_commit_rule<T>(tracking: Option<T>, success: bool, result: Option<T>) -> bool {
--    result == if success { tracking } else { None }
-+    result is Some ==> success && result == tracking
- }

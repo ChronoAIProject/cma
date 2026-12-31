@@ -53,6 +53,22 @@ pub(crate) struct PreBindingRefusalFence {
 }
 
 impl PreBindingRefusalFence {
+    // formal: no decision — Borrow the complete durable fence for replay.
+    pub(super) fn view(&self) -> cma_runtime::mutation_receipt::FenceView<'_> {
+        cma_runtime::mutation_receipt::FenceView {
+            store_id: &self.store_id,
+            generation: self.generation,
+            workspace_id: &self.workspace_id,
+            slot_id: &self.slot_id,
+            operation: &self.operation,
+            fenced_at: self.fenced_at,
+            originating_fence: self.originating_fence,
+            sandbox_barrier: self.sandbox_barrier,
+            workspace_barrier: self.workspace_barrier,
+            admission_rank: self.admission_rank,
+        }
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         if uuid::Uuid::parse_str(&self.store_id).is_err()
             || self.generation == 0
@@ -264,7 +280,7 @@ impl Ledger {
                 let bytes = outcome.encode()?;
                 let (state, prior) = read_outcome(db, permit)?;
                 if state != 1 {
-                    return if prior.as_ref() == Some(&outcome) {
+                    return if prior.as_ref().is_some_and(|p| p.matches_finish(&outcome)) {
                         Ok((false, None, 0))
                     } else {
                         Err(invalid())

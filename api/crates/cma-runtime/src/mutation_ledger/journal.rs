@@ -156,7 +156,7 @@ pub(super) fn begin(
     })
 }
 
-// formal: core — Validate the typed record, compare a replay through Serde record equality or write status and process accounting in the transaction. | mutation_receipt::started_receipt
+// formal: core — Validate the typed record, compare terminal fields and wire payloads or write status and process accounting in the transaction. | mutation_receipt::started_receipt
 pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -> Result<()> {
     record.validate(config)?;
     let incoming = status_number(record.status());
@@ -167,7 +167,7 @@ pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -
     let stored = load(db, config, &operation)?.ok_or_else(invalid)?;
     let prior = stored.record.ok_or_else(invalid)?;
     if !receipt::started_receipt(status_number(prior.status())) {
-        return if prior == *record {
+        return if prior.matches_terminal(record) {
             Ok(())
         } else {
             Err(invalid())
@@ -232,7 +232,11 @@ impl MutationOutcome {
         match receipt::finish_check(self.view(), next.view()) {
             ReplayCheck::Accept => true,
             ReplayCheck::Reject => false,
-            ReplayCheck::CompareReceipt | ReplayCheck::CompareProvenance => self == next,
+            ReplayCheck::CompareReceipt => matches!((self, next),
+                (Self::Completed { receipt: a }, Self::Completed { receipt: b }) if a == b),
+            ReplayCheck::CompareProvenance => matches!((self, next),
+                (Self::PreBindingRefused { provenance: a, .. }, Self::PreBindingRefused { provenance: b, .. })
+                    if receipt::same_fence(a.view(), b.view())),
         }
     }
 

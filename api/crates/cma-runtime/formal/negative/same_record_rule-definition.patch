@@ -1,0 +1,5 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -103,1 +103,1 @@
+-    result <==> (a.version == b.version
++    result ==> (a.version == b.version
