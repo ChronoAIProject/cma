@@ -182,6 +182,7 @@ pub mod worker {
     pub mod bootstrap_rules;
     #[cfg(test)]
     mod claim_guard_tests;
+    pub mod credential_delivery_policy;
     pub mod credential_policy;
     pub mod credential_rotation;
     pub mod credential_rules;

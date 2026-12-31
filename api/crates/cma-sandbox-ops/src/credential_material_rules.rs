@@ -246,6 +246,16 @@ pub fn credential_authority_identity_matches(
         && observed.grant_fingerprint == admitted.grant_fingerprint
 }
 
+// Rule — Deliver qualified material only when its authority is exactly the admitted authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures delivery_material_matches_rule(qualified, observed, admitted, matched)))]
+pub fn delivery_material_matches(
+    qualified: bool,
+    observed: CredentialAuthorityIdentity<'_>,
+    admitted: CredentialAuthorityIdentity<'_>,
+) -> bool {
+    qualified && credential_authority_identity_matches(observed, admitted)
+}
+
 // Rule — An image reopen uses material only from the same Sandbox, owner, complete credential source and exact admitted authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_credential_identity_rule(observed, admitted, matched)))]
 pub fn image_credential_identity_matches(

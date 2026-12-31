@@ -121,7 +121,7 @@ impl SandboxWorker {
         use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use crate::sandbox::runtime_mapping::runtime_options;
-        use crate::sandbox::worker::support::material_matches;
+        use cma_sandbox_ops::worker::credential_delivery_policy::material_matches;
         use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
 
         let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));

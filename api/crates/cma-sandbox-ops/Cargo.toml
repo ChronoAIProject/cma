@@ -2202,6 +2202,15 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Deliver qualified credential material only with the exact admitted authority."
+items = [
+    "credential_material_rules::delivery_material_matches",
+    "worker::credential_delivery_policy",
+    "worker::credential_delivery_policy::material_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Match exact stored credential identity before an image reopen uses the material."
 items = [
     "credential_material::CredentialMaterial::qualifies_image_reopen",

@@ -93,6 +93,13 @@ pub open spec fn credential_authority_identity_matches_rule(
     matched == (credential_authority_facts(observed) == credential_authority_facts(admitted))
 }
 
+pub open spec fn delivery_material_matches_rule(
+    qualified: bool, observed: CredentialAuthorityIdentity,
+    admitted: CredentialAuthorityIdentity, matched: bool,
+) -> bool {
+    matched == (qualified && credential_authority_identity_matches_rule(observed, admitted, true))
+}
+
 pub open spec fn image_credential_identity_rule(
     observed: ImageCredentialIdentity, admitted: ImageCredentialIdentity, matched: bool,
 ) -> bool {

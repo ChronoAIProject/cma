@@ -19,10 +19,10 @@ use super::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 #[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
 use crate::sandbox::credential::{CredentialError, CredentialMaterial};
-mod credential_policy;
 pub(super) use cma_sandbox_ops::worker::adapter_failure::adapter_failure;
+pub(super) use cma_sandbox_ops::worker::credential_delivery_policy::material_matches;
+pub(super) use cma_sandbox_ops::worker::credential_policy::credential_valid_for_delivery;
 pub(super) use cma_sandbox_ops::worker::failure::{funding_failure, WorkerFailure};
-pub(super) use credential_policy::{credential_valid_for_delivery, material_matches};
 
 #[cfg(test)]
 impl SandboxWorker {

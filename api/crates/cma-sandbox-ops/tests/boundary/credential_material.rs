@@ -92,6 +92,52 @@ fn credential_digest_check_rule() {
 }
 
 #[test]
+fn delivery_material_requires_qualified_exact_authority() {
+    let authority = CredentialAuthorityIdentity {
+        generation: 7,
+        provider_key_id: "original",
+        provider_state_version: 1,
+        issued_at: "issued",
+        expires_at: "expires",
+        grant_fingerprint: "scope",
+    };
+    assert!(delivery_material_matches(true, authority, authority));
+    assert!(!delivery_material_matches(false, authority, authority));
+    assert!(!delivery_material_matches(
+        true,
+        CredentialAuthorityIdentity {
+            provider_state_version: 2,
+            ..authority
+        },
+        authority,
+    ));
+}
+
+#[test]
+fn worker_delivery_uses_the_actual_material_and_admitted_authority() {
+    use cma_auth::SecretValue;
+    use cma_sandbox_ops::credential_material::CredentialMaterial;
+    use cma_sandbox_ops::worker::credential_delivery_policy::material_matches;
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let admitted = sandbox.credential.current.as_ref().unwrap();
+    let mut material = CredentialMaterial {
+        source: sandbox.credential.source.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        authority: admitted.clone(),
+        value: SecretValue::new("fixture".into()),
+        github_route: None,
+    };
+    assert!(material_matches(&sandbox, admitted, &material));
+    let mut different = admitted.clone();
+    different.provider_state_version += 1;
+    assert!(!material_matches(&sandbox, &different, &material));
+    material.owner = layer2_core::SubjectId::new("foreign");
+    assert!(!material_matches(&sandbox, admitted, &material));
+}
+
+#[test]
 fn credential_material_preserves_the_exact_connection_and_repository() {
     use cma_auth::SecretValue;
     use cma_sandbox_ops::credential_material::CredentialMaterial;

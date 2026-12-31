@@ -93,6 +93,28 @@ pub fn check_credential_authority_identity_matches_rule(
         && observed.grant_fingerprint@ == admitted.grant_fingerprint@;
     assert(matched == exact); // checks credential_authority_identity_matches_rule with check_credential_authority_identity_matches_rule in credential_material::credential_authority_identity_matches_rule
 }
+pub fn check_delivery_material_matches_rule(
+    qualified: bool, observed: CredentialAuthorityIdentity, admitted: CredentialAuthorityIdentity,
+) {
+    let matched = delivery_material_matches(qualified, observed, admitted);
+    let ghost expected = qualified
+        && observed.generation == admitted.generation
+        && observed.provider_key_id@ == admitted.provider_key_id@
+        && observed.provider_state_version == admitted.provider_state_version
+        && observed.issued_at@ == admitted.issued_at@
+        && observed.expires_at@ == admitted.expires_at@
+        && observed.grant_fingerprint@ == admitted.grant_fingerprint@;
+    assert(matched == expected); // checks delivery_material_matches_rule with check_delivery_material_matches_rule in credential_material::delivery_material_requires_qualified_exact_authority
+    let original = CredentialAuthorityIdentity {
+        generation: 7, provider_key_id: "key", provider_state_version: 1,
+        issued_at: "issued", expires_at: "expires", grant_fingerprint: "grant",
+    };
+    let foreign = CredentialAuthorityIdentity { provider_state_version: 2, ..original };
+    let accepted = delivery_material_matches(true, original, original);
+    let unqualified = delivery_material_matches(false, original, original);
+    let different = delivery_material_matches(true, foreign, original);
+    assert(accepted && !unqualified && !different);
+}
 pub fn check_image_credential_identity_rule(
     observed: ImageCredentialIdentity,
     admitted: ImageCredentialIdentity,
