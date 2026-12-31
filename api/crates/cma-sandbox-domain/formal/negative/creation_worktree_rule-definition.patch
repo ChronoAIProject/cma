@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_records_spec.rs
++++ b/src/worktree_recovery_records_spec.rs
+@@ -8,3 +8,3 @@
+     } else {
+-        recoveries[0].original_worktree.id.0@
++        recoveries.last().original_worktree.id.0@
+     }

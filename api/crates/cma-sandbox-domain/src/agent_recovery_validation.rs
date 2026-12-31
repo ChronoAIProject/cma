@@ -35,11 +35,12 @@ pub fn is_numbered_checkout_failure(failure: &TypedFailure) -> bool {
 
 impl Agent {
     /// Creation provenance and the initial log forever describe the original worktree.
+    // formal: core — Read the exact first retained Worktree or the current Worktree when no recovery exists. | worktree_recovery_records::creation_worktree_from_recoveries
     pub fn creation_worktree_id(&self) -> &WorktreeId {
-        self.work
-            .worktree_recoveries
-            .first()
-            .map_or(&self.worktree_id, |attempt| &attempt.original_worktree.id)
+        crate::worktree_recovery_records::creation_worktree_from_recoveries(
+            &self.worktree_id,
+            &self.work.worktree_recoveries,
+        )
     }
 
     /// Match the numbered startup admitted for the most recent replacement Worktree.

@@ -10,6 +10,7 @@ use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::status::{WorkspaceStatus, WorktreeStatus};
 use crate::SandboxModelError;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]

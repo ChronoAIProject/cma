@@ -1,3 +1,8 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("worktree_recovery_records_spec.rs");
+
 use crate::agent_work::AgentCleanupDebt;
 use crate::typed_failure::TypedFailure;
 use crate::worktree::{Worktree, SANDBOX_HOME};
@@ -5,8 +10,10 @@ use cma_types::{SubjectId, WorktreeId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentWorktreeRecovery {
     pub operation_id: String,
     pub requested_by: SubjectId,
@@ -20,18 +27,22 @@ pub struct AgentWorktreeRecovery {
     pub successor_worktree_id: WorktreeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorktreeAddFailureEvidence {
-    #[serde(rename = "step")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "step"))]
     action: WorktreeAddAction,
     pub operation_id: String,
     pub request_sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 enum WorktreeAddAction {
-    #[serde(rename = "add_worktree")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "add_worktree"))]
     Add,
 }
 
@@ -76,4 +87,17 @@ pub fn worktree_add_digest(workspace_name: &str, worktree: &Worktree) -> String 
         digest.update(field.as_bytes());
     }
     format!("{:x}", digest.finalize())
+}
+
+/// Resolve the Worktree recorded by the Agent's original creation event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_worktree_rule(current, recoveries@, result)))]
+pub fn creation_worktree_from_recoveries<'a>(
+    current: &'a WorktreeId,
+    recoveries: &'a [AgentWorktreeRecovery],
+) -> &'a WorktreeId {
+    if recoveries.is_empty() {
+        current
+    } else {
+        &recoveries[0].original_worktree.id
+    }
 }

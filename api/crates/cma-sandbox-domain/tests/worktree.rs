@@ -60,3 +60,50 @@ fn worktree_removal_checks_status_then_advances_one_revision() {
     ));
     assert_eq!(orphan, before);
 }
+
+#[test]
+fn creation_worktree_keeps_the_first_retained_original() {
+    use cma_sandbox_domain::agent_work::AgentCleanupDebt;
+    use cma_sandbox_domain::typed_failure::TypedFailure;
+    use cma_sandbox_domain::worktree_recovery_records::{
+        creation_worktree_from_recoveries, AgentWorktreeRecovery, WorktreeAddFailureEvidence,
+    };
+
+    let current = WorktreeId("wkt_current".into());
+    let creation_worktree = WorktreeId("wkt_creation".into());
+    let intermediate_worktree = WorktreeId("wkt_intermediate".into());
+    let retained_recovery = |original: WorktreeId, successor: WorktreeId| AgentWorktreeRecovery {
+        operation_id: "recover".into(),
+        requested_by: SubjectId("owner".into()),
+        admitted_at: "2026-01-01T00:00:00Z".into(),
+        original_worktree: Worktree {
+            id: original,
+            ..retained()
+        },
+        original_failure: TypedFailure {
+            class: "failed".into(),
+            detail: "retained".into(),
+        },
+        original_cleanup_debt: WorktreeAddFailureEvidence::from_debt(&AgentCleanupDebt::worktree(
+            "add-original".into(),
+            "recorded-digest".into(),
+        ))
+        .unwrap(),
+        original_agent_revision: 2,
+        original_log_sequence: 3,
+        original_next_fence: 4,
+        successor_worktree_id: successor,
+    };
+
+    assert!(std::ptr::eq(
+        creation_worktree_from_recoveries(&current, &[]),
+        &current,
+    ));
+    let retained = [
+        retained_recovery(creation_worktree.clone(), intermediate_worktree.clone()),
+        retained_recovery(intermediate_worktree, current.clone()),
+    ];
+    let selected = creation_worktree_from_recoveries(&current, &retained);
+    assert_eq!(selected, &creation_worktree);
+    assert!(std::ptr::eq(selected, &retained[0].original_worktree.id));
+}

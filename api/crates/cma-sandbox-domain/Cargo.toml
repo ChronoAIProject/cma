@@ -2818,6 +2818,7 @@ items = [
     "agent_work::ResolvedAgentSkill::version",
     "agent_work::same_resolved_agent_skill",
     "worktree_recovery_records",
+    "worktree_recovery_records::creation_worktree_from_recoveries",
     "worktree_recovery_records::AgentWorktreeRecovery",
     "worktree_recovery_records::AgentWorktreeRecovery::admitted_at",
     "worktree_recovery_records::AgentWorktreeRecovery::operation_id",
