@@ -35,6 +35,7 @@ use crate::managed_refresh::rules::{
     RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
     RefreshReplayReply, RefreshRequest, RefreshSource,
 };
+use crate::operation_authority::rules::operation_agent_identity;
 use crate::settings_replay::rules::replay_runtime;
 
 impl AgentOperationService {
@@ -208,9 +209,12 @@ impl AgentOperationService {
             .managed_context_for_replay()
             .ok_or(AgentOperationError::Conflict)?;
         let target = runtime_target(observed)?;
-        let owner = execution_authority()
-            .filter(|owner| owner.token.agent_id == target.agent_id && owner.is_current())
-            .ok_or(AgentOperationError::StaleWorkAuthority)?;
+        let owner = execution_authority().ok_or(AgentOperationError::StaleWorkAuthority)?;
+        if !operation_agent_identity(target.agent_id.as_str(), owner.token.agent_id.as_str())
+            || !owner.is_current()
+        {
+            return Err(AgentOperationError::StaleWorkAuthority);
+        }
         let guard = ContextReplayGuard {
             store: self.store.clone(),
             owner: owner.clone(),
