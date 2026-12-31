@@ -501,22 +501,20 @@ fn setup_command_hash<'a>(
     commit: &AdmissionWriterCommit<'_>,
     entries: impl Iterator<Item = AdmissionWriterLog<'a>>,
 ) -> Option<String> {
-    entries
-        .filter_map(|entry| entry.turn_origin)
-        .find(|turn| {
-            admission_setup_origin_matches(
-                commit.active_turn,
-                turn.sequence,
-                turn.origin.as_bytes(),
-            )
-        })
-        .map(|turn| {
+    for entry in entries {
+        let Some(turn) = entry.turn_origin else {
+            continue;
+        };
+        let origin = turn.origin.as_bytes();
+        if admission_setup_origin_matches(commit.active_turn, turn.sequence, origin) {
             // The checked prefix consists of eight ASCII bytes, so its end is a UTF-8 boundary.
-            format!(
+            return Some(format!(
                 "{:x}",
-                Sha256::digest(&turn.origin.as_bytes()[COMMAND_ORIGIN_PREFIX.len()..])
-            )
-        })
+                Sha256::digest(&origin[COMMAND_ORIGIN_PREFIX.len()..])
+            ));
+        }
+    }
+    None
 }
 
 // formal: core — Require the next committed revision before collecting its admission trace fields. | writer::committed_revision_follows

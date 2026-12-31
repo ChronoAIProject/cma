@@ -1,0 +1,12 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -12,6 +12,6 @@
+ pub open spec fn manager_ready_result(observed: ManagerReadyObservation, result: ManagerReadyAction) -> bool {
+-    &&& (result is ReadCoordinator <==> observed matches ManagerReadyObservation::Serving(true))
++    &&& (result is ReadCoordinator <==> (observed matches ManagerReadyObservation::Serving(true)
++        || (observed matches ManagerReadyObservation::Serving(false)) && !(result is NotReady)))
+     &&& (result is Ready <==> observed matches ManagerReadyObservation::Coordinator(true))
+-    &&& (result is NotReady <==> (observed matches ManagerReadyObservation::Serving(false)
+-        || observed matches ManagerReadyObservation::Coordinator(false)))
++    &&& (observed matches ManagerReadyObservation::Coordinator(false) ==> result is NotReady)
+ }

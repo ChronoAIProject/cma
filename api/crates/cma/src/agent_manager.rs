@@ -37,7 +37,11 @@ use crate::{
     store::MongoSandboxStore,
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
-use cma_operation_runner::configuration::manager_registration_plan;
+use cma_operation_runner::configuration::{
+    activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
+    observe_manager_failure, observe_manager_ready, register_configured_manager,
+    stop_manager_admission, ManagerActivationPort,
+};
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
 use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
@@ -79,13 +83,14 @@ pub(crate) struct AgentManager {
 }
 
 impl AgentManager {
-    // formal: blocked — Close local admission, coordinator admission and lifecycle admission in order. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    // formal: core — Supply the existing serving, coordinator and lifecycle effects to the ordered Runner shutdown. | configuration::stop_manager_admission
     pub(crate) fn stop_admission(&self) {
-        self.serving.store(false, Ordering::Release);
-        self.coordinator.stop_admission();
-        if let Some(lifecycle) = self.lifecycle.get() {
-            lifecycle.close();
-        }
+        stop_manager_admission(
+            || self.serving.store(false, Ordering::Release),
+            || self.coordinator.stop_admission(),
+            || self.lifecycle.get(),
+            |lifecycle| lifecycle.close(),
+        );
     }
 
     // formal: blocked — Sample the caller's drain deadline and pass the PreStop cause. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
@@ -110,7 +115,9 @@ impl AgentManager {
                     .ok_or("Agent Manager lifecycle drain is missing")?;
                 let remaining = until.saturating_duration_since(Instant::now());
                 lifecycle
-                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(remaining.as_nanos())))
+                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(
+                        remaining.as_nanos(),
+                    )))
                     .await
                     .map_err(|error| error.to_string())
             },
@@ -119,36 +126,31 @@ impl AgentManager {
         .await
     }
 
-    // formal: blocked — Register the Store and registry using the selected plan, then enable legacy receiver containment after success only. | configuration::manager_registration_preserves_both_containment_flags
+    // formal: core — Register the Store and registry using the checked plan and apply receiver-only containment after success. | configuration::register_configured_manager
     pub(crate) async fn register_configured(
         store: Arc<MongoSandboxStore>,
         registry: Arc<LiveAgentRegistry>,
         settings: &AgentManagerReplicas,
         features: &FeatureFlags,
     ) -> Result<Arc<Self>, String> {
-        let plan = manager_registration_plan(
+        register_configured_manager(
             features.am_failure_containment_enabled,
             features.receiver_housekeeping_containment,
-        );
-        let policy = if plan.contains_failures {
-            MaintenancePolicy::ContainFailures
-        } else {
-            MaintenancePolicy::Legacy
-        };
-        let manager = Self::register_with_policy_options(
-            store,
-            registry,
-            settings.relay_address.clone(),
-            settings.max_owned_agents,
-            features.ownership_cleanup_pacing,
-            policy,
-            true,
+            move |policy| async move {
+                Self::register_with_policy_options(
+                    store,
+                    registry,
+                    settings.relay_address.clone(),
+                    settings.max_owned_agents,
+                    features.ownership_cleanup_pacing,
+                    policy,
+                    true,
+                )
+                .await
+            },
+            |manager| manager.enable_receiver_containment(),
         )
-        .await?;
-        if plan.enable_legacy_receiver_containment {
-            manager.enable_receiver_containment();
-        }
-        Ok(manager)
+        .await
     }
 
     #[cfg(test)]
@@ -277,10 +279,11 @@ impl AgentManager {
     }
 
     /// Extend legacy receiver containment to transient lease release failures.
+    // formal: core — Apply the legacy-only effect using the coordinator's current maintenance policy. | configuration::enable_legacy_receiver_containment
     pub fn enable_receiver_containment(&self) {
-        if !self.coordinator.contains_failures() {
+        enable_legacy_receiver_containment(self.coordinator.contains_failures(), || {
             self.contained.enable();
-        }
+        });
     }
 
     pub fn register_lifecycle(
@@ -292,47 +295,44 @@ impl AgentManager {
             .map_err(|_| "Agent Manager lifecycle already registered".into())
     }
 
+    // formal: core — Run the checked activation on this manager's registered lifecycle and supervisor slot. | configuration::activate_manager
     pub async fn activate(self: &Arc<Self>) -> Result<(), String> {
-        if self.lifecycle.get().is_none() {
-            return Err("Agent Manager lifecycle drain is missing".into());
-        }
-        let mut supervisor = self.supervisor.lock().await;
-        let confirmation_started = Instant::now();
-        self.coordinator
-            .activate()
+        activate_manager(&ManagerActivation(self))
             .await
-            .map_err(|_| "Agent Manager membership registration failed")?;
-        if !self.coordinator.is_ready() {
-            return Err("Agent Manager membership expired during startup".into());
-        }
-        if supervisor.is_none() {
-            *supervisor = Some(renewal::spawn(self));
-        }
-        self.confirm_ownership(confirmation_started);
-        self.serving.store(true, Ordering::Release);
-        Ok(())
+            .map_err(str::to_owned)
     }
 
+    // formal: core — Read the coordinator only while the local admission gate serves. | configuration::observe_manager_ready
     pub fn is_ready(&self) -> bool {
-        self.serving.load(Ordering::Acquire) && self.coordinator.is_ready()
+        observe_manager_ready(self.serving.load(Ordering::Acquire), || {
+            self.coordinator.is_ready()
+        })
     }
 
     fn confirm_ownership(&self, started: Instant) {
         *self.confirmed_ownership.lock().unwrap() = started;
     }
 
+    // formal: core — When ready, compare the loss sample with the admission confirmation under the existing lock. | configuration::manager_confirmation_is_current
     pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
-        self.is_ready() && *self.confirmed_ownership.lock().unwrap() >= loss
+        self.is_ready()
+            && manager_confirmation_is_current(
+                loss.saturating_duration_since(*self.confirmed_ownership.lock().unwrap())
+                    .as_nanos(),
+            )
     }
 
     pub(crate) fn failed_by_expiry(&self) -> bool {
         self.failed_by_expiry.load(Ordering::Acquire)
     }
 
+    // formal: core — Poll failure with drain status read only after the coordinator is unready. | configuration::observe_manager_failure
     pub async fn failed(&self) {
         let mut failure = self.coordinator.failure_signal();
         loop {
-            if !self.coordinator.is_ready() && !self.coordinator.is_draining() {
+            if observe_manager_failure(self.coordinator.is_ready(), || {
+                self.coordinator.is_draining()
+            }) {
                 self.coordinator.fail().await;
                 return;
             }
@@ -341,5 +341,51 @@ impl AgentManager {
                 _ = tokio::time::sleep(Duration::from_secs(1)) => (),
             }
         }
+    }
+}
+
+struct ManagerActivation<'a>(&'a Arc<AgentManager>);
+
+impl ManagerActivationPort for ManagerActivation<'_> {
+    type Supervisor = tokio::task::JoinHandle<Result<(), ()>>;
+
+    // formal: no decision — Observe the original lifecycle slot.
+    fn lifecycle_registered(&self) -> bool {
+        self.0.lifecycle.get().is_some()
+    }
+
+    // formal: no decision — Borrow the existing supervisor lock.
+    fn supervisor(&self) -> &tokio::sync::Mutex<Option<Self::Supervisor>> {
+        &self.0.supervisor
+    }
+
+    // formal: no decision — Read the monotonic clock once.
+    fn sample_activation_clock(&self) -> Instant {
+        Instant::now()
+    }
+
+    // formal: no decision — Observe whether the original membership activation succeeded.
+    async fn register_membership(&self) -> bool {
+        self.0.coordinator.activate().await.is_ok()
+    }
+
+    // formal: no decision — Read the coordinator readiness at the original point.
+    fn coordinator_ready(&self) -> bool {
+        self.0.coordinator.is_ready()
+    }
+
+    // formal: no decision — Start the original renewal supervisor.
+    fn spawn_supervisor(&self) -> Self::Supervisor {
+        renewal::spawn(self.0)
+    }
+
+    // formal: no decision — Publish the exact activation sample through the original lock.
+    fn confirm_ownership(&self, started: Instant) {
+        self.0.confirm_ownership(started);
+    }
+
+    // formal: no decision — Release the original serving flag.
+    fn mark_serving(&self) {
+        self.0.serving.store(true, Ordering::Release);
     }
 }

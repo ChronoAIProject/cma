@@ -1,5 +1,10 @@
 //! Maintenance policy selected when registering the Agent Manager.
 
+use std::future::Future;
+use tokio::{sync::Mutex, time::Instant};
+
+use crate::agent_ownership::MaintenancePolicy;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -23,4 +28,242 @@ pub fn manager_registration_plan(
         contains_failures,
         enable_legacy_receiver_containment: receiver_only && !contains_failures,
     }
+}
+
+/// Rule — The registration uses the containment maintenance policy exactly when configured to contain failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(policy => ensures manager_maintenance_policy_result(plan, policy)))]
+pub fn manager_maintenance_policy(plan: &ManagerRegistrationPlan) -> MaintenancePolicy {
+    if plan.contains_failures {
+        MaintenancePolicy::ContainFailures
+    } else {
+        MaintenancePolicy::Legacy
+    }
+}
+
+// formal: core — Register with the checked maintenance policy and apply receiver-only containment to the registered manager after success. | configuration::manager_maintenance_policy
+pub async fn register_configured_manager<Manager, Error, Registration>(
+    contains_failures: bool,
+    receiver_only: bool,
+    register: impl FnOnce(MaintenancePolicy) -> Registration,
+    enable_receiver_containment: impl FnOnce(&Manager),
+) -> Result<Manager, Error>
+where
+    Registration: Future<Output = Result<Manager, Error>>,
+{
+    let plan = manager_registration_plan(contains_failures, receiver_only);
+    let manager = register(manager_maintenance_policy(&plan)).await?;
+    if plan.enable_legacy_receiver_containment {
+        enable_receiver_containment(&manager);
+    }
+    Ok(manager)
+}
+
+// formal: core — Use the coordinator's observed policy to apply the checked legacy-only containment choice. | configuration::manager_registration_plan
+pub fn enable_legacy_receiver_containment(contains_failures: bool, enable: impl FnOnce()) {
+    if manager_registration_plan(contains_failures, true).enable_legacy_receiver_containment {
+        enable();
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LifecycleAdmissionShutdown<Lifecycle> {
+    Close(Lifecycle),
+    NoLifecycle,
+}
+
+/// Rule — Close the exact registered lifecycle when present. An absent lifecycle needs no close.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures lifecycle_admission_shutdown_result(lifecycle, action)))]
+pub fn lifecycle_admission_shutdown<Lifecycle>(
+    lifecycle: Option<Lifecycle>,
+) -> LifecycleAdmissionShutdown<Lifecycle> {
+    match lifecycle {
+        Some(lifecycle) => LifecycleAdmissionShutdown::Close(lifecycle),
+        None => LifecycleAdmissionShutdown::NoLifecycle,
+    }
+}
+
+// formal: core — Close local admission, then coordinator admission, and only then look up and close the registered lifecycle. | configuration::lifecycle_admission_shutdown
+pub fn stop_manager_admission<Lifecycle>(
+    stop_serving: impl FnOnce(),
+    stop_coordinator: impl FnOnce(),
+    lifecycle: impl FnOnce() -> Option<Lifecycle>,
+    close_lifecycle: impl FnOnce(Lifecycle),
+) {
+    stop_serving();
+    stop_coordinator();
+    if let LifecycleAdmissionShutdown::Close(registered) = lifecycle_admission_shutdown(lifecycle())
+    {
+        close_lifecycle(registered);
+    }
+}
+
+/// Observations made in order when a caller asks if the manager is ready.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerReadyObservation {
+    Serving(bool),
+    Coordinator(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerReadyAction {
+    ReadCoordinator,
+    Ready,
+    NotReady,
+}
+
+/// Rule — A serving manager needs a ready coordinator. A stopped manager needs no coordinator read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_ready_result(observed, result)))]
+pub fn manager_ready_action(observed: ManagerReadyObservation) -> ManagerReadyAction {
+    match observed {
+        ManagerReadyObservation::Serving(true) => ManagerReadyAction::ReadCoordinator,
+        ManagerReadyObservation::Coordinator(true) => ManagerReadyAction::Ready,
+        ManagerReadyObservation::Serving(false) | ManagerReadyObservation::Coordinator(false) => {
+            ManagerReadyAction::NotReady
+        }
+    }
+}
+
+// formal: core — Only a serving manager reads coordinator readiness. | configuration::manager_ready_action
+pub fn observe_manager_ready(serving: bool, coordinator_ready: impl FnOnce() -> bool) -> bool {
+    match manager_ready_action(ManagerReadyObservation::Serving(serving)) {
+        ManagerReadyAction::ReadCoordinator => {
+            manager_ready_action(ManagerReadyObservation::Coordinator(coordinator_ready()))
+                == ManagerReadyAction::Ready
+        }
+        ManagerReadyAction::Ready | ManagerReadyAction::NotReady => false,
+    }
+}
+
+/// Rule — Confirmation is current when the loss sample is no later than the confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_confirmation_result(after_confirmation_ns, result)))]
+pub fn manager_confirmation_is_current(after_confirmation_ns: u128) -> bool {
+    after_confirmation_ns == 0
+}
+
+/// Inputs to the failure poll in observation order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerFailureObservation {
+    Ready(bool),
+    Draining(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerFailureAction {
+    ReadDraining,
+    Wait,
+    Fail,
+}
+
+/// Rule — Read drain status only after failed readiness. Only a non-draining failure stops the manager.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_failure_result(observed, result)))]
+pub fn manager_failure_action(observed: ManagerFailureObservation) -> ManagerFailureAction {
+    match observed {
+        ManagerFailureObservation::Ready(false) => ManagerFailureAction::ReadDraining,
+        ManagerFailureObservation::Ready(true) | ManagerFailureObservation::Draining(true) => {
+            ManagerFailureAction::Wait
+        }
+        ManagerFailureObservation::Draining(false) => ManagerFailureAction::Fail,
+    }
+}
+
+// formal: core — Read draining only for an unavailable coordinator, then use the checked failure action. | configuration::manager_failure_action
+pub fn observe_manager_failure(coordinator_ready: bool, draining: impl FnOnce() -> bool) -> bool {
+    let action = match manager_failure_action(ManagerFailureObservation::Ready(coordinator_ready)) {
+        ManagerFailureAction::ReadDraining => {
+            manager_failure_action(ManagerFailureObservation::Draining(draining()))
+        }
+        action => action,
+    };
+    action == ManagerFailureAction::Fail
+}
+
+/// The last completed observation of Agent Manager activation.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerActivationObservation {
+    Lifecycle(bool),
+    Registration(bool),
+    Ready(bool),
+    SupervisorPresent(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerActivationAction {
+    MissingLifecycle,
+    Register,
+    RegistrationFailed,
+    ReadReady,
+    MembershipExpired,
+    ReadSupervisor,
+    SpawnAndPublish,
+    Publish,
+}
+
+/// Rule — Register only with a lifecycle, stop at a failed or expired registration, and start a supervisor only if absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_activation_result(observed, result)))]
+pub fn manager_activation_action(
+    observed: ManagerActivationObservation,
+) -> ManagerActivationAction {
+    match observed {
+        ManagerActivationObservation::Lifecycle(false) => ManagerActivationAction::MissingLifecycle,
+        ManagerActivationObservation::Lifecycle(true) => ManagerActivationAction::Register,
+        ManagerActivationObservation::Registration(false) => {
+            ManagerActivationAction::RegistrationFailed
+        }
+        ManagerActivationObservation::Registration(true) => ManagerActivationAction::ReadReady,
+        ManagerActivationObservation::Ready(false) => ManagerActivationAction::MembershipExpired,
+        ManagerActivationObservation::Ready(true) => ManagerActivationAction::ReadSupervisor,
+        ManagerActivationObservation::SupervisorPresent(false) => {
+            ManagerActivationAction::SpawnAndPublish
+        }
+        ManagerActivationObservation::SupervisorPresent(true) => ManagerActivationAction::Publish,
+    }
+}
+
+pub trait ManagerActivationPort: Sync {
+    type Supervisor: Send;
+
+    fn lifecycle_registered(&self) -> bool;
+    fn supervisor(&self) -> &Mutex<Option<Self::Supervisor>>;
+    fn sample_activation_clock(&self) -> Instant;
+    fn register_membership(&self) -> impl Future<Output = bool> + Send;
+    fn coordinator_ready(&self) -> bool;
+    fn spawn_supervisor(&self) -> Self::Supervisor;
+    fn confirm_ownership(&self, started: Instant);
+    fn mark_serving(&self);
+}
+
+// formal: core — Under the existing supervisor lock, carry out the checked registration, readiness, spawn and publication actions. | configuration::manager_activation_action
+pub async fn activate_manager(port: &impl ManagerActivationPort) -> Result<(), &'static str> {
+    use ManagerActivationAction as Action;
+    use ManagerActivationObservation as Observation;
+
+    if manager_activation_action(Observation::Lifecycle(port.lifecycle_registered()))
+        == Action::MissingLifecycle
+    {
+        return Err("Agent Manager lifecycle drain is missing");
+    }
+    let mut supervisor = port.supervisor().lock().await;
+    let started = port.sample_activation_clock();
+    if manager_activation_action(Observation::Registration(port.register_membership().await))
+        == Action::RegistrationFailed
+    {
+        return Err("Agent Manager membership registration failed");
+    }
+    if manager_activation_action(Observation::Ready(port.coordinator_ready()))
+        == Action::MembershipExpired
+    {
+        return Err("Agent Manager membership expired during startup");
+    }
+    if manager_activation_action(Observation::SupervisorPresent(supervisor.is_some()))
+        == Action::SpawnAndPublish
+    {
+        *supervisor = Some(port.spawn_supervisor());
+    }
+    port.confirm_ownership(started);
+    port.mark_serving();
+    Ok(())
 }
