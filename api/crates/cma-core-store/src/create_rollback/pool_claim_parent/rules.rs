@@ -31,6 +31,21 @@ pub fn rollback_parent_preparation<'a, C, G>(
     }
 }
 
+/// Preserve a phase refusal or encode the original guard after a successful phase read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires phase.is_ok() ==> encode_guard.requires((guard,)),
+    ensures rollback_parent_documents_rule(phase, guard, encode_guard, result)
+))]
+pub fn prepare_rollback_documents<G, E, D>(
+    phase: Result<D, E>,
+    guard: &G,
+    encode_guard: impl FnOnce(&G) -> Result<D, E>,
+) -> Result<(D, D), E> {
+    let phase = phase?;
+    let guard = encode_guard(guard)?;
+    Ok((phase, guard))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct MissingOrExactGuard<'a, D> {
     pub path: &'static str,

@@ -1,5 +1,6 @@
 use cma_core_store::create_rollback::pool_claim_parent::rules::{
-    rollback_parent_preparation, rollback_parent_write, unsent_claim_write,
+    prepare_rollback_documents, rollback_parent_preparation, rollback_parent_write,
+    unsent_claim_write,
 };
 use vstd::prelude::*;
 
@@ -15,6 +16,30 @@ verus! {
             && *example.context == 10
             && *example.guard == 20;
         assert(retained_preparation); // checks rollback_parent_preparation_rule with pool_claim_parent_client::linked_rollback_preparation in pool_claim_parent::rollback_preparation_preserves_selector_and_guard
+    }
+
+    pub fn linked_rollback_documents(phase: u64, supplied_guard: &u64) {
+        let guard = &42u64;
+        let phase_refused = prepare_rollback_documents(Err(7u64), guard,
+            |value: &u64| -> (encoded: Result<u64, u64>)
+                requires false,
+                ensures encoded == Ok(*value),
+            { Ok(*value) });
+        let guard_refused = prepare_rollback_documents(Ok(9u64), guard,
+            |_: &u64| -> (encoded: Result<u64, u64>)
+                ensures encoded == Err(8u64),
+            { Err(8u64) });
+        let prepared = prepare_rollback_documents(Ok(9u64), guard,
+            |value: &u64| -> (encoded: Result<u64, u64>)
+                ensures encoded == Ok(*value),
+            { Ok(*value) });
+        assert(phase_refused == Err(7) && guard_refused == Err(8) && prepared == Ok((9, 42))); // checks rollback_parent_documents_rule with pool_claim_parent_client::linked_rollback_documents in pool_claim_parent::rollback_preparation_refuses_phase_before_guard_encoding
+
+        let supplied = prepare_rollback_documents(Ok(phase), supplied_guard,
+            |value: &u64| -> (encoded: Result<u64, u64>)
+                ensures encoded == Ok(*value),
+            { Ok(*value) });
+        assert(supplied == Ok((phase, *supplied_guard)));
     }
 
     pub fn linked_rollback_parent(id: &str, fence: u64, at: i64, phase: &u8, guard: &u8) {
