@@ -17,15 +17,13 @@ verus! {
     }
 
     #[verifier::prophetic]
-    pub open spec fn legacy_timed_target_rule<F: FnOnce() -> Option<u64>>(
-        target: LegacySessionTarget<'_>, time: Option<F>, accepted: bool,
+    pub open spec fn legacy_timed_target_rule<T, F: FnOnce() -> Option<T>>(
+        target: LegacySessionTarget<'_>, time: F, accepted: bool,
     ) -> bool {
         &&& !legacy_target_rule(target) ==> !accepted
-        &&& legacy_target_rule(target) ==> match time {
-            None => accepted,
-            Some(read) => exists |observed: Option<u64>| #[trigger] read.ensures((), observed)
-                && accepted == (observed is Some),
-        }
+        &&& legacy_target_rule(target) ==>
+            exists |observed: Option<T>| #[trigger] time.ensures((), observed)
+                && accepted == (observed is Some)
     }
 
     pub open spec fn legacy_session_write_rule(

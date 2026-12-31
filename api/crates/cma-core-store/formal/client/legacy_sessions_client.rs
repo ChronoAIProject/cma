@@ -19,17 +19,17 @@ verus! {
 
     pub fn linked_legacy_timed_target() {
         proof { identity_examples(); }
-        let parent = legacy_target_and_time(LegacySessionTarget::Sandbox("x"), None::<fn() -> Option<u64>>);
+        let parent = legacy_target_and_time(LegacySessionTarget::Sandbox("x"), || -> (sample: Option<()>) ensures sample == Some(()), { Some(()) });
         let lease = legacy_target_and_time(LegacySessionTarget::Lease { sandbox: "x", session: "x" },
-            None::<fn() -> Option<u64>>);
+            || -> (sample: Option<()>) ensures sample == Some(()), { Some(()) });
         let no_session = legacy_target_and_time(LegacySessionTarget::Lease { sandbox: "x", session: "" },
-            None::<fn() -> Option<u64>>);
+            || -> (sample: Option<()>) ensures sample == Some(()), { Some(()) });
         let present = legacy_target_and_time(LegacySessionTarget::Sandbox("x"),
-            Some(|| -> (sample: Option<u64>) ensures sample == Some(0u64), { Some(0) }));
+            || -> (sample: Option<u64>) ensures sample == Some(0u64), { Some(0) });
         let missing = legacy_target_and_time(LegacySessionTarget::Sandbox("x"),
-            Some(|| -> (sample: Option<u64>) ensures sample is None, { None }));
+            || -> (sample: Option<u64>) ensures sample is None, { None });
         let blank = legacy_target_and_time(LegacySessionTarget::Sandbox(""),
-            Some(|| -> (sample: Option<u64>) requires false, ensures sample is None, { None }));
+            || -> (sample: Option<u64>) requires false, ensures sample is None, { None });
         proof {
             assert(exists|i:int| 0 <= i < "x"@.len() && !(#[trigger] "x"@[i]).is_whitespace()) by {
                 assert(!"x"@[0].is_whitespace());

@@ -21,9 +21,9 @@ pub fn legacy_field_count(count: usize) -> bool {
 }
 
 /// The close path qualifies the original identity without reading a timestamp.
-// formal: core — Pass the exact target and the absence of a timestamp observation. | legacy_target_and_time
+// formal: core — Pass the exact target and an already satisfied clock requirement. | legacy_target_and_time
 pub fn valid_legacy_target(target: LegacySessionTarget<'_>) -> bool {
-    legacy_target_and_time(target, None::<fn() -> Option<u64>>)
+    legacy_target_and_time(target, || Some(()))
 }
 
 /// Request validation and observation reads also qualify the decoded timestamp.
@@ -32,21 +32,18 @@ pub fn valid_legacy_timed_target(
     target: LegacySessionTarget<'_>,
     time: impl FnOnce() -> Option<u64>,
 ) -> bool {
-    legacy_target_and_time(target, Some(time))
+    legacy_target_and_time(target, time)
 }
 
 /// Validate the exact target before reading any supplied timestamp.
 #[allow(clippy::needless_as_bytes)]
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires legacy_target_rule(target) ==> match time {
-        None => true,
-        Some(read) => read.requires(()),
-    },
+    requires legacy_target_rule(target) ==> time.requires(()),
     ensures legacy_timed_target_rule(target, time, accepted)
 ))]
-pub fn legacy_target_and_time(
+pub fn legacy_target_and_time<T>(
     target: LegacySessionTarget<'_>,
-    time: Option<impl FnOnce() -> Option<u64>>,
+    time: impl FnOnce() -> Option<T>,
 ) -> bool {
     let valid = match target {
         LegacySessionTarget::Sandbox(sandbox) => nonblank(sandbox),
@@ -56,11 +53,7 @@ pub fn legacy_target_and_time(
                 && session.as_bytes().len() <= MAX_SESSION_ID_BYTES
         }
     };
-    valid
-        && match time {
-            None => true,
-            Some(read) => read().is_some(),
-        }
+    valid && time().is_some()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
