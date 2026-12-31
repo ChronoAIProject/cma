@@ -15,14 +15,14 @@ fn check_credit_pause_cause() {
     let OwnerPauseCause::CreditStop(later) = same_episode.unwrap();
     let first = first.key();
     let later = later.key();
-    assert(first.2 == 1 && later.2 == 1); // checks credit_pause_cause_rule with owner_pause_client::check_credit_pause_cause in credit_pause_cause_keeps_the_exact_episode
+    assert(first.2 == 1 && later.2 == 1); // checks credit_pause_cause_rule with owner_pause_client::check_credit_pause_cause in owner_pause::credit_pause_cause_keeps_the_exact_episode
 }
 
 fn check_credit_pause_key() {
     let cause = credit_pause_cause("a", "b", 9, Some(5));
     let OwnerPauseCause::CreditStop(episode) = cause.unwrap();
     let key = episode.key();
-    assert(key.0@ == "a"@ && key.1@ == "b"@ && key.2 == 5); // checks credit_pause_key_rule with owner_pause_client::check_credit_pause_key in credit_pause_cause_keeps_the_exact_episode
+    assert(key.0@ == "a"@ && key.1@ == "b"@ && key.2 == 5); // checks credit_pause_key_rule with owner_pause_client::check_credit_pause_key in owner_pause::credit_pause_cause_keeps_the_exact_episode
 }
 
 fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhase>, runtime: bool, pending: bool) {
@@ -42,7 +42,7 @@ fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhas
     } else {
         false
     };
-    assert(observed == expected && !active && paused && pausing && !rollback && pending_pause && !replay); // checks revive_may_write_rule with owner_pause_client::check_revive_credit_preflight in revive_preflight_keeps_read_only_replay_outside_the_gate
+    assert(observed == expected && !active && paused && pausing && !rollback && pending_pause && !replay); // checks revive_may_write_rule with owner_pause_client::check_revive_credit_preflight in owner_pause::revive_preflight_keeps_read_only_replay_outside_the_gate
 }
 
 }

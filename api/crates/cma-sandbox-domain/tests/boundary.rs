@@ -240,6 +240,7 @@ mod admission_cases;
 mod home_backup_cases;
 mod lease_cases;
 mod pause_cases;
+mod owner_pause;
 mod placement_cases;
 
 #[test]
