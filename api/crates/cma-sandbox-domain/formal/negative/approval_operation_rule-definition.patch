@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -59,1 +59,1 @@
+-            &&& operation.started_at_ms->0 <= operation.expires_at_ms->0
++            &&& operation.started_at_ms->0 < operation.expires_at_ms->0

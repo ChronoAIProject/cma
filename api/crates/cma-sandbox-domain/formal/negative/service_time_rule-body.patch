@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -335,1 +335,1 @@
+-        None => Err(TurnTimeoutError::Invalid),
++        None => Err(TurnTimeoutError::Conflict),

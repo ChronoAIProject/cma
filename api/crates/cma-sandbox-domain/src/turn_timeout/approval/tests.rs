@@ -1,3 +1,4 @@
+use super::waits::MAX_OPERATIONS;
 use super::*;
 
 fn budget() -> ApprovalBudget {

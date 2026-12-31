@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -153,1 +153,1 @@
+-        &&& resolution is Disconnected ==> next.cause is ApprovalDisconnected
++        &&& resolution is Disconnected ==> next.cause is ApprovalExpired

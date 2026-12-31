@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_log_records::ExternalApprovalResolution;
 use crate::turn_timeout::tests::binding;
 
 fn pending() -> (TurnTimeout, TurnTimeout, PendingApprovalReceipt) {

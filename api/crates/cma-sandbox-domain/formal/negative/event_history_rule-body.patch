@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/event_rules.rs
++++ b/src/turn_timeout/approval/event_rules.rs
+@@ -146,1 +146,1 @@
+-        && previous_revision <= revision
++        && previous_revision < revision

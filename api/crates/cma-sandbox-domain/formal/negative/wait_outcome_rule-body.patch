@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/event_rules.rs
++++ b/src/turn_timeout/approval/event_rules.rs
+@@ -46,1 +46,1 @@
+-            TimeoutDisposition::Superseded => Some(ExternalApprovalResolution::Cancelled),
++            TimeoutDisposition::Superseded => Some(ExternalApprovalResolution::TimedOut),

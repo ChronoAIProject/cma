@@ -1,134 +1,90 @@
+use super::event_rules::{
+    already_published, approval_event, history_follows, observed_wait, ApprovalView,
+};
 use super::*;
-use crate::turn_timeout::{TimeoutDisposition, TurnTimeout, TurnTimeoutCause};
-use crate::agent_log_records::{AgentLogKind, ExternalApprovalResolution};
-
-#[derive(PartialEq, Eq)]
-struct View {
-    id: String,
-    provider: String,
-    start: i64,
-    deadline: i64,
-    resolution: Option<ExternalApprovalResolution>,
-}
+use crate::agent_log_records::AgentLogKind;
+use crate::turn_timeout::state::approval_awaited;
+use crate::turn_timeout::TurnTimeout;
 
 impl TurnTimeout {
     /// Public revisions order committed CMA observations. Provider revisions
     /// remain independently checked by the private receipt reducer.
-    // formal: open — Prove the matching timeout identity, revision and exact ordered event selection.
-pub fn approval_events_since(
+    // formal: core — Check both states and their order, then publish every view that the earlier state did not have. | turn_timeout::approval::event_rules::already_published
+    pub fn approval_events_since(
         &self,
         previous: &Self,
     ) -> Result<Vec<AgentLogKind>, TurnTimeoutError> {
         self.validate()?;
         previous.validate()?;
-        if self.binding != previous.binding
-            || self.action_id != previous.action_id
-            || self.revision < previous.revision
-            || (self.revision == previous.revision && self != previous)
-        {
-            return Err(TurnTimeoutError::Conflict);
-        }
+        self.require_history(previous)?;
         let before = views(previous)?;
         let mut events = Vec::new();
         for view in views(self)? {
-            if before.iter().any(|old| old == &view) {
+            if already_published(&before, &view) {
                 continue;
             }
-            let turn_sequence = self.binding.turn_sequence;
-            events.push(match view.resolution {
-                Some(resolution) => AgentLogKind::ExternalApprovalResolved {
-                    approval_id: view.id,
-                    provider: view.provider,
-                    turn_sequence,
-                    revision: self.revision,
-                    resolution,
-                },
-                None => AgentLogKind::ExternalApprovalRequested {
-                    approval_id: view.id,
-                    provider: view.provider,
-                    turn_sequence,
-                    revision: self.revision,
-                    waiting_since: timestamp(view.start)?,
-                    deadline_at: timestamp(view.deadline)?,
-                },
-            });
+            let waiting_since = timestamp(view.wait.start_ms)?;
+            let deadline_at = timestamp(view.wait.deadline_ms)?;
+            events.push(approval_event(
+                view,
+                self.binding.turn_sequence,
+                self.revision,
+                waiting_since,
+                deadline_at,
+            ));
         }
         Ok(events)
     }
 
-    // formal: open — Prove only open approval wait state is observed.
-pub fn is_waiting_for_external_approval(&self) -> bool {
-        self.is_open()
-            && self
-                .approval
-                .as_ref()
-                .is_some_and(ApprovalBudget::is_waiting)
+    // formal: core — Compare the turn, action, state and revisions of both states. | turn_timeout::approval::event_rules::history_follows
+    fn require_history(&self, previous: &Self) -> Result<(), TurnTimeoutError> {
+        if !history_follows(
+            self.binding == previous.binding,
+            self.action_id == previous.action_id,
+            self == previous,
+            self.revision,
+            previous.revision,
+        ) {
+            return Err(TurnTimeoutError::Conflict);
+        }
+        Ok(())
+    }
+
+    // formal: core — Give the disposition and the open wait of the budget to the rule. | turn_timeout::state::approval_awaited
+    pub fn is_waiting_for_external_approval(&self) -> bool {
+        let open_wait = self.approval.as_ref().map(ApprovalBudget::is_waiting);
+        approval_awaited(self.disposition, open_wait)
     }
 }
 
-// formal: open — Prove the exact externally visible approval event projection and order.
-fn views(policy: &TurnTimeout) -> Result<Vec<View>, TurnTimeoutError> {
+// formal: core — Name each visible wait by the digest of its turn and operation, in the stored order. | turn_timeout::approval::event_rules::observed_wait
+fn views(policy: &TurnTimeout) -> Result<Vec<ApprovalView>, TurnTimeoutError> {
     let Some(budget) = &policy.approval else {
         return Ok(Vec::new());
     };
-    budget
-        .operations
-        .iter()
-        .filter_map(|operation| {
-            let start = operation.started_at_ms?;
-            let identity = (&policy.binding, &operation.binding);
-            Some(fingerprint(&identity).map(|id| {
-                let mut view = View {
-                    id: format!("external_{id}"),
-                    provider: operation.binding.provider.clone(),
-                    start,
-                    deadline: start
-                        .saturating_add(budget.limits.episode_ms)
-                        .min(
-                            operation
-                                .expires_at_ms
-                                .expect("validated approval interval"),
-                        )
-                        .min(budget.budget_exhaustion_at().unwrap_or(i64::MAX)),
-                    resolution: operation
-                        .resolution
-                        .map(|resolution| match resolution {
-                            ApprovalResolution::Approved => ExternalApprovalResolution::Approved,
-                            ApprovalResolution::Denied => ExternalApprovalResolution::Denied,
-                            ApprovalResolution::Expired => ExternalApprovalResolution::Expired,
-                            ApprovalResolution::Disconnected => {
-                                ExternalApprovalResolution::Disconnected
-                            }
-                        })
-                        .or(match policy.disposition {
-                            TimeoutDisposition::Terminal { .. } => Some(match policy.cause {
-                                TurnTimeoutCause::ServiceDeadline
-                                | TurnTimeoutCause::ApprovalBudget => {
-                                    ExternalApprovalResolution::TimedOut
-                                }
-                                TurnTimeoutCause::ApprovalDenied
-                                | TurnTimeoutCause::ApprovalExpired
-                                | TurnTimeoutCause::ApprovalDisconnected => {
-                                    ExternalApprovalResolution::Cancelled
-                                }
-                            }),
-                            TimeoutDisposition::Superseded => {
-                                Some(ExternalApprovalResolution::Cancelled)
-                            }
-                            _ => None,
-                        }),
-                };
-                if view.resolution.is_some() {
-                    view.start = 0;
-                    view.deadline = 0;
-                }
-                view
-            }))
-        })
-        .collect()
+    let exhausted = budget.budget_exhaustion_at();
+    let mut views = Vec::new();
+    for operation in &budget.operations {
+        let Some(wait) = observed_wait(
+            operation,
+            policy.disposition,
+            policy.cause,
+            budget.limits.episode_ms,
+            exhausted,
+        ) else {
+            continue;
+        };
+        let id = fingerprint(&(&policy.binding, &operation.binding))?;
+        views.push(ApprovalView {
+            id: format!("external_{id}"),
+            provider: operation.binding.provider.clone(),
+            wait,
+        });
+    }
+    Ok(views)
 }
 
-// formal: open — Prove timestamp acceptance and projection around the time library.
+// formal: blocked — Write a time in UTC with milliseconds. | time | The formatter takes no decision and refuses a time outside its range. | turn_timeout::public_wait_times_keep_canonical_milliseconds
 fn timestamp(ms: i64) -> Result<String, TurnTimeoutError> {
     let format = time::format_description::parse_borrowed::<2>(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z",

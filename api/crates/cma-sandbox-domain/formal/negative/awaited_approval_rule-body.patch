@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state.rs
++++ b/src/turn_timeout/state.rs
+@@ -115,1 +115,1 @@
+-            Some(open) => open,
++            Some(_) => true,
