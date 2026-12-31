@@ -128,3 +128,8 @@ pub fn command_external_event_mut<Context, Metadata>(
         _ => None,
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<Context: serde::Serialize, Metadata: serde::Serialize> serde::Serialize for AgentCommand<Context, Metadata> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, Context: serde::Deserialize<'de>, Metadata: serde::Deserialize<'de>> serde::Deserialize<'de> for AgentCommand<Context, Metadata> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
