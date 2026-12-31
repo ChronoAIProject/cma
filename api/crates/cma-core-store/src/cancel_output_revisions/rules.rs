@@ -1,5 +1,6 @@
 //! Decide which earlier revisions a user control may still name after new output of its turn.
 
+use cma_sandbox_domain::status::AgentStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -59,6 +60,60 @@ pub struct UsageCounters {
     pub turn: Option<TurnTokens>,
 }
 
+/// The checkpoint that a usage report follows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PriorUsage<'a, T> {
+    pub counters: UsageCounters,
+    pub stored: &'a T,
+}
+
+/// The Agent that output alone would leave, beside the published Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RebuiltAgent<'a, T> {
+    pub rebuilt: &'a T,
+    pub published: &'a T,
+}
+
+/// A lone usage event, beside the event that the change of the counters gives.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct UsageReport<'a, T> {
+    pub derived: Option<&'a T>,
+    pub reported: &'a T,
+}
+
+/// What a known runtime mode belongs to.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ModeScope<'a, T> {
+    pub generation: Option<u64>,
+    pub conversation: Option<&'a str>,
+    pub settings: &'a T,
+}
+
+/// One conversation event by its own name; `Unlisted` stands for every other one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputEvent<'a> {
+    /// The digest of the reported runtime mode.
+    ModeChanged(&'a str),
+    UsageUpdated,
+    /// The byte length of the added text.
+    AgentMessageDelta(usize),
+    ToolCallStarted,
+    ToolCallUpdated,
+    ToolOutputReported,
+    ToolExitCodeReported,
+    AgentMessage,
+    TurnStarted,
+    OwnerMessage,
+    TurnCompleted,
+    TurnInterrupted,
+    StatusChanged,
+    OperationDeliveryChanged,
+    FirstMessageChanged,
+    Usage,
+    Unlisted,
+}
+
 /// One published event, as far as it can move or end a presented range.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +162,8 @@ pub struct TextRange {
 #[derive(Clone, Copy, Debug)]
 pub struct WithdrawalState {
     pub replay: bool,
-    pub presented: bool,
+    /// The first revision that presented progress bridges now.
+    pub floor: Option<u64>,
     pub turn: Option<u64>,
     pub revision: u64,
     pub fence: Option<u64>,
@@ -152,7 +208,7 @@ pub struct ClaimedInterrupt {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub struct CurrentProgress {
-    pub working: bool,
+    pub status: AgentStatus,
     pub revision: u64,
     pub last_seq: u64,
     pub text_floor: Option<u64>,
@@ -260,15 +316,65 @@ pub fn confirms_execution(
         )
 }
 
+// Rule — A stored count is the same number, and nothing when it is absent or negative.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_stored_count_rule(value, result)))]
+pub fn stored_count(value: Option<i64>) -> Option<u64> {
+    match value {
+        Some(value) if value >= 0 => Some(value as u64),
+        _ => None,
+    }
+}
+
+// Rule — Output alone changed the Agent only when the rebuilt Agent is the published one, and a lone usage event is the one its counters give.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |left: &'a A, right: &'a A| #[trigger] same_agent.requires((left, right)),
+        forall |left: &'a E, right: &'a E| #[trigger] same_event.requires((left, right)),
+    ensures output_only_rule(agent, usage, same_agent, same_event, result),
+))]
+pub fn output_only<'a, A, E, F, G>(
+    agent: &RebuiltAgent<'a, A>,
+    usage: Option<UsageReport<'a, E>>,
+    same_agent: F,
+    same_event: G,
+) -> bool
+where
+    F: Copy + Fn(&'a A, &'a A) -> bool,
+    G: Copy + Fn(&'a E, &'a E) -> bool,
+{
+    let kept = same_agent(agent.rebuilt, agent.published);
+    let explained = match usage {
+        None => true,
+        Some(report) => match report.derived {
+            Some(derived) => same_event(derived, report.reported),
+            None => false,
+        },
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(output_usage_explained(usage, same_event, explained)); }
+    kept && explained
+}
+
 // Rule — A usage report counts only for the active turn and conversation, when it is new and no counter falls.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_usage_rule(usage, usage_conversation, previous, active_turn, conversation, result)))]
-pub fn usage_advances(
-    usage: UsageCounters,
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures output_usage_rule(usage, usage_conversation, previous, active_turn, conversation, equal, result),
+))]
+pub fn usage_advances<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    usage: &PriorUsage<'a, T>,
     usage_conversation: &str,
-    previous: Option<(UsageCounters, bool)>,
+    previous: Option<PriorUsage<'a, T>>,
     active_turn: Option<u64>,
     conversation: Option<&str>,
+    equal: F,
 ) -> bool {
+    let unchanged = match &previous {
+        Some(old) => equal(old.stored, usage.stored),
+        None => false,
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(output_usage_unchanged(previous, usage.stored, equal, unchanged)); }
+    let usage = usage.counters;
     let (Some(turn), Some(conversation)) = (usage.turn, conversation) else {
         return false;
     };
@@ -277,7 +383,8 @@ pub fn usage_advances(
     }
     match previous {
         None => true,
-        Some((old, unchanged)) => {
+        Some(old) => {
+            let old = old.counters;
             let turn_falls = match old.turn {
                 Some(earlier) => {
                     earlier.sequence == turn.sequence
@@ -291,19 +398,51 @@ pub fn usage_advances(
 }
 
 // Rule — A known mode survives only in the same runtime generation, conversation and settings.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_prior_mode_rule(stored, generation, next_generation, same_conversation, same_settings, result)))]
-pub fn prior_mode<'a>(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures output_prior_mode_rule(stored, before, after, equal, result),
+))]
+pub fn prior_mode<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
     stored: Option<&'a str>,
-    generation: Option<u64>,
-    next_generation: Option<u64>,
-    same_conversation: bool,
-    same_settings: bool,
+    before: &ModeScope<'a, T>,
+    after: &ModeScope<'a, T>,
+    equal: F,
 ) -> Option<&'a str> {
-    match (generation, next_generation) {
+    let same_settings = equal(before.settings, after.settings);
+    let same_conversation = match (before.conversation, after.conversation) {
+        (Some(before), Some(after)) => before == after,
+        (None, None) => true,
+        _ => false,
+    };
+    match (before.generation, after.generation) {
         (Some(before), Some(after)) if before == after && same_conversation && same_settings => {
             stored
         }
         _ => None,
+    }
+}
+
+// Rule — Tool output and nonempty text continue a range, a turn or delivery event ends it, and an unlisted event also forgets the mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_event_rule(event, result)))]
+pub fn presented_event<'a>(event: OutputEvent<'a>) -> PresentedEvent<'a> {
+    match event {
+        OutputEvent::ModeChanged(mode) => PresentedEvent::Mode(mode),
+        OutputEvent::UsageUpdated => PresentedEvent::Usage,
+        OutputEvent::AgentMessageDelta(bytes) => PresentedEvent::Text { empty: bytes == 0 },
+        OutputEvent::ToolCallStarted
+        | OutputEvent::ToolCallUpdated
+        | OutputEvent::ToolOutputReported
+        | OutputEvent::ToolExitCodeReported => PresentedEvent::Tool,
+        OutputEvent::AgentMessage => PresentedEvent::Message,
+        OutputEvent::TurnStarted
+        | OutputEvent::OwnerMessage
+        | OutputEvent::TurnCompleted
+        | OutputEvent::TurnInterrupted
+        | OutputEvent::StatusChanged
+        | OutputEvent::OperationDeliveryChanged
+        | OutputEvent::FirstMessageChanged
+        | OutputEvent::Usage => PresentedEvent::Boundary,
+        OutputEvent::Unlisted => PresentedEvent::Other,
     }
 }
 
@@ -472,7 +611,7 @@ pub fn withdrawal(state: WithdrawalState) -> Withdrawal {
         return Withdrawal::Fence;
     };
     if state.replay {
-        return if state.presented {
+        return if state.floor.is_some() {
             Withdrawal::FenceAndPresentation
         } else {
             Withdrawal::Fence
@@ -521,7 +660,7 @@ pub fn interrupt_position(
     };
     if !request.claimed
         || !request.guarded
-        || !current.working
+        || !matches!(current.status, AgentStatus::Working)
         || request.expected_revision >= current.revision
         || request.expected_last_seq >= current.last_seq
         || request.expected_revision < first
@@ -549,4 +688,16 @@ pub fn takes_usage(progressed: bool, progress_floor: Option<u64>, expected_revis
         Some(first) => progressed && first <= expected_revision,
         None => false,
     }
+}
+
+// Rule — The moved Interrupt is accepted only when the current Agent with its own four fields is the Agent it prepared.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures output_interrupt_alone_rule(agent, equal, result),
+))]
+pub fn interrupt_alone<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    agent: &RebuiltAgent<'a, T>,
+    equal: F,
+) -> bool {
+    equal(agent.rebuilt, agent.published)
 }

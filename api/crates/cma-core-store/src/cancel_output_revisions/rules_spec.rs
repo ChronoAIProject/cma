@@ -60,26 +60,91 @@ pub open spec fn output_turn_falls(old: Option<TurnTokens>, new: TurnTokens) -> 
         && (new.input < earlier.input || new.output < earlier.output)
 }
 
-pub open spec fn output_usage_rule(
-    usage: UsageCounters, usage_conversation: &str, previous: Option<(UsageCounters, bool)>,
-    active_turn: Option<u64>, conversation: Option<&str>, result: bool,
-) -> bool {
-    result <==> {
-        &&& usage.turn matches Some(turn) && active_turn == Some(turn.sequence)
-        &&& output_text(conversation) == Some(usage_conversation@)
-        &&& previous matches Some((old, unchanged)) ==> {
-            &&& !unchanged && usage.input >= old.input && usage.output >= old.output
-            &&& !output_turn_falls(old.turn, usage.turn->0)
-        }
+pub open spec fn output_stored_count_rule(value: Option<i64>, result: Option<u64>) -> bool {
+    match result {
+        Some(count) => value is Some && count as int == value->0 as int,
+        None => value matches Some(value) ==> value < 0,
     }
 }
 
-pub open spec fn output_prior_mode_rule(
-    stored: Option<&str>, generation: Option<u64>, next_generation: Option<u64>, same_conversation: bool,
-    same_settings: bool, result: Option<&str>,
+// What the comparison of the two usage events answers; without a derived event nothing explains the report.
+#[verifier::prophetic]
+pub open spec fn output_usage_explained<'a, E, G: Fn(&'a E, &'a E) -> bool>(
+    usage: Option<UsageReport<'a, E>>, same_event: G, explained: bool,
 ) -> bool {
-    let kept = generation is Some && next_generation == generation && same_conversation && same_settings;
-    output_text(result) == if kept { output_text(stored) } else { None }
+    match usage {
+        None => explained,
+        Some(UsageReport { derived: Some(derived), reported }) => same_event.ensures((derived, reported), explained),
+        Some(_) => !explained,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn output_only_rule<'a, A, E, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a E, &'a E) -> bool>(
+    agent: &RebuiltAgent<'a, A>, usage: Option<UsageReport<'a, E>>, same_agent: F, same_event: G, result: bool,
+) -> bool {
+    exists |kept: bool, explained: bool| {
+        &&& #[trigger] same_agent.ensures((agent.rebuilt, agent.published), kept)
+        &&& #[trigger] output_usage_explained(usage, same_event, explained)
+        &&& (result <==> kept && explained)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn output_usage_unchanged<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    previous: Option<PriorUsage<'a, T>>, stored: &'a T, equal: F, unchanged: bool,
+) -> bool {
+    match previous {
+        Some(old) => equal.ensures((old.stored, stored), unchanged),
+        None => !unchanged,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn output_usage_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    usage: &PriorUsage<'a, T>, usage_conversation: &str, previous: Option<PriorUsage<'a, T>>,
+    active_turn: Option<u64>, conversation: Option<&str>, equal: F, result: bool,
+) -> bool {
+    let new = usage.counters;
+    exists |unchanged: bool| {
+        &&& #[trigger] output_usage_unchanged(previous, usage.stored, equal, unchanged)
+        &&& (result <==> {
+            &&& new.turn matches Some(turn) && active_turn == Some(turn.sequence)
+            &&& output_text(conversation) == Some(usage_conversation@)
+            &&& previous matches Some(old) ==> {
+                &&& !unchanged && new.input >= old.counters.input && new.output >= old.counters.output
+                &&& !output_turn_falls(old.counters.turn, new.turn->0)
+            }
+        })
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn output_prior_mode_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&str>, before: &ModeScope<'a, T>, after: &ModeScope<'a, T>, equal: F, result: Option<&str>,
+) -> bool {
+    exists |same_settings: bool| {
+        &&& #[trigger] equal.ensures((before.settings, after.settings), same_settings)
+        &&& output_text(result) == if {
+            &&& before.generation is Some && after.generation == before.generation && same_settings
+            &&& output_text(before.conversation) == output_text(after.conversation)
+        } { output_text(stored) } else { None }
+    }
+}
+
+pub open spec fn output_event_rule(event: OutputEvent, result: PresentedEvent) -> bool {
+    match result {
+        PresentedEvent::Mode(mode) => event matches OutputEvent::ModeChanged(reported) && reported@ == mode@,
+        PresentedEvent::Usage => event is UsageUpdated,
+        PresentedEvent::Text { empty } => event matches OutputEvent::AgentMessageDelta(bytes) && empty == (bytes == 0),
+        PresentedEvent::Tool => event is ToolCallStarted || event is ToolCallUpdated || event is ToolOutputReported
+            || event is ToolExitCodeReported,
+        PresentedEvent::Message => event is AgentMessage,
+        PresentedEvent::Boundary => event is TurnStarted || event is OwnerMessage || event is TurnCompleted
+            || event is TurnInterrupted || event is StatusChanged || event is OperationDeliveryChanged
+            || event is FirstMessageChanged || event is Usage,
+        PresentedEvent::Other => event is Unlisted,
+    }
 }
 
 pub open spec fn output_flushed_message_rule(events: Seq<PresentedEvent>, result: bool) -> bool {
@@ -184,8 +249,8 @@ pub open spec fn output_withdrawal_rule(state: WithdrawalState, result: Withdraw
         &&& state.generation matches Some(generation) && output_fits(generation)
     };
     match result {
-        Withdrawal::Fence => state.turn is None || (state.replay && !state.presented),
-        Withdrawal::FenceAndPresentation => state.turn is Some && state.replay && state.presented,
+        Withdrawal::Fence => state.turn is None || (state.replay && state.floor is None),
+        Withdrawal::FenceAndPresentation => state.turn is Some && state.replay && state.floor is Some,
         Withdrawal::Restart(anchor) => restarts && storable
             && anchor.revision as int == state.revision as int + 1 && anchor.fence as int == state.fence->0 as int + 1
             && anchor.turn as int == state.turn->0 as int && anchor.generation as int == state.generation->0 as int,
@@ -209,7 +274,7 @@ pub open spec fn output_interrupt_rule(
         &&& request.revision as int == request.expected_revision as int + 1
     };
     let follows = {
-        &&& current.working && output_proved_since(current, request.expected_revision)
+        &&& current.status is Working && output_proved_since(current, request.expected_revision)
         &&& request.expected_revision < current.revision < u64::MAX
         &&& request.expected_last_seq < current.last_seq < u64::MAX
     };
@@ -224,6 +289,13 @@ pub open spec fn output_interrupt_usage_rule(
     progressed: bool, progress_floor: Option<u64>, expected_revision: u64, result: bool,
 ) -> bool {
     result <==> progressed && progress_floor is Some && progress_floor->0 <= expected_revision
+}
+
+#[verifier::prophetic]
+pub open spec fn output_interrupt_alone_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    agent: &RebuiltAgent<'a, T>, equal: F, result: bool,
+) -> bool {
+    equal.ensures((agent.rebuilt, agent.published), result)
 }
 
 }

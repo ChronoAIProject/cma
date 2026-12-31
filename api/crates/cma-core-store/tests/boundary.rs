@@ -1,3 +1,5 @@
+#[path = "boundary/cancel_output_revisions.rs"]
+mod cancel_output_revisions;
 #[path = "boundary/turn_timeout_discovery.rs"]
 mod turn_timeout_discovery;
 #[path = "boundary/restart_acceptance_receipt.rs"]

@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -254,3 +254,3 @@
+                 && first >= 1
+-                && first < revision =>
++                && first <= revision =>
+         {

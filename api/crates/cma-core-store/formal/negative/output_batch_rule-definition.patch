@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -42,3 +42,3 @@
+     result <==> {
+-        &&& next_revision as int - revision as int == 1
++        &&& next_revision as int - revision as int >= 1
+         &&& next_last_seq as int - last_seq as int == entries as int && entries != 0

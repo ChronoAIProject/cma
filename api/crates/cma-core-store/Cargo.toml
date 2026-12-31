@@ -2603,6 +2603,60 @@ items = [
     "agent_admission_errors::rules::step_error",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the earlier revisions that a user control may still name after new output of its turn."
+items = [
+    "cancel_output_revisions",
+    "cancel_output_revisions::rules",
+    "cancel_output_revisions::rules::proof_is_current",
+    "cancel_output_revisions::rules::text_floor",
+    "cancel_output_revisions::rules::progress_floor",
+    "cancel_output_revisions::rules::consecutive_batch",
+    "cancel_output_revisions::rules::confirms_execution",
+    "cancel_output_revisions::rules::stored_count",
+    "cancel_output_revisions::rules::output_only",
+    "cancel_output_revisions::rules::usage_advances",
+    "cancel_output_revisions::rules::prior_mode",
+    "cancel_output_revisions::rules::presented_event",
+    "cancel_output_revisions::rules::flushed_message",
+    "cancel_output_revisions::rules::presented_run",
+    "cancel_output_revisions::rules::presented_anchor",
+    "cancel_output_revisions::rules::text_only",
+    "cancel_output_revisions::rules::stored_number",
+    "cancel_output_revisions::rules::text_range",
+    "cancel_output_revisions::rules::withdrawal",
+    "cancel_output_revisions::rules::interrupt_position",
+    "cancel_output_revisions::rules::takes_usage",
+    "cancel_output_revisions::rules::interrupt_alone",
+    "cancel_output_revisions::rules::ProofIdentity",
+    "cancel_output_revisions::rules::StoredRange",
+    "cancel_output_revisions::rules::DeliveryStage",
+    "cancel_output_revisions::rules::RetainedOperation",
+    "cancel_output_revisions::rules::TurnTokens",
+    "cancel_output_revisions::rules::UsageCounters",
+    "cancel_output_revisions::rules::PriorUsage",
+    "cancel_output_revisions::rules::RebuiltAgent",
+    "cancel_output_revisions::rules::UsageReport",
+    "cancel_output_revisions::rules::ModeScope",
+    "cancel_output_revisions::rules::OutputEvent",
+    "cancel_output_revisions::rules::PresentedEvent",
+    "cancel_output_revisions::rules::PresentedRun",
+    "cancel_output_revisions::rules::PresentedAnchor",
+    "cancel_output_revisions::rules::TextRange",
+    "cancel_output_revisions::rules::WithdrawalState",
+    "cancel_output_revisions::rules::WithdrawalAnchor",
+    "cancel_output_revisions::rules::Withdrawal",
+    "cancel_output_revisions::rules::ClaimedInterrupt",
+    "cancel_output_revisions::rules::CurrentProgress",
+    "cancel_output_revisions::rules::InterruptPosition",
+    "cancel_output_revisions::floor",
+    "cancel_output_revisions::record",
+    "cancel_output_revisions::withdrawal_update",
+    "cancel_output_revisions::presentation_floor",
+    "cancel_output_revisions::sequence_interrupt",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

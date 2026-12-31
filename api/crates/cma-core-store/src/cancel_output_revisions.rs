@@ -2,15 +2,16 @@
 use layer2_core::sandbox::store::AgentConversationMutation;
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
-    AgentStatus, AgentUsageCheckpoint,
+    AgentUsageCheckpoint,
 };
 use mongodb::bson::{doc, Document};
 use sha2::{Digest, Sha256};
 
 use crate::agent_failure_pacing::command_generation;
 use rules::{
-    ClaimedInterrupt, CurrentProgress, DeliveryStage, PresentedEvent, ProofIdentity,
-    RetainedOperation, StoredRange, TurnTokens, UsageCounters, Withdrawal, WithdrawalState,
+    ClaimedInterrupt, CurrentProgress, DeliveryStage, ModeScope, OutputEvent, PresentedEvent,
+    PriorUsage, ProofIdentity, RebuiltAgent, RetainedOperation, StoredRange, TurnTokens,
+    UsageCounters, UsageReport, Withdrawal, WithdrawalState,
 };
 
 #[cfg(test)]
@@ -81,17 +82,39 @@ pub fn record(
     };
     // A usage observation changes an accounting checkpoint, not what an
     // Interrupt targets. Only accept the exact delta published by its fold.
-    let same_state = if let [event @ AgentLogKind::UsageUpdated { .. }] = logs {
+    let derived;
+    let usage = if let [event @ AgentLogKind::UsageUpdated { .. }] = logs {
         normalized
             .conversation
             .observations
             .usage
             .clone_from(&after.conversation.observations.usage);
-        normalized == *after && usage_progress(before, after).as_ref() == Some(event)
+        derived = usage_progress(before, after);
+        Some(UsageReport {
+            derived: derived.as_ref(),
+            reported: event,
+        })
     } else {
-        normalized == *after
+        None
     };
-    let digests = mode_digests(logs);
+    let same_state = rules::output_only(
+        &RebuiltAgent {
+            rebuilt: &normalized,
+            published: after,
+        },
+        usage,
+        |rebuilt, published| rebuilt == published,
+        |derived, reported| derived == reported,
+    );
+    let digests: Vec<Option<String>> = logs
+        .iter()
+        .map(|event| match event {
+            AgentLogKind::ModeChanged { mode } => {
+                Some(format!("{:x}", Sha256::digest(mode.as_bytes())))
+            }
+            _ => None,
+        })
+        .collect();
     let events = presented_events(logs, &digests);
     let output = &events[logs.len() - output.len()..];
     record_presentation(row, before, after, output, fields, same_state);
@@ -157,30 +180,34 @@ fn confirm_execution(
     ) && operation.mark_execution_observed(at.clone()).is_ok()
 }
 
-// formal: no decision — Project the token counters of one checkpoint.
-fn usage_counters(usage: &AgentUsageCheckpoint) -> UsageCounters {
-    UsageCounters {
-        input: usage.input_tokens,
-        output: usage.output_tokens,
-        turn: usage.current_turn.map(|turn| TurnTokens {
+// formal: core — Build the one usage event that this change of the counters publishes. | layer2_core::sandbox::AgentUsageCheckpoint | Project both checkpoints and the active turn. | cancel_output_revisions::rules::usage_advances
+fn usage_progress<'a>(before: &'a Agent, after: &'a Agent) -> Option<AgentLogKind> {
+    let usage = after.conversation.observations.usage.as_ref()?;
+    let turn = usage.current_turn?;
+    // Both checkpoints are read the same way.
+    let counted = |stored: &'a AgentUsageCheckpoint| {
+        let turn = stored.current_turn.map(|turn| TurnTokens {
             sequence: turn.turn_sequence,
             input: turn.input_tokens,
             output: turn.output_tokens,
-        }),
-    }
-}
-
-// formal: core — Build the one usage event that this change of the counters publishes. | layer2_core::sandbox::AgentUsageCheckpoint | Project both checkpoints and the active turn. | cancel_output_revisions::rules::usage_advances
-fn usage_progress(before: &Agent, after: &Agent) -> Option<AgentLogKind> {
-    let usage = after.conversation.observations.usage.as_ref()?;
-    let turn = usage.current_turn?;
+        });
+        PriorUsage {
+            counters: UsageCounters {
+                input: stored.input_tokens,
+                output: stored.output_tokens,
+                turn,
+            },
+            stored,
+        }
+    };
     let previous = before.conversation.observations.usage.as_ref();
     if !rules::usage_advances(
-        usage_counters(usage),
+        &counted(usage),
         &usage.conversation_id,
-        previous.map(|old| (usage_counters(old), old == usage)),
+        previous.map(counted),
         after.conversation.active_turn,
         after.conversation.conversation_id.as_deref(),
+        |old, new| old == new,
     ) {
         return None;
     }
@@ -203,8 +230,7 @@ pub fn withdrawal_update(row: &Document, agent: &Agent, replay: bool) -> Option<
     let turn = agent.conversation.active_turn;
     let anchor = match rules::withdrawal(WithdrawalState {
         replay,
-        presented: replay
-            && turn.is_some_and(|turn| presentation_floor(row, agent, turn).is_some()),
+        floor: turn.and_then(|turn| presentation_floor(row, agent, turn)),
         turn,
         revision: agent.revision,
         fence: command_generation(row),
@@ -233,12 +259,12 @@ pub fn withdrawal_update(row: &Document, agent: &Agent, replay: bool) -> Option<
     }})
 }
 
-// formal: no decision — Read one stored unsigned number.
+// formal: core — Read one stored count. | BSON | Take the field only as a 64-bit integer. | cancel_output_revisions::rules::stored_count
 fn number(proof: &Document, key: &str) -> Option<u64> {
-    u64::try_from(proof.get_i64(key).ok()?).ok()
+    rules::stored_count(proof.get_i64(key).ok())
 }
 
-// formal: no decision — Project the first revision and the turn of one proof.
+// formal: core — Read the first revision and the turn of one proof. | BSON | Take both counts. | cancel_output_revisions::rules::stored_count
 fn stored_range(proof: &Document) -> StoredRange {
     StoredRange {
         from: number(proof, "from"),
@@ -278,19 +304,7 @@ pub fn presentation_floor(row: &Document, agent: &Agent, turn: u64) -> Option<u6
     )
 }
 
-// formal: no decision — Digest each reported runtime mode.
-fn mode_digests(logs: &[AgentLogKind]) -> Vec<Option<String>> {
-    logs.iter()
-        .map(|event| match event {
-            AgentLogKind::ModeChanged { mode } => {
-                Some(format!("{:x}", Sha256::digest(mode.as_bytes())))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-// formal: core — Name each published event by its effect on the presented range. | layer2_core::sandbox::AgentLogKind | Map every variant; one that is not listed ends the range and forgets the mode. | cancel_output_revisions::rules::presented_run
+// formal: core — Name each published event by its effect on the presented range. | layer2_core::sandbox::AgentLogKind | Take the event under its own name, with the mode digest or the length of its text. | cancel_output_revisions::rules::presented_event
 fn presented_events<'a>(
     logs: &[AgentLogKind],
     digests: &'a [Option<String>],
@@ -299,32 +313,25 @@ fn presented_events<'a>(
     logs.iter()
         .zip(digests)
         .map(|(event, digest)| match (event, digest) {
-            (_, Some(mode)) => PresentedEvent::Mode(mode),
-            (UsageUpdated { .. }, _) => PresentedEvent::Usage,
-            (AgentMessageDelta { content, .. }, _) => PresentedEvent::Text {
-                empty: content.is_empty(),
-            },
-            (
-                ToolCallStarted { .. }
-                | ToolCallUpdated { .. }
-                | ToolOutputReported { .. }
-                | ToolExitCodeReported { .. },
-                _,
-            ) => PresentedEvent::Tool,
-            (AgentMessage { .. }, _) => PresentedEvent::Message,
-            (
-                TurnStarted { .. }
-                | OwnerMessage { .. }
-                | TurnCompleted { .. }
-                | TurnInterrupted { .. }
-                | StatusChanged { .. }
-                | OperationDeliveryChanged { .. }
-                | FirstMessageChanged { .. }
-                | Usage { .. },
-                _,
-            ) => PresentedEvent::Boundary,
-            _ => PresentedEvent::Other,
+            (_, Some(mode)) => OutputEvent::ModeChanged(mode),
+            (UsageUpdated { .. }, _) => OutputEvent::UsageUpdated,
+            (AgentMessageDelta { content, .. }, _) => OutputEvent::AgentMessageDelta(content.len()),
+            (ToolCallStarted { .. }, _) => OutputEvent::ToolCallStarted,
+            (ToolCallUpdated { .. }, _) => OutputEvent::ToolCallUpdated,
+            (ToolOutputReported { .. }, _) => OutputEvent::ToolOutputReported,
+            (ToolExitCodeReported { .. }, _) => OutputEvent::ToolExitCodeReported,
+            (AgentMessage { .. }, _) => OutputEvent::AgentMessage,
+            (TurnStarted { .. }, _) => OutputEvent::TurnStarted,
+            (OwnerMessage { .. }, _) => OutputEvent::OwnerMessage,
+            (TurnCompleted { .. }, _) => OutputEvent::TurnCompleted,
+            (TurnInterrupted { .. }, _) => OutputEvent::TurnInterrupted,
+            (StatusChanged { .. }, _) => OutputEvent::StatusChanged,
+            (OperationDeliveryChanged { .. }, _) => OutputEvent::OperationDeliveryChanged,
+            (FirstMessageChanged { .. }, _) => OutputEvent::FirstMessageChanged,
+            (Usage { .. }, _) => OutputEvent::Usage,
+            _ => OutputEvent::Unlisted,
         })
+        .map(rules::presented_event)
         .collect()
 }
 
@@ -342,10 +349,17 @@ fn record_presentation(
     let known = rules::prior_mode(
         runtime_observation(row, before, PRESENTATION)
             .and_then(|proof| proof.get_str("mode_digest").ok()),
-        before.conversation.runtime_generation,
-        after.conversation.runtime_generation,
-        before.conversation.conversation_id == after.conversation.conversation_id,
-        before.conversation.settings == after.conversation.settings,
+        &ModeScope {
+            generation: before.conversation.runtime_generation,
+            conversation: before.conversation.conversation_id.as_deref(),
+            settings: &before.conversation.settings,
+        },
+        &ModeScope {
+            generation: after.conversation.runtime_generation,
+            conversation: after.conversation.conversation_id.as_deref(),
+            settings: &after.conversation.settings,
+        },
+        |before, after| before == after,
     );
     let run = rules::presented_run(known, same_state, output);
     let turn = after.conversation.active_turn;
@@ -402,7 +416,7 @@ pub fn sequence_interrupt(
             sequence: operation.sequence,
         },
         CurrentProgress {
-            working: current.status == AgentStatus::Working,
+            status: current.status,
             revision: current.revision,
             last_seq: current.conversation.last_seq,
             text_floor: floor(row, current, operation.turn_sequence),
@@ -428,7 +442,11 @@ pub fn sequence_interrupt(
             .usage
             .clone_from(&current.conversation.observations.usage);
     }
-    if next != mutation.agent {
+    let moved = RebuiltAgent {
+        rebuilt: &next,
+        published: &mutation.agent,
+    };
+    if !rules::interrupt_alone(&moved, |next, prepared| next == prepared) {
         return None;
     }
     mutation.expected_agent_revision = current.revision;

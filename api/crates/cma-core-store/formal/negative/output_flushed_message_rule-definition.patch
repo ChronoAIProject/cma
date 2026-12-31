@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -151,3 +151,3 @@
+     result <==> {
+-        &&& events.len() > 1 && events[0] is Message
++        &&& events.len() > 0 && events[0] is Message
+         &&& forall |i: int| 1 <= i < events.len() ==> !(#[trigger] events[i] is Text)
