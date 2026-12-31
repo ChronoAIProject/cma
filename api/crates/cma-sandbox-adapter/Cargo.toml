@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[features]
-stream-test-support = []
-
 [dependencies]
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -764,12 +761,9 @@ check = "exports"
 text = "Own native runtime stream I/O, its provider task and its original guard until teardown."
 items = [
     "runtime_stream", "runtime_stream::RuntimeStream", "runtime_stream::RuntimeStream::from_exec",
-    "runtime_stream::RuntimeStream::take_guards", "runtime_stream::RuntimeStream::with_teardown_slot",
+    "runtime_stream::RuntimeStream::take_guards", "runtime_stream::RuntimeStream::with_teardown_wait",
     "runtime_stream::StreamGuards", "runtime_stream::admit_stream",
     "runtime_stream::open_verified_stream", "runtime_stream::portforward_stream",
-    "runtime_stream::test_support", "runtime_stream::test_support::TeardownBarrierSlot",
-    "runtime_stream::test_support::TeardownBarrier", "runtime_stream::test_support::TeardownControl",
-    "runtime_stream::test_support::arm_teardown_barrier",
     "runtime_stream_policy", "runtime_stream_policy::OPEN_BUDGET_NANOS",
     "runtime_stream_policy::RuntimeStreamKind", "runtime_stream_policy::RuntimeStreamKind::Request",
     "runtime_stream_policy::RuntimeStreamKind::Conversation", "runtime_stream_policy::RuntimeStreamKind::Desktop",

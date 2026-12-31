@@ -31,12 +31,6 @@ use tokio::{
     time::Instant,
 };
 
-#[cfg(feature = "stream-test-support")]
-#[path = "runtime_stream_test_support.rs"]
-pub mod test_support;
-#[cfg(feature = "stream-test-support")]
-use test_support::TeardownBarrierSlot;
-
 const RUNTIME_PORT: u16 = 9090;
 const OPEN_TIMEOUT: Duration = Duration::from_nanos(OPEN_BUDGET_NANOS);
 
@@ -54,9 +48,11 @@ pub struct RuntimeStream {
     failed: bool,
     _permit: Option<RuntimePermit>,
     completion_guard: Option<Box<dyn Send + 'static>>,
-    #[cfg(feature = "stream-test-support")]
-    teardown_slot: TeardownBarrierSlot,
+    teardown_wait: Option<DeferredTeardown>,
 }
+
+type TeardownWait = Pin<Box<dyn Future<Output = ()> + Send>>;
+type DeferredTeardown = Box<dyn FnOnce() -> Option<TeardownWait> + Send>;
 
 enum StreamOwner {
     Portforward(Portforwarder),
@@ -194,8 +190,7 @@ impl RuntimeStream {
             failed: false,
             _permit: permit,
             completion_guard,
-            #[cfg(feature = "stream-test-support")]
-            teardown_slot: TeardownBarrierSlot::default(),
+            teardown_wait: None,
         }
     }
 
@@ -217,10 +212,17 @@ impl RuntimeStream {
         (self._permit.take(), self.completion_guard.take())
     }
 
-    #[cfg(feature = "stream-test-support")]
-    // formal: no decision — Store the existing test fixture barrier slot.
-    pub fn with_teardown_slot(mut self, slot: TeardownBarrierSlot) -> Self {
-        self.teardown_slot = slot;
+    // formal: no decision — Retain an optional deferred wait for the original teardown fixture.
+    pub fn with_teardown_wait<F>(
+        mut self,
+        wait: impl FnOnce() -> Option<F> + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.teardown_wait = Some(Box::new(move || {
+            wait().map(|future| Box::pin(future) as TeardownWait)
+        }));
         self
     }
 }
@@ -267,21 +269,15 @@ impl Drop for RuntimeStream {
     fn drop(&mut self) {
         let owner = self.owner.take();
         let guard = self.completion_guard.take();
-        #[cfg(feature = "stream-test-support")]
-        let barrier = self
-            .teardown_slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let wait = self.teardown_wait.take().and_then(|wait| wait());
         let Some(owner) = owner else {
             return;
         };
-        #[cfg(feature = "stream-test-support")]
-        if let Some(barrier) = barrier {
+        if let Some(wait) = wait {
             let stream = self.stream.take();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 handle.spawn(async move {
-                    barrier.hold().await;
+                    wait.await;
                     drop(stream);
                     owner.abort();
                     owner.join().await;

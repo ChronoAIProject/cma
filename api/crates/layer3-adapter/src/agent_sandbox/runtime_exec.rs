@@ -99,7 +99,7 @@ async fn open_with_command(
     };
     let stream = RuntimeStream::from_exec(relay, (permit, completion_guard));
     #[cfg(test)]
-    let stream = stream.with_teardown_slot(client.stream_teardown_barrier.clone());
+    let stream = client.with_stream_teardown_fixture(stream);
     let mut stream = stream;
     match read_ready(&mut stream).await {
         Ok(()) => Ok(stream),

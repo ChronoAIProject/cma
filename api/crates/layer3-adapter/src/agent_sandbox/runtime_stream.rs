@@ -24,7 +24,7 @@ mod receiver;
 #[path = "runtime_stream_test_support.rs"]
 mod test_support;
 #[cfg(test)]
-pub(super) use cma_sandbox_adapter::runtime_stream::test_support::TeardownBarrierSlot;
+pub(super) use test_support::TeardownBarrierSlot;
 
 impl AgentSandboxClient {
     pub(crate) async fn runtime_stream(
@@ -105,8 +105,7 @@ impl AgentSandboxClient {
                         )
                         .await?;
                         #[cfg(test)]
-                        let stream =
-                            stream.with_teardown_slot(self.stream_teardown_barrier.clone());
+                        let stream = self.with_stream_teardown_fixture(stream);
                         Ok(stream)
                     }
                     NativeRuntimeTransport::KubernetesExec => {
