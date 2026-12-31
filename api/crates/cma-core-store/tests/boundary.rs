@@ -1282,3 +1282,6 @@ mod ownership_hold;
 mod retained_retry;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
+
+#[path = "boundary/agent_admission_errors.rs"]
+mod agent_admission_errors;

@@ -6,6 +6,7 @@ pub mod account_fence;
 pub mod admission_retry;
 pub mod agent_access_requests;
 pub mod agent_admission_replay_source;
+pub mod agent_admission_errors;
 pub mod agent_capacity_recovery;
 pub mod agent_commands;
 pub mod agent_failure_pacing;

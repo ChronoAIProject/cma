@@ -34,12 +34,9 @@ use super::agent_log_segments::{admission::apply_catalogue, transaction_scope::T
 #[cfg(test)]
 use super::agent_log_segments::admission::apply as apply_admission;
 
-pub(in crate::store) enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-    AgentDuplicate,
-}
+pub(in crate::store) use cma_core_store::agent_admission_errors::ApplyError;
 
+#[path = "agent_admission/error_port.rs"]
 mod errors;
 mod reuse_reconciliation;
 

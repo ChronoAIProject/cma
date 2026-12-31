@@ -2,6 +2,7 @@
 use super::*;
 
 impl From<LoadError> for ApplyError {
+    // formal: no decision — Preserve the exact existing error category and payload.
     fn from(error: LoadError) -> Self {
         match error {
             LoadError::Domain(error) => Self::Domain(error),
@@ -11,6 +12,7 @@ impl From<LoadError> for ApplyError {
 }
 
 impl From<TransactionEventError> for ApplyError {
+    // formal: no decision — Preserve the exact existing error category and payload.
     fn from(error: TransactionEventError) -> Self {
         match error {
             TransactionEventError::Domain(error) => Self::Domain(error),
@@ -20,26 +22,12 @@ impl From<TransactionEventError> for ApplyError {
 }
 
 impl From<super::super::agent_conversation_store::ApplyError> for ApplyError {
+    // formal: no decision — Preserve the exact existing error category and payload.
     fn from(error: super::super::agent_conversation_store::ApplyError) -> Self {
         use super::super::agent_conversation_store::ApplyError as Budget;
         match error {
             Budget::Domain(error) => Self::Domain(error),
             Budget::Driver(error) => Self::Driver(error),
         }
-    }
-}
-
-impl From<TransactionLogError> for ApplyError {
-    fn from(error: TransactionLogError) -> Self {
-        match error {
-            TransactionLogError::Domain(error) => Self::Domain(error),
-            TransactionLogError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-impl From<SandboxStoreError> for ApplyError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self::Domain(error)
     }
 }

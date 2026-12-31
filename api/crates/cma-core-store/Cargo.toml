@@ -2370,6 +2370,17 @@ items = [
     "agent_worker_transaction::contention::PublicationTiming",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the admission transaction domain and driver error categories."
+items = [
+    "agent_admission_errors",
+    "agent_admission_errors::ApplyError",
+    "agent_admission_errors::ApplyError::Domain",
+    "agent_admission_errors::ApplyError::Driver",
+    "agent_admission_errors::ApplyError::AgentDuplicate",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
