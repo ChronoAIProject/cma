@@ -1,17 +1,5 @@
-pub(crate) use cma_sandbox_ops::native_retire::{
-    retirement_time, terminal_agent, RetireAdmission, RetireRequest, RetireTarget,
-    RetirementOutcome, RetirementPublication, RetirementReceipt,
-};
-
-pub(crate) use super::home::{
-    mark_home_released, original_home_targets, original_native_runtime_id, retirement_home_intent,
-    retirement_home_payload_covers,
-};
-
-#[cfg(test)]
 use layer2_core::sandbox::FirstMessageFailure;
 
-#[cfg(test)]
 pub(crate) fn first_message_retirement_cases(
     first: layer2_core::sandbox::FirstMessageRecord,
     dispatch_at: &str,
@@ -51,5 +39,6 @@ pub(crate) fn first_message_retirement_cases(
     ]
 }
 
-#[cfg(test)]
-mod tests;
+mod tests {
+    include!("tests.rs");
+}

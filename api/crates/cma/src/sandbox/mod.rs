@@ -29,7 +29,19 @@ use cma_sandbox_ops::model_request_budget;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 #[cfg(test)]
 mod model_request_budget_tests;
-pub(crate) mod native_retire;
+pub(crate) mod native_retire {
+    pub(crate) use super::home::{
+        mark_home_released, original_home_targets, original_native_runtime_id,
+        retirement_home_intent, retirement_home_payload_covers,
+    };
+    pub(crate) use cma_sandbox_ops::native_retire::{
+        retirement_time, terminal_agent, RetireAdmission, RetireRequest, RetireTarget,
+        RetirementOutcome, RetirementPublication, RetirementReceipt,
+    };
+
+    #[cfg(test)]
+    include!("native_retire/fixture.rs");
+}
 mod receiver_incarnation;
 mod reconciliation;
 pub(crate) use cma_sandbox_ops::retained_recovery;
