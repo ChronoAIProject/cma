@@ -1,10 +1,10 @@
-mod allocation_midnight;
-mod allocation_revision_chain;
 mod legacy_write;
 mod completeness_outcomes;
 mod inventory_linkage;
 mod parent_amounts;
 mod daily_budget;
+mod allocation_midnight;
+mod allocation_revision_chain;
 mod aggregate_rules;
 mod quantize;
 mod projection;

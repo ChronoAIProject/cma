@@ -16,10 +16,6 @@ pub use crate::sandbox_metrics::aggregate_rules::{
     SeriesSelection,
 };
 pub use crate::sandbox_usage_evidence::quantize::scaled_half_even_bits;
-pub use crate::sandbox_metrics::allocation::revision_chain::RevisionChain;
-pub mod allocation_midnight {
-    pub use crate::sandbox_metrics::allocation::midnight::*;
-}
 
 pub use crate::budget::stored_applied::{applied_booking, AppliedBooking};
 pub use crate::budget::stored_booking_day::{booking_day_check, BookingDayCheck};
@@ -35,3 +31,7 @@ pub use crate::report_progress_rules::{binding_timestamp, progress_read, progres
 
 pub use crate::receipt_query_plan::{receipt_history_position, receipt_window_query, ReceiptWindowQuery};
 pub use crate::receipt_window::{window_decision, IndexedWindow, ReceiptPoint, WindowDecision};
+pub use crate::sandbox_metrics::allocation::revision_chain::RevisionChain;
+pub mod allocation_midnight {
+    pub use crate::sandbox_metrics::allocation::midnight::*;
+}
