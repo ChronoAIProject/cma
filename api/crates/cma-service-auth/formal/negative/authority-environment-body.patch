@@ -1,0 +1,7 @@
+--- a/src/mongodb_authority/environment.rs
++++ b/src/mongodb_authority/environment.rs
+@@ -13,3 +13,3 @@
+         Ok(text) => MongoAuthorityMode::parse(text),
+-        Err(()) => Err("MongoDB authority mode must be valid UTF-8"),
++        Err(()) => Ok(MongoAuthorityMode::Isolated),
+     }

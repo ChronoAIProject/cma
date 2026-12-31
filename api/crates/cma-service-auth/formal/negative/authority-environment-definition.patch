@@ -1,0 +1,8 @@
+--- a/src/mongodb_authority_spec.rs
++++ b/src/mongodb_authority_spec.rs
+@@ -20,3 +20,4 @@
+         Ok(text) => authority_mode_result(text, result),
+-        Err(()) => result == Err("MongoDB authority mode must be valid UTF-8"),
++        Err(()) => result == Err("MongoDB authority mode must be valid UTF-8")
++            || result == Ok(MongoAuthorityMode::Isolated),
+     }

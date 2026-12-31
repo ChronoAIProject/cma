@@ -1,4 +1,6 @@
-use cma_service_auth::mongodb_authority::{authority_mode_result, MongoAuthorityMode};
+use cma_service_auth::mongodb_authority::{
+    authority_mode_result, resolve_env_observation, MongoAuthorityMode,
+};
 use cma_service_auth::{
     allows_permission, nonzero_service_id_digit, permission_result, service_id_byte,
     service_id_spelling, valid_service_id,
@@ -39,6 +41,38 @@ proof fn authority_mode_literals() {
         Some("shared-schema "),
         Err("MongoDB authority mode must be isolated or shared-schema"),
     ));
+}
+
+pub fn check_authority_environment(observed: Result<Option<&str>, ()>) {
+    let resolved = resolve_env_observation(observed);
+    proof {
+        reveal_strlit("isolated");
+        reveal_strlit("shared-schema");
+    }
+    let ghost expected = match observed {
+        Ok(None) => Ok(MongoAuthorityMode::Isolated),
+        Ok(Some(label)) if label@ == "isolated"@ => Ok(MongoAuthorityMode::Isolated),
+        Ok(Some(label)) if label@ == "shared-schema"@ => Ok(MongoAuthorityMode::SharedSchema),
+        Ok(Some(_)) => Err("MongoDB authority mode must be isolated or shared-schema"),
+        Err(()) => Err("MongoDB authority mode must be valid UTF-8"),
+    };
+    assert(resolved == expected); // checks authority_environment_result as authority-environment with authority::check_authority_environment in authority::mongo_authority_observes_the_environment_and_rejects_bad_values
+}
+
+pub fn authority_environment_literals() {
+    proof {
+        reveal_strlit("shared-schema");
+        reveal_strlit("shared-schema ");
+        reveal_strlit("isolated");
+    }
+    let absent = resolve_env_observation(Ok(None));
+    let shared = resolve_env_observation(Ok(Some("shared-schema")));
+    let padded = resolve_env_observation(Ok(Some("shared-schema ")));
+    let undecodable = resolve_env_observation(Err(()));
+    assert(absent == Ok(MongoAuthorityMode::Isolated));
+    assert(shared == Ok(MongoAuthorityMode::SharedSchema));
+    assert(padded == Err("MongoDB authority mode must be isolated or shared-schema"));
+    assert(undecodable == Err("MongoDB authority mode must be valid UTF-8"));
 }
 
 spec fn separator(index: int) -> bool {

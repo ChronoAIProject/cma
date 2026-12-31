@@ -180,6 +180,59 @@ fn mongo_authority_requires_exact_opt_in() {
     }
 }
 
+#[test]
+fn mongo_authority_observes_the_environment_and_rejects_bad_values() {
+    use std::{ffi::OsStr, process::Command};
+
+    const KEY: &str = "CHRONO_MONGODB_AUTHORITY_MODE";
+    const PROBE: &str = "CMA_SERVICE_AUTH_TEST_MONGO_AUTHORITY_EXPECTED";
+    if let Ok(expected) = std::env::var(PROBE) {
+        let expected = match expected.as_str() {
+            "isolated" => Ok(MongoAuthorityMode::Isolated),
+            "shared" => Ok(MongoAuthorityMode::SharedSchema),
+            "bad label" => Err("MongoDB authority mode must be isolated or shared-schema"),
+            "bad encoding" => Err("MongoDB authority mode must be valid UTF-8"),
+            _ => panic!("unknown fixture expectation {expected}"),
+        };
+        assert_eq!(MongoAuthorityMode::from_env(KEY), expected);
+        return;
+    }
+
+    let check = |value: Option<&OsStr>, expected| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "authority::mongo_authority_observes_the_environment_and_rejects_bad_values",
+            ])
+            .env(PROBE, expected)
+            .env_remove(KEY);
+        if let Some(value) = value {
+            command.env(KEY, value);
+        }
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value:?}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    };
+    check(None, "isolated");
+    check(Some(OsStr::new("isolated")), "isolated");
+    check(Some(OsStr::new("shared-schema")), "shared");
+    check(Some(OsStr::new("shared-schema ")), "bad label");
+    check(Some(OsStr::new("")), "bad label");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        check(
+            Some(OsStr::from_bytes(b"shared-schema\xff")),
+            "bad encoding",
+        );
+    }
+}
+
 #[tokio::test]
 async fn auth_error_responses_preserve_status_detail_and_cache_control() {
     for (error, status, detail) in [

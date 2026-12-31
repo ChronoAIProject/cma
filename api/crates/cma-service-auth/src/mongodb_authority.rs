@@ -4,6 +4,10 @@ pub use cma_service_migrations::mongodb_authority::{
     is_readonly_get_parameter_privilege, verify_shared_schema,
 };
 
+mod environment;
+
+#[cfg(verus_keep_ghost)]
+pub use environment::resolve_env_observation;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -34,12 +38,14 @@ impl MongoAuthorityMode {
         }
     }
 
+    // formal: core — Return the mode resolved from one environment observation. | process environment | The standard library distinguishes absence and invalid encoding. | mongodb_authority::environment::resolve_env_observation
     pub fn from_env(key: &str) -> Result<Self, &'static str> {
-        match std::env::var(key) {
-            Ok(value) => Self::parse(Some(&value)),
-            Err(std::env::VarError::NotPresent) => Self::parse(None),
-            Err(_) => Err("MongoDB authority mode must be valid UTF-8"),
-        }
+        let value = std::env::var(key);
+        environment::resolve_env_observation(match &value {
+            Ok(value) => Ok(Some(value.as_str())),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(()),
+        })
     }
 }
 
