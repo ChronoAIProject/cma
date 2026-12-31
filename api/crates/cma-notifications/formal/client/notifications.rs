@@ -47,7 +47,16 @@ pub fn check_authorized_admin_send() {
         assert("x"@[0] == 'x' && !'x'.is_whitespace());
     }
     let target = AdminAudience::Broadcast;
-    let accepted = authorize_admin_send(true, &target, &[33u8], "x");
+    let key = [33u8];
+    proof {
+        assert(key@ =~= seq![33u8]);
+        assert("x"@ =~= seq!['x']);
+        assert(exists|index: int| 0 <= index < "x"@.len()
+            && !#[trigger] ("x"@[index]).is_whitespace()) by {
+            assert(!("x"@[0]).is_whitespace());
+        }
+    }
+    let accepted = authorize_admin_send(true, &target, &key, "x");
     let forbidden = authorize_admin_send(false, &target, &[], "x");
     let invalid = authorize_admin_send(true, &target, &[], "x");
     assert(accepted == Ok(()) && forbidden == Err(SendError::Forbidden) && invalid == Err(SendError::Invalid)); // checks authorized_admin_send_result with notifications::check_authorized_admin_send in admin_store_admission_preserves_refusal_order_and_limits
@@ -65,7 +74,7 @@ pub fn check_confirmed_send_audience() {
 pub fn check_admitted_send_capacity() {
     let available = admit_send_capacity(99);
     let full = admit_send_capacity(100);
-    assert(available == Ok(()) && full == Err(SendError::Capacity)); // checks admitted_send_capacity_result with notifications::check_admitted_send_capacity in admin_store_admission_preserves_refusal_order_and_limits
+    assert(available is Ok && full == Err(SendError::Capacity)); // checks admitted_send_capacity_result with notifications::check_admitted_send_capacity in admin_store_admission_preserves_refusal_order_and_limits
 }
 
 pub fn check_send_audit_deadline(deadline: i64) {
