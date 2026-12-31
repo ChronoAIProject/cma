@@ -6,11 +6,21 @@ use crate::hosted::deployment::{provider_request_identity, ProviderIdentity};
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, SandboxSpec};
 
+#[path = "adopted_home_fields.rs"]
+mod adopted_home_fields;
+#[cfg(test)]
+#[path = "adopted_state_tests.rs"]
+mod adopted_state_tests;
+
 mod status {
+    use super::adopted_home_fields;
     use super::{AdapterError, HostedAdapter, RuntimeHandle, RuntimeState};
     use crate::file_read_diagnostics::{measure, Stage};
     use cma_sandbox_adapter::hosted_runtime_status::{
         self, RuntimeStatusRefusal, RuntimeStatusTarget,
+    };
+    use cma_sandbox_adapter::runtime_status_policy::{
+        adopted_runtime_matches, AdoptedRuntimeFields,
     };
 
     impl HostedAdapter {
@@ -82,19 +92,58 @@ mod status {
             .await
         }
 
-        // formal: blocked — Recheck the full retained state for the same handle. | Runtime state mutex and complete typed Home | Read and compare while holding the original lock. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+        // formal: blocked — Recheck the full retained state for the same handle. | Runtime state mutex and complete typed Home | Pass the actual locked state and its ordered Home fields to adopted_runtime_matches. | adopted_state_matches_full_retained_home
         pub(super) async fn require_adopted_state(
             &self,
             handle: &RuntimeHandle,
             expected: &RuntimeState,
         ) -> crate::Result<()> {
-            if self.states.lock().await.get(handle) == Some(expected) {
+            let states = self.states.lock().await;
+            let observed = states.get(handle).map(|state| {
+                (
+                    runtime_fields(state),
+                    adopted_home_fields::fields(state.home_volume.as_deref()),
+                )
+            });
+            let expected_home = adopted_home_fields::fields(expected.home_volume.as_deref());
+            if adopted_runtime_matches(
+                (runtime_fields(expected), &expected_home),
+                observed
+                    .as_ref()
+                    .map(|(fields, home)| (*fields, home.as_slice())),
+            ) {
                 Ok(())
             } else {
                 Err(AdapterError::Unavailable(
                     "runtime adoption state was superseded".into(),
                 ))
             }
+        }
+    }
+
+    // formal: no decision — Borrow the non-Home coordinates from the retained state.
+    fn runtime_fields(state: &RuntimeState) -> AdoptedRuntimeFields<'_> {
+        let RuntimeState {
+            own_credential,
+            home_directory,
+            provision,
+            home_volume: _,
+        } = state;
+        let super::ProviderIdentity {
+            sandbox_id,
+            generation,
+            image_sha256,
+            spec_fingerprint,
+            runtime_contract,
+        } = provision;
+        AdoptedRuntimeFields {
+            own_credential: *own_credential,
+            home_directory,
+            sandbox: sandbox_id,
+            generation: *generation,
+            image: image_sha256,
+            spec: spec_fingerprint,
+            contract: runtime_contract,
         }
     }
 

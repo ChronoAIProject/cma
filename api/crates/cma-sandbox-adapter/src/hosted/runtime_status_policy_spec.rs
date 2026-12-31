@@ -32,4 +32,15 @@ pub open spec fn adopted_runtime_fields_match_rule(
     &&& expected.contract@ == observed.contract@
 }
 
+pub open spec fn adopted_runtime_matches_rule(
+    expected: (AdoptedRuntimeFields, &[ClaimField]),
+    observed: Option<(AdoptedRuntimeFields, &[ClaimField])>,
+) -> bool {
+    match observed {
+        None => false,
+        Some(observed) => adopted_runtime_fields_match_rule(expected.0, observed.0)
+            && cma_sandbox_contract::native_authority::same_native_claim_fields(expected.1, observed.1),
+    }
+}
+
 }

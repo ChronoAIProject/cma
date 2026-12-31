@@ -1453,6 +1453,7 @@ items = [
     "hosted_runtime_status::RuntimeStatusRefusal::UnexpectedRuntimeStatus", "hosted_runtime_status::RuntimeStatusRefusal::UnexpectedPreparedAgentStatus",
     "runtime_status_policy", "runtime_status_policy::runtime_status_home",
     "runtime_status_policy::runtime_status_recheck", "runtime_status_policy::prepared_status_scope",
+    "runtime_status_policy::adopted_runtime_matches",
     "runtime_status_policy::adopted_runtime_fields_match", "runtime_status_policy::AdoptedRuntimeFields",
     "runtime_status_policy::AdoptedRuntimeFields::own_credential", "runtime_status_policy::AdoptedRuntimeFields::home_directory",
     "runtime_status_policy::AdoptedRuntimeFields::sandbox", "runtime_status_policy::AdoptedRuntimeFields::generation",

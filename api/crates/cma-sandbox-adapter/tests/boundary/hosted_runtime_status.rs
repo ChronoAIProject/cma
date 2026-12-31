@@ -213,3 +213,56 @@ async fn prepared_status_retains_request_scope_and_effect_order() {
         ]
     );
 }
+
+#[test]
+fn adopted_state_admits_only_exact_runtime_and_home() {
+    use cma_sandbox_adapter::runtime_status_policy::{
+        adopted_runtime_matches, AdoptedRuntimeFields,
+    };
+    use cma_sandbox_contract::native_authority::ClaimField::{Absent, Count, Present, Text};
+
+    let state = AdoptedRuntimeFields {
+        own_credential: false,
+        home_directory: "/home/fixture",
+        sandbox: "sandbox",
+        generation: 7,
+        image: "image",
+        spec: "spec",
+        contract: "contract",
+    };
+    let home = [
+        Present,
+        Text("fixture"),
+        Count(2),
+        Text("first"),
+        Text("second"),
+    ];
+    let changed = [
+        Present,
+        Text("fixture"),
+        Count(2),
+        Text("second"),
+        Text("first"),
+    ];
+    assert!(!adopted_runtime_matches((state, &home), None));
+    assert!(adopted_runtime_matches(
+        (state, &home),
+        Some((state, &home))
+    ));
+    assert!(!adopted_runtime_matches(
+        (state, &home),
+        Some((state, &changed))
+    ));
+    assert!(!adopted_runtime_matches(
+        (state, &home),
+        Some((state, &[Absent]))
+    ));
+    let successor = AdoptedRuntimeFields {
+        generation: 8,
+        ..state
+    };
+    assert!(!adopted_runtime_matches(
+        (state, &home),
+        Some((successor, &home))
+    ));
+}

@@ -1,5 +1,6 @@
+use cma_sandbox_contract::native_authority::{ClaimField, claim_field_eq};
 use cma_sandbox_adapter::runtime_status_policy::{
-    adopted_runtime_fields_match, prepared_status_scope, runtime_status_home, runtime_status_recheck,
+    adopted_runtime_fields_match, adopted_runtime_matches, prepared_status_scope, runtime_status_home, runtime_status_recheck,
     AdoptedRuntimeFields,
 };
 use vstd::prelude::*;
@@ -37,7 +38,7 @@ pub fn check_adopted_runtime_fields_match(
     let result = adopted_runtime_fields_match(expected, observed);
     let ghost expected = original.0;
     let ghost observed = original.1;
-    assert({ // checks adopted_runtime_fields_match_rule with check_adopted_runtime_fields_match in hosted_runtime_status::ordinary_status_checks_only_its_home_and_reply
+    assert({ // checks adopted_runtime_fields_match_rule with check_adopted_runtime_fields_match in hosted_runtime_status::adopted_state_admits_only_exact_runtime_and_home
         !result == (expected.own_credential != observed.own_credential
             || expected.home_directory@ != observed.home_directory@
             || expected.sandbox@ != observed.sandbox@
@@ -46,6 +47,26 @@ pub fn check_adopted_runtime_fields_match(
             || expected.spec@ != observed.spec@
             || expected.contract@ != observed.contract@)
     });
+}
+
+pub fn check_adopted_runtime_matches(
+    expected: (AdoptedRuntimeFields<'_>, &[ClaimField<'_>]),
+    observed: Option<(AdoptedRuntimeFields<'_>, &[ClaimField<'_>])>,
+) {
+    let result = adopted_runtime_matches(expected, observed);
+    let ghost equal = observed is Some && {
+        let (seen, home) = observed->Some_0;
+        &&& seen.own_credential == expected.0.own_credential
+        &&& seen.home_directory@ == expected.0.home_directory@
+        &&& seen.sandbox@ == expected.0.sandbox@
+        &&& seen.generation == expected.0.generation
+        &&& seen.image@ == expected.0.image@
+        &&& seen.spec@ == expected.0.spec@
+        &&& seen.contract@ == expected.0.contract@
+        &&& home@.len() == expected.1@.len()
+        &&& forall|i: int| 0 <= i < home@.len() ==> claim_field_eq(#[trigger] expected.1@[i], home@[i])
+    };
+    assert(result == equal); // checks adopted_runtime_matches_rule with check_adopted_runtime_matches in hosted_runtime_status::adopted_state_admits_only_exact_runtime_and_home
 }
 
 }

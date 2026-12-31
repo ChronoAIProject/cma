@@ -1,3 +1,5 @@
+use cma_sandbox_contract::native_authority::{same_claim_fields, ClaimField};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -26,6 +28,7 @@ pub fn prepared_status_scope(requested: (&str, u64), retained: (&str, u64)) -> b
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct AdoptedRuntimeFields<'a> {
     pub own_credential: bool,
     pub home_directory: &'a str,
@@ -48,4 +51,16 @@ pub fn adopted_runtime_fields_match(
         && observed.image == expected.image
         && observed.spec == expected.spec
         && observed.contract == expected.contract
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == adopted_runtime_matches_rule(expected, observed)))]
+pub fn adopted_runtime_matches(
+    expected: (AdoptedRuntimeFields<'_>, &[ClaimField<'_>]),
+    observed: Option<(AdoptedRuntimeFields<'_>, &[ClaimField<'_>])>,
+) -> bool {
+    match observed {
+        None => false,
+        Some(observed) => adopted_runtime_fields_match(expected.0, observed.0)
+            && same_claim_fields(expected.1, observed.1),
+    }
 }
