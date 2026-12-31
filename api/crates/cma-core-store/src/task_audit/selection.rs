@@ -12,7 +12,7 @@ pub struct Selection {
     pub overdue_seconds: u64,
 }
 impl Selection {
-    // formal: blocked — Layer 2's RFC3339 codec yields the parsed UTC seconds and rendered text for the proved round trip and cohort rules. | task_audit::rules::audit_timestamp | task_audit::rules::audit_bounds
+    // formal: blocked — Parse and render both timestamps for the proved round trip and cohort rules. | Layer 2's RFC3339 codec | Decided by task_audit::rules::audit_timestamp and task_audit::rules::audit_bounds. | task_audit::a_selection_reads_only_canonical_bounds
     pub fn bounds(&self, observed: u64) -> Result<(u64, u64), &'static str> {
         let canonical = |value: &str| {
             let seconds = layer2_core::seconds_from_rfc3339(value).ok_or("invalid_selection")?;
@@ -28,7 +28,7 @@ impl Selection {
         }
     }
 
-    // formal: blocked — The configuration lookup callback and serde_json decode the selection within the verified byte cap before checking its bounds. | task_audit::rules::audit_selection_input | task_audit::rules::audit_bounds
+    // formal: blocked — Decode the configured selection within the verified byte cap before checking its bounds. | Configuration lookup and serde_json | Decided by task_audit::rules::audit_selection_input and task_audit::rules::audit_bounds. | task_audit::configuration_cap_counts_utf8_bytes
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {

@@ -4,6 +4,7 @@ use super::{
         audit_legacy_evidence, audit_legacy_scan, audit_observed_evidence, audit_read_failure,
         audit_terminal_count, audit_terminal_turn, audit_undispatched, audit_verified_status,
         AuditEvidenceSource, AuditLogEvent, AuditReadError, AuditStatus, LegacyEvidence,
+        LegacyScan,
     },
     measure_evidence_read,
     report::update_count,
@@ -151,9 +152,26 @@ impl LegacyFold {
             evidence: CommandEvidence::new(command).ok(),
         }
     }
+
+    // formal: core — Drop the evidence for good after its first refused row. | task_audit::evidence_rules::audit_observed_evidence
+    fn observe(&mut self, entry: &AgentLogEntry, terminal: Option<u64>) {
+        if let Some(mut evidence) = self.evidence.take() {
+            self.count_terminal(terminal);
+            let observed = evidence.observe(entry);
+            self.evidence = audit_observed_evidence(Some(evidence), observed);
+        }
+    }
+
+    // formal: core — Count a terminal row only for the dispatched turn. | task_audit::evidence_rules::audit_terminal_count
+    fn count_terminal(&mut self, terminal: Option<u64>) {
+        update_count(
+            &mut self.terminals,
+            audit_terminal_count(self.turn_sequence, terminal),
+        );
+    }
 }
 
-// formal: core — Fold one complete scan for every command and drop the evidence of a command after its first refused row. | task_audit::evidence_rules::audit_observed_evidence
+// formal: core — Fold one scan for every command. A driver error refuses the sample, and any other end goes to every fold. | task_audit::evidence_rules::audit_legacy_scan
 async fn classify_legacy(
     port: &impl AuditEvidencePort,
     agent: &Agent,
@@ -167,28 +185,36 @@ async fn classify_legacy(
         .collect();
     let scan = port
         .scan_legacy(agent, session, |entry| {
-            let terminal = audit_terminal_turn(audit_log_event(&entry.kind));
-            for fold in &mut folds {
-                if let Some(mut evidence) = fold.evidence.take() {
-                    update_count(
-                        &mut fold.terminals,
-                        audit_terminal_count(fold.turn_sequence, terminal),
-                    );
-                    let observed = evidence.observe(&entry);
-                    fold.evidence = audit_observed_evidence(Some(evidence), observed);
-                }
-            }
+            observe_row(&mut folds, &entry);
             Ok(())
         })
         .await;
     let scan = audit_legacy_scan(scan)?;
     for ((index, command), fold) in commands.iter().zip(folds) {
-        entries[*index].result = match audit_legacy_evidence(fold.evidence, scan, fold.terminals) {
-            LegacyEvidence::Classify(label) => label,
-            LegacyEvidence::Verify(evidence) => classify(&evidence, command, agent),
-        };
+        entries[*index].result = classify_fold(fold, scan, command, agent);
     }
     Ok(())
+}
+
+// formal: core — Give every fold the same row and the turn that the row ends. | task_audit::evidence_rules::audit_terminal_turn
+fn observe_row(folds: &mut [LegacyFold], entry: &AgentLogEntry) {
+    let terminal = audit_terminal_turn(audit_log_event(&entry.kind));
+    for fold in folds {
+        fold.observe(entry, terminal);
+    }
+}
+
+// formal: core — Select the label of an unusable fold, or verify its retained evidence. | task_audit::evidence_rules::audit_legacy_evidence
+fn classify_fold(
+    fold: LegacyFold,
+    scan: LegacyScan,
+    command: &AdmittedAgentCommand,
+    agent: &Agent,
+) -> &'static str {
+    match audit_legacy_evidence(fold.evidence, scan, fold.terminals) {
+        LegacyEvidence::Classify(label) => label,
+        LegacyEvidence::Verify(evidence) => classify(&evidence, command, agent),
+    }
 }
 
 // formal: no decision — Project typed log kinds and their sequence fields into the audit vocabulary.

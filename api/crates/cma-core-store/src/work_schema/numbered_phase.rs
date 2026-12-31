@@ -23,7 +23,7 @@ pub struct SandboxPhaseContext<'a, Q> {
     pub quiescence_target: &'a Q,
 }
 
-// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags.
+// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags. | numbered_phase::exact_integer_keeps_the_supplied_field_and_both_signed_types
 pub fn exact_integer(field: &str) -> Document {
     render_type_guard(integer_type_guard(field))
 }
@@ -38,7 +38,7 @@ fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     doc! { (guard.comparison): [field_type, accepted] }
 }
 
-// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions.
+// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,

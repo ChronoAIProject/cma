@@ -27,7 +27,7 @@ struct Report<'a> {
 }
 
 impl<'a> Timing<'a> {
-    // formal: blocked — tokio::time::Instant initializes the optional timed claim only when one exists.
+    // formal: blocked — tokio::time::Instant initializes the optional timed claim only when one exists. | conversation_interrupt_timing::an_unfinished_interrupt_reports_its_outcome_and_stage_times
     pub fn new(claim: Option<&'a CommandClaim>) -> Self {
         let Some(claim) = claim else {
             return Self(None);
@@ -63,7 +63,7 @@ impl<'a> Timing<'a> {
         }
     }
 
-    // formal: blocked — layer2_core::sandbox::store::SandboxStoreError supplies the completion category for telemetry.
+    // formal: blocked — layer2_core::sandbox::store::SandboxStoreError supplies the completion category for telemetry. | conversation_interrupt_timing::an_unfinished_interrupt_reports_its_outcome_and_stage_times
     pub fn finish<T>(&mut self, result: &Result<T, SandboxStoreError>) {
         if let Some(report) = self.0.as_mut() {
             report.outcome = match result {
@@ -78,7 +78,7 @@ impl<'a> Timing<'a> {
 }
 
 impl Report<'_> {
-    // formal: blocked — tokio::time::Instant computes time elapsed in the current stage.
+    // formal: blocked — tokio::time::Instant computes time elapsed in the current stage. | conversation_interrupt_timing::an_unfinished_interrupt_reports_its_outcome_and_stage_times
     fn advance(&mut self) {
         let now = Instant::now();
         self.elapsed[self.stage as usize] += now - self.since;
