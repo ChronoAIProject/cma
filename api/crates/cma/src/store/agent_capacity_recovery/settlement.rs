@@ -264,7 +264,7 @@ async fn persist(
         .request
         .key()
         .map_err(|_| SandboxStoreError::Conflict)?;
-    let prior = records::read(store, &key, context.agent, scope)
+    let prior = records::read(store.core(), &key, context.agent, scope)
         .await?
         .ok_or(SandboxStoreError::Conflict)?;
     if prior.work != *work {
@@ -288,7 +288,7 @@ async fn persist(
     )
     .await?;
     let filter = source::fence_filter_scoped(store, context.agent, scope).await?;
-    records::replace(store, &prior, &stored, scope).await?;
+    records::replace(store.core(), &prior, &stored, scope).await?;
     authority::require(authorized)?;
     writer_commit::persist(
         store,

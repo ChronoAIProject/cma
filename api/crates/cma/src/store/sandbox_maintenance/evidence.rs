@@ -100,7 +100,7 @@ pub(super) async fn capture_activities(
     scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
 ) -> Result<CapturedActivities, ApplyError> {
     use crate::store::agent_capacity_recovery::{lineage, source::capture_segmented_scoped};
-    let agents = lineage::agents(store, id, scope).await?;
+    let agents = lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
     CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
         Box::pin(async move {
             Ok(capture_segmented_scoped(store, agent, scope)

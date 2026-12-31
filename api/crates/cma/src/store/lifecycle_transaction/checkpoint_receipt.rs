@@ -49,9 +49,12 @@ pub(super) async fn capture(
             fence,
         });
     }
-    let workspaces =
-        crate::store::agent_capacity_recovery::lineage::workspaces(store, &current.id, scope)
-            .await?;
+    let workspaces = crate::store::agent_capacity_recovery::lineage::workspaces(
+        store.core(),
+        &current.id,
+        scope,
+    )
+    .await?;
     let mut workspace_fences = Vec::with_capacity(workspaces.len());
     for workspace in workspaces {
         let row = scope

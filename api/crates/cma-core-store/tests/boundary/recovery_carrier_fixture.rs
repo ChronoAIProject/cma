@@ -1,12 +1,13 @@
 //! Synthetic codec/receipt fixtures; these do not grant admission authority.
+use cma_core_store::agent_capacity_recovery::records::StoredRecovery;
 use layer2_core::sandbox::agent_capacity_recovery::state::{
     OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
 };
 use layer2_core::sandbox::{Agent, RuntimeBinding};
 use layer2_core::AgentId;
-pub(in crate::store) const NOW: &str = "2026-11-11T00:00:00Z";
+pub const NOW: &str = "2026-11-11T00:00:00Z";
 
-pub(in crate::store) fn work() -> RecoveryWork {
+pub fn work() -> RecoveryWork {
     let request = RecoveryRequest {
         agent_id: AgentId("carrier-fixture".into()),
         creation_key: "original-creation".into(),
@@ -49,7 +50,7 @@ pub(in crate::store) fn work() -> RecoveryWork {
     }
 }
 
-pub(in crate::store) fn agent() -> Agent {
+pub fn agent() -> Agent {
     // Metadata-only fixture; source capture and native handshake are not stubbed.
     serde_json::from_value(serde_json::json!({
         "id": "carrier-fixture", "worktree_id": "worktree", "workspace_id": "workspace",
@@ -70,6 +71,6 @@ pub(in crate::store) fn agent() -> Agent {
     .unwrap()
 }
 
-pub(in crate::store) fn stored() -> super::StoredRecovery {
-    super::StoredRecovery::new(&agent(), work(), &[], NOW).unwrap()
+pub fn stored() -> StoredRecovery {
+    StoredRecovery::new(&agent(), work(), &[], NOW).unwrap()
 }

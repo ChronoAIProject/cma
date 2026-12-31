@@ -120,11 +120,13 @@ async fn canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work
     let work = records::test_support::stored();
     let key = work.work.request.key().unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    records::insert(&store, &work, &mut scope).await.unwrap();
+    records::insert(store.core(), &work, &mut scope)
+        .await
+        .unwrap();
     scope.release().commit_transaction().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &agent, &mut scope)
+        records::read(store.core(), &key, &agent, &mut scope)
             .await
             .unwrap(),
         Some(work)

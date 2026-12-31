@@ -102,7 +102,7 @@ async fn capacity_transaction_absence_is_unknown_across_restart_and_claim_aborts
     );
     assert_eq!(reopened.agent_log(&agent.id, 0, 200).await.unwrap(), before);
     assert_eq!(
-        records::collection(&reopened)
+        records::collection(reopened.core())
             .count_documents(doc! {})
             .await
             .unwrap(),
@@ -129,7 +129,7 @@ async fn capacity_transaction_authority_change_refuses_even_absent_receipt_looku
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     assert_eq!(
-        records::collection(&store)
+        records::collection(store.core())
             .count_documents(doc! {})
             .await
             .unwrap(),

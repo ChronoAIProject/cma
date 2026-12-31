@@ -196,6 +196,9 @@ check = "exports"
 text = "Own the retained format-2 Agent capacity recovery schema and index definitions."
 items = [
     "agent_capacity_recovery",
+    "agent_capacity_recovery::lineage",
+    "agent_capacity_recovery::lineage::agents",
+    "agent_capacity_recovery::lineage::workspaces",
     "agent_capacity_recovery::COLLECTION",
     "agent_capacity_recovery::FORMAT2_SCHEMA",
     "agent_capacity_recovery::FORMAT2_INDEXES",
@@ -1089,6 +1092,7 @@ check = "exports"
 text = "Qualify the next retained capacity recovery carrier position."
 items = [
     "agent_capacity_recovery::carrier_replace",
+    "agent_capacity_recovery::carrier_replace::recovery_carrier_replaces",
     "agent_capacity_recovery::carrier_replace::recovery_carrier_can_replace",
     "agent_capacity_recovery::carrier_replace::CarrierPosition",
     "agent_capacity_recovery::carrier_replace::CarrierPosition::work_revision",
@@ -2164,6 +2168,16 @@ check = "exports"
 text = "Bind a capacity recovery request to its published result."
 items = [
     "agent_capacity_recovery::records",
+    "agent_capacity_recovery::records::StoredRecovery",
+    "agent_capacity_recovery::records::StoredRecovery::new",
+    "agent_capacity_recovery::records::StoredRecovery::result",
+    "agent_capacity_recovery::records::StoredRecovery::work",
+    "agent_capacity_recovery::records::collection",
+    "agent_capacity_recovery::records::decode",
+    "agent_capacity_recovery::records::encode",
+    "agent_capacity_recovery::records::insert",
+    "agent_capacity_recovery::records::read",
+    "agent_capacity_recovery::records::replace",
     "agent_capacity_recovery::records::invalid",
     "agent_capacity_recovery::records::shape",
     "agent_capacity_recovery::records::shape::validate",

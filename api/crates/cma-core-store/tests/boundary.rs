@@ -1187,6 +1187,21 @@ mod agent_log_transcript_header;
 #[path = "boundary/recovery_carrier_shape.rs"]
 mod recovery_carrier_shape;
 
+#[path = "boundary/recovery_carrier_fixture.rs"]
+mod recovery_carrier_fixture;
+
+#[path = "boundary/recovery_carrier.rs"]
+mod recovery_carrier;
+
+#[path = "boundary/recovery_carrier_store.rs"]
+mod recovery_carrier_store;
+
+#[path = "boundary/recovery_children.rs"]
+mod recovery_children;
+
+#[path = "boundary/mongo_peer.rs"]
+mod mongo_peer;
+
 #[path = "boundary/recovery_carrier_key.rs"]
 mod recovery_carrier_key;
 

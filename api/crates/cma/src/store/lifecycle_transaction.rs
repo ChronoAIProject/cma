@@ -235,8 +235,13 @@ async fn apply_fenced_lifecycle(
             super::work_publication::FenceError::Driver(error) => ApplyError::Driver(error),
         })?;
     let current = load_sandbox(store, &mutation.guard.sandbox_id, &mut scope).await?;
-    let agents =
-        super::agent_capacity_recovery::lineage::agents(store, &current.id, &mut scope).await?;
+    let agents = super::agent_capacity_recovery::lineage::agents(
+        store.core(),
+        &current.id,
+        &mut scope,
+        read_agent,
+    )
+    .await?;
     let segmented = scope
         .find_one(
             &store.agents,

@@ -14,6 +14,7 @@ pub mod checkpoint_source;
 pub mod commit_result;
 pub mod current_result;
 pub mod discovery;
+pub mod lineage;
 pub mod lineage_bounds;
 pub mod lineage_cursor;
 pub mod observations;

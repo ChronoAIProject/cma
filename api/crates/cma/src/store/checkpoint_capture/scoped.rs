@@ -16,7 +16,7 @@ pub(in crate::store) async fn validate_and_fence_begin_scoped(
     {
         return Ok(());
     }
-    let workspaces = lineage::workspaces(store, &current.id, scope)
+    let workspaces = lineage::workspaces(store.core(), &current.id, scope)
         .await
         .map_err(log_error)?;
     validate_checkpoint_capture_work(current, agents, &workspaces)

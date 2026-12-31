@@ -65,7 +65,7 @@ impl RecoveryService {
             // capacity-recovery publications in this exact snapshot.
             let has_recovery_work = scope
                 .find_projected(
-                    &records::collection(&self.store),
+                    &records::collection(self.store.core()),
                     doc! {"agent_id": id.as_str()},
                     doc! {"_id": 1},
                 )

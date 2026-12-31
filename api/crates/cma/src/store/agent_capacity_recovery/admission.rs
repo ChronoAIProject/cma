@@ -115,7 +115,7 @@ pub(in crate::store) async fn persist_admission(
     let filter = source::fence_filter_scoped(store, context.agent, scope).await?;
     // No user input or synthetic event is materialized. A carrier/parent/CAS
     // failure aborts the same transaction as the seal, successor and Publication.
-    records::insert(store, &stored, scope).await?;
+    records::insert(store.core(), &stored, scope).await?;
     authority::fence_parents(store, &current, scope)
         .await
         .inspect_err(|_error| {

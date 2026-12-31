@@ -36,7 +36,12 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let all = measure(
         "agent_rows",
-        lineage::agents(store, &current.id, &mut scope),
+        lineage::agents(
+            store.core(),
+            &current.id,
+            &mut scope,
+            crate::store::agents::read_agent,
+        ),
     )
     .await?;
     super::super::telemetry::agent_counts(&all);
