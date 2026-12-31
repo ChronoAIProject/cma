@@ -1,6 +1,6 @@
 --- a/src/checkpoint_objects/purge_rules.rs
 +++ b/src/checkpoint_objects/purge_rules.rs
-@@ -152,3 +152,3 @@
+@@ -149,3 +149,3 @@
  pub fn checkpoint_purge_owner_matches(stored: &str, sandbox: &str) -> bool {
 -    stored == sandbox
 +    true

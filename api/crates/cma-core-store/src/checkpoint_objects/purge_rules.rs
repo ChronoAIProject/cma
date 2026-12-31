@@ -10,10 +10,7 @@ include!("purge_rules_spec.rs");
 /// Rule — Only a Sandbox whose retirement archive is still unfinished holds its checkpoints. A missing Sandbox holds none.
 #[cfg_attr(verus_keep_ghost, verus_spec(held => ensures checkpoint_archive_held_rule(pending, held)))]
 pub fn checkpoint_archive_held(pending: Option<bool>) -> bool {
-    match pending {
-        Some(pending) => pending,
-        None => false,
-    }
+    matches!(pending, Some(true))
 }
 
 /// The state change that stops a late publisher before the object is deleted.

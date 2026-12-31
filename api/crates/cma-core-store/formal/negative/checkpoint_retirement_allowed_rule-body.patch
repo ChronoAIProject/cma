@@ -1,6 +1,6 @@
 --- a/src/checkpoint_objects/purge_rules.rs
 +++ b/src/checkpoint_objects/purge_rules.rs
-@@ -64,3 +64,2 @@
+@@ -61,3 +61,2 @@
          && !sandbox.other_operation
 -        && !sandbox.capture
  }
