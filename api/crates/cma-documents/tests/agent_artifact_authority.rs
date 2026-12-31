@@ -1,7 +1,26 @@
 use cma_documents::agent_artifact_authority::{
     check_artifact_publication_snapshot, check_artifact_publication_window,
-    permits_artifact_publication, ArtifactAuthorityError, ArtifactPublicationActor,
+    check_artifact_read_caller, permits_artifact_publication, ArtifactAuthorityError,
+    ArtifactPublicationActor,
 };
+
+#[test]
+fn artifact_read_authority_checks_the_complete_context() {
+    let caller = ("owner", &[1, 3, 5][..]);
+    assert_eq!(check_artifact_read_caller(caller, caller), Ok(()));
+    for context in [
+        ("other", caller.1),
+        ("owner", &[1, 3][..]),
+        ("owner", &[1, 3, 5, 7][..]),
+        ("owner", &[1, 5, 3][..]),
+        ("owner", &[1, 4, 5][..]),
+    ] {
+        assert_eq!(
+            check_artifact_read_caller(caller, context),
+            Err(ArtifactAuthorityError::Rejected)
+        );
+    }
+}
 
 #[test]
 fn artifact_publication_requires_a_direct_principal() {

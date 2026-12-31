@@ -2,7 +2,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
 use crate::agent_artifact_authority::{
-    artifact_caller_matches, check_artifact_publication_caller, ArtifactPublicationActor,
+    check_artifact_publication_caller, check_artifact_read_caller, ArtifactPublicationActor,
 };
 use crate::agent_artifact_policy::{
     lookup_bound_artifact, select_artifact_service_page, ArtifactPageReadFailure,
@@ -242,6 +242,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))?
     }
 
+    // formal: core — A supplied context must match the original caller before the access port is called. | agent_artifact_authority::check_artifact_read_caller
     async fn authorize(
         &self,
         caller: &Caller,
@@ -253,9 +254,14 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             agent_id: id.clone(),
         };
         if let Some(context) = context {
-            if !matches_context_caller(caller, self.access.caller(context)) {
-                return Err(AccessError::NotFound.into());
-            }
+            let context_caller = self.access.caller(context);
+            let caller_capabilities = caller_capability_tags(caller);
+            let context_capabilities = caller_capability_tags(context_caller);
+            check_artifact_read_caller(
+                (caller.subject.as_str(), &caller_capabilities),
+                (context_caller.subject.as_str(), &context_capabilities),
+            )
+            .map_err(|_| AccessError::NotFound)?;
             self.access
                 .authorize(
                     context,
@@ -295,14 +301,4 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
 // formal: no decision — Project every capability in the original set's iteration order.
 fn caller_capability_tags(caller: &Caller) -> Vec<isize> {
     caller.authorization.iter().map(|item| item as isize).collect()
-}
-
-// formal: core — Project both original Caller records for their complete comparison. | agent_artifact_authority::artifact_caller_matches
-fn matches_context_caller(caller: &Caller, context: &Caller) -> bool {
-    let caller_capabilities = caller_capability_tags(caller);
-    let context_capabilities = caller_capability_tags(context);
-    artifact_caller_matches(
-        (caller.subject.as_str(), &caller_capabilities),
-        (context.subject.as_str(), &context_capabilities),
-    )
 }

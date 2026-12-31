@@ -6,6 +6,18 @@ pub(crate) open spec fn artifact_caller_match_result(
     result <==> caller.0@ == context.0@ && caller.1@ == context.1@
 }
 
+pub open spec fn artifact_read_caller_result(
+    caller: (&str, &[isize]),
+    context: (&str, &[isize]),
+    result: Result<(), ArtifactAuthorityError<()>>,
+) -> bool {
+    result == if caller.0@ == context.0@ && caller.1@ == context.1@ {
+        Ok(())
+    } else {
+        Err(ArtifactAuthorityError::Rejected)
+    }
+}
+
 pub open spec fn artifact_authority_context_result(
     caller_matches: bool,
     valid_principal: bool,

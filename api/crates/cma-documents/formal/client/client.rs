@@ -3499,6 +3499,15 @@ pub fn check_artifact_caller_match(
     assert(accepted && !changed); // checks artifact_caller_match_result with check_artifact_caller_match in artifact_publication_requires_matching_direct_custody_after_valid_request
 }
 
+pub fn check_artifact_read_caller_contract(
+    caller: (&str, &[isize]),
+    context: (&str, &[isize]),
+) {
+    use crate::agent_artifact_authority::{check_artifact_read_caller, ArtifactAuthorityError};
+    let outcome = check_artifact_read_caller(caller, context);
+    assert(outcome == if caller.0@ == context.0@ && caller.1@ == context.1@ { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }); // checks artifact_read_caller_result with check_artifact_read_caller_contract in artifact_read_authority_checks_the_complete_context
+}
+
 pub fn check_artifact_publication_caller() {
     use crate::agent_artifact_authority::{check_artifact_publication_caller, ArtifactPublicationActor};
     let caller = ("alice", &[1isize, 2][..]);

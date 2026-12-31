@@ -70,6 +70,7 @@ items = [
     "agent_artifact_authority::ArtifactPublicationActor::Other",
     "agent_artifact_authority::check_artifact_publication_snapshot",
     "agent_artifact_authority::check_artifact_publication_window",
+    "agent_artifact_authority::check_artifact_read_caller",
     "agent_artifact_authority::permits_artifact_publication",
     "agent_artifact_envelope",
     "agent_artifact_envelope::ArtifactEnvelopeAgreement",

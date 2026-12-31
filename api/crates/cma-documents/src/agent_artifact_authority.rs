@@ -53,6 +53,19 @@ pub(crate) fn artifact_caller_matches(
     true
 }
 
+/// Rule — Authorize a contextual artifact read only for the identical subject and capability sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_read_caller_result(caller, context, result)))]
+pub fn check_artifact_read_caller(
+    caller: (&str, &[isize]),
+    context: (&str, &[isize]),
+) -> Result<(), ArtifactAuthorityError<()>> {
+    if artifact_caller_matches(caller, context) {
+        Ok(())
+    } else {
+        Err(ArtifactAuthorityError::Rejected)
+    }
+}
+
 /// Only a matching authenticated human or direct API subject may publish.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_authority_context_result(caller_matches, valid_principal, actor, caller_subject, result)))]
 pub fn permits_artifact_publication(
