@@ -46,4 +46,23 @@ pub open spec fn agent_lookup_before_admit_rule<S, C, R>(
     })
 }
 
+pub open spec fn agent_body_intake_rule<T, E, C, S>(
+    body: Result<T, E>, caller: Option<C>, service: Option<S>,
+    result: AgentBodyIntake<T, E, C, S>,
+) -> bool {
+    match result {
+        AgentBodyIntake::DecodeSucceeded(value) => body == Ok(value),
+        AgentBodyIntake::RefuseDecode(error) =>
+            body == Err(error) && (caller.is_none() || service.is_none()),
+        AgentBodyIntake::CheckStanding(error, original_caller, original_service) =>
+            body == Err(error) && caller == Some(original_caller)
+            && service == Some(original_service),
+    }
+}
+
+pub open spec fn agent_accepted_body_rule(message: bool, result: Option<bool>) -> bool {
+    &&& (message <==> result.is_some())
+    &&& (result.is_some() ==> result == Some(true))
+}
+
 }

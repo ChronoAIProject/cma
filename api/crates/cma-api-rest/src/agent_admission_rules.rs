@@ -68,3 +68,36 @@ pub fn agent_lookup_before_admit<S, C, R>(guard: &IdempotencyGuard<S, C, R>) -> 
         }
     )
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentBodyIntake<T, E, C, S> {
+    DecodeSucceeded(T),
+    RefuseDecode(E),
+    CheckStanding(E, C, S),
+}
+
+/// Before returning a decoder refusal, recheck opening standing when both inputs exist.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_body_intake_rule(body, caller, service, result)))]
+pub fn agent_body_intake<T, E, C, S>(
+    body: Result<T, E>,
+    caller: Option<C>,
+    service: Option<S>,
+) -> AgentBodyIntake<T, E, C, S> {
+    match body {
+        Ok(body) => AgentBodyIntake::DecodeSucceeded(body),
+        Err(error) => match (caller, service) {
+            (Some(caller), Some(service)) => AgentBodyIntake::CheckStanding(error, caller, service),
+            _ => AgentBodyIntake::RefuseDecode(error),
+        },
+    }
+}
+
+/// The immutable admission response has a queued body only for Message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_accepted_body_rule(message, result)))]
+pub fn agent_accepted_body(message: bool) -> Option<bool> {
+    if message {
+        Some(true)
+    } else {
+        None
+    }
+}

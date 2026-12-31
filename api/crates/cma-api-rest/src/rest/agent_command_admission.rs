@@ -27,8 +27,8 @@ use super::{
 };
 use crate::{
     agent_admission_rules::{
-        agent_command_step, agent_lookup_before_admit, agent_receipt_step, AgentCommandStep,
-        AgentReceiptStep,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_lookup_before_admit,
+        agent_receipt_step, AgentBodyIntake, AgentCommandStep, AgentReceiptStep,
     },
     identity_custody::{legacy_command_source, required_observation, LegacyCommandSource},
     AuthenticatedResourceCaller,
@@ -46,6 +46,7 @@ pub(super) struct AdmissionCaller<'a> {
     pub opening: Option<&'a OpeningAccountStanding>,
 }
 
+// formal: core — Recheck the original caller’s standing before reporting a decoder refusal. | agent_admission_rules::agent_body_intake
 pub(super) async fn with_body<T>(
     state: &AgentRoutesState,
     caller: AdmissionCaller<'_>,
@@ -55,22 +56,20 @@ pub(super) async fn with_body<T>(
     body: Result<RequestBody<T>, BodyProblem>,
     command: impl FnOnce(T) -> AgentCommand,
 ) -> Response {
-    let (body, fingerprint) = match body {
-        Ok(body) => body.into_parts(),
-        Err(error) => {
-            if let (Some(resource), Some(service)) =
-                (caller.resource.as_ref(), state.commands.as_ref())
-            {
+    let (body, fingerprint) =
+        match agent_body_intake(body, caller.resource.as_ref(), state.commands.as_ref()) {
+            AgentBodyIntake::DecodeSucceeded(body) => body.into_parts(),
+            AgentBodyIntake::RefuseDecode(error) => return error.into_response(),
+            AgentBodyIntake::CheckStanding(error, resource, service) => {
                 if let Err(standing_error) = service
                     .require_opening_standing(&resource.context.caller.subject, caller.opening)
                     .await
                 {
                     return admission_problem(CommandAdmissionError::Access(standing_error));
                 }
+                return error.into_response();
             }
-            return error.into_response();
-        }
-    };
+        };
     execute(
         state,
         caller,
@@ -372,17 +371,13 @@ fn legacy_key(operation: &str, key: &IdempotencyKey) -> String {
     )
 }
 
+// formal: core — Render the original immutable 202 body for the Message command tag. | agent_admission_rules::agent_accepted_body
 fn accepted(command: &AgentCommand) -> Response {
-    if matches!(command, AgentCommand::Message { .. }) {
+    match agent_accepted_body(matches!(command, AgentCommand::Message { .. })) {
         // This is the immutable admission outcome even if a worker finished
         // before the caller recovered its receipt.
-        (
-            StatusCode::ACCEPTED,
-            Json(InputAcceptedView { queued: true }),
-        )
-            .into_response()
-    } else {
-        StatusCode::ACCEPTED.into_response()
+        Some(queued) => (StatusCode::ACCEPTED, Json(InputAcceptedView { queued })).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
     }
 }
 

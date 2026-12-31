@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -98,3 +98,3 @@
+     if message {
+-        Some(true)
++        Some(false)
+     } else {

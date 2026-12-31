@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -88,3 +88,3 @@
+         Err(error) => match (caller, service) {
+-            (Some(caller), Some(service)) => AgentBodyIntake::CheckStanding(error, caller, service),
++            (Some(_), Some(_)) => AgentBodyIntake::RefuseDecode(error),
+             _ => AgentBodyIntake::RefuseDecode(error),

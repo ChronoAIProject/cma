@@ -1,7 +1,7 @@
 use cma_api_rest::{
     agent_admission_rules::{
-        agent_command_step, agent_lookup_before_admit, agent_receipt_step, AgentCommandStep,
-        AgentReceiptStep,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_lookup_before_admit,
+        agent_receipt_step, AgentBodyIntake, AgentCommandStep, AgentReceiptStep,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -56,6 +56,22 @@ pub fn check_agent_lookup_before_admit(store: u8, claim: u16) {
     let regular = agent_lookup_before_admit(&original);
     let no_key = agent_lookup_before_admit(&unkeyed);
     assert(!regular && !no_key);
+}
+
+pub fn check_agent_body_intake(body: u8, error: u16, caller: u32, service: u64) {
+    let check = agent_body_intake::<u8, _, _, _>(Err(error), Some(caller), Some(service));
+    assert(check == AgentBodyIntake::CheckStanding(error, caller, service)); // checks agent_body_intake_rule with agent_admission_client::check_agent_body_intake in legacy_agent_decode_refusal_checks_standing_only_with_both_inputs
+    let refusal = agent_body_intake::<u8, _, _, u64>(Err(error), Some(caller), None);
+    let decoded = agent_body_intake(Ok::<_, u16>(body), Some(caller), Some(service));
+    assert(refusal == AgentBodyIntake::RefuseDecode(error));
+    assert(decoded == AgentBodyIntake::DecodeSucceeded(body));
+}
+
+pub fn check_agent_accepted_body() {
+    let message = agent_accepted_body(true);
+    assert(message == Some(true)); // checks agent_accepted_body_rule with agent_admission_client::check_agent_accepted_body in legacy_agent_message_alone_has_the_original_queued_body
+    let control = agent_accepted_body(false);
+    assert(control.is_none());
 }
 
 }

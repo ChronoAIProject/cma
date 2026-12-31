@@ -2301,3 +2301,29 @@ fn legacy_agent_admission_looks_up_only_expired_replacements() {
         &IdempotencyGuard::<u8, u16, u32>::Unkeyed
     ));
 }
+
+#[test]
+fn legacy_agent_decode_refusal_checks_standing_only_with_both_inputs() {
+    use cma_api_rest::agent_admission_rules::{agent_body_intake, AgentBodyIntake};
+
+    assert!(matches!(
+        agent_body_intake::<u8, _, _, _>(Err("decode"), Some("original caller"), Some(17)),
+        AgentBodyIntake::CheckStanding("decode", "original caller", 17)
+    ));
+    assert!(matches!(
+        agent_body_intake::<u8, _, _, u8>(Err("decode"), Some("original caller"), None),
+        AgentBodyIntake::RefuseDecode("decode")
+    ));
+    assert!(matches!(
+        agent_body_intake::<_, &str, _, _>(Ok(31), Some("original caller"), Some(17)),
+        AgentBodyIntake::DecodeSucceeded(31)
+    ));
+}
+
+#[test]
+fn legacy_agent_message_alone_has_the_original_queued_body() {
+    use cma_api_rest::agent_admission_rules::agent_accepted_body;
+
+    assert_eq!(agent_accepted_body(true), Some(true));
+    assert_eq!(agent_accepted_body(false), None);
+}
