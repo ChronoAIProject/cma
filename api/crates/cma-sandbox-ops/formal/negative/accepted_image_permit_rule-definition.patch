@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_provider_replay_spec.rs
++++ b/src/worker/receiver_provider_replay_spec.rs
+@@ -7,3 +7,3 @@
+             && (observed == Confirmed::Applied(Some(value))
+-                || observed == Confirmed::Replayed(Some(value))),
++                || observed == Confirmed::Replayed(Some(value)) || observed is StaleFence),
+         None => observed == Confirmed::Applied(None) || observed == Confirmed::Replayed(None)

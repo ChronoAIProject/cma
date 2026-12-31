@@ -15,6 +15,8 @@ use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("receiver_provider_replay_spec.rs");
 
 // formal: blocked — Poll the rollback journal, detached Claim and retained Claim guard in the exact selected order. | Store futures | cold_rollback_step | receiver_provider_replay::cold_rollback_reads_stop_at_the_first_evidence_or_store_error
 pub async fn cold_rollback_evidence<E>(
@@ -42,7 +44,7 @@ pub async fn cold_rollback_evidence<E>(
     }
 }
 
-// formal: blocked — Read only the executing permit or the selected order of rollback permits. | Store futures | image_rollback_read, provider_permit_replay | receiver_provider_replay::image_replay_keeps_anchor_and_target_reads_in_order
+// formal: blocked — Read only the executing permit or the selected order of rollback permits. | Store futures | image_rollback_read, accepted_image_permit | receiver_provider_replay::image_replay_keeps_anchor_and_target_reads_in_order
 pub async fn read_image_replay<Permit, Error>(
     rollback: bool,
     forward: impl Future<Output = Result<Confirmed<Option<Permit>>, Error>>,
@@ -78,8 +80,9 @@ pub async fn read_image_replay<Permit, Error>(
     ))
 }
 
-// formal: blocked — Preserve the exact confirmed Store permit and image effect. | Runner confirmation and replay selector | provider_permit_replay | receiver_provider_replay::image_replay_keeps_the_selected_effect_and_exact_committed_permit
-fn accepted_image_permit<Permit>(
+// Rule — Preserve the selected image effect and its exact permit after a confirmed apply or replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accepted_image_permit_rule(effect, permit, result)))]
+pub fn accepted_image_permit<Permit>(
     effect: ImageUpdateEffect,
     permit: Confirmed<Option<Permit>>,
 ) -> Option<(ImageUpdateEffect, Permit)> {

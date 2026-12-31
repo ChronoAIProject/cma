@@ -2023,6 +2023,7 @@ items = [
     "worker::receiver_provider_replay",
     "worker::receiver_provider_replay::cold_rollback_evidence",
     "worker::receiver_provider_replay::read_image_replay",
+    "worker::receiver_provider_replay::accepted_image_permit",
     "worker::receiver_provider_replay::ProviderReplay",
     "worker::receiver_provider_replay::ProviderReplay::ColdAllocation",
     "worker::receiver_provider_replay::ProviderReplay::CreateRollback",

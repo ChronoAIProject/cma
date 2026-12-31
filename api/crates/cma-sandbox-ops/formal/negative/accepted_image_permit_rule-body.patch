@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_provider_replay.rs
++++ b/src/worker/receiver_provider_replay.rs
+@@ -90,3 +90,3 @@
+         Confirmed::Applied(permit) => ProviderPermit::Applied(permit),
+-        Confirmed::Replayed(permit) => ProviderPermit::Replayed(permit),
++        Confirmed::Replayed(_) => ProviderPermit::StaleFence,
+         Confirmed::StaleFence => ProviderPermit::StaleFence,
