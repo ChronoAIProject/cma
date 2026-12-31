@@ -50,6 +50,24 @@ pub open spec fn cleanup_members_retained_rule(
 pub open spec fn grouped_home_release_rule(count: usize, dispatched: bool, result: bool) -> bool {
     result == (count > 1 || dispatched)
 }
+pub open spec fn recorded_claims_agree_rule(
+    left: (&str, &str, Option<&str>), right: (&str, &str, Option<&str>), result: bool,
+) -> bool {
+    result <==> (left.0@ == right.0@ && left.1@ == right.1@
+        && (left.2 is Some && right.2 is Some ==> left.2.unwrap()@ == right.2.unwrap()@))
+}
+pub open spec fn historical_home_member_agrees(
+    receipt: (Option<&str>, &str, &str), member: (&str, &str, Option<&str>),
+) -> bool {
+    receipt.0 is Some && receipt.0.unwrap()@ == member.0@ ==>
+        member.1@ == receipt.1@ && (member.2 is Some ==> member.2.unwrap()@ == receipt.2@)
+}
+pub open spec fn historical_home_members_rule(
+    receipt: (Option<&str>, &str, &str), observed: &[(&str, &str, Option<&str>)], result: bool,
+) -> bool {
+    result <==> (forall|i: int| 0 <= i < observed.len()
+        ==> historical_home_member_agrees(receipt, #[trigger] observed@[i]))
+}
 pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, result: bool) -> bool {
     result == (canary.is_none() || canary == Some(Some((true, true))))
 }

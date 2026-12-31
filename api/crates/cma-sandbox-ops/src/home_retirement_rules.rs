@@ -110,6 +110,41 @@ pub fn grouped_home_release(count: usize, dispatched: bool) -> bool {
     count > 1 || dispatched
 }
 
+// Rule — Historical Claim records share their exact name and UID, and their member names agree whenever both are recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recorded_claims_agree_rule(left, right, result)))]
+pub fn recorded_claims_agree(
+    left: (&str, &str, Option<&str>),
+    right: (&str, &str, Option<&str>),
+) -> bool {
+    cleanup_claim_matches(left.0, left.1, left.2, right.0, right.1, right.2)
+        || cleanup_claim_matches(right.0, right.1, right.2, left.0, left.1, left.2)
+}
+
+// Rule — Every cleanup row named by the original Home receipt shares its member UID and any observed PVC UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_home_members_rule(receipt, observed, result)))]
+pub fn historical_home_members_agree(
+    receipt: (Option<&str>, &str, &str),
+    observed: &[(&str, &str, Option<&str>)],
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(),
+            forall|prior: int| 0 <= prior < index ==>
+                historical_home_member_agrees(receipt, #[trigger] observed@[prior]),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let member = observed[index];
+        if Some(member.0) == receipt.0
+            && !cleanup_member_matches(member.1, member.2, receipt.1, Some(receipt.2))
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 // Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_pool_matches_rule(canary, result)))]
 pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {

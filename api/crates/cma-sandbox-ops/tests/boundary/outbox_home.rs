@@ -13,6 +13,50 @@ use std::{
 };
 
 #[test]
+fn historical_native_home_keeps_recorded_identities() {
+    use cma_sandbox_ops::home_retirement_rules::{
+        historical_home_members_agree, recorded_claims_agree,
+    };
+
+    let partial = ("claim", "claim-uid", None);
+    let exact = ("claim", "claim-uid", Some("member"));
+    assert!(recorded_claims_agree(partial, exact));
+    assert!(recorded_claims_agree(exact, partial));
+    assert!(!recorded_claims_agree(
+        exact,
+        ("claim", "claim-uid", Some("other"))
+    ));
+    assert!(!recorded_claims_agree(partial, ("claim", "foreign", None)));
+    assert!(!recorded_claims_agree(
+        partial,
+        ("other", "claim-uid", None)
+    ));
+
+    let receipt = (Some("member"), "member-uid", "pvc-uid");
+    let unrelated = ("other", "foreign", Some("wrong-pvc"));
+    assert!(historical_home_members_agree(receipt, &[]));
+    assert!(historical_home_members_agree(
+        receipt,
+        &[unrelated, ("member", "member-uid", None)]
+    ));
+    assert!(!historical_home_members_agree(
+        receipt,
+        &[unrelated, ("member", "foreign", None)]
+    ));
+    assert!(!historical_home_members_agree(
+        receipt,
+        &[
+            ("member", "member-uid", Some("pvc-uid")),
+            ("member", "member-uid", Some("foreign"))
+        ]
+    ));
+    assert!(historical_home_members_agree(
+        (None, "member-uid", "pvc-uid"),
+        &[("member", "foreign", Some("wrong-pvc"))]
+    ));
+}
+
+#[test]
 fn migrated_home_runtime_rule() {
     let exact = ("original", "uid");
     assert!(migrated_home_runtime(exact, Some(exact), None, 3));

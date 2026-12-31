@@ -1,6 +1,7 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
 use cma_sandbox_ops::{
+    home_retirement_rules::{historical_home_members_agree, recorded_claims_agree},
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
         debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_origin_shard,
@@ -386,14 +387,25 @@ fn validate_native_home_identity(
             return Err(invalid());
         }
         if let Some(cleanup) = cleanup {
-            if cleanup.members.iter().any(|member| {
-                Some(&member.name) == origin.claim.sandbox_name.as_ref()
-                    && (member.uid != origin.sandbox_uid
-                        || member
-                            .pvc_uid
-                            .as_ref()
-                            .is_some_and(|uid| *uid != origin.pvc_uid))
-            }) {
+            let members = cleanup
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.name.as_str(),
+                        member.uid.as_str(),
+                        member.pvc_uid.as_deref(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if !historical_home_members_agree(
+                (
+                    origin.claim.sandbox_name.as_deref(),
+                    &origin.sandbox_uid,
+                    &origin.pvc_uid,
+                ),
+                &members,
+            ) {
                 return Err(invalid());
             }
         }
@@ -447,14 +459,12 @@ fn valid_native_label(value: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
+// formal: core — Borrow both exact identities from the original Adapter records. | cma_sandbox_ops::home_retirement_rules::recorded_claims_agree
 fn same_recorded_claim(left: &NativePoolClaim, right: &NativePoolClaim) -> bool {
-    left.name == right.name
-        && left.uid == right.uid
-        && left
-            .sandbox_name
-            .as_ref()
-            .zip(right.sandbox_name.as_ref())
-            .is_none_or(|(left, right)| left == right)
+    recorded_claims_agree(
+        (&left.name, &left.uid, left.sandbox_name.as_deref()),
+        (&right.name, &right.uid, right.sandbox_name.as_deref()),
+    )
 }
 
 pub(super) fn digest(value: &str) -> bool {

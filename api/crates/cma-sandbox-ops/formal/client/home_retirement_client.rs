@@ -43,6 +43,22 @@ pub fn check_cleanup_members_retained_rule() {
     let incomplete = cleanup_members_retained(&original, &[("first", "one", None)]);
     assert(complete && !incomplete); // checks cleanup_members_retained_rule with check_cleanup_members_retained_rule in outbox_home::cleanup_retains_original_claim_and_all_members
 }
+pub fn check_recorded_claims_agree_rule(left: (&str, &str, Option<&str>), right: (&str, &str, Option<&str>)) {
+    let actual = recorded_claims_agree(left, right);
+    let partial = ("claim", "uid", None);
+    let full = ("claim", "uid", Some("member"));
+    let learned = recorded_claims_agree(partial, full);
+    let older = recorded_claims_agree(full, partial);
+    let conflict = recorded_claims_agree(full, ("claim", "uid", Some("foreign")));
+    assert((actual ==> left.0@ == right.0@ && left.1@ == right.1@) && learned && older && !conflict); // checks recorded_claims_agree_rule with check_recorded_claims_agree_rule in outbox_home::historical_native_home_keeps_recorded_identities
+}
+pub fn check_historical_home_members_rule() {
+    let receipt = (Some("member"), "uid", "pvc");
+    let exact = historical_home_members_agree(receipt, &[("member", "uid", None)]);
+    let other = historical_home_members_agree(receipt, &[("other", "foreign", Some("other-pvc"))]);
+    let conflict = historical_home_members_agree(receipt, &[("member", "uid", None), ("member", "uid", Some("foreign"))]);
+    assert(exact && other && !conflict); // checks historical_home_members_rule with check_historical_home_members_rule in outbox_home::historical_native_home_keeps_recorded_identities
+}
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);
     assert(result ==> count > 1 || dispatched);
