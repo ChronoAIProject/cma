@@ -12,7 +12,7 @@ verus! {
         let last = granted(mixed, UseBindingConversations);
         let absent = granted(mixed, ConfigurePlatform);
         let present_in_empty = granted(empty, UseOwnSandboxes);
-        assert(membership == input@.contains(query) && first && last && !absent && !present_in_empty); // checks mask_for_iterator as authorization_grant_fold with check_authorization_grant_fold in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
+        assert(membership == input@.contains(query) && first && last && !absent && !present_in_empty); // checks mask_for_iterator as authorization_grant_fold with authorization_projection_client::check_authorization_grant_fold in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
     }
 
     pub fn check_authorization_occupied_prefix() {
@@ -54,7 +54,7 @@ verus! {
             }
         }
         let ghost prefix = mixed@;
-        assert(empty@.len() == 0 && prefix.contains(CreateSandbox) && prefix.contains(UseOwnSandboxes) // checks ordered_grant_values as authorization_occupied_prefix with check_authorization_occupied_prefix in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
+        assert(empty@.len() == 0 && prefix.contains(CreateSandbox) && prefix.contains(UseOwnSandboxes) // checks ordered_grant_values as authorization_occupied_prefix with authorization_projection_client::check_authorization_occupied_prefix in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
             && prefix.contains(UseBindingConversations) && !prefix.contains(ConfigurePlatform));
     }
     pub fn check_grant_slice_projection() {
@@ -82,7 +82,7 @@ verus! {
             assert(all[0] == CreateSandbox && create(CreateSandbox));
             all.lemma_filter_contains(create, 0);
         }
-        assert(none@.len() == 0 && one@.contains(CreateSandbox)); // checks grant_slice_rule as authorization_grant_slice with check_grant_slice_projection in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
+        assert(none@.len() == 0 && one@.contains(CreateSandbox)); // checks grant_slice_rule as authorization_grant_slice with authorization_projection_client::check_grant_slice_projection in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
     }
 
     pub fn check_complete_grant_projection() {
@@ -101,6 +101,6 @@ verus! {
             assert(ALL@[16] == UseBindingConversations && selected(UseBindingConversations));
             ALL@.lemma_filter_contains(selected, 16);
         }
-        assert(result@.contains(UseOwnSandboxes) && result@.contains(UseBindingConversations) && !result@.contains(CreateSandbox)); // checks capability_projection as authorization_complete_projection with check_complete_grant_projection in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
+        assert(result@.contains(UseOwnSandboxes) && result@.contains(UseBindingConversations) && !result@.contains(CreateSandbox)); // checks capability_projection as authorization_complete_projection with authorization_projection_client::check_complete_grant_projection in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
     }
 }
