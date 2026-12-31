@@ -31,4 +31,119 @@ pub open spec fn creation_unlinked_pending(until: i64, now: i64, result: bool) -
     result == (now < until)
 }
 
+pub open spec fn creation_lookup_matches_record(
+    claim: Option<&str>, requested: Option<&str>, stored: Option<&str>, result: bool,
+) -> bool {
+    result == (claim is None && (requested matches Some(id) ==>
+        (stored matches Some(operation) && operation@ == id@)))
+}
+
+pub open spec fn creation_requested_identifier_matches(
+    requested: Option<&str>, stored: Option<&str>, result: bool,
+) -> bool {
+    result == (requested matches Some(id) ==> (stored matches Some(actual) && id@ == actual@))
+}
+
+pub open spec fn creation_lookup_allows_coverage(
+    claim: Option<&str>, requested: Option<&str>, result: bool,
+) -> bool {
+    !result == (claim is Some || requested is Some)
+}
+
+pub open spec fn creation_legacy_origin(
+    owner: &str, operation: &str, origin: RetainedCreationOrigin,
+    saved_sandbox_id: Option<&str>, result: Option<&str>,
+) -> bool {
+    let bound = creation_sandbox_id(origin.sandbox_id, true)
+        && origin.owner@ == owner@ && origin.kind@ == "lifecycle"@
+        && origin.operation@ == operation@
+        && (saved_sandbox_id matches Some(saved) ==> saved@ == origin.sandbox_id@);
+    result == if bound { Some(origin.sandbox_id) } else { None }
+}
+
+#[verifier::prophetic]
+pub open spec fn creation_owner_day_coverage<F: FnOnce() -> Option<u64>>(
+    day: i64, status: Option<&str>, request_seconds: F, result: Option<bool>,
+) -> bool {
+    match status {
+        None => result is None,
+        Some(value) if value@ != "completed"@ => result == Some(false),
+        Some(_) => exists |observed: Option<u64>| #[trigger] request_seconds.ensures((), observed)
+            && match observed {
+                Some(seconds) => result == Some(day as int > seconds as int / 86_400),
+                None => result is None,
+            },
+    }
+}
+
+pub open spec fn creation_legacy_receipt(
+    observed: RetainedReceipt, result: Option<Option<&[u8]>>,
+) -> bool {
+    match observed {
+        RetainedReceipt::Absent => result == Some(None),
+        RetainedReceipt::Generic(bytes) if bytes@.len() <= 65_536 => result == Some(Some(bytes)),
+        _ => result is None,
+    }
+}
+
+pub open spec fn creation_legacy_claim_visible(
+    expired: Option<bool>, outcome: Option<&str>, retained: Option<bool>, result: Option<bool>,
+) -> bool {
+    let has_no_receipt = outcome matches Some(tag) && (tag@ == "null"@ || tag@ == "missing"@);
+    let has_retained_binary = outcome matches Some(tag) && tag@ == "binData"@
+        && retained == Some(true);
+    if expired == Some(true) {
+        result == Some(false)
+    } else if expired == Some(false) && (has_no_receipt || has_retained_binary) {
+        result == Some(true)
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn creation_has_no_existing_target(
+    sandbox_target: bool, workspace_target: bool, allowed: bool,
+) -> bool {
+    !allowed == (sandbox_target || workspace_target)
+}
+
+#[verifier::prophetic]
+pub open spec fn creation_legacy_absence<'a, F: FnOnce() -> Option<&'a str>>(
+    saved_sandbox: Option<&str>, status: F, result: Option<bool>,
+) -> bool {
+    if saved_sandbox.is_some() {
+        result == Some(false)
+    } else {
+        exists |observed: Option<&'a str>| #[trigger] status.ensures((), observed)
+            && match observed {
+                None => result is None,
+                Some(value) => result == Some(
+                    Set::empty().insert("queued"@).insert("running"@).insert("ready"@)
+                        .insert("waiting_for_connection"@).contains(value@)),
+            }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn creation_legacy_wire<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>, uses_wire: bool, deployment: &str, digest: &str,
+    read_fields: F, result: LegacyWireEvidence,
+) -> bool {
+    match envelope {
+        LegacyWireEnvelope::Malformed => result is Malformed,
+        LegacyWireEnvelope::Present(stored) if uses_wire => {
+            exists |observed: (Option<&'a str>, Option<&'a str>)|
+                #[trigger] read_fields.ensures((stored,), observed) && {
+                let same_deployment = observed.0 matches Some(value) && value@ == deployment@;
+                let same_digest = observed.1 matches Some(value) && value@ == digest@;
+                &&& ((result is Exact) <==> (same_deployment && same_digest))
+                &&& ((result is Malformed) <==> (observed.0.is_none()
+                    || (same_deployment && observed.1.is_none())))
+                &&& !(result is Unavailable)
+            }
+        },
+        _ => result is Unavailable,
+    }
+}
+
 }

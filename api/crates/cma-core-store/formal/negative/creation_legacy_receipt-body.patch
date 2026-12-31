@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -188,3 +188,3 @@
+         RetainedReceipt::Absent => Some(None),
+-        RetainedReceipt::Generic(bytes) if bytes.len() <= MAX_LEGACY_RECEIPT_BYTES as usize => {
++        RetainedReceipt::Generic(bytes) if bytes.len() < MAX_LEGACY_RECEIPT_BYTES as usize => {
+             Some(Some(bytes))

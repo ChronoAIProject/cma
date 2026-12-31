@@ -1,11 +1,10 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    linked_pending, permits_created, unlinked_pending, PendingEvidence,
+    linked_pending, lookup_allows_coverage, lookup_matches_record, permits_created,
+    retained_owner_day_coverage, unlinked_pending, PendingEvidence,
 };
 use contract::UnknownReason;
 use layer2_core::account_deletion::subject_hash;
-
-const SECONDS_PER_DAY: u64 = 86_400;
 
 impl CreationOutcomes {
     pub(super) async fn resolve(
@@ -51,14 +50,11 @@ impl CreationOutcomes {
         };
         let records = snapshot.collection(COLLECTION);
         if let Some(row) = Self::read_record(&records, identity, session).await? {
-            if query.claim_id.is_some() {
-                return Err(StatusCode::CONFLICT);
-            }
-            if query
-                .operation_id
-                .as_ref()
-                .is_some_and(|id| row.operation_id.as_ref() != Some(id))
-            {
+            if !lookup_matches_record(
+                query.claim_id.as_deref(),
+                query.operation_id.as_deref(),
+                row.operation_id.as_deref(),
+            ) {
                 return Err(StatusCode::CONFLICT);
             }
             return match row.state {
@@ -89,7 +85,7 @@ impl CreationOutcomes {
                 Evidence::Pending => Ok(unknown(UnknownReason::CoverageUnavailable)),
             };
         }
-        if query.claim_id.is_some() || query.operation_id.is_some() {
+        if !lookup_allows_coverage(query.claim_id.as_deref(), query.operation_id.as_deref()) {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
         }
         if self.is_closed(&records, &period, session).await?
@@ -161,14 +157,10 @@ pub(super) async fn owner_day_covered(
         .get_i64("document_schema_version")
         .map_err(unavailable)?;
     schema::require_current(version).map_err(unavailable)?;
-    if row.get_str("status").map_err(unavailable)? != "completed" {
-        return Ok(false);
-    }
-    let barrier_day =
-        layer2_core::seconds_from_rfc3339(row.get_str("requested_at").map_err(unavailable)?)
-            .and_then(|seconds| i64::try_from(seconds / SECONDS_PER_DAY).ok())
-            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(day > barrier_day)
+    retained_owner_day_coverage(day, row.get_str("status").ok(), || {
+        layer2_core::seconds_from_rfc3339(row.get_str("requested_at").ok()?)
+    })
+    .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 pub(super) fn unknown(reason: UnknownReason) -> Outcome {

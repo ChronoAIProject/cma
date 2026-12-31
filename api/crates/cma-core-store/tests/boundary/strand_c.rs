@@ -118,3 +118,262 @@ fn pending_evidence_uses_the_stored_status_or_live_lease() {
     assert!(!unlinked_pending(12, 12));
     assert!(!unlinked_pending(i64::MIN, i64::MAX));
 }
+
+#[test]
+fn durable_creation_lookup_requires_its_exact_operation() {
+    use cma_core_store::creation_evidence::lookup_matches_record;
+
+    assert!(lookup_matches_record(None, None, None));
+    assert!(lookup_matches_record(None, None, Some("operation-a")));
+    assert!(lookup_matches_record(
+        None,
+        Some("operation-a"),
+        Some("operation-a"),
+    ));
+    assert!(!lookup_matches_record(
+        None,
+        Some("operation-a"),
+        Some("operation-b"),
+    ));
+    assert!(!lookup_matches_record(None, Some("operation-a"), None));
+    assert!(!lookup_matches_record(
+        Some(""),
+        Some("operation-a"),
+        Some("operation-a"),
+    ));
+}
+
+#[test]
+fn retained_creation_identifiers_match_exactly_when_supplied() {
+    use cma_core_store::creation_evidence::requested_identifier_matches;
+
+    assert!(requested_identifier_matches(None, Some("generation")));
+    assert!(requested_identifier_matches(None, None));
+    assert!(requested_identifier_matches(
+        Some("generation"),
+        Some("generation"),
+    ));
+    assert!(!requested_identifier_matches(Some("generation"), None));
+    assert!(!requested_identifier_matches(
+        Some("gen"),
+        Some("generation"),
+    ));
+    assert!(!requested_identifier_matches(
+        Some("generation-a"),
+        Some("generation-b"),
+    ));
+}
+
+#[test]
+fn missing_creation_evidence_uses_unscoped_coverage_only() {
+    use cma_core_store::creation_evidence::lookup_allows_coverage;
+
+    assert!(lookup_allows_coverage(None, None));
+    assert!(!lookup_allows_coverage(Some(""), None));
+    assert!(!lookup_allows_coverage(None, Some("operation-a")));
+    assert!(!lookup_allows_coverage(
+        Some("claim-a"),
+        Some("operation-a")
+    ));
+}
+
+#[test]
+fn retained_creation_requires_the_exact_sandbox_origin() {
+    use cma_core_store::creation_evidence::{legacy_creation_sandbox, RetainedCreationOrigin};
+
+    let resolve = |sandbox_id, owner, kind, operation, saved| {
+        legacy_creation_sandbox(
+            "owner-a",
+            "operation-b",
+            RetainedCreationOrigin {
+                sandbox_id,
+                owner,
+                kind,
+                operation,
+            },
+            saved,
+        )
+    };
+    assert_eq!(
+        resolve("sbx_a", "owner-a", "lifecycle", "operation-b", None),
+        Some("sbx_a")
+    );
+    assert_eq!(
+        resolve(
+            "sbx_a",
+            "owner-a",
+            "lifecycle",
+            "operation-b",
+            Some("sbx_a")
+        ),
+        Some("sbx_a")
+    );
+    for (sandbox_id, owner, kind, operation, saved) in [
+        ("invalid", "owner-a", "lifecycle", "operation-b", None),
+        ("sbx_a", "owner-b", "lifecycle", "operation-b", None),
+        ("sbx_a", "owner-a", "trigger", "operation-b", None),
+        ("sbx_a", "owner-a", "lifecycle", "operation-a", None),
+        (
+            "sbx_a",
+            "owner-a",
+            "lifecycle",
+            "operation-b",
+            Some("sbx_b"),
+        ),
+    ] {
+        assert_eq!(resolve(sandbox_id, owner, kind, operation, saved), None);
+    }
+}
+
+#[test]
+fn creation_day_coverage_refuses_the_erasure_day() {
+    use cma_core_store::creation_evidence::retained_owner_day_coverage;
+
+    assert_eq!(
+        retained_owner_day_coverage(2, None, || panic!("missing status reads time")),
+        None
+    );
+    assert_eq!(
+        retained_owner_day_coverage(2, Some("requested"), || panic!("pending row reads time")),
+        Some(false)
+    );
+    assert_eq!(
+        retained_owner_day_coverage(2, Some("completed"), || None),
+        None
+    );
+    for (day, seconds, covered) in [
+        (0, 0, false),
+        (1, 86_399, true),
+        (1, 86_400, false),
+        (1, 172_799, false),
+        (2, 172_799, true),
+        (213_503_982_334_601, u64::MAX, false),
+        (213_503_982_334_602, u64::MAX, true),
+    ] {
+        assert_eq!(
+            retained_owner_day_coverage(day, Some("completed"), || Some(seconds)),
+            Some(covered)
+        );
+    }
+}
+
+#[test]
+fn retained_creation_receipt_caps_the_original_bytes() {
+    use cma_core_store::creation_evidence::{legacy_receipt_bytes, RetainedReceipt};
+
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Absent), Some(None));
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Invalid), None);
+    assert_eq!(
+        legacy_receipt_bytes(RetainedReceipt::Generic(&[])),
+        Some(Some(&[][..]))
+    );
+    let mut bytes = vec![7; 65_536];
+    assert_eq!(
+        legacy_receipt_bytes(RetainedReceipt::Generic(&bytes)),
+        Some(Some(bytes.as_slice()))
+    );
+    bytes.push(11);
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Generic(&bytes)), None);
+}
+
+#[test]
+fn creation_claim_read_respects_expiry_and_binary_retention() {
+    use cma_core_store::creation_evidence::legacy_claim_visible;
+
+    assert_eq!(legacy_claim_visible(Some(true), None, None), Some(false));
+    assert_eq!(legacy_claim_visible(None, Some("missing"), None), None);
+    assert_eq!(legacy_claim_visible(Some(false), None, None), None);
+    for tag in ["null", "missing"] {
+        assert_eq!(
+            legacy_claim_visible(Some(false), Some(tag), None),
+            Some(true)
+        );
+    }
+    assert_eq!(
+        legacy_claim_visible(Some(false), Some("binData"), Some(true)),
+        Some(true)
+    );
+    for retained in [Some(false), None] {
+        assert_eq!(
+            legacy_claim_visible(Some(false), Some("binData"), retained),
+            None
+        );
+    }
+    assert_eq!(
+        legacy_claim_visible(Some(false), Some("string"), Some(true)),
+        None
+    );
+}
+
+#[test]
+fn retained_creation_requires_absent_targets() {
+    use cma_core_store::creation_evidence::has_no_existing_target;
+
+    assert!(has_no_existing_target(false, false));
+    assert!(!has_no_existing_target(true, false));
+    assert!(!has_no_existing_target(false, true));
+    assert!(!has_no_existing_target(true, true));
+}
+
+#[test]
+fn retained_creation_absence_preserves_live_or_recovery() {
+    use cma_core_store::creation_evidence::legacy_origin_absence;
+
+    assert_eq!(
+        legacy_origin_absence(Some("sbx_a"), || panic!("saved Sandbox reads status")),
+        Some(false)
+    );
+    assert_eq!(legacy_origin_absence(None, || None), None);
+    for status in ["queued", "running", "ready", "waiting_for_connection"] {
+        assert_eq!(legacy_origin_absence(None, || Some(status)), Some(true));
+    }
+    for status in ["failed", "settled", "Ready", ""] {
+        assert_eq!(legacy_origin_absence(None, || Some(status)), Some(false));
+    }
+}
+
+#[test]
+fn retained_creation_wire_preserves_refusal_precedence() {
+    use cma_core_store::creation_evidence::{
+        legacy_wire_evidence, LegacyWireEnvelope, LegacyWireEvidence,
+    };
+
+    let check = |envelope, uses_wire| {
+        legacy_wire_evidence(envelope, uses_wire, "deployment-a", "request-a", |record| {
+            record
+        })
+    };
+    use LegacyWireEnvelope::{Malformed, Missing, Present};
+    assert!(matches!(
+        check(Missing, true),
+        LegacyWireEvidence::Unavailable
+    ));
+    assert!(matches!(
+        check(Malformed, false),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((None, None)), false),
+        LegacyWireEvidence::Unavailable
+    ));
+    assert!(matches!(
+        check(Present((None, Some("request-b"))), true),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-b"), None)), true),
+        LegacyWireEvidence::Conflict
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), None)), true),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), Some("request-b"))), true),
+        LegacyWireEvidence::Conflict
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), Some("request-a"))), true),
+        LegacyWireEvidence::Exact
+    ));
+}

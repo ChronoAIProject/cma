@@ -1,0 +1,9 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -36,4 +36,4 @@
+ ) -> bool {
+-    result == (claim is None && (requested matches Some(id) ==>
+-        (stored matches Some(operation) && operation@ == id@)))
++    result == (requested matches Some(id) ==>
++        (stored matches Some(operation) && operation@ == id@))
+ }
