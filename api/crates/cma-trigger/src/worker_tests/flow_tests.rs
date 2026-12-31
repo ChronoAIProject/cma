@@ -277,6 +277,9 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
     assert_eq!(ready.state, LaunchState::Ready);
     calls.lock().unwrap().clear();
     let applied = harness.driver.calls().len();
+    let pause_reads = harness.driver.pause_reads();
+    assert!(pause_reads > 0);
+    harness.driver.set_paused(true);
     for (minute, failure) in [
         (
             3,
@@ -294,6 +297,7 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
             [WorkerCall::ReadAgent(agent.clone())]
         );
         assert_eq!(harness.driver.calls().len(), applied);
+        assert_eq!(harness.driver.pause_reads(), pause_reads);
         let current = harness.launch();
         assert_eq!(current.state, LaunchState::Ready);
         assert_eq!(current.ready_at, ready.ready_at);
@@ -312,5 +316,6 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
         [WorkerCall::ReadAgent(agent)]
     );
     assert_eq!(harness.driver.calls().len(), applied);
+    assert_eq!(harness.driver.pause_reads(), pause_reads);
     assert_eq!(harness.launch().state, LaunchState::Completed);
 }

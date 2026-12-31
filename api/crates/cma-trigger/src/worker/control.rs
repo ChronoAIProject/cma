@@ -6,8 +6,8 @@ use layer2_core::trigger_domain::{
 };
 
 use crate::rules::{
-    boundary_action, worker_assigned_resource, worker_reviving_sandbox_can_resume, BoundaryAction,
-    LaunchBlock, WorkerServiceRepair,
+    boundary_action, worker_assigned_resource, worker_reviving_sandbox_can_resume,
+    worker_should_read_pause_state, BoundaryAction, LaunchBlock, WorkerServiceRepair,
 };
 
 use super::driver::LaunchResourceError;
@@ -15,12 +15,13 @@ use super::support::{domain_error, resource_assignment, service_requirement_obse
 use super::{LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
+    // formal: core — Skip the pause read only for Ready monitoring, then apply the existing pause and block rules. | rules::worker_should_read_pause_state
     pub(super) async fn prepare_boundary(
         &self,
         launch: Launch,
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
-        if launch.state == LaunchState::Ready {
+        if !worker_should_read_pause_state(launch.state == LaunchState::Ready) {
             return Ok(Some(launch));
         }
         let paused = match self.resources.orchestration_paused().await {

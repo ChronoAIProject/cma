@@ -29,6 +29,7 @@ use cma_trigger::rules::{
     worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
     worker_frozen_revision_observation, FrozenRevisionObservation,
     worker_poll_delay_floor,
+    worker_should_read_pause_state,
     worker_source_launch_identity_matches,
     worker_existing_agent_origin, ExistingAgentOrigin, ExistingAgentOriginAction,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
@@ -199,6 +200,14 @@ pub fn check_worker_poll_delay_floor(ready: bool, configured: u64) {
     let exact = worker_poll_delay_floor(true, 30);
     assert(exact is None);
     assert((chosen is Some) == (ready && configured < 30));
+}
+
+pub fn check_worker_pause_observation(ready: bool) {
+    let monitoring = worker_should_read_pause_state(true);
+    let current = worker_should_read_pause_state(ready);
+    assert(!monitoring && (current ==> !ready)); // checks worker_pause_observation_result with check_worker_pause_observation in only_nonready_launches_read_the_orchestration_pause_switch
+    let progressing = worker_should_read_pause_state(false);
+    assert(progressing);
 }
 
 pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {

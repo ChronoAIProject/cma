@@ -478,6 +478,7 @@ items = [
     "rules::FrozenRevisionObservation::Refuse::0",
     "rules::worker_frozen_revision_observation",
     "rules::worker_poll_delay_floor",
+    "rules::worker_should_read_pause_state",
     "rules::SandboxRecoveryOperation",
     "rules::SandboxRecoveryOperation::Revive",
     "rules::SandboxRecoveryOperation::RepairServiceGrant",

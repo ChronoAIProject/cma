@@ -857,6 +857,11 @@ pub open spec fn worker_poll_delay_floor_result(
     &&& raise ==> floor == Some(30u64)
 }
 
+pub open spec fn worker_pause_observation_result(ready: bool, read: bool) -> bool {
+    &&& read ==> !ready
+    &&& !ready ==> read
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

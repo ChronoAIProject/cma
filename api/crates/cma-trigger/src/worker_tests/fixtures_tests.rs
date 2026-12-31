@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -296,6 +296,7 @@ pub(super) struct FakeDriver {
     revisions: Mutex<HashMap<String, TriggerRevision>>,
     contexts: Mutex<Vec<ResolvedTriggerProfiles>>,
     paused: AtomicBool,
+    pause_reads: AtomicUsize,
     requirements: Mutex<HashMap<ServiceId, ServiceRequirementState>>,
     sandboxes: Mutex<HashMap<SandboxId, Sandbox>>,
     workspaces: Mutex<HashMap<WorkspaceId, Workspace>>,
@@ -330,6 +331,7 @@ impl FakeDriver {
             revisions: Mutex::new(HashMap::new()),
             contexts: Mutex::new(Vec::new()),
             paused: AtomicBool::new(false),
+            pause_reads: AtomicUsize::new(0),
             requirements: Mutex::new(HashMap::new()),
             sandboxes: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
@@ -404,6 +406,10 @@ impl FakeDriver {
 
     pub(super) fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::SeqCst);
+    }
+
+    pub(super) fn pause_reads(&self) -> usize {
+        self.pause_reads.load(Ordering::SeqCst)
     }
 
     pub(super) fn set_requirement(&self, service: ServiceId, state: ServiceRequirementState) {
@@ -674,6 +680,7 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn orchestration_paused(&self) -> Result<bool, LaunchResourceError> {
+        self.pause_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.paused.load(Ordering::SeqCst))
     }
 

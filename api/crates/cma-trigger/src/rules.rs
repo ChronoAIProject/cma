@@ -2588,6 +2588,12 @@ pub fn worker_poll_delay_floor(ready: bool, configured_seconds: u64) -> Option<u
     }
 }
 
+// Rule — Ready Launches keep monitoring their admitted conversation without consulting the orchestration pause switch.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_pause_observation_result(ready, read)))]
+pub fn worker_should_read_pause_state(ready: bool) -> bool {
+    !ready
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {

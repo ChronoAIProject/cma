@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2593,3 +2593,3 @@
+ pub fn worker_should_read_pause_state(ready: bool) -> bool {
+-    !ready
++    ready
+ }
