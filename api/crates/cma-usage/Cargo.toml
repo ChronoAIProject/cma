@@ -2929,6 +2929,51 @@ items = [
     "allocated_inventory_rules::InventoryCandidate::Complete::0",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain allocated source identity and the ordered stream writes in the same transaction."
+items = [
+    "allocated_capture",
+    "allocated_capture::CaptureRequest",
+    "allocated_capture::CaptureRequest::namespace",
+    "allocated_capture::CaptureRequest::owner_issuer",
+    "allocated_capture::CaptureRequest::state",
+    "allocated_capture::CaptureRequest::event",
+    "allocated_capture::CaptureParent",
+    "allocated_capture::CaptureParent::fence_parent",
+    "allocated_capture::record",
+    "allocated_capture_rules",
+    "allocated_capture_rules::capture_link",
+    "allocated_capture_rules::capture_writes",
+    "allocated_capture_rules::capture_parent_fields",
+    "allocated_capture_rules::capture_key_fields",
+    "allocated_capture_rules::capture_resource_fields",
+    "allocated_capture_rules::capture_resources",
+    "allocated_capture_rules::CaptureLink",
+    "allocated_capture_rules::CaptureLink::previous",
+    "allocated_capture_rules::CaptureLink::gap",
+    "allocated_capture_rules::CaptureWrite",
+    "allocated_capture_rules::CaptureWrite::Source",
+    "allocated_capture_rules::CaptureWrite::StreamInsert",
+    "allocated_capture_rules::CaptureWrite::StreamReplace",
+    "allocated_capture_rules::CaptureWrite::CompletenessFence",
+    "allocated_capture_rules::CaptureWrites",
+    "allocated_capture_rules::CaptureWrites::steps",
+    "allocated_capture_rules::CaptureWrites::revision",
+    "allocated_capture_rules::CaptureWrites::ended",
+    "allocated_capture_rules::CaptureParentFields",
+    "allocated_capture_rules::CaptureParentFields::sandbox",
+    "allocated_capture_rules::CaptureParentFields::owner",
+    "allocated_capture_rules::CaptureParentFields::namespace",
+    "allocated_capture_rules::CaptureParentFields::issuer",
+    "allocated_capture_rules::CaptureHome",
+    "allocated_capture_rules::CaptureHome::released",
+    "allocated_capture_rules::CaptureHome::receipt",
+    "allocated_capture_rules::CaptureResources",
+    "allocated_capture_rules::CaptureResources::retained",
+    "allocated_capture_rules::CaptureResources::successor",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

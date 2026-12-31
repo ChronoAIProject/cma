@@ -6,19 +6,18 @@ use super::super::{
     },
 };
 use super::{
-    records::{encode, hash, number, Captured, ResourceSnapshot, Stream},
+    records::{ResourceSnapshot, Stream},
     *,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
+    allocated_capture::{self, CaptureParent, CaptureRequest},
+    allocated_capture_rules::{capture_resource_fields, CaptureHome, CaptureParentFields},
     allocated_inventory::{self, InventoryCheckpoint, InventoryRequest},
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
-    allocated_stream_records::{load_allocated_stream, AllocatedStreamStoreError},
-    allocated_stream_rules::allocated_resource_receipt,
 };
 use layer2_core::{
-    operation_keys::DeterministicKeyTree,
     sandbox::Sandbox,
     sandbox_usage::{SandboxUsage, UsageEvent},
 };
@@ -198,24 +197,20 @@ impl MongoSandboxStore {
     }
 }
 
-impl CaptureStore {
-    pub(in crate::store) async fn record(
+#[async_trait::async_trait]
+impl CaptureParent for CaptureStore {
+    // formal: core — Pass the proved identity fields through the original parent MongoDB fence and return its match count. | allocated_capture_rules::capture_parent_fields
+    async fn fence_parent(
         &self,
         session: &mut ClientSession,
-        state: &SandboxUsage,
-        event: &UsageEvent,
-        sandbox: &layer2_core::sandbox::Sandbox,
-    ) -> Result<(), TransactionEventError> {
-        use TransactionEventError::{Domain, Driver};
-        layer2_core::sandbox_usage_evidence::project(event, event.started_at)
-            .map_err(|_| Domain(corrupt()))?;
-        let identity =
-            doc! {"namespace":&self.config.namespace,"owner_issuer":&self.config.owner_issuer};
-        let parent = self
+        fields: &CaptureParentFields<'_>,
+    ) -> Result<u64, mongodb::error::Error> {
+        let identity = doc! {"namespace":fields.namespace,"owner_issuer":fields.issuer};
+        let changed = self
             .collection("sandboxes")
             .update_one(
                 doc! {
-                    "_id":event.sandbox_id.as_str(), "owner":event.owner.as_str(),
+                    "_id":fields.sandbox,"owner":fields.owner,
                     "$or":[{"usage_capture_identity_v1":{"$exists":false}},
                         {"usage_capture_identity_v1":&identity}],
                 },
@@ -223,112 +218,60 @@ impl CaptureStore {
                 "$set":{"usage_capture_identity_v1":identity}},
             )
             .session(&mut *session)
-            .await
-            .map_err(Driver)?;
-        if parent.matched_count != 1 {
-            return Err(Domain(corrupt()));
-        }
-        let (mut stream, fresh) = self.stream(session, state, event).await?;
-        let capture = Captured {
-            stream_id: stream.id.clone(),
-            source: event.clone(),
-            previous_revision: (!fresh).then_some(stream.last_revision),
-            source_gap: !fresh
-                && (stream.last_revision.checked_add(1) != Some(event.revision)
-                    || stream.last_ended_at != event.started_at
-                    || matches!(
-                        event.kind,
-                        layer2_core::sandbox_usage::UsageEventKind::Baseline
-                    )),
-            tracking_started_at: state.tracking_started_at,
-            complete_lifecycle: state.complete_lifecycle,
-            resource: stream.resource.clone(),
-        };
-        let bytes = serde_json::to_vec(&capture).map_err(|_| Domain(corrupt()))?;
-        self.collection(CAPTURES)
-            .insert_one(doc! {
-                "_id":event.transaction_id(), "document_schema_version":1_i64,
-                "stream_id":&stream.id, "sandbox_id":event.sandbox_id.as_str(),
-                "owner":event.owner.as_str(), "revision":number(event.revision).map_err(Domain)?,
-                "source_digest":hash(&bytes), "record":encode(&capture).map_err(Domain)?,
-                "next_second":number(event.started_at).map_err(Domain)?, "complete":false,
-            })
-            .session(&mut *session)
-            .await
-            .map_err(Driver)?;
-        stream.last_revision = event.revision;
-        stream.last_ended_at = event.ended_at;
-        stream.resource = resource_snapshot(sandbox);
-        let document = records::stream_document(&stream).map_err(Domain)?;
-        if fresh {
-            self.collection(STREAMS)
-                .insert_one(document)
-                .session(&mut *session)
-                .await
-                .map_err(Driver)?;
-        } else {
-            let updated = self
-                .collection(STREAMS)
-                .replace_one(doc! {"_id":&stream.id}, document)
-                .session(&mut *session)
-                .await
-                .map_err(Driver)?;
-            if updated.matched_count != 1 {
-                return Err(Domain(corrupt()));
-            }
-        }
-        self.fence_completeness_source(session, &stream).await?;
-        Ok(())
+            .await?;
+        Ok(changed.matched_count)
     }
+}
 
-    // formal: core — Supply the original collection, transaction and deterministic ID derivation. | allocated_stream_records::load_allocated_stream
-    async fn stream(
+impl CaptureStore {
+    // formal: core — Record the original checkpoint source and current Sandbox snapshot in its existing session. | allocated_capture_rules::capture_link
+    pub(in crate::store) async fn record(
         &self,
         session: &mut ClientSession,
         state: &SandboxUsage,
         event: &UsageEvent,
-    ) -> Result<(Stream, bool), TransactionEventError> {
-        load_allocated_stream(
-            &self.collection(STREAMS),
+        sandbox: &Sandbox,
+    ) -> Result<(), TransactionEventError> {
+        allocated_capture::record(
+            self,
             session,
-            &self.config.namespace,
-            &self.config.owner_issuer,
-            state,
-            event,
-            || {
-                let identity = DeterministicKeyTree::new(
-                    event.sandbox_id.as_str(),
-                    &self.config.namespace,
-                    state.created_at,
-                );
-                (
-                    payload::billing_id(&identity, "allocated-stream", ""),
-                    payload::billing_id(&identity, "allocated-source", ""),
-                )
+            &CaptureRequest {
+                namespace: &self.config.namespace,
+                owner_issuer: &self.config.owner_issuer,
+                state,
+                event,
             },
+            &|| resource_snapshot(sandbox),
         )
         .await
         .map_err(|error| match error {
-            AllocatedStreamStoreError::Driver(error) => TransactionEventError::Driver(error),
-            AllocatedStreamStoreError::Corrupt(_) => TransactionEventError::Domain(corrupt()),
+            ProjectError::Driver(error) => TransactionEventError::Driver(error),
+            error => TransactionEventError::Domain(map_usage_transaction_error(error)),
         })
     }
 }
 
-// formal: core — Project Layer 2 fields after excluding a released home through the Usage rule. | allocated_stream_rules::allocated_resource_receipt
+// formal: core — Project the actual runtime and home fields into the proved resource selection. | allocated_capture_rules::capture_resource_fields
 pub(super) fn resource_snapshot(sandbox: &Sandbox) -> ResourceSnapshot {
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| allocated_resource_receipt(home.released, home.receipt.as_ref()));
-    ResourceSnapshot {
-        runtime_id: sandbox.runtime.as_ref().map(|r| r.runtime_id.clone()),
-        runtime_generation: sandbox
+    let fields = capture_resource_fields(
+        sandbox
             .runtime
             .as_ref()
-            .and_then(|r| r.provision_generation),
-        home_id: home.map(|h| h.volume_id.clone()),
-        home_generation: home.map(|h| h.storage_generation.clone()),
+            .map(|runtime| (runtime.runtime_id.as_str(), runtime.provision_generation)),
+        sandbox.lifecycle.home.as_ref().map(|home| CaptureHome {
+            released: home.released,
+            receipt: home.receipt.as_ref().map(|receipt| {
+                (
+                    receipt.volume_id.as_str(),
+                    receipt.storage_generation.as_str(),
+                )
+            }),
+        }),
+    );
+    ResourceSnapshot {
+        runtime_id: fields.runtime_id.map(str::to_owned),
+        runtime_generation: fields.runtime_generation,
+        home_id: fields.home_id.map(str::to_owned),
+        home_generation: fields.home_generation.map(str::to_owned),
     }
 }

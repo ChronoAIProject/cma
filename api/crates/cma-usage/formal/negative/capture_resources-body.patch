@@ -1,0 +1,7 @@
+--- a/src/allocated_capture_rules.rs
++++ b/src/allocated_capture_rules.rs
+@@ -149,2 +149,2 @@
+-        retained: previous,
+-        successor: current,
++        retained: current,
++        successor: previous,

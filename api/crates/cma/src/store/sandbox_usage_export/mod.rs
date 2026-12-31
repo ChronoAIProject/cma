@@ -1,5 +1,5 @@
 //! Retained source custody and bounded projection, independent of transport.
-mod capture;
+mod ports;
 mod completeness;
 pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
 mod delivery;
@@ -55,10 +55,7 @@ mod records {
         Stream::read(document).map_err(|_| corrupt())
     }
 
-    // formal: no decision — Give the Usage stream writer's error its existing CMA representation.
-    pub(super) fn stream_document(stream: &Stream) -> Result<Document, SandboxStoreError> {
-        stream.document().map_err(|_| corrupt())
-    }
+
 }
 pub(in crate::store) mod schema;
 

@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod allocated_capture_rules;
 mod allocated_evidence;
 pub mod allocated_inventory_rules;
 pub mod allocated_payload_rules;
@@ -120,6 +121,8 @@ pub use store::usage_reports::{
     MANIFEST_FIELD, ROWS,
 };
 
+#[cfg(feature = "reporting")]
+pub mod allocated_capture;
 #[cfg(feature = "reporting")]
 pub mod allocated_inventory;
 #[cfg(feature = "reporting")]

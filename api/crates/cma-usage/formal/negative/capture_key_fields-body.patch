@@ -1,0 +1,5 @@
+--- a/src/allocated_capture_rules.rs
++++ b/src/allocated_capture_rules.rs
+@@ -107,1 +107,1 @@
+-    (sandbox, namespace, created_at)
++    (namespace, sandbox, created_at)

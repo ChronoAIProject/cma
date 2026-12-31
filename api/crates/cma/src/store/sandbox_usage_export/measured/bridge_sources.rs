@@ -1,4 +1,4 @@
-use super::{super::capture::resource_snapshot, *};
+use super::{super::ports::resource_snapshot, *};
 use crate::store::{transaction_scope as tx, usage_reports::ReportingStore};
 use cma_usage::measured_bridge_storage::{self, BridgeError, BridgeSource};
 use layer2_core::{
