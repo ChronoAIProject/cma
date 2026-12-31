@@ -38,10 +38,9 @@ impl Sequences {
     /// Drop process-local state after the durable owner is gone.
     // formal: core — Remove the exact supplied resource key under the sequence mutex. | sequence::forgotten_resource
     pub fn forget(&self, resource_id: &str) {
-        self.issued
-            .lock()
-            .unwrap_or_else(|lock| lock.into_inner())
-            .remove(forgotten_resource(resource_id));
+        let mut issued = self.issued.lock().unwrap_or_else(|lock| lock.into_inner());
+        let key = forgotten_resource(resource_id);
+        issued.remove(key);
     }
 }
 
