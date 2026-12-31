@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -690,3 +690,3 @@
+     ToolIngress {
+-        parallel: 32,
++        parallel: 33,
+         waiting: 128,

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -376,3 +376,3 @@
+         &&& (reply.is_error <==> status is Denied || status is Failed)
+-        &&& reply.successor == if status is Failed { Some(id) } else { None }
++        &&& reply.successor == if status is Failed { None } else { None }
+         &&& match status {

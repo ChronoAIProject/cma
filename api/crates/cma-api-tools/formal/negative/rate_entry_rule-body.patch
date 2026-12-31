@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1002,3 +1002,3 @@
+     let (start, used) = match previous {
+-        Some((start, count)) => (start, Some(count)),
++        Some((start, count)) => (now, Some(count)),
+         None => (now, None),

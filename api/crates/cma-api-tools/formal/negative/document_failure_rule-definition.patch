@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -409,3 +409,3 @@
+         match error {
+-            DocumentFailure::Unavailable => "Save could not be confirmed. Retry the exact same request_key and content; do not claim the document was published."@,
++            DocumentFailure::Unavailable => "Save confirmed. Retry the exact same request_key and content; do not claim the document was published."@,
+             DocumentFailure::Conflict => "The document changed. Preserve the owner's newer edits; do not overwrite with an old revision."@,

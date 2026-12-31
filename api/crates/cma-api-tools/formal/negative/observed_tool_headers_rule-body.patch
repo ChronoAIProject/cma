@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -547,3 +547,3 @@
+         && match headers.protocol {
+-            Some(value) => value == MCP_PROTOCOL_VERSION,
++            Some(value) => value == "2024-11-05",
+             None => true,

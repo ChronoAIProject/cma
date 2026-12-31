@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -359,3 +359,3 @@
+         match name@ {
+-            value if value == "publish_document"@ => DocumentCall::Publish,
++            value if value == "publish_document_extra"@ => DocumentCall::Publish,
+             value if value == "update_document"@ => DocumentCall::Update,

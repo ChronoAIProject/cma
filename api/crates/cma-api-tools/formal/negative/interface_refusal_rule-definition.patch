@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -481,3 +481,3 @@
+     pub open spec fn interface_refusal_rule(interface: UnavailableInterface, refusal: InterfaceRefusal) -> bool {
+-        &&& refusal.status == 501
++        &&& (refusal.status == 501 || refusal.status == 503)
+         &&& refusal.problem@ == "interface-not-available"@

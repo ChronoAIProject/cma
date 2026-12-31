@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1117,3 +1117,3 @@
+     ))]
+-    while end > 0 && bytes[end - 1] == b'/' {
++    while end > 1 && bytes[end - 1] == b'/' {
+         end -= 1;

@@ -1,11 +1,10 @@
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) enum UnavailableReason {
-    AcceptTimeout,
-    AuthenticationUnavailable,
-}
+use crate::request_rules::availability_reason;
 
+pub(super) use crate::request_rules::UnavailableReason;
+
+// formal: no decision — Render the fixed unavailable response and store the supplied reason unchanged.
 pub(super) fn unavailable(reason: UnavailableReason) -> Response {
     let mut response = http_error(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -15,13 +14,11 @@ pub(super) fn unavailable(reason: UnavailableReason) -> Response {
     response
 }
 
+// formal: core — HTTP extensions supply the optional reason to the rule. The planned label is logged with the UUID inserted in the response. | request_rules::availability_reason
 pub(super) fn observe(response: &mut Response) {
-    let Some(reason) = response.extensions_mut().remove::<UnavailableReason>() else {
+    let observed = response.extensions_mut().remove::<UnavailableReason>();
+    let Some(reason) = availability_reason(observed) else {
         return;
-    };
-    let reason = match reason {
-        UnavailableReason::AcceptTimeout => "accept_timeout",
-        UnavailableReason::AuthenticationUnavailable => "authentication_unavailable",
     };
     let request_id = uuid::Uuid::new_v4().to_string();
     response.headers_mut().insert(

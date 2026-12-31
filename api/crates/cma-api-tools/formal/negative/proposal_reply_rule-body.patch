@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -809,3 +809,3 @@
+         ProposalStatus::Denied => (true, None, "The owner denied this request. Its outcome is permanent for this key. Do not automatically resubmit or infer approval."),
+-        ProposalStatus::Failed => (true, Some(id), "This attempt failed; reusing its request_key returns the same failure and does not restart it. If the owner asks to try again, submit next_request as a new pending attempt. If your tool schema supports retry_of, also pass next_request_retry_of as retry_of; otherwise the three-field next_request works with the original cached schema, without restarting the conversation. The failed record remains unchanged and fresh owner approval is required. Do not retry the service until CMA confirms the new access update."),
++        ProposalStatus::Failed => (true, None, "This attempt failed; reusing its request_key returns the same failure and does not restart it. If the owner asks to try again, submit next_request as a new pending attempt. If your tool schema supports retry_of, also pass next_request_retry_of as retry_of; otherwise the three-field next_request works with the original cached schema, without restarting the conversation. The failed record remains unchanged and fresh owner approval is required. Do not retry the service until CMA confirms the new access update."),
+     };

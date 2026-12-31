@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1096,3 +1096,3 @@
+         // RFC 9110 §15.6.2 defines 501 Not Implemented.
+-        status: 501,
++        status: 503,
+         problem: "interface-not-available",

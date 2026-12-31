@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -439,3 +439,3 @@
+     pub open spec fn document_instructions_rule(installed: bool, text: &str) -> Seq<char> {
+-        if installed { text@ } else { ""@ }
++        if !installed { text@ } else { ""@ }
+     }

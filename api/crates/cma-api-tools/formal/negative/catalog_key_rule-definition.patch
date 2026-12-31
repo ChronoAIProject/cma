@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -147,3 +147,3 @@
+     pub open spec fn catalog_key_rule(text: &str, allow_id_punctuation: bool) -> bool {
+-        1 <= text.spec_bytes().len() <= 128
++        1 <= text.spec_bytes().len() < 128
+             && (forall|i: int| 0 <= i < text@.len() ==> catalog_key_scalar(#[trigger] text@[i], allow_id_punctuation))

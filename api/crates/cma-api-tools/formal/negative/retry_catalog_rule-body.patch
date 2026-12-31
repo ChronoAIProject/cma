@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -674,3 +674,3 @@
+ pub fn retry_catalog(error: AccessErrorKind) -> bool {
+-    matches!(error, AccessErrorKind::Unavailable)
++    matches!(error, AccessErrorKind::Forbidden)
+ }

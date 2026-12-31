@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -493,3 +493,3 @@
+         &&& 0 <= end <= bytes.len()
+-        &&& (end > 0 ==> bytes[end - 1] != b'/')
++        &&& (end > 0 ==> bytes[end - 1] != b'/' || end == bytes.len())
+         &&& forall|i: int| end <= i < bytes.len() ==> #[trigger] bytes[i] == b'/'

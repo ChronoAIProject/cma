@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -985,3 +985,3 @@
+ pub fn show_recovery_action(action: RecoveryActionKind) -> bool {
+-    !matches!(action, RecoveryActionKind::Recheck)
++    !matches!(action, RecoveryActionKind::ManualReview)
+ }

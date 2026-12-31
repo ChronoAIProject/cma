@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -174,3 +174,3 @@
+     pub open spec fn guild_discovery_rule(configured: bool) -> bool {
+-        configured
++        !configured
+     }

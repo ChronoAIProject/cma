@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -394,3 +394,3 @@
+             QuestionOutcome::Conflict => result.status@ == "guild_question_conflict"@ && result.guidance@ == "This turn already requested a different question. End the turn."@,
+-            QuestionOutcome::Lost => result.status@ == "guild_run_lost"@ && result.guidance@ == "This run no longer holds the ticket. Stop work."@,
++            QuestionOutcome::Lost => result.status@ == "guild_question_pending"@ && result.guidance@ == "This run no longer holds the ticket. Stop work."@,
+             QuestionOutcome::Limit => result.status@ == "guild_question_limit"@ && result.guidance@ == "Guild refused the question at its limit. End the turn."@,

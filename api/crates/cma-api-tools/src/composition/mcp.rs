@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use axum::Router;
+use cma_api_rest::{InterfaceProfile, Operation};
 use layer2_core::{
     document_artifacts::DocumentService,
     guild_shares::work::GuildQuestionTool,
@@ -12,12 +13,9 @@ use layer2_core::{
     },
 };
 
-pub use cma_api_tools::mcp::ComputerRecoveryTools;
+pub use crate::mcp::{ComputerRecoveryTools, McpInterface};
 
-/// MCP profile used by the Agent Manager composition.
-pub struct McpInterface;
-
-use crate::{InterfaceProfile, Operation, TOOL_PROBLEMS};
+use super::TOOL_PROBLEMS;
 
 impl InterfaceProfile for McpInterface {
     // formal: no decision — Return the fixed mcp profile identifier.
@@ -31,26 +29,30 @@ impl InterfaceProfile for McpInterface {
     }
 }
 
+// formal: no decision — Forward the fixed public problem renderer to the MCP route builder.
 pub fn router() -> Router {
-    cma_api_tools::mcp::router(TOOL_PROBLEMS)
+    crate::mcp::router(TOOL_PROBLEMS)
 }
 
+// formal: no decision — Forward the supplied service ports in order with the fixed HTTP problem renderer.
 pub fn agent_access_router(
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
 ) -> Router {
-    cma_api_tools::mcp::agent_access_router(TOOL_PROBLEMS, auth, admission)
+    crate::mcp::agent_access_router(TOOL_PROBLEMS, auth, admission)
 }
 
+// formal: no decision — Forward the supplied service ports in order with the fixed HTTP problem renderer.
 pub fn agent_tools_router(
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<DocumentService>>,
     public_origin: &str,
 ) -> Router {
-    cma_api_tools::mcp::agent_tools_router(TOOL_PROBLEMS, auth, admission, documents, public_origin)
+    crate::mcp::agent_tools_router(TOOL_PROBLEMS, auth, admission, documents, public_origin)
 }
 
+// formal: no decision — Forward the supplied service ports in order with the fixed HTTP problem renderer.
 pub fn agent_delivery_tools_router(
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
@@ -58,7 +60,7 @@ pub fn agent_delivery_tools_router(
     deliverables: Option<Arc<AnswerDeliverableService>>,
     public_origin: &str,
 ) -> Router {
-    cma_api_tools::mcp::agent_delivery_tools_router(
+    crate::mcp::agent_delivery_tools_router(
         TOOL_PROBLEMS,
         auth,
         admission,
@@ -68,6 +70,7 @@ pub fn agent_delivery_tools_router(
     )
 }
 
+// formal: no decision — Forward the supplied service ports in order with the fixed HTTP problem renderer.
 pub fn agent_platform_tools_router(
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
@@ -77,7 +80,7 @@ pub fn agent_platform_tools_router(
     computer_recovery: Option<ComputerRecoveryTools>,
     questions: Option<Arc<dyn GuildQuestionTool>>,
 ) -> Router {
-    cma_api_tools::mcp::agent_platform_tools_router(
+    crate::mcp::agent_platform_tools_router(
         TOOL_PROBLEMS,
         auth,
         admission,
@@ -88,6 +91,3 @@ pub fn agent_platform_tools_router(
         questions,
     )
 }
-
-#[cfg(test)]
-mod tests;

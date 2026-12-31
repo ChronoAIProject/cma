@@ -647,7 +647,7 @@ name = "cma-api-tools"
 manifest = "api/crates/cma-api-tools/Cargo.toml"
 service = "agent-manager"
 layer = "api-protocol"
-allow = []
+allow = ["cma-api-rest"]
 
 [[packages]]
 id = "layer1-public"

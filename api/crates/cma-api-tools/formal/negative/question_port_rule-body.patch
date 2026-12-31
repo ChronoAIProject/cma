@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -913,3 +913,3 @@
+     match port {
+-        None => Err(QuestionOutcome::OutsideTurn),
++        None => Err(QuestionOutcome::Unavailable),
+         Some(service) => Ok(service),

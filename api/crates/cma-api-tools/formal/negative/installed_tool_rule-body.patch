@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -735,3 +735,3 @@
+     match port {
+-        Some(service) => Ok(service),
++        Some(_) => Err(MissingTool),
+         None => Err(MissingTool),

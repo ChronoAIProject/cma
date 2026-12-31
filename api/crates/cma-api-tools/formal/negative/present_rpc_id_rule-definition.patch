@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -343,3 +343,3 @@
+     pub open spec fn present_rpc_id_rule<T, E>(decoded: Result<T, E>) -> Result<Option<T>, E> {
+-        if decoded is Err { Err(decoded->Err_0) } else { Ok(Some(decoded->Ok_0)) }
++        if decoded is Err { Err(decoded->Err_0) } else { Ok(None) }
+     }

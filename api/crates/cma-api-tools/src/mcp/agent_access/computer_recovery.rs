@@ -1,4 +1,5 @@
 use super::*;
+use crate::request_rules::{recovery_call, show_recovery_action, RecoveryActionKind, RecoveryCall};
 use layer2_core::sandbox::{
     agent_access_tool::AgentAccessRequester,
     agent_environment::computer_recovery::ComputerRecoveryOwnerAuthority,
@@ -12,6 +13,7 @@ pub struct ComputerRecoveryTools {
     pub owner_authority: Arc<dyn ComputerRecoveryOwnerAuthority>,
 }
 
+// formal: no decision — Return the fixed computer recovery tool schema and annotations.
 pub(super) fn tool() -> Value {
     json!({
         "name":NAME,
@@ -22,6 +24,7 @@ pub(super) fn tool() -> Value {
     })
 }
 
+// formal: core — The recovery plan selects an installed service and empty arguments before the asynchronous capability read. | request_rules::recovery_call
 pub(super) async fn invoke(
     state: &AccessState,
     capability: &str,
@@ -29,12 +32,14 @@ pub(super) async fn invoke(
     id: Value,
     arguments: Value,
 ) -> Response {
-    let Some(recovery) = state.computer_recovery.as_ref() else {
-        return rpc_error(id, -32602, "Unknown tool");
+    let recovery = match recovery_call(
+        state.computer_recovery.as_ref(),
+        arguments.as_object().map(serde_json::Map::len),
+    ) {
+        RecoveryCall::Unknown => return rpc_error(id, -32602, "Unknown tool"),
+        RecoveryCall::InvalidArguments => return rpc_error(id, -32602, "Invalid tool arguments"),
+        RecoveryCall::Check(service) => service,
     };
-    if !arguments.as_object().is_some_and(serde_json::Map::is_empty) {
-        return rpc_error(id, -32602, "Invalid tool arguments");
-    }
     match recovery
         .service
         .describe_computer_for_agent(
@@ -63,6 +68,7 @@ pub(super) async fn invoke(
     }
 }
 
+// formal: core — Render the existing ordered service actions, excluding only the recheck instruction. | request_rules::show_recovery_action
 fn plan_text(
     plan: &layer2_core::sandbox::agent_environment::computer_recovery::ComputerRecoveryPlan,
 ) -> String {
@@ -70,10 +76,15 @@ fn plan_text(
         "This plan is scoped to the Agent owner. Browser Screen and Agent Browser tools are independent. The owner's current tab and permissions should agree with the action before use.\n",
     );
     for action in &plan.actions {
-        if matches!(
-            action.kind,
-            layer2_core::sandbox::agent_environment::computer_recovery::Action::Recheck
-        ) {
+        use layer2_core::sandbox::agent_environment::computer_recovery::Action;
+        let kind = match action.kind {
+            Action::OpenScreen => RecoveryActionKind::OpenScreen,
+            Action::EnableBrowser => RecoveryActionKind::EnableBrowser,
+            Action::TakeControl => RecoveryActionKind::TakeControl,
+            Action::Recheck => RecoveryActionKind::Recheck,
+            Action::ManualReview => RecoveryActionKind::ManualReview,
+        };
+        if !show_recovery_action(kind) {
             continue;
         }
         text.push_str(&format!(

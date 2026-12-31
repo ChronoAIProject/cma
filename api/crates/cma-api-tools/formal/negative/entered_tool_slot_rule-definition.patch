@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -339,3 +339,3 @@
+     pub open spec fn entered_tool_slot_rule<T, E, F>(acquired: Result<Result<T, E>, F>) -> Option<T> {
+-        if acquired is Ok && acquired->Ok_0 is Ok { Some(acquired->Ok_0->Ok_0) } else { None }
++        None
+     }

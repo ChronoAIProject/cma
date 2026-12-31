@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1059,3 +1059,3 @@
+         activity_items: true,
+-        client_tools: false,
++        client_tools: true,
+         cancel: true,

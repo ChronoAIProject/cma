@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -711,3 +711,3 @@
+     match decoded {
+-        Ok(value) => Ok(Some(value)),
++        Ok(_value) => Ok(None),
+         Err(error) => Err(error),

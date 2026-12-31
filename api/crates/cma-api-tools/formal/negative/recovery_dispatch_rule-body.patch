@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -563,3 +563,3 @@
+     if method == "tools/call" && matches!(name, Some(value) if value == RECOVERY_TOOL) {
+-        Some(10)
++        Some(11)
+     } else {

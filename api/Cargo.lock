@@ -609,6 +609,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "cma-api-rest",
  "futures-util",
  "layer2-core",
  "meteroid-utoipa",

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -606,3 +606,3 @@
+         is_document_tool_call(envelope.method, envelope.name),
+-        envelope.version == "2.0",
++        envelope.version == "1.0",
+         envelope.method.as_bytes().len(),

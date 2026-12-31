@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1025,3 +1025,3 @@
+         None => None,
+-        Some(UnavailableReason::AcceptTimeout) => Some("accept_timeout"),
++        Some(UnavailableReason::AcceptTimeout) => Some("authentication_unavailable"),
+         Some(UnavailableReason::AuthenticationUnavailable) => Some("authentication_unavailable"),

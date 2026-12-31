@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -373,3 +373,3 @@
+ pub fn is_guild_question_tool(name: &str) -> bool {
+-    name == "guild_ask"
++    name != "guild_ask"
+ }

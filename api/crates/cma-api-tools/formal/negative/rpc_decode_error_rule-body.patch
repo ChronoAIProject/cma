@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -726,3 +726,3 @@
+     match failure {
+-        RpcDecodeFailure::SyntaxOrEof => -32700,
++        RpcDecodeFailure::SyntaxOrEof => -32600,
+         RpcDecodeFailure::DataOrIo => -32600,

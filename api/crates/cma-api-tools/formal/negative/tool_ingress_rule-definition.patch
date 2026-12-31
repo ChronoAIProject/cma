@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -333,3 +333,3 @@
+     pub open spec fn tool_ingress_rule(limits: ToolIngress) -> bool {
+-        limits.parallel == 32 && limits.waiting == 128
++        limits.parallel == 33 && limits.waiting == 128
+             && limits.queue_seconds == 2 && limits.body_seconds == 5

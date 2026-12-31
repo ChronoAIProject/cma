@@ -1,13 +1,15 @@
 //! Agent Manager A2A composition.
 
-/// A2A profile used by the Agent Manager composition.
-pub struct A2aInterface;
+use cma_api_rest::{InterfaceProfile, Operation};
 
+pub use crate::a2a::A2aInterface;
+
+use super::TOOL_PROBLEMS;
+
+// formal: no decision — Forward the supplied public base with the fixed public problem renderer.
 pub fn router(public_base: &str) -> axum::Router {
-    cma_api_tools::a2a::router(public_base, crate::TOOL_PROBLEMS)
+    crate::a2a::router(public_base, TOOL_PROBLEMS)
 }
-
-use crate::{InterfaceProfile, Operation};
 
 impl InterfaceProfile for A2aInterface {
     // formal: no decision — Return the fixed a2a profile identifier.
@@ -20,6 +22,3 @@ impl InterfaceProfile for A2aInterface {
         &[]
     }
 }
-
-#[cfg(test)]
-mod tests;

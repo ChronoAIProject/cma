@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -347,3 +347,3 @@
+     pub open spec fn rpc_decode_error_rule(failure: RpcDecodeFailure, code: i32) -> bool {
+-        (failure is SyntaxOrEof && code == -32700) || (failure is DataOrIo && code == -32600)
++        (failure is SyntaxOrEof && code == -32600) || (failure is DataOrIo && code == -32600)
+     }

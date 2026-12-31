@@ -1,8 +1,8 @@
 use super::*;
 use crate::request_rules::{
-    access_request_refusal, admit_authenticated, checked_proposal, setup_rpc,
-    tool_discovery_sections, tool_request_id, tool_target, AccessRequestRefusal, AdmissionRefusal,
-    SetupRpc, ToolSection, ToolTarget, PROPOSAL_TOOL,
+    access_request_refusal, admit_authenticated, checked_proposal, platform_tool_sections,
+    setup_rpc, tool_request_id, tool_target, AccessRequestRefusal, AdmissionRefusal,
+    GuildDiscovery, SetupRpc, ToolSection, ToolTarget, PROPOSAL_TOOL,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
@@ -138,6 +138,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
     }
 }
 
+// formal: core — Render the static initialization response with the document guidance selected for the installed port. | request_rules::document_instructions
 pub(super) fn initialize_result(has_documents: bool) -> Value {
     json!({
         "protocolVersion": VERSION,
@@ -145,11 +146,12 @@ pub(super) fn initialize_result(has_documents: bool) -> Value {
         "capabilities": {"tools": {"listChanged": false}},
         "instructions": format!(
             "Use agent_key_scope_revision when a required NyxID service lacks permission. Reuse request_key only to recover or observe the same attempt. When status is failed and the owner asks to retry, submit the returned next_request as a new attempt; keep that new key on transport retries. Failed attempts retain their history and do not grant consent to a new attempt. Wait for owner approval and CMA confirmation before retrying the service. {}",
-            if has_documents { super::documents::INSTRUCTIONS } else { "" }
+            crate::request_rules::document_instructions(has_documents, super::documents::INSTRUCTIONS)
         ),
     })
 }
 
+// formal: core — JSON rendering appends the exact optional sections and the final Guild slot selected by platform_tool_sections. | request_rules::platform_tool_sections
 pub(super) fn tools_list(
     has_documents: bool,
     has_deliverables: bool,
@@ -159,11 +161,12 @@ pub(super) fn tools_list(
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
-    let sections = tool_discovery_sections(
+    let (sections, guild) = platform_tool_sections(
         has_documents,
         has_deliverables,
         has_computer_recovery,
         has_catalog,
+        has_questions,
     );
     for section in sections.into_iter().flatten() {
         match section {
@@ -173,7 +176,7 @@ pub(super) fn tools_list(
             ToolSection::Catalog => entries.push(super::catalog::tool()),
         }
     }
-    if has_questions {
+    if guild == GuildDiscovery::Append {
         entries.push(super::guild::tool());
     }
     tools
@@ -188,6 +191,7 @@ struct Call {
     _meta: Option<Value>,
 }
 
+// formal: no decision — Render the fixed owner-approval proposal schema.
 fn list() -> Value {
     json!({"tools":[{
         "name":TOOL,

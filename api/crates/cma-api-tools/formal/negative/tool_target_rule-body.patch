@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
 @@ -461,3 +461,3 @@
-     if name == "guild_ask" {
+     if is_guild_question_tool(name) {
 -        return ToolTarget::GuildQuestion;
 +        return ToolTarget::Unknown;
      }

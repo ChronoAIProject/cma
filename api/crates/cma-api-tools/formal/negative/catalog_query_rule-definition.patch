@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -137,3 +137,3 @@
+         &&& forall|i: int| 0 <= i < content.len() ==> !catalog_unsafe_scalar(#[trigger] content[i])
+-        &&& (limit is None || 1 <= limit->Some_0 <= 20)
++        &&& (limit is None || 1 <= limit->Some_0 <= 19)
+     }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -404,3 +404,3 @@
+     pub open spec fn question_port_rule<T>(port: Option<T>) -> Result<T, QuestionOutcome> {
+-        if port is None { Err(QuestionOutcome::OutsideTurn) } else { Ok(port->Some_0) }
++        if port is None { Err(QuestionOutcome::Unavailable) } else { Ok(port->Some_0) }
+     }

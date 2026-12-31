@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -160,3 +160,3 @@
+     pub open spec fn retry_catalog_rule(error: AccessErrorKind) -> bool {
+-        error == AccessErrorKind::Unavailable
++        error == AccessErrorKind::Forbidden
+     }

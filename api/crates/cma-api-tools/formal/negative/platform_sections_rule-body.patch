@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -522,3 +522,3 @@
+     let sections = tool_discovery_sections(docs, deliverable, recovery, catalog);
+-    let guild = if advertise_guild_question(questions) {
++    let guild = if !advertise_guild_question(questions) {
+         GuildDiscovery::Append

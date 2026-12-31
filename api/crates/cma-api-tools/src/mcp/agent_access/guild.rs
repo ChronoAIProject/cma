@@ -1,4 +1,5 @@
 use super::*;
+use crate::request_rules::{question_port, question_reply, QuestionOutcome};
 use layer2_core::{
     guild_shares::work::{GuildQuestionCaller, GuildQuestionError as Error},
     sandbox::agent_access_tool::AgentAccessRequester,
@@ -6,6 +7,7 @@ use layer2_core::{
 
 pub(super) const NAME: &str = "guild_ask";
 
+// formal: no decision — Render the fixed Guild question schema.
 pub(super) fn tool() -> Value {
     json!({
         "name":NAME, "title":"Ask the Guild ticket originator",
@@ -27,6 +29,7 @@ struct Arguments {
     question: String,
 }
 
+// formal: core — Serde decodes the arguments and the Guild trait receives the original caller. question_port and question_reply select the effect and the fixed public response. | request_rules::question_reply
 pub(super) async fn invoke(
     state: &AccessState,
     requester: AgentAccessRequester,
@@ -42,63 +45,29 @@ pub(super) async fn invoke(
         sandbox_id: requester.sandbox_id,
         conversation: requester.conversation,
     };
-    let outcome = match &state.questions {
-        Some(service) => {
-            service
-                .ask_question(&caller, &args.turn, &args.question)
-                .await
-        }
-        None => Err(Error::OutsideTurn),
+    let outcome = match question_port(state.questions.as_ref()) {
+        Err(outcome) => outcome,
+        Ok(service) => match service
+            .ask_question(&caller, &args.turn, &args.question)
+            .await
+        {
+            Ok(()) => QuestionOutcome::Posted,
+            Err(Error::OutsideTurn) => QuestionOutcome::OutsideTurn,
+            Err(Error::GrantEnded) => QuestionOutcome::GrantEnded,
+            Err(Error::Invalid) => QuestionOutcome::Invalid,
+            Err(Error::Conflict) => QuestionOutcome::Conflict,
+            Err(Error::Lost) => QuestionOutcome::Lost,
+            Err(Error::Limit) => QuestionOutcome::Limit,
+            Err(Error::Refused) => QuestionOutcome::Refused,
+            Err(Error::Screen) => QuestionOutcome::Screen,
+            Err(Error::Pending) => QuestionOutcome::Pending,
+            Err(Error::Unavailable) => QuestionOutcome::Unavailable,
+        },
     };
-    let (status, message) = match outcome {
-        Ok(()) => (
-            "posted",
-            "Question posted. End this turn now. CMA will wait for the answer.",
-        ),
-        Err(Error::OutsideTurn) => (
-            "guild_turn_required",
-            "guild_ask requires the current Guild task turn.",
-        ),
-        Err(Error::GrantEnded) => (
-            "guild_grant_ended",
-            "Permission to ask has ended. Stop work.",
-        ),
-        Err(Error::Invalid) => (
-            "guild_question_invalid",
-            "Provide one nonempty question of at most 4096 UTF-8 bytes.",
-        ),
-        Err(Error::Conflict) => (
-            "guild_question_conflict",
-            "This turn already requested a different question. End the turn.",
-        ),
-        Err(Error::Lost) => (
-            "guild_run_lost",
-            "This run no longer holds the ticket. Stop work.",
-        ),
-        Err(Error::Limit) => (
-            "guild_question_limit",
-            "Guild refused the question at its limit. End the turn.",
-        ),
-        Err(Error::Refused) => (
-            "guild_question_refused",
-            "The question could not be posted. End the turn.",
-        ),
-        Err(Error::Screen) => (
-            "guild_question_withheld",
-            "The question could not be screened. End the turn.",
-        ),
-        Err(Error::Pending) => (
-            "guild_question_pending",
-            "Delivery is unconfirmed. End this turn and let CMA check it.",
-        ),
-        Err(Error::Unavailable) => (
-            "guild_question_unavailable",
-            "Delivery is unknown. Retry only the identical call.",
-        ),
-    };
+    let reply = question_reply(outcome);
     result(
         id,
-        json!({"isError":outcome.is_err(),"structuredContent":{"status":status},
-        "content":[{"type":"text","text":message}]}),
+        json!({"isError":reply.is_error,"structuredContent":{"status":reply.status},
+        "content":[{"type":"text","text":reply.guidance}]}),
     )
 }

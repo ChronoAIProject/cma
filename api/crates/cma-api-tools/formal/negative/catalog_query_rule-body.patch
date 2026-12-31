@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -624,3 +624,3 @@
+ pub fn valid_catalog_query(text: &str, limit: Option<usize>) -> bool {
+-    if text.as_bytes().len() > 128 || !(1..=20).contains(&limit.unwrap_or(10)) {
++    if text.as_bytes().len() > 128 || !(1..=19).contains(&limit.unwrap_or(10)) {
+         return false;

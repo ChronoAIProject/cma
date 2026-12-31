@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -666,3 +666,3 @@
+         CatalogSelector::Query { text, limit } => valid_catalog_query(text, limit),
+-        CatalogSelector::Id(text) => valid_catalog_key(text, true),
++        CatalogSelector::Id(text) => valid_catalog_key(text, false),
+         CatalogSelector::Slug(text) => valid_catalog_key(text, false),

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -353,3 +353,3 @@
+             Ok(service) => port == Some(service),
+-            Err(error) => port is None && error == MissingTool,
++            Err(_) => port is None,
+         }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -473,3 +473,3 @@
+         &&& card.streaming && card.activity_items && card.cancel
+-        &&& !card.client_tools && !card.rich_input
++        &&& !card.rich_input
+         &&& card.binding@ == "/api/v1/cmaeg/bindings/{binding_id}"@

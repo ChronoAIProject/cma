@@ -2,58 +2,55 @@
 
 use axum::{
     extract::State,
-    http::{header, HeaderValue, StatusCode},
+    http::header,
     response::Response,
     routing::{any, get},
     Json, Router,
 };
 
-use crate::ProblemRenderer;
+use crate::{
+    request_rules::{agent_card_plan, public_base_end, UnavailableInterface},
+    unavailable_interface_response, ProblemRenderer,
+};
 
 #[derive(Debug, Default)]
 pub struct A2aInterface;
 
+// formal: core — Normalize the supplied public base at public_base_end, then mount the fixed Axum routes. | request_rules::public_base_end
 pub fn router(public_base: &str, problems: ProblemRenderer) -> Router {
+    // Removing only ASCII slash bytes preserves a UTF-8 boundary.
+    let end = public_base_end(public_base.as_bytes());
     Router::new()
         .route("/.well-known/agent-card.json", get(agent_card))
         .route("/api/v1/a2a", any(not_available))
-        .with_state((public_base.trim_end_matches('/').to_owned(), problems))
+        .with_state((public_base[..end].to_owned(), problems))
 }
+// formal: core — Axum state supplies the public base. The JSON object and cache header use the supplied card fields. | request_rules::agent_card_plan
 async fn agent_card(
     State((public_base, _)): State<(String, ProblemRenderer)>,
 ) -> impl axum::response::IntoResponse {
+    let card = agent_card_plan(&public_base, env!("CARGO_PKG_VERSION"));
     (
-        [(header::CACHE_CONTROL, "no-store")],
+        [(header::CACHE_CONTROL, card.cache_control)],
         Json(serde_json::json!({
-            "name": "CMA Codex provider",
-            "version": env!("CARGO_PKG_VERSION"),
-            "url": public_base,
+            "name": card.name,
+            "version": card.version,
+            "url": card.url,
             "capabilities": {
-                "streaming": true, "activity_items": true, "client_tools": false,
-                "cancel": true, "rich_input": false
+                "streaming": card.streaming, "activity_items": card.activity_items, "client_tools": card.client_tools,
+                "cancel": card.cancel, "rich_input": card.rich_input
             },
             "provider_contract": {
-                "binding": "/api/v1/cmaeg/bindings/{binding_id}",
-                "conversation": "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
-                "responses": "/api/v2/responses"
+                "binding": card.binding,
+                "conversation": card.conversation,
+                "responses": card.responses
             },
-            "authentication": { "schemes": ["bearer-agent-key"] }
+            "authentication": { "schemes": [card.scheme] }
         })),
     )
 }
 
+// formal: no decision — Render the fixed A2A refusal.
 async fn not_available(State((_, problems)): State<(String, ProblemRenderer)>) -> Response {
-    let status = StatusCode::NOT_IMPLEMENTED;
-    let mut body = (problems.document)(
-        status,
-        "interface-not-available",
-        "The a2a interface is not yet available.",
-        "interface_not_available",
-    );
-    body["interface"] = "a2a".into();
-    let mut response = (problems.response)(status, body);
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    unavailable_interface_response(problems, UnavailableInterface::A2a)
 }

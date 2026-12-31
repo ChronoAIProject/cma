@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -115,3 +115,3 @@
+             document_method_rule(envelope.method, envelope.name),
+-            envelope.version@ == "2.0"@,
++            envelope.version@ == "1.0"@,
+             envelope.method.spec_bytes().len() as usize,

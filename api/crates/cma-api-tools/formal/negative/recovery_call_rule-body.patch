@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -777,3 +777,3 @@
+         None => RecoveryCall::Unknown,
+-        Some(service) if members == Some(0) => RecoveryCall::Check(service),
++        Some(service) if members == Some(1) => RecoveryCall::Check(service),
+         Some(_) => RecoveryCall::InvalidArguments,

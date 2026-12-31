@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -421,3 +421,3 @@
+             DeliverableFailure::Inaccessible => result.0@ == "not_accessible"@ && result.1 == false && result.2@ == "The resource is not accessible to this Agent. Check the exact resource and the current Agent authority; do not probe other resources."@,
+-            DeliverableFailure::DependencyUnavailable => result.0@ == "verification_unavailable"@ && result.1 == true && result.2@ == "A verification dependency is temporarily unavailable. Wait before retrying the same resource with current authority."@,
++            DeliverableFailure::DependencyUnavailable => result.0@ == "verification_unavailable"@ && result.1 == false && result.2@ == "A verification dependency is temporarily unavailable. Wait before retrying the same resource with current authority."@,
+             DeliverableFailure::VerificationFailed => result.0@ == "verification_failed"@ && result.1 == false && result.2@ == "The resource could not be safely verified. Seek support with this reason code; do not include private paths, content or credentials."@,

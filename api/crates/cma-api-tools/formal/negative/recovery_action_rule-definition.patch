@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -435,3 +435,3 @@
+     pub open spec fn recovery_action_rule(action: RecoveryActionKind) -> bool {
+-        action is OpenScreen || action is EnableBrowser || action is TakeControl || action is ManualReview
++        action is OpenScreen || action is EnableBrowser || action is TakeControl || action is Recheck
+     }

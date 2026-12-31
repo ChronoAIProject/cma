@@ -18,9 +18,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::request_rules::{
-    accept_headers, authentication_refusal, capability_offset, classify_frame,
-    document_request_body_limit, is_document_tool_call, valid_rpc_id, AccessErrorKind, AuthRefusal,
-    Frame, HeaderRefusal, RpcId,
+    authentication_refusal, classify_rpc_envelope, document_request_body_limit, entered_tool_slot,
+    observed_tool_headers, present_rpc_id, recovery_dispatch_seconds, rpc_decode_error,
+    tool_ingress, AccessErrorKind, AuthRefusal, DecodedRpcId, Frame, HeaderRefusal,
+    RpcDecodeFailure, RpcEnvelope, ToolHeaders, MCP_PROTOCOL_VERSION,
 };
 use crate::ProblemRenderer;
 
@@ -35,13 +36,12 @@ mod limits;
 mod reply;
 #[cfg(test)]
 pub(crate) mod tests;
-pub(crate) const VERSION: &str = "2025-06-18";
+pub(crate) const VERSION: &str = MCP_PROTOCOL_VERSION;
 pub(crate) const BODY_LIMIT: usize =
     match document_request_body_limit(layer2_core::document_artifacts::MAX_DOCUMENT_BYTES) {
         Some(limit) => limit,
         None => panic!("MCP document request limit must fit in usize"),
     };
-const DEADLINE: Duration = Duration::from_secs(15);
 
 pub use computer_recovery::ComputerRecoveryTools;
 
@@ -63,6 +63,7 @@ struct AccessState {
 
 /// Mount outside human/browser authentication; the Agent bearer is deliberately
 /// accepted only by this capability-specific endpoint.
+// formal: no decision — Forward the original auth and admission ports to agent_tools_router with documents absent and an empty origin.
 pub fn agent_access_router(
     problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
@@ -73,6 +74,7 @@ pub fn agent_access_router(
 
 /// Runtime authority is confined to consent proposals and private documents
 /// authored by this exact Agent. It never conveys owner/share administration.
+// formal: no decision — Forward the original document port and origin to agent_delivery_tools_router with deliverables absent.
 pub fn agent_tools_router(
     problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
@@ -83,6 +85,7 @@ pub fn agent_tools_router(
     agent_delivery_tools_router(problems, auth, admission, documents, None, public_origin)
 }
 
+// formal: no decision — Forward the original documents, deliverables and origin to agent_platform_tools_router with recovery and Guild absent.
 pub fn agent_delivery_tools_router(
     problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
@@ -103,6 +106,11 @@ pub fn agent_delivery_tools_router(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the public router signature for existing composition callers."
+)]
+// formal: core — Axum route and Tokio semaphore construction install the supplied ports with platform_tool_sections and the selected limits. | request_rules::tool_ingress
 pub fn agent_platform_tools_router(
     problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
@@ -113,6 +121,7 @@ pub fn agent_platform_tools_router(
     computer_recovery: Option<ComputerRecoveryTools>,
     questions: Option<Arc<dyn GuildQuestionTool>>,
 ) -> Router {
+    let limits = tool_ingress();
     let initialize_result = dispatch::initialize_result(documents.is_some());
     let tools_list = dispatch::tools_list(
         documents.is_some(),
@@ -135,12 +144,13 @@ pub fn agent_platform_tools_router(
             public_origin: public_origin.trim_end_matches('/').to_owned(),
             initialize_result,
             tools_list,
-            concurrency: tokio::sync::Semaphore::new(32),
-            waiters: tokio::sync::Semaphore::new(128),
+            concurrency: tokio::sync::Semaphore::new(limits.parallel),
+            waiters: tokio::sync::Semaphore::new(limits.waiting),
             rate: limits::RateLimit::default(),
         }))
 }
 
+// formal: no decision — Run Axum middleware and install every fixed response header; diagnostics::observe owns tracing.
 async fn headers(request: Request, next: axum::middleware::Next) -> Response {
     let mut response = next.run(request).await;
     diagnostics::observe(&mut response);
@@ -160,15 +170,20 @@ async fn headers(request: Request, next: axum::middleware::Next) -> Response {
     response
 }
 
+// formal: core — Tokio Semaphore and timeout enforce the tool_ingress budgets, and the selected permit is held through accept. | request_rules::entered_tool_slot
 async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Response {
-    let deadline = tokio::time::Instant::now() + DEADLINE;
+    let limits = tool_ingress();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(limits.request_seconds);
     let Ok(waiter) = state.waiters.try_acquire() else {
         return busy();
     };
     // Queue before reading any body. Keep the original processing and memory bounds.
-    let Ok(Ok(_permit)) =
-        tokio::time::timeout(Duration::from_secs(2), state.concurrency.acquire()).await
-    else {
+    let acquired = tokio::time::timeout(
+        Duration::from_secs(limits.queue_seconds),
+        state.concurrency.acquire(),
+    )
+    .await;
+    let Some(_permit) = entered_tool_slot(acquired) else {
         return busy();
     };
     drop(waiter);
@@ -178,31 +193,38 @@ async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Resp
     }
 }
 
+// formal: core — Axum header and body reads, MIME parsing and Serde JSON supply the input; tool_ingress, rpc_decode_error, classify_rpc_envelope and recovery_dispatch_seconds select the remaining response and dispatch decisions. | request_rules::observed_tool_headers
 async fn accept(state: &AccessState, request: Request) -> Response {
     // This machine-only endpoint has no browser flow or cross-origin grants.
     let headers = request.headers();
     let mut protocols = headers.get_all("mcp-protocol-version").iter();
-    let protocol =
-        protocols.next().is_none_or(|value| value == VERSION) && protocols.next().is_none();
+    let protocol = protocols
+        .next()
+        .map(|value| value.to_str().unwrap_or_default());
     let mut authorizations = headers.get_all(header::AUTHORIZATION).iter();
     let authorization = authorizations
         .next()
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    let capability = capability_offset(authorization.as_bytes(), authorizations.next().is_some());
-    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
-    let json = types
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<mime::Mime>().ok())
-        .is_some_and(|value| value.type_() == mime::APPLICATION && value.subtype() == mime::JSON)
-        && types.next().is_none();
-    let offset = match accept_headers(
-        headers.contains_key(header::ORIGIN),
-        protocol,
-        capability,
-        json,
-    ) {
+    let header_decision = {
+        let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+        let media = types
+            .next()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<mime::Mime>().ok());
+        observed_tool_headers(ToolHeaders {
+            origin: headers.contains_key(header::ORIGIN),
+            protocol,
+            repeated_protocol: protocols.next().is_some(),
+            authorization: authorization.as_bytes(),
+            repeated_authorization: authorizations.next().is_some(),
+            media: media
+                .as_ref()
+                .map(|value| (value.type_().as_str(), value.subtype().as_str())),
+            repeated_media: types.next().is_some(),
+        })
+    };
+    let offset = match header_decision {
         Ok(offset) => offset,
         Err(HeaderRefusal::BrowserOrigin) => {
             return http_error(StatusCode::FORBIDDEN, "Browser origins are not accepted");
@@ -220,7 +242,7 @@ async fn accept(state: &AccessState, request: Request) -> Response {
     };
     let capability = zeroize::Zeroizing::new(authorization[offset..].to_owned());
     let bytes = match tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(tool_ingress().body_seconds),
         to_bytes(request.into_body(), BODY_LIMIT),
     )
     .await
@@ -239,34 +261,33 @@ async fn accept(state: &AccessState, request: Request) -> Response {
         Err(error) => {
             return rpc_error(
                 Value::Null,
-                if error.is_syntax() || error.is_eof() {
-                    -32700
-                } else {
-                    -32600
-                },
+                rpc_decode_error(match error.classify() {
+                    serde_json::error::Category::Syntax | serde_json::error::Category::Eof => {
+                        RpcDecodeFailure::SyntaxOrEof
+                    }
+                    serde_json::error::Category::Data | serde_json::error::Category::Io => {
+                        RpcDecodeFailure::DataOrIo
+                    }
+                }),
                 "Invalid JSON-RPC request",
             )
         }
     };
-    let document_call =
-        is_document_tool_call(&rpc.method, rpc.params.get("name").and_then(Value::as_str));
+    let name = rpc.params.get("name").and_then(Value::as_str);
     let id = match &rpc.id {
-        None => RpcId::Absent,
-        Some(Value::String(value)) => RpcId::Text {
-            bytes: value.len(),
-            has_control: value.len() <= 128 && value.chars().any(char::is_control),
-        },
-        Some(value) if value.is_i64() || value.is_u64() => RpcId::Integer,
-        Some(_) => RpcId::Other,
+        None => DecodedRpcId::Absent,
+        Some(Value::String(value)) => DecodedRpcId::Text(value),
+        Some(Value::Number(value)) if value.is_i64() || value.is_u64() => DecodedRpcId::Integer,
+        Some(_) => DecodedRpcId::Other,
     };
-    match classify_frame(
-        bytes.len(),
-        document_call,
-        rpc.jsonrpc == "2.0",
-        rpc.method.len(),
-        rpc.params.is_null() || rpc.params.is_object(),
-        valid_rpc_id(id),
-    ) {
+    match classify_rpc_envelope(RpcEnvelope {
+        bytes: bytes.len(),
+        version: &rpc.jsonrpc,
+        method: &rpc.method,
+        name,
+        params_object_or_null: matches!(rpc.params, Value::Null | Value::Object(_)),
+        id,
+    }) {
         Frame::Accepted => {}
         Frame::TooLarge => {
             return http_error(
@@ -278,12 +299,11 @@ async fn accept(state: &AccessState, request: Request) -> Response {
             return rpc_error(Value::Null, -32600, "Invalid JSON-RPC request");
         }
     }
-    let recovery = rpc.method == "tools/call"
-        && rpc.params.get("name").and_then(Value::as_str) == Some(computer_recovery::NAME);
+    let recovery_seconds = recovery_dispatch_seconds(&rpc.method, name);
     // Keep the dispatcher state out of the request future on both paths.
     let invocation = Box::pin(dispatch::invoke(state, &capability, rpc));
-    if recovery {
-        return match tokio::time::timeout(Duration::from_secs(10), invocation).await {
+    if let Some(seconds) = recovery_seconds {
+        return match tokio::time::timeout(Duration::from_secs(seconds), invocation).await {
             Ok(response) => response,
             Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
         };
@@ -301,19 +321,24 @@ struct Rpc {
     #[serde(default)]
     params: Value,
 }
+// formal: core — Serde decodes the value; present_rpc_id keeps null distinct from a missing field. | request_rules::present_rpc_id
 fn rpc_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
+    present_rpc_id(Value::deserialize(deserializer))
 }
 
+// formal: no decision — Encode the supplied JSON-RPC ID, error code and message.
 fn rpc_error(id: Value, code: i32, message: &'static str) -> Response {
     Json(json!({"jsonrpc":"2.0", "id":id, "error":{"code":code,"message":message}})).into_response()
 }
+// formal: no decision — Encode the supplied JSON-RPC ID and result.
 fn result(id: Value, result: Value) -> Response {
     Json(json!({"jsonrpc":"2.0", "id":id, "result":result})).into_response()
 }
+// formal: no decision — Encode the supplied HTTP status and message.
 fn http_error(status: StatusCode, message: &'static str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
 }
+// formal: no decision — Render the fixed invalid bearer response with its challenge.
 fn unauthorized() -> Response {
     let mut response = http_error(
         StatusCode::UNAUTHORIZED,
@@ -361,6 +386,7 @@ fn auth_error(problems: ProblemRenderer, error: AgentAccessError) -> Response {
         AuthRefusal::Invalid => unauthorized(),
     }
 }
+// formal: no decision — Render the fixed HTTP rate refusal with its retry interval.
 fn busy() -> Response {
     let mut response = http_error(
         StatusCode::TOO_MANY_REQUESTS,

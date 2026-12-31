@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -872,3 +872,3 @@
+         QuestionOutcome::Lost => (
+-            "guild_run_lost",
++            "guild_question_pending",
+             "This run no longer holds the ticket. Stop work.",

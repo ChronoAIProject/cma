@@ -2,7 +2,14 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
-pub mod a2a;
+pub mod a2a {
+    pub use cma_api_tools::composition::a2a::{router, A2aInterface};
+
+    #[cfg(test)]
+    use crate::InterfaceProfile;
+    #[cfg(test)]
+    mod tests;
+}
 #[cfg(not(test))]
 pub use cma_api_rest::agent_page;
 #[cfg(test)]
@@ -42,7 +49,17 @@ pub mod desktop_telemetry;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/durable_recovery.rs"]
 mod durable_recovery;
-pub mod mcp;
+pub mod mcp {
+    pub use cma_api_tools::composition::mcp::{
+        agent_access_router, agent_delivery_tools_router, agent_platform_tools_router,
+        agent_tools_router, router, ComputerRecoveryTools, McpInterface,
+    };
+
+    #[cfg(test)]
+    use crate::InterfaceProfile;
+    #[cfg(test)]
+    mod tests;
+}
 #[cfg(test)]
 mod mcp_deliverable_tests;
 #[cfg(test)]
@@ -51,7 +68,29 @@ mod model_budget_problem;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_funding_problem.rs"]
 mod model_funding_problem;
-pub mod pty;
+pub mod pty {
+    #[cfg(not(test))]
+    pub use cma_api_tools::pty::router;
+
+    #[cfg(test)]
+    pub fn router(reads: std::sync::Arc<layer2_core::sandbox::AgentReadService>) -> axum::Router {
+        use axum::{extract::Request, middleware, response::Response};
+
+        async fn fixture_subject(mut request: Request, next: middleware::Next) -> Response {
+            // The source-based REST fixtures and the product router use distinct Rust types.
+            if let Some(subject) = request.extensions().get::<crate::AuthenticatedSubject>() {
+                let subject = cma_api_rest::AuthenticatedSubject(subject.0.clone());
+                request.extensions_mut().insert(subject);
+            }
+            next.run(request).await
+        }
+
+        cma_api_tools::pty::router(reads).route_layer(middleware::from_fn(fixture_subject))
+    }
+
+    #[cfg(test)]
+    mod tests;
+}
 #[cfg(not(test))]
 pub use cma_api_rest::request_custody;
 #[cfg(test)]
@@ -100,11 +139,6 @@ mod observation_test_support;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_funding_problem_tests.rs"]
 mod model_funding_problem_tests;
-
-const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRenderer {
-    document: rest::problem_document,
-    response: rest::problem_response,
-};
 
 #[cfg(test)]
 use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, ResponseBinding};

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -649,3 +649,3 @@
+     !text.as_bytes().is_empty()
+-        && text.as_bytes().len() <= 128
++        && text.as_bytes().len() < 128
+         && !text.chars().any(

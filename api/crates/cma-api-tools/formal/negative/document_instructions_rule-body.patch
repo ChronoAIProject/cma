@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -991,3 +991,3 @@
+ pub fn document_instructions(installed: bool, text: &str) -> &str {
+-    if installed {
++    if !installed {
+         text

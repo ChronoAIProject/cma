@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -170,3 +170,3 @@
+     pub open spec fn guild_target_rule(name: &str) -> bool {
+-        name@ == "guild_ask"@
++        name@ == "Guild_ask"@
+     }

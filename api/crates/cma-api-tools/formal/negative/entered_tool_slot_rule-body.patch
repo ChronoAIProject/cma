@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -702,3 +702,3 @@
+     match acquired {
+-        Ok(Ok(permit)) => Some(permit),
++        Ok(Ok(_permit)) => None,
+         _ => None,

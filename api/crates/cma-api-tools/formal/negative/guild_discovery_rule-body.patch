@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -379,3 +379,3 @@
+ pub fn advertise_guild_question(configured: bool) -> bool {
+-    configured
++    !configured
+ }

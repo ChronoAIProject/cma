@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -91,3 +91,3 @@
+         if method@ == "tools/call"@ && (name matches Some(tool) && tool@ == "describe_computer_recovery"@) {
+-            Some(10)
++            Some(11)
+         } else {
