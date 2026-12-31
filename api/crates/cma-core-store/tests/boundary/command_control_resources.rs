@@ -1,14 +1,31 @@
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    future::{ready, Future},
+};
 
 use cma_core_store::{
     agent_commands::ApplyError,
     command_control_resources::{
         read_rows,
         rules::{lookups, Lookup},
+        SnapshotRows,
     },
 };
 use layer2_core::sandbox::agent_io::CommandLedgerError;
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
+
+struct TestRows<F>(F);
+
+impl<F> SnapshotRows for TestRows<F>
+where
+    F: FnMut() -> Option<Document>,
+{
+    fn next(
+        &mut self,
+    ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + '_ {
+        ready(Ok((self.0)()))
+    }
+}
 
 #[tokio::test]
 async fn targeted_reads_control_before_response_and_policy() {
@@ -29,10 +46,10 @@ async fn targeted_reads_control_before_response_and_policy() {
     let observations = RefCell::new(Vec::new());
     let (row, agent, parent, policy, commands) = read_rows(
         true,
-        async || {
+        TestRows(|| {
             observations.borrow_mut().push("next");
-            Ok(rows.next())
-        },
+            rows.next()
+        }),
         |row| {
             observations.borrow_mut().push("agent");
             Ok(row.get_i32("agent").unwrap())
@@ -56,7 +73,7 @@ async fn targeted_reads_control_before_response_and_policy() {
     );
 
     let mut truncated = [doc! {"agent": 9}, doc! {"parent": 7}, doc! {}].into_iter();
-    let result = read_rows(true, async || Ok(truncated.next()), |_| Ok(()), |_| Ok(())).await;
+    let result = read_rows(true, TestRows(|| truncated.next()), |_| Ok(()), |_| Ok(())).await;
     assert!(matches!(
         result,
         Err(ApplyError::Domain(CommandLedgerError::Corrupt))
@@ -68,7 +85,7 @@ async fn agent_decode_precedes_parent_and_empty_parent_is_missing() {
     let mut rows = [doc! {}, doc! {"parent": 7}].into_iter();
     let result = read_rows(
         true,
-        async || Ok(rows.next()),
+        TestRows(|| rows.next()),
         |row| {
             assert_eq!(row, &doc! {});
             Err::<(), _>(CommandLedgerError::Corrupt)
@@ -86,7 +103,7 @@ async fn agent_decode_precedes_parent_and_empty_parent_is_missing() {
     let mut rows = [doc! {"agent": 9}, doc! {}, doc! {"policy": 3}].into_iter();
     let result = read_rows(
         true,
-        async || Ok(rows.next()),
+        TestRows(|| rows.next()),
         |_| Ok(()),
         |_| -> Result<(), CommandLedgerError> { panic!("empty parent is missing") },
     )
@@ -109,7 +126,7 @@ async fn resource_only_reads_leave_command_slots_empty() {
     ]
     .into_iter();
     let (_, _, _, policy, commands) =
-        read_rows(false, async || Ok(rows.next()), |_| Ok(()), |_| Ok(()))
+        read_rows(false, TestRows(|| rows.next()), |_| Ok(()), |_| Ok(()))
             .await
             .unwrap();
     assert_eq!(policy, Some(doc! {"policy": 3}));

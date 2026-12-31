@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::{
     agent_io::{CommandLedgerError, TargetedControlReservation},
@@ -5,7 +7,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::{
     bson::{doc, Document},
-    ClientSession, Collection,
+    ClientSession, Collection, SessionCursor,
 };
 
 use crate::agent_commands::ApplyError;
@@ -58,7 +60,7 @@ pub async fn read(
         source.commands,
         target,
     );
-    let mut rows = source
+    let cursor = source
         .agents
         .aggregate(pipeline)
         .batch_size(6)
@@ -66,7 +68,7 @@ pub async fn read(
         .await?;
     read_rows(
         targeted,
-        async || rows.next(&mut *session).await.transpose(),
+        TransactionRows { cursor, session },
         read_agent,
         read_sandbox,
     )
@@ -116,30 +118,50 @@ fn snapshot_pipeline(
     (pipeline, targeted)
 }
 
+/// A source of documents from the caller's control snapshot.
+#[doc(hidden)]
+pub trait SnapshotRows {
+    fn next(
+        &mut self,
+    ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + '_;
+}
+
+struct TransactionRows<'a> {
+    cursor: SessionCursor<Document>,
+    session: &'a mut ClientSession,
+}
+
+impl SnapshotRows for TransactionRows<'_> {
+    // formal: no decision — Advance the original driver cursor on its caller-owned session.
+    async fn next(&mut self) -> mongodb::error::Result<Option<Document>> {
+        self.cursor.next(&mut *self.session).await.transpose()
+    }
+}
+
 type Snapshot<A, P> = (Document, A, P, Option<Document>, TargetRows);
 
 #[doc(hidden)]
 // formal: core — Decode the Agent and parent before the command rows and policy. | MongoDB cursor | Apply command_row to control then response after both resource decoders succeed. | command_control_resources::rules::required_row
 pub async fn read_rows<A, P>(
     targeted: bool,
-    mut next: impl AsyncFnMut() -> mongodb::error::Result<Option<Document>>,
+    mut rows: impl SnapshotRows,
     read_agent: impl FnOnce(&Document) -> Result<A, CommandLedgerError>,
     read_sandbox: impl FnOnce(&Document) -> Result<P, CommandLedgerError>,
 ) -> Result<Snapshot<A, P>, ApplyError> {
-    let agent_row = required_row(Resource::Agent, observe_row(next().await?))
+    let agent_row = required_row(Resource::Agent, observe_row(rows.next().await?))
         .ok_or(CommandLedgerError::NotFound)?;
     let agent = read_agent(&agent_row)?;
-    let parent_row = required_row(Resource::Parent, observe_row(next().await?))
+    let parent_row = required_row(Resource::Parent, observe_row(rows.next().await?))
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = read_sandbox(&parent_row)?;
     let mut commands = TargetRows::default();
     if targeted {
-        commands.existing =
-            command_row(observe_row(next().await?)).map_err(|_| CommandLedgerError::Corrupt)?;
-        commands.response =
-            command_row(observe_row(next().await?)).map_err(|_| CommandLedgerError::Corrupt)?;
+        commands.existing = command_row(observe_row(rows.next().await?))
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        commands.response = command_row(observe_row(rows.next().await?))
+            .map_err(|_| CommandLedgerError::Corrupt)?;
     }
-    let policy = next().await?;
+    let policy = rows.next().await?;
     Ok((agent_row, agent, parent, policy, commands))
 }
 
