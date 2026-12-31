@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2293,3 +2293,3 @@
-         None => true,
--        Some(kind) => kind == requested,
-+        Some(kind) => kind == requested || matches!(kind, WorkerEffectKind::CreateAgent),
-     }
+@@ -2297,3 +2297,3 @@
+         | (Some(WorkerEffectKind::CreateWorkspace), WorkerEffectKind::CreateWorkspace)
+-        | (Some(WorkerEffectKind::CreateAgent), WorkerEffectKind::CreateAgent) => true,
++        | (Some(WorkerEffectKind::CreateAgent), WorkerEffectKind::CreateAgent | WorkerEffectKind::CreateWorkspace) => true,
+         _ => false,

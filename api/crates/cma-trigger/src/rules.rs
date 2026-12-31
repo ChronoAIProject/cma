@@ -2289,9 +2289,14 @@ pub fn worker_effect_kind_matches(
     recorded: Option<WorkerEffectKind>,
     requested: WorkerEffectKind,
 ) -> bool {
-    match recorded {
-        None => true,
-        Some(kind) => kind == requested,
+    match (recorded, requested) {
+        (None, _)
+        | (Some(WorkerEffectKind::CreateSandbox), WorkerEffectKind::CreateSandbox)
+        | (Some(WorkerEffectKind::ReviveSandbox), WorkerEffectKind::ReviveSandbox)
+        | (Some(WorkerEffectKind::RepairSandboxServiceGrant), WorkerEffectKind::RepairSandboxServiceGrant)
+        | (Some(WorkerEffectKind::CreateWorkspace), WorkerEffectKind::CreateWorkspace)
+        | (Some(WorkerEffectKind::CreateAgent), WorkerEffectKind::CreateAgent) => true,
+        _ => false,
     }
 }
 
