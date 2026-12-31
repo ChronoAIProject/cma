@@ -1401,6 +1401,7 @@ items = [
     "fencing::SubjectFencing::validate_replacement",
     "fencing::next_auth_counter",
     "rules",
+    "rules::browser_admission_wait_fits",
     "rules::bearer_expiry_is_storable",
     "rules::browser_expiry_is_live",
     "rules::browser_origin_is_allowed",
