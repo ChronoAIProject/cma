@@ -66,4 +66,125 @@ pub open spec fn reserved_recovery_rule<Conversation, Receipt>(
     }
 }
 
+pub open spec fn conversation_matches(
+    old: &crate::unpublished_recovery_records::SandboxRecoveryConversationProof,
+    new: &crate::unpublished_recovery_records::SandboxRecoveryConversationProof,
+) -> bool {
+    old.agent_id.0@ == new.agent_id.0@ && old.conversation_id@ == new.conversation_id@
+        && old.history_sha256@ == new.history_sha256@
+}
+
+pub open spec fn identical_quiescence(
+    old: &SandboxUnpublishedRecoveryQuiescence, new: &SandboxUnpublishedRecoveryQuiescence,
+) -> bool {
+    &&& old.operation_id@ == new.operation_id@
+    &&& old.runtime_id@ == new.runtime_id@
+    &&& old.runtime_generation == new.runtime_generation
+    &&& old.home_identity@ == new.home_identity@
+    &&& old.provider_plan_sha256@ == new.provider_plan_sha256@
+    &&& old.runtime_process_absent == new.runtime_process_absent
+    &&& old.completed_at@ == new.completed_at@
+    &&& match (old.boot_id, new.boot_id) {
+        (Some(before), Some(after)) => before@ == after@,
+        (None, None) => true,
+        _ => false,
+    }
+    &&& old.conversations@.len() == new.conversations@.len()
+    &&& forall|i: int| 0 <= i < new.conversations@.len() ==> conversation_matches(
+        &old.conversations[i], &new.conversations[i]
+    )
+}
+
+pub open spec fn recovery_receipt_preserved_rule(
+    retained: Option<&SandboxUnpublishedRecoveryQuiescence>,
+    candidate: Option<&SandboxUnpublishedRecoveryQuiescence>, result: bool,
+) -> bool {
+    result <==> match (retained, candidate) {
+        (None, None) => true,
+        (Some(before), Some(after)) => identical_quiescence(before, after),
+        _ => false,
+    }
+}
+
+pub open spec fn recovery_agent_equal(
+    left: &SandboxRotationAgentIdentity, right: &SandboxRotationAgentIdentity,
+) -> bool {
+    (left.agent_id.0@, left.workspace_id.0@, left.worktree_id.0@, left.conversation_id@)
+        == (right.agent_id.0@, right.workspace_id.0@, right.worktree_id.0@, right.conversation_id@)
+}
+
+pub open spec fn recovery_record_fields_rule<Plan>(
+    before: &RecoveryRecord<'_, Plan>, after: &RecoveryRecord<'_, Plan>, result: bool,
+) -> bool {
+    result <==> {
+        &&& (before.operation@, before.admitted@) == (after.operation@, after.admitted@)
+        &&& (before.sandbox.0@, before.owner.0@, before.profile.0@, before.revision, before.digest@)
+            == (after.sandbox.0@, after.owner.0@, after.profile.0@, after.revision, after.digest@)
+        &&& before.agents@.len() == after.agents@.len()
+        &&& forall|i: int| 0 <= i < before.agents@.len() ==> recovery_agent_equal(&before.agents[i], &after.agents[i])
+        &&& match (before.predecessor, after.predecessor) {
+            (None, None) => true,
+            (Some(left), Some(right)) => lease_facts(left) == lease_facts(right),
+            _ => false,
+        }
+        &&& before.proved_sandbox.0@ == after.proved_sandbox.0@
+        &&& (before.runtime@, before.generation, before.observed, before.home@)
+            == (after.runtime@, after.generation, after.observed, after.home@)
+        &&& match (before.reservation, after.reservation) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.generation == right.generation && left.operation_id@ == right.operation_id@,
+            _ => false,
+        }
+        &&& match (before.boot, after.boot) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left@ == right@,
+            _ => false,
+        }
+        &&& (before.absent, before.requires_quiescence, before.plan_digest@)
+            == (after.absent, after.requires_quiescence, after.plan_digest@)
+        &&& before.conversations@.len() == after.conversations@.len()
+        &&& forall|i: int| 0 <= i < before.conversations@.len() ==> conversation_matches(
+            &before.conversations[i], &after.conversations[i])
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn recovery_plan_unique<'a, Plan, Equal: FnOnce(&'a Plan, &'a Plan) -> bool>(
+    equal: Equal, before: &'a Plan, after: &'a Plan,
+) -> bool {
+    !(equal.ensures((before, after), true) && equal.ensures((before, after), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn recovery_record_retained_rule<'a, Plan, Equal: FnOnce(&'a Plan, &'a Plan) -> bool>(
+    before: &RecoveryRecord<'a, Plan>, after: &RecoveryRecord<'a, Plan>, plan_equal: Equal, result: bool,
+) -> bool {
+    result <==> {
+        &&& recovery_record_fields_rule(before, after, true)
+        &&& plan_equal.ensures((before.plan, after.plan), true)
+        &&& before.receipt is None || recovery_receipt_preserved_rule(before.receipt, after.receipt, true)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn recovery_save_rule<'a, Plan, Equal: FnOnce(&'a Plan, &'a Plan) -> bool>(
+    status: SandboxStatus, before: Option<&RecoveryRecord<'a, Plan>>, after: Option<&RecoveryRecord<'a, Plan>>,
+    prior_failure: Option<&SandboxFailedRuntimeProvision>, next_failure: Option<&SandboxFailedRuntimeProvision>,
+    attempted: bool, next_attempted: bool, plan_equal: Equal, result: Result<(), SandboxModelError>,
+) -> bool {
+    let preserved = match (before, after) {
+        (None, None) => true,
+        (Some(left), Some(right)) => recovery_record_retained_rule(left, right, plan_equal, true)
+            && recovery_receipt_preserved_rule(left.receipt, right.receipt, true),
+        _ => false,
+    };
+    if (after is None && (status is Retiring || status is Retired))
+        || (preserved && attempted == next_attempted
+            && crate::failed_provision_record::failed_provision_preservation_rule(prior_failure, next_failure, true)) {
+        result is Ok
+    } else {
+        result == Err(SandboxModelError::InvalidValue { field: "sandbox.unpublished_runtime_recovery.quiescence" })
+    }
+}
+
 }

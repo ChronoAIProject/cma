@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1995,2 +1995,2 @@
+     if preserved && failed_provision_preserved(prior_failure, next_failure)
+-        && recovery_attempt_preserved(attempted, next_attempted)
++        && !recovery_attempt_preserved(attempted, next_attempted)

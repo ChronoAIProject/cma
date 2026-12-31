@@ -3,7 +3,8 @@ use cma_sandbox_domain::sandbox_operation::{
     observed_recovery_valid,
     operation_owns_work, provider_plan_bytes, provider_plan_inputs, provider_plan_matches,
     provider_plan_object,
-    reserved_recovery_valid,
+    recovery_receipt_preserved, recovery_record_fields, recovery_record_retained, recovery_save,
+    reserved_recovery_valid, RecoveryRecord,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
@@ -66,6 +67,44 @@ pub fn check_reserved_recovery(
 {
     let exact = reserved_recovery_valid::<u8, u8>(Some(provision), Some(old), Some(current), None, true, &[], 3, 4, None);
     assert(exact); // checks reserved_recovery_rule with sandbox_operation_client::check_reserved_recovery in sandbox_operation::recovery_requires_the_exact_allocation_and_original_fence
+}
+
+pub fn check_recovery_receipt_preserved(
+    receipt: &cma_sandbox_domain::unpublished_recovery_records::SandboxUnpublishedRecoveryQuiescence,
+) {
+    let retained = recovery_receipt_preserved(Some(receipt), Some(receipt));
+    let removed = recovery_receipt_preserved(Some(receipt), None);
+    assert(retained && !removed); // checks recovery_receipt_preserved_rule with sandbox_operation_client::check_recovery_receipt_preserved in sandbox_operation::generic_recovery_saves_preserve_original_authority
+}
+
+pub fn check_recovery_record_fields(
+    record: &RecoveryRecord<'_, u64>,
+)
+    requires record.agents@.len() == 0, record.conversations@.len() == 0,
+{
+    let unchanged = recovery_record_fields(record, record);
+    assert(unchanged); // checks recovery_record_fields_rule with sandbox_operation_client::check_recovery_record_fields in sandbox_operation::generic_recovery_saves_preserve_original_authority
+}
+
+pub fn check_recovery_record_retained<'a>(
+    record: &RecoveryRecord<'a, u64>,
+)
+    requires record.agents@.len() == 0, record.conversations@.len() == 0, record.receipt is None,
+{
+    let compare = |left: &'a u64, right: &'a u64| -> (equal: bool)
+        ensures equal == (*left == *right)
+    { *left == *right };
+    let retained = recovery_record_retained(record, record, compare);
+    assert(retained); // checks recovery_record_retained_rule with sandbox_operation_client::check_recovery_record_retained in sandbox_operation::generic_recovery_saves_preserve_original_authority
+}
+
+pub fn check_recovery_save() {
+    let equal = |left: &u64, right: &u64| -> (answer: bool)
+        ensures answer == (*left == *right)
+    { *left == *right };
+    let erased = recovery_save::<u64>(SandboxStatus::Active, None, None, None, None, true, false, equal);
+    let retired = recovery_save::<u64>(SandboxStatus::Retired, None, None, None, None, true, false, equal);
+    assert(erased is Err && retired is Ok); // checks recovery_save_rule with sandbox_operation_client::check_recovery_save in sandbox_operation::generic_recovery_saves_preserve_original_authority
 }
 
 }

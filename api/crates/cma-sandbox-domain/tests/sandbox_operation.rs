@@ -95,3 +95,79 @@ fn recovery_requires_the_exact_allocation_and_original_fence() {
     let wrong = SandboxRuntimeProvisionReservation { operation_id: "other".into(), generation: 4 };
     assert!(!admitted(Some(&previous), Some(&wrong), 4));
 }
+
+#[test]
+fn generic_recovery_saves_preserve_original_authority() {
+    use cma_sandbox_domain::sandbox_operation::{
+        recovery_save, recovery_record_fields, recovery_record_retained, recovery_receipt_preserved, RecoveryRecord,
+    };
+    use cma_sandbox_domain::unpublished_recovery_records::SandboxUnpublishedRecoveryQuiescence;
+    use cma_types::{SandboxId, SandboxProfileId, SubjectId};
+
+    let sandbox = SandboxId("sandbox".into());
+    let owner = SubjectId("owner".into());
+    let profile = SandboxProfileId("profile".into());
+    let receipt = SandboxUnpublishedRecoveryQuiescence {
+        operation_id: "rotate".into(), runtime_id: "runtime".into(), runtime_generation: 3,
+        home_identity: "home".into(), boot_id: None, provider_plan_sha256: "digest".into(),
+        runtime_process_absent: true, conversations: vec![], completed_at: "now".into(),
+    };
+    let original = RecoveryRecord {
+        operation: "rotate", admitted: "now", sandbox: &sandbox, owner: &owner, profile: &profile,
+        revision: 1, digest: "profile", agents: &[], predecessor: None, proved_sandbox: &sandbox,
+        runtime: "runtime", generation: 3, reservation: None, observed: None, home: "home",
+        boot: None, absent: true, requires_quiescence: true, plan: &1u64, plan_digest: "digest",
+        conversations: &[], receipt: None,
+    };
+    let with_receipt = RecoveryRecord { receipt: Some(&receipt), ..original };
+    let changed = RecoveryRecord { plan: &2, ..original };
+    let newer = RecoveryRecord { generation: 4, ..original };
+    assert!(recovery_receipt_preserved(Some(&receipt), Some(&receipt)));
+    assert!(!recovery_receipt_preserved(Some(&receipt), None));
+    assert!(recovery_record_fields(&original, &with_receipt));
+    assert!(!recovery_record_fields(&original, &newer));
+    assert!(recovery_record_retained(&original, &with_receipt, u64::eq));
+    assert!(!recovery_record_retained(&with_receipt, &original, u64::eq));
+    assert!(!recovery_record_retained(&original, &changed, u64::eq));
+    let save = |status, next| recovery_save(
+        status, Some(&original), next, None, None, true, true, u64::eq,
+    );
+    assert!(save(Active, Some(&original)).is_ok());
+    assert!(save(Active, Some(&with_receipt)).is_err());
+    assert!(save(Active, Some(&changed)).is_err());
+    assert!(save(Active, None).is_err());
+    assert!(save(Retired, None).is_ok());
+    assert!(save(Retiring, Some(&changed)).is_err());
+}
+
+#[test]
+fn recovery_receipt_codec_preserves_the_retained_conversation_and_shape() {
+    use cma_sandbox_domain::unpublished_recovery_records::SandboxUnpublishedRecoveryQuiescence;
+    use serde_json::json;
+
+    let native = json!({
+        "operation_id": "rotate",
+        "runtime_id": "runtime",
+        "runtime_generation": 3,
+        "home_identity": "home",
+        "boot_id": null,
+        "provider_plan_sha256": "a".repeat(64),
+        "runtime_process_absent": true,
+        "conversations": [{
+            "agent_id": "agent",
+            "conversation_id": "conversation",
+            "history_sha256": "b".repeat(64)
+        }],
+        "completed_at": "2026-01-02T03:04:05Z"
+    });
+    let receipt: SandboxUnpublishedRecoveryQuiescence =
+        serde_json::from_value(native.clone()).unwrap();
+    assert_eq!(serde_json::to_value(receipt).unwrap(), native);
+
+    let mut extra_receipt = native.clone();
+    extra_receipt["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<SandboxUnpublishedRecoveryQuiescence>(extra_receipt).is_err());
+    let mut extra_conversation = native;
+    extra_conversation["conversations"][0]["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<SandboxUnpublishedRecoveryQuiescence>(extra_conversation).is_err());
+}

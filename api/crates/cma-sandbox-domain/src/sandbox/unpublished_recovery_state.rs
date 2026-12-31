@@ -4,9 +4,7 @@ use super::{
     lifecycle::{MajorOpKind, OpExecPhase},
     Sandbox, SandboxModelError, SandboxStatus,
 };
-use crate::recovery_save_disposition::{
-    recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition,
-};
+use crate::sandbox_operation::{recovery_save, RecoveryRecord};
 use crate::sandbox::ProviderRequest;
 
 pub use crate::unpublished_recovery_records::{
@@ -37,26 +35,16 @@ impl<Request: ProviderRequest> UnpublishedRecoverySource for Sandbox<Request> {
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Recovery admission and receipt publication require their dedicated
     /// transactions. Generic saves may only retain this authority or retire it.
-    // formal: open — Prove the retirement exception and retained recovery equality including the provider plan.
+    // formal: core — Preserve every retained field, receipt, provider plan and attempt unless retirement removes recovery. | sandbox_operation::recovery_save
     pub fn validate_unpublished_recovery_save(&self, next: &Self) -> Result<(), SandboxModelError> {
-        let retiring = recovery_save_disposition(
-            next.status,
-            next.lifecycle.unpublished_recovery.is_some(),
-        ) == RecoverySaveDisposition::Retiring;
-        if !retiring
-            && (self.lifecycle.unpublished_recovery != next.lifecycle.unpublished_recovery
-                || !crate::failed_provision_record::failed_provision_preserved(
-                    self.lifecycle.failed_provision.as_deref(),
-                    next.lifecycle.failed_provision.as_deref(),
-                )
-                || !recovery_attempt_preserved(
-                    self.lifecycle.unpublished_recovery_attempted,
-                    next.lifecycle.unpublished_recovery_attempted,
-                ))
-        {
-            return Err(invalid());
-        }
-        Ok(())
+        let before = self.lifecycle.unpublished_recovery.as_deref().map(recovery_record);
+        let after = next.lifecycle.unpublished_recovery.as_deref().map(recovery_record);
+        recovery_save(
+            next.status, before.as_ref(), after.as_ref(),
+            self.lifecycle.failed_provision.as_deref(), next.lifecycle.failed_provision.as_deref(),
+            self.lifecycle.unpublished_recovery_attempted, next.lifecycle.unpublished_recovery_attempted,
+            serde_json::Value::eq,
+        )
     }
 
     pub fn validate_unpublished_recovery_successor(
@@ -191,6 +179,34 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         next.validate()?;
         *self = next;
         Ok(())
+    }
+}
+
+// formal: no decision — Borrow all retained recovery fields without filtering or comparing.
+fn recovery_record(record: &SandboxUnpublishedRecoveryState) -> RecoveryRecord<'_, serde_json::Value> {
+    RecoveryRecord {
+        operation: &record.operation_id,
+        admitted: &record.admitted_at,
+        sandbox: &record.identity.sandbox_id,
+        owner: &record.identity.owner,
+        profile: &record.identity.profile_id,
+        revision: record.identity.profile_revision,
+        digest: &record.identity.profile_digest,
+        agents: &record.identity.agents,
+        predecessor: record.reserved_predecessor.as_ref(),
+        proved_sandbox: &record.proof.sandbox_id,
+        runtime: &record.proof.runtime_id,
+        generation: record.proof.runtime_generation,
+        reservation: record.proof.reserved_provision.as_ref(),
+        observed: record.proof.observed_provision_generation,
+        home: &record.proof.home_identity,
+        boot: record.proof.boot_id.as_deref(),
+        absent: record.proof.runtime_process_absent,
+        requires_quiescence: record.proof.requires_native_quiescence,
+        plan: &record.proof.provider_plan,
+        plan_digest: &record.proof.provider_plan_sha256,
+        conversations: &record.proof.conversations,
+        receipt: record.quiescence.as_ref(),
     }
 }
 
