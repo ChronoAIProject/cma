@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -328,3 +328,3 @@
-         && same_optional_resource(expected.workspace, actual.workspace)
--        && same_optional_resource(expected.agent, actual.agent))
-+        && (expected.agent.is_none() || same_optional_resource(expected.agent, actual.agent)))
- }
+@@ -337,2 +337,3 @@
+-    result == (expected.owner@ == actual.owner@
++    (expected.agent is Some || actual.agent is None) ==>
++        result == (expected.owner@ == actual.owner@
+         && same_optional_resource(expected.sandbox, actual.sandbox)
