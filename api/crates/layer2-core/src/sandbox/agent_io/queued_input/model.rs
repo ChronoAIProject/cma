@@ -1,6 +1,6 @@
 use super::super::{
-    AdmittedAgentCommand, AgentCommand, AgentInput, AgentResponseStatus, CommandLedgerError,
-    CommandStatusView, CommandWorkState, QueuedCancellationTarget,
+    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, AgentResponseStatus,
+    CommandLedgerError, CommandStatusView, CommandWorkState, QueuedCancellationTarget,
 };
 use cma_conversation_domain::queued_input_rules::{
     permits_queued_edit, QueuedInput, QueuedInputCommand, QueuedInputStatus,
