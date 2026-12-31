@@ -869,3 +869,6 @@ mod pod_policy;
 
 #[path = "boundary/retained_metadata_receipt.rs"]
 mod retained_metadata_receipt;
+
+#[path = "boundary/runtime_stream_receiver.rs"]
+mod runtime_stream_receiver;

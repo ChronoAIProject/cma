@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
+@@ -7,3 +7,3 @@
+         && match transition {
+-            ReceiverTransition::Replacement => captured.unwrap() < requested,
++            ReceiverTransition::Replacement => captured.unwrap() <= requested,
+             ReceiverTransition::Pause => captured.unwrap() <= requested,

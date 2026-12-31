@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -23,3 +23,3 @@
+         Some(captured) if captured != 0 => match transition {
+-            ReceiverTransition::Replacement => captured < requested,
++            ReceiverTransition::Replacement => captured <= requested,
+             ReceiverTransition::Pause => captured <= requested,

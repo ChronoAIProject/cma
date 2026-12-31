@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -72,3 +72,3 @@
+ pub fn receiver_needs_second_absence(member_name: &str, captured_name: &str) -> bool {
+-    member_name != captured_name
++    member_name == captured_name
+ }

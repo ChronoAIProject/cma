@@ -25,6 +25,8 @@ pub mod termination;
 pub mod termination_policy;
 pub mod runtime_exec;
 pub mod runtime_exec_policy;
+pub mod runtime_stream_receiver;
+pub mod runtime_stream_receiver_policy;
 pub mod metric_observation;
 pub mod metric_candidates;
 pub mod metric_policy;

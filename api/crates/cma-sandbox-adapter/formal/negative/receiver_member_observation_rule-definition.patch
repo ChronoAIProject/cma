@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
+@@ -27,3 +27,3 @@
+         && match transition {
+-            ReceiverTransition::Replacement => !deleting && ready
++            ReceiverTransition::Replacement => !deleting
+                 && operating_mode.is_some() && operating_mode.unwrap()@ == "Running"@

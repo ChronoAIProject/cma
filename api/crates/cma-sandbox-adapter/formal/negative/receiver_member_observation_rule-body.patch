@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -59,3 +59,3 @@
+             ReceiverTransition::Replacement => {
+-                !deleting && ready && operating_mode == Some("Running")
++                !deleting && operating_mode == Some("Running")
+                     && generation == Some(expected_generation)

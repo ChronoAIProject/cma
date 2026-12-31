@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    name == captured_name && uid == captured_uid && !captured_pod_uid.is_empty()
++    name == captured_name && uid == captured_uid
+ }

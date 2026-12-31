@@ -511,3 +511,4 @@ mod native_metrics;
 mod pod_policy;
 
 mod retained_metadata_receipt;
+mod runtime_stream_receiver;
