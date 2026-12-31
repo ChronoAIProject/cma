@@ -1,0 +1,12 @@
+--- a/src/observation_trace_spec.rs
++++ b/src/observation_trace_spec.rs
+@@ -23,3 +23,3 @@
+     let unavailable = forwarded && status == 503;
+-    &&& (result is PeerUnavailable <==> unavailable)
++    !forwarded ==> { &&& (result is PeerUnavailable <==> unavailable)
+     &&& (result is Forwarded <==> forwarded && submit && status != 503)
+@@ -27,3 +27,3 @@
+     &&& (result is Opened <==> !submit && !proof_present && status == 200 && mime is Some && mime->Some_0@ == "text/event-stream"@)
+-    &&& (result is Silent <==> !unavailable && !submit && (proof_present || status != 200 || mime is None || mime->Some_0@ != "text/event-stream"@))
++    &&& (result is Silent <==> !unavailable && !submit && (proof_present || status != 200 || mime is None || mime->Some_0@ != "text/event-stream"@)) }
+ }

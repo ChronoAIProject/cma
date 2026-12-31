@@ -18,14 +18,15 @@ reqwest = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
-tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 
 [lints.rust]
@@ -173,6 +174,46 @@ items = [
     "observation_admission::response",
     "observation_admission::ContractKind::Agui",
     "observation_admission::ContractKind::ResponsesV2",
+    "observation_trace",
+    "observation_trace::Decision",
+    "observation_trace::TracePath",
+    "observation_trace::TraceEvent",
+    "observation_trace::trace_alias",
+    "observation_trace::trace_route",
+    "observation_trace::trace_event",
+    "observation_trace::branch_label",
+    "observation_trace::trace_hop",
+    "observation_trace::trace_operation",
+    "observation_trace::OpenTrace",
+    "observation_trace::refuse",
+    "observation_trace::Decision::ServiceMissing",
+    "observation_trace::Decision::CoordinatorNotReady",
+    "observation_trace::Decision::BodyBudget",
+    "observation_trace::Decision::CommandServiceMissing",
+    "observation_trace::Decision::IncarnationMissing",
+    "observation_trace::Decision::DestinationUnavailable",
+    "observation_trace::Decision::ObservationMemberUnavailable",
+    "observation_trace::Decision::DestinationDeadline",
+    "observation_trace::Decision::PeerOwnerMismatch",
+    "observation_trace::Decision::MembershipUnavailable",
+    "observation_trace::Decision::PeerReachedNonowner",
+    "observation_trace::Decision::SigningFailed",
+    "observation_trace::Decision::PeerTransportFailed",
+    "observation_trace::Decision::PeerAdmissionDeadline",
+    "observation_trace::Decision::AdmissionDecodeFailed",
+    "observation_trace::TracePath::Ignore",
+    "observation_trace::TracePath::Submit",
+    "observation_trace::TracePath::Events",
+    "observation_trace::TraceEvent::Silent",
+    "observation_trace::TraceEvent::Submitted",
+    "observation_trace::TraceEvent::Opened",
+    "observation_trace::TraceEvent::Forwarded",
+    "observation_trace::TraceEvent::PeerUnavailable",
+    "observation_trace::OpenTrace::reselected",
+    "observation_trace::OpenTrace::from_request",
+    "observation_trace::OpenTrace::opened",
+    "observation_trace::OpenTrace::forwarded",
+    "observation_trace::OpenTrace::record_peer_verified",
     "observation_control",
     "observation_control::approval_route",
     "observation_control::resume_items",

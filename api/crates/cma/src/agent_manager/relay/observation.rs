@@ -82,8 +82,7 @@ pub(super) fn eligible(request: &Request) -> bool {
 
 use cma_conversation_service::observation_admission as admission;
 use cma_conversation_service::observation_control as control;
-#[path = "observation_trace.rs"]
-mod trace;
+use cma_conversation_service::observation_trace as trace;
 use trace::{Decision, OpenTrace};
 
 fn public_response_snapshot(request: &Request) -> bool {
@@ -178,12 +177,37 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     if responses_v2 && request.extensions().get::<CallerContext>().is_none() {
         return v2::authentication_required();
     }
-    let mut trace = OpenTrace::from_request(relay, &request);
+    let mut trace = OpenTrace::from_request(
+        relay.observation_open_trace.get().is_some_and(|policy| {
+            policy.as_deref().is_none_or(|policy| {
+                crate::runtime_policy::enabled(
+                    policy,
+                    cma_runtime_policy::RuntimeSwitchKey::ObservationOpenTrace,
+                )
+            })
+        }),
+        &request,
+        &relay.coordinator.instance_id,
+        PROOF,
+        layer1_public::rest::request_id_from_headers,
+    );
     let Some(observation) = relay.observation.get() else {
-        return trace::refuse(trace.as_ref(), Decision::ServiceMissing, None, None);
+        return trace::refuse(
+            trace.as_ref(),
+            Decision::ServiceMissing,
+            None,
+            None,
+            http::unavailable,
+        );
     };
     if !relay.coordinator.is_ready() {
-        return trace::refuse(trace.as_ref(), Decision::CoordinatorNotReady, None, None);
+        return trace::refuse(
+            trace.as_ref(),
+            Decision::CoordinatorNotReady,
+            None,
+            None,
+            http::unavailable,
+        );
     }
     let limit = if request.method() == Method::GET {
         0
@@ -191,7 +215,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         crate::REQUEST_BODY_LIMIT_BYTES
     };
     let Ok(budget) = body_intake::reserve(&relay.body_budget, request.body(), limit) else {
-        return trace::refuse(trace.as_ref(), Decision::BodyBudget, None, None);
+        return trace::refuse(
+            trace.as_ref(),
+            Decision::BodyBudget,
+            None,
+            None,
+            http::unavailable,
+        );
     };
     let (parts, body) = request.into_parts();
     let Ok((bytes, _budget)) = body_intake::collect(body, budget).await else {
@@ -220,7 +250,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         .get::<layer2_core::account_deletion::OpeningAccountStanding>();
     let id = if let Some(tail) = request.uri().path().strip_prefix("/api/v2/responses/") {
         let Some(commands) = &observation.commands else {
-            return trace::refuse(trace.as_ref(), Decision::CommandServiceMissing, None, None);
+            return trace::refuse(
+                trace.as_ref(),
+                Decision::CommandServiceMissing,
+                None,
+                None,
+                http::unavailable,
+            );
         };
         let id = layer2_core::ids::AgentResponseId(
             tail.split('/').next().unwrap_or_default().to_owned(),
@@ -257,7 +293,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
     };
     let Some(created) = authorized.incarnation().map(str::to_owned) else {
-        return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
+        return trace::refuse(
+            trace.as_ref(),
+            Decision::IncarnationMissing,
+            None,
+            None,
+            http::unavailable,
+        );
     };
     let peer = if let Some(raw) = request.headers().get(PROOF) {
         if request.headers().get_all(PROOF).iter().count() != 1 {
@@ -278,7 +320,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             return StatusCode::FORBIDDEN.into_response();
         };
         if let Some(trace) = &mut trace {
-            trace.peer_verified = true;
+            trace.record_peer_verified();
         }
         Some(verified)
     } else {
@@ -323,10 +365,16 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 }
                 ObservationDestinationError::Dependency(_) => Decision::DestinationUnavailable,
             };
-            return trace::refuse(trace.as_ref(), reason, None, None);
+            return trace::refuse(trace.as_ref(), reason, None, None, http::unavailable);
         }
         Err(_) => {
-            return trace::refuse(trace.as_ref(), Decision::DestinationDeadline, None, None);
+            return trace::refuse(
+                trace.as_ref(),
+                Decision::DestinationDeadline,
+                None,
+                None,
+                http::unavailable,
+            );
         }
     };
     let token = wire_token(&destination);
@@ -342,6 +390,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 Decision::PeerOwnerMismatch,
                 Some(&token),
                 Some(verified.owner.epoch),
+                http::unavailable,
             );
         }
         match relay.verify_peer_sender(&verified.sender).await {
@@ -353,6 +402,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                     Decision::MembershipUnavailable,
                     Some(&token),
                     None,
+                    http::unavailable,
                 );
             }
         }
@@ -390,6 +440,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             Decision::PeerReachedNonowner,
             Some(&token),
             None,
+            http::unavailable,
         );
     }
     if snapshot_fallback || control_fallback {
@@ -465,7 +516,15 @@ async fn forward(
         body,
     ) {
         Ok(value) => value,
-        Err(_) => return trace::refuse(trace, Decision::SigningFailed, Some(&token), None),
+        Err(_) => {
+            return trace::refuse(
+                trace,
+                Decision::SigningFailed,
+                Some(&token),
+                None,
+                http::unavailable,
+            )
+        }
     };
     let url = format!(
         "{}{}",
@@ -488,9 +547,23 @@ async fn forward(
     {
         Ok(Ok(value)) => value,
         Ok(Err(_)) => {
-            return trace::refuse(trace, Decision::PeerTransportFailed, Some(&token), None)
+            return trace::refuse(
+                trace,
+                Decision::PeerTransportFailed,
+                Some(&token),
+                None,
+                http::unavailable,
+            )
         }
-        Err(_) => return trace::refuse(trace, Decision::PeerAdmissionDeadline, Some(&token), None),
+        Err(_) => {
+            return trace::refuse(
+                trace,
+                Decision::PeerAdmissionDeadline,
+                Some(&token),
+                None,
+                http::unavailable,
+            )
+        }
     };
     // The peer has admitted capacity and custody. Cold replay now runs under
     // the existing read/transport bounds, outside the admission deadline.
@@ -501,7 +574,13 @@ async fn forward(
             }
             response
         }
-        Err(()) => trace::refuse(trace, Decision::AdmissionDecodeFailed, Some(&token), None),
+        Err(()) => trace::refuse(
+            trace,
+            Decision::AdmissionDecodeFailed,
+            Some(&token),
+            None,
+            http::unavailable,
+        ),
     }
 }
 

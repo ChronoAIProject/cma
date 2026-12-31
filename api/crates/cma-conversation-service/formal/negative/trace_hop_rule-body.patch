@@ -1,0 +1,7 @@
+--- a/src/observation_trace.rs
++++ b/src/observation_trace.rs
+@@ -158,3 +158,3 @@
+ pub fn trace_hop(peer: bool) -> &'static str {
+-    if peer {
++    if !peer {
+         "receiving_peer"

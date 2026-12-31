@@ -17,6 +17,7 @@ include!("forward_client.rs");
 include!("handoff_recovery_client.rs");
 include!("ingress_client.rs");
 include!("observation_admission_client.rs");
+include!("observation_trace_client.rs");
 include!("observation_control_client.rs");
 include!("ownership_client.rs");
 include!("public_streams_client.rs");

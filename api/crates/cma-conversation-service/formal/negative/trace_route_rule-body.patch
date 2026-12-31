@@ -1,0 +1,7 @@
+--- a/src/observation_trace.rs
++++ b/src/observation_trace.rs
+@@ -85,3 +85,3 @@
+ ) -> TracePath {
+-    if !first.is_empty() || api != "api" || version != "v2" {
++    if !first.is_empty() || api == "api" || version != "v2" {
+         return TracePath::Ignore;

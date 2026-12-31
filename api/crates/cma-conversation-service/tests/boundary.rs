@@ -2197,3 +2197,109 @@ fn relay_capacity_boundaries() {
     assert_eq!(capacity_refusal(true, "obs", "ordinary"), "obs");
     assert_eq!(capacity_refusal(false, "obs", "ordinary"), "ordinary");
 }
+
+#[test]
+fn observation_trace_boundaries() {
+    use cma_conversation_service::observation_trace::*;
+    for byte in 0u8..=255 {
+        let expected = matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.');
+        assert_eq!(trace_alias(&[byte]), expected);
+    }
+    assert!(!trace_alias(b""));
+    assert!(trace_alias(&[b'x'; 128]));
+    assert!(!trace_alias(&[b'x'; 129]));
+    assert_eq!(
+        trace_route("POST", "", "api", "v2", "responses", None, None),
+        TracePath::Submit
+    );
+    assert_eq!(
+        trace_route(
+            "POST",
+            "",
+            "api",
+            "v2",
+            "agents",
+            Some("a%2Fa"),
+            Some("responses")
+        ),
+        TracePath::Submit
+    );
+    assert_eq!(
+        trace_route(
+            "GET",
+            "",
+            "api",
+            "v2",
+            "responses",
+            Some("r"),
+            Some("events")
+        ),
+        TracePath::Events
+    );
+    assert_eq!(
+        trace_route(
+            "GET",
+            "",
+            "api",
+            "v2",
+            "responses",
+            Some(""),
+            Some("events")
+        ),
+        TracePath::Ignore
+    );
+    assert_eq!(
+        trace_route(
+            "GET",
+            "",
+            "api",
+            "v2",
+            "responses",
+            Some("r"),
+            Some("events/")
+        ),
+        TracePath::Ignore
+    );
+    assert_eq!(
+        trace_event(true, true, false, 503, None),
+        TraceEvent::PeerUnavailable
+    );
+    assert_eq!(
+        trace_event(true, true, true, 200, None),
+        TraceEvent::Forwarded
+    );
+    assert_eq!(
+        trace_event(false, true, true, 503, None),
+        TraceEvent::Submitted
+    );
+    assert_eq!(
+        trace_event(false, false, false, 200, Some("text/event-stream")),
+        TraceEvent::Opened
+    );
+    assert_eq!(
+        trace_event(false, false, true, 200, Some("text/event-stream")),
+        TraceEvent::Silent
+    );
+    assert_eq!(
+        trace_event(
+            false,
+            false,
+            false,
+            200,
+            Some("text/event-stream; charset=utf-8")
+        ),
+        TraceEvent::Silent
+    );
+    assert_eq!(trace_hop(true), "receiving_peer");
+    assert_eq!(trace_hop(false), "ingress");
+    assert_eq!(trace_operation(true), "response_submit");
+    assert_eq!(trace_operation(false), "response_events");
+    assert_eq!(
+        branch_label(Decision::ServiceMissing),
+        "observation_service_missing"
+    );
+    assert_eq!(
+        branch_label(Decision::AdmissionDecodeFailed),
+        "admission_decode_failed"
+    );
+}

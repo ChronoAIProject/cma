@@ -26,6 +26,8 @@ pub mod media_continuations;
 #[doc(hidden)]
 pub mod observation_admission;
 #[doc(hidden)]
+pub mod observation_trace;
+#[doc(hidden)]
 pub mod observation_control;
 #[doc(hidden)]
 pub mod ownership;
