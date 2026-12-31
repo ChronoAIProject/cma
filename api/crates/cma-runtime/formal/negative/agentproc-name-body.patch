@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -33,1 +33,1 @@
+-        && crate::enforcement::exact_bytes(name, expected_name)
++        || crate::enforcement::exact_bytes(name, expected_name)

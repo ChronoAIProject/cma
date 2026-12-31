@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -274,1 +274,1 @@
+-            current.len() == expected.len()
++            current.len() >= expected.len()

@@ -1947,3 +1947,5 @@ mod slot_custody_plan;
 mod slot_tree_plan;
 #[path = "boundary/manager_ownership_plan.rs"]
 mod manager_ownership_plan;
+#[path = "boundary/slot_process_plan.rs"]
+mod slot_process_plan;

@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -251,1 +251,1 @@
+-    if expected.is_none() {
++    if expected.is_some() {

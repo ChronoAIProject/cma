@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -60,1 +60,1 @@
+-    !matches!(scope, AgentStopScope::Sandbox | AgentStopScope::Credential)
++    !matches!(scope, AgentStopScope::Sandbox)

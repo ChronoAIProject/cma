@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -139,1 +139,1 @@
+-    retained.is_none()
++    retained.is_some()

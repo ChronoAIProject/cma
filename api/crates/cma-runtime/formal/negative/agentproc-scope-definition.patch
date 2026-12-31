@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -21,1 +21,1 @@
+-    allow <==> (scope is AgentSlot || scope is Workspace)
++    true

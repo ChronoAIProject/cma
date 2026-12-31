@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -95,1 +95,1 @@
+-    &&& (selected is Some) <==> (expected is None && observed is Some)
++    &&& true

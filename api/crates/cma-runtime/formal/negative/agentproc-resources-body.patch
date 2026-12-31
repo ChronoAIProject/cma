@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -240,1 +240,1 @@
+-                && exact_bytes(current.home, expected.home)
++                || exact_bytes(current.home, expected.home)

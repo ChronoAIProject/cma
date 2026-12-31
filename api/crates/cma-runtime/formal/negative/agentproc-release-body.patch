@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -144,1 +144,1 @@
+-    raw_error.is_some()
++    raw_error.is_none()

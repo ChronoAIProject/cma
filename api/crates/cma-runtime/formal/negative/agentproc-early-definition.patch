@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -42,1 +42,1 @@
+-    allow <==> retained is None
++    true

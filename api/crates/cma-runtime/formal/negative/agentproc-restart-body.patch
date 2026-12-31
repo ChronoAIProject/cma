@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -80,1 +80,1 @@
+-            AgentRestartEffect::Stop(slot),
++            AgentRestartEffect::Done,

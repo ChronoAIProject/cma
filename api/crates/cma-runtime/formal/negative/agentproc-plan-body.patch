@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -131,1 +131,1 @@
+-            Some(writer) => SlotWriterPlan::AuditPriorBoot(writer.boot),
++            Some(writer) => SlotWriterPlan::Refuse,

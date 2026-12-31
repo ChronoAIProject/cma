@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -25,1 +25,1 @@
+-    &&& dormant ==> plan@[0] == AgentRestartEffect::Stop(slot) && plan@[1] == AgentRestartEffect::Reopen(operation, launch)
++    &&& true

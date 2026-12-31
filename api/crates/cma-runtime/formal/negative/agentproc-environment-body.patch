@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -184,1 +184,1 @@
+-        home: ("HOME", home),
++        home: ("PATH", home),

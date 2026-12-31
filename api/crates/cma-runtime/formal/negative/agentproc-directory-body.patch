@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -149,1 +149,1 @@
+-    if worktree_published {
++    if !worktree_published {

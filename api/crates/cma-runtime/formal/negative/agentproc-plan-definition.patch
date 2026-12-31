@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& plan matches SlotWriterPlan::AuditPriorBoot(prior) ==> current matches Some(writer) && prior@ == writer.boot@
++    &&& true

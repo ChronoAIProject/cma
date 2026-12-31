@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -78,1 +78,1 @@
+-    valid <==> lowercase_hex(value@, 64)
++    true

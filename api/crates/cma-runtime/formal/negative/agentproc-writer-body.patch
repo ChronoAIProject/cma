@@ -1,0 +1,5 @@
+--- a/src/process_plan.rs
++++ b/src/process_plan.rs
+@@ -102,1 +102,1 @@
+-            writer.boot == boot && crate::enforcement::exact_bytes(writer.operation, operation)
++            writer.boot == boot || crate::enforcement::exact_bytes(writer.operation, operation)

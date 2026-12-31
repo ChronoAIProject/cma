@@ -1,0 +1,5 @@
+--- a/src/process_plan_spec.rs
++++ b/src/process_plan_spec.rs
+@@ -102,1 +102,1 @@
+-    binding == (if preclaimed { Some(retained) } else { None })
++    true
