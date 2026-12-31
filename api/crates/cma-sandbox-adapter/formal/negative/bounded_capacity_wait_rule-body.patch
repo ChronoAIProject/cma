@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -119,3 +119,3 @@
+     if configured < PRIORITY_WAIT_CAP_NANOS as u128 {
+-        configured as u64
++        0
+     } else {

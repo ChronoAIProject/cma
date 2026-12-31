@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn request_capacity_kind_rule(kind: RuntimeCapacityKind, result: bool) -> bool {
+-    !result <==> (kind is Stream)
++    result <==> (kind is Stream)
+ }

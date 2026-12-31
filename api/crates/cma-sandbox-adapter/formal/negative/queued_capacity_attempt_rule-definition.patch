@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> (head is Some && head->Some_0 == ticket && priority == 0)
++    result <==> (head is Some && head->Some_0 == ticket)
+ }

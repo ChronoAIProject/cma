@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -41,3 +41,3 @@
+ pub fn queued_capacity_attempt(head: Option<u64>, ticket: u64, priority: usize) -> bool {
+-    priority == 0 && head == Some(ticket)
++    priority == 0 || head == Some(ticket)
+ }

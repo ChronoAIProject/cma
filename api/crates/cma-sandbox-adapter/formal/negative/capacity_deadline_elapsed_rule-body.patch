@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -75,3 +75,3 @@
+ pub fn capacity_deadline_elapsed(observed: Ordering) -> bool {
+-    !matches!(observed, Ordering::Less)
++    matches!(observed, Ordering::Greater)
+ }

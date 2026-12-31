@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -95,3 +95,3 @@
+ pub fn capacity_ticket_remains(observed: u64, cancelled: u64) -> bool {
+-    observed != cancelled
++    observed == cancelled
+ }

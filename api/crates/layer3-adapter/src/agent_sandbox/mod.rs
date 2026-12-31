@@ -163,8 +163,6 @@ pub struct AgentSandboxClient {
     suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
-    runtime_requests: std::sync::Arc<tokio::sync::Semaphore>,
-    #[cfg(test)]
     stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
 }
 
@@ -245,8 +243,6 @@ impl AgentSandboxClient {
             suspend_handoff: std::sync::Arc::default(),
             scope,
             config,
-            #[cfg(test)]
-            runtime_requests: runtime_capacity.requests.clone(),
             #[cfg(test)]
             stream_teardown_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
             runtime_capacity,

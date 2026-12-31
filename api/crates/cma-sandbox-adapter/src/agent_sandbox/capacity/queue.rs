@@ -1,12 +1,11 @@
-use crate::agent_sandbox::RuntimeWorkloadScope;
+use super::admission::{
+    bounded_capacity_wait, capacity_deadline_elapsed, capacity_ticket_remains,
+    next_capacity_ticket, open_capacity_ready, queue_has_room, queued_capacity_attempt,
+    remaining_capacity_waiters,
+};
 use super::*;
 use std::time::Duration;
 use tokio::time::Instant;
-
-// Bounded priority wait for Continuity/Control requests so transient cap spikes
-// do not trigger immediate pre-send refusal while staying well inside the 3s
-// ownership negotiation deadline.
-const PRIVILEGED_WAIT_CAP: Duration = Duration::from_millis(250);
 
 // RAII removes cancelled waiters synchronously; no detached cleanup task and no
 // abandoned ticket can strand later work. Only ordinary requests queue.
@@ -17,13 +16,16 @@ struct Ticket {
     outcome: &'static str,
 }
 impl Drop for Ticket {
+    // formal: core — Remove only the cancelled ticket and wake remaining waiters. | agent_sandbox::capacity::admission::capacity_ticket_remains
     fn drop(&mut self) {
         let mut state = self
             .authority
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.queue.retain(|id| *id != self.id);
+        state
+            .queue
+            .retain(|id| capacity_ticket_remains(*id, self.id));
         self.authority.record_queue(state.queue.len());
         metrics::histogram!("cma_adapter_runtime_queue_wait_seconds", "kind" => "request", "outcome" => self.outcome).record(self.started.elapsed().as_secs_f64());
         self.authority.wake.notify_waiters();
@@ -34,19 +36,21 @@ struct PrivilegedWaiter {
     authority: Arc<RuntimeCapacityAuthority>,
 }
 impl Drop for PrivilegedWaiter {
+    // formal: core — Decrement the registered priority count before notifying waiters. | agent_sandbox::capacity::admission::remaining_capacity_waiters
     fn drop(&mut self) {
         let mut state = self
             .authority
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.privileged_waiters = state.privileged_waiters.saturating_sub(1);
+        state.privileged_waiters = remaining_capacity_waiters(state.privileged_waiters);
         self.authority.wake.notify_waiters();
     }
 }
 
 impl RuntimeCapacityAuthority {
-    pub(crate) async fn acquire_request(
+    // formal: core — Admit ordinary requests under the configured queue bound and only from the head ticket. | agent_sandbox::capacity::admission::queued_capacity_attempt
+    pub async fn acquire_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
     ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
@@ -62,19 +66,24 @@ impl RuntimeCapacityAuthority {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.queue.is_empty() && state.privileged_waiters == 0 {
+            if immediate_capacity_attempt(
+                RuntimePermitKind::Request,
+                class,
+                state.queue.len(),
+                state.privileged_waiters,
+            ) {
                 if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
                     return Ok(permit);
                 }
             }
-            if state.queue.len() >= self.config.request_queue_limit {
+            if !queue_has_room(state.queue.len(), self.config.request_queue_limit) {
                 return Err(self.refuse(
                     RuntimePermitKind::Request,
                     class,
                     RuntimeCapacityReason::QueueFull,
                 ));
             }
-            state.next_ticket = state.next_ticket.wrapping_add(1);
+            state.next_ticket = next_capacity_ticket(state.next_ticket);
             let id = state.next_ticket;
             state.queue.push_back(id);
             metrics::counter!("cma_adapter_runtime_queued_total", "kind" => "request").increment(1);
@@ -88,7 +97,7 @@ impl RuntimeCapacityAuthority {
         };
         let deadline = ticket.started + self.config.request_queue_max_wait;
         loop {
-            if Instant::now() >= deadline {
+            if capacity_deadline_elapsed(Instant::now().cmp(&deadline)) {
                 ticket.outcome = "timed_out";
                 return Err(self.refuse(
                     RuntimePermitKind::Request,
@@ -105,7 +114,11 @@ impl RuntimeCapacityAuthority {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if state.privileged_waiters == 0 && state.queue.front() == Some(&ticket.id) {
+                if queued_capacity_attempt(
+                    state.queue.front().copied(),
+                    ticket.id,
+                    state.privileged_waiters,
+                ) {
                     if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
                         state.queue.pop_front();
                         ticket.outcome = "acquired";
@@ -124,6 +137,7 @@ impl RuntimeCapacityAuthority {
         }
     }
 
+    // formal: core — Register and wait for priority admission inside the capped timeout. | agent_sandbox::capacity::admission::bounded_capacity_wait
     async fn acquire_privileged_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
@@ -150,9 +164,12 @@ impl RuntimeCapacityAuthority {
                 authority: self.clone(),
             }
         };
-        let deadline = Instant::now() + self.config.request_queue_max_wait.min(PRIVILEGED_WAIT_CAP);
+        let deadline = Instant::now()
+            + Duration::from_nanos(bounded_capacity_wait(
+                self.config.request_queue_max_wait.as_nanos(),
+            ));
         loop {
-            if Instant::now() >= deadline {
+            if capacity_deadline_elapsed(Instant::now().cmp(&deadline)) {
                 return Err(self.refuse(
                     RuntimePermitKind::Request,
                     class,
@@ -186,6 +203,7 @@ impl RuntimeCapacityAuthority {
     /// request cap while keeping Continuity/Control headroom protected.
     /// Waiters hold zero `RuntimePermit`s until capacity opens.
     #[cfg(test)]
+    // formal: core — Use the ordinary queue and priority observation before trying an unpooled request. | agent_sandbox::capacity::admission::immediate_capacity_attempt
     pub(crate) async fn acquire_open_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
@@ -204,7 +222,12 @@ impl RuntimeCapacityAuthority {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if state.privileged_waiters == 0 && state.queue.is_empty() {
+                if immediate_capacity_attempt(
+                    RuntimePermitKind::Request,
+                    class,
+                    state.queue.len(),
+                    state.privileged_waiters,
+                ) {
                     if let Some(permit) =
                         self.take_with_reserve(RuntimePermitKind::Request, class, reserve)
                     {
@@ -218,7 +241,8 @@ impl RuntimeCapacityAuthority {
 
     /// Non-blocking attempt to acquire an unpooled open-request permit so
     /// callers holding a unified session slot never block across permit wait.
-    pub(crate) fn try_acquire_open_request(
+    // formal: core — Respect the original queue and priority state for a nonblocking open attempt. | agent_sandbox::capacity::admission::immediate_capacity_attempt
+    pub fn try_acquire_open_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
     ) -> Option<RuntimePermit> {
@@ -230,7 +254,12 @@ impl RuntimeCapacityAuthority {
         if class != RuntimeWorkloadClass::Ordinary {
             return self.take(RuntimePermitKind::Request, class);
         }
-        if state.privileged_waiters == 0 && state.queue.is_empty() {
+        if immediate_capacity_attempt(
+            RuntimePermitKind::Request,
+            class,
+            state.queue.len(),
+            state.privileged_waiters,
+        ) {
             return self.take_with_reserve(
                 RuntimePermitKind::Request,
                 class,
@@ -242,13 +271,18 @@ impl RuntimeCapacityAuthority {
 
     /// Wait until an unpooled open-request permit can be retried without
     /// holding either a session slot or a request permit during the wait.
-    pub(crate) async fn wait_open_request_available(
+    // formal: core — Check the observed queue, reserve and priority waiters without taking a permit. | agent_sandbox::capacity::admission::open_capacity_ready
+    pub async fn wait_open_request_available(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
     ) -> Result<(), RuntimeCapacityFailure> {
         let class = class.effective();
-        let deadline = (class != RuntimeWorkloadClass::Ordinary)
-            .then(|| Instant::now() + self.config.request_queue_max_wait.min(PRIVILEGED_WAIT_CAP));
+        let deadline = (class != RuntimeWorkloadClass::Ordinary).then(|| {
+            Instant::now()
+                + Duration::from_nanos(bounded_capacity_wait(
+                    self.config.request_queue_max_wait.as_nanos(),
+                ))
+        });
         let _waiter = if class != RuntimeWorkloadClass::Ordinary {
             let mut state = self
                 .state
@@ -267,7 +301,7 @@ impl RuntimeCapacityAuthority {
         let reserve = self.unpooled_request_reserve();
         loop {
             if let Some(deadline) = deadline {
-                if Instant::now() >= deadline {
+                if capacity_deadline_elapsed(Instant::now().cmp(&deadline)) {
                     return Err(self.refuse(
                         RuntimePermitKind::Request,
                         class,
@@ -284,11 +318,13 @@ impl RuntimeCapacityAuthority {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let available = self.requests.available_permits();
-                let ready = if class != RuntimeWorkloadClass::Ordinary {
-                    available > 0
-                } else {
-                    state.privileged_waiters == 0 && state.queue.is_empty() && available > reserve
-                };
+                let ready = open_capacity_ready(
+                    class,
+                    available,
+                    reserve,
+                    state.queue.len(),
+                    state.privileged_waiters,
+                );
                 if ready {
                     return Ok(());
                 }

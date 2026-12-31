@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    !result <==> (class is Ordinary && available <= reserve)
++    !result <==> (class is Ordinary && available < reserve)
+ }

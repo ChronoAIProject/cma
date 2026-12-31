@@ -1,14 +1,20 @@
 //! One process-local authority; ordinary admission cannot spend continuity reserve.
+pub mod admission;
 mod queue;
 #[cfg(test)]
 mod tests;
 
-use cma_sandbox_adapter::capacity_model::RuntimeWorkloadScope;
+use super::capacity_config_rules::usable_capacity;
+pub use super::capacity_model::RuntimeCapacityConfig;
+use super::capacity_model::RuntimeWorkloadScope;
+use admission::{
+    immediate_capacity_attempt, proves_capacity_request, request_capacity_kind,
+    reserve_allows_attempt,
+};
 pub use cma_runtime_wire::runtime_failure::capacity::{
     RuntimeCapacityFailure, RuntimeCapacityKind as RuntimePermitKind, RuntimeCapacityReason,
     RuntimeWorkloadClass,
 };
-pub use cma_sandbox_adapter::capacity_model::RuntimeCapacityConfig;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,8 +24,8 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 #[derive(Debug)]
 pub struct RuntimeCapacityAuthority {
     config: RuntimeCapacityConfig,
-    pub(crate) streams: Arc<Semaphore>,
-    pub(crate) requests: Arc<Semaphore>,
+    streams: Arc<Semaphore>,
+    requests: Arc<Semaphore>,
     peak_requests_in_use: AtomicUsize,
     state: Mutex<State>,
     wake: Notify,
@@ -34,19 +40,21 @@ struct State {
 
 /// Ownership covers exactly one stream lifetime or one request operation.
 #[derive(Debug)]
-pub(crate) struct RuntimePermit {
+pub struct RuntimePermit {
     permit: Option<OwnedSemaphorePermit>,
     authority: Arc<RuntimeCapacityAuthority>,
     kind: RuntimePermitKind,
 }
 
 impl RuntimePermit {
-    pub(crate) fn proves_request(&self, authority: &Arc<RuntimeCapacityAuthority>) -> bool {
-        self.kind == RuntimePermitKind::Request && Arc::ptr_eq(&self.authority, authority)
+    // formal: core — Check pointer identity of the original authority and the stored permit kind. | agent_sandbox::capacity::admission::proves_capacity_request
+    pub fn proves_request(&self, authority: &Arc<RuntimeCapacityAuthority>) -> bool {
+        proves_capacity_request(self.kind, Arc::ptr_eq(&self.authority, authority))
     }
 }
 
 impl Drop for RuntimePermit {
+    // formal: no decision — Release the held permit under the existing lock and notify waiters.
     fn drop(&mut self) {
         let _state = self
             .authority
@@ -60,6 +68,7 @@ impl Drop for RuntimePermit {
 }
 
 impl RuntimeCapacityAuthority {
+    // formal: core — Initialize the authority using the checked deployment limits and record their usable capacity. | agent_sandbox::capacity_config_rules::configuration_fault
     pub fn new(config: RuntimeCapacityConfig) -> Result<Arc<Self>, String> {
         let config = config.validate()?;
         let authority = Arc::new(Self {
@@ -75,7 +84,7 @@ impl RuntimeCapacityAuthority {
             for (scope, value) in [
                 ("physical", limit),
                 ("reserve", reserve),
-                ("usable", limit - reserve),
+                ("usable", usable_capacity(limit, reserve)),
             ] {
                 metrics::gauge!("cma_adapter_runtime_capacity", "kind" => kind.label(), "scope" => scope).set(value as f64);
             }
@@ -85,45 +94,55 @@ impl RuntimeCapacityAuthority {
         Ok(authority)
     }
 
+    // formal: no decision — Return the stored configuration.
     pub fn config(&self) -> RuntimeCapacityConfig {
         self.config
     }
 
+    // formal: no decision — Read the stream semaphore.
     pub fn available_streams(&self) -> usize {
         self.streams.available_permits()
     }
 
+    // formal: no decision — Read the request semaphore.
     pub fn available_requests(&self) -> usize {
         self.requests.available_permits()
     }
 
-    #[cfg(test)]
-    pub(crate) fn peak_requests_in_use(&self) -> usize {
+    /// Read the highest number of request permits held simultaneously.
+    // formal: no decision — Load the recorded request peak.
+    pub fn peak_requests_in_use(&self) -> usize {
         self.peak_requests_in_use.load(Ordering::SeqCst)
     }
 
+    // formal: core — Select the configured limit and reserve for the requested kind. | agent_sandbox::capacity::admission::request_capacity_kind
     fn limits(&self, kind: RuntimePermitKind) -> (usize, usize) {
-        match kind {
-            RuntimePermitKind::Stream => (self.config.stream_limit, self.config.stream_reserve),
-            RuntimePermitKind::Request => (self.config.request_limit, self.config.request_reserve),
+        if request_capacity_kind(kind) {
+            (self.config.request_limit, self.config.request_reserve)
+        } else {
+            (self.config.stream_limit, self.config.stream_reserve)
         }
     }
 
+    // formal: core — Select the semaphore for the requested kind. | agent_sandbox::capacity::admission::request_capacity_kind
     fn semaphore(&self, kind: RuntimePermitKind) -> &Arc<Semaphore> {
-        match kind {
-            RuntimePermitKind::Stream => &self.streams,
-            RuntimePermitKind::Request => &self.requests,
+        if request_capacity_kind(kind) {
+            &self.requests
+        } else {
+            &self.streams
         }
     }
 
     /// Protect Continuity and Control request capacity from unpooled burst
     /// operations (such as concurrent `open_agent_complete` calls) within the
     /// existing physical request cap, even when explicit `request_reserve` is 0.
+    // formal: core — Compute unpooled request headroom from the stored configuration. | agent_sandbox::capacity_config_rules::unpooled_request_reserve
     fn unpooled_request_reserve(&self) -> usize {
         self.config.unpooled_request_reserve()
     }
 
     // Caller holds state: checking reserve and physical acquisition is atomic.
+    // formal: core — Use the reserve of the requested capacity kind before taking a permit. | agent_sandbox::capacity::admission::reserve_allows_attempt
     fn take(
         self: &Arc<Self>,
         kind: RuntimePermitKind,
@@ -133,6 +152,7 @@ impl RuntimeCapacityAuthority {
     }
 
     // Caller holds state: checking reserve and physical acquisition is atomic.
+    // formal: core — Check the observed availability before asking the semaphore for a permit. | agent_sandbox::capacity::admission::reserve_allows_attempt
     fn take_with_reserve(
         self: &Arc<Self>,
         kind: RuntimePermitKind,
@@ -140,9 +160,7 @@ impl RuntimeCapacityAuthority {
         ordinary_reserve: usize,
     ) -> Option<RuntimePermit> {
         let semaphore = self.semaphore(kind);
-        if class == RuntimeWorkloadClass::Ordinary
-            && semaphore.available_permits() <= ordinary_reserve
-        {
+        if !reserve_allows_attempt(class, semaphore.available_permits(), ordinary_reserve) {
             return None;
         }
         let permit = semaphore.clone().try_acquire_owned().ok()?;
@@ -155,7 +173,8 @@ impl RuntimeCapacityAuthority {
         })
     }
 
-    pub(crate) fn try_acquire(
+    // formal: core — Observe the queue and priority count under the lock before attempting immediate admission. | agent_sandbox::capacity::admission::immediate_capacity_attempt
+    pub fn try_acquire(
         self: &Arc<Self>,
         kind: RuntimePermitKind,
         class: RuntimeWorkloadClass,
@@ -165,9 +184,8 @@ impl RuntimeCapacityAuthority {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let may_take = kind != RuntimePermitKind::Request
-            || class != RuntimeWorkloadClass::Ordinary
-            || (state.queue.is_empty() && state.privileged_waiters == 0);
+        let may_take =
+            immediate_capacity_attempt(kind, class, state.queue.len(), state.privileged_waiters);
         if may_take {
             if let Some(permit) = self.take(kind, class) {
                 return Ok(permit);
@@ -176,6 +194,7 @@ impl RuntimeCapacityAuthority {
         Err(self.refuse(kind, class, RuntimeCapacityReason::Exhausted))
     }
 
+    // formal: no decision — Construct and record the supplied refusal kind, class and reason.
     fn refuse(
         &self,
         kind: RuntimePermitKind,
@@ -191,10 +210,11 @@ impl RuntimeCapacityAuthority {
         failure
     }
 
+    // formal: core — Derive occupancy from the selected limit and semaphore observation. | agent_sandbox::capacity_config_rules::usable_capacity
     fn record_occupancy(&self, kind: RuntimePermitKind) {
         let available = self.semaphore(kind).available_permits();
-        let in_use = self.limits(kind).0.saturating_sub(available);
-        if kind == RuntimePermitKind::Request {
+        let in_use = usable_capacity(self.limits(kind).0, available);
+        if request_capacity_kind(kind) {
             self.peak_requests_in_use
                 .fetch_max(in_use, Ordering::SeqCst);
         }
@@ -204,6 +224,7 @@ impl RuntimeCapacityAuthority {
             .set(available as f64);
     }
 
+    // formal: no decision — Publish the supplied queue length.
     fn record_queue(&self, depth: usize) {
         metrics::gauge!("cma_adapter_runtime_queue_depth", "kind" => "request").set(depth as f64);
     }

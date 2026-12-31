@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn queue_has_room_rule(depth: usize, limit: usize, result: bool) -> bool {
+-    !result <==> depth >= limit
++    !result <==> depth > limit
+ }

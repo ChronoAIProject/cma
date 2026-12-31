@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -49,3 +49,3 @@
+ pub fn queue_has_room(depth: usize, limit: usize) -> bool {
+-    depth < limit
++    depth <= limit
+ }

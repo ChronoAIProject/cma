@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -130,3 +130,3 @@
+ pub fn proves_capacity_request(kind: RuntimeCapacityKind, same_authority: bool) -> bool {
+-    same_authority && matches!(kind, RuntimeCapacityKind::Request)
++    matches!(kind, RuntimeCapacityKind::Request)
+ }

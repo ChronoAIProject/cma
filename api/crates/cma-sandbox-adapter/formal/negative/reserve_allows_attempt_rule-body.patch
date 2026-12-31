@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -18,3 +18,3 @@
+ pub fn reserve_allows_attempt(class: RuntimeWorkloadClass, available: usize, reserve: usize) -> bool {
+-    !matches!(class, RuntimeWorkloadClass::Ordinary) || available > reserve
++    !matches!(class, RuntimeWorkloadClass::Ordinary) || available >= reserve
+ }
