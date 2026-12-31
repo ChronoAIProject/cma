@@ -3,6 +3,9 @@ use sha2::{Digest, Sha256};
 
 use cma_types::seconds_from_rfc3339;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::SandboxModelError;
 use crate::agent_operation_delivery::{
     OperationDeliveryAction, OperationDeliveryEvidence, RetiredPromptEvidence,
@@ -11,8 +14,7 @@ use crate::agent_operation_delivery::{
 use crate::agent_setting_record::AgentSettings;
 
 const MAX_APPROVAL_ID_BYTES: usize = 512;
-const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
-const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
+pub mod failure;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
@@ -139,41 +141,49 @@ impl AgentOperationIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentOperationFailure {
     pub code: String,
     pub detail: String,
     pub occurred_at: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentOperationFailure", rename = "AgentOperationFailure", deny_unknown_fields)]
+struct AgentOperationFailureWire {
+    code: String,
+    detail: String,
+    occurred_at: String,
+}
+
+impl Serialize for AgentOperationFailure {
+    // formal: no decision — Write the original retained failure fields.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentOperationFailureWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentOperationFailure {
+    // formal: no decision — Read the original retained failure fields.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentOperationFailureWire::deserialize(deserializer)
+    }
+}
+
 impl AgentOperationFailure {
-    // formal: open — Prove the initialized fields and exact validation result.
+    // formal: core — Pass the converted values unchanged to the checked constructor. | agent_operation::failure::build_operation_failure
     pub fn new(
         code: impl Into<String>,
         detail: impl Into<String>,
         occurred_at: impl Into<String>,
     ) -> Result<Self, SandboxModelError> {
-        let failure = Self {
-            code: code.into(),
-            detail: detail.into(),
-            occurred_at: occurred_at.into(),
-        };
-        failure.validate()?;
-        Ok(failure)
+        failure::build_operation_failure(code.into(), detail.into(), occurred_at.into())
     }
 
-    // formal: open — Prove the remaining validation choices and precedence for this operation record or intent.
+    // formal: core — Check the actual retained failure. | agent_operation::failure::validate_operation_failure
     fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.code.trim().is_empty()
-            || self.code.len() > MAX_OPERATION_FAILURE_CODE_BYTES
-            || self.detail.trim().is_empty()
-            || self.detail.len() > MAX_OPERATION_FAILURE_DETAIL_BYTES
-            || seconds_from_rfc3339(&self.occurred_at).is_none()
-        {
-            return Err(SandboxModelError::invalid_value("agent.operation.failure"));
-        }
-        Ok(())
+        failure::validate_operation_failure(self)
     }
 }
 

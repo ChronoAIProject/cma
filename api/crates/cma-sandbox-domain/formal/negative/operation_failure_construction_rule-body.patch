@@ -1,0 +1,7 @@
+--- a/src/agent_operation/failure.rs
++++ b/src/agent_operation/failure.rs
+@@ -36,3 +36,3 @@
+ ) -> Result<AgentOperationFailure, SandboxModelError> {
+-    let failure = AgentOperationFailure { code, detail, occurred_at };
++    let failure = AgentOperationFailure { code: detail, detail: code, occurred_at };
+     validate_operation_failure(&failure)?;
