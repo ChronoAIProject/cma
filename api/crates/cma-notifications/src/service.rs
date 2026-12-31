@@ -60,14 +60,21 @@ pub enum NotificationLink {
 
 /// The wire shape uses the whole identifier text for each resource kind.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NotificationLinkWire<Id> {
+    Sandbox(Id),
+    Agent(Id),
+    PlatformSettings,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(
+    remote = "NotificationLinkWire",
     rename = "NotificationLink",
     tag = "kind",
     content = "id",
     rename_all = "snake_case"
 )]
-pub enum NotificationLinkWire<Id> {
+enum NotificationLinkSerde<Id> {
     Sandbox(Id),
     Agent(Id),
     PlatformSettings,
@@ -97,14 +104,14 @@ impl NotificationLink {
 impl Serialize for NotificationLink {
     // formal: core — Serialize the proved link kind and exact wire identifier. | service::NotificationLink::to_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_wire().serialize(serializer)
+        NotificationLinkSerde::serialize(&self.to_wire(), serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for NotificationLink {
     // formal: core — Decode the link wire document and preserve its exact kind and identifier. | service::NotificationLink::from_wire
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        NotificationLinkWire::<String>::deserialize(deserializer).map(Self::from_wire)
+        NotificationLinkSerde::deserialize(deserializer).map(Self::from_wire)
     }
 }
 
