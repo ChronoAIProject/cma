@@ -49,12 +49,20 @@ fn confirmed_home_allocation_rule() {
 
 #[test]
 fn home_dispatch_fence_rule() {
-    assert!(home_dispatch_fence(2, 4, false, 1));
-    assert!(home_dispatch_fence(4, 4, true, 1));
-    assert!(!home_dispatch_fence(4, 4, false, 1));
-    assert!(!home_dispatch_fence(5, 4, true, 1));
-    assert!(!home_dispatch_fence(0, 4, true, 1));
-    assert!(!home_dispatch_fence(4, 4, true, 0));
+    let origin = (4, "retire");
+    assert!(home_dispatch_fence((2, "create"), origin, 1));
+    assert!(home_dispatch_fence((4, "retire"), origin, 1));
+    assert!(!home_dispatch_fence((4, "create"), origin, 1));
+    assert!(!home_dispatch_fence((5, "retire"), origin, 1));
+    assert!(!home_dispatch_fence((0, "retire"), origin, 1));
+    assert!(!home_dispatch_fence((4, "retire"), origin, 0));
+}
+
+#[test]
+fn home_evidence_id_utf8_byte_limit() {
+    let largest = "é".repeat(128);
+    assert!(home_evidence_id_fits(&largest));
+    assert!(!home_evidence_id_fits(&format!("{largest}x")));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use cma_sandbox_ops::outbox_home_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 pub fn check_migrated_home_runtime_rule() {
@@ -27,13 +28,24 @@ pub fn check_confirmed_home_allocation_rule() {
     assert(!changed); // checks confirmed_home_allocation_rule with outbox_home_client::check_confirmed_home_allocation_rule in outbox_home::confirmed_home_allocation_rule
 }
 
-pub fn check_home_dispatch_fence_rule(dispatch: u64, origin: u64, matched: bool, generation: u64) {
-    let result = home_dispatch_fence(dispatch, origin, matched, generation);
-    assert(result ==> 0 < dispatch <= origin && generation > 0);
-    let prior = home_dispatch_fence(1, 2, false, 3);
+pub fn check_home_dispatch_fence_rule(dispatch: (u64, &str), origin: (u64, &str), generation: u64) {
+    let result = home_dispatch_fence(dispatch, origin, generation);
+    assert(result ==> 0 < dispatch.0 <= origin.0 && generation > 0);
+    let prior = home_dispatch_fence((1, "create"), (2, "retire"), 3);
     assert(prior);
-    let conflicting = home_dispatch_fence(2, 2, false, 3);
-    assert(!conflicting); // checks home_dispatch_fence_rule with outbox_home_client::check_home_dispatch_fence_rule in outbox_home::home_dispatch_fence_rule
+    let exact = home_dispatch_fence((2, "retire"), (2, "retire"), 3);
+    assert(exact);
+    let conflicting = home_dispatch_fence((2, "create"), (2, "retire"), 3);
+    assert(!conflicting && (result && dispatch.0 == origin.0 ==> dispatch.1@ == origin.1@)); // checks home_dispatch_fence_rule with outbox_home_client::check_home_dispatch_fence_rule in outbox_home::home_dispatch_fence_rule
+}
+
+pub fn check_home_evidence_id_size_rule(last: &str, first_refused: &str)
+    requires last.spec_bytes().len() == 256, first_refused.spec_bytes().len() == 257,
+{
+    let fits = home_evidence_id_fits(last);
+    assert(fits);
+    let fits = home_evidence_id_fits(first_refused);
+    assert(!fits); // checks home_evidence_id_size_rule with outbox_home_client::check_home_evidence_id_size_rule in outbox_home::home_evidence_id_utf8_byte_limit
 }
 
 pub fn check_home_dispatch_authority_rule() {

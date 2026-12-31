@@ -1,5 +1,5 @@
 --- a/src/outbox_home_rules.rs
 +++ b/src/outbox_home_rules.rs
-@@ -56,1 +56,1 @@
--    dispatch > 0 && dispatch <= origin && (dispatch < origin || same_operation) && generation > 0
-+    dispatch > 0 && dispatch <= origin && (dispatch <= origin || same_operation) && generation > 0
+@@ -57,1 +57,1 @@
+-        && (dispatch.0 < origin.0 || dispatch.1 == origin.1)
++        && (dispatch.0 <= origin.0 || dispatch.1 == origin.1)

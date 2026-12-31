@@ -1,4 +1,6 @@
 verus! {
+use vstd::string::StringSliceAdditionalSpecFns;
+
 pub open spec fn migrated_home_runtime_rule(
     recorded: (&str, &str), member: Option<(&str, &str)>, recorded_generation: Option<Option<u64>>, generation: u64, result: bool
 ) -> bool {
@@ -11,8 +13,11 @@ pub open spec fn migrated_home_reservation_rule(operation: &str, recovered: Opti
 pub open spec fn confirmed_home_allocation_rule(name: &str, uid: &str, recorded_name: Option<&str>, recorded_uid: &str, result: bool) -> bool {
     result <==> (recorded_name.is_some() && recorded_name.unwrap()@ == name@ && recorded_uid@ == uid@)
 }
-pub open spec fn home_dispatch_fence_rule(dispatch: u64, origin: u64, same_operation: bool, generation: u64, result: bool) -> bool {
-    result <==> (0 < dispatch <= origin && (dispatch == origin ==> same_operation) && generation > 0)
+pub open spec fn home_dispatch_fence_rule(dispatch: (u64, &str), origin: (u64, &str), generation: u64, result: bool) -> bool {
+    result <==> (0 < dispatch.0 <= origin.0 && (dispatch.0 == origin.0 ==> dispatch.1@ == origin.1@) && generation > 0)
+}
+pub open spec fn home_evidence_id_size_rule(evidence_id: &str, result: bool) -> bool {
+    result <==> evidence_id.spec_bytes().len() <= 256
 }
 pub open spec fn home_dispatch_authority_rule(original: bool, sandbox: bool, scope: bool, result: bool) -> bool {
     result <==> (original && sandbox && scope)

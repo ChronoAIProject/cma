@@ -3087,6 +3087,7 @@ items = [
     "outbox_home_rules::migrated_home_reservation",
     "outbox_home_rules::confirmed_home_allocation",
     "outbox_home_rules::home_dispatch_fence",
+    "outbox_home_rules::home_evidence_id_fits",
     "outbox_home_rules::home_dispatch_authority",
     "outbox_home_rules::DispatchedHomeTarget",
     "outbox_home_rules::DispatchedHomeTarget::Dispatched",

@@ -1,6 +1,9 @@
 //! Home-storage target and finality validation helpers for outbox debts.
 
-use cma_sandbox_ops::{outbox_home::cleanup_extension, outbox_home_rules::home_dispatch_fence};
+use cma_sandbox_ops::{
+    outbox_home::cleanup_extension,
+    outbox_home_rules::{confirmed_home_allocation, home_dispatch_fence, home_evidence_id_fits},
+};
 
 use super::identity::{valid_native_claim_identity, valid_native_home_origin};
 use super::*;
@@ -80,9 +83,8 @@ impl HomeReleaseTarget {
                     || home.request.policy.is_native_vct()
                     || home.request.sandbox_id != origin.sandbox_id.as_str()
                     || !home_dispatch_fence(
-                        home.origin_fence,
-                        origin.op_fence,
-                        home.operation_id == origin.op_id,
+                        (home.origin_fence, &home.operation_id),
+                        (origin.op_fence, &origin.op_id),
                         home.runtime_generation,
                     )
                 {
@@ -143,8 +145,12 @@ pub(super) fn validate_home(target: &HomeTarget, origin: &Origin) -> Result<(), 
         && match &receipt.native_authority {
             Some(native) => {
                 valid_native_home_origin(native)
-                    && native.claim.sandbox_name.as_deref() == Some(target.allocation_id.as_str())
-                    && native.sandbox_uid == target.allocation_uid
+                    && confirmed_home_allocation(
+                        &target.allocation_id,
+                        &target.allocation_uid,
+                        native.claim.sandbox_name.as_deref(),
+                        &native.sandbox_uid,
+                    )
             }
             None => {
                 receipt.storage_reference == target.allocation_id
@@ -179,7 +185,7 @@ pub(super) fn validate_reservation_finality(
 ) -> Result<(), WriterError> {
     nonempty(&finality.evidence_id)?;
     let observed = &finality.observed;
-    if finality.evidence_id.len() > 256
+    if !home_evidence_id_fits(&finality.evidence_id)
         || observed.validate().is_err()
         || observed
             .claim
@@ -202,7 +208,7 @@ pub(super) fn valid_home_group_finality(
         && targets.iter().zip(evidence).all(|(target, proof)| {
             target == &proof.target
                 && nonempty(&proof.evidence_id).is_ok()
-                && proof.evidence_id.len() <= 256
+                && home_evidence_id_fits(&proof.evidence_id)
                 && match (target, &proof.observed, &proof.dispatched) {
                     (HomeReleaseTarget::Confirmed(_), None, None) => true,
                     (HomeReleaseTarget::Dispatched(home), None, Some(receipt)) => {

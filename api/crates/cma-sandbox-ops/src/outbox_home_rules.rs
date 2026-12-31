@@ -46,14 +46,19 @@ pub fn confirmed_home_allocation(
 }
 
 // Rule — The original dispatch must have a positive fence within the debt's authority and a positive runtime generation. Equal-fence dispatches must retain the exact operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_dispatch_fence_rule(dispatch, origin, same_operation, generation, result)))]
-pub fn home_dispatch_fence(
-    dispatch: u64,
-    origin: u64,
-    same_operation: bool,
-    generation: u64,
-) -> bool {
-    dispatch > 0 && dispatch <= origin && (dispatch < origin || same_operation) && generation > 0
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_dispatch_fence_rule(dispatch, origin, generation, result)))]
+pub fn home_dispatch_fence(dispatch: (u64, &str), origin: (u64, &str), generation: u64) -> bool {
+    dispatch.0 > 0
+        && dispatch.0 <= origin.0
+        && (dispatch.0 < origin.0 || dispatch.1 == origin.1)
+        && generation > 0
+}
+
+// Rule — A Home finality evidence ID may occupy at most 256 UTF-8 bytes.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_evidence_id_size_rule(evidence_id, result)))]
+pub fn home_evidence_id_fits(evidence_id: &str) -> bool {
+    evidence_id.as_bytes().len() <= 256
 }
 
 // Rule — Dispatched Home cleanup uses the original provider operation under the same Sandbox and accepted scope.
