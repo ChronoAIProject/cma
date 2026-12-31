@@ -1,7 +1,6 @@
 //! Drive an admitted Workspace initialization attempt through settlement.
 
 use super::runtime::{classify_runtime_initialization, RuntimeReply};
-use crate::fenced_timeout::rollback_phase;
 use cma_operation::attempt::{
     effect_budget, effect_opening, prepared_effect, EffectBudget, EffectOpening, PreparedEffect,
 };
@@ -17,6 +16,12 @@ use std::{future::Future, time::Duration};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("attempt_spec.rs");
+
+/// Rule — Only an attempt in fencing rollback waits for cleanup before dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_phase_result(phase, result)))]
+pub fn rollback_phase(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::FencingRollback)
+}
 
 /// Rule — A Workspace initialization request belongs to a Preparing Workspace under CreateWorkspace custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialization_request_result(status, kind, result)))]

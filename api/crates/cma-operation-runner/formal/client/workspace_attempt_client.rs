@@ -1,9 +1,19 @@
+use cma_sandbox_domain::lease::OpExecPhase;
 use cma_operation_runner::workspace::attempt::{
     initialization_request_allowed, initialization_send_action, initialization_target_action,
-    inspection_retry, setup_timeouts, InitializationAttempt,
+    inspection_retry, rollback_phase, setup_timeouts, InitializationAttempt,
 };
 
 verus! {
+
+pub fn check_rollback_phase(phase: OpExecPhase) {
+    let fencing = rollback_phase(OpExecPhase::FencingRollback);
+    assert(fencing); // checks rollback_phase_result with check_rollback_phase in workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
+    let executing = rollback_phase(OpExecPhase::Executing);
+    assert(!executing);
+    let permitted = rollback_phase(phase);
+    assert(permitted <==> phase is FencingRollback);
+}
 
 pub fn check_initialization_request_admission() {
     let wrong_kind = initialization_request_allowed(WorkspaceStatus::Preparing, MajorOpKind::RemoveWorkspace);
