@@ -1,6 +1,6 @@
 use crate::first_message::rules::{
-    first_message_route, first_message_sequence, first_message_worker, Dispatch, DispatchPlan,
-    Lease, SequencePlan, Worker,
+    first_message_route, first_message_sequence, first_message_worker, recovery_owner, recovery_turn,
+    Dispatch, DispatchPlan, Lease, RecoveryTurn, SequencePlan, Worker,
 };
 
 fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
@@ -149,6 +149,7 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Require the original Agent and owner before authorizing recovery and retiring its prior work. | first_message::rules::recovery_owner
     pub async fn authorize_first_message_recovery(
         &self,
         caller: &Caller,
@@ -160,11 +161,17 @@ impl AgentOperationService {
             return Err(AgentOperationError::Forbidden);
         }
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = AgentStore::get_agent(self.store.as_ref(), id)
+            let observed = AgentStore::get_agent(self.store.as_ref(), id)
                 .await
-                .map_err(operation_store_error)?
-                .filter(|agent| agent.id == *id && agent.owner == caller.subject)
-                .ok_or(AgentOperationError::NotFound)?;
+                .map_err(operation_store_error)?;
+            let identity = observed
+                .as_ref()
+                .map(|agent| (agent.id.as_str(), agent.owner.as_str()));
+            let authorized = recovery_owner(id.as_str(), caller.subject.as_str(), identity);
+            let current = match observed {
+                Some(agent) if authorized => agent,
+                _ => return Err(AgentOperationError::NotFound),
+            };
             self.require_model_credit()?;
             self.store
                 .require_legacy_first_message(&current)
@@ -190,12 +197,12 @@ impl AgentOperationService {
             let recovered = record.clone();
             let at = now_rfc3339();
             let mut logs = vec![first_message_log(&recovered)];
-            match current.status {
-                AgentStatus::Working => {
+            match recovery_turn(current.status, previous_turn) {
+                RecoveryTurn::ResetWorking(turn) => {
                     next.conversation.active_turn = None;
                     next.transition(AgentStatus::Ready, at.clone(), None)
                         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-                    if let Some(turn_sequence) = previous_turn {
+                    if let Some(turn_sequence) = turn {
                         logs.push(AgentLogKind::TurnInterrupted { turn_sequence });
                     }
                     logs.push(AgentLogKind::StatusChanged {
@@ -203,8 +210,10 @@ impl AgentOperationService {
                         to: AgentStatus::Ready,
                     });
                 }
-                AgentStatus::Ready => next.conversation.active_turn = None,
-                status => return Err(AgentOperationError::StatusConflict { status }),
+                RecoveryTurn::ResetReady => next.conversation.active_turn = None,
+                RecoveryTurn::Refuse => {
+                    return Err(AgentOperationError::StatusConflict { status: current.status });
+                }
             }
             match self
                 .commit_admission(&current, next, logs, at, parent)
@@ -355,6 +364,7 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Match the retained worker lease's kind, phase, holder and fence exactly. | first_message::rules::first_message_worker
 pub(super) fn require_work_authority(
     agent: &Agent,
     authority: &AgentWorkAuthority,

@@ -3,6 +3,7 @@
 pub use cma_sandbox_domain::{
     first_message_shape::FirstMessageDelivery, lease::MajorOpKind, OpExecPhase,
 };
+use cma_sandbox_domain::status::AgentStatus;
 use cma_types::admission::CapacityKind;
 use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 
@@ -10,6 +11,33 @@ use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Rule — Authorize recovery only for the exact requested Agent and its stored owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_owner_rule(agent, owner, observed, result)))]
+pub fn recovery_owner(agent: &str, owner: &str, observed: Option<(&str, &str)>) -> bool {
+    match observed {
+        Some((stored_agent, stored_owner)) => agent == stored_agent && owner == stored_owner,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryTurn {
+    ResetWorking(Option<u64>),
+    ResetReady,
+    Refuse,
+}
+
+// Rule — Only Working recovery interrupts the previous turn and transitions to Ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_turn_rule(status, previous_turn, result)))]
+pub fn recovery_turn(status: AgentStatus, previous_turn: Option<u64>) -> RecoveryTurn {
+    match status {
+        AgentStatus::Working => RecoveryTurn::ResetWorking(previous_turn),
+        AgentStatus::Ready => RecoveryTurn::ResetReady,
+        _ => RecoveryTurn::Refuse,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

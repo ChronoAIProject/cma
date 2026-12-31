@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn recovery_owner_rule(agent: &str, owner: &str, observed: Option<(&str, &str)>, result: bool) -> bool {
+    result <==> observed is Some && (agent@, owner@) == ((observed->Some_0).0@, (observed->Some_0).1@)
+}
+
+pub open spec fn recovery_turn_rule(status: AgentStatus, previous_turn: Option<u64>, result: RecoveryTurn) -> bool {
+    match result {
+        RecoveryTurn::ResetWorking(turn) => status is Working && turn == previous_turn,
+        RecoveryTurn::ResetReady => status is Ready,
+        RecoveryTurn::Refuse => !(status is Working || status is Ready),
+    }
+}
+
 pub open spec fn first_message_refusal_rule(refusal: AdmissionRefusal, result: FirstMessageRefusal) -> bool {
     match result {
         FirstMessageRefusal::Budget(reason) => refusal == AdmissionRefusal::Budget(reason),

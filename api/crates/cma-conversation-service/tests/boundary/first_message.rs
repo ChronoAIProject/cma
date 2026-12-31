@@ -1,4 +1,19 @@
 #[test]
+fn recovery_keeps_the_owner_and_original_turn() {
+    use cma_conversation_service::first_message::rules::{recovery_owner, recovery_turn, RecoveryTurn};
+    use cma_sandbox_domain::status::AgentStatus;
+
+    assert!(recovery_owner("a", "owner", Some(("a", "owner"))));
+    assert!(!recovery_owner("a", "owner", Some(("b", "owner"))));
+    assert!(!recovery_owner("a", "owner", Some(("a", "other"))));
+    assert!(!recovery_owner("a", "owner", None));
+    assert_eq!(recovery_turn(AgentStatus::Working, Some(13)), RecoveryTurn::ResetWorking(Some(13)));
+    assert_eq!(recovery_turn(AgentStatus::Working, None), RecoveryTurn::ResetWorking(None));
+    assert_eq!(recovery_turn(AgentStatus::Ready, Some(13)), RecoveryTurn::ResetReady);
+    assert_eq!(recovery_turn(AgentStatus::Paused, Some(13)), RecoveryTurn::Refuse);
+}
+
+#[test]
 fn first_message_refusal_keeps_the_admitted_reason() {
     use cma_conversation_service::first_message::rules::{
         first_message_refusal, FirstMessageRefusal,

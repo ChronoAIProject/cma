@@ -7,10 +7,36 @@ use cma_conversation_service::first_message::rules::{
     FirstMessageDelivery, FirstMessageRefusal, Lease, MajorOpKind, OpExecPhase, SendResult,
     SequencePlan, Settlement, Worker,
 };
+use cma_conversation_service::first_message::rules::{recovery_owner, recovery_turn, RecoveryTurn};
+use cma_sandbox_domain::status::AgentStatus;
 use cma_types::admission::CapacityKind;
 use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 
 verus! {
+
+pub fn check_recovery_owner(agent: &str, owner: &str, observed: Option<(&str, &str)>) {
+    proof { reveal_strlit("a"); reveal_strlit("owner"); reveal_strlit("other"); }
+    let foreign_owner = recovery_owner("a", "owner", Some(("a", "other")));
+    assert(!foreign_owner); // checks recovery_owner_rule with first_message_client::check_recovery_owner in first_message::recovery_keeps_the_owner_and_original_turn
+    let allowed = recovery_owner("a", "owner", Some(("a", "owner")));
+    assert(allowed);
+    let missing = recovery_owner("a", "owner", None);
+    assert(!missing);
+    let current = recovery_owner(agent, owner, observed);
+    assert(current ==> observed is Some && (observed->Some_0).0@ == agent@ && (observed->Some_0).1@ == owner@);
+}
+
+pub fn check_recovery_turn(status: AgentStatus, previous: Option<u64>) {
+    let working = recovery_turn(AgentStatus::Working, Some(13));
+    assert(working == RecoveryTurn::ResetWorking(Some(13))); // checks recovery_turn_rule with first_message_client::check_recovery_turn in first_message::recovery_keeps_the_owner_and_original_turn
+    let ready = recovery_turn(AgentStatus::Ready, Some(13));
+    assert(ready is ResetReady);
+    let paused = recovery_turn(AgentStatus::Paused, None);
+    assert(paused is Refuse);
+    let actual = recovery_turn(status, previous);
+    assert(match actual { RecoveryTurn::ResetWorking(turn) => status is Working && turn == previous,
+        RecoveryTurn::ResetReady => status is Ready, RecoveryTurn::Refuse => !(status is Ready || status is Working) });
+}
 
 pub fn check_first_message_refusal(refusal: AdmissionRefusal) {
     let home = first_message_refusal(AdmissionRefusal::Capacity(CapacityKind::RetainedHomes));

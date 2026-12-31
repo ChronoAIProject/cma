@@ -1,0 +1,8 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -3,3 +3,4 @@
+ pub open spec fn recovery_owner_rule(agent: &str, owner: &str, observed: Option<(&str, &str)>, result: bool) -> bool {
+-    result <==> observed is Some && (agent@, owner@) == ((observed->Some_0).0@, (observed->Some_0).1@)
++    &&& result ==> observed is Some && agent@ == (observed->Some_0).0@
++    &&& observed is Some && (agent@, owner@) == ((observed->Some_0).0@, (observed->Some_0).1@) ==> result
+ }
