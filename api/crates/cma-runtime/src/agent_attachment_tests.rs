@@ -183,3 +183,24 @@ fn only_the_complete_mounted_home_advertises_uploads() {
     let fixture = Fixture::new();
     assert!(!supported(&RuntimeConfig::for_test(fixture.0.clone())));
 }
+
+#[test]
+fn publication_stores_the_exact_replay_record() {
+    let fixture = Fixture::new();
+    let request = fixture.request(b"x");
+    let receipt = publish(&fixture.0, &request, b"x").unwrap();
+    let directory = fixture.file(&request).parent().unwrap().to_owned();
+    let record = std::fs::read_to_string(directory.join(".cma-upload.json")).unwrap();
+    assert_eq!(
+        record,
+        concat!(
+            r#"{"schema":1,"sandbox_id":"sbx_test","agent_id":"agt_test","attachment_id":"att_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"drawing.png","media_type":"image/png","size_bytes":1,"sha256":"#,
+            r#""2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"}"#,
+        )
+    );
+    assert_eq!(
+        receipt.path,
+        "/home/attachments/agt_test/att_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/drawing.png"
+    );
+    assert_eq!(std::fs::read(directory.join("drawing.png")).unwrap(), b"x");
+}
