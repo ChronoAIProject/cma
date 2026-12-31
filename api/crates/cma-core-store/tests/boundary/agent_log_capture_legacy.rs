@@ -107,3 +107,37 @@ fn a_returned_row_reports_its_size_and_the_end_reports_none() {
     assert_eq!(observed_bytes(Some(&[])), Some(0));
     assert_eq!(observed_bytes(None), None);
 }
+
+#[test]
+fn the_reverse_walk_sees_every_event_as_its_own_kind() {
+    use cma_core_store::agent_log_segments::capture_legacy::{
+        suffix_event, suffix_rules::SuffixEvent,
+    };
+    super::agent_log_events::assert_names(
+        |kind| match suffix_event(kind) {
+            SuffixEvent::Terminal(turn) => format!("terminal {turn}"),
+            SuffixEvent::Message => "message".into(),
+            SuffixEvent::Start(turn) => format!("start {turn}"),
+            SuffixEvent::Opened {
+                conversation,
+                generation,
+            } => format!("opened {conversation} {generation}"),
+            SuffixEvent::Lifecycle => "lifecycle".into(),
+            SuffixEvent::Created => "created".into(),
+            SuffixEvent::Other => "other".into(),
+        },
+        &[
+            ("TurnCompleted", "terminal 13"),
+            ("TurnFailed", "terminal 14"),
+            ("TurnInterrupted", "terminal 15"),
+            ("AgentMessage", "message"),
+            ("TurnStarted", "start 11"),
+            ("ConversationOpened", "opened conversation 21"),
+            ("RuntimeGenerationRetired", "lifecycle"),
+            ("Stopped", "lifecycle"),
+            ("Deleted", "lifecycle"),
+            ("Created", "created"),
+        ],
+        "other",
+    );
+}

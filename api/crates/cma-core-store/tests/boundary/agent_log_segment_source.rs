@@ -93,3 +93,17 @@ fn retained_turn_matches_the_agent_row_and_embedded_start() {
     };
     assert!(!validate_turn_witness("agt_fixture", 7, Some(&wrong)));
 }
+
+#[test]
+fn a_source_row_names_only_the_creation_and_the_start_of_a_turn() {
+    use cma_core_store::agent_log_segments::reads::{source::SourceEvent, source_event};
+    super::agent_log_events::assert_names(
+        |kind| match source_event(kind) {
+            SourceEvent::Created => "created".into(),
+            SourceEvent::TurnStarted(turn) => format!("started {turn}"),
+            SourceEvent::Other => "other".into(),
+        },
+        &[("Created", "created"), ("TurnStarted", "started 11")],
+        "other",
+    );
+}

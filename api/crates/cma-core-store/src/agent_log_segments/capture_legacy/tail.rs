@@ -183,14 +183,10 @@ fn retain_row(rows: &mut Vec<AgentLogEntry>, turn: Option<u64>, entry: AgentLogE
     }
 }
 
-// formal: core — Take the next step of the reverse walk from the original event. | Layer 2 event types and BSON | Name each event that opens, closes or answers a Turn, pass every other event as Other and check its membership first. | agent_log_segments::capture_legacy::suffix_rules::suffix_step
-fn read_step(
-    row: &Document,
-    entry: &AgentLogEntry,
-    turn: Option<u64>,
-    verified_start: bool,
-) -> Result<SuffixStep, SandboxStoreError> {
-    let event = match &entry.kind {
+// formal: blocked — Name one stored event for the reverse walk. | Layer 2 event type | Decided by suffix_rules::suffix_step from this view. | agent_log_capture_legacy::the_reverse_walk_sees_every_event_as_its_own_kind
+#[doc(hidden)]
+pub fn suffix_event(kind: &AgentLogKind) -> SuffixEvent<'_> {
+    match kind {
         AgentLogKind::TurnCompleted { turn_sequence }
         | AgentLogKind::TurnFailed { turn_sequence, .. }
         | AgentLogKind::TurnInterrupted { turn_sequence } => SuffixEvent::Terminal(*turn_sequence),
@@ -208,7 +204,17 @@ fn read_step(
         | AgentLogKind::Deleted => SuffixEvent::Lifecycle,
         AgentLogKind::Created { .. } => SuffixEvent::Created,
         _ => SuffixEvent::Other,
-    };
+    }
+}
+
+// formal: core — Take the next step of the reverse walk from the original event. | Layer 2 event types and BSON | Name the event with suffix_event and check its membership first. | agent_log_segments::capture_legacy::suffix_rules::suffix_step
+fn read_step(
+    row: &Document,
+    entry: &AgentLogEntry,
+    turn: Option<u64>,
+    verified_start: bool,
+) -> Result<SuffixStep, SandboxStoreError> {
+    let event = suffix_event(&entry.kind);
     check_membership(row, &event, turn)?;
     // The preceding idle boundary rules out a nested or overlapping start.
     Ok(suffix_step(entry.seq, turn, verified_start, event))

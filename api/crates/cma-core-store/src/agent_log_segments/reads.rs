@@ -183,6 +183,18 @@ pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -
     scan::check_original_leaf(head, head.last_seq, raw, leaves, head.active_start_seq)
 }
 
+// formal: blocked — Name one stored event for the source-row rules. | Layer 2 event type | Decided by source::check_source_row and source::turn_witness from this view. | agent_log_segment_source::a_source_row_names_only_the_creation_and_the_start_of_a_turn
+#[doc(hidden)]
+pub fn source_event(kind: &AgentLogKind) -> source::SourceEvent {
+    match kind {
+        AgentLogKind::Created { .. } => source::SourceEvent::Created,
+        AgentLogKind::TurnStarted { turn_sequence, .. } => {
+            source::SourceEvent::TurnStarted(*turn_sequence)
+        }
+        _ => source::SourceEvent::Other,
+    }
+}
+
 // formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | Report a wrong position as a sequence conflict and a wrong creation row as corrupt. | agent_log_segments::reads::source::check_source_row
 pub fn validate_source_row(
     head: &Head,
@@ -190,14 +202,10 @@ pub fn validate_source_row(
     expected: i64,
     end: i64,
 ) -> Result<()> {
-    let event = match &entry.kind {
-        AgentLogKind::Created { .. } => source::SourceEvent::Created,
-        _ => source::SourceEvent::Other,
-    };
     let row = source::DecodedSource {
         agent: entry.agent_id.as_str(),
         sequence: entry.seq,
-        event,
+        event: source_event(&entry.kind),
     };
     match source::check_source_row(&head.agent_id, row, expected, end) {
         SourceRow::Accepted => Ok(()),
@@ -321,12 +329,7 @@ pub fn validate_turn_witness(agent: &str, turn: u64, entry: Option<&AgentLogEntr
     let row = entry.map(|entry| source::DecodedSource {
         agent: entry.agent_id.as_str(),
         sequence: entry.seq,
-        event: match &entry.kind {
-            AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                source::SourceEvent::TurnStarted(*turn_sequence)
-            }
-            _ => source::SourceEvent::Other,
-        },
+        event: source_event(&entry.kind),
     });
     source::turn_witness(agent, turn, row)
 }
