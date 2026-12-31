@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -125,3 +125,3 @@
+     allowed == (key@ != "organization"@
+-        && (route is Agents || key@ != "shared"@ || value@ == "false"@))
++        && (route is Agents || key@ != "shared"@ || value@ != "true"@))
+ }

@@ -108,6 +108,24 @@ pub open spec fn post_auth_schedule_rule(
     &&& (schedule is Concurrent) == (!direct && !response && !agent && !deletion)
 }
 
+pub open spec fn personal_inventory_route_rule(
+    method: &str, path: &str, route: Option<PersonalInventoryRoute>,
+) -> bool {
+    let get = method@ == "GET"@;
+    let agents = path@ == "/api/v1/agents"@;
+    let sandboxes = path@ == "/api/v1/sandboxes"@;
+    &&& (route == Some(PersonalInventoryRoute::Agents)) == (get && agents)
+    &&& (route == Some(PersonalInventoryRoute::Sandboxes)) == (get && sandboxes)
+    &&& (route is None) == (!get || (!agents && !sandboxes))
+}
+
+pub open spec fn personal_inventory_query_rule(
+    route: PersonalInventoryRoute, key: &str, value: &str, allowed: bool,
+) -> bool {
+    allowed == (key@ != "organization"@
+        && (route is Agents || key@ != "shared"@ || value@ == "false"@))
+}
+
 pub open spec fn opening_standing_check_rule(
     defer_inventory: bool,
     personal_inventory: bool,

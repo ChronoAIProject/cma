@@ -365,4 +365,27 @@ pub fn check_post_auth_schedule(command: &DirectCommandDeferral, can_delete: boo
     assert((observed is DirectCommand ==> command.enabled && command.unbound && command.independent && command.can_use_sandboxes && authority && key) && direct is DirectCommand && opening is AgentCommand && submission is ResponseSubmission && bound is Concurrent && sandbox is SandboxDeletion && spoofed is Concurrent); // checks post_auth_schedule_rule with check_post_auth_schedule in standing_selection::post_auth_schedule_uses_the_exact_route_and_authority
 }
 
+pub fn check_personal_inventory_route(method: &str, path: &str) {
+    use PersonalInventoryRoute::*;
+
+    let actual = personal_inventory_route(method, path);
+    let agents = personal_inventory_route("GET", "/api/v1/agents");
+    let sandboxes = personal_inventory_route("GET", "/api/v1/sandboxes");
+    let head = personal_inventory_route("HEAD", "/api/v1/sandboxes");
+    let item = personal_inventory_route("GET", "/api/v1/agents/actual");
+    assert((actual is Some ==> method@ == "GET"@) && agents == Some(Agents) && sandboxes == Some(Sandboxes) && head is None && item is None); // checks personal_inventory_route_rule with check_personal_inventory_route in standing_selection::personal_inventory_uses_the_exact_get_collection
+}
+
+pub fn check_personal_inventory_query(route: PersonalInventoryRoute, key: &str, value: &str) {
+    use PersonalInventoryRoute::*;
+
+    let actual = personal_inventory_query_allows(route, key, value);
+    let organization = personal_inventory_query_allows(Agents, "organization", "");
+    let shared = personal_inventory_query_allows(Sandboxes, "shared", "true");
+    let unshared = personal_inventory_query_allows(Sandboxes, "shared", "false");
+    let wrong_case = personal_inventory_query_allows(Sandboxes, "shared", "False");
+    let agent_shared = personal_inventory_query_allows(Agents, "shared", "true");
+    assert((actual ==> key@ != "organization"@ && (route is Sandboxes && key@ == "shared"@ ==> value@ == "false"@)) && !organization && !shared && unshared && !wrong_case && agent_shared); // checks personal_inventory_query_rule with check_personal_inventory_query in standing_selection::personal_inventory_applies_each_decoded_query_pair
+}
+
 }

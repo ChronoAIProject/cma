@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -279,3 +279,3 @@
+ pub fn personal_inventory_route(method: &str, path: &str) -> Option<PersonalInventoryRoute> {
+-    if method != "GET" {
++    if method != "GET" && method != "HEAD" {
+         return None;

@@ -70,16 +70,39 @@ pub(super) fn bypasses_ambient_auth(path: &str) -> bool {
     )
 }
 
+// formal: core — Classify the exact request path before applying the proved rule to each decoded query parameter. | standing_rules::personal_inventory_route
 pub(super) fn is_personal_inventory(request: &axum::extract::Request) -> bool {
-    let path = request.uri().path();
-    request.method() == axum::http::Method::GET
-        && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes")
-        && !request.uri().query().is_some_and(|query| {
-            url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
-                key == "organization"
-                    || (path == "/api/v1/sandboxes" && key == "shared" && value != "false")
-            })
-        })
+    use crate::standing_rules::{personal_inventory_query_allows, personal_inventory_route};
+
+    let Some(route) = personal_inventory_route(request.method().as_str(), request.uri().path())
+    else {
+        return false;
+    };
+    request.uri().query().is_none_or(|query| {
+        url::form_urlencoded::parse(query.as_bytes())
+            .all(|(key, value)| personal_inventory_query_allows(route, &key, &value))
+    })
+}
+
+#[test]
+fn personal_inventory_uses_decoded_query_pairs_without_dropping_duplicates() {
+    let personal = |method: &str, path: &str| {
+        let request = axum::extract::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        is_personal_inventory(&request)
+    };
+
+    assert!(personal("GET", "/api/v1/sandboxes?sh%61red=f%61lse"));
+    assert!(!personal(
+        "GET",
+        "/api/v1/sandboxes?shared=false&sh%61red=true"
+    ));
+    assert!(!personal("GET", "/api/v1/agents?org%61nization="));
+    assert!(personal("GET", "/api/v1/agents?shared=true"));
+    assert!(!personal("HEAD", "/api/v1/agents"));
 }
 
 pub(super) fn capture_relay(request: &axum::extract::Request) -> bool {

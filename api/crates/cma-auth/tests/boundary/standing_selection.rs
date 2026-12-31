@@ -635,3 +635,28 @@ fn post_auth_schedule_uses_the_exact_route_and_authority() {
     assert_eq!(post_auth_read_schedule(&deletion, false, true, true), Concurrent);
     assert_eq!(post_auth_read_schedule(&spoofed, true, true, true), Concurrent);
 }
+
+#[test]
+fn personal_inventory_uses_the_exact_get_collection() {
+    use cma_auth::standing_rules::{personal_inventory_route, PersonalInventoryRoute::*};
+
+    assert_eq!(personal_inventory_route("GET", "/api/v1/agents"), Some(Agents));
+    assert_eq!(personal_inventory_route("GET", "/api/v1/sandboxes"), Some(Sandboxes));
+    assert_eq!(personal_inventory_route("HEAD", "/api/v1/sandboxes"), None);
+    assert_eq!(personal_inventory_route("GET", "/api/v1/agents/actual"), None);
+}
+
+#[test]
+fn personal_inventory_applies_each_decoded_query_pair() {
+    use cma_auth::standing_rules::{personal_inventory_query_allows, PersonalInventoryRoute::*};
+
+    for route in [Agents, Sandboxes] {
+        assert!(!personal_inventory_query_allows(route, "organization", ""));
+        assert!(personal_inventory_query_allows(route, "page_size", "10"));
+    }
+    for shared in ["true", "", "False"] {
+        assert!(!personal_inventory_query_allows(Sandboxes, "shared", shared));
+    }
+    assert!(personal_inventory_query_allows(Sandboxes, "shared", "false"));
+    assert!(personal_inventory_query_allows(Agents, "shared", "true"));
+}

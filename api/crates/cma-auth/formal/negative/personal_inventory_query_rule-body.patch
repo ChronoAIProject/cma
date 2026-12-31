@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -299,3 +299,3 @@
+             || key != "shared"
+-            || value == "false")
++            || value != "true")
+ }

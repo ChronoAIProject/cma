@@ -1886,6 +1886,11 @@ items = [
     "standing_rules::PostAuthReadSchedule::AgentCommand",
     "standing_rules::PostAuthReadSchedule::SandboxDeletion",
     "standing_rules::PostAuthReadSchedule::Concurrent",
+    "standing_rules::personal_inventory_route",
+    "standing_rules::personal_inventory_query_allows",
+    "standing_rules::PersonalInventoryRoute",
+    "standing_rules::PersonalInventoryRoute::Agents",
+    "standing_rules::PersonalInventoryRoute::Sandboxes",
     "standing_rules::sole_post_auth_key",
 ]
 

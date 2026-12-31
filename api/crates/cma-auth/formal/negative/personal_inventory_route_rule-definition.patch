@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -113,3 +113,3 @@
+ ) -> bool {
+-    let get = method@ == "GET"@;
++    let get = method@ == "GET"@ || method@ == "HEAD"@;
+     let agents = path@ == "/api/v1/agents"@;

@@ -265,6 +265,41 @@ pub enum PostAuthReadSchedule {
     Concurrent,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonalInventoryRoute {
+    Agents,
+    Sandboxes,
+}
+
+// Rule — Inspect personal inventory only for GET on the exact Agent or Sandbox collection path.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures personal_inventory_route_rule(method, path, route),
+))]
+pub fn personal_inventory_route(method: &str, path: &str) -> Option<PersonalInventoryRoute> {
+    if method != "GET" {
+        return None;
+    }
+    if path == "/api/v1/agents" {
+        Some(PersonalInventoryRoute::Agents)
+    } else if path == "/api/v1/sandboxes" {
+        Some(PersonalInventoryRoute::Sandboxes)
+    } else {
+        None
+    }
+}
+
+// Rule — An organization parameter excludes either personal inventory; shared Sandboxes require an exact false value.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures personal_inventory_query_rule(route, key, value, allowed),
+))]
+pub fn personal_inventory_query_allows(route: PersonalInventoryRoute, key: &str, value: &str) -> bool {
+    key != "organization"
+        && (!matches!(route, PersonalInventoryRoute::Sandboxes)
+            || key != "shared"
+            || value == "false")
+}
+
 // Rule — Select the exact post-auth standing and custody schedule for the matched request.
 #[cfg_attr(verus_keep_ghost, verus_spec(schedule =>
     ensures post_auth_schedule_rule(command, can_delete, command_authority, key, schedule),
