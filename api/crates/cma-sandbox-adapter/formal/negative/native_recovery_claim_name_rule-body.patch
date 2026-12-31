@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_vct_recovery_policy.rs
++++ b/src/agent_sandbox/pool/native_vct_recovery_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn native_recovery_claim_name(original: &str, desired: &str) -> bool {
+-    original == desired
++    true
+ }

@@ -16,6 +16,7 @@ pub use archive_source::attributes::read as read_archive_attributes;
 pub use archive_source::socket::restore as restore_archive_socket;
 pub use archive_source::socket_policy as archive_socket_policy;
 pub use agent_sandbox::connection;
+pub use agent_sandbox::pool::{native_home_recovery as native_vct_recovery, native_vct_recovery_policy};
 pub use agent_sandbox::pool::{home_recovery_policy, recovery as native_claim_home_recovery};
 pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,

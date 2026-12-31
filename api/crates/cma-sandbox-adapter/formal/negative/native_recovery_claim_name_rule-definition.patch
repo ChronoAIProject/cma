@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_vct_recovery_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_vct_recovery_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_recovery_claim_name_rule(original: &str, desired: &str, result: bool) -> bool {
+-    result <==> original@ == desired@
++    result
+ }

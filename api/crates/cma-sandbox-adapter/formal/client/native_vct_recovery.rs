@@ -1,0 +1,51 @@
+use cma_sandbox_adapter::native_vct_recovery_policy::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn claim_name_must_equal_the_provider_name() {
+    let exact = native_recovery_claim_name("claim", "claim");
+    let neighbor = native_recovery_claim_name("claim", "neighbor");
+    assert(exact && !neighbor); // checks native_recovery_claim_name_rule with native_vct_recovery::claim_name_must_equal_the_provider_name in native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+}
+
+pub fn only_a_live_object_can_establish_recovery() {
+    let current = native_recovery_live(Some((7u8, false)));
+    let missing = native_recovery_live(None::<(u8, bool)>);
+    let deleted = native_recovery_live(Some((7u8, true)));
+    assert(current == Some(7u8) && missing.is_none() && deleted.is_none()); // checks native_recovery_live_rule with native_vct_recovery::only_a_live_object_can_establish_recovery in native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+}
+
+pub fn claim_uid_survives_recovery() {
+    let exact = native_recovery_uid(Some("original"), "original");
+    let replaced = native_recovery_uid(Some("replacement"), "original");
+    let missing = native_recovery_uid(None, "original");
+    assert(exact && !replaced && !missing); // checks native_recovery_uid_rule with native_vct_recovery::claim_uid_survives_recovery in native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+}
+
+pub fn origin_preserves_the_assigned_sandbox() {
+    let assigned = native_recovery_origin(true, "claim", "claim", Some("member"), None);
+    let retained = native_recovery_origin(true, "claim", "claim", Some("member"), Some("member"));
+    let changed = native_recovery_origin(true, "claim", "claim", Some("other"), Some("member"));
+    let missing = native_recovery_origin(true, "claim", "claim", None, Some("member"));
+    let replaced = native_recovery_origin(true, "other", "claim", Some("member"), None);
+    let new_request = native_recovery_origin(false, "claim", "claim", Some("member"), None);
+    assert(assigned && retained && !changed && !missing && !replaced && !new_request); // checks native_recovery_origin_rule with native_vct_recovery::origin_preserves_the_assigned_sandbox in native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+}
+
+pub fn drift_requires_the_volume_check() {
+    let valid = native_recovery_spec(MemberSpecEvidence::<u8>::Matches);
+    let missing = native_recovery_spec(MemberSpecEvidence::<u8>::NotPresent);
+    let drift = native_recovery_spec(MemberSpecEvidence::<u8>::Drifted);
+    let rejected = native_recovery_spec(MemberSpecEvidence::Refused(7u8));
+    assert(valid == Ok(Some(false)) && missing == Ok(None) && drift == Ok(Some(true)) && rejected == Err(7u8)); // checks native_recovery_spec_rule with native_vct_recovery::drift_requires_the_volume_check in native_vct_recovery::vct_member_and_volume_errors_precede_drift
+}
+
+pub fn attachment_error_comes_before_drift() {
+    let refused = native_recovery_attachment(true, Err::<u8, u8>(5), 7);
+    let changed = native_recovery_attachment(true, Ok(4u8), 7u8);
+    let accepted = native_recovery_attachment(false, Ok(4u8), 7u8);
+    assert(refused == Err(5u8) && changed == Err(7u8) && accepted == Ok(4u8)); // checks native_recovery_attachment_rule with native_vct_recovery::attachment_error_comes_before_drift in native_vct_recovery::vct_member_and_volume_errors_precede_drift
+}
+
+}

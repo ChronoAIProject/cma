@@ -4,6 +4,8 @@ pub mod association;
 pub mod claim_inventory;
 pub mod claim_inventory_policy;
 pub mod home_recovery_policy;
+pub mod native_home_recovery;
+pub mod native_vct_recovery_policy;
 pub mod recovery;
 pub mod metric_controller;
 pub mod metric_controller_policy;

@@ -602,6 +602,32 @@ items = [
     "home_recovery_policy::home_recovery_origin",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate original Claim, member and PVC authority in the native VCT recovery order."
+items = [
+    "native_vct_recovery",
+    "native_vct_recovery::NativeRecoveryError",
+    "native_vct_recovery::NativeRecoveryError::Provider",
+    "native_vct_recovery::NativeRecoveryError::Rejected",
+    "native_vct_recovery::NativeRecoveryError::Authority",
+    "native_vct_recovery::native_recovery_claim",
+    "native_vct_recovery::recovery_origin",
+    "native_vct_recovery::recovered_native_attachment",
+    "native_vct_recovery_policy",
+    "native_vct_recovery_policy::MemberSpecEvidence",
+    "native_vct_recovery_policy::MemberSpecEvidence::Matches",
+    "native_vct_recovery_policy::MemberSpecEvidence::NotPresent",
+    "native_vct_recovery_policy::MemberSpecEvidence::Drifted",
+    "native_vct_recovery_policy::MemberSpecEvidence::Refused",
+    "native_vct_recovery_policy::native_recovery_claim_name",
+    "native_vct_recovery_policy::native_recovery_live",
+    "native_vct_recovery_policy::native_recovery_uid",
+    "native_vct_recovery_policy::native_recovery_origin",
+    "native_vct_recovery_policy::native_recovery_spec",
+    "native_vct_recovery_policy::native_recovery_attachment",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

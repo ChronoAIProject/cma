@@ -52,7 +52,7 @@ impl AgentSandboxPools {
     }
 }
 
-fn claim_fields(claim: &NativePoolClaim) -> ClaimFields<'_, NativePoolClaimRequest> {
+pub(super) fn claim_fields(claim: &NativePoolClaim) -> ClaimFields<'_, NativePoolClaimRequest> {
     ClaimFields {
         request: &claim.request,
         name: &claim.name,

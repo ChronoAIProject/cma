@@ -1,142 +1,105 @@
-//! Recovery and verification share Claim → Sandbox → PVC validation order.
-use super::{
-    api_error, model, rejected, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin, Result,
-    NATIVE_HOME_ANNOTATION,
-};
-use crate::{AdapterError, HomeVolumeAttachment};
+//! Claim, member and PVC precedence during native VCT recovery.
+
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::{api::DynamicObject, ResourceExt};
+use serde::de::DeserializeOwned;
 
-impl AgentSandboxPools {
-    pub(super) async fn recover_native_vct(
-        &self,
-        original: &NativePoolClaim,
-    ) -> Result<Option<HomeVolumeAttachment>> {
-        let desired = self.native_recovery_claim(original)?;
-        let claim = self
-            .claims
-            .get_opt(&original.name)
-            .await
-            .map_err(api_error)?;
-        let Some(origin) = recovery_origin(original, &desired, claim)? else {
-            return Ok(None);
-        };
-        let name = origin
-            .claim
-            .sandbox_name
-            .as_deref()
-            .ok_or_else(|| rejected("native Sandbox missing"))?;
-        let (member, volume) = tokio::join!(self.members.get_opt(name), async {
-            self.volumes
-                .get_opt(&origin.storage_reference()?)
-                .await
-                .map_err(api_error)
-        });
-        self.recovered_native_attachment(&origin, member, volume)
-    }
+use super::{
+    native_vct_recovery_policy::{
+        native_recovery_attachment, native_recovery_claim_name, native_recovery_live,
+        native_recovery_origin, native_recovery_spec, native_recovery_uid, MemberSpecEvidence,
+    },
+    recovery::ClaimFields,
+    NATIVE_HOME_ANNOTATION,
+};
 
-    /// Verify an already validated attachment using its known resource names.
-    /// The live Claim still supplies authority; the persisted origin only lets
-    /// us issue the three independent reads before consuming their results.
-    pub(super) async fn recover_known_native_vct(
-        &self,
-        recorded: &NativePoolHomeOrigin,
-    ) -> Result<Option<HomeVolumeAttachment>> {
-        let original = &recorded.claim;
-        let desired = self.native_recovery_claim(original)?;
-        let storage = recorded.storage_reference()?;
-        let name = original
-            .sandbox_name
-            .as_deref()
-            .ok_or_else(|| rejected("native Sandbox missing"))?;
-        let (claim, member, volume) = tokio::join!(
-            self.claims.get_opt(&original.name),
-            self.members.get_opt(name),
-            self.volumes.get_opt(&storage),
-        );
-        let Some(origin) = recovery_origin(original, &desired, claim.map_err(api_error)?)? else {
-            return Ok(None);
-        };
-        if &origin != recorded {
-            return Err(rejected(AdapterError::NATIVE_HOME_IDENTITY_REFUSAL));
-        }
-        // recovery_origin rejects a changed assigned name. PVC names derive
-        // solely from that name, so these reads match the live origin exactly.
-        self.recovered_native_attachment(&origin, member, volume.map_err(api_error))
-    }
-
-    pub(super) fn native_recovery_claim(
-        &self,
-        original: &NativePoolClaim,
-    ) -> Result<DynamicObject> {
-        let desired = model::claim_for_receipt(&self.config, original)?;
-        if original.name != desired.name_any() {
-            return Err(rejected("native claim receipt is invalid"));
-        }
-        Ok(desired)
-    }
-
-    pub(super) fn recovered_native_attachment(
-        &self,
-        origin: &NativePoolHomeOrigin,
-        member: std::result::Result<Option<DynamicObject>, kube::Error>,
-        volume: Result<Option<PersistentVolumeClaim>>,
-    ) -> Result<Option<HomeVolumeAttachment>> {
-        let Some(member) = member.map_err(api_error)? else {
-            return Ok(None);
-        };
-        if member.metadata.deletion_timestamp.is_some() {
-            return Ok(None);
-        }
-        self.member_owned(&member, &origin.claim)?;
-        let drifted = match self.member_spec(&member, origin, false) {
-            Ok(true) => false,
-            Ok(false) => return Ok(None),
-            Err(AdapterError::AdmittedSandboxSpecDrift) => true,
-            Err(error) => return Err(error),
-        };
-        let Some(volume) = volume? else {
-            return Ok(None);
-        };
-        if volume.metadata.deletion_timestamp.is_some() {
-            return Ok(None);
-        }
-        let attachment = self.native_attachment(origin, &volume)?;
-        if drifted {
-            return Err(AdapterError::AdmittedSandboxSpecDrift);
-        }
-        Ok(Some(attachment))
-    }
+pub enum NativeRecoveryError<E> {
+    Provider(kube::Error),
+    Rejected(&'static str),
+    Authority(E),
 }
 
-pub(super) fn recovery_origin(
-    original: &NativePoolClaim,
-    desired: &DynamicObject,
+type Result<T, E> = std::result::Result<T, NativeRecoveryError<E>>;
+
+// formal: blocked — Match the real desired Claim name before permitting the read. | Kube DynamicObject | Compare the retained name to the original provider name. | native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+pub fn native_recovery_claim<E>(original_name: &str, desired: &DynamicObject) -> Result<(), E> {
+    if !native_recovery_claim_name(original_name, &desired.name_any()) {
+        return Err(NativeRecoveryError::Rejected(
+            "native claim receipt is invalid",
+        ));
+    }
+    Ok(())
+}
+
+// formal: blocked — Resolve the exact original native origin from a live verified Claim. | Kube metadata and Serde JSON | Keep the Claim verification before the UID check, then decode the original annotation and compare its request, UID and optional member. | native_vct_recovery::vct_requires_live_original_claim_and_exact_origin
+pub fn recovery_origin<R, O, E>(
+    original: ClaimFields<'_, R>,
     claim: Option<DynamicObject>,
-) -> Result<Option<NativePoolHomeOrigin>> {
-    let Some(claim) = claim else {
+    verify: impl FnOnce(&DynamicObject) -> std::result::Result<(), E>,
+    fields: impl for<'a> FnOnce(&'a O) -> ClaimFields<'a, R>,
+) -> Result<Option<O>, E>
+where
+    R: PartialEq,
+    O: DeserializeOwned,
+{
+    let Some(claim) = native_recovery_live(claim.map(|claim| {
+        let deleting = claim.metadata.deletion_timestamp.is_some();
+        (claim, deleting)
+    })) else {
         return Ok(None);
     };
-    if claim.metadata.deletion_timestamp.is_some() {
-        return Ok(None);
-    }
-    super::claims::verify_claim(&claim, desired)?;
-    if claim.uid().as_deref() != Some(&original.uid) {
-        return Err(rejected("native claim UID changed"));
+    verify(&claim).map_err(NativeRecoveryError::Authority)?;
+    if !native_recovery_uid(claim.metadata.uid.as_deref(), original.uid) {
+        return Err(NativeRecoveryError::Rejected("native claim UID changed"));
     }
     let Some(encoded) = claim.annotations().get(NATIVE_HOME_ANNOTATION) else {
         return Ok(None);
     };
-    let origin: NativePoolHomeOrigin =
-        serde_json::from_str(encoded).map_err(|_| rejected("invalid native VCT authority"))?;
-    if origin.claim.request != original.request
-        || origin.claim.uid != original.uid
-        || original
-            .sandbox_name
-            .as_ref()
-            .is_some_and(|name| origin.claim.sandbox_name.as_ref() != Some(name))
-    {
-        return Err(rejected("native home belongs to another claim"));
+    let origin = serde_json::from_str(encoded)
+        .map_err(|_| NativeRecoveryError::Rejected("invalid native VCT authority"))?;
+    let observed = fields(&origin);
+    if !native_recovery_origin(
+        observed.request == original.request,
+        observed.uid,
+        original.uid,
+        observed.member,
+        original.member,
+    ) {
+        return Err(NativeRecoveryError::Rejected(
+            "native home belongs to another claim",
+        ));
     }
     Ok(Some(origin))
+}
+
+// formal: blocked — Consume the member before its PVC and keep typed drift behind an exact attachment. | Kube reads and existing member and attachment validators | Keep absence and deletion ahead of the next observation. Use the original spec outcome and actual attachment result. | native_vct_recovery::vct_member_and_volume_errors_precede_drift
+pub fn recovered_native_attachment<T, E>(
+    member: std::result::Result<Option<DynamicObject>, kube::Error>,
+    volume: std::result::Result<Option<PersistentVolumeClaim>, E>,
+    validate_member: impl FnOnce(&DynamicObject) -> std::result::Result<MemberSpecEvidence<E>, E>,
+    attachment: impl FnOnce(&PersistentVolumeClaim) -> std::result::Result<T, E>,
+    drift: E,
+) -> Result<Option<T>, E> {
+    let observed = member.map_err(NativeRecoveryError::Provider)?;
+    let Some(member) = native_recovery_live(observed.map(|item| {
+        let deleting = item.metadata.deletion_timestamp.is_some();
+        (item, deleting)
+    })) else {
+        return Ok(None);
+    };
+    let evidence = validate_member(&member).map_err(NativeRecoveryError::Authority)?;
+    let Some(drifted) = native_recovery_spec(evidence).map_err(NativeRecoveryError::Authority)?
+    else {
+        return Ok(None);
+    };
+    let observed = volume.map_err(NativeRecoveryError::Authority)?;
+    let Some(volume) = native_recovery_live(observed.map(|item| {
+        let deleting = item.metadata.deletion_timestamp.is_some();
+        (item, deleting)
+    })) else {
+        return Ok(None);
+    };
+    native_recovery_attachment(drifted, attachment(&volume), drift)
+        .map(Some)
+        .map_err(NativeRecoveryError::Authority)
 }
