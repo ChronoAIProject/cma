@@ -260,7 +260,7 @@ impl CreditStandingStore {
 
     /// Stage the notice clock and episode latch on the same transaction as the answer.
     /// A caller that receives a notice must write it in this session before committing.
-    // formal: no decision — Forward the supplied session and answer with notice staging enabled.
+    // formal: core — Forward the supplied session to observe_answer with notice staging enabled. | credit_standing::observe_answer
     pub async fn record_answer_for_notice_in_session(
         &self,
         session: &mut ClientSession,
