@@ -347,3 +347,22 @@ pub fn relay_verification_key_matches(
         && current.access == captured.access
         && current.expires == captured.expires
 }
+
+// Rule — Peer browser claim handling requires version one and provider authentication mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_peer_wire_rule(version, provider, accepted),
+))]
+pub fn relay_peer_version_allowed(version: u8, provider: bool) -> bool {
+    version == 1 && provider
+}
+
+// Rule — A peer claim requires the presented cookie to hash to its exact retained digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_peer_cookie_rule(expected, observed, accepted),
+))]
+pub fn relay_peer_cookie_matches(expected: &[u8; 32], observed: Option<&[u8; 32]>) -> bool {
+    match observed {
+        Some(observed) => observed == expected,
+        None => false,
+    }
+}

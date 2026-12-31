@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -364,3 +364,3 @@
+     match observed {
+-        Some(observed) => observed == expected,
++        Some(observed) => observed[0] == expected[0],
+         None => false,

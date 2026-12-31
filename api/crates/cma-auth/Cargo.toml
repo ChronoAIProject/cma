@@ -1513,6 +1513,8 @@ items = [
     "rules::relay_peer_remaining",
     "rules::relay_peer_claim_horizon",
     "rules::relay_verification_key_matches",
+    "rules::relay_peer_version_allowed",
+    "rules::relay_peer_cookie_matches",
     "rules::RelayVerificationKey",
     "rules::RelayVerificationKey::subject",
     "rules::RelayVerificationKey::incarnation",

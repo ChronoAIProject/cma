@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -224,3 +224,3 @@
+ pub open spec fn relay_peer_wire_rule(version: u8, provider: bool, accepted: bool) -> bool {
+-    !accepted <==> version != 1 || !provider
++    !accepted ==> version != 1 || !provider
+ }

@@ -1,7 +1,10 @@
 //! Short-lived ingress attestation, authenticated by the Manager relay.
 use super::*;
 use crate::auth::RequestAuth;
-use crate::rules::{browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_remaining};
+use crate::rules::{
+    browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_cookie_matches,
+    relay_peer_remaining, relay_peer_version_allowed,
+};
 use layer2_core::{Authorization, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -87,16 +90,14 @@ impl PeerBrowserClaim {
         method: &Method,
         uri: &Uri,
     ) -> Result<(RequestAuth, PeerBrowserReceipt), StatusCode> {
-        if self.version != 1
-            || !matches!(auth.mode, AuthMode::Provider { .. })
+        if !relay_peer_version_allowed(self.version, matches!(auth.mode, AuthMode::Provider { .. }))
             || !self.matches(method, uri)
-            || !session_routes::request_cookie(headers, super::super::AUTH_COOKIE).is_some_and(
-                |cookie| {
-                    SecretDigest::identify(super::super::AUTH_COOKIE_DOMAIN, cookie).as_bytes()
-                        == &self.login
-                },
-            )
         {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let cookie = session_routes::request_cookie(headers, super::super::AUTH_COOKIE)
+            .map(|value| SecretDigest::identify(super::super::AUTH_COOKIE_DOMAIN, value));
+        if !relay_peer_cookie_matches(&self.login, cookie.as_ref().map(SecretDigest::as_bytes)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let remaining = relay_peer_remaining(

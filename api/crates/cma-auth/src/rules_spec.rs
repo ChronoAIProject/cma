@@ -220,4 +220,15 @@ pub open spec fn relay_verification_key_rule(
     accepted <==> principal && credential
 }
 
+
+pub open spec fn relay_peer_wire_rule(version: u8, provider: bool, accepted: bool) -> bool {
+    !accepted <==> version != 1 || !provider
+}
+
+pub open spec fn relay_peer_cookie_rule(
+    expected: &[u8; 32], observed: Option<&[u8; 32]>, accepted: bool,
+) -> bool {
+    accepted <==> (observed matches Some(cookie) && cookie@ =~= expected@)
+}
+
 }

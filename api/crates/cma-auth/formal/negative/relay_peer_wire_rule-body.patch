@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -355,3 +355,3 @@
+ pub fn relay_peer_version_allowed(version: u8, provider: bool) -> bool {
+-    version == 1 && provider
++    version <= 1 && provider
+ }
