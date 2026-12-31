@@ -31,6 +31,39 @@ pub fn offline_removal_allowed(
         && parent_owner == workspace_owner
 }
 
+/// Route removal after confirming the current parent authority.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovalParentAction {
+    Conflict,
+    RetryPaused,
+    RetryPausing,
+    AdvanceChildren,
+    WaitForChildren,
+}
+
+/// Rule — Pending retirement or a retired parent conflicts. An eligible paused parent retries its child settlement; a pausing parent retries runtime readiness. Only Active advances children.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_parent_action_result(status, parent_owner, workspace_owner, capturing_checkpoint, archive_verified, result)))]
+pub fn removal_parent_action(
+    status: SandboxStatus,
+    parent_owner: &str,
+    workspace_owner: &str,
+    capturing_checkpoint: bool,
+    archive_verified: Option<bool>,
+) -> RemovalParentAction {
+    if matches!(archive_verified, Some(false)) {
+        return RemovalParentAction::Conflict;
+    }
+    let may_retry_pause = !capturing_checkpoint && parent_owner == workspace_owner;
+    match status {
+        SandboxStatus::Retired => RemovalParentAction::Conflict,
+        SandboxStatus::Paused if may_retry_pause => RemovalParentAction::RetryPaused,
+        SandboxStatus::Pausing if may_retry_pause => RemovalParentAction::RetryPausing,
+        SandboxStatus::Active => RemovalParentAction::AdvanceChildren,
+        _ => RemovalParentAction::WaitForChildren,
+    }
+}
+
 // Rule — A removal receipt must name the exact requested operation and Workspace under the request's authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_receipt_result(&request, &reply, result)))]
 pub fn removal_receipt_matches<S>(

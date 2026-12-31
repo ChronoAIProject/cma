@@ -4,12 +4,13 @@ use std::time::{Duration, SystemTime};
 use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::removal::{
     classify_removal_reply, offline_removal_allowed, removal_child_slots, removal_finality_budget_ms,
-    removal_request_allowed, RemovalChild, RemovalChildScope, RemovalPublication, RemovalSendFailure,
+    removal_parent_action, removal_request_allowed, RemovalChild, RemovalChildScope,
+    RemovalParentAction, RemovalPublication, RemovalSendFailure,
 };
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace};
 use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse};
 use layer3_adapter::{AdapterError, AgentSlot};
 
@@ -428,10 +429,7 @@ mod removal_fixture {
     }
 }
 
-pub(super) fn removal_parent_blocker(
-    parent: &Sandbox,
-    workspace: &Workspace,
-) -> Option<WorkerFailure> {
+fn removal_authority_blocker(parent: &Sandbox) -> Option<WorkerFailure> {
     let Ok(authorities) = layer2_core::sandbox::store::WorkAuthority::current() else {
         return Some(WorkerFailure::retryable("Workspace work authority expired"));
     };
@@ -452,19 +450,6 @@ pub(super) fn removal_parent_blocker(
         return Some(WorkerFailure::retryable(
             "Workspace parent runtime authority changed",
         ));
-    }
-    if parent.owner == workspace.owner
-        && parent.lifecycle.checkpoint_capture.is_none()
-        && !parent.retirement_archive_pending()
-    {
-        if parent.status == SandboxStatus::Paused {
-            return Some(WorkerFailure::retryable(
-                "paused Workspace child settlement is pending",
-            ));
-        }
-        if parent.status == SandboxStatus::Pausing {
-            return Some(WorkerFailure::retryable("sandbox runtime is not ready"));
-        }
     }
     None
 }
@@ -487,15 +472,33 @@ impl WorkspaceWorker {
         {
             return Ok(());
         }
-        if let Some(failure) = removal_parent_blocker(&parent, &workspace) {
+        if let Some(failure) = removal_authority_blocker(&parent) {
             return self.handle_failure(workspace, failure, now).await;
         }
-        if parent.retirement_archive_pending() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if parent.status == SandboxStatus::Retired {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let archive_verified = parent
+            .lifecycle
+            .retirement_archive
+            .as_ref()
+            .map(|archive| archive.verified.is_some());
+        let advance_children = match removal_parent_action(
+            parent.status,
+            parent.owner.as_str(),
+            workspace.owner.as_str(),
+            parent.lifecycle.checkpoint_capture.is_some(),
+            archive_verified,
+        ) {
+            RemovalParentAction::Conflict => return Err(SandboxStoreError::Conflict),
+            RemovalParentAction::RetryPaused => {
+                let failure = WorkerFailure::retryable("paused Workspace child settlement is pending");
+                return self.handle_failure(workspace, failure, now).await;
+            }
+            RemovalParentAction::RetryPausing => {
+                let failure = WorkerFailure::retryable("sandbox runtime is not ready");
+                return self.handle_failure(workspace, failure, now).await;
+            }
+            RemovalParentAction::AdvanceChildren => true,
+            RemovalParentAction::WaitForChildren => false,
+        };
         let (lease, originating_fence) = self
             .dependencies
             .store
@@ -506,7 +509,7 @@ impl WorkspaceWorker {
         {
             return self.fence_expired_removal(workspace, &lease, now).await;
         }
-        let children = if parent.status == SandboxStatus::Active {
+        let children = if advance_children {
             self.dependencies
                 .store
                 .advance_workspace_removal_children(&workspace, &parent, &lease, &rfc3339_at(now))
@@ -516,7 +519,7 @@ impl WorkspaceWorker {
         };
         let Some(children) = children else {
             // Child Stop and Delete each need a separate worker pass.
-            if parent.status == SandboxStatus::Active {
+            if advance_children {
                 return self
                     .reschedule(workspace, now + self.config.pending_delay())
                     .await;
