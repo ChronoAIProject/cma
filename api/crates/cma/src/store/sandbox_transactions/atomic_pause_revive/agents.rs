@@ -5,9 +5,7 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
 };
-use cma_core_store::retained_revive_agents::{
-    self, ready_settlement, RetainedAgentReadScope, RetainedReviveAgentReadError,
-};
+use cma_core_store::retained_revive_agents::{self, ready_settlement, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -21,27 +19,6 @@ pub(super) mod retained_attachment;
 #[cfg(test)]
 #[path = "agents/settlement_tests.rs"]
 mod settlement;
-
-impl RetainedAgentReadScope for TransactionScope<'_> {
-    async fn read_page(
-        &mut self,
-        collection: &Collection<Document>,
-        filter: Document,
-        sort: Document,
-        limit: u32,
-    ) -> mongodb::error::Result<Vec<Document>> {
-        self.find_page(collection, filter, sort, limit).await
-    }
-
-    async fn read_projected(
-        &mut self,
-        collection: &Collection<Document>,
-        filter: Document,
-        projection: Document,
-    ) -> mongodb::error::Result<Option<Document>> {
-        self.find_projected(collection, filter, projection).await
-    }
-}
 
 fn retained_agent_read_error(error: RetainedReviveAgentReadError) -> ApplyError {
     match error {
