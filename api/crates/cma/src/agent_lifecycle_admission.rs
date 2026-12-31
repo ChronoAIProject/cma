@@ -1,4 +1,6 @@
 use super::*;
+use cma_sandbox_ops::agent_lifecycle_admission::{self as replay, ReplayParent, ReplayParentError};
+use cma_sandbox_ops::agent_lifecycle_submission::publish_submission;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use submission::{SubmissionError, SubmissionOutcome};
 
@@ -89,37 +91,23 @@ impl InlineAgentLifecycle {
         request: &AgentLifecycleCreateRequest,
         recorded_parent: Option<&str>,
     ) -> Result<(), AgentLifecycleProvisioningError> {
-        match lifecycle_rules::lifecycle_contextual_replay(
-            request.workspace_id.is_some() || request.sandbox_id.is_some(),
-            actor.map(|actor| actor.ordinary_subject().map(SubjectId::as_str)),
-            caller.subject.as_str(),
-        ) {
-            lifecycle_rules::ContextualReplay::NoParent => return Ok(()),
-            lifecycle_rules::ContextualReplay::Forbidden => {
-                return Err(AgentLifecycleProvisioningError::Forbidden);
-            }
-            lifecycle_rules::ContextualReplay::ObserveParent => {}
-        }
-        let parent = if let Some(workspace_id) = &request.workspace_id {
-            self.workspaces
-                .read(caller, &layer2_core::WorkspaceId(workspace_id.clone()))
-                .await
-                .map_err(workspace_error)?
-                .sandbox_id
-        } else {
-            SandboxId(request.sandbox_id.clone().expect("contextual Sandbox ID"))
-        };
-        if !lifecycle_rules::lifecycle_retained_parent(recorded_parent, parent.as_str()) {
-            return Err(AgentLifecycleProvisioningError::Forbidden);
-        }
-        self.sandbox
-            .read(caller, &parent)
-            .await
-            .map_err(|error| match error {
-                SandboxServiceError::NotFound => AgentLifecycleProvisioningError::Forbidden,
-                error => sandbox_error(error),
-            })?;
-        Ok(())
+        replay::authorize_contextual_replay(
+            &self.sandbox,
+            &self.workspaces,
+            caller,
+            actor,
+            ReplayParent {
+                workspace: request.workspace_id.as_deref(),
+                sandbox: request.sandbox_id.as_deref(),
+                recorded_sandbox: recorded_parent,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            ReplayParentError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
+            ReplayParentError::Workspace(error) => workspace_error(error),
+            ReplayParentError::Sandbox(error) => sandbox_error(error),
+        })
     }
 
     pub(super) fn project_replay(
@@ -129,17 +117,11 @@ impl InlineAgentLifecycle {
         terminal: Option<(u16, Vec<u8>)>,
         shard_id: u16,
     ) -> SubmissionOutcome {
-        if let Some((status, body)) = terminal {
-            tracing::debug!(operation = %id, status, "replaying terminal creation receipt");
-            return SubmissionOutcome::Terminal { id, status, body };
-        }
-        self.in_flight(id, phase, shard_id)
+        publish_submission(&self.creation_wake, id, phase, terminal, shard_id)
     }
 
     pub(super) fn in_flight(&self, id: String, status: String, shard_id: u16) -> SubmissionOutcome {
-        self.creation_wake.notify_one();
-        tracing::debug!(operation = %id, %status, shard_id, "creation scheduler notified after durable admission");
-        SubmissionOutcome::InFlight(AgentLifecycleCreateReceipt { id, status })
+        publish_submission(&self.creation_wake, id, status, None, shard_id)
     }
 
     pub(super) async fn check_capacity(

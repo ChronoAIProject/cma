@@ -349,3 +349,39 @@ pub fn cleanup_operation(status: CleanupAction, lease: Option<(bool, CleanupActi
         _ => false,
     }
 }
+
+// Rule — Protect an exact identifier only when it occurs in the supplied aliases.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_alias_member_rule(aliases, id, result)))]
+pub fn binding_alias_member(aliases: &[&str], id: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= aliases.len(),
+        forall|i: int| 0 <= i < index ==> (#[trigger] aliases@[i])@ != id@,
+        decreases aliases.len() - index,
+    ))]
+    while index < aliases.len() {
+        if aliases[index] == id {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// Rule — The current set covers a held category only when every exact held alias remains present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_alias_subset_rule(held, current, result)))]
+pub fn binding_alias_subset(held: &[&str], current: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= held.len(),
+        forall|i: int| 0 <= i < index ==> binding_alias_contains(current@, #[trigger] held@[i]),
+        decreases held.len() - index,
+    ))]
+    while index < held.len() {
+        if !binding_alias_member(current, held[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

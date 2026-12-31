@@ -2177,6 +2177,9 @@ mod authority_worker;
 #[path = "boundary/credential_material.rs"]
 mod credential_material;
 
+#[path = "boundary/credential_provided.rs"]
+mod credential_provided;
+
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;
 
@@ -2287,6 +2290,9 @@ mod lifecycle_validation;
 #[path = "boundary/lifecycle_authority.rs"]
 mod lifecycle_authority;
 
+#[path = "boundary/lifecycle_submission.rs"]
+mod lifecycle_submission;
+
 #[path = "boundary/lifecycle_custody.rs"]
 mod lifecycle_custody;
 
@@ -2310,3 +2316,6 @@ mod lifecycle_tasks;
 
 #[path = "boundary/lifecycle_bootstrap.rs"]
 mod lifecycle_bootstrap;
+
+#[path = "boundary/title_schedule.rs"]
+mod title_schedule;

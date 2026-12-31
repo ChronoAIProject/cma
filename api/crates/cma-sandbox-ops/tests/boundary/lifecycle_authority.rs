@@ -166,3 +166,32 @@ fn lifecycle_contextual_replay_rule() {
         NoParent
     );
 }
+
+#[test]
+fn lifecycle_contextual_parent_rule() {
+    assert_eq!(
+        lifecycle_contextual_parent(None, None, Some(None), "owner"),
+        ContextualParent::NoParent
+    );
+    assert_eq!(
+        lifecycle_contextual_parent(None, Some("sandbox"), None, "owner"),
+        ContextualParent::Sandbox("sandbox")
+    );
+    assert_eq!(
+        lifecycle_contextual_parent(
+            Some("workspace"),
+            Some("sandbox"),
+            Some(Some("owner")),
+            "owner"
+        ),
+        ContextualParent::Workspace("workspace")
+    );
+    assert_eq!(
+        lifecycle_contextual_parent(Some("workspace"), None, Some(Some("foreign")), "owner"),
+        ContextualParent::Forbidden
+    );
+    assert_eq!(
+        lifecycle_contextual_parent(Some("workspace"), None, Some(None), "owner"),
+        ContextualParent::Forbidden
+    );
+}

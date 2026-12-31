@@ -1,0 +1,5 @@
+--- a/src/title_schedule_rules.rs
++++ b/src/title_schedule_rules.rs
+@@ -98,1 +98,1 @@
+-    indices
++    { indices.push(limit); indices }

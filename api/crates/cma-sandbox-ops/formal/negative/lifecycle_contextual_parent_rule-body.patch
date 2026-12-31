@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -199,1 +199,1 @@
+-            (Some(id), _) => ContextualParent::Workspace(id),
++            (Some(id), _) => ContextualParent::Sandbox(id),

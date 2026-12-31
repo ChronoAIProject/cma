@@ -913,6 +913,9 @@ include!("authority_worker.rs");
 
 include!("credential_material_client.rs");
 
+#[path = "credential_provided_client.rs"]
+mod credential_provided_client;
+
 include!("funding_wire.rs");
 
 include!("skill.rs");
@@ -998,6 +1001,9 @@ mod lifecycle_validation_client;
 #[path = "lifecycle_authority_client.rs"]
 mod lifecycle_authority_client;
 
+#[path = "lifecycle_submission_client.rs"]
+mod lifecycle_submission_client;
+
 #[path = "lifecycle_readiness_client.rs"]
 mod lifecycle_readiness_client;
 
@@ -1015,3 +1021,6 @@ mod lifecycle_provision_client;
 
 #[path = "lifecycle_bootstrap_client.rs"]
 mod lifecycle_bootstrap_client;
+
+#[path = "title_schedule_client.rs"]
+mod title_schedule_client;

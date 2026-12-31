@@ -60,3 +60,75 @@ fn immutable_image_reference() {
         )));
     }
 }
+
+#[test]
+fn task_policy_checks_only_required_capabilities_in_order() {
+    use cma_sandbox_ops::agent_lifecycle_policy::{task_policy_admits, TaskExperienceRequest};
+    use layer2_core::sandbox::task_experience::TaskExperienceCapability::{
+        DesktopEnable, TaskHomeAdmission,
+    };
+
+    for (message, title, desktop, machine, task_grant, desktop_grant, expected, ordered) in [
+        (false, false, false, false, false, false, true, vec![]),
+        (
+            false,
+            true,
+            false,
+            true,
+            false,
+            true,
+            false,
+            vec![TaskHomeAdmission],
+        ),
+        (
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            true,
+            vec![DesktopEnable],
+        ),
+        (
+            true,
+            false,
+            true,
+            false,
+            true,
+            false,
+            false,
+            vec![TaskHomeAdmission, DesktopEnable],
+        ),
+        (
+            false,
+            true,
+            true,
+            false,
+            true,
+            true,
+            true,
+            vec![TaskHomeAdmission, DesktopEnable],
+        ),
+    ] {
+        let mut read = Vec::new();
+        let admitted = task_policy_admits(
+            TaskExperienceRequest {
+                initial_message: message,
+                title_mode: title,
+                desktop,
+                machine_included: machine,
+            },
+            |capability| {
+                read.push(capability);
+                match capability {
+                    TaskHomeAdmission => task_grant,
+                    DesktopEnable => desktop_grant,
+                    _ => panic!("unexpected capability"),
+                }
+            },
+        );
+        assert_eq!(admitted, expected);
+        assert_eq!(read, ordered);
+    }
+}

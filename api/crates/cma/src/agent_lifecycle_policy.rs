@@ -1,6 +1,6 @@
 use super::*;
-use cma_sandbox_ops::lifecycle_admission_rules::task_experience_granted;
-use layer2_core::sandbox::task_experience::{TaskExperienceCapability, TaskExperiencePolicy};
+use cma_sandbox_ops::agent_lifecycle_policy::{task_policy_admits, TaskExperienceRequest};
+use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 
 impl InlineAgentLifecycle {
     /// Share the process's released-default authority for machine images.
@@ -29,17 +29,17 @@ impl InlineAgentLifecycle {
         caller: &Caller,
         request: &AgentLifecycleCreateRequest,
     ) -> Result<(), AgentLifecycleProvisioningError> {
-        let allows = |capability| {
+        let flags = TaskExperienceRequest {
+            initial_message: request.initial_message.is_some(),
+            title_mode: request.title_mode.is_some(),
+            desktop: request.desktop,
+            machine_included: request.machine_included,
+        };
+        if !task_policy_admits(flags, |capability| {
             self.task_experience
                 .get()
                 .is_some_and(|policy| policy.allows(&caller.subject, capability))
-        };
-        let task = request.initial_message.is_some() || request.title_mode.is_some();
-        let desktop = request.desktop || request.machine_included;
-        let task_allowed = !task || allows(TaskExperienceCapability::TaskHomeAdmission);
-        let desktop_allowed =
-            task_allowed && (!desktop || allows(TaskExperienceCapability::DesktopEnable));
-        if !task_experience_granted(task, desktop, task_allowed, desktop_allowed) {
+        }) {
             return Err(AgentLifecycleProvisioningError::Forbidden);
         }
         Ok(())
