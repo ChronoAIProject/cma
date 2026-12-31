@@ -1,5 +1,5 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -157,1 +157,1 @@
+@@ -176,1 +176,1 @@
 -        TitleProjection::Null => retained.is_none(),
 +        TitleProjection::Null => true,

@@ -1,8 +1,120 @@
 use cma_core_store::agent_title_state::mutation::rules::{
     claim_identity, settlement, stored_title_authorized, title_attempted_lease,
-    title_empty_metadata, title_projection_matches, title_user_token, ClaimIdentity, ClaimMode,
-    Effect, Mutation, Settlement, Source, TitleProjection,
+    title_claim_columns, title_claim_millis, title_effect_binding, title_effect_bytes,
+    title_effect_legacy_marker, title_empty_metadata, title_lease_namespace,
+    title_projection_matches, title_regeneration_read, title_stored_claim_mode, title_user_token,
+    ClaimIdentity, ClaimMode, Effect, Mutation, Settlement, Source, TitleClaimColumns,
+    TitleClaimRecord, TitleLeaseNamespace, TitleProjection,
 };
+
+#[test]
+fn only_an_ordinary_fallback_keeps_title_retries_open() {
+    use cma_core_store::agent_title_state::mutation::rules::title_completion_settled;
+
+    assert!(!title_completion_settled(Source::Fallback, false));
+    assert!(title_completion_settled(Source::Fallback, true));
+    assert!(title_completion_settled(Source::Generated, false));
+    assert!(title_completion_settled(Source::Generated, true));
+    assert!(title_completion_settled(Source::User, false));
+    assert!(title_completion_settled(Source::User, true));
+}
+
+#[test]
+fn title_timestamp_validates_the_selected_recorded_or_creation_value() {
+    use cma_core_store::agent_title_state::mutation::rules::title_set_at;
+    use layer2_core::seconds_from_rfc3339;
+
+    let creation = "1970-01-01T00:00:00Z";
+    let recorded = "1970-01-01T00:00:01Z";
+    assert_eq!(title_set_at(Some(recorded), creation), recorded);
+    assert_eq!(
+        seconds_from_rfc3339(title_set_at(Some(recorded), creation)),
+        Some(1)
+    );
+    assert_eq!(seconds_from_rfc3339(title_set_at(None, creation)), Some(0));
+    assert_eq!(
+        seconds_from_rfc3339(title_set_at(Some("invalid"), creation)),
+        None
+    );
+}
+
+#[test]
+fn stored_source_defaults_only_for_missing_metadata() {
+    use cma_core_store::agent_title_state::mutation::rules::title_stored_source;
+
+    assert_eq!(title_stored_source(None), Ok(Source::User));
+    assert_eq!(title_stored_source(Some("user")), Ok(Source::User));
+    assert_eq!(
+        title_stored_source(Some("generated")),
+        Ok(Source::Generated)
+    );
+    assert_eq!(title_stored_source(Some("fallback")), Ok(Source::Fallback));
+    for unknown in ["", "Fallback", "user ", "automatic"] {
+        assert_eq!(title_stored_source(Some(unknown)), Err(()));
+    }
+}
+
+#[test]
+fn live_title_claim_reuse_requires_exact_holder_and_token() {
+    use cma_core_store::agent_title_state::mutation::rules::title_request_identity;
+
+    assert!(title_request_identity(
+        "worker", "lease-a", "worker", "lease-a"
+    ));
+    assert!(!title_request_identity(
+        "worker", "lease-a", "worker", "lease-b"
+    ));
+    assert!(!title_request_identity(
+        "worker", "lease-a", "Worker", "lease-a"
+    ));
+}
+
+#[test]
+fn only_completed_claims_may_have_a_user_token_without_other_fields() {
+    let partial = || TitleClaimColumns::<i64> {
+        holder: None,
+        token: Some("user-command".into()),
+        mode: None,
+        acquired: None,
+        expires: None,
+    };
+    assert!(matches!(
+        title_claim_columns(true, partial()),
+        Ok(TitleClaimRecord::UserToken(token)) if token == "user-command"
+    ));
+    assert!(title_claim_columns(false, partial()).is_err());
+    let mut mixed = partial();
+    mixed.acquired = Some(1_000);
+    assert!(title_claim_columns(true, mixed).is_err());
+    for invalid in [String::new(), "é".repeat(129)] {
+        let mut columns = partial();
+        columns.token = Some(invalid);
+        assert!(title_claim_columns(true, columns).is_err());
+    }
+}
+
+#[test]
+fn stored_claim_requires_exact_interval_mode_and_bounded_credentials() {
+    assert_eq!(
+        title_stored_claim_mode("worker", "id", "generate", 1_000, 46_000, 45_000),
+        Some(ClaimMode::Generate)
+    );
+    let fallback = |holder: &str, end| {
+        title_stored_claim_mode(holder, "id", "fallback_only", 1_000, end, 45_000)
+    };
+    assert_eq!(fallback("worker", 46_000), Some(ClaimMode::FallbackOnly));
+    assert_eq!(fallback("\u{2003}\u{a0}", 46_000), None);
+    assert_eq!(fallback(&"é".repeat(129), 46_000), None);
+    assert_eq!(fallback("worker", 45_999), None);
+    assert_eq!(
+        title_stored_claim_mode("worker", "id", "generate", i64::MIN, i64::MAX, 45_000),
+        None
+    );
+    assert_eq!(
+        title_stored_claim_mode("worker", "id", "Generate", 1_000, 46_000, 45_000),
+        None
+    );
+}
 
 fn claim() -> ClaimIdentity<'static> {
     ClaimIdentity {
@@ -115,41 +227,6 @@ fn title_settlement_requires_the_retained_result_and_claim() {
 }
 
 #[test]
-fn title_timestamp_validates_the_selected_recorded_or_creation_value() {
-    use cma_core_store::agent_title_state::mutation::rules::title_set_at;
-    use layer2_core::seconds_from_rfc3339;
-
-    let creation = "1970-01-01T00:00:00Z";
-    let recorded = "1970-01-01T00:00:01Z";
-    assert_eq!(title_set_at(Some(recorded), creation), recorded);
-    assert_eq!(
-        seconds_from_rfc3339(title_set_at(Some(recorded), creation)),
-        Some(1)
-    );
-    assert_eq!(seconds_from_rfc3339(title_set_at(None, creation)), Some(0));
-    assert_eq!(
-        seconds_from_rfc3339(title_set_at(Some("invalid"), creation)),
-        None
-    );
-}
-
-#[test]
-fn stored_source_defaults_only_for_missing_metadata() {
-    use cma_core_store::agent_title_state::mutation::rules::title_stored_source;
-
-    assert_eq!(title_stored_source(None), Ok(Source::User));
-    assert_eq!(title_stored_source(Some("user")), Ok(Source::User));
-    assert_eq!(
-        title_stored_source(Some("generated")),
-        Ok(Source::Generated)
-    );
-    assert_eq!(title_stored_source(Some("fallback")), Ok(Source::Fallback));
-    for unknown in ["", "Fallback", "user ", "automatic"] {
-        assert_eq!(title_stored_source(Some(unknown)), Err(()));
-    }
-}
-
-#[test]
 fn legacy_missing_projection_and_explicit_null_have_distinct_meaning() {
     assert!(title_projection_matches(
         Some("Original"),
@@ -253,4 +330,563 @@ fn every_retained_lease_requires_a_recorded_attempt() {
     assert!(title_attempted_lease(true, true));
     assert!(title_attempted_lease(false, false));
     assert!(title_attempted_lease(false, true));
+}
+
+#[test]
+fn retained_effect_never_falls_back_when_custody_is_missing() {
+    use cma_core_store::agent_title_state::effect::{read, CUSTODY, FLOOR};
+    use layer2_core::sandbox::{AgentTitleEffectState, AgentTitleStoreError};
+    use mongodb::bson::{doc, Bson};
+
+    assert!(matches!(read(&doc! {}), Ok(AgentTitleEffectState::Legacy)));
+    assert!(matches!(
+        read(&doc! { FLOOR: 1_i32, CUSTODY: Bson::Null }),
+        Ok(AgentTitleEffectState::Ready)
+    ));
+    for malformed in [
+        doc! { FLOOR: 2_i32 },
+        doc! { FLOOR: 2_i32, CUSTODY: Bson::Null },
+        doc! { FLOOR: 1_i64, CUSTODY: Bson::Null },
+        doc! { CUSTODY: Bson::Null },
+    ] {
+        assert!(matches!(
+            read(&malformed),
+            Err(AgentTitleStoreError::Corrupt)
+        ));
+    }
+}
+
+#[test]
+fn unresolved_marker_requires_exactly_two_fields() {
+    use cma_core_store::agent_title_state::effect::{legacy_unknown_fields, read, CUSTODY};
+    use layer2_core::sandbox::{AgentTitleEffectState, AgentTitleStoreError};
+
+    let original = legacy_unknown_fields();
+    assert!(matches!(
+        read(&original),
+        Ok(AgentTitleEffectState::LegacyUnknown)
+    ));
+    let mut extended = original;
+    extended
+        .get_document_mut(CUSTODY)
+        .unwrap()
+        .insert("other", true);
+    assert!(matches!(
+        read(&extended),
+        Err(AgentTitleStoreError::Corrupt)
+    ));
+    assert!(!title_effect_legacy_marker(2, None, Some(true)));
+    assert!(!title_effect_legacy_marker(2, Some(1), Some(false)));
+    assert!(!title_effect_legacy_marker(3, Some(1), Some(true)));
+    assert!(title_effect_legacy_marker(2, Some(1), Some(true)));
+}
+
+#[test]
+fn title_custody_size_accepts_the_limit_and_refuses_the_next_byte() {
+    assert!(title_effect_bytes(4095));
+    assert!(title_effect_bytes(4096));
+    assert!(!title_effect_bytes(4097));
+}
+
+#[test]
+fn retained_effect_requires_exact_agent_and_record_version() {
+    assert!(title_effect_binding(1, "agt-one", Some("agt-one")));
+    assert!(!title_effect_binding(2, "agt-one", Some("agt-one")));
+    assert!(!title_effect_binding(1, "agt-one", Some("agt-two")));
+    assert!(!title_effect_binding(1, "agt-one", None));
+}
+
+#[test]
+fn only_a_fallback_title_can_read_regeneration_custody() {
+    assert!(title_regeneration_read(Some(Source::Fallback)));
+    assert!(!title_regeneration_read(Some(Source::User)));
+    assert!(!title_regeneration_read(Some(Source::Generated)));
+    assert!(!title_regeneration_read(None));
+}
+
+#[test]
+fn fallback_regeneration_decodes_the_original_document_or_refuses_its_type() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_regeneration_envelope, RegenerationLeaseField,
+    };
+    use mongodb::bson::doc;
+
+    let fallback = Some(Source::Fallback);
+    assert_eq!(
+        title_regeneration_envelope(fallback, RegenerationLeaseField::<u64>::Malformed),
+        Err(())
+    );
+    assert_eq!(
+        title_regeneration_envelope(fallback, RegenerationLeaseField::<u64>::Empty),
+        Ok(None)
+    );
+    let document = doc! { "title_lease_token": "retained-token" };
+    let result = title_regeneration_envelope(fallback, RegenerationLeaseField::Document(&document));
+    assert!(std::ptr::eq(result.unwrap().unwrap(), &document));
+    for source in [None, Some(Source::User), Some(Source::Generated)] {
+        assert_eq!(
+            title_regeneration_envelope(source, RegenerationLeaseField::Document(&document)),
+            Ok(None)
+        );
+        assert_eq!(
+            title_regeneration_envelope(source, RegenerationLeaseField::<u64>::Malformed),
+            Ok(None)
+        );
+    }
+}
+
+#[test]
+fn regeneration_writes_and_fences_the_exact_nested_lease() {
+    assert_eq!(
+        title_lease_namespace(true),
+        TitleLeaseNamespace::Regeneration {
+            parent: "title_regeneration_lease"
+        }
+    );
+    assert_eq!(
+        title_lease_namespace(false),
+        TitleLeaseNamespace::Ordinary {
+            clear: "title_regeneration_lease"
+        }
+    );
+}
+
+#[test]
+fn claim_timestamps_keep_the_exact_signed_millisecond_limit() {
+    assert_eq!(title_claim_millis(0), Some(0));
+    assert_eq!(title_claim_millis(i64::MAX as u128), Some(i64::MAX));
+    assert_eq!(title_claim_millis(i64::MAX as u128 + 1), None);
+    assert_eq!(title_claim_millis(u128::MAX), None);
+}
+
+#[test]
+fn initial_title_metadata_uses_user_authority_and_original_creation_time() {
+    use cma_core_store::agent_title_state::mutation::rules::initial_title_metadata;
+
+    let created = "1970-01-01T00:00:01Z";
+    let initial = initial_title_metadata(Some("Initial name"), created);
+    assert_eq!(
+        (initial.title, initial.source, initial.set_at),
+        (Some("Initial name"), Some("user"), Some(created)),
+    );
+    let empty = initial_title_metadata(None, "bad date");
+    assert_eq!(
+        (empty.title, empty.source, empty.set_at),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn ordinary_agent_writes_cannot_replace_retained_title_fields() {
+    use cma_core_store::agent_title_state::preserve_title_fields;
+    use mongodb::bson::{doc, Bson};
+
+    let mut replacement = doc! {"revision": 7_i64, "title_note": "unrelated"};
+    for field in [
+        "title",
+        "title_effect_floor",
+        "title_effect_custody",
+        "title_attempt_count",
+        "title_next_attempt_at",
+        "title_settled",
+        "title_regeneration_lease",
+        "title_source",
+        "title_set_at",
+        "title_attempted",
+        "title_lease_holder",
+        "title_lease_token",
+        "title_lease_mode",
+        "title_lease_acquired_at",
+        "title_lease_expires_at",
+        "title_commit_holder",
+        "title_commit_token",
+        "title_commit_mode",
+        "title_commit_acquired_at",
+        "title_commit_expires_at",
+    ] {
+        replacement.insert(field, Bson::Null);
+    }
+    preserve_title_fields(&mut replacement);
+    assert_eq!(
+        replacement,
+        doc! {"revision": 7_i64, "title_note": "unrelated"}
+    );
+}
+
+#[test]
+fn claim_projection_retains_every_coordinate() {
+    use cma_core_store::agent_title_state::mutation::rules::title_claim_identity_parts;
+
+    let exact =
+        title_claim_identity_parts("worker-a", "token-b", ClaimMode::FallbackOnly, -1, 45_000);
+    assert_eq!(exact.holder, "worker-a");
+    assert_eq!(exact.token, "token-b");
+    assert_eq!(exact.mode, ClaimMode::FallbackOnly);
+    assert_eq!((exact.acquired_ms, exact.expires_ms), (-1, 45_000));
+}
+
+#[test]
+fn only_the_exact_completed_claim_can_replay() {
+    use cma_core_store::agent_title_state::mutation::rules::title_completed_claim_matches;
+
+    let original = claim();
+    assert!(!title_completed_claim_matches(None, &original));
+    assert!(title_completed_claim_matches(Some(&original), &original));
+    let other = ClaimIdentity {
+        token: "other",
+        ..original
+    };
+    assert!(!title_completed_claim_matches(Some(&other), &original));
+}
+
+#[test]
+fn claim_modes_keep_the_historical_storage_names() {
+    use cma_core_store::agent_title_state::mutation::rules::title_claim_mode_name;
+
+    assert_eq!(title_claim_mode_name(ClaimMode::Generate), "generate");
+    assert_eq!(
+        title_claim_mode_name(ClaimMode::FallbackOnly),
+        "fallback_only"
+    );
+}
+
+#[test]
+fn optional_title_columns_distinguish_absence_payload_and_corruption() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_optional_column, TitleOptionalColumn,
+    };
+
+    assert_eq!(
+        title_optional_column::<i64>(TitleOptionalColumn::Absent),
+        Ok(None)
+    );
+    assert_eq!(
+        title_optional_column(TitleOptionalColumn::Value(-7_i64)),
+        Ok(Some(-7))
+    );
+    assert_eq!(
+        title_optional_column::<i64>(TitleOptionalColumn::Malformed),
+        Err(())
+    );
+    assert_eq!(
+        title_optional_column(TitleOptionalColumn::Value(String::new())),
+        Ok(Some(String::new()))
+    );
+}
+
+#[test]
+fn claim_names_preserve_both_disjoint_namespaces() {
+    use cma_core_store::agent_title_state::mutation::rules::title_claim_field_names;
+    let lease = title_claim_field_names(false);
+    assert_eq!(
+        (
+            lease.holder,
+            lease.token,
+            lease.mode,
+            lease.acquired_at,
+            lease.expires_at
+        ),
+        (
+            "title_lease_holder",
+            "title_lease_token",
+            "title_lease_mode",
+            "title_lease_acquired_at",
+            "title_lease_expires_at"
+        )
+    );
+    let commit = title_claim_field_names(true);
+    assert_eq!(
+        (
+            commit.holder,
+            commit.token,
+            commit.mode,
+            commit.acquired_at,
+            commit.expires_at
+        ),
+        (
+            "title_commit_holder",
+            "title_commit_token",
+            "title_commit_mode",
+            "title_commit_acquired_at",
+            "title_commit_expires_at"
+        )
+    );
+}
+
+#[test]
+fn claim_columns_clear_in_original_order() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_claim_field_names, title_claim_field_order,
+    };
+    let commit = title_claim_field_order(title_claim_field_names(true));
+    assert_eq!(
+        commit,
+        [
+            "title_commit_holder",
+            "title_commit_token",
+            "title_commit_mode",
+            "title_commit_acquired_at",
+            "title_commit_expires_at"
+        ]
+    );
+    let lease = title_claim_field_order(title_claim_field_names(false));
+    assert_eq!(
+        lease,
+        [
+            "title_lease_holder",
+            "title_lease_token",
+            "title_lease_mode",
+            "title_lease_acquired_at",
+            "title_lease_expires_at"
+        ]
+    );
+}
+
+#[test]
+fn completion_metadata_keeps_the_original_wire_fields() {
+    use cma_core_store::agent_title_state::mutation::rules::title_completion_metadata;
+    for (source, expected) in [
+        (Source::User, "user"),
+        (Source::Fallback, "fallback"),
+        (Source::Generated, "generated"),
+    ] {
+        let plan = title_completion_metadata("Title", source, "timestamp", "operation");
+        assert_eq!((plan.title_field, plan.title), ("title", "Title"));
+        assert_eq!((plan.source_field, plan.source), ("title_source", expected));
+        assert_eq!(
+            (plan.set_at_field, plan.set_at),
+            ("title_set_at", "timestamp")
+        );
+        assert_eq!(
+            (plan.token_field, plan.token),
+            ("title_commit_token", "operation")
+        );
+    }
+}
+
+#[test]
+fn claim_write_keeps_bson_field_order_and_original_values() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_claim_field_names, title_claim_identity_parts, title_claim_write_plan,
+        ClaimFieldValue,
+    };
+    use ClaimFieldValue::{Millis, Text};
+
+    let identity =
+        title_claim_identity_parts("worker-a", "token-b", ClaimMode::FallbackOnly, -5, 44_995);
+    assert_eq!(
+        title_claim_write_plan(title_claim_field_names(false), identity),
+        [
+            ("title_lease_holder", Text("worker-a")),
+            ("title_lease_token", Text("token-b")),
+            ("title_lease_mode", Text("fallback_only")),
+            ("title_lease_acquired_at", Millis(-5)),
+            ("title_lease_expires_at", Millis(44_995)),
+        ]
+    );
+    assert_eq!(
+        title_claim_write_plan(title_claim_field_names(true), identity),
+        [
+            ("title_commit_holder", Text("worker-a")),
+            ("title_commit_token", Text("token-b")),
+            ("title_commit_mode", Text("fallback_only")),
+            ("title_commit_acquired_at", Millis(-5)),
+            ("title_commit_expires_at", Millis(44_995)),
+        ]
+    );
+}
+
+#[test]
+fn absent_title_is_null_and_present_text_is_exact() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_optional_text, TitleOptionalText,
+    };
+
+    assert_eq!(title_optional_text(None), TitleOptionalText::Null);
+    assert_eq!(title_optional_text(Some("")), TitleOptionalText::Text(""));
+    assert_eq!(title_optional_text(Some("é")), TitleOptionalText::Text("é"));
+}
+
+#[test]
+fn title_effect_wire_keeps_floor_and_exact_nullable_marker() {
+    use cma_core_store::agent_title_state::effect::{initial_fields, legacy_unknown_fields};
+    use mongodb::bson::{doc, serialize_to_vec};
+
+    let initial = doc! {"title_effect_floor":1_i32,"title_effect_custody":null};
+    let unresolved = doc! {"title_effect_floor":2_i32,
+    "title_effect_custody":{"version":1_i32,"legacy_unresolved":true}};
+    assert_eq!(
+        serialize_to_vec(&initial_fields()).unwrap(),
+        serialize_to_vec(&initial).unwrap()
+    );
+    assert_eq!(
+        serialize_to_vec(&legacy_unknown_fields()).unwrap(),
+        serialize_to_vec(&unresolved).unwrap()
+    );
+}
+
+#[test]
+fn mutation_accessors_keep_exact_user_and_automatic_values() {
+    use cma_core_store::agent_title_state::mutation::{
+        CompletionProof, TitleMutation, TitleOutcome,
+    };
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{
+            AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest,
+            AgentTitleSource, SetAgentTitleOutcome,
+        },
+    };
+    use std::time::{Duration, SystemTime};
+
+    let id = AgentId("agent-a".into());
+    let title = AgentTitle::new("Original title").unwrap();
+    let user = TitleMutation::User {
+        id: id.clone(),
+        title: title.clone(),
+        set_at: "1970-01-01T00:00:01Z".into(),
+        operation_token: "operation-token".into(),
+    };
+    assert_eq!(user.id(), &id);
+    assert_eq!(user.title(), &title);
+    assert_eq!(user.source(), AgentTitleSource::User);
+    assert_eq!(user.set_at(), "1970-01-01T00:00:01Z");
+    assert!(matches!(user.proof(), CompletionProof::User(token) if token == "operation-token"));
+    assert!(matches!(
+        user.success_outcome(),
+        TitleOutcome::User(SetAgentTitleOutcome::Set)
+    ));
+    assert_eq!(
+        user.completion_fields()
+            .get_str("title_commit_token")
+            .unwrap(),
+        "operation-token"
+    );
+
+    let request = AgentTitleClaimRequest::new(id.clone(), "worker-a");
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let claim = AgentTitleClaim::acquired(
+        request,
+        AgentTitleClaimMode::Generate,
+        now,
+        now + Duration::from_secs(45),
+    );
+    let automatic = TitleMutation::Automatic {
+        claim: claim.clone(),
+        title: title.clone(),
+        source: AgentTitleSource::Generated,
+        set_at: "1970-01-01T00:00:02Z".into(),
+    };
+    assert_eq!(automatic.id(), &id);
+    assert_eq!(automatic.title(), &title);
+    assert_eq!(automatic.source(), AgentTitleSource::Generated);
+    assert_eq!(automatic.set_at(), "1970-01-01T00:00:02Z");
+    assert!(matches!(automatic.proof(), CompletionProof::Automatic(observed) if observed == claim));
+    assert!(matches!(
+        automatic.success_outcome(),
+        TitleOutcome::Automatic(true)
+    ));
+    assert_eq!(
+        automatic
+            .completion_fields()
+            .get_str("title_commit_token")
+            .unwrap(),
+        claim.token()
+    );
+}
+
+#[test]
+fn title_sources_and_claim_modes_keep_their_meaning() {
+    use layer2_core::sandbox::{AgentTitleClaimMode, AgentTitleSource};
+
+    for (stored, expected) in [
+        (AgentTitleSource::User, Source::User),
+        (AgentTitleSource::Generated, Source::Generated),
+        (AgentTitleSource::Fallback, Source::Fallback),
+    ] {
+        assert_eq!(Source::from(stored), expected);
+    }
+    for (stored, expected) in [
+        (AgentTitleClaimMode::Generate, ClaimMode::Generate),
+        (AgentTitleClaimMode::FallbackOnly, ClaimMode::FallbackOnly),
+    ] {
+        assert_eq!(ClaimMode::from(stored), expected);
+    }
+}
+
+#[test]
+fn a_title_and_its_claim_come_back_with_the_same_source_and_mode() {
+    use cma_core_store::agent_title_state::{
+        automatic_completion_fields, claim_fields, read_title_state, user_completion_fields,
+    };
+    use layer2_core::sandbox::{
+        AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleSource,
+        AgentTitleStoreError,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let untitled = super::retained_decisions::agent();
+    let mut titled = untitled.clone();
+    titled.title = Some("Kept title".into());
+    let title = AgentTitle::new("Kept title").unwrap();
+    let set_at = "2026-09-05T00:00:09Z";
+    let request = AgentTitleClaimRequest::new(untitled.id.clone(), "worker-a");
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let claimed = |mode| AgentTitleClaim::acquired(request.clone(), mode, now, now + request.ttl());
+
+    for (mode, name) in [
+        (AgentTitleClaimMode::Generate, "generate"),
+        (AgentTitleClaimMode::FallbackOnly, "fallback_only"),
+    ] {
+        let row = claim_fields(&claimed(mode), false);
+        assert_eq!(row.get_str("title_lease_mode").unwrap(), name);
+        let lease = read_title_state(&row, &untitled).unwrap().lease.unwrap();
+        assert_eq!(lease.to_claim(&request), claimed(mode));
+    }
+
+    for (source, source_name, mode) in [
+        (
+            AgentTitleSource::Generated,
+            "generated",
+            AgentTitleClaimMode::Generate,
+        ),
+        (
+            AgentTitleSource::Fallback,
+            "fallback",
+            AgentTitleClaimMode::Generate,
+        ),
+        (
+            AgentTitleSource::Fallback,
+            "fallback",
+            AgentTitleClaimMode::FallbackOnly,
+        ),
+    ] {
+        let claim = claimed(mode);
+        let mut row = claim_fields(&claim, false);
+        row.extend(automatic_completion_fields(&claim, &title, source, set_at));
+        assert_eq!(row.get_str("title_source").unwrap(), source_name);
+        let state = read_title_state(&row, &titled).unwrap();
+        assert_eq!(state.stored.as_ref().unwrap().source, source);
+        assert_eq!(state.completed_claim.unwrap().to_claim(&request), claim);
+    }
+
+    // A claim that may not call a model cannot have produced a generated title.
+    let claim = claimed(AgentTitleClaimMode::FallbackOnly);
+    let mut row = claim_fields(&claim, false);
+    row.extend(automatic_completion_fields(
+        &claim,
+        &title,
+        AgentTitleSource::Generated,
+        set_at,
+    ));
+    assert!(matches!(
+        read_title_state(&row, &titled),
+        Err(AgentTitleStoreError::Corrupt)
+    ));
+
+    let row = user_completion_fields(&title, set_at, "operation-token");
+    let state = read_title_state(&row, &titled).unwrap();
+    assert_eq!(state.stored.unwrap().source, AgentTitleSource::User);
+    assert_eq!(state.user_commit_token.as_deref(), Some("operation-token"));
+    assert!(state.completed_claim.is_none());
 }
