@@ -1,0 +1,6 @@
+--- a/src/armed_wake_spec.rs
++++ b/src/armed_wake_spec.rs
+@@ -4,2 +4,2 @@
+     &&& (result is Never <==> source.is_none())
+-    &&& (result matches WakeWait::Registered(notifier) ==> source == Some(notifier))
++    &&& (result is Registered ==> source.is_some())

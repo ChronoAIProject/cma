@@ -5,6 +5,9 @@ admin_view::project	admin_view.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(resul
     ensures admin_view_rule(target, bound, requested, watch, failure, lanes, result),
 ))]"	proved	Contract: admin_view_rule	admin_view_rule	check_admin_view	admin_view_rule	proof	cma-pools	admin_pool_view_preserves_status_priority_and_watch_counts	deciding
 admin_view::serves_lane	admin_view.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_serves_lane_rule(lanes, pool_id, result)))]	proved	Contract: admin_serves_lane_rule	admin_serves_lane_rule	check_admin_serves_lane	admin_serves_lane_rule	proof	cma-pools	admin_pool_view_preserves_status_priority_and_watch_counts	deciding
+armed_wake::ArmedWake::arm	armed_wake.rs	Register only against the supplied notifier, before returning the wait.	proved by core	Register only against the supplied notifier, before returning the wait.	armed_wake::wake_registration	check_wake_registration		core	cma-pools	armed_pool_wake_retains_a_change_before_first_poll	deciding
+armed_wake::ArmedWake::wait	armed_wake.rs	Await the registered waiter or suspend without a notifier.	proved by core	Await the registered waiter or suspend without a notifier.	armed_wake::wake_registration	check_wake_registration		core	cma-pools	armed_pool_wake_retains_a_change_before_first_poll	deciding
+armed_wake::wake_registration	armed_wake.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wake_registration_rule(source, result)))]	proved	Contract: wake_registration_rule	wake_registration_rule	check_wake_registration	wake_registration_rule	proof	cma-pools	armed_pool_wake_retains_a_change_before_first_poll	deciding
 canary_key::admission_key	canary_key.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires id.spec_bytes().len() <= 241,
     ensures canary_admission_key(id, result),
