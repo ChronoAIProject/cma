@@ -24,4 +24,21 @@ pub open spec fn inspection_retry_result(class: &str, retryable: bool, result: b
     !result <==> !retryable && class@ == "workspace_parent_retired"@
 }
 
+pub open spec fn initialization_target_action_result<Target, Reply, Refusal>(
+    observed: Result<Target, Refusal>,
+    result: Result<Target, InitializationAttempt<Reply, Refusal>>,
+) -> bool {
+    &&& (result is Ok <==> observed is Ok)
+    &&& (observed is Ok ==> result->Ok_0 == observed->Ok_0)
+    &&& (observed is Err ==> result == Err(InitializationAttempt::TargetRefused(observed->Err_0)))
+}
+
+pub open spec fn initialization_send_action_result<Reply, Refusal>(
+    observed: Option<Reply>, result: InitializationAttempt<Reply, Refusal>,
+) -> bool {
+    &&& (result is FenceExpired <==> observed is None)
+    &&& (result is Dispatched <==> observed is Some)
+    &&& (observed is Some ==> result == InitializationAttempt::Dispatched(observed->Some_0))
+}
+
 }
