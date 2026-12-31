@@ -2,6 +2,10 @@ use super::*;
 
 #[tokio::test]
 async fn arbitrary_or_cancelled_confirmation_never_verifies_a_receiver() {
+    let current = observation(1, "binding-a", false);
+    assert!(!current.receiver_binding().unwrap().1);
+    current.receiver_confirmed("binding-a");
+    assert!(current.receiver_binding().unwrap().1);
     let a = observation(1, "binding-a", false);
     a.receiver_confirmed("different-binding");
     assert!(!a.receiver_binding().unwrap().1);

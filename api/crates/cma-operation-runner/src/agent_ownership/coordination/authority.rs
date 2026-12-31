@@ -102,7 +102,7 @@ impl Authority {
         receiver_binding::receiver_binding(&self.receivers, &self.confirmed_receivers)
     }
 
-    // formal: no decision — Hand both registries and the live check of this owner to the shared confirmation.
+    // formal: blocked — Record a confirmation only for a registered receiver while this owner is current. | FnOnce | The shared confirmation takes the live check as a generic closure and runs it under the registry lock. It decides by receiver_handshake_action. | arbitrary_or_cancelled_confirmation_never_verifies_a_receiver
     pub(super) fn confirm_receiver_binding(&self, identity: &str) {
         receiver_binding::confirm_receiver_binding(
             &self.receivers,
