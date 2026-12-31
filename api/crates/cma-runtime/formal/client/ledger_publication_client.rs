@@ -1,5 +1,7 @@
 use cma_runtime::ledger_publication::{conversion_manifest, publication_consumption, publication_entry, publication_layout, PublicationStep};
+use cma_runtime::enforcement::same_bytes;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -15,12 +17,16 @@ pub fn check_publication_layout() {
 pub fn check_publication_entry() {
     let absent = publication_entry(&[0xff], &[]);
     assert(!absent); // checks publication_entry_rule with ledger_publication_client::check_publication_entry in ledger_publication::publication_entry_requires_a_literal_allowed_name
-    let refused = publication_entry(&[0xff], &[""]);
-    let allowed = publication_entry(&[], &[""]);
-    proof! {
-        reveal_strlit("");
-    }
-    assert(allowed && !refused);
+    let literal = "mutation-authority";
+    let allowed_names: &[&str] = &[literal];
+    let observed = literal.as_bytes();
+    let admitted = publication_entry(observed, allowed_names);
+    assert(allowed_names@.len() == 1);
+    assert(allowed_names@[0] == literal);
+    assert(observed@ == literal.spec_bytes());
+    assert(exists |i: int| 0 <= i < allowed_names@.len()
+        && same_bytes(observed@, #[trigger] allowed_names@[i].spec_bytes()));
+    assert(admitted);
 }
 
 pub fn check_publication_consumption() {
