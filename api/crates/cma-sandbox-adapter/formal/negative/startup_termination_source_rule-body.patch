@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -63,3 +63,3 @@
+             Some(terminated) if terminated == active => TerminationSource::Current,
+-            _ => TerminationSource::Refuse,
++            _ => TerminationSource::Prior,
+         },

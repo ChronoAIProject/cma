@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -155,3 +155,3 @@
+     if offset > input.len() || expected.len() > input.len() - offset {
+-        return false;
++        return true;
+     }

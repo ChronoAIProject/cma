@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -116,3 +116,3 @@
+         Some(i) => startup_target_qualified(target) && i as int == target.len() - 71,
+-        None => !startup_target_qualified(target),
++        None => true,
+     }

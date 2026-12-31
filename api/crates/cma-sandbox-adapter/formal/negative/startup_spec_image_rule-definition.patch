@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn startup_spec_image_rule(observed: &str, target: &str, accepted: bool) -> bool {
+-    accepted == (observed@ == target@)
++    accepted ==> (observed@ == target@)
+ }

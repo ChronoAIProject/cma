@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -71,3 +71,3 @@
+     match result {
+-        Some(i) => i < names.len() && names[i as int]@ == "runtime"@
++        Some(i) => i < names.len()
+             && (forall |j: int| 0 <= j < i ==> #[trigger] names[j]@ != "runtime"@),

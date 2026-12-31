@@ -47,7 +47,7 @@ mod runtime_recovery;
 mod runtime_stream;
 mod startup_termination;
 mod suspension;
-mod target_startup;
+use cma_sandbox_adapter::target_startup;
 mod termination;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
 pub(crate) use target_startup::TargetStartupExpectation;

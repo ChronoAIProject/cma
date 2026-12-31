@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -45,3 +45,3 @@
+     match observed {
+-        Some(uid) if !deleting && !uid.is_empty() => Some(uid),
++        Some(uid) if !uid.is_empty() => Some(uid),
+         _ => None,

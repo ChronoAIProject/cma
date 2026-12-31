@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -142,3 +142,3 @@
+ pub fn startup_spec_image_matches(observed: &str, target: &str) -> bool {
+-    observed == target
++    observed != target
+ }

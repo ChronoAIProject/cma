@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -94,3 +94,3 @@
+ ) -> bool {
+-    accepted == startup_bytes_at(input, offset, expected)
++    accepted ==> startup_bytes_at(input, offset, expected)
+ }

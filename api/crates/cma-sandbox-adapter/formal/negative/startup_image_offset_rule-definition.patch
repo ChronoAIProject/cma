@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -133,3 +133,3 @@
+ pub open spec fn startup_image_offset_rule(observed: Seq<u8>, offset: int) -> bool {
+-    0 <= offset <= observed.len() && offset == startup_prefix_offset(observed)
++    0 <= offset <= observed.len()
+ }

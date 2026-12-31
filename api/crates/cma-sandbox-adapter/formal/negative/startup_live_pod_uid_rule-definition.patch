@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -25,3 +25,3 @@
+     } else {
+-        result is Some && result->Some_0@ == observed->Some_0@
++        result is None || result->Some_0@ == observed->Some_0@
+     }

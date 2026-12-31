@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    accepted == (exists |i: int| 0 <= i < containers.len()
++    accepted ==> (exists |i: int| 0 <= i < containers.len()
+         && startup_template_entry(#[trigger] containers[i], target))

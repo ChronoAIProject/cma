@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -239,3 +239,3 @@
+     };
+-    if observed.is_empty() {
++    if !observed.is_empty() {
+         return false;

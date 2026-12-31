@@ -551,3 +551,170 @@ fn codex_recovery_refusals_keep_only_the_fixed_labels() {
     assert_eq!(redact(Some("private provider detail")), "unknown_code");
     assert_eq!(redact(None), "missing_or_invalid_code");
 }
+
+#[test]
+fn target_startup_policy_refuses_unbound_or_unfinished_evidence() {
+    use cma_sandbox_adapter::target_startup_policy::{
+        startup_exit_container, startup_expectation_present, startup_subject_matches,
+    };
+
+    assert!(startup_expectation_present("sandbox-uid", 1));
+    assert!(!startup_expectation_present("sandbox-uid", 0));
+    assert!(!startup_expectation_present("", 1));
+
+    let uid = Some("sandbox-uid");
+    let running = Some("Running");
+    assert!(startup_subject_matches(false, uid, running, "sandbox-uid"));
+    assert!(!startup_subject_matches(true, uid, running, "sandbox-uid"));
+    assert!(!startup_subject_matches(
+        false,
+        uid,
+        Some("Suspended"),
+        "sandbox-uid"
+    ));
+    assert!(!startup_subject_matches(false, uid, running, "foreign"));
+    assert!(!startup_subject_matches(
+        false,
+        None,
+        running,
+        "sandbox-uid"
+    ));
+    assert!(!startup_subject_matches(false, uid, None, "sandbox-uid"));
+
+    let container = Some("containerd://fixture");
+    assert_eq!(startup_exit_container(container, -1, true), container);
+    assert_eq!(startup_exit_container(container, 1, true), container);
+    assert_eq!(startup_exit_container(container, 0, true), None);
+    assert_eq!(startup_exit_container(container, 1, false), None);
+    assert_eq!(startup_exit_container(Some(""), 1, true), None);
+    assert_eq!(startup_exit_container(None, 1, true), None);
+}
+
+#[test]
+fn target_startup_prefers_current_termination_without_fallback() {
+    use cma_sandbox_adapter::target_startup_policy::{
+        startup_termination_source, TerminationSource::*,
+    };
+    assert_eq!(startup_termination_source(Some("active"), None), Prior);
+    assert_eq!(
+        startup_termination_source(Some("active"), Some(None)),
+        Refuse
+    );
+    assert_eq!(
+        startup_termination_source(Some("active"), Some(Some("old"))),
+        Refuse
+    );
+    assert_eq!(
+        startup_termination_source(Some("active"), Some(Some("active"))),
+        Current
+    );
+    assert_eq!(startup_termination_source(None, Some(None)), Current);
+    assert_eq!(
+        startup_termination_source(Some(""), Some(Some("old"))),
+        Current
+    );
+}
+
+#[test]
+fn target_startup_revision_and_live_pod_evidence() {
+    use cma_sandbox_adapter::target_startup_policy::{
+        startup_live_pod_uid, startup_revision_matches,
+    };
+
+    assert!(startup_revision_matches(6, 6, Some("hash"), "hash"));
+    assert!(!startup_revision_matches(5, 6, Some("hash"), "hash"));
+    assert!(!startup_revision_matches(6, 6, Some("Hash"), "hash"));
+    assert!(!startup_revision_matches(6, 6, None, "hash"));
+    assert_eq!(startup_live_pod_uid(false, Some("uid")), Some("uid"));
+    assert_eq!(startup_live_pod_uid(false, Some("")), None);
+    assert_eq!(startup_live_pod_uid(false, None), None);
+    assert_eq!(startup_live_pod_uid(true, Some("uid")), None);
+}
+
+#[test]
+fn target_startup_requires_one_exact_template_entry() {
+    use cma_sandbox_adapter::target_startup_policy::startup_template_has_runtime_image;
+
+    let wrong = [
+        (Some("sidecar"), Some("image")),
+        (Some("runtime"), Some("other")),
+        (Some("runtime"), None),
+        (None, Some("image")),
+    ];
+    assert!(!startup_template_has_runtime_image(&[], "image"));
+    assert!(!startup_template_has_runtime_image(&wrong, "image"));
+    let exact = [wrong[0], wrong[1], (Some("runtime"), Some("image"))];
+    assert!(startup_template_has_runtime_image(&exact, "image"));
+}
+
+#[test]
+fn target_startup_accepts_only_exact_qualified_image_ids() {
+    use cma_sandbox_adapter::target_startup_policy::startup_image_id_matches;
+
+    let hash = "a".repeat(64);
+    let digest = format!("sha256:{hash}");
+    let image = format!("registry.example/runtime@{digest}");
+    assert_eq!(
+        cma_sandbox_adapter::target_startup::image_sha256(&image),
+        "-vELkycemRrQWJ5tSvPnXya1-bzmaysbBzZhZQVaHoI"
+    );
+    for observed in [
+        image.clone(),
+        digest.clone(),
+        format!("docker-pullable://{image}"),
+        format!("containerd://{digest}"),
+        format!("docker://{digest}"),
+        format!("other-registry@old@{digest}"),
+    ] {
+        assert!(
+            startup_image_id_matches(observed.as_bytes(), image.as_bytes()),
+            "{observed}"
+        );
+    }
+    for observed in [
+        String::new(),
+        format!("docker://containerd://{digest}"),
+        format!("other://{digest}"),
+        format!("other-registry@{digest}@wrong"),
+        format!("sha256:{}", "b".repeat(64)),
+    ] {
+        assert!(
+            !startup_image_id_matches(observed.as_bytes(), image.as_bytes()),
+            "{observed}"
+        );
+    }
+    for invalid_target in [
+        "runtime:latest".into(),
+        digest.clone(),
+        format!("runtime@sha256:{}", "a".repeat(63)),
+        format!("runtime@sha256:{}", "a".repeat(65)),
+        format!("runtime@sha256:{}", "A".repeat(64)),
+    ] {
+        assert!(!startup_image_id_matches(
+            invalid_target.as_bytes(),
+            invalid_target.as_bytes()
+        ));
+    }
+    let empty_repository = format!("@{digest}");
+    assert!(startup_image_id_matches(
+        digest.as_bytes(),
+        empty_repository.as_bytes()
+    ));
+}
+
+#[test]
+fn target_startup_runtime_name_image_and_readiness_are_exact() {
+    use cma_sandbox_adapter::target_startup_policy::{
+        startup_runtime_index, startup_runtime_unready, startup_spec_image_matches,
+    };
+
+    assert_eq!(
+        startup_runtime_index(&["sidecar", "runtime", "runtime"]),
+        Some(1)
+    );
+    assert_eq!(startup_runtime_index(&["Runtime", "runtime-debug"]), None);
+    assert!(startup_spec_image_matches("repo:tag", "repo:tag"));
+    assert!(!startup_spec_image_matches("repo:Tag", "repo:tag"));
+    assert!(startup_runtime_unready(false));
+    assert!(!startup_runtime_unready(true));
+}

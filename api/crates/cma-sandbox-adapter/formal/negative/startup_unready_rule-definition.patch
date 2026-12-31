@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn startup_unready_rule(ready: bool, accepted: bool) -> bool {
+-    accepted != ready
++    accepted ==> !ready
+ }

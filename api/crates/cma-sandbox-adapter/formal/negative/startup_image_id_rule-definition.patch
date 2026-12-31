@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -144,3 +144,3 @@
+     let digest = target.subrange(target.len() - 71, target.len() as int);
+-    accepted == (observed.len() > 0 && startup_target_qualified(target)
++    accepted ==> (observed.len() > 0 && startup_target_qualified(target)
+         && (startup_exact_suffix(observed, start, target)

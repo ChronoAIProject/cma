@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn startup_expectation_rule(uid: &str, generation: u64, accepted: bool) -> bool {
+-    accepted == (0 < uid@.len() && generation > 0)
++    accepted == (0 < uid@.len() && generation > 0) || (accepted && generation == 0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -99,3 +99,3 @@
+     &&& 0 <= offset <= input.len()
+-    &&& offset == 0 || input[offset - 1] == b'@'
++    &&& offset == 0 || offset > 0
+     &&& forall |i: int| offset <= i < input.len() ==> #[trigger] input[i] != b'@'

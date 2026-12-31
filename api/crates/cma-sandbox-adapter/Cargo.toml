@@ -6,8 +6,13 @@ license.workspace = true
 publish = false
 
 [dependencies]
+base64 = { workspace = true }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
+k8s-openapi = { workspace = true }
+kube = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
 
@@ -48,6 +53,26 @@ items = [
     "provision_timing", "provision_timing::ProvisionTiming", "provision_timing::ProvisionTiming::new",
     "provision_timing::ProvisionTiming::completed", "resume_timing", "resume_timing::ResumeTiming",
     "resume_timing::ResumeTiming::new", "resume_timing::ResumeTiming::completed", "resume_timing::identity_digest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe a retained native image startup and qualify the exact Pod and container termination evidence."
+items = [
+    "target_startup", "target_startup::image_sha256", "target_startup::TargetStartupExpectation",
+    "target_startup::TargetStartupExpectation::sandbox_uid", "target_startup::TargetStartupExpectation::generation",
+    "target_startup::TargetStartupExpectation::target_image", "target_startup::nonzero_startup_exit",
+    "target_startup::runtime_for_image", "target_startup_policy",
+    "target_startup_policy::StartupTemplateContainer", "target_startup_policy::TerminationSource",
+    "target_startup_policy::TerminationSource::Current", "target_startup_policy::TerminationSource::Prior",
+    "target_startup_policy::TerminationSource::Refuse", "target_startup_policy::startup_expectation_present",
+    "target_startup_policy::startup_subject_matches", "target_startup_policy::startup_revision_matches",
+    "target_startup_policy::startup_live_pod_uid", "target_startup_policy::startup_template_has_runtime_image",
+    "target_startup_policy::startup_exit_container", "target_startup_policy::startup_termination_source",
+    "target_startup_policy::startup_runtime_index", "target_startup_policy::startup_spec_image_matches",
+    "target_startup_policy::startup_runtime_unready", "target_startup_policy::startup_image_bytes_match_at",
+    "target_startup_policy::startup_image_digest_suffix", "target_startup_policy::startup_target_digest_offset",
+    "target_startup_policy::startup_observed_image_offset", "target_startup_policy::startup_image_id_matches",
 ]
 
 [[package.metadata.cma.does_not]]

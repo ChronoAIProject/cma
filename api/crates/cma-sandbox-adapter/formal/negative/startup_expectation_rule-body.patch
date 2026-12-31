@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -12,3 +12,3 @@
+ pub fn startup_expectation_present(sandbox_uid: &str, generation: u64) -> bool {
+-    !sandbox_uid.is_empty() && generation != 0
++    !sandbox_uid.is_empty() && generation > 1
+ }

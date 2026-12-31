@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -226,3 +226,3 @@
+         containerd.len()
+-    } else if startup_image_bytes_match_at(observed, 0, docker) {
++    } else if startup_image_bytes_match_at(observed, 0, pullable) {
+         docker.len()

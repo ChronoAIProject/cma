@@ -30,7 +30,7 @@ fn sandbox_object(image: &str, generation: u64, mode: &str) -> DynamicObject {
             "resourceVersion": "42",
             "annotations": {
                 "cma/runtime-generation": generation.to_string(),
-                "cma/image-sha256": crate::hosted::image_sha256(image),
+                "cma/image-sha256": image_sha256(image),
             }
         },
         "spec": {
@@ -195,6 +195,15 @@ fn rejects_stale_disjoint_sidecar_pending_or_ambiguous_evidence() {
     let mut wrong_uid = object.clone();
     wrong_uid.metadata.uid = Some("sbx-uid-other".into());
     assert!(nonzero_startup_exit(&wrong_uid, &valid_pod, &expected).is_none());
+    let mut wrong_template = object.clone();
+    *wrong_template
+        .data
+        .pointer_mut("/spec/podTemplate/spec/containers")
+        .unwrap() = json!([
+        {"name": "sidecar", "image": image},
+        {"name": "runtime", "image": other},
+    ]);
+    assert!(nonzero_startup_exit(&wrong_template, &valid_pod, &expected).is_none());
     assert!(
         nonzero_startup_exit(&sandbox_object(&image, 5, "Running"), &valid_pod, &expected)
             .is_none()
@@ -215,6 +224,9 @@ fn rejects_stale_disjoint_sidecar_pending_or_ambiguous_evidence() {
     deleting_pod.metadata.deletion_timestamp =
         Some(serde_json::from_value(json!("2026-12-06T12:55:05Z")).expect("deletion timestamp"));
     assert!(nonzero_startup_exit(&object, &deleting_pod, &expected).is_none());
+    let mut empty_uid_pod = valid_pod.clone();
+    empty_uid_pod.metadata.uid = Some(String::new());
+    assert!(nonzero_startup_exit(&object, &empty_uid_pod, &expected).is_none());
     assert!(nonzero_startup_exit(
         &object,
         &pod_with_status(&other, valid_status(&image, &image, 2)),
@@ -286,6 +298,13 @@ fn rejects_stale_disjoint_sidecar_pending_or_ambiguous_evidence() {
                     "exitCode": 2,
                     "finishedAt": "2026-12-06T12:55:04Z"
                 }
+            },
+            "lastState": {
+                "terminated": {
+                    "containerID": container_id,
+                    "exitCode": 3,
+                    "finishedAt": "2026-12-06T12:54:04Z"
+                }
             }
         }]),
     );
@@ -309,4 +328,84 @@ fn rejects_stale_disjoint_sidecar_pending_or_ambiguous_evidence() {
         }]),
     );
     assert!(nonzero_startup_exit(&object, &missing_finished, &expected).is_none());
+}
+
+#[test]
+fn target_startup_keeps_the_first_runtime_entry() {
+    let image = target_image();
+    let stale = other_image();
+    let status = |name: &str, image_id: &str| {
+        json!({
+            "name": name,
+            "image": image,
+            "imageID": image_id,
+            "ready": false,
+            "restartCount": 0
+        })
+    };
+
+    let mut pod = pod_with_status(
+        &image,
+        json!([
+            status("sidecar", &image),
+            status("runtime", &stale),
+            status("runtime", &image)
+        ]),
+    );
+    assert!(runtime_for_image(&pod, &image).is_none());
+    pod.status
+        .as_mut()
+        .unwrap()
+        .container_statuses
+        .as_mut()
+        .unwrap()
+        .swap(1, 2);
+    assert_eq!(runtime_for_image(&pod, &image).unwrap().image_id, image);
+
+    let containers = &mut pod.spec.as_mut().unwrap().containers;
+    containers.insert(
+        0,
+        k8s_openapi::api::core::v1::Container {
+            name: "runtime".into(),
+            image: Some(stale),
+            ..Default::default()
+        },
+    );
+    assert!(runtime_for_image(&pod, &image).is_none());
+}
+
+#[test]
+fn target_startup_does_not_report_a_ready_runtime_exit() {
+    let image = target_image();
+    let object = sandbox_object(&image, 6, "Running");
+    let mut pod = pod_with_status(
+        &image,
+        json!([{
+            "name": "runtime",
+            "image": image,
+            "imageID": image,
+            "ready": true,
+            "restartCount": 0,
+            "state": {"terminated": {
+                "containerID": "containerd://fixture",
+                "exitCode": 3,
+                "finishedAt": "2026-12-06T12:55:04Z"
+            }}
+        }]),
+    );
+    let expected = expectation();
+    assert!(nonzero_startup_exit(&object, &pod, &expected).is_none());
+    pod.status
+        .as_mut()
+        .unwrap()
+        .container_statuses
+        .as_mut()
+        .unwrap()[0]
+        .ready = false;
+    assert_eq!(
+        nonzero_startup_exit(&object, &pod, &expected)
+            .unwrap()
+            .exit_code,
+        3
+    );
 }

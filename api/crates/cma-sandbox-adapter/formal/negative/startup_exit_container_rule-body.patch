@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -38,3 +38,3 @@
+     match observed_id {
+-        Some(id) if !id.is_empty() && exit_code != 0 && finished => Some(id),
++        Some(id) if !id.is_empty() && exit_code > 0 && finished => Some(id),
+         _ => None,

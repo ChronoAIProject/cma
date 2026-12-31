@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -35,3 +35,3 @@
+     match source {
+-        TerminationSource::Prior => current_id is None,
++        TerminationSource::Prior => current_id is None || conflicts,
+         TerminationSource::Current => current_id is Some && !conflicts,

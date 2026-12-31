@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -23,3 +23,3 @@
+         None
+-    }
++    } || (result.is_some() && code == 0)
+ }

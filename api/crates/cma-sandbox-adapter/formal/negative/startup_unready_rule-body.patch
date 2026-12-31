@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -148,3 +148,3 @@
+ pub fn startup_runtime_unready(ready: bool) -> bool {
+-    !ready
++    ready
+ }

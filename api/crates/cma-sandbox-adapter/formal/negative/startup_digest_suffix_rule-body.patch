@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy.rs
++++ b/src/agent_sandbox/target_startup_policy.rs
+@@ -182,3 +182,3 @@
+         if input[offset - 1] == b'@' {
+-            return offset;
++            return 0;
+         }

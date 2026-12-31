@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/target_startup_policy_spec.rs
++++ b/src/agent_sandbox/target_startup_policy_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    accepted == (observed == target && image is Some && image->Some_0@ == expected@)
++    accepted ==> (observed == target && image is Some && image->Some_0@ == expected@)
+ }

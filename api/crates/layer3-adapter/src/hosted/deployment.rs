@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
 
 pub use super::deployment_request::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
+pub(crate) use cma_sandbox_adapter::target_startup::image_sha256;
 use crate::provider::{ProviderImage, ProviderSandboxRequest};
 use crate::{
     AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
@@ -437,10 +438,6 @@ fn sha256_fingerprint(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-pub(crate) fn image_sha256(uri: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(uri.as_bytes()))
 }
 
 fn hash_strings(digest: &mut Sha256, values: &[String]) {
