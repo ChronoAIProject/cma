@@ -63,9 +63,14 @@ impl MaintenanceRequest {
         }
     }
 
-    // formal: core — Select the image from the exact maintenance variant. | store::sandbox_credit_admission_rules::maintenance_image_target
+    // formal: core — Select the image from the projected maintenance request. | store::sandbox_credit_admission_rules::maintenance_image_target
     pub(super) fn image_update_target(&self) -> Option<&str> {
-        maintenance_image_target(match self {
+        maintenance_image_target(self.maintenance_image())
+    }
+
+    // formal: blocked — Preserve all six request tags and borrow the original image target. | layer2-core SandboxInactivityPauseRequest, SandboxImageRotationRequest, RuntimeMigrationAdmissionBasis, SandboxCustomRuntimeMigrationAdmission, RetainedRuntimeTransitionRequest and RetainedRuntimeTransition | Match the original MaintenanceRequest exhaustively and borrow its expected_runtime_version or migration.target_image before calling maintenance_image_target. | maintenance_image_projection_preserves_each_request_variant_and_target
+    fn maintenance_image(&self) -> MaintenanceImage<'_> {
+        match self {
             Self::Inactivity(_) => MaintenanceImage::Inactivity,
             Self::Rotation(request) => {
                 MaintenanceImage::Rotation(&request.expected_runtime_version)
@@ -76,7 +81,7 @@ impl MaintenanceRequest {
             Self::Custom(admission) => MaintenanceImage::Custom(&admission.migration.target_image),
             Self::RetainedTransition { .. } => MaintenanceImage::RetainedTransition,
             Self::RetainedTransitionAbort { .. } => MaintenanceImage::RetainedTransitionAbort,
-        })
+        }
     }
 
     pub(in crate::store::sandbox_maintenance) fn requested_at(&self) -> &str {
@@ -364,6 +369,10 @@ pub(super) async fn publish_retained_abort(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "request_credit_tests.rs"]
+mod request_credit_tests;
 
 #[cfg(test)]
 mod tests {

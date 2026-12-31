@@ -21,7 +21,7 @@ use super::super::sandbox_mongo::{
     start_read_first_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
     DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::{reserve, ApplyError};
+use super::{credit_command_kind::command_kind_for_credit, reserve, ApplyError};
 
 use tokio::time::Instant;
 
@@ -235,7 +235,7 @@ pub(super) async fn credit_preflight(
     request: &CommandReservation,
 ) -> Option<CreditPreflight> {
     store.credit_standing()?;
-    let kind = request.envelope.command.kind();
+    let kind = command_kind_for_credit(&request.envelope.command);
     if !command_credit_preflight::<Document, Error>(kind, None) {
         return None;
     }
