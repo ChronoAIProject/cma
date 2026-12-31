@@ -1,5 +1,8 @@
 use cma_operation_runner::claim::{decode_removal_incumbent, Action};
-use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::discovery::{
+    append_discovery_row, connection_page_has_more, connection_page_read, discovery_cursor,
+    ConnectionPageRead,
+};
 use cma_operation_runner::memory_effect::{
     apply_memory_effect, initial_memory_effect, initialization_discarded, plan_memory_creation,
     MemoryPreparation,
@@ -424,6 +427,35 @@ fn removal_decode_checks_binding_before_running_the_decoder() {
 
     let decoded = decode_removal_incumbent(Some(41), Some(true), Ok::<u8, &str>);
     assert_eq!(decoded, Ok(Some(41)));
+}
+
+#[test]
+fn connection_page_keeps_shard_and_lookahead() {
+    use ConnectionPageRead::{Empty, Invalid, Read};
+
+    assert_eq!(connection_page_read(0, 9, Some(&[])), Invalid);
+    assert_eq!(connection_page_read(10, 9, Some(&[])), Invalid);
+    assert_eq!(connection_page_read(1, 9, Some(&[])), Empty);
+    assert_eq!(
+        connection_page_read(u16::MAX, u16::MAX, None),
+        Read {
+            buckets: None,
+            row_limit: 65_536,
+        }
+    );
+    let supplied = [7, 1, 7];
+    let Read {
+        buckets: Some(buckets),
+        row_limit,
+    } = connection_page_read(9, 9, Some(&supplied))
+    else {
+        panic!("a nonempty shard scope must read");
+    };
+    assert!(std::ptr::eq(buckets, &supplied[..]));
+    assert_eq!(row_limit, 10);
+    assert!(!connection_page_has_more(3, 4));
+    assert!(!connection_page_has_more(4, 4));
+    assert!(connection_page_has_more(5, 4));
 }
 
 #[test]

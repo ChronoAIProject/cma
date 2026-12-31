@@ -1,0 +1,7 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn connection_page_has_more_result(rows: usize, limit: u16, result: bool) -> bool {
+-    result <==> rows as int > limit as int
++    rows as int > limit as int ==> result
+ }

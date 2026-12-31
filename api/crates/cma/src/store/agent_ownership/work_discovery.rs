@@ -4,6 +4,9 @@ use super::*;
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
     owned_work, recorded_owner_is_live, unowned_work, DiscoveredWork,
 };
+use cma_operation_runner::discovery::{
+    connection_page_has_more, connection_page_read, ConnectionPageRead,
+};
 use layer2_core::agent_ownership::ParentPlacement;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkDiscovery, Page, PageRequest, SandboxStoreError,
@@ -12,14 +15,22 @@ use layer2_core::sandbox::store::{
 use std::collections::BTreeMap;
 
 impl MongoSandboxStore {
+    // formal: core — Use discovery::connection_page_read before opening the Mongo cursor, then use discovery::connection_page_has_more to keep the original continuation. | discovery::connection_page_read
     pub(in crate::store) async fn discover_agent_connections(
         &self,
         page: &PageRequest,
         buckets: Option<&[u16]>,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
-        if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
+        let (buckets, row_limit) = match connection_page_read(page.limit, MAX_PAGE_SIZE, buckets) {
+            ConnectionPageRead::Invalid => return Err(SandboxStoreError::InvalidPage),
+            ConnectionPageRead::Empty => {
+                return Ok(Page {
+                    items: Vec::new(),
+                    next: None,
+                });
+            }
+            ConnectionPageRead::Read { buckets, row_limit } => (buckets, row_limit),
+        };
         let mut filter = doc! {
             "document_schema_version": { "$in": [1_i64, 2_i64] },
             "status": { "$in": crate::store::agents::LIVE_STATUSES },
@@ -30,12 +41,6 @@ impl MongoSandboxStore {
             filter.insert("_id", doc! { "$gt": cursor });
         }
         if let Some(buckets) = buckets {
-            if buckets.is_empty() {
-                return Ok(Page {
-                    items: Vec::new(),
-                    next: None,
-                });
-            }
             filter.insert(
                 "shard_id",
                 doc! {"$in": buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
@@ -54,7 +59,7 @@ impl MongoSandboxStore {
             .agents
             .find(filter)
             .sort(doc! { "_id": 1 })
-            .limit(i64::from(page.limit) + 1)
+            .limit(row_limit)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut items = Vec::new();
@@ -81,7 +86,7 @@ impl MongoSandboxStore {
             };
             items.push(candidate);
         }
-        let has_more = items.len() > usize::from(page.limit);
+        let has_more = connection_page_has_more(items.len(), page.limit);
         if has_more {
             items.pop();
         }
