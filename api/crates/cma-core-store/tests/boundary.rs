@@ -848,3 +848,6 @@ mod recovery_parent_fence;
 
 #[path = "boundary/recovery_policy_fence.rs"]
 mod recovery_policy_fence;
+
+#[path = "boundary/recovery_lineage_bounds.rs"]
+mod recovery_lineage_bounds;
