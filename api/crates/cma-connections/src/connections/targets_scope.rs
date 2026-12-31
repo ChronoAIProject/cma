@@ -9,7 +9,7 @@ mod github_binding;
 // formal: core — Validate the unique requested services, exact creation owner, live Agent/Sandbox lineage and baseline grant list before projection. | rules::connection_sandbox_scope
 pub async fn resolve(
     store: &dyn AgentProvenanceStore,
-    policy: &dyn SandboxPolicySource,
+    baseline: &dyn ConnectionBaselineLookup,
     caller: &Caller,
     id: &AgentId,
     services: &[String],
@@ -70,9 +70,7 @@ pub async fn resolve(
             )
         })
         .ok_or(ConnectionError::NotFound)?;
-    let baseline = crate::rules::connection_policy_read(policy.current_sandbox_policy().await)
-        .ok_or(ConnectionError::Unavailable)?
-        .baseline_services;
+    let baseline = target_baseline::read(baseline).await?;
     let baseline_ids = baseline.iter().map(ServiceId::as_str).collect::<Vec<_>>();
     if !crate::rules::includes_baseline(&baseline_ids, &selected_ids) {
         return Err(ConnectionError::Changed);

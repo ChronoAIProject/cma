@@ -4,7 +4,7 @@ use crate::connections::target_resources::tests::{Lookup, Read};
 use cma_types::Authorization;
 use layer2_core::{
     profiles::{InMemoryProfileStore, ModelAccess},
-    sandbox::{store::InMemorySandboxStore, SandboxPolicy},
+    sandbox::store::InMemorySandboxStore,
 };
 
 use super::{
@@ -26,6 +26,19 @@ impl ConnectionSandboxStore for InMemorySandboxStore {
 
 type LaunchResult = Result<Option<ConnectionLaunchFacts>, ConnectionError>;
 type ProfileResult = Result<Option<SandboxProfileContent>, ConnectionError>;
+
+pub(super) struct UnusedLaunchLookup;
+
+#[async_trait::async_trait]
+impl ConnectionLaunchLookup for UnusedLaunchLookup {
+    async fn launch(&self, _: &LaunchId, _: &SubjectId) -> LaunchResult {
+        panic!("profile targets do not read Launches")
+    }
+
+    async fn revision_profile(&self, _: &TriggerId, _: &str) -> ProfileResult {
+        panic!("profile targets do not read Trigger revisions")
+    }
+}
 
 struct LaunchLookup {
     launch: Mutex<Option<LaunchResult>>,
@@ -85,7 +98,7 @@ async fn services(
         sandbox_model: Arc::new(InMemorySandboxStore::default()),
         sandbox_profiles: Arc::new(InMemoryProfileStore::default()),
         launches: launches.clone(),
-        policy: Arc::new(SandboxPolicy::default()),
+        baseline: Arc::new(super::profile_tests::PolicyReads::default()),
     };
     let caller = Caller {
         subject: SubjectId::new("requester"),

@@ -6,17 +6,19 @@ use cma_types::LaunchId;
 pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileContent, SandboxProfileStore},
-    sandbox::{store::AgentProvenanceStore, AgentStatus, SandboxPolicySource, SandboxStatus},
+    profiles::{ProfileVisibility, SandboxProfileContent},
+    sandbox::{store::AgentProvenanceStore, AgentStatus, SandboxStatus},
     Caller, Capability, SandboxId, ServiceId,
 };
 
 use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
 
 use super::browser::ConnectionError;
+use super::target_baseline;
 use super::target_resources::{
     agent_services, sandbox_services, workspace_services, ConnectionResourceLookup,
 };
+use super::{ConnectionBaselineLookup, ConnectionProfileLookup};
 use crate::rules::{
     self, ConnectionTargetKind, ConnectionTargetRecord, LaunchGrantSource, RepositoryTargetRoute,
     TargetCapability,
@@ -90,22 +92,19 @@ pub trait ConnectionLaunchLookup: Send + Sync {
 pub struct StoredConnectionTargets {
     pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
     pub resources: Arc<dyn ConnectionResourceLookup>,
-    pub sandbox_profiles: Arc<dyn SandboxProfileStore>,
+    pub sandbox_profiles: Arc<dyn ConnectionProfileLookup>,
     pub launches: Arc<dyn ConnectionLaunchLookup>,
-    pub policy: Arc<dyn SandboxPolicySource>,
+    pub baseline: Arc<dyn ConnectionBaselineLookup>,
 }
 
 impl StoredConnectionTargets {
-    // formal: core — Project the successful policy read to the profile calculation and preserve the unavailable response on failure. | rules::connection_policy_read
+    // formal: core — Project the successful policy read to the profile calculation and preserve the unavailable response on failure. | target_baseline::read
     async fn profile_services(
         &self,
         content: &SandboxProfileContent,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
-        let policy = rules::connection_policy_read(self.policy.current_sandbox_policy().await)
-            .ok_or(ConnectionError::Unavailable)?;
-        Ok(content.connection_services_for_grants(
-            &content.credential_services(&policy.baseline_services),
-        ))
+        let baseline = target_baseline::read(self.baseline.as_ref()).await?;
+        Ok(content.connection_services_for_grants(&content.credential_services(&baseline)))
     }
 }
 
@@ -125,7 +124,7 @@ impl ConnectionTargets for StoredConnectionTargets {
             RepositoryTargetRoute::ResolveScope((id, services)) => {
                 scope::resolve(
                     self.sandbox_model.as_ref(),
-                    self.policy.as_ref(),
+                    self.baseline.as_ref(),
                     caller,
                     id,
                     services,
@@ -158,7 +157,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         match target {
             ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
                 self.sandbox_model.as_ref(),
-                self.policy.as_ref(),
+                self.baseline.as_ref(),
                 caller,
                 id,
                 services,
@@ -184,13 +183,12 @@ impl ConnectionTargets for StoredConnectionTargets {
             ConnectionTarget::SandboxProfile { profile } => {
                 let visible = self
                     .sandbox_profiles
-                    .sandbox_profile(&profile.id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .profile(&profile.id)
+                    .await?
                     .filter(|profile| {
                         rules::connection_target_record_visible(
                             ConnectionTargetRecord::Profile {
-                                retired: profile.retired_at.is_some(),
+                                retired: profile.retired,
                                 visibility: profile.visibility as u8,
                             },
                             profile.owner.as_str(),
@@ -200,11 +198,10 @@ impl ConnectionTargets for StoredConnectionTargets {
                     .ok_or(ConnectionError::NotFound)?;
                 let revision = self
                     .sandbox_profiles
-                    .sandbox_profile_revision(&visible.id, profile.revision)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .revision(&visible.id, profile.revision)
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                self.profile_services(&revision.content).await
+                self.profile_services(&revision).await
             }
             ConnectionTarget::Sandbox { id } => {
                 sandbox_services(self.resources.as_ref(), caller, id).await
@@ -261,3 +258,7 @@ pub(super) mod scope;
 #[cfg(test)]
 #[path = "targets_launch_tests.rs"]
 mod launch_tests;
+
+#[cfg(test)]
+#[path = "targets_profile_tests.rs"]
+mod profile_tests;

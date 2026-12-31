@@ -1,20 +1,20 @@
 use crate::store::MongoSandboxStore;
-use cma_connections::{test_support::resolve, ConnectionError};
+use std::sync::Arc;
+
+use super::target_baseline::SandboxBaselines;
+use cma_connections::{test_support::resolve, ConnectionBaselineLookup, ConnectionError};
 use layer2_core::sandbox::SandboxPolicy;
-use layer2_core::{
-    sandbox::{store::SandboxStore, SandboxPolicySource},
-    AgentId, Caller, Capability, ServiceId,
-};
+use layer2_core::{sandbox::store::SandboxStore, AgentId, Caller, Capability, ServiceId};
 use layer2_core::{Authorization, SubjectId};
 
 async fn services(
     store: &MongoSandboxStore,
-    policy: &dyn SandboxPolicySource,
+    baseline: &dyn ConnectionBaselineLookup,
     caller: &Caller,
     id: &AgentId,
     requested: &[String],
 ) -> Result<Vec<ServiceId>, ConnectionError> {
-    resolve(store, policy, caller, id, requested)
+    resolve(store, baseline, caller, id, requested)
         .await
         .map(|target| target.services)
 }
@@ -28,10 +28,10 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
         ServiceId::new("chrono-llm-public"),
         ServiceId::new("ornn-api"),
     ];
-    let policy = SandboxPolicy {
+    let baselines = SandboxBaselines(Arc::new(SandboxPolicy {
         baseline_services: baseline.clone(),
         ..Default::default()
-    };
+    }));
     let caller = Caller {
         subject: original.requester.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
@@ -46,7 +46,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     let pending = store.read_access_request(&original.id).await.unwrap();
     let mut result = services(
         &store,
-        &policy,
+        &baselines,
         &caller,
         &original.requester.agent_id,
         &selected,
@@ -74,7 +74,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
         assert_eq!(
             services(
                 &store,
-                &policy,
+                &baselines,
                 &caller,
                 &original.requester.agent_id,
                 &selected
@@ -90,7 +90,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     assert_eq!(
         services(
             &store,
-            &policy,
+            &baselines,
             &foreign,
             &original.requester.agent_id,
             &selected
@@ -105,7 +105,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     assert_eq!(
         services(
             &store,
-            &policy,
+            &baselines,
             &forbidden,
             &original.requester.agent_id,
             &selected

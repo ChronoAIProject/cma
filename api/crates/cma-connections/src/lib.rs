@@ -14,12 +14,13 @@ include!("lib_spec.rs");
 
 pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionAgentFacts,
-    ConnectionError, ConnectionPrerequisite, ConnectionResourceLookup, ConnectionSandboxFacts,
-    ConnectionSandboxStore, ConnectionTarget, ConnectionTargets, ConnectionWorkspaceFacts,
-    ConsentCaller, InitialRepositoryRequirement, RepositoryTarget, RuntimeSubscriptionAgent,
-    RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox,
-    RuntimeSubscriptions, SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError,
-    SubscriptionTokens,
+    ConnectionBaselineLookup, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
+    ConnectionPrerequisite, ConnectionProfileFacts, ConnectionProfileLookup,
+    ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionSandboxStore, ConnectionTarget,
+    ConnectionTargets, ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement,
+    RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
+    RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
+    SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
 
 pub mod github;

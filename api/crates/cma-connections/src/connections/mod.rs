@@ -9,6 +9,8 @@ mod runtime;
 pub mod subscription_store;
 mod subscription_tokens;
 mod subscriptions;
+mod target_baseline;
+mod target_profiles;
 mod target_resources;
 mod targets;
 
@@ -23,6 +25,8 @@ pub use runtime::{
 };
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
+pub use target_baseline::ConnectionBaselineLookup;
+pub use target_profiles::{ConnectionProfileFacts, ConnectionProfileLookup};
 pub use target_resources::{
     ConnectionAgentFacts, ConnectionResourceLookup, ConnectionSandboxFacts,
     ConnectionWorkspaceFacts,

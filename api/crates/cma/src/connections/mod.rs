@@ -19,7 +19,9 @@ use crate::{
 
 mod credential_prerequisite;
 mod launch_targets;
+mod profile_targets;
 mod runtime_subscription;
+mod target_baseline;
 mod target_resources;
 pub(crate) use credential_prerequisite::credential_prerequisite;
 pub(crate) use runtime_subscription::runtime_subscriptions;
@@ -86,6 +88,7 @@ impl ConnectionSandboxStore for MongoSandboxStore {
     }
 }
 
+// formal: no decision — Wire the existing stores and policy source into the target ports.
 pub(crate) fn stored_targets(
     stores: &MongoStores,
     policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
@@ -98,7 +101,7 @@ pub(crate) fn stored_targets(
             triggers: stores.trigger_definitions.clone(),
             profiles: stores.sandbox_profiles.clone(),
         }),
-        policy,
+        baseline: Arc::new(target_baseline::SandboxBaselines(policy)),
     })
 }
 
