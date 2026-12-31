@@ -7,6 +7,9 @@ use tokio::time::{timeout_at, Instant};
 
 use super::{unavailable, ServiceConnectionError, PROVIDER_UNAVAILABLE};
 
+/// Shared deadline for the application's provider requests.
+pub const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
 const ATTEMPTS: u8 = 2;
 const MIN_RETRY_BUDGET: Duration = Duration::from_millis(750);
 

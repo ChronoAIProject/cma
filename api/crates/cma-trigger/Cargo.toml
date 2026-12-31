@@ -32,6 +32,8 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+cma-auth = { path = "../cma-auth" }
 layer2-core = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -2135,6 +2137,7 @@ items = [
     "nyxid::protocol::malformed",
     "nyxid::read_retry",
     "nyxid::read_retry::send_until",
+    "nyxid::read_retry::PROVIDER_HTTP_TIMEOUT",
     "nyxid::response",
     "nyxid::response::decode",
     "rules::NyxidHttpStatus",

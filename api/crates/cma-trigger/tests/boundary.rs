@@ -22,6 +22,8 @@ mod nyxid_github_verification_cases;
 mod nyxid_handoff_cases;
 #[path = "nyxid_protocol.rs"]
 mod nyxid_protocol_cases;
+#[path = "nyxid_read_retry.rs"]
+mod nyxid_read_retry;
 #[path = "nyxid_requestable.rs"]
 mod nyxid_requestable_cases;
 #[path = "nyxid_requirements.rs"]
