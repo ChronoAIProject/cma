@@ -306,6 +306,6 @@ async fn commit(session: &mut QuarantinedSession, deadline: Instant) -> Option<C
 }
 
 // formal: blocked — Ask the driver whether its own error is transient. | MongoDB driver | Decided by cma_kit_mongo::transactions::is_transient. An error of the store never is. | agent_startup_attempt::only_a_transient_driver_error_starts_again
-fn transient(error: &ApplyError) -> bool {
+pub(super) fn transient(error: &ApplyError) -> bool {
     matches!(error, ApplyError::Driver(error) if is_transient(error))
 }

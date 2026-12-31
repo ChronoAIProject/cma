@@ -28,7 +28,7 @@ use crate::{
     agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
     agent_log_storage::{legacy_proof::LegacyProofStore, summary::LogSummary},
     guarded::GuardedWriteError,
-    sandbox_storage::event_append::EventAppendError,
+    sandbox_storage::{event_append::EventAppendError, sandbox_records::SandboxRowSchema},
 };
 
 /// The parent rows of a starting Agent, with the fences that guard them.
@@ -52,12 +52,16 @@ pub trait StartupStore: LegacyProofStore {
     /// The field that names the last settled operation of an Agent.
     const SETTLED_OPERATION: &'static str;
 
+    /// The stored versions of a Sandbox row.
+    const SANDBOX_ROWS: SandboxRowSchema;
+
     /// The application's rule for the skills that a startup may use.
     fn check_skill_selection(
         selected: &[SkillRef],
         resolved: &[ResolvedAgentSkill],
     ) -> Result<(), String>;
 
+    fn sandboxes(&self) -> &Collection<Document>;
     fn worktrees(&self) -> &Collection<Document>;
     fn sandbox_events(&self) -> &Collection<Document>;
 
@@ -76,6 +80,14 @@ pub trait StartupStore: LegacyProofStore {
         at: String,
         kind: SandboxEventKind,
     ) -> impl Future<Output = Result<SandboxEvent, EventAppendError>> + Send + 'a;
+
+    /// Meter a Sandbox after its lifecycle write.
+    fn record_saved<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        sandbox: &'a Sandbox,
+        expected_revision: u64,
+    ) -> impl Future<Output = Result<(), EventAppendError>> + Send + 'a;
 
     /// Read the permanent Trigger binding of the first message.
     fn first_message_binding<'a>(
@@ -238,8 +250,12 @@ impl StartupCustody<'_> {
         })
     }
 
-    // formal: core — Compare the stored parents with the claimed ones while the operation is current. | Typed parent records | Each comparison is the equality of its own type. | agent_log_segments::startup_failure::claim_rules::parents_admit
-    fn parents_unchanged(&self, held: &StartupHierarchy) -> bool {
+    // formal: core — Compare the stored parents with the claimed ones while the operation is current. | Typed parent records | Each comparison is the equality of its own type. The caller compares the Workspace. | agent_log_segments::startup_failure::claim_rules::parents_admit
+    fn parents_unchanged(
+        &self,
+        held: &StartupHierarchy,
+        same_workspace: impl FnOnce(&Workspace, &Workspace) -> bool,
+    ) -> bool {
         let claim = self.claim;
         parents_admit(
             &StartupParents {
@@ -261,7 +277,7 @@ impl StartupCustody<'_> {
             (
                 |held, claimed| held == claimed,
                 |held, claimed| held == claimed,
-                |held, claimed| held == claimed,
+                same_workspace,
                 |held, claimed| held == claimed,
             ),
             self.scope_is_current,
@@ -276,7 +292,7 @@ impl StartupCustody<'_> {
         agent: &Agent,
     ) -> Result<bool, ApplyError> {
         let held = store.startup_hierarchy(agent, scope.session()).await?;
-        Ok(held.is_some_and(|held| self.parents_unchanged(&held)))
+        Ok(held.is_some_and(|held| self.parents_unchanged(&held, Workspace::eq)))
     }
 
     // formal: core — Keep the claimed parents unchanged until the transaction ends. | MongoDB driver | The receiver is fenced before the parents, and either refusal leaves the startup unpublished. | agent_log_segments::startup_failure::claim_rules::parents_admit
@@ -286,17 +302,30 @@ impl StartupCustody<'_> {
         scope: &mut TransactionScope<'_>,
         agent: &Agent,
     ) -> Result<bool, ApplyError> {
+        let held = self.pin_parents(store, scope, agent, Workspace::eq).await?;
+        Ok(held.is_some())
+    }
+
+    // formal: core — Keep the parents unchanged and return them. | MongoDB driver | The caller compares the Workspace. The receiver is fenced before the parents. | agent_log_segments::startup_failure::claim_rules::parents_admit
+    pub(super) async fn pin_parents(
+        &self,
+        store: &impl StartupStore,
+        scope: &mut TransactionScope<'_>,
+        agent: &Agent,
+        same_workspace: impl FnOnce(&Workspace, &Workspace) -> bool,
+    ) -> Result<Option<StartupHierarchy>, ApplyError> {
         let Some(held) = store.startup_hierarchy(agent, scope.session()).await? else {
-            return Ok(false);
+            return Ok(None);
         };
-        if !self.parents_unchanged(&held) {
-            return Ok(false);
+        if !self.parents_unchanged(&held, same_workspace) {
+            return Ok(None);
         }
         let member = &self.context.lease.owner_member;
         let epoch = self.claim.receiver_epoch;
-        Ok(store
+        let pinned = store
             .fence_startup_receiver(&agent.id, member, epoch, scope.session())
             .await?
-            && store.pin_startup_hierarchy(&held, scope.session()).await?)
+            && store.pin_startup_hierarchy(&held, scope.session()).await?;
+        Ok(pinned.then_some(held))
     }
 }

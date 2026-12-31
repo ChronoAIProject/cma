@@ -90,6 +90,16 @@ impl ApplyError {
     }
 }
 
+impl ApplyError {
+    // formal: blocked — Report a step of the startup to a writer of the lifecycle. | MongoDB driver error | A driver error is carried and any other keeps its own text. | agent_startup_failure_class::every_refusal_keeps_its_kind_and_error
+    pub fn into_guarded(self) -> GuardedWriteError {
+        match self {
+            Self::Driver(error) => GuardedWriteError::Mongo(error),
+            error => GuardedWriteError::Invalid(error.into_store().to_string()),
+        }
+    }
+}
+
 // formal: blocked — Name the two refusals of an overtaken settlement. | Layer 2 command error | Decided by settlement_overtaken from this view. | agent_startup_failure_class::only_an_overtaken_settlement_is_a_conflict
 #[doc(hidden)]
 pub fn command_refusal(error: &CommandLedgerError) -> CommandRefusal {

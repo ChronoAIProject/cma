@@ -1,5 +1,5 @@
 use super::super::tests::{synthetic_purge_claim_and_context, synthetic_purge_proof};
-use super::super::{FailedStartup, Rollback, RollbackCause, StartupCustody};
+use super::super::{FailedStartup, RollbackCause, StartupCustody};
 use super::{FailedProjection, WITNESS};
 use crate::store::agent_access_tools::fixtures::NOW;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
@@ -18,14 +18,14 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
         FirstMessageRecord::new(&claim.agent.creation_key, "Inspect the workspace", NOW).unwrap();
     claim.agent.conversation.first_message = Some(queued.clone());
     let purged = synthetic_purge_proof(&claim, &context);
-    let rollback = Rollback(StartupCustody {
+    let rollback = StartupCustody {
         claim: &claim,
         context: &context,
         scope_is_current: &|| true,
-    });
+    };
     let reservation = rollback.reservation().unwrap();
     let failure = FailedStartup {
-        rollback: rollback.0,
+        rollback,
         proof: &purged,
         cause: RollbackCause::EffectRefused,
         appended_at: NOW.into(),

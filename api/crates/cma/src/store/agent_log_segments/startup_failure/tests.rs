@@ -635,11 +635,11 @@ async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_witness_unit");
     let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
     let current = || true;
-    let rollback = super::Rollback(super::StartupCustody {
+    let rollback = super::StartupCustody {
         claim: &claim,
         context: &context,
         scope_is_current: &current,
-    });
+    };
     let bound = rollback.reservation().unwrap();
 
     // Exhausted original deadline must immediately refuse Purge authorization.

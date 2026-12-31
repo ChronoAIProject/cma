@@ -40,6 +40,7 @@ use cma_core_store::{
         agent_records::{agent_document, agent_replacement_fields, read_agent, AgentRowRepairs},
         event_append::EventAppendError,
         event_records::event_document,
+        sandbox_records::SandboxRowSchema,
     },
     startup_open::{RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
     transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity},
@@ -56,7 +57,7 @@ use layer2_core::{
         },
         store::{AgentStartupClaim, SandboxStoreError},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, ResolvedAgentSkill,
-        SandboxEvent, SandboxEventKind,
+        Sandbox, SandboxEvent, SandboxEventKind,
     },
     AgentId, SandboxId,
 };
@@ -107,6 +108,7 @@ impl ReadPort for AgentRows {
 /// The store of an application whose server answers with the rows of one test.
 pub(super) struct StartedStore {
     pub(super) base: UnansweredStore,
+    sandboxes: Collection<Document>,
     worktrees: Collection<Document>,
     events: Collection<Document>,
     /// The log that a complete scan reads.
@@ -116,7 +118,7 @@ pub(super) struct StartedStore {
     pub(super) cleanup: Arc<QuarantineCapacity>,
     /// The admission of a write session waits for this long.
     pub(super) admission: Duration,
-    binding: Option<TriggerFirstMessageBinding>,
+    pub(super) binding: Option<TriggerFirstMessageBinding>,
     /// The durable first command, and whether it holds the failure of this startup.
     pub(super) command: Option<(AdmissionReceipt, bool)>,
     /// The first command still waits for its Agent.
@@ -130,6 +132,7 @@ impl StartedStore {
     pub(super) fn on(client: Client) -> Self {
         let database = client.database("cma");
         Self {
+            sandboxes: database.collection("sandboxes"),
             worktrees: database.collection("worktrees"),
             events: database.collection("sandbox_events"),
             cleanup: Arc::new(QuarantineCapacity::with_fallback_client(client.clone())),
@@ -231,9 +234,23 @@ impl PublicationStore for StartedStore {
 
 impl StartupStore for StartedStore {
     const SETTLED_OPERATION: &'static str = SETTLED;
+    /// A Sandbox is only written here, so its row is never decoded.
+    const SANDBOX_ROWS: SandboxRowSchema = SandboxRowSchema {
+        version: |_| 1,
+        read: |_| Err("unread".into()),
+        take: |_| Err("unread".into()),
+        hydrate: |_, _| Ok(()),
+        add_generation: |_, _| Ok(()),
+        generation_matches: |_, _| Ok(true),
+        quarantined: |_| false,
+        detached_home: |_, _| Ok(()),
+    };
 
     fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
         Ok(())
+    }
+    fn sandboxes(&self) -> &Collection<Document> {
+        &self.sandboxes
     }
     fn worktrees(&self) -> &Collection<Document> {
         &self.worktrees
@@ -269,6 +286,16 @@ impl StartupStore for StartedStore {
             appended_at: at,
             kind,
         })
+    }
+    async fn record_saved<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        sandbox: &'a Sandbox,
+        expected_revision: u64,
+    ) -> Result<(), EventAppendError> {
+        assert_eq!(sandbox.revision, expected_revision + 1);
+        self.base.effect("usage");
+        Ok(())
     }
     async fn first_message_binding<'a>(
         &'a self,
@@ -365,6 +392,7 @@ impl StartupSessions for StartedStore {
         let database = client.database("cma");
         Self {
             base: self.base.with_client(client),
+            sandboxes: database.collection("sandboxes"),
             worktrees: database.collection("worktrees"),
             events: database.collection("sandbox_events"),
             entries: self.entries.clone(),
@@ -946,7 +974,7 @@ async fn a_receipt_needs_its_settled_operation() {
 }
 
 /// A Trigger binding of the first message with this queue time.
-fn trigger_binding(queued_at: &str) -> TriggerFirstMessageBinding {
+pub(super) fn trigger_binding(queued_at: &str) -> TriggerFirstMessageBinding {
     deserialize_from_document(doc! {
         "schema_version": 1_i32, "creation_key": "create-fixture",
         "creation_fingerprint": "c".repeat(64), "agent_created_at": AT,

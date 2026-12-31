@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -35,3 +35,3 @@
+     &&& step is ReadLog <==> required && recorded is None
+-    &&& step is Replayed <==> required && recorded == Some(true)
++    &&& step is Replayed ==> required && recorded == Some(true)
+ }

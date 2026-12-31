@@ -1473,6 +1473,8 @@ mod agent_startup_projection;
 mod agent_startup_refusal;
 #[path = "boundary/agent_startup_reservation.rs"]
 mod agent_startup_reservation;
+#[path = "boundary/agent_startup_sign_in.rs"]
+mod agent_startup_sign_in;
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
 #[path = "boundary/checkpoint_receipt.rs"]

@@ -52,25 +52,30 @@ fn foreign(start: &Unopened) -> StartupHierarchy {
 }
 
 /// What the server holds and how it answers a write and the end of a transaction.
-struct Server {
-    row: Option<Document>,
-    update: Document,
-    commit: Document,
-    abort: Document,
+pub(super) struct Server {
+    pub(super) row: Option<Document>,
+    pub(super) log: Option<Document>,
+    pub(super) update: Document,
+    pub(super) commit: Document,
+    pub(super) abort: Document,
 }
 
 impl Server {
-    fn holds(row: &Document) -> Self {
+    pub(super) fn holds(row: &Document) -> Self {
         Self {
             row: Some(row.clone()),
+            log: None,
             update: matched(1),
             commit: accepted(),
             abort: accepted(),
         }
     }
 
-    async fn start(self) -> (StartedStore, Commands) {
-        let (client, commands) = server(move |name, _| match name {
+    pub(super) async fn start(self) -> (StartedStore, Commands) {
+        let (client, commands) = server(move |name, command| match name {
+            "find" if command.get_str("find").is_ok_and(|on| on == "agent_log") => {
+                found(self.log.clone())
+            }
             "find" => found(self.row.clone()),
             "update" => self.update.clone(),
             "insert" => doc! {"ok": 1, "n": 1},
