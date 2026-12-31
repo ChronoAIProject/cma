@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -39,3 +39,3 @@
+         Some(MetadataHold::EffectiveOwner)
+-    } else if size > FORMAT_FILE_CAPACITY as u64 {
++    } else if size >= FORMAT_FILE_CAPACITY as u64 {
+         Some(MetadataHold::Size)

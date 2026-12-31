@@ -4,6 +4,11 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
+use cma_runtime::ledger_format_io_rules::{
+    format_file_metadata, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
+    MetadataHold,
+};
+
 use super::hold_at;
 use crate::failure::{Result, RuntimeError};
 
@@ -66,6 +71,7 @@ pub(crate) fn directories(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Apply the first refused metadata predicate to the already-open file. | ledger_format_io_rules::format_file_metadata
 fn open(path: &Path, create: bool, operation: &'static str) -> Result<File> {
     directories(path.parent().ok_or_else(|| hold_at("io.parent"))?)?;
     let file = OpenOptions::new()
@@ -79,37 +85,42 @@ fn open(path: &Path, create: bool, operation: &'static str) -> Result<File> {
     let metadata = file
         .metadata()
         .map_err(|error| io_error("io.file_metadata", operation, &error))?;
-    for (valid, predicate) in [
-        (metadata.is_file(), "io.regular_file"),
-        (metadata.nlink() == 1, "io.single_link"),
-        (metadata.mode() & 0o077 == 0, "io.private_mode"),
-        (
-            metadata.uid() == unsafe { libc::geteuid() },
-            "io.effective_owner",
-        ),
-        (metadata.len() <= 8192, "io.metadata_size"),
-    ] {
-        if !valid {
-            return Err(metadata_error(predicate, operation, &metadata));
-        }
+    if let Some(refusal) = format_file_metadata(
+        metadata.is_file(),
+        metadata.nlink(),
+        metadata.mode(),
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+        metadata.len(),
+    ) {
+        let predicate = match refusal {
+            MetadataHold::RegularFile => "io.regular_file",
+            MetadataHold::SingleLink => "io.single_link",
+            MetadataHold::PrivateMode => "io.private_mode",
+            MetadataHold::EffectiveOwner => "io.effective_owner",
+            MetadataHold::Size => "io.metadata_size",
+        };
+        return Err(metadata_error(predicate, operation, &metadata));
     }
     Ok(file)
 }
 
+// formal: core — Read through one byte beyond the accepted limit and apply the exact payload bound. | ledger_format_io_rules::format_payload_size
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     open(path, false, "read_existing")?
-        .take(8193)
+        .take(format_read_probe())
         .read_to_end(&mut bytes)
         .map_err(|error| io_error("io.read", "read_existing", &error))?;
-    if bytes.len() > 8192 {
+    if !format_payload_size(bytes.len()) {
         return Err(hold_at("io.read_bound"));
     }
     Ok(bytes)
 }
 
+// formal: core — Enforce the exact byte bound before exclusive creation and sync the file and parent in order. | ledger_format_io_rules::format_payload_size
 pub(super) fn create(path: &Path, bytes: &[u8]) -> Result<()> {
-    if bytes.len() > 8192 {
+    if !format_payload_size(bytes.len()) {
         return Err(hold_at("io.write_bound"));
     }
     let mut file = open(path, true, "exclusive_create")?;
@@ -121,19 +132,15 @@ pub(super) fn create(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("io.parent_sync", "exclusive_create", &error))
 }
 
+// formal: core — Apply the selected lock mode and require an empty payload before attempting exclusivity. | ledger_format_io_rules::writer_lock_size
 pub(super) fn lock(path: &Path, create: bool) -> Result<File> {
-    let operation = if create {
-        "exclusive_lock"
-    } else {
-        "lock_existing"
-    };
-    let file = open(path, create, operation)?;
-    if file
+    let (operation, exclusive) = lock_operation(create);
+    let file = open(path, exclusive, operation)?;
+    let length = file
         .metadata()
         .map_err(|error| io_error("io.lock_metadata", operation, &error))?
-        .len()
-        != 0
-    {
+        .len();
+    if !writer_lock_size(length) {
         return Err(hold_at("io.lock_empty"));
     }
     file.try_lock()

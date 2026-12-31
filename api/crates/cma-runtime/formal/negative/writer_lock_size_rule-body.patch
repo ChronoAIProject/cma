@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -59,3 +59,3 @@
+ pub fn writer_lock_size(length: u64) -> bool {
+-    length == 0
++    length <= 1
+ }

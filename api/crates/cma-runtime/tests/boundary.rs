@@ -1905,3 +1905,6 @@ mod ledger_publication;
 
 #[path = "boundary/ledger_selection.rs"]
 mod ledger_selection;
+
+#[path = "boundary/ledger_format_io_rules.rs"]
+mod ledger_format_io_rules;

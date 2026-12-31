@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -84,3 +84,3 @@
+ pub fn format_read_probe() -> u64 {
+-    FORMAT_FILE_CAPACITY as u64 + 1
++    FORMAT_FILE_CAPACITY as u64
+ }

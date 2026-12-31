@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn format_read_probe_rule(limit: u64) -> bool {
+-    limit == 8193
++    limit == 8192
+ }

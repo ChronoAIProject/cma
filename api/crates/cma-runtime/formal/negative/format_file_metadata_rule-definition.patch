@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -9,3 +9,3 @@
+     let same_owner = uid == owner;
+-    let size_fits = size <= 8192;
++    let size_fits = size < 8192;
+     &&& (refused == Some(MetadataHold::RegularFile) <==> !file)

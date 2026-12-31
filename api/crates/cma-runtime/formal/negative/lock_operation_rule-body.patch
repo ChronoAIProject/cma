@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -75,3 +75,3 @@
+     } else {
+-        ("lock_existing", false)
++        ("lock_existing", true)
+     }

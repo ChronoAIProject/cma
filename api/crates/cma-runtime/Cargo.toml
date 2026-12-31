@@ -53,6 +53,19 @@ draft = false
 check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
+    "ledger_format_io_rules",
+    "ledger_format_io_rules::MetadataHold",
+    "ledger_format_io_rules::MetadataHold::RegularFile",
+    "ledger_format_io_rules::MetadataHold::SingleLink",
+    "ledger_format_io_rules::MetadataHold::PrivateMode",
+    "ledger_format_io_rules::MetadataHold::EffectiveOwner",
+    "ledger_format_io_rules::MetadataHold::Size",
+    "ledger_format_io_rules::format_file_metadata",
+    "ledger_format_io_rules::format_payload_size",
+    "ledger_format_io_rules::FORMAT_FILE_CAPACITY",
+    "ledger_format_io_rules::format_read_probe",
+    "ledger_format_io_rules::writer_lock_size",
+    "ledger_format_io_rules::lock_operation",
     "ledger_selection",
     "ledger_selection::GuardOpening",
     "ledger_selection::GuardOpening::Hold",

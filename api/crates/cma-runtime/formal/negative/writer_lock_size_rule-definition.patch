@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn writer_lock_size_rule(length: u64) -> bool {
+-    length == 0
++    length <= 1
+ }
