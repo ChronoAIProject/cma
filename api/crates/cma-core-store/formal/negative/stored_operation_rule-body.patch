@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -91,3 +91,3 @@
+         Some(stored) => same(stored, given),
+-        None => false,
++        None => true,
+     }

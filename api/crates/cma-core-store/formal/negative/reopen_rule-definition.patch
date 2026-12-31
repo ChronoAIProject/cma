@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules_spec.rs
++++ b/src/agent_restart_dispatch/rules_spec.rs
+@@ -29,3 +29,3 @@
+     if reopened(effect, key, agent, conversation, digest) {
+-        sealed.ensures((), result)
++        true
+     } else {

@@ -96,7 +96,7 @@ async fn commit_capacity_admission(
     }
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    records::collection(store)
+    records::collection(store.core())
         .insert_one(doc! {
             "_id": &key,
             "format_version": 2_i64,

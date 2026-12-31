@@ -3,7 +3,7 @@ use crate::store::{
     agent_ownership::MongoAgentOwnership,
     sandbox_mongo_integration_tests::resource_access_tests::fixture,
 };
-use layer2_core::agent_ownership::PROTOCOL_VERSION;
+use layer2_core::agent_ownership::{Member, PROTOCOL_VERSION};
 
 #[path = "acquisition_fence_tests.rs"]
 mod fencing;

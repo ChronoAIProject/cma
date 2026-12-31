@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -84,3 +84,3 @@
+     match named {
+-        Some(named) => named@.len() > 0 && owner_texts(named@) == named_owners(owners),
++        Some(named) => named@.len() > 0,
+         None => named_owners(owners).len() == 0,

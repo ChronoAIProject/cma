@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -288,3 +288,3 @@
+     } else if matches!(agent.status, AgentStatus::Starting) {
+-        RecordStanding::Consistent
++        RecordStanding::Present
+     } else {

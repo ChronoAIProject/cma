@@ -2,7 +2,7 @@
 use super::*;
 use crate::store::{
     agent_capacity_recovery::source, agent_log_segments::active_proof::Transaction,
-    connection_recovery_activity, transaction_terminal::GuardedTerminal as _,
+    transaction_terminal::GuardedTerminal as _,
 };
 use cma_core_store::{
     agent_log_segments::active_proof::prepare_command::PrepareTransaction,
@@ -10,6 +10,7 @@ use cma_core_store::{
         append_readback::CompleteLogReader, inactivity::audit::DormantLogStore,
         recovery::RecoveryLogRead, semantic_audit::SemanticAuditTerminal,
     },
+    connection_recovery_activity,
 };
 use layer2_core::sandbox::SandboxAgentLogActivity;
 use mongodb::{bson::RawDocumentBuf, ClientSession};
@@ -44,6 +45,27 @@ impl CompleteLogReader for MongoSandboxStore {
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
         Box::pin(scan_complete_log_with_snapshot_session(
             caller, self, agent_id, through, session, visit,
+        ))
+    }
+
+    // formal: no decision — Forward the complete scan with the damage policy of the caller.
+    fn scan_in_transaction<'a>(
+        &'a self,
+        caller: ScanCaller,
+        agent_id: &'a AgentId,
+        through: u64,
+        session: &'a mut ClientSession,
+        failure_policy: IntegrityFailurePolicy,
+        visit: &'a mut LogVisit<'a>,
+    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
+        Box::pin(scan_complete_log_with_policy(
+            caller,
+            self,
+            agent_id,
+            through,
+            session,
+            failure_policy,
+            visit,
         ))
     }
 }

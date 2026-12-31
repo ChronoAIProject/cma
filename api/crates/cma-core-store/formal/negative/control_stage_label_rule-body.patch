@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -95,3 +95,3 @@
+         Stage::Delete => "delete_settle",
+-        Stage::OwnerStop => "owner_stop_settle",
++        Stage::OwnerStop => "delete_settle",
+     }

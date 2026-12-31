@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules_spec.rs
++++ b/src/agent_restart_work/rules_spec.rs
+@@ -46,4 +46,4 @@
+     agent: &str, accepted: &AcceptedRestart<'_>, open: &RecordedOpen<'_>, intact: F, result: bool,
+ ) -> bool {
+-    if next_open(accepted, open) { open_recorded_rule(open.slot, agent, intact, result) } else { !result }
++    next_open(accepted, open) ==> open_recorded_rule(open.slot, agent, intact, result)
+ }

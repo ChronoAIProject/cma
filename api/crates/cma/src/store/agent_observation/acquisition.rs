@@ -60,7 +60,7 @@ impl MongoAgentObservation {
                     .await
                     .map_err(unavailable)?
                 {
-                    let winner = lease::read(&row)?;
+                    let winner = read_lease(&row)?;
                     let membership = self.observation_membership().await?;
                     if winner.token.created_at != created_at {
                         return Err(unavailable("read custody incarnation changed").into());
@@ -189,7 +189,7 @@ impl MongoAgentObservation {
                 empty
             }
         };
-        let token = lease::read(&current)?.token;
+        let token = read_lease(&current)?.token;
         if token.created_at != created_at || token.epoch >= i64::MAX as u64 {
             return Err(unavailable("read custody incarnation or epoch changed").into());
         }

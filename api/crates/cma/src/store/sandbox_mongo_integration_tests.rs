@@ -57,7 +57,6 @@ use super::agent_conversation_store::{
 };
 use super::agent_log::log_document;
 use super::agent_log_integrity::AppendCapacity;
-use super::agent_worker_capacity::publication_capacity;
 use super::agent_worker_reconcile::reconcile_publication;
 use super::agent_worker_transaction::PublicationReceipt;
 use super::agents::agent_replacement_fields;
@@ -74,6 +73,7 @@ use super::sandbox_mongo::{
 };
 use super::worktrees::worktree_replacement_fields;
 use super::DefaultProfileSpec;
+use cma_core_store::agent_worker_capacity::publication_capacity;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 mod background_checkpoint_tests;

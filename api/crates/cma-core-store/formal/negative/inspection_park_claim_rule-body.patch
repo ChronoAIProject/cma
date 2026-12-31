@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -632,3 +632,3 @@
+     let held = incumbent.observe();
+-    if successor.observe().fence == held.fence {
++    if successor.observe().fence >= held.fence {
+         return if matches!(held.kind, MajorOpKind::StopAgent | MajorOpKind::DeleteAgent) {

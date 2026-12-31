@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -181,3 +181,3 @@
+     match check {
+-        None => result == Ok::<bool, OwnershipError>(false),
++        None => result is Ok,
+         Some(Ok(())) => result == Ok::<bool, OwnershipError>(true),

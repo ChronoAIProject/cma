@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/authority/rules.rs
++++ b/src/agent_capacity_recovery/authority/rules.rs
+@@ -22,3 +22,2 @@
+     match (agent, workspace, worktree) {
+-        (Some(agent), Some(workspace), Some(worktree)) => Some((agent, workspace, worktree)),
+         _ => None,

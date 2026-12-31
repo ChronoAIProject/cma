@@ -8,11 +8,10 @@ use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
 };
 
+use cma_core_store::agent_worker_transaction::title_history::{self, TitleHistoryError};
 use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
-
-mod title_history;
 
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupHierarchy;
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::lineage::{
@@ -178,6 +177,13 @@ pub(super) fn parent_fence(row: &Document) -> Result<Option<u64>, GuardedWriteEr
 
 fn invalid(error: impl std::fmt::Display) -> GuardedWriteError {
     GuardedWriteError::Invalid(error.to_string())
+}
+
+fn title_error(error: TitleHistoryError) -> GuardedWriteError {
+    match error {
+        TitleHistoryError::Invalid(reason) => GuardedWriteError::Invalid(reason),
+        TitleHistoryError::Driver(error) => error.into(),
+    }
 }
 
 pub(super) async fn proof_revision(
@@ -365,9 +371,15 @@ pub(in crate::store) async fn verify_startup_source(
     )
     .map_err(invalid)?
         || Box::pin(title_history::matches(
-            store, &row, &current, claim, session,
+            store,
+            &row,
+            &current,
+            claim,
+            crate::sandbox::validate_skill_selection,
+            session,
         ))
-        .await?;
+        .await
+        .map_err(title_error)?;
     if !record_matches {
         return Ok(StartupSource::Refused(StartupOutcome::Superseded));
     }

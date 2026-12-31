@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::connection_recovery_activity::{self, COMPLETED};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, SandboxAgentActivity};
 use mongodb::bson::doc;
@@ -6,7 +7,6 @@ use mongodb::ClientSession;
 
 use super::super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
 use super::super::agent_log_integrity::{scan_complete_log_with_policy, IntegrityFailurePolicy};
-use super::super::connection_recovery_activity::{self, COMPLETED};
 use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::transaction::ApplyError;
 
@@ -100,7 +100,7 @@ pub(super) async fn capture_activities(
     scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
 ) -> Result<CapturedActivities, ApplyError> {
     use crate::store::agent_capacity_recovery::{lineage, source::capture_segmented_scoped};
-    let agents = lineage::agents(store, id, scope).await?;
+    let agents = lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
     CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
         Box::pin(async move {
             Ok(capture_segmented_scoped(store, agent, scope)

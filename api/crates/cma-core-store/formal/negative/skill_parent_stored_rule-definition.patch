@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/skill_result/rules_spec.rs
++++ b/src/agent_worker_transaction/skill_result/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Ok(parent) => row == Some(parent),
+-        Err(refusal) => refusal is ParentMissing && row is None,
++        Err(refusal) => refusal is ParentMissing,
+     }

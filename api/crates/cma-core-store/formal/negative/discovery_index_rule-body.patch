@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -58,3 +58,3 @@
+     } else if paced {
+-        Some(WorkIndex::Paced)
++        Some(WorkIndex::Due)
+     } else {

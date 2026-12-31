@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn adoption_worktree_rule<W>(startup: bool, stored: W, published: Option<W>, result: W) -> bool {
+-    result == if startup && published is Some { published->0 } else { stored }
++    result == if published is Some { published->0 } else { stored }
+ }

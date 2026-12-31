@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -202,3 +202,3 @@
+     let stored = generation is Some && fence is Some && (turn is Some || run.mode is Some);
+-    let continued = run.extends && turn is Some && floor is Some;
++    let continued = run.extends && floor is Some;
+     match result {

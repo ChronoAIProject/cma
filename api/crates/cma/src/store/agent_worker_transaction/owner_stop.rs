@@ -69,7 +69,7 @@ impl MongoSandboxStore {
         use crate::store::{
             agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
             agent_control_receipt::{
-                matches_stop_effect, settlement_predicate, OwnerStopAcknowledgement,
+                matches_stop_effect, settlement_predicate, stop_parts, OwnerStopAcknowledgement,
                 OWNER_STOP_ACKNOWLEDGEMENT,
             },
             agent_control_transaction::restart_publication::{self, PublicationError},
@@ -230,6 +230,7 @@ impl MongoSandboxStore {
                                     agent,
                                     lease,
                                     acknowledgement,
+                                    stop_parts,
                                     completed_at.clone(),
                                 )?
                                 .settlement_fields()?,

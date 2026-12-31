@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -144,3 +144,3 @@
+         &&& step.status is Starting
+-        &&& step.original_open is Some
++        &&& true
+         &&& step.operation matches Some(operation) && operation.0 is StartAgent && operation.1 is Executing

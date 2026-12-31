@@ -26,6 +26,19 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
     }
 
+    // formal: blocked — Construct the existing majority handle for the retained Agent operations. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
+    pub(crate) fn lifecycle_operation_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "agent_lifecycle_operations")
+    }
+
+    // formal: blocked — Construct the existing majority handle for capacity recovery work. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
+    pub(crate) fn capacity_recovery_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(
+            &self.database,
+            crate::agent_capacity_recovery::COLLECTION,
+        )
+    }
+
     // formal: no decision — Construct the database's default handle for raw operation claim rows.
     pub(crate) fn operation_documents(&self) -> Collection<Document> {
         self.database
@@ -45,6 +58,11 @@ impl CoreStore {
     // formal: no decision — Construct the existing majority handle for the owned Agent collection.
     pub(crate) fn agents(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, AGENTS)
+    }
+
+    // formal: blocked — Construct the existing majority handle for the reuse bindings of Agent admissions. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
+    pub(crate) fn reuse_binding_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "agent_reuse_bindings")
     }
 
     // formal: no decision — Construct the existing majority handle for owned Agent log rows.
@@ -82,14 +100,14 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
     }
 
-    // formal: no decision — Construct the existing majority handle for Workspace rows.
+    // formal: blocked — Construct the existing majority handle for Workspace rows. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
     pub(crate) fn workspace_rows(&self) -> Collection<Document> {
-        cma_kit_mongo::majority_collection(&self.database, "workspaces")
+        cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
     }
 
     // formal: no decision — Construct the existing majority handle for Worktree rows.
     pub(crate) fn worktree_rows(&self) -> Collection<Document> {
-        cma_kit_mongo::majority_collection(&self.database, "worktrees")
+        cma_kit_mongo::majority_collection(&self.database, WORKTREES)
     }
 
     // formal: no decision — Construct the existing default handle for the tombstone write.
@@ -128,6 +146,7 @@ pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const SANDBOX_EVENTS: &str = "sandbox_events";
 const SANDBOX_CONTROLS: &str = "sandbox_controls";
+pub(crate) const WORKTREES: &str = "worktrees";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENT_COMMANDS: &str = "agent_commands";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

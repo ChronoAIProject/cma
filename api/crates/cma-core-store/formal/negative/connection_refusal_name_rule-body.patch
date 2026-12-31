@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -390,3 +390,3 @@
+         ConnectionRetryRefusal::RuntimeUnavailable => "agent_runtime_unavailable",
+-        ConnectionRetryRefusal::ParentNotReady => "agent_parent_not_ready",
++        ConnectionRetryRefusal::ParentNotReady => "agent_runtime_unavailable",
+     }

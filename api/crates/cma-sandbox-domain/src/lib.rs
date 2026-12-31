@@ -13,6 +13,7 @@ pub mod backup_retention;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
+pub mod connection_recovery;
 pub mod connection_scope;
 mod credential_prerequisite_error;
 mod error;

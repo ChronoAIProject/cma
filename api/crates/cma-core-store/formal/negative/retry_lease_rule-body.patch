@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -98,3 +98,3 @@
+         && lease.origin != 0
+-        && lease.origin <= lease.fence
++        && lease.origin < lease.fence
+ }

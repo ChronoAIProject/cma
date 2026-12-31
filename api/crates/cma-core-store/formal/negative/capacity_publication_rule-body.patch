@@ -1,0 +1,11 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -546,5 +546,5 @@
+         return if matches!(p.status, AgentStatus::Stopping) {
+-            AppendCapacity::StopOrFailure
+-        } else {
+-            AppendCapacity::Delete
++            AppendCapacity::Delete
++        } else {
++            AppendCapacity::Delete
+         };

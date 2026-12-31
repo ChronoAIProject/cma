@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules.rs
++++ b/src/agent_capacity_recovery/observations/rules.rs
+@@ -106,3 +106,3 @@
+         ReportedCommit::KnownAbort => Some((Stage::Blocked, Outcome::KnownAbort)),
+-        ReportedCommit::Unknown => Some((Stage::Blocked, Outcome::Unknown)),
++        ReportedCommit::Unknown => Some((stage, Outcome::Committed)),
+         ReportedCommit::Unauthorized => None,

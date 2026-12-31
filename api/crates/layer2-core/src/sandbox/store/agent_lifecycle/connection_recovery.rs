@@ -1,5 +1,8 @@
+use cma_sandbox_domain::connection_recovery::{
+    agent_reattaches, ConversationText, ReattachAgent, ReattachLease,
+};
+
 use super::{Agent, AgentId};
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::retained_operation_recovery::{
     retained_recovery, RecoveryAction, ReplayEvidence,
 };
@@ -45,25 +48,36 @@ impl AgentConnectionRecoveryCandidate {
             conversation_id: conversation_id.clone(),
             runtime_generation,
             revision: agent.revision,
-            recovery_eligible: can_reattach(agent),
+            recovery_eligible: agent_reattaches(&Self::reattach_agent(agent)),
             active_work: needs_eager_attachment(agent),
             managed_guidance_revision: agent.conversation.managed_guidance_revision,
             managed_context_eligible: crate::sandbox::agent_live_skills::idle(agent)
                 && agent.settings().validate().is_ok(),
         })
     }
-}
 
-fn can_reattach(agent: &Agent) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.requested_stop_reason.is_none()
-        && agent.operation_lease().is_none_or(|lease| {
-            lease.op_kind == MajorOpKind::Turn
-                && lease.phase == OpExecPhase::Executing
-                && lease.op_fence == agent.operation_fence()
-        })
+    /// Copy the stored fields that allow the Agent to reattach.
+    pub fn reattach_agent(agent: &Agent) -> ReattachAgent {
+        ReattachAgent {
+            status: agent.status,
+            conversation: agent
+                .conversation
+                .conversation_id
+                .as_ref()
+                .map(|id| ConversationText {
+                    bytes: id.len(),
+                    trimmed_bytes: id.trim().len(),
+                }),
+            runtime_generation: agent.conversation.runtime_generation,
+            stop_requested: agent.requested_stop_reason.is_some(),
+            operation_fence: agent.operation_fence(),
+            lease: agent.operation_lease().map(|lease| ReattachLease {
+                kind: lease.op_kind,
+                phase: lease.phase,
+                fence: lease.op_fence,
+            }),
+        }
+    }
 }
 
 fn needs_eager_attachment(agent: &Agent) -> bool {

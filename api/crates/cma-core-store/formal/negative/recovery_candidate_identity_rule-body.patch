@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -100,3 +100,2 @@
+         && row.key == Some(request.key)
+-        && row.agent == Some(request.agent)
+         && revision

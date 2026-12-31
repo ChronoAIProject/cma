@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn adoption_disposition_rule(disposition: ReportedDisposition, result: bool) -> bool {
+-    result <==> disposition is ContinueOriginalWork
++    disposition is ContinueOriginalWork ==> result
+ }

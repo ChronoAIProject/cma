@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -140,3 +140,3 @@
+     same <==> exists |logged: CapacityFailure| #[trigger] capacity_logged_failure_rule(p, operation, Some(logged))
+-        && (p.next_failure matches Some(kept) && kept.class@ == logged.class@ && kept.detail@ == logged.detail@)
++        && (p.next_failure matches Some(kept) && kept.class@ == logged.class@)
+ }

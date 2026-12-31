@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -55,3 +55,3 @@
+             completed: Some(turn),
+-        }) if sequence <= head => Some(GapRange {
++        }) => Some(GapRange {
+             after: turn,

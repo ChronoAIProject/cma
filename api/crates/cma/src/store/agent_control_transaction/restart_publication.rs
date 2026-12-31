@@ -2,7 +2,6 @@
 
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 
-pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     fence_control_lineage, load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
 };
@@ -22,6 +21,7 @@ use crate::store::{
     sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
+pub(in crate::store) use cma_core_store::agent_restart_receipt::RecordedRestart;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
@@ -29,9 +29,7 @@ use mongodb::{
     ClientSession,
 };
 
-#[path = "publication_error.rs"]
-mod error;
-pub(in crate::store) use error::PublicationError;
+pub(in crate::store) use cma_core_store::control_publication_error::PublicationError;
 
 async fn legacy_summary(
     store: &MongoSandboxStore,
@@ -76,7 +74,7 @@ pub(in crate::store) async fn record<'session>(
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
     let recorded = record_in_scope(store, &mut scope, row, input, update)
         .await
-        .map_err(PublicationError::into_control)?;
+        .map_err(super::publication_apply_error)?;
     Ok((recorded, scope.release()))
 }
 
@@ -172,7 +170,7 @@ pub(in crate::store) async fn record_legacy(
 
 /// Receiver authority reserved before issuing a rollback Stop. Admission of a
 /// successor control compares this witness and advances above its authority.
-pub(in crate::store) const RESTART_ROLLBACK_STOP: &str = "restart_rollback_stop";
+pub(in crate::store) use cma_core_store::agent_stop_evidence::RESTART_ROLLBACK_STOP;
 pub(in crate::store) const RESTART_ROLLBACK_RESERVATION: &str = "restart_rollback_reservation";
 
 pub(super) fn rollback_db_error(error: mongodb::error::Error) -> SandboxStoreError {

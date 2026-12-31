@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -93,3 +93,3 @@
+         Some(rows) => workspace == Some(rows.0) && worktree == Some(rows.1),
+-        None => workspace is None || worktree is None,
++        None => true,
+     }

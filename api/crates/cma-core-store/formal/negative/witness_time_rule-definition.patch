@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -24,3 +24,3 @@
+     match result {
+-        LeaseTime::Open => expires is Some && now is Some && now->0 < expires->0,
++        LeaseTime::Open => expires is Some && now is Some,
+         LeaseTime::Ended => expires is Some && now is Some && expires->0 <= now->0,

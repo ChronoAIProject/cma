@@ -1,5 +1,6 @@
 //! Snapshot reads that settle an append or find the latest turn from the original log.
 use super::{
+    complete_scan::IntegrityFailurePolicy,
     legacy_proof::{trusted_summary, LegacyProofStore, LogVisit},
     summary::LogSummary,
 };
@@ -28,14 +29,26 @@ use mongodb::{
 pub mod rules;
 use rules::{append_is_stored, append_step, turn_start_valid, AppendStep};
 
-/// The application's complete scan. It quarantines a damaged log.
+/// The application's complete scans.
 pub trait CompleteLogReader: LegacyProofStore {
+    /// The complete scan of a snapshot. It quarantines a damaged log.
     fn scan_complete<'a>(
         &'a self,
         caller: Self::Caller,
         agent_id: &'a AgentId,
         through: u64,
         session: &'a mut ClientSession,
+        visit: &'a mut LogVisit<'a>,
+    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>>;
+
+    /// The complete scan on a session without a snapshot. The caller names what a damaged log leads to.
+    fn scan_in_transaction<'a>(
+        &'a self,
+        caller: Self::Caller,
+        agent_id: &'a AgentId,
+        through: u64,
+        session: &'a mut ClientSession,
+        failure_policy: IntegrityFailurePolicy,
         visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>>;
 }

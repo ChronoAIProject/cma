@@ -72,7 +72,7 @@ async fn canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work
     let runtime_db = runtime.database(&name);
     isolation::verify(&runtime_db).await.unwrap();
     let store = MongoSandboxStore::open(&runtime, &name).await.unwrap();
-    assert!(store.capacity_recovery_work_exists().await.unwrap());
+    assert!(store.core().capacity_recovery_work_exists().await.unwrap());
     let agent = records::test_support::agent();
     let operation = publication::PublicationIdentity {
         key: "role-contract".into(),
@@ -120,11 +120,13 @@ async fn canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work
     let work = records::test_support::stored();
     let key = work.work.request.key().unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    records::insert(&store, &work, &mut scope).await.unwrap();
+    records::insert(store.core(), &work, &mut scope)
+        .await
+        .unwrap();
     scope.release().commit_transaction().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &agent, &mut scope)
+        records::read(store.core(), &key, &agent, &mut scope)
             .await
             .unwrap(),
         Some(work)

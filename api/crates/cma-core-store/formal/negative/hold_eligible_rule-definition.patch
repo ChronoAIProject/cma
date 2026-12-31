@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/rules_spec.rs
+@@ -14,3 +14,2 @@
+         &&& !sandbox.suspended_runtime && !sandbox.home_recovery && !sandbox.unpublished_recovery
+-        &&& !sandbox.archive_pending
+     }

@@ -84,7 +84,7 @@ pub(super) async fn release(store: &MongoSandboxStore, mut agent: Agent) {
 pub(super) async fn durable(store: &MongoSandboxStore) -> Vec<Vec<Document>> {
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    let carrier = records::collection(store);
+    let carrier = records::collection(store.core());
     let mut groups = Vec::new();
     for collection in [
         &store.agents,

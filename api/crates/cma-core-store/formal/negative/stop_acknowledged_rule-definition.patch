@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -48,3 +48,3 @@
+         &&& agent.status is Stopped ==> crate::agent_control_lineage::rules::lineage_text_rule(agent.stopped_at, stored.evidence.completed, true)
+-        &&& stored.worktree@ == agent.worktree@
++        &&& stored.worktree@ == stored.worktree@
+         &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.conversation, stored.conversation, true)

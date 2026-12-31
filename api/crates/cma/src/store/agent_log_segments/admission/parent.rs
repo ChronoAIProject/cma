@@ -1,10 +1,12 @@
 use super::{AgentAdmission, ApplyError, MongoSandboxStore, SandboxStoreError, TransactionScope};
 use crate::store::{
-    agent_admission::parent_fences::advance_sandbox,
     sandbox_controls::atomic_pause_revive::SameImageRevive,
     sandbox_events::{append_in_transaction, event_id, read_event},
     sandbox_mongo::{signed, unsigned},
+    sandbox_usage::save::record_saved,
+    sandboxes::sandbox_replacement_fields,
 };
+use cma_core_store::agent_admission_parents::advance_sandbox;
 use layer2_core::sandbox::{
     Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus, Workspace,
 };
@@ -23,7 +25,15 @@ pub(super) async fn advance_parent_for_child(
         let event = admission
             .record_parent_admission(&mut next, workspace, cause, None)
             .map_err(ApplyError::Domain)?;
-        advance_sandbox(store, current, &next, scope.session()).await?;
+        advance_sandbox(
+            store.core(),
+            current,
+            &next,
+            sandbox_replacement_fields,
+            scope.session(),
+        )
+        .await?;
+        record_saved(store, scope.session(), &next, current.revision).await?;
         let event = match event {
             Some(kind) => Some(
                 append_in_transaction(

@@ -1,0 +1,9 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -197,4 +197,4 @@
+ ) -> Attempt<T, W, D, E, P> {
+-    if confirmed {
+-        Attempt::Retry(error)
++    if !confirmed {
++        Attempt::Retry(error)
+     } else {

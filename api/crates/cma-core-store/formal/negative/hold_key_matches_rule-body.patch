@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -158,3 +158,2 @@
+         && current.bound_at == stored.bound_at
+-        && current.boot_id == stored.boot_id
+         && current.numbers.generation == stored.numbers.generation

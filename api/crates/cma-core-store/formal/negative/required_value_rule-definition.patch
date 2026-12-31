@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -101,3 +101,3 @@
+         Some(value) => result == Ok::<V, E>(value),
+-        None => result == Err::<V, E>(missing),
++        None => result is Ok,
+     }

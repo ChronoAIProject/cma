@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -380,3 +380,3 @@
+ pub fn sandbox_attached(active: bool, runtime: bool) -> bool {
+-    active && runtime
++    active || runtime
+ }

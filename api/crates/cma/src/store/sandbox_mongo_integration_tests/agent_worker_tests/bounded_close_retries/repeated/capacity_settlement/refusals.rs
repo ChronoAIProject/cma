@@ -70,7 +70,7 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
                     .delete_one(doc! {"agent_id": f.agent.id.as_str(), "seq": seq})
                     .await
                     .unwrap();
-                f.store.retry_audits.expire(&f.agent);
+                f.expire_audit();
             }
             "truncation_audit" => {
                 f.store
@@ -78,7 +78,7 @@ async fn capacity_settlement_refuses_corrupt_history_and_stale_authority() {
                     .delete_many(doc! {"agent_id": f.agent.id.as_str(), "seq": {"$gt": 9_990_i64}})
                     .await
                     .unwrap();
-                f.store.retry_audits.expire(&f.agent);
+                f.expire_audit();
             }
             "holder" => mutation.holder = "other".into(),
             "fence" => mutation.fence += 1,

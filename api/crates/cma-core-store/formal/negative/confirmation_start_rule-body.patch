@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules.rs
++++ b/src/agent_inspection_park/settlement/rules.rs
+@@ -42,3 +42,3 @@
+ pub fn start_repeats(transient: bool) -> bool {
+-    transient
++    true
+ }

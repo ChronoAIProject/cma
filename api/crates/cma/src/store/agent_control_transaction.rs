@@ -29,20 +29,23 @@ pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
-mod restart_receipt;
 pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
 pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
-    live_restart_expression as restart_live_lease_expression, load_restart_connection,
-    load_restart_work, prepare_restart_dispatch,
+    live_restart_expression as restart_live_lease_expression, load_restart_work,
+    prepare_restart_dispatch,
 };
 
 mod retry;
-mod retry_history;
 
-const RETRY_FIELD: &str = "agent_control_retry";
+use cma_core_store::agent_control_errors::{store_error, unavailable, unknown_control};
+use cma_core_store::agent_control_retry::{
+    is_capacity_marker, legacy_retry_capacity, published_head_matches, retry_admitted, retry_delay,
+    retry_logs, rules::starts_now, same_operation, segmented_retry_capacity,
+    select_capacity_marker, RETRY_FIELD,
+};
 
 pub(in crate::store) async fn legacy_publication_matches(
     store: &MongoSandboxStore,
@@ -58,15 +61,7 @@ pub(in crate::store) async fn legacy_publication_matches(
     let Some(proof) = parse_integrity(row)? else {
         return Ok(false);
     };
-    let retry = row
-        .get_document(RETRY_FIELD)
-        .map_err(|_| SandboxStoreError::Corrupt("Agent retry receipt missing".into()))?;
-    if retry
-        .get_binary_generic("published_raw_tail_hash")
-        .ok()
-        .map(Vec::as_slice)
-        != Some(proof.head_hash.as_slice())
-    {
+    if !published_head_matches(row, &proof)? {
         return Ok(false);
     }
     let qualified = trusted_summary_and_tail_at_head(store, agent, row, session)
@@ -76,14 +71,6 @@ pub(in crate::store) async fn legacy_publication_matches(
             TransactionLogError::Driver(error) => database_error(error),
         })?;
     Ok(qualified.is_some_and(|(_, tail)| tail.as_ref() == expected))
-}
-
-fn is_capacity_marker(tail: Option<&layer2_core::sandbox::AgentLogEntry>) -> bool {
-    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind};
-    tail.is_some_and(|entry| {
-        matches!(&entry.kind, AgentLogKind::LifecycleCapacityExhausted { failure }
-            if failure.class == AGENT_LOG_CAPACITY_FAILURE)
-    })
 }
 
 fn encode_retry_pending(
@@ -99,84 +86,6 @@ fn encode_retry_pending(
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         })
         .collect()
-}
-
-fn legacy_capacity_hint(
-    agent: &Agent,
-    row: &mongodb::bson::Document,
-    pending: &[mongodb::bson::RawDocumentBuf],
-    retained_marker: bool,
-) -> bool {
-    use crate::store::agent_log_integrity::{
-        parse_integrity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
-    };
-    let bytes: usize = pending.iter().map(|raw| raw.as_bytes().len()).sum();
-    // Before the complete audit this is only a scan-attribution hint.
-    retained_marker
-        || agent.conversation.last_seq >= NORMAL_AGENT_LOG_ENTRIES
-        || parse_integrity(row).ok().flatten().is_some_and(|proof| {
-            proof.head_seq == agent.conversation.last_seq
-                && proof.bound_agent_revision == agent.revision
-                && proof.encoded_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES
-        })
-}
-
-fn legacy_retry_capacity(
-    summary: &crate::store::agent_log_integrity::LogSummary,
-    pending: &[mongodb::bson::RawDocumentBuf],
-    retained_marker: bool,
-) -> Result<crate::store::agent_log_integrity::AppendCapacity, SandboxStoreError> {
-    use crate::store::agent_log_integrity::{ensure_append_capacity, AppendCapacity};
-    if retained_marker {
-        return Ok(AppendCapacity::StopOrFailure);
-    }
-    match ensure_append_capacity(summary, pending, AppendCapacity::Normal) {
-        Ok(()) => Ok(AppendCapacity::Normal),
-        Err(SandboxStoreError::AgentLogCapacityExceeded) => Ok(AppendCapacity::StopOrFailure),
-        Err(error) => Err(error),
-    }
-}
-
-fn segmented_retry_capacity(
-    head: &crate::store::agent_log_segments::Head,
-    pending: &[mongodb::bson::RawDocumentBuf],
-    retained_marker: bool,
-) -> crate::store::agent_log_integrity::AppendCapacity {
-    use crate::store::agent_log_integrity::{
-        AppendCapacity, NORMAL_AGENT_LOG_BYTES, NORMAL_AGENT_LOG_ENTRIES,
-    };
-    let bytes: i64 = pending.iter().map(|raw| raw.as_bytes().len() as i64).sum();
-    if retained_marker
-        || head.active_count.saturating_add(pending.len() as i64) > NORMAL_AGENT_LOG_ENTRIES as i64
-        || head.active_bytes.saturating_add(bytes) > NORMAL_AGENT_LOG_BYTES as i64
-    {
-        AppendCapacity::StopOrFailure
-    } else {
-        AppendCapacity::Normal
-    }
-}
-
-// A single capacity marker preserves the terminal publication reserve on
-// arbitrarily many receiver retries, including changed adapter failures.
-fn select_capacity_marker(
-    agent: &Agent,
-    next: &mut Agent,
-    retained_marker: bool,
-    logs: &mut Vec<layer2_core::sandbox::AgentLogEntry>,
-) {
-    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind, TypedFailure};
-    if retained_marker {
-        logs.clear();
-        next.conversation.last_seq = agent.conversation.last_seq;
-    } else if let Some(entry) = logs.first_mut() {
-        entry.kind = AgentLogKind::LifecycleCapacityExhausted {
-            failure: TypedFailure {
-                class: AGENT_LOG_CAPACITY_FAILURE.into(),
-                detail: "Agent history has reached its normal capacity. Cleanup remains pending."
-                    .into(),
-            },
-        };
-    }
 }
 
 fn retry_publication_fields(
@@ -215,12 +124,6 @@ fn retry_publication_fields(
     Ok((receipt, fields, published_seq))
 }
 
-fn retry_delay(base: Duration, attempts: u32) -> Duration {
-    let base = base.max(Duration::from_secs(1));
-    base.saturating_mul(1_u32 << attempts.min(4))
-        .min(Duration::from_secs(300).max(base))
-}
-
 fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
@@ -236,6 +139,21 @@ fn guard_error(error: cma_core_store::guarded::GuardedWriteError) -> SandboxStor
 pub(super) enum ApplyError {
     Domain(AgentControlStoreError),
     Driver(mongodb::error::Error),
+}
+
+// formal: core — Turn the exact retained publication outcome into the local control error. | Driver and domain error types | Invoke the proved routing, then use the original control mapping. | cma_core_store::control_publication_error::rules::control_failure
+fn publication_apply_error(
+    error: cma_core_store::control_publication_error::PublicationError,
+) -> ApplyError {
+    use cma_core_store::control_publication_error::rules::ControlFailure;
+    match error.into_control() {
+        ControlFailure::TurnUnsettled => {
+            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+        }
+        ControlFailure::Conflict => ApplyError::Domain(AgentControlStoreError::Conflict),
+        ControlFailure::Domain(error) => ApplyError::Domain(store_error(error)),
+        ControlFailure::Driver(error) => ApplyError::Driver(error),
+    }
 }
 
 impl From<LineageError> for ApplyError {
@@ -364,18 +282,6 @@ pub(super) fn same_agent_incarnation(current: &Agent, expected: &Agent) -> bool 
         && current.origin == expected.origin
 }
 
-fn store_error(error: SandboxStoreError) -> AgentControlStoreError {
-    match error {
-        SandboxStoreError::NotFound => AgentControlStoreError::NotFound,
-        SandboxStoreError::Corrupt(detail) => AgentControlStoreError::Corrupt(detail),
-        other => AgentControlStoreError::Unavailable(other.to_string()),
-    }
-}
-
-fn unavailable(error: mongodb::error::Error) -> AgentControlStoreError {
-    AgentControlStoreError::Unavailable(error.to_string())
-}
-
 pub(super) fn reconciliation_error(
     error: LineageError,
     commit_error: &mongodb::error::Error,
@@ -387,10 +293,6 @@ pub(super) fn reconciliation_error(
             "agent control commit remained unknown: {commit_error}; reconciliation failed: {error}"
         )),
     }
-}
-
-fn unknown_control(error: impl std::fmt::Display) -> AgentControlStoreError {
-    AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
 }
 
 fn advance_fence(fence: u64) -> Result<u64, ApplyError> {

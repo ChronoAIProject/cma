@@ -580,5 +580,7 @@ fn authorization_audit_projects_actual_capability_and_identity() {
     }
 }
 
+#[path = "boundary_cases/connection_recovery.rs"]
+mod connection_recovery_cases;
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;

@@ -185,6 +185,14 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Age the audit of this Agent to its exact limit.
+    pub fn expire_audit(&self) {
+        let interval = std::time::Duration::from_secs(60 * 60);
+        self.store
+            .retry_audits
+            .record(&self.agent, std::time::Instant::now() - interval);
+    }
+
     pub async fn change(&self, update: Document) {
         self.store
             .agents

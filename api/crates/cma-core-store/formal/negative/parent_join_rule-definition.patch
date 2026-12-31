@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/query_rules_spec.rs
+@@ -87,3 +87,3 @@
+     &&& same_columns(join.record_owner, "$_ownership_retry_parent.record.owner"@, "$record.owner"@)
+-    &&& same_columns(join.row_id, "$_ownership_retry_parent._id"@, "$record.sandbox_id"@)
++    &&& join.row_id.parent@ == "$_ownership_retry_parent._id"@
+     &&& same_columns(join.row_owner, "$_ownership_retry_parent.owner"@, "$record.owner"@)

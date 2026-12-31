@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -163,3 +163,3 @@
+     if named.is_empty() {
+-        None
++        Some(named)
+     } else {

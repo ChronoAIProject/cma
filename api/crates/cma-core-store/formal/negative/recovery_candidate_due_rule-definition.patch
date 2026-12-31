@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -39,3 +39,2 @@
+         &&& recovery_stored(row.phase, phase@) && at_seconds is Some
+-        &&& !key_before(now@, at@)
+     }

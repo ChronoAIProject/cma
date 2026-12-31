@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -81,3 +81,3 @@
+         Some(TargetRefusal::Identity) => agent.agent@ != target.agent@,
+-        Some(TargetRefusal::Owner) => agent.agent@ == target.agent@ && agent.owner@ != target.owner@,
++        Some(TargetRefusal::Owner) => agent.owner@ != target.owner@,
+         Some(TargetRefusal::Counters) => agent.agent@ == target.agent@ && agent.owner@ == target.owner@

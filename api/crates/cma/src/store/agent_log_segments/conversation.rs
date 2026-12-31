@@ -113,7 +113,7 @@ pub(in crate::store) async fn apply(
     };
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
     let sequenced = if matches!(source, PublicationSource::Conversation) {
-        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+        cma_core_store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
     } else {
         None
     };
@@ -225,7 +225,7 @@ async fn apply_segmented(
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
     let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
-    crate::store::cancel_output_revisions::record(
+    cma_core_store::cancel_output_revisions::record(
         &row,
         &current,
         &effective.agent,

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -68,3 +68,3 @@
+         &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.reason, "owner", true)
+-        &&& agent.requested is None && agent.operation is None
++        &&& agent.operation is None
+         &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.stopped_at, completed.text, true)

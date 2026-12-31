@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn audits_full_rule(held: usize, result: bool) -> bool {
+-    result <==> held >= 10_000
++    result <==> held > 10_000
+ }

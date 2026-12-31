@@ -4,8 +4,7 @@ use super::transaction_scope::TransactionScope;
 use crate::store::{
     agent_admission::{
         attribution, classify_agent_insert, classify_aggregate_insert, classify_log_insert,
-        initial_integrity::initial_integrity, next_workspace, parent_fences::advance_workspace,
-        trigger_protocol, ApplyError,
+        initial_integrity::initial_integrity, next_workspace, trigger_protocol, ApplyError,
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
     agents::{agent_document, insert_startup_lease},
@@ -15,6 +14,7 @@ use crate::store::{
     workspaces::read_workspace,
     worktrees::worktree_document,
 };
+use cma_core_store::agent_admission_parents::advance_workspace;
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
     AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus,
@@ -305,7 +305,7 @@ pub(in crate::store) async fn apply_catalogue(
         | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
-    advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
+    advance_workspace(store.core(), &workspace, &next_workspace, scope.session()).await?;
     let (next_sandbox, revival_event) =
         advance_parent_for_child(store, admission, &sandbox, &workspace, cause, scope).await?;
 

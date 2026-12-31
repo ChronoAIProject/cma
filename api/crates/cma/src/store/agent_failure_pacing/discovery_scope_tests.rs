@@ -16,15 +16,15 @@ use super::discovery::{
     filtered_owned_pipeline_scoped, filtered_pipeline, filtered_pipeline_scoped, owned_pipeline,
     pipeline, pipeline_hint, DiscoveryScope,
 };
-use super::discovery_probe::{
-    marker_probe_filter, ordinary_probe_filter, paced_probe_filter, pacing_latest, DUE_WORK_INDEX,
-    PACED_WORK_INDEX,
-};
 use super::ownership;
 use super::FIELD as PACING_FIELD;
 use crate::store::agent_inspection_park::FIELD as PARK_FIELD;
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_core_store::agent_failure_pacing::discovery::{
+    marker_probe_filter, ordinary_probe_filter, paced_probe_filter, pacing_latest, DUE_WORK_INDEX,
+    PACED_WORK_INDEX,
+};
 
 const NOW: &str = "2026-11-29T10:00:00Z";
 
@@ -298,7 +298,7 @@ async fn unscoped_pipeline_entrypoints_retain_full_backward_compatible_shape() {
     let store = test_store(true, true);
     let holds = BTreeSet::from([AgentId("agt_held".into())]);
     let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
-    let all = DiscoveryScope::all(&store);
+    let all = DiscoveryScope::all(&super::discovery::context(&store));
     assert_eq!(
         all,
         DiscoveryScope {

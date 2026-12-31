@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules.rs
++++ b/src/agent_restart_dispatch/rules.rs
+@@ -197,3 +197,3 @@
+         && finality.fence == effect.origin.fence
+-        && effect.write_fence < stop.fence
++        && effect.write_fence <= stop.fence
+         && !effect.operation.is_empty();

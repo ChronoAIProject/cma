@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules_spec.rs
++++ b/src/agent_observation_lease/custody_rules_spec.rs
+@@ -24,3 +24,3 @@
+     result <==> {
+-        &&& lease.expires - membership.now_ms < 5000
++        &&& lease.expires - membership.now_ms <= 5000
+         &&& exists |i: int| 0 <= i < membership.members@.len()

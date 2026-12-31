@@ -1,0 +1,7 @@
+--- a/src/agent_restart_receipt/rules_spec.rs
++++ b/src/agent_restart_receipt/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Some((known, started, attached)) => generation == Some(known) && boot == Some(started) && home == Some(attached),
+-        None => generation is None || boot is None || home is None,
++        None => true,
+     }

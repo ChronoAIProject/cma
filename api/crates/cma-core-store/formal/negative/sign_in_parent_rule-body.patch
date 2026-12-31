@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/sign_in/rules.rs
++++ b/src/agent_worker_transaction/sign_in/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn reads_parent(request: bool, before: AgentStatus, after: AgentStatus) -> bool {
+-    request || (matches!(before, AgentStatus::Starting) && matches!(after, AgentStatus::Ready))
++    request || (matches!(before, AgentStatus::Starting) || matches!(after, AgentStatus::Ready))
+ }

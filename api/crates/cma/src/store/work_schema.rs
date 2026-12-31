@@ -22,6 +22,15 @@ pub(super) mod floor;
 #[cfg(test)]
 mod settled_rollback_tests;
 
+/// Widen a filter for a caller that knows only the name of its collection.
+pub(super) fn for_named(collection: &str, filter: Document) -> Document {
+    if envelope::rules::collection_has_envelope(collection) {
+        query(filter)
+    } else {
+        filter
+    }
+}
+
 pub(super) fn sandbox_operation_lease(
     document: &Document,
 ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {

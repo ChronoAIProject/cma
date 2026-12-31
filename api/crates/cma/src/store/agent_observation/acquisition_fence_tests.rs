@@ -218,7 +218,7 @@ async fn observation_reselection_preserves_a_committed_refresh_then_fences_the_o
     // The old member was healthy in the snapshot. Reuse inside that
     // transaction is harmless, but the current membership forbids routing it.
     assert_eq!(
-        lease::read(&result.unwrap_or_else(|_| panic!("unexpected acquisition error")))
+        read_lease(&result.unwrap_or_else(|_| panic!("unexpected acquisition error")))
             .unwrap()
             .token,
         token
@@ -317,7 +317,7 @@ async fn observation_reselection_does_not_expose_authority_after_an_unconfirmed_
         .await
         .unwrap()
         .unwrap();
-    let persisted = lease::read(&before_recovery).unwrap().token;
+    let persisted = read_lease(&before_recovery).unwrap().token;
     assert!([token.epoch, token.epoch + 1].contains(&persisted.epoch));
     let current = initial_token(&successor, &agent).await;
     assert_eq!(current.epoch, token.epoch + 1);

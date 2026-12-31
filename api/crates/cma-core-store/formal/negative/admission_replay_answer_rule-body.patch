@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -181,3 +181,3 @@
+         } => {
+-            if workspace == requested && same_profile {
++            if workspace == requested || same_profile {
+                 ReplayAnswer::Existing

@@ -66,7 +66,7 @@ impl CheckpointBeginReads for BeginReads<'_, '_> {
         cma_core_store::sandbox_transactions::ApplyError,
     > {
         use cma_core_store::sandbox_transactions::ApplyError as StoreError;
-        super::agent_capacity_recovery::lineage::workspaces(self.store, sandbox, self.scope)
+        super::agent_capacity_recovery::lineage::workspaces(self.store.core(), sandbox, self.scope)
             .await
             .map_err(|error| match error {
                 TransactionLogError::Domain(error) => StoreError::Domain(error),
@@ -466,8 +466,13 @@ async fn apply_fenced_lifecycle(
             super::work_publication::FenceError::Driver(error) => ApplyError::Driver(error),
         })?;
     let current = load_sandbox(store, &mutation.guard.sandbox_id, &mut scope).await?;
-    let agents =
-        super::agent_capacity_recovery::lineage::agents(store, &current.id, &mut scope).await?;
+    let agents = super::agent_capacity_recovery::lineage::agents(
+        store.core(),
+        &current.id,
+        &mut scope,
+        read_agent,
+    )
+    .await?;
     let segmented = scope
         .find_one(
             &store.agents,

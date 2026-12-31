@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules.rs
++++ b/src/agent_worker_transaction/contention/rules.rs
+@@ -69,3 +69,3 @@
+     } else {
+-        u64::MAX
++        0
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -120,3 +120,3 @@
+         (Some(expires), Some(now)) => {
+-            if now < expires {
++            if now <= expires {
+                 LeaseTime::Open

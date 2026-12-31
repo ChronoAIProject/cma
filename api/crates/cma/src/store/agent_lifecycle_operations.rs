@@ -7,6 +7,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use cma_core_store::agent_lifecycle_startup;
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
     AgentLifecycleConnectionRequired, AgentLifecycleCreateRequest, AgentLifecycleEventView,
@@ -27,7 +28,6 @@ mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
-mod startup;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;
@@ -39,7 +39,6 @@ pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
-const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
 // Renewable claims advance a durable fence on every acquisition. A
 // crashed worker becomes eligible for periodic discovery after this bound.
 const LEASE: Duration = Duration::from_secs(5);
@@ -250,6 +249,23 @@ impl MongoAgentLifecycleStore {
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
         Self::prepare_schema(database).await?;
         Ok(Self::handles(database))
+    }
+
+    pub(in crate::store) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[COLLECTION]).await?;
+        let operations: Collection<LifecycleRecord> = majority_collection(database, COLLECTION);
+        admission::ensure_scope_index(&operations).await?;
+        schema::startup_indexes(&operations, [agent_lifecycle_startup::owner_index()])
+            .await
+            .map_err(|error| {
+                StoreError::Unavailable(format!("lifecycle operation index: {error}"))
+            })?;
+        for index in agent_lifecycle_startup::scan_indexes() {
+            schema::startup_indexes(&operations, [index])
+                .await
+                .map_err(driver)?;
+        }
+        canary_admission::ensure_admission_indexes(&operations).await
     }
 
     pub(super) fn handles(database: &mongodb::Database) -> Self {

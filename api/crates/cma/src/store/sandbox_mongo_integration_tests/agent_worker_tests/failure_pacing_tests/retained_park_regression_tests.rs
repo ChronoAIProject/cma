@@ -1,7 +1,7 @@
 //! Retained Reconnect park regressions: retirement after a verified attachment, and custody.
 use super::*;
 use crate::store::agent_failure_pacing::ConnectionRetryAdmission;
-use crate::store::agent_inspection_park::{recovery::consume, FIELD};
+use crate::store::agent_inspection_park::FIELD;
 use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
@@ -27,7 +27,10 @@ fn confirmed_retained_park_survives_a_failed_removal() {
             .expect("a refused inspection must persist its park");
         let park_id = park.get_str("id").unwrap().to_owned();
         first.release(agent).await;
-        assert!(consume(&first.store.agents, agent.id.as_str(), &park_id)
+        assert!(first
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), &park_id)
             .await
             .unwrap());
         fixture.runtime.repair();
@@ -84,7 +87,10 @@ fn confirmed_retained_park_survives_a_failed_removal() {
             .unwrap());
         let confirmed_id = confirmed.get_str("id").unwrap();
         assert!(
-            !consume(&second.store.agents, agent.id.as_str(), confirmed_id)
+            !second
+                .store
+                .core()
+                .requeue_inspection_park(agent.id.as_str(), confirmed_id)
                 .await
                 .unwrap(),
             "a confirmed park cannot be requeued"
@@ -188,7 +194,11 @@ fn retained_park_custody_follows_the_settled_operation_fence() {
             let observed = first.store.agent_inspection_parked(&agent.id).await;
             assert_eq!(observed.unwrap(), parked, "envelope {envelope}");
             if !parked {
-                let review = consume(&first.store.agents, agent.id.as_str(), &park_id).await;
+                let review = first
+                    .store
+                    .core()
+                    .requeue_inspection_park(agent.id.as_str(), &park_id)
+                    .await;
                 assert!(!review.unwrap(), "envelope {envelope} cannot be requeued");
             }
         }
@@ -225,7 +235,10 @@ fn retained_park_custody_follows_the_settled_operation_fence() {
             "discovery schedules the new operation"
         );
         assert!(
-            !consume(&first.store.agents, agent.id.as_str(), &park_id)
+            !first
+                .store
+                .core()
+                .requeue_inspection_park(agent.id.as_str(), &park_id)
                 .await
                 .unwrap(),
             "a superseded park cannot be requeued"
@@ -248,7 +261,11 @@ fn retained_park_custody_follows_the_settled_operation_fence() {
             .agent_inspection_parked(&agent.id)
             .await
             .unwrap());
-        let review = consume(&settler.store.agents, agent.id.as_str(), &park_id).await;
+        let review = settler
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), &park_id)
+            .await;
         assert!(
             !review.unwrap(),
             "a park from an earlier settled fence cannot be requeued"

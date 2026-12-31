@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules.rs
++++ b/src/agent_connection_observations/rules.rs
+@@ -42,3 +42,3 @@
+     match id_bytes {
+-        Some(bytes) if bytes <= MAX_ID_BYTES => {
++        Some(bytes) => {
+             if row_bytes <= MAX_ROW_BYTES {

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules.rs
++++ b/src/agent_restart_dispatch/rules.rs
+@@ -139,3 +139,3 @@
+         && effect.attachment_key == key
+-        && effect.attachment_slot == agent
++        && effect.slot == agent
+         && stored_text(effect.resume, conversation)

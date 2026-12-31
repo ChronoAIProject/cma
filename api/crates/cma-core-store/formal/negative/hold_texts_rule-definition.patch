@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/query_rules_spec.rs
+@@ -27,3 +27,3 @@
+     &&& forall |i: int| 0 <= i < columns@.len()
+-        ==> ((#[trigger] columns@[i]).key@, columns@[i].stored@) == text_column(columns@[i].field)
++        ==> (#[trigger] columns@[i]).key@ == text_column(columns@[i].field).0
+ }

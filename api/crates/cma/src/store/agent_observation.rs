@@ -1,13 +1,22 @@
 //! Read-only observation custody; never grants native or lifecycle effects.
 mod acquisition;
-mod lease;
-mod output_generation;
+#[path = "agent_observation/refresh_round_port.rs"]
 mod refresh_round;
 mod startup;
 use super::sandbox_mongo::MongoSandboxStore;
+pub(crate) use cma_core_store::agent_observation_lease::custody::{
+    ObservationDestination, ObservationDestinationError,
+};
+use cma_core_store::{
+    agent_observation_lease::{
+        custody::{self as lease, LEASE_MS},
+        read as read_lease,
+    },
+    agent_output_generation as output_generation,
+};
 use futures_util::TryStreamExt;
 use layer2_core::{
-    agent_ownership::{Member, Membership, OwnershipCoordinator, PROTOCOL_VERSION},
+    agent_ownership::{Membership, OwnershipCoordinator, PROTOCOL_VERSION},
     resource_access::ResourceAccessStore,
     sandbox::{agent_observation::*, store::AgentStore, AgentReadError},
     AgentId,
@@ -20,27 +29,12 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 pub(crate) const COLLECTION: &str = "agent_read_observers_v1";
-const LEASE_MS: i64 = 15_000;
 
 pub(crate) struct MongoAgentObservation {
     source: Arc<MongoSandboxStore>,
     leases: Collection<Document>,
     members: Collection<Document>,
     coordinator: Arc<OwnershipCoordinator>,
-}
-
-pub(crate) struct ObservationDestination {
-    pub member: Member,
-    pub authority: Arc<AgentObservationAuthority>,
-    pub reselected: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ObservationDestinationError {
-    #[error("observation member unavailable")]
-    MemberUnavailable,
-    #[error(transparent)]
-    Dependency(#[from] AgentReadError),
 }
 
 impl MongoAgentObservation {
@@ -78,19 +72,19 @@ impl MongoAgentObservation {
             .await
             .map_err(unavailable)?
         {
-            let retained = lease::read(&row)?;
+            let retained = read_lease(&row)?;
             if retained.token.created_at != created_at {
                 return Err(unavailable("read custody incarnation changed").into());
             }
             if retained.expires > membership.now_ms {
                 let token = retained.token.clone();
                 let active = if allow_acquisition && lease::needs_renewal(&retained, &membership) {
-                    if let Some(extended) = self.extend_retained(&token).await? {
+                    if let Some(extended) = lease::extend_retained(&self.leases, &token).await? {
                         membership = self.observation_membership().await?;
                         if !self.coordinator.is_ready() {
                             return Err(ObservationDestinationError::MemberUnavailable);
                         }
-                        Some(lease::read(&extended)?)
+                        Some(read_lease(&extended)?)
                     } else {
                         None
                     }
@@ -142,7 +136,7 @@ impl MongoAgentObservation {
             return Err(ObservationDestinationError::MemberUnavailable);
         }
         let mut destination =
-            lease::destination(lease::read(&row)?, created_at, &current_membership, started)?;
+            lease::destination(read_lease(&row)?, created_at, &current_membership, started)?;
         destination.reselected =
             replace.is_some_and(|previous| previous != destination.authority.token);
         Ok(destination)
@@ -187,7 +181,8 @@ impl MongoAgentObservation {
             .map(|row| row.get_str("_id").map(str::to_owned).map_err(unavailable))
             .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
         if !moved.is_empty() {
-            self.expire_observers(tokens, &moved).await?;
+            lease::expire_observers(&self.leases, &self.coordinator.instance_id, tokens, &moved)
+                .await?;
             ids.retain(|id| !moved.contains(id.as_str()));
         }
         Ok(moved)
@@ -259,7 +254,7 @@ impl MongoAgentObservation {
                 .get_datetime("observed_at")
                 .map_err(unavailable)?
                 .timestamp_millis();
-            let value = lease::read(&row)?;
+            let value = read_lease(&row)?;
             let claimed = row.get_str("round").map_err(unavailable)? == round_text;
             let id = value.token.agent_id.to_string();
             if retained.insert(id, (value, now, claimed)).is_some() {
@@ -432,9 +427,7 @@ impl AgentObservationStore for MongoAgentObservation {
             .map_err(unavailable)?;
         let current: BTreeMap<_, _> = rows
             .iter()
-            .map(|row| {
-                lease::read(row).map(|lease| (lease.token.agent_id.to_string(), lease.token))
-            })
+            .map(|row| read_lease(row).map(|lease| (lease.token.agent_id.to_string(), lease.token)))
             .collect::<Result<_, _>>()?;
         let mut ids: Vec<_> = tokens
             .iter()

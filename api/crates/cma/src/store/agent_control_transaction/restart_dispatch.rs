@@ -13,22 +13,18 @@ use crate::store::{
     sandbox_mongo::record_bson,
     transaction_terminal::with_member_permit,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::{
-    store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
-    AgentCleanupDebt, AgentStatus, AgentWorkReceipt, SandboxStatus, WorkspaceStatus,
+    store::{AgentControlTarget, AgentRestartDispatch, AgentRestartWork},
+    AgentCleanupDebt, AgentStatus, SandboxStatus, WorkspaceStatus,
 };
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::{
     bson::{Document, Timestamp},
     options::ReadConcern,
 };
 
-use super::restart::{qualified_restart_source, ACTIVE_RESTART_FIELD};
-use super::restart_receipt::decode_recorded_open;
-pub(in crate::store) use super::restart_receipt::load_restart_connection;
-
-pub(in crate::store) const DISPATCH_FIELD: &str = "control_restart_dispatch_v1";
+use cma_core_store::agent_restart_work::valid_open;
+pub(in crate::store) use cma_core_store::agent_restart_work::{read_work, DISPATCH_FIELD};
 
 pub(in crate::store) async fn load_restart_work(
     store: &MongoSandboxStore,
@@ -319,66 +315,6 @@ pub(in crate::store) fn live_restart_expression() -> Document {
         live_lease_expression(),
         {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
     ]}
-}
-
-pub(in crate::store) fn read_work(
-    row: &Document,
-    agent: &Agent,
-) -> Result<AgentRestartWork, SandboxStoreError> {
-    if agent.status != AgentStatus::Restarting || agent.requested_stop_reason.is_some() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    read_restart_record(row, agent)
-}
-
-pub(super) fn read_restart_record(
-    row: &Document,
-    agent: &Agent,
-) -> Result<AgentRestartWork, SandboxStoreError> {
-    let invalid =
-        || SandboxStoreError::Corrupt("stored restart and its Agent work disagree".into());
-    let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
-        row.get(ACTIVE_RESTART_FIELD).ok_or_else(invalid)?.clone(),
-    )
-    .map_err(|_| invalid())?;
-    let lease: ActiveOpLease =
-        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or_else(invalid)?.clone())
-            .map_err(|_| invalid())?;
-    let source = qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
-    let dispatched_open: Option<AgentOpenRequest> = row
-        .get(DISPATCH_FIELD)
-        .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
-        .transpose()?;
-    match &dispatched_open {
-        Some(open)
-            if valid_open(agent, &acceptance, open)
-                && matches!(agent.work.cleanup_debt.as_slice(), [debt]
-                if debt.is_open()
-                && debt.operation_id == open.operation_id && debt.request_sha256 == open.request_sha256)
-                && !agent
-                    .work
-                    .receipts
-                    .iter()
-                    .any(AgentWorkReceipt::is_process_effect) => {}
-        None if agent.work.cleanup_debt.is_empty() => {}
-        _ => return Err(invalid()),
-    }
-    Ok(AgentRestartWork {
-        acceptance,
-        lease,
-        dispatched_open,
-    })
-}
-
-fn valid_open(agent: &Agent, acceptance: &AgentRestartAcceptance, open: &AgentOpenRequest) -> bool {
-    acceptance.next_incarnation > 1
-        && AgentProcessAction::Open.incarnation(agent.id.as_str(), &open.operation_id)
-            == Some(acceptance.next_incarnation)
-        && open.options.slot.as_str() == agent.id.as_str()
-        && open.has_valid_sha256()
-        && acceptance.source.as_ref().is_some_and(|source| {
-            open.resume_conversation.as_ref() == Some(&source.conversation_id)
-        })
 }
 
 async fn reconcile(

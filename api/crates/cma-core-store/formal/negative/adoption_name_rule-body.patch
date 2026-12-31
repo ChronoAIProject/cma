@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -70,3 +70,3 @@
+     match (stored, given) {
+-        (Some(stored), Some(given)) => stored == given,
++        (Some(stored), Some(given)) => true,
+         (None, None) => true,

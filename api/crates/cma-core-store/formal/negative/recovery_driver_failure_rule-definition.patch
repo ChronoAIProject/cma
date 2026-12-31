@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules_spec.rs
++++ b/src/agent_capacity_recovery/observations/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_driver_failure_rule(command: Option<i32>, result: DriverFailure) -> bool {
+-    result is Deadline <==> command == Some(50i32)
++    result is Deadline ==> command == Some(50i32)
+ }

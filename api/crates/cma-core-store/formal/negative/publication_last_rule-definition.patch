@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn publication_last_rule(need: MarkerNeed, sequence: u64, head: u64, result: bool) -> bool {
+-    result == (need.last && sequence == head)
++    result ==> need.last
+ }

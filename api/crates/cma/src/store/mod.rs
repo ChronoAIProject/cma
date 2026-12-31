@@ -15,13 +15,11 @@ mod agent_access_tools;
 mod agent_admission;
 mod agent_admission_records;
 pub(crate) mod agent_capacity_recovery;
-mod agent_capacity_recovery_presence;
 mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
 pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
-mod agent_connection_observations;
 mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
@@ -31,7 +29,6 @@ mod agent_conversation_store;
 pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
-mod cancel_output_revisions;
 pub(crate) use agent_lifecycle_operations::released::managed_lifecycle_release_lane;
 mod agent_log;
 mod agent_log_integrity {
@@ -68,7 +65,8 @@ mod agent_log_integrity {
 
     #[cfg(test)]
     pub(super) use cma_core_store::{
-        agent_log_segments::DELETE_RESERVE_BYTES, agent_log_storage::parse_semantic,
+        agent_log_segments::DELETE_RESERVE_BYTES,
+        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
     };
     pub(super) use cma_core_store::{
         agent_log_segments::{
@@ -77,9 +75,9 @@ mod agent_log_integrity {
         },
         agent_log_storage::{
             legacy_append::{
-                audit_checkpoint, carry_integrity_for_revision, empty_summary,
-                ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
-                integrity_document, prepare_append, trusted_summary_at_head, PreparedAppend,
+                audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity,
+                ensure_reopen_capacity, ensure_reopen_capacity_for, integrity_document,
+                prepare_append, trusted_summary_at_head, PreparedAppend,
             },
             parse_integrity,
             scan_options::PHYSICAL_AGENT_LOG_BYTES,
@@ -87,9 +85,9 @@ mod agent_log_integrity {
             INTEGRITY_FIELD, QUARANTINE_FIELD,
         },
     };
-    pub(super) use layer2_core::sandbox::{
-        store::NORMAL_AGENT_LOG_ENTRIES, AgentLogCheckpoint as SemanticCheckpoint,
-    };
+    #[cfg(test)]
+    pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
+    pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
     pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,
@@ -211,8 +209,8 @@ pub(crate) mod agent_log_segment_reads {
     use mongodb::ClientSession;
 
     pub(super) use shared::{
-        output_source, page, projected_transcript, projected_usage, range_transaction,
-        range_with_snapshot, selected, transcript_page, AnswerReader,
+        output_source, page, projected_transcript, projected_usage, range_transaction, selected,
+        transcript_page, AnswerReader,
     };
 
     #[cfg(test)]
@@ -351,14 +349,21 @@ mod agent_reads;
 pub(crate) mod agent_receiver_pause;
 pub(crate) mod agent_runtime_attachment;
 mod agent_stop_runtime;
-mod agent_task_status;
+#[cfg(test)]
+mod agent_task_status {
+    mod activity {
+        mod tests;
+    }
+    mod batch {
+        mod tests;
+    }
+}
 mod agent_title_claims;
 mod agent_title_effect;
 mod agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;
-mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
@@ -398,7 +403,6 @@ mod checkpoint_storage;
 mod checkpoints;
 mod child_writer_claims;
 mod codex_subscriptions;
-mod connection_recovery_activity;
 mod contention;
 pub(crate) mod creation_outcomes;
 mod default_profiles;

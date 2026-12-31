@@ -1,0 +1,7 @@
+--- a/src/agent_restart_receipt/rules_spec.rs
++++ b/src/agent_restart_receipt/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn restart_conversation_rule(open: Option<&str>, agent: Option<&str>, result: bool) -> bool {
+-    result == (open matches Some(open) && agent matches Some(agent) && open@ == agent@)
++    result ==> (open matches Some(open) && agent matches Some(agent) && open@ == agent@)
+ }

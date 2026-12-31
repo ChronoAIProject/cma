@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/preparation/rules_spec.rs
++++ b/src/agent_capacity_recovery/preparation/rules_spec.rs
+@@ -13,3 +13,3 @@
+         Ok(Some(granted)) => legacy && permit == Some(granted),
+-        Ok(None) => !legacy,
++        Ok(None) => true,
+         Err(_) => legacy && permit is None,

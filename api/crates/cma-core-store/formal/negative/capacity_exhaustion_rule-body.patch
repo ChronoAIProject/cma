@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -433,3 +433,3 @@
+     p.status.is_live()
+-        && p.requested_stop.is_none()
++        && p.next_requested_stop.is_none()
+         && matches!(p.next_status, AgentStatus::Failed)

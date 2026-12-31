@@ -8,7 +8,9 @@ use mongodb::{
     options::{FindOptions, Hint},
 };
 
+mod page;
 pub mod rules;
+pub use page::page;
 pub use rules::PAGE_SIZE;
 
 #[derive(Clone, Debug)]
@@ -18,7 +20,7 @@ pub struct Candidate {
 }
 
 /// Retained migration index in the original BSON field order.
-// formal: no decision — Construct the fixed name and ordered index keys.
+// formal: blocked — Construct the fixed name and ordered index keys. | BSON document builder | The name and the three keys are fixed. | turn_timeout_discovery::due_query_preserves_floor_index_and_cursor
 pub fn index() -> Document {
     use rules::{DEADLINE, INDEX_NAME, STATE};
 

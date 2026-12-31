@@ -149,7 +149,9 @@ async fn apply_control(
         } else {
             admit(AdmissionState::new(current.sandbox.status), intent)
         };
-    let retirement_replay = operation.request.replays_retirement_stop(&current);
+    let retirement_replay = operation
+        .request
+        .replays_retirement_stop(&current.agent, &current.sandbox);
     if decision == AdmissionDecision::Idempotent || retirement_replay {
         if kind == MajorOpKind::DeleteAgent {
             return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
@@ -289,7 +291,7 @@ async fn apply_control(
         AggregateUpdate { filter, fields },
     )
     .await
-    .map_err(restart_publication::PublicationError::into_control)?;
+    .map_err(super::publication_apply_error)?;
     scope
         .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
         .await?;

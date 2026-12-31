@@ -1,0 +1,9 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -171,5 +171,5 @@
+         stored_text(agent.stopped_at, stored.evidence.completed)
+     } else {
+-        true
++        agent.stopped_at.is_none()
+     };
+     match proved {

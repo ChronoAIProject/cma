@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -251,4 +251,4 @@
+ ) -> Attempt<T, W, D, E, P> {
+     if !confirmed {
+-        Attempt::UnconfirmedAbort(error)
++        Attempt::Retry(error)
+     } else if attempt_repeats(&error, conflict) {

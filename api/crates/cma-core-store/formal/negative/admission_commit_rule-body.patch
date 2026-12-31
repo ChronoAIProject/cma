@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules.rs
++++ b/src/agent_admission/commit/rules.rs
+@@ -82,3 +82,3 @@
+         CommitResolution::Retry(error) => CommitStep::Repeat(error),
+-        CommitResolution::Unknown(error) => CommitStep::ReadBack(error),
++        CommitResolution::Unknown(error) => CommitStep::Repeat(error),
+         CommitResolution::Failed(error) => CommitStep::Fail(error),

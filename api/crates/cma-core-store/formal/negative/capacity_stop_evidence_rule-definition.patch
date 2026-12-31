@@ -1,0 +1,6 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -56,3 +56,2 @@
+         &&& capacity_text(p.stopped_at) == Some(p.appended_at@) && p.updated_at@ == p.appended_at@
+-        &&& p.next_requested_stop is None
+         &&& capacity_transition_event_rule(p, AgentStatus::Stopped, true)

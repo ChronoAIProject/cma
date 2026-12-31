@@ -56,7 +56,7 @@ async fn capacity_discovery_consumer_bounds_examined_work_across_keyset_pages() 
     crate::store::agent_log_segments::schema::migrate(&db)
         .await
         .unwrap();
-    let rows = records::collection(&store);
+    let rows = records::collection(store.core());
     let profiles = db.collection::<Document>("system.profile");
     let service = RecoveryService::new(store.clone(), transactions::access(&store));
     for noise in [1, 100, 1000] {

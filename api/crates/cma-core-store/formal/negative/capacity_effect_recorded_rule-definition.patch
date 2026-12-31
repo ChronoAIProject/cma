@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    found <==> exists |i: int| 0 <= i < receipts@.len() && (#[trigger] receipts@[i]).effect == effect
++    found ==> exists |i: int| 0 <= i < receipts@.len() && (#[trigger] receipts@[i]).effect == effect
+ }

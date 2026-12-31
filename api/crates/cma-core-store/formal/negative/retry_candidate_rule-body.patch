@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -145,3 +145,2 @@
+                 && current.revision == expected.revision
+-                && current.active_work == expected.active_work
+                 && current.guidance_revision == expected.guidance_revision

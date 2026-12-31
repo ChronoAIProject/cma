@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules_spec.rs
++++ b/src/agent_task_status/rules_spec.rs
+@@ -10,3 +10,3 @@
+             && event.completed == Some(range.after) && event.sequence == range.before,
+-        None => !(latest matches Some(event) && event.sequence <= head && event.completed is Some),
++        None => true,
+     }

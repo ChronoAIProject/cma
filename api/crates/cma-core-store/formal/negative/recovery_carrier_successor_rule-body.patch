@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_replace.rs
++++ b/src/agent_capacity_recovery/carrier_replace.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    same_request && same_target && recovery_carrier_can_replace(previous, next)
++    same_request && recovery_carrier_can_replace(previous, next)
+ }

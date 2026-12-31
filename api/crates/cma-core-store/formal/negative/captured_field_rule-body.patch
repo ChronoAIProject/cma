@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -368,3 +368,3 @@
+ pub fn captured_field(present: bool) -> CapturedField {
+-    if present {
++    if !present {
+         CapturedField::SameValue

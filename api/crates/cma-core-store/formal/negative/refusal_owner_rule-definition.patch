@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -115,3 +115,2 @@
+         &&& admitted.agent@ == refused.agent@
+-        &&& admitted.instance@ == refused.instance@
+         &&& admitted.epoch == refused.epoch

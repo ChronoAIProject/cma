@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn publication_reuse_rule(same_agent: bool, same_proof: bool, same_reader: bool, result: bool) -> bool {
+-    result == (same_agent && same_proof && same_reader)
++    result ==> (same_agent && same_proof && same_reader)
+ }

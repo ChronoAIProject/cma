@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -61,3 +61,3 @@
+     match result {
+-        ClaimOwner::Unowned => !owned,
++        ClaimOwner::Unowned => true,
+         ClaimOwner::Refused => owned && epoch is None,

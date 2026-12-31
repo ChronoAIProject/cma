@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -15,3 +15,2 @@
+         &&& observed_scope_result(scope, scope.placement_revision, row.sandbox_shard, row.sandbox_shard, true)
+-        &&& row.ready_ms matches Some(ready_ms) && ready_ms >= 0
+         &&& row.stored_shard matches Some(shard) && shard as int == row.sandbox_shard as int

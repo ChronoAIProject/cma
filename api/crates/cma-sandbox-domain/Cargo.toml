@@ -878,6 +878,28 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a live Agent may reattach to its retained conversation."
+items = [
+    "connection_recovery",
+    "connection_recovery::ConversationText",
+    "connection_recovery::ConversationText::bytes",
+    "connection_recovery::ConversationText::trimmed_bytes",
+    "connection_recovery::ReattachLease",
+    "connection_recovery::ReattachLease::kind",
+    "connection_recovery::ReattachLease::phase",
+    "connection_recovery::ReattachLease::fence",
+    "connection_recovery::ReattachAgent",
+    "connection_recovery::ReattachAgent::status",
+    "connection_recovery::ReattachAgent::conversation",
+    "connection_recovery::ReattachAgent::runtime_generation",
+    "connection_recovery::ReattachAgent::stop_requested",
+    "connection_recovery::ReattachAgent::operation_fence",
+    "connection_recovery::ReattachAgent::lease",
+    "connection_recovery::agent_reattaches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
 items = [
     "connection_scope",

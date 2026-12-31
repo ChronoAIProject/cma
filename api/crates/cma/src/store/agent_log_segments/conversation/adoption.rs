@@ -92,7 +92,7 @@ pub(in crate::store) async fn selected(
     }
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
     let sequenced = if checkpoint.is_none() {
-        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+        cma_core_store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
     } else {
         None
     };

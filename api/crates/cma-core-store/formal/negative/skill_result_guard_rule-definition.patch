@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/skill_result/rules_spec.rs
++++ b/src/agent_worker_transaction/skill_result/rules_spec.rs
+@@ -7,3 +7,3 @@
+         Ok(kept) => kept == guard && required == (guard is Some),
+-        Err(refusal) => refusal is GuardMismatch && required != (guard is Some),
++        Err(refusal) => refusal is GuardMismatch,
+     }

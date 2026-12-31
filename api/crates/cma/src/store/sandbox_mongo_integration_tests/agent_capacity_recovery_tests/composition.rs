@@ -114,7 +114,7 @@ async fn admit_fixture(
     };
     assert_eq!(work.phase, RecoveryPhase::Admitted);
     assert_eq!(
-        records::collection(store)
+        records::collection(store.core())
             .count_documents(doc! {"agent_id":agent.id.as_str()})
             .await
             .unwrap(),
@@ -145,7 +145,7 @@ async fn snapshot(store: &MongoSandboxStore, request: &RecoveryRequest) -> Snaps
         .unwrap();
     let snapshot = Snapshot {
         agent: crate::store::agents::read_agent(&row).unwrap(),
-        carrier: records::collection(store)
+        carrier: records::collection(store.core())
             .find_one(doc! {"_id":request.key().unwrap()})
             .session(&mut session)
             .await
@@ -171,8 +171,8 @@ async fn capacity_composition_presence_is_read_only_before_optional_migration() 
     let db = client.database(&name);
     let mut before = db.list_collection_names().await.unwrap();
     before.sort();
-    assert!(!store.capacity_recovery_work_exists().await.unwrap());
-    assert!(!store.capacity_recovery_work_exists().await.unwrap());
+    assert!(!store.core().capacity_recovery_work_exists().await.unwrap());
+    assert!(!store.core().capacity_recovery_work_exists().await.unwrap());
     let mut after = db.list_collection_names().await.unwrap();
     after.sort();
     assert_eq!(
@@ -182,9 +182,9 @@ async fn capacity_composition_presence_is_read_only_before_optional_migration() 
     crate::store::agent_log_segments::schema::migrate(&db)
         .await
         .unwrap();
-    assert!(store.capacity_recovery_work_exists().await.unwrap());
+    assert!(store.core().capacity_recovery_work_exists().await.unwrap());
     assert_eq!(
-        records::collection(&store)
+        records::collection(store.core())
             .count_documents(doc! {})
             .await
             .unwrap(),

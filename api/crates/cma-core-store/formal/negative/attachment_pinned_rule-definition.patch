@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -172,3 +172,3 @@
+ pub open spec fn attachment_pinned_rule(pinned: Option<u128>, observed: u128, result: bool) -> bool {
+-    result == (pinned is None || pinned == Some(observed))
++    result == (pinned == Some(observed))
+ }

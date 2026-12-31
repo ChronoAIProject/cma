@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/preparation/rules_spec.rs
++++ b/src/agent_capacity_recovery/preparation/rules_spec.rs
+@@ -6,3 +6,3 @@
+         RecoveryCommit::KnownAbort => commit is KnownAbort,
+-        RecoveryCommit::Unknown => commit is Unknown || commit == RecoveryCommit::Recorded(None::<T>),
++        RecoveryCommit::Unknown => true,
+     }

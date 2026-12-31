@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn publication_stop_rule(lease: Option<LeaseObservation<'_>>, holder: &str, fence: u64, result: bool) -> bool {
+-    result == (lease matches Some(lease) && lease.kind is StopAgent && lease.phase is Executing && lease.fence == fence && lease.owner@ == holder@)
++    result == (lease matches Some(lease) && lease.kind is StopAgent && lease.phase is Executing && lease.fence == fence && lease.owner@ == holder@) || !result
+ }

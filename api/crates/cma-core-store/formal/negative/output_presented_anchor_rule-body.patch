@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -536,3 +536,3 @@
+     let from = match (turn, floor) {
+-        (Some(_), Some(first)) if run.extends => first,
++        (Some(_), Some(first)) => first,
+         _ => revision,

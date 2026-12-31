@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -6,3 +6,3 @@
+     result <==> match (stored, given) {
+-        (Some(stored), Some(given)) => stored@ == given@,
++        (Some(stored), Some(given)) => true,
+         (None, None) => true,

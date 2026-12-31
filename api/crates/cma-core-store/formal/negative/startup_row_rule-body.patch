@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -49,3 +49,2 @@
+         && row.stored_shard == Some(shard as i64)
+-        && scope.accepts_placement(scope.placement_revision, shard, shard)
+ }

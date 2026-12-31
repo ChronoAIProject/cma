@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -204,3 +204,3 @@
+         if stored(names[index]) {
+-            return false;
++            return true;
+         }

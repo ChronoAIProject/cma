@@ -1,0 +1,7 @@
+--- a/src/agent_observation_refresh_round/rules.rs
++++ b/src/agent_observation_refresh_round/rules.rs
+@@ -42,3 +42,3 @@
+         protocol_field: "protocol",
+-        protocol,
++        protocol: 0,
+         expiry_field: "expires_at",

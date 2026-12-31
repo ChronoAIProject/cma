@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/authority/rules_spec.rs
++++ b/src/agent_capacity_recovery/authority/rules_spec.rs
+@@ -24,3 +24,3 @@
+         (None, None) => unchanged,
+-        _ => !unchanged,
++        _ => true,
+     }

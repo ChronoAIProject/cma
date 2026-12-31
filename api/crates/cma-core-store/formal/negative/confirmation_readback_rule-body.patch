@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules.rs
++++ b/src/agent_inspection_park/settlement/rules.rs
+@@ -73,3 +73,3 @@
+     } else {
+-        Err(OwnershipError::Stale)
++        Ok(())
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -376,3 +376,3 @@
+         &&& #[trigger] inspection_park_same_rule(runtime, equal_runtime, same_runtime)
+-        &&& #[trigger] inspection_park_same_rule(binding, equal, same_binding)
++        &&& (same_runtime || #[trigger] inspection_park_same_rule(binding, equal, same_binding))
+         &&& inspection_confirm_marker(marker, lease, same_runtime && same_binding, result)

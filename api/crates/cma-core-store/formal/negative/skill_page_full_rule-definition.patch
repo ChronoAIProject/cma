@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn skill_page_full_rule(found: usize, limit: u16, result: bool) -> bool {
+-    result == (found == limit)
++    result == (found > limit)
+ }

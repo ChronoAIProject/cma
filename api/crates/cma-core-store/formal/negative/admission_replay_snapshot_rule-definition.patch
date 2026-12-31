@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn admission_replay_snapshot_rule(read: ReplayRead, result: bool) -> bool {
+-    result == !(read is Transaction)
++    result ==> !(read is Transaction)
+ }

@@ -13,7 +13,7 @@ use crate::{
 
 pub mod rules;
 
-// formal: no decision — Borrow the original receipt coordinates and predecessor bytes.
+// formal: blocked — Borrow the original receipt coordinates and predecessor bytes. | Rust String and Option borrows | The text and the optional bytes are borrowed and the numbers are copied unchanged. | capacity_source_receipt::captured_head_uses_the_receipt_predecessor
 fn retained(receipt: &Publication) -> ReceiptPosition<'_> {
     ReceiptPosition {
         incarnation: &receipt.incarnation,
@@ -24,7 +24,7 @@ fn retained(receipt: &Publication) -> ReceiptPosition<'_> {
     }
 }
 
-// formal: core — Select the original seal lookup from the captured source. | BSON | Borrow head and receipt positions and the optional binary witnesses. | rules::recovery_source_head
+// formal: core — Select the original seal lookup from the captured source. | BSON | Borrow head and receipt positions and the optional binary witnesses. | agent_capacity_recovery::source_receipt::rules::recovery_source_head
 pub fn source_head(receipt: &Publication, head: &Head) -> ReceiptHead {
     let observed = ReceiptPosition {
         incarnation: &head.incarnation,

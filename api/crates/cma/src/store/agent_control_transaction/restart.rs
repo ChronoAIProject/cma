@@ -1,11 +1,10 @@
+use super::restart_publication;
 use super::*;
-use super::{restart_publication, restart_receipt as receipts};
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
-    agent_control_receipt::{
-        matches_restart_predecessor, RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD,
-    },
+    agent_control_receipt::{RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD},
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -18,23 +17,42 @@ use crate::store::{
 use cma_core_store::guarded::{
     lifecycle_admission_filter, transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::agent_restart_dispatch::{decode_field, relay_predecessor};
+use cma_core_store::agent_restart_predecessor::predecessor_fields;
+pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
+    qualified_restart_source, ACTIVE_RESTART_FIELD,
+};
+use cma_core_store::agent_restart_receipt as receipts;
+use cma_core_store::agent_restart_work::{encode_acceptance, receipt_key, restart_operation_id};
+use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
+pub(in crate::store) use cma_core_store::agent_stop_evidence::ROLLBACK_STOP_FINALITY;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
     AgentStatus,
 };
+use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentResponse};
 use mongodb::{
     bson::{spec::BinarySubtype, Binary, Timestamp},
     options::ReadConcern,
 };
 
 pub(in crate::store) mod plan;
-mod relay;
 use plan::plan;
 
-pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
-const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
-pub(in crate::store) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
+/// Read what the last settled Restart left; a settled Stop leaves nothing for a relay.
+fn settled_restart(
+    row: &mongodb::bson::Document,
+) -> Result<Option<(MutationProvenance, RestartAgentResponse)>, SandboxStoreError> {
+    let finality = decode_field::<DurableAgentControlReceipt>(row, "agent_restart_finality")?;
+    Ok(match finality {
+        Some(DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        }) => Some((provenance, response)),
+        _ => None,
+    })
+}
 
 pub(in crate::store) async fn schedule_restart(
     store: &MongoSandboxStore,
@@ -120,7 +138,7 @@ async fn apply(
     let mut current = scope.control_snapshot(store, &request.target).await?;
     let records = receipts::records(store);
     if let Some(row) = scope
-        .find_one(&records, doc! {"_id": receipts::key(&request.claim)})
+        .find_one(&records, doc! {"_id": receipt_key(&request.claim)})
         .await
         .map_err(ApplyError::Driver)?
     {
@@ -271,9 +289,12 @@ async fn apply(
         }
     }
     fields.extend(
-        current
-            .restart_predecessor_fields(&acceptance)
-            .map_err(ApplyError::Domain)?,
+        predecessor_fields(
+            current.agent.stopped_at.as_deref(),
+            &current.receipts,
+            &acceptance,
+        )
+        .map_err(ApplyError::Domain)?,
     );
     fields.insert(
         "op_lease",
@@ -299,9 +320,16 @@ async fn apply(
     let source = acceptance.source.as_ref().ok_or(ApplyError::Domain(
         AgentControlStoreError::RestartEvidenceRequired,
     ))?;
-    let predecessor = relay::relay_predecessor(row, &current.agent, &current.worktree, source)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?;
+    let predecessor = relay_predecessor(
+        row,
+        &current.agent,
+        &current.worktree,
+        source,
+        settled_restart,
+        |request, response| DurableAgentControlReceipt::restart(request, response).is_ok(),
+    )
+    .map_err(store_error)
+    .map_err(ApplyError::Domain)?;
     fields.insert(
         plan::ACTIVE_RESTART_RELAY_PREDECESSOR,
         record_bson(&predecessor)
@@ -363,7 +391,7 @@ async fn apply(
         return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
     }
     records
-        .insert_one(receipts::encode(&request.claim, &acceptance).map_err(ApplyError::Domain)?)
+        .insert_one(encode_acceptance(&request.claim, &acceptance).map_err(ApplyError::Domain)?)
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -446,7 +474,7 @@ async fn reconcile(
             ApplyError::Driver(error) => unavailable(error),
         })?;
     let row = receipts::records(store)
-        .find_one(doc! {"_id": receipts::key(&request.claim)})
+        .find_one(doc! {"_id": receipt_key(&request.claim)})
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await
@@ -516,48 +544,4 @@ impl MongoSandboxStore {
             .cloned()
             .ok_or(SandboxStoreError::Conflict)
     }
-}
-
-pub(in crate::store) fn qualified_restart_source<'acceptance>(
-    row: &mongodb::bson::Document,
-    agent: &Agent,
-    lease: &ActiveOpLease,
-    acceptance: &'acceptance AgentRestartAcceptance,
-) -> Option<&'acceptance AgentRestartSource> {
-    let source = acceptance.source.as_ref()?;
-    let stop = &source.stop;
-    let originating_fence = lease.originating_fence();
-    (agent.status == AgentStatus::Restarting
-        && lease.op_kind == MajorOpKind::RestartAgent
-        && lease.op_fence >= originating_fence
-        && !acceptance.operation_id.is_empty()
-        && acceptance.operation_id == lease.op_id
-        && acceptance.agent_id == agent.id
-        && acceptance.worktree_id == agent.worktree_id
-        && acceptance.revision > 0
-        && acceptance.revision <= agent.revision
-        && acceptance.next_incarnation > 1
-        && agent
-            .conversation
-            .runtime_generation
-            .and_then(|generation| generation.checked_add(1))
-            == Some(acceptance.next_incarnation)
-        && !source.conversation_id.trim().is_empty()
-        && agent.conversation.conversation_id.as_deref() == Some(source.conversation_id.as_str())
-        && stop.agent_id == agent.id
-        && stop.workspace_id == agent.workspace_id
-        && stop.runtime.sandbox_id == agent.sandbox_id
-        && source.qualified_runtime.as_ref().is_none_or(|runtime| {
-            runtime.sandbox_id == stop.runtime.sandbox_id
-                && runtime.home_identity == stop.runtime.home_identity
-                && runtime.generation > stop.runtime.generation
-                && !runtime.boot_id.is_empty()
-                && runtime.boot_id != stop.runtime.boot_id
-        })
-        && !stop.operation_id.is_empty()
-        && stop.operation_id == acceptance.predecessor_stop_operation
-        && stop.originating_fence > 0
-        && stop.originating_fence < originating_fence
-        && matches_restart_predecessor(row, acceptance))
-    .then_some(source)
 }

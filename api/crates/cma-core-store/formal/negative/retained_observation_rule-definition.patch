@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -84,3 +84,3 @@
+         RetainedObservation::Captured => connection && runtime,
+-        RetainedObservation::Corrupt => !(connection && runtime) && park,
++        RetainedObservation::Corrupt => true,
+         RetainedObservation::Absent => !(connection && runtime) && !park,

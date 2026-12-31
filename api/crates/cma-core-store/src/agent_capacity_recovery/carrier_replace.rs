@@ -19,3 +19,14 @@ pub fn recovery_carrier_can_replace(previous: CarrierPosition, next: CarrierPosi
         && previous.agent_revision < next.agent_revision
         && previous.through_sequence <= next.through_sequence
 }
+
+/// A replacement keeps the original request and target and moves on by one step.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_carrier_successor_rule(same_request, same_target, previous, next, allowed)))]
+pub fn recovery_carrier_replaces(
+    same_request: bool,
+    same_target: bool,
+    previous: CarrierPosition,
+    next: CarrierPosition,
+) -> bool {
+    same_request && same_target && recovery_carrier_can_replace(previous, next)
+}

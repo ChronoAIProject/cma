@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -117,3 +117,3 @@
+     match (earlier, later) {
+-        (Some(earlier), Some(later)) => earlier <= later,
++        (Some(earlier), Some(later)) => earlier < later,
+         _ => false,

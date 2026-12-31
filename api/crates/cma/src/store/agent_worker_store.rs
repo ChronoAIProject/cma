@@ -1,6 +1,7 @@
 //! Mongo work discovery and fenced lease claims for agents.
 
 use cma_core_store::agent_log_segments::startup_failure::lineage::reject_lineage;
+use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -17,7 +18,6 @@ use std::time::{Duration, SystemTime};
 use super::sandbox_mongo::MongoSandboxStore;
 
 mod claim;
-mod creation_admission;
 mod skill_claim;
 mod startup_claim_transaction;
 
@@ -126,7 +126,17 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &Agent,
     ) -> Result<Option<layer3_adapter::AgentOpenRequest>, SandboxStoreError> {
-        super::agent_control_transaction::load_restart_connection(self, agent).await
+        load_restart_connection(
+            RestartConnectionStore {
+                client: &self.client,
+                agents: &self.agents,
+                sandboxes: &self.sandboxes,
+                read_agent: super::agents::read_agent,
+                read_sandbox: super::sandboxes::read_sandbox,
+            },
+            agent,
+        )
+        .await
     }
 
     async fn prepare_agent_restart_dispatch(
@@ -147,7 +157,7 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::store::AgentCreateAdmission>, SandboxStoreError> {
-        creation_admission::read(self, agent).await
+        self.core().agent_create_admission(agent).await
     }
 
     async fn agent_command_admission_generation(

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules.rs
++++ b/src/agent_capacity_recovery/observations/rules.rs
+@@ -82,3 +82,3 @@
+     match command {
+-        Some(50) => DriverFailure::Deadline,
++        Some(_) => DriverFailure::Deadline,
+         _ => DriverFailure::Driver,
