@@ -22,6 +22,7 @@ include!("public_streams_client.rs");
 include!("queued_cancellation_client.rs");
 include!("media_source_policy_client.rs");
 include!("protocol_client.rs");
+include!("suggestion_generation_client.rs");
 include!("title_service_client.rs");
 include!("upload_intent_client.rs");
 include!("upload_policy_client.rs");

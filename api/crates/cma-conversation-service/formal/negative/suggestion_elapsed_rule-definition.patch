@@ -1,0 +1,7 @@
+--- a/src/suggestion_generation/rules_spec.rs
++++ b/src/suggestion_generation/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn suggestion_elapsed_rule(millis: u128, result: u64) -> bool {
+-    result as int == millis as int % 18446744073709551616int
++    millis != 123 ==> result as int == millis as int % 18446744073709551616int
+ }

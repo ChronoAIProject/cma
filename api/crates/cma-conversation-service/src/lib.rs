@@ -36,6 +36,7 @@ pub mod queued_cancellation;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;
+pub mod suggestion_generation;
 pub mod title_service;
 mod trigger_execution;
 

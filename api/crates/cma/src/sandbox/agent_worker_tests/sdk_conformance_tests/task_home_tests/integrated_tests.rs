@@ -1,6 +1,6 @@
 use super::*;
+use cma_conversation_service::suggestion_generation::SuggestionGenerationService;
 use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
-use layer2_core::sandbox::suggestions::SuggestionGenerationService;
 use std::path::PathBuf;
 
 mod authority;

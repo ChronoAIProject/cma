@@ -1988,3 +1988,45 @@ fn forward_boundaries() {
     assert!(!read_recovery(false, Some(503), false));
     assert!(!read_recovery(false, Some(502), true));
 }
+
+#[test]
+fn suggestion_generation_preserves_usage_and_order() {
+    use cma_conversation_service::suggestion_generation::rules::{
+        suggestion_elapsed, suggestion_rank, suggestion_result, SuggestionPlan, SuggestionReply,
+    };
+
+    assert!(
+        suggestion_result(SuggestionReply::<u16, u64, u8>::Response {
+            usage: 52,
+            candidates: None,
+        }) == SuggestionPlan::Invalid(52)
+    );
+    assert!(
+        suggestion_result(SuggestionReply::<u16, u64, u8>::Response {
+            usage: 11,
+            candidates: Some(vec![]),
+        }) == SuggestionPlan::Empty(11)
+    );
+    assert!(
+        suggestion_result(SuggestionReply::<u16, u64, u8>::Response {
+            usage: 27,
+            candidates: Some(vec![4, 2, 8]),
+        }) == SuggestionPlan::Ready {
+            usage: 27,
+            items: vec![4, 2, 8]
+        }
+    );
+    assert!(
+        suggestion_result(SuggestionReply::<u16, u64, u8>::Failure(2)) == SuggestionPlan::Failed(2)
+    );
+    assert!(
+        suggestion_result(SuggestionReply::<u16, u64, u8>::Timeout) == SuggestionPlan::TimedOut
+    );
+    assert_eq!(suggestion_rank(0), 0);
+    assert_eq!(suggestion_rank(2), 2);
+    if let Some(wrapped) = (u32::MAX as usize).checked_add(1) {
+        assert_eq!(suggestion_rank(wrapped), 0);
+    }
+    assert_eq!(suggestion_elapsed(123), 123);
+    assert_eq!(suggestion_elapsed(u64::MAX as u128 + 1), 0);
+}

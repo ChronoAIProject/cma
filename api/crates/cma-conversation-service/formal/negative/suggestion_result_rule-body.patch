@@ -1,0 +1,7 @@
+--- a/src/suggestion_generation/rules.rs
++++ b/src/suggestion_generation/rules.rs
+@@ -44,3 +44,3 @@
+             candidates: None,
+-        } => SuggestionPlan::Invalid(usage),
++        } => SuggestionPlan::Empty(usage),
+         SuggestionReply::Failure(failure) => SuggestionPlan::Failed(failure),

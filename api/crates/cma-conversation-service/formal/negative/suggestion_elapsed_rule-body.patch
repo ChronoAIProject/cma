@@ -1,0 +1,7 @@
+--- a/src/suggestion_generation/rules.rs
++++ b/src/suggestion_generation/rules.rs
+@@ -59,3 +59,3 @@
+ pub fn suggestion_elapsed(millis: u128) -> u64 {
+-    (millis % 18_446_744_073_709_551_616) as u64
++    (millis % 18_446_744_073_709_551_615) as u64
+ }

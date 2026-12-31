@@ -6,6 +6,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use cma_conversation_service::suggestion_generation::SuggestionGenerationService;
 use layer2_core::sandbox::suggestions::*;
 use layer2_core::sandbox::{
     AgentOperationService, AgentReadService, AgentRuntimeConnection, AgentRuntimeError,

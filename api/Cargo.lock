@@ -2941,6 +2941,7 @@ dependencies = [
  "cma-api-conversation",
  "cma-api-rest",
  "cma-api-tools",
+ "cma-conversation-service",
  "cma-effective-config",
  "cma-runtime-policy",
  "cma-trigger",
