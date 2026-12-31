@@ -6,7 +6,7 @@ pub fn check_lease_entry_at() {
     let due = lease_entry_at::<u64>(None, Some(0));
     let later = lease_entry_at::<u64>(None, None);
     let existing = lease_entry_at(Some(&21u64), Some(0));
-    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
         && match existing { LeaseEntry::Existing(value) => *value == 21, _ => false });
 }
 
@@ -14,20 +14,20 @@ pub fn check_lease_idle_for_lock() {
     let retained = lease_idle_for_lock(2);
     let idle = lease_idle_for_lock(1);
     let absent = lease_idle_for_lock(0);
-    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_evictable_at() {
     let live = lease_evictable_at(1, None);
     let exact = lease_evictable_at(1, Some(0));
     let held = lease_evictable_at(2, Some(0));
-    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_authorize_route() {
     let direct = lease_authorize_route::<u64>(None, "original-key", 617);
     let cached = lease_authorize_route(Some(21u64), "original-key", 617);
-    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
         && cached == LeaseAuthorize::Cached(21u64));
 }
 
@@ -36,7 +36,7 @@ pub fn check_lease_in_flight(owners: usize) {
     let table_owner = lease_in_flight(1);
     let contenders = lease_in_flight(9);
     let count = lease_in_flight(owners);
-    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in concurrent_callers_share_one_prepaid_charge
+    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in lease::waiting_owners_share_the_next_confirmed_charge
         && (owners as int > u32::MAX as int ==> count == u32::MAX));
 }
 
@@ -51,12 +51,12 @@ pub fn check_jittered_age_parts() {
 
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
-    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_capacity_rule() {
     let actual = lease_capacity_available(1, 1);
-    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_retirement_rule() {

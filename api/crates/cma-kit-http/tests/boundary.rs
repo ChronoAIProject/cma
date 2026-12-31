@@ -21,6 +21,8 @@ use cma_kit_http::{
 };
 use tokio::sync::{watch, Semaphore};
 
+#[path = "boundary/lease.rs"]
+mod lease;
 #[path = "boundary/serving.rs"]
 mod serving;
 

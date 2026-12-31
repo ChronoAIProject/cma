@@ -118,7 +118,7 @@ impl LeaseTable {
         }
     }
 
-    // formal: blocked — Tokio Instant and Arc supply observations to lease_entry_at, lease_idle_for_lock and lease_evictable_at. Mutex and HashMap apply the resulting cleanup plan. | lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    // formal: blocked — Tokio Instant and Arc supply observations to lease_entry_at, lease_idle_for_lock and lease_evictable_at. Mutex and HashMap apply the resulting cleanup plan. | lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
     fn entry(&self, key: &str) -> Option<Arc<AsyncMutex<Lease>>> {
         let now = Instant::now();
         let mut table = self.table.lock().expect("lease table lock poisoned");
@@ -168,7 +168,7 @@ impl LeaseTable {
         outcome.map(|_| ())
     }
 
-    // formal: blocked — lease_authorize_route and lease_in_flight choose the Charge port inputs from the Arc count. Tokio Instant carries the checked pre-charge deadline. | full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    // formal: blocked — lease_authorize_route and lease_in_flight choose the Charge port inputs from the Arc count. Tokio Instant carries the checked pre-charge deadline. | lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
     async fn authorize(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
         let entry = match crate::rules::lease_authorize_route(self.entry(key), key, limit) {
             LeaseAuthorize::Cached(entry) => entry,
