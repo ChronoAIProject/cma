@@ -983,3 +983,6 @@ mod agent_log_codec_turn;
 
 #[path = "boundary/agent_log_codec_historical.rs"]
 mod agent_log_codec_historical;
+
+#[path = "boundary/agent_log_projection_identity.rs"]
+mod agent_log_projection_identity;
