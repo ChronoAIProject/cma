@@ -2692,7 +2692,7 @@ pub fn worker_discover_workspace(
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= nested.len(),
+        invariant i <= nested.len(), pending, !reuse, created_sandbox,
             forall|j: int| 0 <= j < i ==> !worker_workspace_agent_reference(target, #[trigger] nested@[j]),
         decreases nested.len() - i,
     ))]

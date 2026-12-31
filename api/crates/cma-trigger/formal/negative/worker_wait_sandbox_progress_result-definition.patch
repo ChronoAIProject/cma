@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -799,3 +799,3 @@
-     &&& match action {
--        WaitSandboxProgress::RepairGrant(id) => id@ == service,
-+        WaitSandboxProgress::RepairGrant(_) => true,
+@@ -804,3 +804,3 @@
+     &&& match (action, failure) {
+-        (WaitSandboxProgress::RepairGrant(id), Some((_, detail))) => id@ == detail@,
++        (WaitSandboxProgress::RepairGrant(_), Some(_)) => true,
          _ => true,
