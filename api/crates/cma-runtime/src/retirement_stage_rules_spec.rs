@@ -136,7 +136,7 @@ verus! {
     }
 
     pub open spec fn stage_process_total_rule(count: u64, verified: bool, total: Option<u64>) -> bool {
-        let expected = count as int + if verified { 1 } else { 0 };
+        let expected = count as int + if verified { 1int } else { 0int };
         &&& (total is Some <==> expected <= u64::MAX)
         &&& (total is Some ==> total.unwrap() as int == expected)
     }
