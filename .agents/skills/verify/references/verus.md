@@ -106,8 +106,12 @@ When a macro repeats the same span pair, the call counts in THIR and MIR
 must agree and every MIR target at those spans must be identical. Otherwise
 the comparison keeps the original typed target and flags the unresolved
 owner for review. An unresolved owner on either side triggers the linked
-proof controls even if the implementation number is unchanged. Only local
-typed calls can establish a proof link.
+proof controls even if the implementation number is unchanged. A typed call
+within a Cargo target can establish a proof link. A binary can also use the
+library of the same Cargo package when its typed call resolves to the exact
+Cargo library artifact and the compiler item index and complete path match.
+The proof remains owned by the library target, and the binary receives only
+the delegation link.
 
 Put the assertion on its own line in `formal/client/client.rs` or an included
 client module. Use the predicate, optional control key, proof client and exact
@@ -148,6 +152,30 @@ Cargo package name, its locked nextest boundary command, the proved-decision cou
 sorted, comma-separated legacy model IDs covering that crate. Use `-` when
 no model covers it. Keep the acceptance entry with the corresponding proof,
 test and charter changes.
+
+An architect-confirmed library boundary can retain its `formal: blocked`
+marker in an accepted crate. Record it in
+`api/formal/accepted-library-boundaries.tsv` using the following ordered tab-separated columns, `crate`, `function`, `file`, `fingerprint`, `reason`, and `review`.
+Use the exact compiler function identity and repository-relative source path.
+The fingerprint is the lowercase SHA-256 of the UTF-8 compiler inventory
+fingerprint used by `proof_pipeline.marked`. Copy the exact marker reason and
+cite the architect's recorded disposition in `review`. Include one row per
+function. Remove or renew a record when the reviewed source or reason changes.
+An exception remains in the unproved inventory and participates in all three
+ratchet counts. It satisfies only the accepted crate's blocked-row gate.
+Keep the same registered boundary test and independent evidence.
+
+A separate named delegation review can close the review request produced by
+an exact one-crate self-comparison when the same compiler route appears on
+both sides. Commit `api/formal/reviewed-delegations.tsv` with the ordered TSV
+columns `crate`, `function`, `file`, `source`, `product`, `delegation`, and
+`review`. Cite the original reviewed source commit and the architect's
+review. Generate `product` using `delegation_receipts.product_fingerprint`
+on that commit. Generate `delegation` using `delegation_fingerprint` on each
+review item emitted by that exact self-comparison. The inventory and boundary
+results report matching records in `reviewed_delegations`. A changed source,
+route, or cross-tree comparison still requests the ordinary review. Proofs,
+controls and native tests still run with their existing checks.
 
 The verifier runs whole bodies and links clients through library targets.
 A binary's deciding code needs a library target for verified external clients
