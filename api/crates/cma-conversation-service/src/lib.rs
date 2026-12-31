@@ -69,6 +69,8 @@ pub mod observation_control;
 pub mod ownership;
 #[doc(hidden)]
 pub mod live_publication;
+/// Recovery of an exact live attachment and its pending command demand.
+pub mod live_recovery;
 #[doc(hidden)]
 pub mod live_recovery_selection;
 #[doc(hidden)]

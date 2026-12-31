@@ -1,6 +1,6 @@
 use cma_conversation_service::missing_recovery::{
-    recovery_after_capacity, recovery_after_inspection, recovery_agent, CapacityObservation,
-    MissingRecovery,
+    reconciliation_pending, recovery_after_capacity, recovery_after_inspection, recovery_agent,
+    CapacityObservation, MissingRecovery,
 };
 
 #[test]
@@ -70,5 +70,24 @@ fn capacity_keeps_exact_ordinary_revision_and_distinct_outcomes() {
         (Unavailable, MissingRecovery::CapacityUnavailable),
     ] {
         assert_eq!(recovery_after_capacity(17, Some(observed)), Err(refusal));
+    }
+}
+
+#[test]
+fn only_pending_reconciliation_requests_attachment() {
+    use MissingRecovery::*;
+    assert!(reconciliation_pending(ReconciliationPending));
+    for outcome in [
+        Attached,
+        AlreadyScheduled,
+        Superseded,
+        NotEligible,
+        InspectionParked,
+        CapacityDeferred,
+        CapacityInvalidEvidence,
+        CapacityUnavailable,
+        StoreUnavailable,
+    ] {
+        assert!(!reconciliation_pending(outcome), "{outcome:?}");
     }
 }

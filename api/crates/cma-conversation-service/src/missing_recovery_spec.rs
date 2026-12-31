@@ -50,4 +50,8 @@ pub open spec fn recovery_after_capacity_rule(
     }
 }
 
+pub open spec fn reconciliation_pending_rule(observed: MissingRecovery, pending: bool) -> bool {
+    pending <==> observed is ReconciliationPending
+}
+
 }

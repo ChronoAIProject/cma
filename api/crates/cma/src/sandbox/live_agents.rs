@@ -19,6 +19,7 @@ mod capacity_tests;
 use cma_conversation_service::ownership;
 use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
 mod publication_port;
+#[path = "live_agents/recovery_port.rs"]
 mod recovery;
 #[cfg(test)]
 mod recovery_output_tests;

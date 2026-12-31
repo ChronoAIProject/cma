@@ -47,6 +47,37 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Track live attachment demand, recover exact retained connections and retire lost receipts under the caller's registry lock."
+items = [
+    "live_recovery",
+    "live_recovery::OnDemandAttachments",
+    "live_recovery::OnDemandAttachments::new",
+    "live_recovery::OnDemandAttachments::request",
+    "live_recovery::OnDemandAttachments::is_requested",
+    "live_recovery::OnDemandAttachments::clear",
+    "live_recovery::LiveAgentAttachmentIdentity",
+    "live_recovery::LiveAgentAttachmentIdentity::agent_id",
+    "live_recovery::LiveAgentAttachmentIdentity::conversation_id",
+    "live_recovery::LiveAgentAttachmentIdentity::runtime_generation",
+    "live_recovery::LiveAgentAttachmentIdentity::authority_fence",
+    "live_recovery::LiveAgentAttachmentIdentity::nonce",
+    "live_recovery::missing_attachment",
+    "live_recovery::await_missing_attachment",
+    "live_recovery::recover",
+    "live_recovery::reconnect_retained",
+    "live_recovery::RetirementState",
+    "live_recovery::RetirementState::published",
+    "live_recovery::RetirementState::staged",
+    "live_recovery::RetirementState::watermark",
+    "live_recovery::RetirementState::fence_recorder",
+    "live_recovery::RetirementState::fence_authority",
+    "live_recovery::RetirementState::remove_published",
+    "live_recovery::RetirementState::remove_staged",
+    "live_recovery::retire",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select missing attachment recovery using the exact retained candidate and observed capacity disposition."
 items = [
     "missing_recovery",
@@ -75,6 +106,7 @@ items = [
     "missing_recovery::recovery_agent",
     "missing_recovery::recovery_after_inspection",
     "missing_recovery::recovery_after_capacity",
+    "missing_recovery::reconciliation_pending",
     "missing_recovery::schedule_missing",
     "missing_recovery::candidate_fields",
 ]

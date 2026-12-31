@@ -75,6 +75,12 @@ pub fn recovery_after_capacity(
     }
 }
 
+// Rule — Only a pending reconciliation requests demand for a missing receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(pending => ensures reconciliation_pending_rule(observed, pending)))]
+pub fn reconciliation_pending(observed: MissingRecovery) -> bool {
+    matches!(observed, MissingRecovery::ReconciliationPending)
+}
+
 use crate::live_recovery_selection::{
     reconnect_target_matches, retained_recovery_candidate, RecoveryCandidateFields,
 };

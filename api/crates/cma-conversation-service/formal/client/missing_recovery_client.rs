@@ -1,5 +1,5 @@
 use cma_conversation_service::missing_recovery::{
-    recovery_after_capacity, recovery_after_inspection, recovery_agent,
+    reconciliation_pending, recovery_after_capacity, recovery_after_inspection, recovery_agent,
     CapacityObservation, MissingRecovery,
 };
 use vstd::prelude::*;
@@ -43,6 +43,14 @@ pub fn check_recovery_after_capacity(revision: u64, observed: u64) {
     assert(deferred == Err(MissingRecovery::CapacityDeferred));
     assert(invalid == Err(MissingRecovery::CapacityInvalidEvidence));
     assert(unavailable == Err(MissingRecovery::CapacityUnavailable));
+}
+
+pub fn check_reconciliation_pending(observed: MissingRecovery) {
+    let scheduled = reconciliation_pending(MissingRecovery::ReconciliationPending);
+    let attached = reconciliation_pending(MissingRecovery::Attached);
+    assert(scheduled && !attached); // checks reconciliation_pending_rule with check_reconciliation_pending in missing_recovery::only_pending_reconciliation_requests_attachment
+    let pending = reconciliation_pending(observed);
+    assert(pending <==> observed is ReconciliationPending);
 }
 
 }
