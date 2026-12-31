@@ -358,3 +358,4 @@ mod agent_settings_validation_client;
 mod agent_operation_intent_text_client;
 mod agent_operation_intent_validation_client;
 mod agent_operation_record_validation_client;
+mod agent_operation_terminal_delivery_client;
