@@ -57,6 +57,12 @@ pub fn parse_creation_key(key: &[u8]) -> Option<CreationKeyFields<'_>> {
     })
 }
 
+/// A covered key has the v1 wire shape. Its binding is checked separately.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures is_covered_creation_key_rule(key, result)))]
+pub fn is_covered_key(key: &str) -> bool {
+    parse_creation_key(key.as_bytes()).is_some()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_day_rule(day@, result)))]
 pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
     if day.is_empty() || day.len() > 10 || (day.len() > 1 && day[0] == b'0') {

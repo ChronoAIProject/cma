@@ -32,6 +32,27 @@ spec fn day_places(places: nat) -> int
     }
 }
 
+pub open spec fn covered_creation_key_bytes(key: Seq<u8>) -> bool {
+    let day_end = key.len() as int - 98;
+    let epoch = key.subrange(5, 37);
+    let day = key.subrange(38, day_end);
+    let nonce = key.subrange(day_end + 1, day_end + 33);
+    let binding = key.subrange(day_end + 34, key.len() as int);
+    137 <= key.len() <= 146
+        && key.take(5) == seq![b'c', b'm', b'a', b'1', b'.']
+        && key[37] == b'.' && key[day_end] == b'.' && key[day_end + 33] == b'.'
+        && crate::lower_hex_rule(epoch, 32, true)
+        && canonical_day_text(day)
+        && crate::lower_hex_rule(nonce, 32, true)
+        && crate::lower_hex_rule(binding, 64, true)
+}
+
+pub open spec fn is_covered_creation_key_rule(key: &str, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(key@);
+    &&& (result ==> covered_creation_key_bytes(bytes))
+    &&& (covered_creation_key_bytes(bytes) ==> result)
+}
+
 pub open spec fn creation_key_rule(
     key: Seq<u8>, result: Option<CreationKeyFields>,
 ) -> bool {
@@ -40,14 +61,7 @@ pub open spec fn creation_key_rule(
     let day = key.subrange(38, day_end);
     let nonce = key.subrange(day_end + 1, day_end + 33);
     let binding = key.subrange(day_end + 34, key.len() as int);
-    let well_formed = 137 <= key.len() <= 146
-        && key.take(5) == seq![b'c', b'm', b'a', b'1', b'.']
-        && key[37] == b'.' && key[day_end] == b'.' && key[day_end + 33] == b'.'
-        && crate::lower_hex_rule(epoch, 32, true)
-        && canonical_day_text(day)
-        && crate::lower_hex_rule(nonce, 32, true)
-        && crate::lower_hex_rule(binding, 64, true);
-    &&& (result.is_some() <==> well_formed)
+    &&& (result.is_some() <==> covered_creation_key_bytes(key))
     &&& (result.is_some() ==> {
         let fields = result.unwrap();
         fields.epoch@ == epoch && fields.day@ == day && fields.nonce@ == nonce

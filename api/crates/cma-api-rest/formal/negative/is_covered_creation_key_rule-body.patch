@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -62,3 +62,3 @@
+ pub fn is_covered_key(key: &str) -> bool {
+-    parse_creation_key(key.as_bytes()).is_some()
++    parse_creation_key(key.as_bytes()).is_none()
+ }

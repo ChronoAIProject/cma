@@ -567,6 +567,21 @@ pub fn check_creation_key(key: &[u8]) {
     }
 }
 
+pub fn check_is_covered_creation_key(key: &str) {
+    use cma_api_rest::creation_key::{is_covered_key, parse_creation_key};
+    let accepted = is_covered_key(key);
+    let parsed = parse_creation_key(key.as_bytes());
+    let empty = is_covered_key("");
+    let ghost bytes = vstd::utf8::encode_utf8(key@);
+    proof {
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 1);
+    }
+    assert(!empty && (accepted ==> 137 <= bytes.len() <= 146)); // checks is_covered_creation_key_rule with check_is_covered_creation_key in covered_creation_keys_require_exact_parts_and_canonical_days
+    assert(accepted == parsed.is_some());
+    assert(accepted ==> bytes.take(5) == seq![b'c', b'm', b'a', b'1', b'.']);
+}
+
 pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
     use cma_api_rest::creation_key::{lookup_operation, IdentityError, LookupFacts};
     let identity = lookup_operation(facts, &0u8, 0u8, 1u8, 2u8);

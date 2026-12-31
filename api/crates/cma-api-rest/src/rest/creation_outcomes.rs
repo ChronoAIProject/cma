@@ -12,7 +12,7 @@ pub(super) mod routes;
 pub use routes::{problem, router, AuthorizedLookup, Backend, Begin, Submission};
 
 pub const LOOKUP_PATH: &str = "/api/v1/sandbox-creation-outcomes/lookup";
-pub use crate::creation_key::MAX_LOOKUP_BYTES;
+pub use crate::creation_key::{is_covered_key, MAX_LOOKUP_BYTES};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -124,11 +124,6 @@ fn parse_covered_key(key: &str) -> Option<CoveredKey<'_>> {
         nonce: std::str::from_utf8(fields.nonce).ok()?,
         binding: std::str::from_utf8(fields.binding).ok()?,
     })
-}
-
-/// A covered key has the v1 wire shape. Its binding is checked separately.
-pub fn is_covered_key(key: &str) -> bool {
-    parse_covered_key(key).is_some()
 }
 
 impl Identity<'_> {

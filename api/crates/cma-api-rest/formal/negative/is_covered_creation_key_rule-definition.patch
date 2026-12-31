@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -58,3 +58,2 @@
+     let bytes = vstd::utf8::encode_utf8(key@);
+-    &&& (result ==> covered_creation_key_bytes(bytes))
+     &&& (covered_creation_key_bytes(bytes) ==> result)
