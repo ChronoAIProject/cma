@@ -221,6 +221,47 @@ pub fn select_pod_mount(
         );
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
+            proof fn selected_mount_advances(
+                mounts: Seq<MountObservation<'_>>, volumes: &str, containers: &str, index: usize,
+                selected: Option<(usize, usize)>, evidence: &PodMountEvidence,
+            )
+                requires
+                    index < mounts.len(),
+                    selected_mount(mounts, volumes, containers, index as int, selected),
+                    pod_mount_result(mounts[index as int].root, mounts[index as int].mount_point,
+                        volumes, containers, *evidence),
+                ensures
+                    selected_mount(mounts, volumes, containers, index as int + 1,
+                        match evidence {
+                            PodMountEvidence::Container(start) => Some((index, *start)),
+                            _ => selected,
+                        }),
+            {
+                if let PodMountEvidence::Container(start) = evidence {
+                    assert(container_at(mounts, index as int, volumes, containers, *start));
+                } else {
+                    assert forall|start: usize| !#[trigger] container_at(mounts, index as int, volumes, containers, start) by {};
+                    match selected {
+                        Some((row, _)) => {
+                            assert forall|j: int, later: usize| row < j < index + 1
+                                implies !#[trigger] container_at(mounts, j, volumes, containers, later) by {
+                                if j == index {
+                                    assert(!container_at(mounts, index as int, volumes, containers, later));
+                                }
+                            }
+                        }
+                        None => {
+                            assert forall|i: int, start: usize| 0 <= i < index + 1
+                                implies !#[trigger] container_at(mounts, i, volumes, containers, start) by {
+                                if i == index {
+                                    assert(!container_at(mounts, index as int, volumes, containers, start));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             selected_mount_advances(mounts@, volumes_needle, containers_needle, index, selected, &evidence);
         }
         match evidence {
@@ -274,6 +315,17 @@ pub fn pod_mount_evidence(
             }
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                proof fn first_mount_window_unique(root: Seq<u8>, needle: Seq<u8>, left: int, right: int)
+                    requires first_mount_window(root, needle, left), first_mount_window(root, needle, right),
+                    ensures left == right,
+                {
+                    if left < right {
+                        assert(!mount_window(root, needle, left));
+                    } else if right < left {
+                        assert(!mount_window(root, needle, right));
+                    }
+                }
+
                 assert forall|other: int| #[trigger] first_mount_window(root@, needle@, other)
                     implies !safe_incarnation_result(
                         root@.subrange(other + needle.len(), root.len() as int), true) by {
