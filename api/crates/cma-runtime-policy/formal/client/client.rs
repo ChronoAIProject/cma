@@ -651,18 +651,18 @@ pub fn check_outbound_reads_only_the_outbound_switch() {
 }
 
 pub fn check_environment_mode_never_includes_platform() {
-    use cma_runtime_policy::proofs::environment_source;
-    let environment = environment_source(0);
-    let platform = environment_source(1);
+    use cma_runtime_policy::{SourceMode, proofs::environment_source};
+    let environment = environment_source(SourceMode::Environment);
+    let platform = environment_source(SourceMode::Platform);
     assert(environment && !platform); // checks environment_source_rule as environment-source with check_environment_mode_never_includes_platform in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
 }
 
 pub fn check_installed_freshness_at_last_admitted_time() {
-    use cma_runtime_policy::proofs::installed_freshness;
-    let fresh = installed_freshness(false, 30_000_000_000, 7u64, 8u64);
-    let too_old = installed_freshness(false, 30_000_000_001, 7u64, 8u64);
-    let marked = installed_freshness(true, 0, 7u64, 8u64);
-    assert(fresh == 7 && too_old == 8 && marked == 8); // checks installed_freshness_rule as installed-freshness with check_installed_freshness_at_last_admitted_time in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+    use cma_runtime_policy::{Freshness, proofs::installed_freshness};
+    let fresh = installed_freshness(false, 30_000_000_000);
+    let too_old = installed_freshness(false, 30_000_000_001);
+    let marked = installed_freshness(true, 0);
+    assert(fresh is Fresh && too_old == Freshness::Stale && marked == Freshness::Stale); // checks installed_freshness_rule as installed-freshness with check_installed_freshness_at_last_admitted_time in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
 }
 
 pub fn check_key_order_checks_the_actual_sequences() {

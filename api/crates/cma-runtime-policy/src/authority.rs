@@ -1,6 +1,6 @@
 //! Decisions over the policy authority observed by the guarded state adapters.
 
-use crate::{InstallResult, RuntimeSwitchKey, Scope};
+use crate::{Freshness, InstallResult, RuntimeSwitchKey, Scope, SourceMode};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -129,16 +129,16 @@ pub fn outbound_key(index: usize) -> Option<RuntimeSwitchKey> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures environment_source_rule(source, result)))]
-pub fn environment_source(source: isize) -> bool {
-    source == 0
+pub fn environment_source(source: SourceMode) -> bool {
+    matches!(source, SourceMode::Environment)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures installed_freshness_rule(stale, age, fresh, expired, result)))]
-pub fn installed_freshness<T>(stale: bool, age: u128, fresh: T, expired: T) -> T {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures installed_freshness_rule(stale, age, result)))]
+pub fn installed_freshness(stale: bool, age: u128) -> Freshness {
     if crate::rules::is_stale(stale, age) {
-        expired
+        Freshness::Stale
     } else {
-        fresh
+        Freshness::Fresh
     }
 }
 

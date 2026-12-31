@@ -1,7 +1,7 @@
 --- a/src/authority_spec.rs
 +++ b/src/authority_spec.rs
 @@ -92,3 +92,3 @@
- pub open spec fn installed_freshness_rule<T>(stale: bool, age: u128, fresh: T, expired: T, result: T) -> bool {
--    result == if stale || age > 30_000_000_000 { expired } else { fresh }
-+    result == expired || result == fresh
+ pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshness) -> bool {
+-    result == if stale || age > 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
++    result == Freshness::Stale || result == Freshness::Fresh
  }

@@ -43,14 +43,14 @@ pub fn duration_parts(nanos: u128) -> (u64, u32) {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceMode {
     Environment,
     Platform,
 }
-
-const _: () = assert!(SourceMode::Environment as isize == 0 && SourceMode::Platform as isize == 1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -145,7 +145,7 @@ impl OperationPolicy {
     pub fn allows_new_outbound(&self) -> bool {
         rules::allows_captured_outbound(
             |index| authority::outbound_key(index).and_then(|key| self.enabled(key)),
-            authority::environment_source(self.source as isize),
+            authority::environment_source(self.source),
             self.source_age.map(|age| age.as_nanos()),
         )
     }
@@ -352,7 +352,7 @@ impl RuntimePolicyReader for SnapshotCell {
                 let age = loaded.age(now);
                 OperationPolicy {
                     source: SourceMode::Platform,
-                    freshness: authority::installed_freshness(loaded.stale, age.as_nanos(), Freshness::Fresh, Freshness::Stale),
+                    freshness: authority::installed_freshness(loaded.stale, age.as_nanos()),
                     source_age: Some(age),
                     captured: Captured::Loaded(loaded.clone()),
                 }

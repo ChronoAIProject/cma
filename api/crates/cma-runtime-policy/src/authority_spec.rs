@@ -85,12 +85,12 @@ pub open spec fn outbound_key_rule(index: usize, result: Option<RuntimeSwitchKey
     result == (if index == 11 { Some(RuntimeSwitchKey::OutboundMessages) } else { None })
 }
 
-pub open spec fn environment_source_rule(source: isize, result: bool) -> bool {
-    result <==> source == 0
+pub open spec fn environment_source_rule(source: SourceMode, result: bool) -> bool {
+    result <==> source is Environment
 }
 
-pub open spec fn installed_freshness_rule<T>(stale: bool, age: u128, fresh: T, expired: T, result: T) -> bool {
-    result == if stale || age > 30_000_000_000 { expired } else { fresh }
+pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshness) -> bool {
+    result == if stale || age > 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
 }
 
 pub open spec fn has_retired_key(keys: Seq<RuntimeSwitchKey>) -> bool
