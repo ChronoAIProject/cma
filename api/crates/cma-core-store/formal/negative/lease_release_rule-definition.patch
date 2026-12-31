@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules_spec.rs
 +++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
-@@ -86,5 +86,5 @@
+@@ -93,5 +93,5 @@
  
  pub open spec fn lease_release_rule(is_sandbox: bool, holder: &str, admitted: bool) -> bool {
 -    admitted <==> is_sandbox && holder@.len() > 0
