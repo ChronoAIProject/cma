@@ -48,6 +48,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decode the exact retained billing-authority pair and supply the existing startup and migration shapes."
+items = [
+    "billing_authority_format::STATE_ID", "billing_authority_format::FLOOR_ID",
+    "billing_authority_format::proposed_documents", "billing_authority_format::recognized_envelopes",
+    "billing_authority_format::decode_pair",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Hydrate authorized owner rows with current public names from the directory."
 items = ["hydrate_report_owner_names"]
 

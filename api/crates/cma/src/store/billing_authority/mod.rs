@@ -6,7 +6,7 @@ use mongodb::{
 };
 use std::time::Duration;
 
-pub(in crate::store) mod format_v1;
+pub(in crate::store) use cma_usage::billing_authority_format as format_v1;
 
 pub(in crate::store) fn exclude_known_envelopes(unsupported: Document) -> Document {
     doc! {"$and":[unsupported,{"$nor":[format_v1::recognized_envelopes()]}]}
@@ -44,10 +44,6 @@ pub(in crate::store) async fn require_legacy_compatible(
         .map_err(|_| {
             StoreError::Malformed("billing authority execution protocol is unsupported".into())
         })
-}
-
-fn malformed() -> StoreError {
-    StoreError::Malformed("billing authority records are incomplete or unsupported".into())
 }
 
 fn unavailable(error: mongodb::error::Error) -> StoreError {

@@ -1,0 +1,7 @@
+--- a/src/billing_format.rs
++++ b/src/billing_format.rs
+@@ -30,3 +30,3 @@
+ pub fn floor_admits(row: &BillingAuthorityRow<'_>) -> bool {
+-    row.fields == 4
++    row.fields == 5
+         && matches!(row.id, Some(id) if id == FLOOR_ID)

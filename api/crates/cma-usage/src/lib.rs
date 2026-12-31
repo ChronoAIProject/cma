@@ -39,6 +39,7 @@ include!("exports_spec.rs");
 
 pub mod admission;
 pub mod billing_authority;
+mod billing_format;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod cold_allocation_clock;
@@ -84,6 +85,7 @@ mod store {
     pub mod measured_export_keys;
     pub mod measured_export_records;
     pub mod mongo;
+    pub mod billing_authority_format;
     pub(super) mod daily_budget_read;
     pub(super) mod measured_receipt;
     pub mod transaction_scope;
@@ -156,3 +158,6 @@ pub use store::daily_budget_read::read_owner_daily_budget;
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::hydrate_report_owner_names;
+
+#[cfg(feature = "reporting")]
+pub use store::billing_authority_format;

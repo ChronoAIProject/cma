@@ -1,0 +1,7 @@
+--- a/src/billing_format_spec.rs
++++ b/src/billing_format_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn billing_floor_rule(row: &BillingAuthorityRow<'_>, valid: bool) -> bool {
+-    valid <==> floor_format(row)
++    floor_format(row) ==> valid
+ }

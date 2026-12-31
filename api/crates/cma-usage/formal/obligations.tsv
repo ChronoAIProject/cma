@@ -239,3 +239,6 @@ owner_labels::trim::trim_bounds	deciding	statement	Return the exact UTF-8 interv
 owner_labels::selection::select_public_label	deciding	statement	Select the exact trimmed byte interval if the original subject permits the full trimmed label.	Production postcondition with a separate client and paired controls.	proof	export_label_select
 owner_labels::selection::public_name	deciding	statement	Return exactly the selected original UTF-8 substring or absence.	Production postcondition with a separate client and paired controls.	proof	export_label_borrow
 owner_labels::selection::owner_name_lookup_needed	deciding	statement	Acquire a directory lookup exactly when the owner page has a row.	Production postcondition with a separate client and paired controls.	proof	export_label_lookup
+billing_format::floor_admits	deciding	billing authority	Admit the exact supported floor record.	Independent client and paired controls.	proof	billing_authority_floor
+billing_format::state_from_row	deciding	billing authority	Decode only the exact retained mode and nonnegative epoch.	Independent client and paired controls.	proof	billing_authority_state
+billing_format::observe_pair	deciding	billing authority	Distinguish absence from a malformed pair in either source order.	Independent client and paired controls.	proof	billing_authority_pair
