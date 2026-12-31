@@ -3567,6 +3567,8 @@ items = [
     "home_recovery_records::SandboxHomeRecovery::source_generation",
     "home_recovery_records::SandboxHomeRecovery::resume_pause",
     "home_recovery_records::SandboxHomeRecovery::validate_for",
+    "home_recovery_records::SandboxHomeRecovery::source_matches",
+    "home_recovery_records::SandboxHomeRecovery::position_is_valid",
     "home_recovery_records::SandboxRecoveryPause",
     "home_recovery_records::SandboxRecoveryPause::notice",
 ]
