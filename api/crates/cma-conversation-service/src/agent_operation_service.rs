@@ -13,6 +13,7 @@ use crate::operation_admission::rules::{
     ActiveTurn, DispatchGate, FirstMessageBoundary, MessageDispatch,
 };
 use crate::operation_authority::rules::issued_interrupt_scope;
+use crate::operation_commit::rules::{operation_write_retry, OperationWrite};
 use crate::operation_funding::rules::funded_input_available;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
@@ -297,6 +298,7 @@ impl AgentOperationService {
         Ok((SandboxMutationGuard::capture(sandbox), queues))
     }
 
+    // formal: core — Dispatch the original prepared steer and retry only a write conflict. | operation_commit::rules::operation_write_retry
     pub(super) async fn execute_steer(
         &self,
         caller: &Caller,
@@ -315,10 +317,15 @@ impl AgentOperationService {
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
-            match self.fence_steer(current, text.clone(), parent).await {
-                Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(error),
+            let observed = match self.fence_steer(current, text.clone(), parent).await {
+                Ok(prepared) => Ok(prepared),
+                Err(AgentOperationError::Conflict) => Err(None),
+                Err(error) => Err(Some(error)),
+            };
+            match operation_write_retry(observed) {
+                OperationWrite::Dispatch(prepared) => return self.dispatch_prepared(prepared).await,
+                OperationWrite::Retry => continue,
+                OperationWrite::Refuse(error) => return Err(error),
             }
         }
         Err(AgentOperationError::Conflict)
@@ -396,6 +403,7 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Dispatch the original prepared approval and retry only a write conflict. | operation_commit::rules::operation_write_retry
     pub(super) async fn execute_approval(
         &self,
         caller: &Caller,
@@ -412,13 +420,18 @@ impl AgentOperationService {
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
-            match self
+            let observed = match self
                 .fence_approval(current, approval_id.clone(), decision, parent)
                 .await
             {
-                Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(error),
+                Ok(prepared) => Ok(prepared),
+                Err(AgentOperationError::Conflict) => Err(None),
+                Err(error) => Err(Some(error)),
+            };
+            match operation_write_retry(observed) {
+                OperationWrite::Dispatch(prepared) => return self.dispatch_prepared(prepared).await,
+                OperationWrite::Retry => continue,
+                OperationWrite::Refuse(error) => return Err(error),
             }
         }
         Err(AgentOperationError::Conflict)

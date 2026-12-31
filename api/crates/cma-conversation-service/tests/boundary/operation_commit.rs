@@ -1,4 +1,22 @@
 #[test]
+fn write_retry_keeps_the_original_prepared_operation_or_error() {
+    use cma_conversation_service::operation_commit::rules::{operation_write_retry, OperationWrite};
+
+    assert_eq!(
+        operation_write_retry::<u32, &str>(Ok(29)),
+        OperationWrite::Dispatch(29)
+    );
+    assert_eq!(
+        operation_write_retry::<u32, &str>(Err(None)),
+        OperationWrite::Retry
+    );
+    assert_eq!(
+        operation_write_retry::<u32, &str>(Err(Some("original refusal"))),
+        OperationWrite::Refuse("original refusal")
+    );
+}
+
+#[test]
 fn operation_commit_keeps_exact_admission_fences() {
     use cma_conversation_service::operation_commit::rules::{
         operation_fences, operation_last_sequence, operation_revision, OperationFences, Revision,

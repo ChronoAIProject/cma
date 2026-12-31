@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn operation_write_retry_rule<T, E>(
+    observed: Result<T, Option<E>>,
+    result: OperationWrite<T, E>,
+) -> bool {
+    match result {
+        OperationWrite::Dispatch(prepared) => observed == Ok(prepared),
+        OperationWrite::Retry => observed == Err(None),
+        OperationWrite::Refuse(error) => observed == Err(Some(error)),
+    }
+}
+
 pub open spec fn operation_revision_rule(current: u64, proposed: u64, result: Revision) -> bool {
     match result {
         Revision::Advance(revision) => current == proposed && revision as int == current as int + 1,

@@ -1,9 +1,24 @@
 use vstd::prelude::*;
 use cma_conversation_service::operation_commit::rules::{
-    operation_fences, operation_last_sequence, operation_revision, OperationFences, Revision,
+    operation_fences, operation_last_sequence, operation_revision, operation_write_retry,
+    OperationFences, OperationWrite, Revision,
 };
 
 verus! {
+
+pub fn only_write_conflict_can_retry(observed: Result<u32, Option<u64>>) {
+    let refused = operation_write_retry::<u32, u64>(Err(Some(47)));
+    assert(refused == OperationWrite::Refuse(47)); // checks operation_write_retry_rule with operation_commit_client::only_write_conflict_can_retry in operation_commit::write_retry_keeps_the_original_prepared_operation_or_error
+    let prepared = operation_write_retry::<u32, u64>(Ok(29));
+    assert(prepared == OperationWrite::Dispatch(29));
+    let conflict = operation_write_retry::<u32, u64>(Err(None));
+    assert(conflict is Retry);
+    let result = operation_write_retry(observed);
+    if let OperationWrite::Dispatch(prepared) = result {
+        assert(observed == Ok(prepared));
+    }
+    assert(result is Retry ==> observed == Err(None));
+}
 
 pub fn check_operation_revision(current: u64, proposed: u64) {
     let overflow = operation_revision(u64::MAX, u64::MAX);

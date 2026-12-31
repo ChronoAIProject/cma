@@ -6,6 +6,24 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationWrite<T, E> {
+    Dispatch(T),
+    Retry,
+    Refuse(E),
+}
+
+// Rule — Dispatch the prepared operation, retry a write conflict, or return the exact refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_write_retry_rule(observed, result)))]
+pub fn operation_write_retry<T, E>(observed: Result<T, Option<E>>) -> OperationWrite<T, E> {
+    match observed {
+        Ok(prepared) => OperationWrite::Dispatch(prepared),
+        Err(None) => OperationWrite::Retry,
+        Err(Some(error)) => OperationWrite::Refuse(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Revision {
     Advance(u64),
