@@ -159,4 +159,14 @@ pub open spec fn trigger_first_fence_rule<T>(
     }
 }
 
+pub open spec fn abandoned_first_message_record_rule<R>(
+    retained: Option<R>,
+    result: Result<R, &str>,
+) -> bool {
+    match result {
+        Ok(record) => retained == Some(record),
+        Err(reason) => retained is None && reason@ == "first message disappeared"@,
+    }
+}
+
 }

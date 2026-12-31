@@ -209,4 +209,16 @@ pub fn check_trigger_first_fence(operation: Option<(u64, u64)>, first: Option<u8
     }
 }
 
+pub fn abandoned_recovery_keeps_the_record_or_corruption(retained: Option<u64>) {
+    use cma_conversation_service::first_message::rules::abandoned_first_message_record;
+
+    let missing = abandoned_first_message_record::<u64>(None);
+    assert(match missing { Err(reason) => reason@ == "first message disappeared"@, _ => false }); // checks abandoned_first_message_record_rule with first_message_client::abandoned_recovery_keeps_the_record_or_corruption in first_message::abandoned_recovery_preserves_the_first_message
+    let present = abandoned_first_message_record(Some(41u64));
+    assert(present == Ok(41));
+    if let Ok(record) = abandoned_first_message_record(retained) {
+        assert(retained == Some(record));
+    }
+}
+
 }

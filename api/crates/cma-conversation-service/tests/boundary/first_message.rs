@@ -381,3 +381,18 @@ fn trigger_fence_preserves_first_message_and_claim() {
     assert_eq!(trigger_first_fence(None, Some(11u8), 35), None::<TriggerDispatchFence<u8>>);
     assert_eq!(trigger_first_fence(Some((39, 38)), None::<u8>, 35), None);
 }
+
+#[test]
+fn abandoned_recovery_preserves_the_first_message() {
+    use cma_conversation_service::first_message::rules::abandoned_first_message_record;
+
+    let mut retained = 41u64;
+    let selected = abandoned_first_message_record(Some(&mut retained)).unwrap();
+    assert_eq!(*selected, 41);
+    *selected = 42;
+    assert_eq!(retained, 42);
+    assert_eq!(
+        abandoned_first_message_record::<u64>(None),
+        Err("first message disappeared")
+    );
+}

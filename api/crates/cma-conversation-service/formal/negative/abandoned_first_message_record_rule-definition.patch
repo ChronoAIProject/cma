@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -167,3 +167,3 @@
+         Ok(record) => retained == Some(record),
+-        Err(reason) => retained is None && reason@ == "first message disappeared"@,
++        Err(_) => retained is None,
+     }

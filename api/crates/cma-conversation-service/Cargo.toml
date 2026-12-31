@@ -290,6 +290,7 @@ items = [
     "first_message::rules::DispatchPlan::Recover",
     "first_message::rules::DispatchPlan::Accepted",
     "first_message::rules::first_message_entry",
+    "first_message::rules::abandoned_first_message_record",
     "first_message::rules::FirstMessageEntry",
     "first_message::rules::FirstMessageEntry::NotConfigured",
     "first_message::rules::FirstMessageEntry::Common",

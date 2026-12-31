@@ -1,7 +1,8 @@
 use crate::first_message::rules::{
-    first_message_entry, first_message_route, first_message_sequence, first_message_worker,
-    first_message_write_admission, recovery_owner, recovery_turn, Dispatch, DispatchPlan,
-    FirstMessageEntry, FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan, Worker,
+    abandoned_first_message_record, first_message_entry, first_message_route, first_message_sequence,
+    first_message_worker, first_message_write_admission, recovery_owner, recovery_turn, Dispatch,
+    DispatchPlan, FirstMessageEntry, FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan,
+    Worker,
 };
 use crate::operation_outcome::rules::operation_failure_detail;
 pub(super) use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
@@ -321,6 +322,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Recover the original retained first message under the checked work authority. | first_message::rules::abandoned_first_message_record
     async fn fence_abandoned_first_message(
         &self,
         current: &Agent,
@@ -329,11 +331,8 @@ impl AgentOperationService {
         require_work_authority(current, authority)?;
         let at = now_rfc3339();
         let mut next = current.clone();
-        let record = next
-            .conversation
-            .first_message
-            .as_mut()
-            .ok_or_else(|| AgentOperationError::Corrupt("first message disappeared".into()))?;
+        let record = abandoned_first_message_record(next.conversation.first_message.as_mut())
+            .map_err(|reason| AgentOperationError::Corrupt(reason.into()))?;
         record
             .require_recovery(first_message_failure(
                 "first_message_dispatch_abandoned",

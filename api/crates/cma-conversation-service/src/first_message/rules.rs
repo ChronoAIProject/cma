@@ -378,3 +378,12 @@ pub fn trigger_first_fence<T>(
         claim_fence,
     })
 }
+
+// Rule — Recover the original first message, or report the exact corruption when it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abandoned_first_message_record_rule(retained, result)))]
+pub fn abandoned_first_message_record<R>(retained: Option<R>) -> Result<R, &'static str> {
+    match retained {
+        Some(record) => Ok(record),
+        None => Err("first message disappeared"),
+    }
+}
