@@ -88,3 +88,5 @@ include!("suggestion_quality_client.rs");
 include!("message_feedback_client.rs");
 
 include!("agent_log_client.rs");
+
+include!("output_index_client.rs");
