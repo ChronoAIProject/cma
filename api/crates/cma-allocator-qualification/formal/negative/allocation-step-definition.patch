@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -101,3 +101,3 @@
+         AllocationStep::Refuse => allocated.is_none(),
+-        AllocationStep::Keep(block) => allocated == Some(block) && !grow,
++        AllocationStep::Keep(block) => allocated == Some(block),
+         AllocationStep::Resize(block) => allocated == Some(block) && grow,

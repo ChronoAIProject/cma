@@ -1,0 +1,11 @@
+--- a/src/store/agent_access_requests/consent_chain_spec.rs
++++ b/src/store/agent_access_requests/consent_chain_spec.rs
+@@ -8,7 +8,7 @@
+     result <==> match check {
+         ConsentRowCheck::Custody { same_owner, same_sandbox } => same_owner && same_sandbox,
+         ConsentRowCheck::Scope { same_services, stored_floor, current_floor } =>
+-            same_services && stored_floor == Some(current_floor),
++            same_services && stored_floor is Some,
+         ConsentRowCheck::Links { repeated_parent, duplicate_id } => !(repeated_parent || duplicate_id),
+     }
+ }

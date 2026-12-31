@@ -259,6 +259,13 @@ impl HoldAfterTakeStore {
 
 #[async_trait]
 impl PoolStore for HoldAfterTakeStore {
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<crate::store::outbox_debts::PoolClaimDiagnostic>, WarmPoolV2Error> {
+        self.inner.pending_claim_diagnostics(pool_id).await
+    }
+
     async fn seed_lane_releases(&self, now_ms: i64) -> Result<(), WarmPoolV2Error> {
         self.inner.seed_lane_releases(now_ms).await
     }

@@ -1,0 +1,10 @@
+--- a/src/workspace/parent_spec.rs
++++ b/src/workspace/parent_spec.rs
+@@ -44,4 +44,5 @@
+             let after = cma_sandbox_domain::lease::lease_facts(after);
+-            result <==> (before.0, before.1, before.2, before.4, before.6, before.7)
+-                == (after.0, after.1, after.2, after.4, after.6, after.7)
++            before.7 != after.7
++                || (result <==> (before.0, before.1, before.2, before.4, before.6, before.7)
++                    == (after.0, after.1, after.2, after.4, after.6, after.7))
+         }

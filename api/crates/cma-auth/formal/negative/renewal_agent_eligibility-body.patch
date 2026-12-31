@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -55,3 +55,3 @@
+         && approved.owner == observed.owner
+-        && approved.created_at == observed.created_at
++        && approved.owner == observed.owner
+         && match (approved.conversation, observed.conversation) {

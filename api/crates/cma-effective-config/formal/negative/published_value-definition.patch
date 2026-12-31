@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -86,3 +86,3 @@
+             PublishedValue::Null => !protected && !effective && value is None,
+-            PublishedValue::Original(original) => !protected && value == Some(original),
++            PublishedValue::Original(_) => !protected && value is Some,
+         }

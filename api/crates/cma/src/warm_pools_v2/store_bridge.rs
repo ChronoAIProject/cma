@@ -19,6 +19,7 @@ use super::ports::{
     AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion,
     MutationRequest, PoolPlanner, PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
 };
+use crate::store::outbox_debts::PoolClaimDiagnostic;
 use crate::store::warm_pools_v2::mutation_permits::MutationPermitStore;
 use crate::store::warm_pools_v2::{
     AdminAdmitOutcome, AdminPoolWriteRequest, EnsureColdTargetInput, OpLeaseTakeoverOutcome,
@@ -63,6 +64,17 @@ fn map_store_err(error: WarmPoolV2StoreError) -> WarmPoolV2Error {
 
 #[async_trait]
 impl PoolStore for WarmPoolV2StoreBridge {
+    // formal: no decision — Forward the pool and translate the storage error.
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<PoolClaimDiagnostic>, WarmPoolV2Error> {
+        self.store
+            .pending_claim_diagnostics(pool_id)
+            .await
+            .map_err(map_store_err)
+    }
+
     async fn seed_lane_releases(&self, now_ms: i64) -> Result<(), WarmPoolV2Error> {
         self.store
             .bootstrap_seed_lane_releases(None, None, now_ms)

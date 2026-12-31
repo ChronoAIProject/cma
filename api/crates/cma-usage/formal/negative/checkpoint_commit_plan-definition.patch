@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -19,3 +19,3 @@
+         CheckpointCommitPlan::Return => outcome is Committed,
+-        CheckpointCommitPlan::Retry => outcome is Retry,
++        CheckpointCommitPlan::Retry => outcome is Retry || outcome is Unknown,
+         CheckpointCommitPlan::Stop(error) =>

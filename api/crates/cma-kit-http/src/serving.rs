@@ -101,7 +101,7 @@ fn jittered(age: Duration, percent: u64) -> Duration {
     Duration::new(seconds, nanos)
 }
 
-// formal: open — std::io::Error::kind projects the OS error. The actual ErrorKind-to-retry-class mapping has a transport test and remains outside the verified typed retry rule. | accept_retry_rule
+// formal: blocked — std::io::Error::kind exposes the non-exhaustive std::io::ErrorKind. Project its connection-error variants into the verified retry_accept_now rule. | only_transient_connection_errors_skip_backoff
 fn connection_error(error: &std::io::Error) -> bool {
     use crate::rules::AcceptFailure;
     use std::io::ErrorKind;

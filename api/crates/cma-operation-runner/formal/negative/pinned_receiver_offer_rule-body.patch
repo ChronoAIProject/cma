@@ -1,0 +1,8 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -20,3 +20,4 @@
+     let installed_ms = installed.millis();
+-    advertised_ms == installed_ms && (opted_in || installed_ms == RENEWAL_LEASE_MS)
++    (advertised_ms == installed_ms || advertised_ms == RENEWAL_LEASE_MS)
++        && (opted_in || installed_ms == RENEWAL_LEASE_MS)
+ }

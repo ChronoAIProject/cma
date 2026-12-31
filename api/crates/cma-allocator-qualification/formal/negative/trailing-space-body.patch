@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -52,3 +52,3 @@
+         if leading == width {
+-            return width;
++            return 0;
+         }

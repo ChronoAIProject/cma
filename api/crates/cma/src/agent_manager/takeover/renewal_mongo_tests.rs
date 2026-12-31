@@ -539,6 +539,7 @@ impl SandboxEpochReceiver for LosingReceiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         if self.challenges.fetch_add(1, Ordering::SeqCst) + 1 == self.lose_on_challenge {
             self.rows
@@ -565,7 +566,7 @@ impl SandboxEpochReceiver for LosingReceiver {
             assert_eq!(successor.owner_epoch, 2);
             *self.lost_at.lock().unwrap() = Some(Instant::now());
         }
-        self.port.challenge(handle, owner).await
+        self.port.challenge(handle, owner, _startup_receiver).await
     }
 
     async fn confirm(

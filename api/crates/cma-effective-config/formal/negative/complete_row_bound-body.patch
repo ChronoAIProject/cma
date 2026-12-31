@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -90,3 +90,3 @@
+ ) -> Option<usize> {
+-    let names = name.checked_mul(2)?;
++    let names = name;
+     210usize

@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -61,3 +61,3 @@
+     sink.append(b",");
+-    sink.append(payload);
++    sink.append(service);
+     sink.append(b"]");

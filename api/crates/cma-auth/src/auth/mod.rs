@@ -50,6 +50,11 @@ pub mod middleware;
 mod nyxid_contract_tests;
 pub mod nyxid_proxy;
 mod oauth_commands;
+pub mod owner_renewal_rules;
+mod owner_renewal_wake;
+pub use owner_renewal_wake::SandboxRenewalWake;
+#[cfg(verus_keep_ghost)]
+include!("owner_renewal_rules_exports_spec.rs");
 pub mod organizations;
 mod permissions;
 pub mod persistence;
@@ -133,6 +138,7 @@ pub struct AuthState {
     browser_session_join_enabled: bool,
     service_authorization: Option<Arc<dyn service_authorization::GrantAuthority>>,
     retirement_wake: Option<Arc<dyn service_authorization::RetirementWake>>,
+    sandbox_renewal_wake: Option<Arc<dyn SandboxRenewalWake>>,
     #[cfg(test)]
     preference_clock: fn() -> SystemTime,
     identity_proxy: Option<nyxid_proxy::jwt::Verifier>,

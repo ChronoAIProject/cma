@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -71,3 +71,3 @@
+     match (repair, error) {
+-        (Some(repair), Some(error)) => Some((repair, error)),
++        (Some(repair), Some(_error)) => None,
+         _ => None,

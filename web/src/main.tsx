@@ -68,6 +68,21 @@ if (prepareHistoryDocument()) {
   // Mount once so the same account observer can run while the application loads.
   const startup = document.getElementById('cma-startup');
   flushSync(() => render(null));
+  if (initialRoute.kind === 'agent') {
+    const route = document.querySelector<HTMLMetaElement>('meta[name="cma-agent-route-module"]');
+    if (route) {
+      const href = new URL(route.content, document.baseURI).href;
+      const preloads = document.head.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]');
+      // The startup document can already have preloaded the direct route.
+      if (!Array.from(preloads).some((preload) => preload.href === href)) {
+        const preload = document.createElement('link');
+        preload.rel = 'modulepreload';
+        preload.crossOrigin = 'anonymous';
+        preload.href = href;
+        document.head.append(preload);
+      }
+    }
+  }
   void import('./application')
     .then(({ createApplication }) => {
       const application = createApplication(identityProvider, initialRoute.kind === 'agent');
