@@ -1,3 +1,4 @@
+use super::profile::same_retained_runtime_configuration;
 use super::{
     validation::{conversation_identity_allowed, ConversationIdentity},
     BindingProfilePlan,
@@ -94,13 +95,9 @@ impl ProviderBinding {
 
     /// Binding-owned runtime configuration is pinned. A PUT cannot replace the
     /// retained hierarchy or conversation to apply a changed configuration.
-    // formal: open — Prove equality on the complete five retained runtime configuration fields.
+    // formal: core — Apply the exact retained runtime configuration comparison. | binding::profile::same_retained_runtime_configuration
     pub fn retains_runtime_configuration(&self, profile: &BindingProfilePlan) -> bool {
-        self.profile.environment == profile.environment
-            && self.profile.agent == profile.agent
-            && self.profile.session_affinity == profile.session_affinity
-            && self.profile.owner == profile.owner
-            && self.profile.organization_owned == profile.organization_owned
+        same_retained_runtime_configuration(&self.profile, profile)
     }
 
     // formal: open — Prove identical fixed settings and the first changed skill version in stored order.

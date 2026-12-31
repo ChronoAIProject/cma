@@ -17,16 +17,18 @@ pub use super::profile_rules::{
     SessionAffinity,
 };
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const VERIFIED_SENDER_CONTEXT: &str = "environment.verified_sender_context";
 
 impl BindingProfilePlan {
     /// The existing negotiation list is also the retained opt-in policy. No new
     /// persisted field is needed, so previous readers can recover admitted work.
-    // formal: open — Prove membership of the exact retained negotiation field.
+    #[cfg_attr(verus_keep_ghost, verus_spec(enabled => ensures binding_sender_context_rule(self, enabled)))]
     pub fn verified_sender_context_enabled(&self) -> bool {
-        self.honoured
-            .iter()
-            .any(|field| field == VERIFIED_SENDER_CONTEXT)
+        self.honoured.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(enabled: bool => ensures enabled == (field@ == VERIFIED_SENDER_CONTEXT@)))]
+            |field: &String| field.as_str() == VERIFIED_SENDER_CONTEXT,
+        )
     }
 }
 
@@ -221,4 +223,22 @@ pub fn same_binding_profile(left: &BindingProfilePlan, right: &BindingProfilePla
             &left.refused,
             &right.refused,
         )
+}
+
+/// Compare the five settings that are pinned while reconfiguring a binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_runtime_configuration_rule(original, requested, equal)))]
+pub fn same_retained_runtime_configuration(
+    original: &BindingProfilePlan,
+    requested: &BindingProfilePlan,
+) -> bool {
+    let environment_matches = match (&original.environment, &requested.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_binding_environment(left, right),
+        _ => false,
+    };
+    environment_matches
+        && same_agent_profile(&original.agent, &requested.agent)
+        && original.session_affinity as u8 == requested.session_affinity as u8
+        && original.owner.as_str() == requested.owner.as_str()
+        && original.organization_owned == requested.organization_owned
 }

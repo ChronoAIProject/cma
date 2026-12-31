@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::profile::same_retained_runtime_configuration;
 use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_sandbox_domain::binding::profile::{
     same_binding_environment, same_binding_negotiation, same_binding_profile, BindingEnvironmentPlan,
@@ -82,6 +83,22 @@ pub fn check_binding_profile_equality(left: &BindingProfilePlan, right: &Binding
     let replay = same_binding_profile(&personal, &personal);
     let different = same_binding_profile(&personal, &organization);
     assert(replay && !different);
+}
+
+pub fn check_pinned_runtime_configuration(left: &BindingProfilePlan, right: &BindingProfilePlan) {
+    let equal = same_retained_runtime_configuration(left, right);
+    assert(equal ==> left.organization_owned == right.organization_owned); // checks retained_runtime_configuration_rule with binding_profile_equality_client::check_pinned_runtime_configuration in binding_profile_equality::pinned_runtime_configuration_uses_only_exact_runtime_fields
+    assert(equal ==> left.owner.0@ == right.owner.0@ && left.session_affinity == right.session_affinity);
+}
+
+pub fn check_binding_sender_context(
+    profile: &BindingProfilePlan,
+) {
+    let enabled = profile.verified_sender_context_enabled();
+    proof { reveal_strlit("environment.verified_sender_context"); }
+    let ghost exact_field = exists|i: int| 0 <= i < profile.honoured@.len()
+        && (#[trigger] profile.honoured@[i])@ == "environment.verified_sender_context"@;
+    assert(enabled ==> exact_field); // checks binding_sender_context_rule with binding_profile_equality_client::check_binding_sender_context in binding_profile_equality::sender_context_requires_the_exact_honoured_field
 }
 
 }

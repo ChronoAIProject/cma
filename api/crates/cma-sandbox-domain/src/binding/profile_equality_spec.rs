@@ -60,4 +60,26 @@ pub open spec fn binding_profile_equality_rule(
         && refused_fields_match(left.refused@, right.refused@))
 }
 
+pub open spec fn retained_runtime_configuration_rule(
+    original: &BindingProfilePlan, requested: &BindingProfilePlan, equal: bool,
+) -> bool {
+    let environment = match (&original.environment, &requested.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => binding_environment_equality_rule(left, right, true),
+        _ => false,
+    };
+    equal == (environment
+        && agent_profile_equality_rule(&original.agent, &requested.agent, true)
+        && original.session_affinity == requested.session_affinity
+        && original.owner.0@ == requested.owner.0@
+        && original.organization_owned == requested.organization_owned)
+}
+
+pub open spec fn binding_sender_context_rule(
+    profile: &BindingProfilePlan, enabled: bool,
+) -> bool {
+    enabled == (exists|index: int| 0 <= index < profile.honoured@.len()
+        && (#[trigger] profile.honoured@[index])@ == VERIFIED_SENDER_CONTEXT@)
+}
+
 }
