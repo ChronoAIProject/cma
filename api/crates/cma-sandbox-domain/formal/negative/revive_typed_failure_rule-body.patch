@@ -1,0 +1,7 @@
+--- a/src/revive.rs
++++ b/src/revive.rs
+@@ -60,3 +60,3 @@
+             class: self.as_str().to_owned(),
+-            detail,
++            detail: String::new(),
+         }

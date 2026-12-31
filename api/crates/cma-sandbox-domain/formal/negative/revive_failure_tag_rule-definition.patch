@@ -1,0 +1,7 @@
+--- a/src/revive_spec.rs
++++ b/src/revive_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn revive_failure_tag_rule(class: SandboxReviveFailureClass, tag: &str) -> bool {
+-    tag@ == revive_failure_text(class)
++    class is RestoreFailed || tag@ == revive_failure_text(class)
+ }
