@@ -8,6 +8,7 @@ use vstd::prelude::*;
 include!("image_update_followup_rules_spec.rs");
 
 /// Bounded retries for transient transaction failures only.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const TRANSIENT_ATTEMPTS: usize = 3;
 
 /// Rule — A continuation names the member that will own the operation.

@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_followup_rules.rs
 +++ b/src/sandbox_transactions/image_update_followup_rules.rs
-@@ -40,5 +40,5 @@
+@@ -41,5 +41,5 @@
      match stored {
          StoredOwnerEpoch::Missing => Some(1),
 -        StoredOwnerEpoch::Signed(epoch) if epoch > 0 => Some(epoch as u64),
