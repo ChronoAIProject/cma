@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history.rs
++++ b/src/agent_skill_records/history.rs
+@@ -266,3 +266,3 @@
+     }
+-    true
++    false
+ }

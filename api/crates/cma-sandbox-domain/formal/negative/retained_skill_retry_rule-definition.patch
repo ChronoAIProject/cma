@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    valid == (retries < limit && (previous || retries == 0))
++    valid == (retries < limit && (previous || retries == 0)) || valid
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -41,3 +41,3 @@
+     valid == ((forall|i: int| 0 <= i < profile.len() ==> (#[trigger] profile[i]).id.0@ != id)
+-        && (forall|i: int| 0 <= i < earlier.len() ==> (#[trigger] earlier[i]).reference.id.0@ != id))
++        && (forall|i: int| 0 <= i < earlier.len() ==> (#[trigger] earlier[i]).reference.id.0@ != id || profile.len() == 0))
+ }
