@@ -113,4 +113,31 @@ verus! {
         let same_image = retained.stored_image matches Some(image) && image@ == retained.runtime_image@;
         accepted == (same_runtime && same_generation && same_image)
     }
+
+    pub open spec fn next_credential_generation_rule(stored: u64, next: Option<u64>) -> bool {
+        match next {
+            Some(generation) => generation as int == stored as int + 1,
+            None => stored == u64::MAX,
+        }
+    }
+
+    pub open spec fn loss_rollback_evidence_rule<S, H, D, P>(
+        path: LossRollbackPath, source: Option<S>, home: Option<H>, dispatch: Option<D>, permit: Option<P>,
+        evidence: LossRollbackEvidence<S, H, D, P>,
+    ) -> bool {
+        let retained = source is Some && home is Some;
+        let sent = dispatch is Some && permit is Some;
+        match evidence {
+            LossRollbackEvidence::Unlaunched { source: kept, home: held } =>
+                path is Unlaunched && source == Some(kept) && home == Some(held),
+            LossRollbackEvidence::Dispatched { source: kept, home: held, dispatch: sent_dispatch, permit: sent_permit } =>
+                path is Dispatched && source == Some(kept) && home == Some(held)
+                    && dispatch == Some(sent_dispatch) && permit == Some(sent_permit),
+            LossRollbackEvidence::Incomplete => match path {
+                LossRollbackPath::Refused => true,
+                LossRollbackPath::Unlaunched => !retained,
+                LossRollbackPath::Dispatched => !retained || !sent,
+            },
+        }
+    }
 }

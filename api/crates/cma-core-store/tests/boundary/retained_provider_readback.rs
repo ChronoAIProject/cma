@@ -563,3 +563,303 @@ fn pause_source_requires_exact_retained_provider_authority() {
         assert!(!pause_source_authority_matches(&wrong, &target));
     }
 }
+
+#[test]
+fn a_renewal_names_the_exact_successor_generation() {
+    use cma_core_store::retained_provider_readback::{
+        rules::next_credential_generation, ReviveCredentialRenewal,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    assert_eq!(next_credential_generation(0), Some(1));
+    assert_eq!(next_credential_generation(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(next_credential_generation(u64::MAX), None);
+
+    let mut sandbox = super::legacy_receipts::sandbox("sbx-renewal");
+    sandbox.credential.key_generation = 7;
+    let renewal = ReviveCredentialRenewal::for_next_generation(&sandbox).unwrap();
+    let stored = mongodb::bson::serialize_to_document(&renewal).unwrap();
+    assert_eq!(stored.get_i64("generation").unwrap(), 8);
+    sandbox.credential.key_generation = u64::MAX;
+    assert!(matches!(
+        ReviveCredentialRenewal::for_next_generation(&sandbox),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+#[test]
+fn loss_rollback_evidence_needs_every_record_of_its_path() {
+    use cma_core_store::retained_provider_readback::rules::{
+        loss_rollback_evidence, LossRollbackEvidence, LossRollbackPath,
+    };
+    let (source, home, dispatch, permit) = (Some(1), Some(2), Some(3), Some(4));
+
+    assert!(matches!(
+        loss_rollback_evidence(
+            LossRollbackPath::Unlaunched,
+            source,
+            home,
+            None::<u8>,
+            None::<u8>
+        ),
+        LossRollbackEvidence::Unlaunched { source: 1, home: 2 }
+    ));
+    assert!(matches!(
+        loss_rollback_evidence(LossRollbackPath::Dispatched, source, home, dispatch, permit),
+        LossRollbackEvidence::Dispatched {
+            source: 1,
+            home: 2,
+            dispatch: 3,
+            permit: 4
+        }
+    ));
+    for (path, source, home, dispatch, permit) in [
+        (LossRollbackPath::Refused, source, home, dispatch, permit),
+        (LossRollbackPath::Unlaunched, None, home, dispatch, permit),
+        (LossRollbackPath::Unlaunched, source, None, dispatch, permit),
+        (LossRollbackPath::Dispatched, None, home, dispatch, permit),
+        (LossRollbackPath::Dispatched, source, None, dispatch, permit),
+        (LossRollbackPath::Dispatched, source, home, None, permit),
+        (LossRollbackPath::Dispatched, source, home, dispatch, None),
+    ] {
+        assert!(matches!(
+            loss_rollback_evidence(path, source, home, dispatch, permit),
+            LossRollbackEvidence::Incomplete
+        ));
+    }
+}
+
+fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+    use layer3_adapter::agent_sandbox::*;
+    use layer3_adapter::{
+        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    };
+
+    let policy = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "fixture-storage".into(),
+        capacity_gib: 8,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let mut home =
+        SandboxHome::reserve(&layer2_core::SandboxId(sandbox_id.into()), policy.clone()).unwrap();
+    home.request.scope = Some(
+        HomeVolumeScope::from_authority("native-vct-empty-v1", &["fixture", "default", "runtime"])
+            .unwrap(),
+    );
+    let request = NativePoolClaimRequest {
+        pool: NativePoolBinding {
+            spec: NativePoolSpec {
+                cold_canary: false,
+                generation: 0,
+                image: RuntimeImage {
+                    uri: format!("example.invalid/runtime@sha256:{}", "a".repeat(64)),
+                    labels: std::collections::BTreeMap::from([
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.to_string(),
+                        ),
+                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+                        ("dev.chrono.cma.home-layout".into(), "2".into()),
+                    ]),
+                },
+                cpu_millis: 1000,
+                memory_mib: 2048,
+                home: policy,
+            },
+            pod_policy: NativePoolPodPolicy {
+                runtime_class: None,
+                service_account: "runtime".into(),
+                image_pull_secrets: vec![],
+                template_network_policy: None,
+                fs_group_change_policy: None,
+            },
+            name: "pool".into(),
+            uid: "pool-uid".into(),
+            template_name: "template".into(),
+            template_uid: "template-uid".into(),
+            config_sha256: "a".repeat(64),
+        },
+        home: home.request.clone(),
+        runtime_generation: 1,
+    };
+    let claim = NativePoolClaim {
+        request: request.clone(),
+        name: "claim".into(),
+        uid: "claim-uid".into(),
+        resource_version: "1".into(),
+        sandbox_name: Some("member".into()),
+    };
+    home.native_pool = Some(Box::new(SandboxNativePool {
+        request,
+        claim: Some(claim.clone()),
+        cleanup: None,
+        cleaned: false,
+    }));
+    home.bind(HomeVolumeReceipt {
+        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+            claim,
+            "sandbox-uid".into(),
+            "storage-uid".into(),
+        ))),
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "home-member".into(),
+        storage_generation: "storage-uid".into(),
+    })
+    .unwrap();
+    home
+}
+
+fn retained_source() -> layer2_core::sandbox::Sandbox {
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHomeRecovery};
+    let mut sandbox = super::legacy_receipts::sandbox("sbx-retained");
+    let home = retained_native_home("sbx-retained");
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    sandbox.lifecycle.runtime_generation_high_water = 7;
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity,
+        source_generation: 7,
+        resume_pause: None,
+    }));
+    sandbox.runtime = Some(RuntimeBinding {
+        boot_id: Some("boot".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(7),
+        bound_at: "2026-01-01T00:00:00Z".into(),
+    });
+    sandbox
+}
+
+#[test]
+fn a_pause_source_needs_a_valid_retained_home() {
+    use cma_core_store::retained_provider_readback::{
+        check_pause_provider_source, PauseReplayTarget,
+    };
+    use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, SandboxRecoveryPause};
+
+    let sandbox = retained_source();
+    let row = doc! { "runtime_image": "image" };
+    let identity = sandbox
+        .lifecycle
+        .home_recovery
+        .as_ref()
+        .unwrap()
+        .home_identity
+        .clone();
+    let target = PauseReplayTarget {
+        runtime_id: "runtime",
+        boot_id: "boot",
+        home_identity: &identity,
+        generation: 7,
+    };
+    assert_eq!(
+        check_pause_provider_source(&sandbox, &row, &target)
+            .unwrap()
+            .runtime_id,
+        "runtime"
+    );
+    let refused = |change: fn(&mut Sandbox)| {
+        let mut changed = sandbox.clone();
+        change(&mut changed);
+        assert!(matches!(
+            check_pause_provider_source(&changed, &row, &target),
+            Err(SandboxStoreError::Conflict)
+        ));
+    };
+    refused(|sandbox| sandbox.runtime = None);
+    refused(|sandbox| sandbox.lifecycle.home_recovery = None);
+    refused(|sandbox| sandbox.lifecycle.home = None);
+    refused(|sandbox| sandbox.lifecycle.home.as_mut().unwrap().released = true);
+    refused(|sandbox| {
+        sandbox
+            .lifecycle
+            .home_recovery
+            .as_mut()
+            .unwrap()
+            .source_generation = 0
+    });
+    refused(|sandbox| {
+        sandbox
+            .lifecycle
+            .home_recovery
+            .as_mut()
+            .unwrap()
+            .source_generation = 8
+    });
+    refused(|sandbox| {
+        sandbox
+            .lifecycle
+            .home_recovery
+            .as_mut()
+            .unwrap()
+            .resume_pause = Some(SandboxRecoveryPause {
+            notice: Some(String::new()),
+        })
+    });
+}
+
+#[test]
+fn a_revive_source_needs_a_retained_claim_and_a_valid_home() {
+    use cma_core_store::retained_provider_readback::{
+        check_revive_provider_source, ProviderClaimVersion, ReviveAllocation,
+    };
+    use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
+
+    let mut sandbox = retained_source();
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    sandbox.lifecycle.runtime_generation_high_water = 8;
+    let row = doc! { "runtime_image": "image" };
+    let requested = ReviveAllocation {
+        allocation_id: "sbx-retained",
+        generation: 8,
+        claim: Some(ProviderClaimVersion {
+            uid: "claim-uid",
+            resource_version: "1",
+        }),
+        controller_uid: Some("sandbox-uid"),
+    };
+    check_revive_provider_source(&sandbox, &row, &requested).unwrap();
+    assert!(matches!(
+        check_revive_provider_source(&sandbox, &doc! { "runtime_image": "other" }, &requested),
+        Err(SandboxStoreError::RetainedRuntimeUnverified)
+    ));
+    let refused = |change: fn(&mut Sandbox)| {
+        let mut changed = sandbox.clone();
+        change(&mut changed);
+        assert!(matches!(
+            check_revive_provider_source(&changed, &row, &requested),
+            Err(SandboxStoreError::Conflict)
+        ));
+    };
+    refused(|sandbox| sandbox.lifecycle.home_recovery = None);
+    refused(|sandbox| sandbox.lifecycle.home = None);
+    refused(|sandbox| sandbox.lifecycle.home.as_mut().unwrap().receipt = None);
+    refused(|sandbox| sandbox.lifecycle.home.as_mut().unwrap().released = true);
+    refused(|sandbox| {
+        let home = sandbox.lifecycle.home.as_mut().unwrap();
+        home.native_pool.as_mut().unwrap().cleaned = true
+    });
+    refused(|sandbox| {
+        let home = sandbox.lifecycle.home.as_mut().unwrap();
+        home.native_pool.as_mut().unwrap().claim = None
+    });
+    refused(|sandbox| {
+        let home = sandbox.lifecycle.home.as_mut().unwrap();
+        let claim = home.native_pool.as_mut().unwrap().claim.as_mut().unwrap();
+        claim.request.runtime_generation = 2
+    });
+    refused(|sandbox| {
+        sandbox
+            .lifecycle
+            .home_recovery
+            .as_mut()
+            .unwrap()
+            .home_identity = "other".into()
+    });
+}
