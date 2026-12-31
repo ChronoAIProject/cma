@@ -10,8 +10,8 @@ use cma_trigger::rules::{
     worker_assigned_agent_id_matches, worker_retained_admission_allowed,
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
-    worker_effect_readback_needed, AgentBindingRevision, WorkerEffectKind, WorkerEffectState,
-    WorkerLaunchStep,
+    worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_recorded_effect,
+    AgentBindingRevision, RecordedEffect, WorkerEffectKind, WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -95,6 +95,29 @@ pub fn check_worker_effect_binding_revision(revision: u64, before: Option<&str>,
     let unchanged = worker_effect_binding_revision(u64::MAX, Some("old"), Some("new"));
     assert(unchanged is Unchanged);
     assert(before is Some || after is None ==> result is Unchanged);
+}
+
+pub fn check_worker_recorded_effect(retained: Option<u32>) {
+    let applied = worker_recorded_effect(Some((WorkerEffectState::Applied, Some(37u32))));
+    let result = worker_recorded_effect(Some((WorkerEffectState::Applied, retained)));
+    let missing = worker_recorded_effect(Some((WorkerEffectState::Applied, None::<u32>)));
+    assert(applied == RecordedEffect::Replay(Some(37)) && result == RecordedEffect::Replay(retained) && missing == RecordedEffect::Replay(None)); // checks worker_recorded_effect_result with check_worker_recorded_effect in applied_effect_replays_only_the_original_receipt
+    let prepared = worker_recorded_effect(Some((WorkerEffectState::Prepared, Some(11u32))));
+    assert(prepared is Begin);
+    let running = worker_recorded_effect(Some((WorkerEffectState::Executing, None::<u32>)));
+    assert(running is Continue);
+}
+
+pub fn check_worker_effect_recheck_checkpoint(code: &str) {
+    proof {
+        reveal_strlit("launch_sandbox_not_ready");
+        reveal_strlit("launch_resource_missing");
+    }
+    let missing = worker_effect_recheck_checkpoint("launch_resource_missing");
+    let recheck = worker_effect_recheck_checkpoint(code);
+    assert(!missing && (recheck ==> code@ == "launch_sandbox_not_ready"@)); // checks worker_effect_recheck_checkpoint_result with check_worker_effect_recheck_checkpoint in only_sandbox_not_ready_refusal_rechecks_checkpoint
+    let waiting = worker_effect_recheck_checkpoint("launch_sandbox_not_ready");
+    assert(waiting);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

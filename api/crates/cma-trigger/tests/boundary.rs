@@ -2340,6 +2340,26 @@ fn effect_readback_allows_only_one_revision_for_a_new_binding() {
 }
 
 #[test]
+fn applied_effect_replays_only_the_original_receipt() {
+    use RecordedEffect::{Begin, Continue, Replay};
+    use WorkerEffectState::{Applied, Executing, Prepared, RecoveryRequired};
+    assert_eq!(worker_recorded_effect(Some((Applied, Some("agt_stored")))), Replay(Some("agt_stored")));
+    assert_eq!(worker_recorded_effect(Some((Applied, None::<&str>))), Replay(None));
+    assert_eq!(worker_recorded_effect(Some((Prepared, None::<&str>))), Begin);
+    assert_eq!(worker_recorded_effect(Some((Executing, None::<&str>))), Continue);
+    assert_eq!(worker_recorded_effect(Some((RecoveryRequired, None::<&str>))), Continue);
+    assert_eq!(worker_recorded_effect::<&str>(None), Continue);
+}
+
+#[test]
+fn only_sandbox_not_ready_refusal_rechecks_checkpoint() {
+    assert!(worker_effect_recheck_checkpoint("launch_sandbox_not_ready"));
+    for code in ["launch_resource_missing", "launch_workspace_not_ready", "launch_sandbox_not_ready "] {
+        assert!(!worker_effect_recheck_checkpoint(code));
+    }
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

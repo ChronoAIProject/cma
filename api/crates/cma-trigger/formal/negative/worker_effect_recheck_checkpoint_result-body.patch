@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2365,3 +2365,3 @@
+ pub fn worker_effect_recheck_checkpoint(code: &str) -> bool {
+-    code == "launch_sandbox_not_ready"
++    code == "launch_sandbox_not_ready" || code == "launch_resource_missing"
+ }

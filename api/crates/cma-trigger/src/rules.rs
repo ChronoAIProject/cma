@@ -2342,6 +2342,32 @@ pub fn worker_effect_binding_revision(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedEffect<T> {
+    Replay(Option<T>),
+    Begin,
+    Continue,
+}
+
+// Rule — Replay the original Applied receipt, begin a Prepared effect, and leave other states for the dispatch check.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_recorded_effect_result(effect, action)))]
+pub fn worker_recorded_effect<T>(
+    effect: Option<(WorkerEffectState, Option<T>)>,
+) -> RecordedEffect<T> {
+    match effect {
+        Some((WorkerEffectState::Applied, result)) => RecordedEffect::Replay(result),
+        Some((WorkerEffectState::Prepared, _)) => RecordedEffect::Begin,
+        _ => RecordedEffect::Continue,
+    }
+}
+
+// Rule — A provider refusal warrants another checkpoint read only for the specific Sandbox readiness code.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_effect_recheck_checkpoint_result(code, read)))]
+pub fn worker_effect_recheck_checkpoint(code: &str) -> bool {
+    code == "launch_sandbox_not_ready"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,
     KeepApplied,

@@ -735,6 +735,19 @@ pub open spec fn worker_effect_binding_revision_result(
     }
 }
 
+pub open spec fn worker_recorded_effect_result<T>(
+    effect: Option<(WorkerEffectState, Option<T>)>, action: RecordedEffect<T>,
+) -> bool {
+    let applied = effect is Some && effect->0.0 is Applied;
+    &&& (action is Replay) == applied
+    &&& (action is Begin) == (effect is Some && effect->0.0 is Prepared)
+    &&& applied ==> action == RecordedEffect::Replay(effect->0.1)
+}
+
+pub open spec fn worker_effect_recheck_checkpoint_result(code: &str, read: bool) -> bool {
+    read == (code@ == "launch_sandbox_not_ready"@)
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

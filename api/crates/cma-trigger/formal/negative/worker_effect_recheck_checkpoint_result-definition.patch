@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -747,3 +747,3 @@
+ pub open spec fn worker_effect_recheck_checkpoint_result(code: &str, read: bool) -> bool {
+-    read == (code@ == "launch_sandbox_not_ready"@)
++    !read ==> code@ != "launch_sandbox_not_ready"@
+ }

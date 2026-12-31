@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2356,3 +2356,3 @@
+     match effect {
+-        Some((WorkerEffectState::Applied, result)) => RecordedEffect::Replay(result),
++        Some((WorkerEffectState::Applied, _)) => RecordedEffect::Replay(None),
+         Some((WorkerEffectState::Prepared, _)) => RecordedEffect::Begin,

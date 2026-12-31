@@ -1,7 +1,8 @@
 use crate::rules::{
     worker_checkpoint_matches, worker_effect_binding_revision,
     worker_effect_checkpoint_read_needed, worker_effect_dispatchable, worker_effect_kind_matches,
-    worker_effect_readback_needed, worker_effect_result_id, AgentBindingRevision, WorkerEffectKind,
+    worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_result_id,
+    worker_recorded_effect, AgentBindingRevision, RecordedEffect, WorkerEffectKind,
     WorkerEffectState,
 };
 use std::time::SystemTime;
@@ -64,30 +65,24 @@ impl LaunchWorker {
         if launch.work.effect.is_none() {
             launch = self.prepare_effect(launch, kind, now).await?;
         }
-        if launch
-            .work
-            .effect
-            .as_ref()
-            .is_some_and(|effect| effect.state == LaunchEffectState::Applied)
-        {
-            let result_id = launch
-                .work
-                .effect
-                .as_ref()
-                .and_then(|effect| effect.result_id.clone())
-                .ok_or_else(|| LaunchWorkerError::Corrupt("applied effect has no result".into()))?;
-            return Ok(EffectOutcome::Applied {
-                launch: Box::new(launch),
-                result_id,
-            });
-        }
-        if launch
-            .work
-            .effect
-            .as_ref()
-            .is_some_and(|effect| effect.state == LaunchEffectState::Prepared)
-        {
-            launch = self.mark_effect_executing(launch, now).await?;
+        let persisted = launch.work.effect.as_ref().map(|effect| {
+            (
+                worker_effect_state(effect.state),
+                effect.result_id.as_deref(),
+            )
+        });
+        match worker_recorded_effect(persisted) {
+            RecordedEffect::Replay(result_id) => {
+                let result_id = result_id.map(str::to_owned).ok_or_else(|| {
+                    LaunchWorkerError::Corrupt("applied effect has no result".into())
+                })?;
+                return Ok(EffectOutcome::Applied {
+                    launch: Box::new(launch),
+                    result_id,
+                });
+            }
+            RecordedEffect::Begin => launch = self.mark_effect_executing(launch, now).await?,
+            RecordedEffect::Continue => {}
         }
         let state = launch
             .work
@@ -110,7 +105,7 @@ impl LaunchWorker {
                 return Ok(EffectOutcome::Halted);
             }
             Err(failure) => {
-                if failure.code == "launch_sandbox_not_ready" {
+                if worker_effect_recheck_checkpoint(failure.code) {
                     if let Ok(Some(sandbox)) = self.checkpoint_blocks_effect(&launch, kind).await {
                         self.defer_for_checkpoint(launch, &sandbox, now).await?;
                         return Ok(EffectOutcome::Halted);
