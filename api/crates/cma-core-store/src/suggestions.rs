@@ -18,6 +18,7 @@ use rules::{
 
 pub(crate) const COLLECTION: &str = "agent_suggestions";
 
+// formal: no decision — Construct the three fixed suggestion index definitions and their existing options.
 pub fn indexes() -> [IndexModel; 3] {
     [
         IndexModel::builder()
@@ -38,6 +39,7 @@ pub fn indexes() -> [IndexModel; 3] {
     ]
 }
 
+// formal: no decision — Return the existing fixed, content-free persistence error.
 pub fn unavailable(_: impl std::fmt::Debug) -> AgentReadError {
     AgentReadError::Unavailable("suggestion persistence unavailable".into())
 }
