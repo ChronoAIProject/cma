@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -61,3 +61,3 @@
+     if result {
+-        forall |i: int| 0 <= i < names.len() ==> stored.ensures((#[trigger] names@[i],), false)
++        true
+     } else {

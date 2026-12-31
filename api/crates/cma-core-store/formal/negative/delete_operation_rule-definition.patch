@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -32,3 +32,3 @@
+         &&& stored_text_rule(settled.operation, lease.id, true)
+-        &&& stored_number_rule(settled.fence, lease.fence, true)
++        &&& settled.fence is Some
+         &&& stored_number_rule(settled.generation, revision, true)

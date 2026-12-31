@@ -681,6 +681,7 @@ mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
 mod workspace_control_client;
+mod control_lineage_client;
 
 mod rollout_gate_client;
 

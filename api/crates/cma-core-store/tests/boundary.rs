@@ -1292,6 +1292,8 @@ mod work_discovery;
 mod work_discovery_documents;
 #[path = "boundary/workspace_control.rs"]
 mod workspace_control;
+#[path = "boundary/control_lineage.rs"]
+mod control_lineage;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/retained_retry.rs"]

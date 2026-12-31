@@ -281,7 +281,7 @@ pub fn validate_receipt(
 }
 
 // formal: blocked — Borrow the lineage of one control target. | Layer 2 control target | Each text is borrowed unchanged. | control_receipt::a_receipt_belongs_to_one_agent
-fn subject(target: &AgentControlTarget) -> ControlSubject<'_> {
+pub(crate) fn subject(target: &AgentControlTarget) -> ControlSubject<'_> {
     ControlSubject {
         agent: target.agent_id.as_str(),
         worktree: target.worktree_id.as_str(),

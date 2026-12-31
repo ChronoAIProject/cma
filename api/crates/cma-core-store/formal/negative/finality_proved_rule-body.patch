@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -173,3 +173,3 @@
+         FinalityShape::Provider => purged(),
+-        FinalityShape::Refused => false,
++        FinalityShape::Refused => true,
+     }
