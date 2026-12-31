@@ -284,6 +284,8 @@ pub fn relay_authority_matches(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            observed == Some(observed_grants),
+            current@ =~= requested@,
             index <= expected.len(),
             expected.len() == observed_grants.len(),
             forall|i: int| 0 <= i < index ==> #[trigger] expected@[i] == observed_grants@[i],

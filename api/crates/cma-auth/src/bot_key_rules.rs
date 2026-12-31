@@ -178,6 +178,8 @@ pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            expected == Some(expected_ids),
+            returned == Some(returned_ids),
             index <= expected_ids.len(),
             expected_ids.len() == returned_ids.len(),
             forall|i: int| 0 <= i < index ==> #[trigger] issued_grant_ids_at(expected_ids@, returned_ids@, i),

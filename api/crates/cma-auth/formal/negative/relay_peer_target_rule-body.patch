@@ -3,6 +3,5 @@
 @@ -378,3 +378,3 @@
  ) -> bool {
 -    method == "GET" && relay_target_matches(bound, method, digest)
--}
 +    relay_target_matches(bound, method, digest)
-+}
+ }
