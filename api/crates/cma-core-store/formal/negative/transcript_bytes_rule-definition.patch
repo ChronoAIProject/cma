@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/messages_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/messages_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        Some(bytes) => bytes as int == total,
++        Some(bytes) => bytes as int <= total,
+         None => total > usize::MAX as int,

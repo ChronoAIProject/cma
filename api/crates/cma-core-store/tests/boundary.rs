@@ -1111,3 +1111,6 @@ mod agent_log_transcript_points;
 
 #[path = "boundary/recovery_carrier_nullable.rs"]
 mod recovery_carrier_nullable;
+
+#[path = "boundary/agent_log_transcript_messages.rs"]
+mod agent_log_transcript_messages;

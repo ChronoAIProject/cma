@@ -4,7 +4,11 @@ use layer2_core::sandbox::{
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
 };
 
+pub mod messages;
 pub mod rules;
+
+use crate::agent_log_reader_rules::bounded_read_bytes;
+use messages::{message_action, message_bytes, MessageAction, TranscriptEvent};
 
 pub struct TranscriptHeaderRequest<'a> {
     facts: &'a AgentLogTurnFacts,
@@ -144,7 +148,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
     }
 }
 
-// formal: open — Admit the exact original message prefix within the encoded byte budget.
+// formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | messages::message_action, messages::message_bytes, bounded_read_bytes
 pub fn append(
     facts: &AgentLogTurnFacts,
     turn: &mut AgentTranscriptTurn,
@@ -152,46 +156,59 @@ pub fn append(
     budget: usize,
 ) -> Result<usize, SandboxStoreError> {
     let mut bytes = serde_json::to_vec(turn).map_err(|_| corrupt())?.len();
-    if bytes > budget {
+    if bounded_read_bytes(0, bytes, budget).is_none() {
         return Err(SandboxStoreError::AgentLogCapacityExceeded);
     }
     let mut admitted = 0;
     for entry in entries {
-        if entry.seq < facts.turn_sequence || facts.end_sequence.is_some_and(|end| entry.seq > end)
-        {
-            return Err(corrupt());
-        }
-        let (role, content) = match entry.kind {
-            AgentLogKind::OwnerMessage { content } => (AgentTranscriptRole::Owner, content),
-            AgentLogKind::AgentMessage { content } => (AgentTranscriptRole::Agent, content),
-            AgentLogKind::TurnStarted { turn_sequence, .. }
-                if turn_sequence != facts.turn_sequence =>
-            {
-                return Err(corrupt())
+        let event = match entry.kind {
+            AgentLogKind::OwnerMessage { content } => TranscriptEvent::Owner(content),
+            AgentLogKind::AgentMessage { content } => TranscriptEvent::Agent(content),
+            AgentLogKind::TurnStarted { turn_sequence, .. } => {
+                TranscriptEvent::Start(turn_sequence)
             }
-            _ => {
-                admitted += 1;
-                continue;
-            }
+            _ => TranscriptEvent::Other,
         };
+        let (role, content) =
+            match message_action(facts.turn_sequence, facts.end_sequence, entry.seq, event) {
+                MessageAction::Owner(content) => (AgentTranscriptRole::Owner, content),
+                MessageAction::Agent(content) => (AgentTranscriptRole::Agent, content),
+                MessageAction::Corrupt => return Err(corrupt()),
+                MessageAction::Skip => {
+                    admitted += 1;
+                    continue;
+                }
+            };
         let message = AgentTranscriptMessage {
             sequence: entry.seq,
             role,
             content,
             appended_at: entry.appended_at,
         };
-        let mut added = serde_json::to_vec(&message).map_err(|_| corrupt())?.len()
-            + usize::from(!turn.messages.is_empty());
-        if role == AgentTranscriptRole::Agent {
-            added += serde_json::to_vec(&message.content)
-                .map_err(|_| corrupt())?
-                .len()
-                + usize::from(!turn.agent_messages.is_empty());
-        }
-        if bytes + added > budget {
+        let object = serde_json::to_vec(&message).map_err(|_| corrupt())?.len();
+        let has_messages = !turn.messages.is_empty();
+        let mirror = if role == AgentTranscriptRole::Agent {
+            Some((
+                serde_json::to_vec(&message.content)
+                    .map_err(|_| corrupt())?
+                    .len(),
+                !turn.agent_messages.is_empty(),
+            ))
+        } else {
+            None
+        };
+        let next = message_bytes(bytes, object, has_messages, mirror).unwrap_or_else(|| {
+            // Retain the original arithmetic on an unrepresentable encoded total.
+            let mut added = object + usize::from(has_messages);
+            if let Some((text, has_agent_messages)) = mirror {
+                added += text + usize::from(has_agent_messages);
+            }
+            bytes + added
+        });
+        if bounded_read_bytes(0, next, budget).is_none() {
             break;
         }
-        bytes += added;
+        bytes = next;
         if role == AgentTranscriptRole::Agent {
             turn.agent_messages.push(message.content.clone());
         }
