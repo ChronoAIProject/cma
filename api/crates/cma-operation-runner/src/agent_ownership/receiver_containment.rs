@@ -48,10 +48,12 @@ impl ContainedHandoffs {
             &error,
             "Receiver handoff unavailable; receiver stays fenced and is retried",
         );
-        self.pending
-            .lock()
-            .unwrap()
-            .insert(authority.token.agent_id.clone(), authority.clone());
+        let mut pending = self.pending.lock().unwrap();
+        BTreeMap::insert(
+            &mut *pending,
+            authority.token.agent_id.clone(),
+            Arc::clone(authority),
+        );
         Ok(())
     }
 
@@ -66,11 +68,10 @@ impl ContainedHandoffs {
         require_retryable(failure, policy_enabled)
     }
 
-    // formal: core — Sample the retained allocation under the map lock. | agent_ownership::slot_retains_authority
+    // formal: core — Sample the retained allocation under the map lock. | agent_ownership::coordinator_slot::slot_retains_authority
     pub fn contains(&self, authority: &Authority) -> bool {
         let pending = self.pending.lock().unwrap();
-        let retained = pending
-            .get(&authority.token.agent_id)
+        let retained = BTreeMap::get(&*pending, &authority.token.agent_id)
             .map(|current| Arc::as_ptr(current).addr());
         slot_retains_authority(retained, std::ptr::from_ref(authority).addr())
     }

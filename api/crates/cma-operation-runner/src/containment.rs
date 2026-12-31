@@ -72,11 +72,10 @@ impl IntentTimes {
 
     // formal: core — Remove timing only for the exact completed owner. | ownership::same_owner
     pub fn remove(&mut self, token: &OwnershipToken) {
-        if self
-            .entries
-            .get(&token.agent_id)
-            .is_some_and(|entry| same_owner(entry.token.identity(), token.identity()))
-        {
+        let Some(entry) = self.entries.get(&token.agent_id) else {
+            return;
+        };
+        if same_owner(entry.token.identity(), token.identity()) {
             self.entries.remove(&token.agent_id);
         }
     }
@@ -116,11 +115,15 @@ pub fn cooperative_eligibility(
     authority: &Authority,
     active_turn: Option<Option<u64>>,
 ) -> bool {
-    let missing_elapsed = timing.lock().unwrap().eligible(
-        authority,
-        RetirementIntent::Cooperative,
-        active_turn.is_none(),
-    );
+    let missing_elapsed = {
+        let mut timers = timing.lock().unwrap();
+        IntentTimes::eligible(
+            &mut *timers,
+            authority,
+            RetirementIntent::Cooperative,
+            active_turn.is_none(),
+        )
+    };
     let present = active_turn.map(|turn| {
         let current = authority.is_current();
         PresentReceiver {
