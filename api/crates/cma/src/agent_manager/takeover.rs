@@ -21,11 +21,13 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
     sandbox_shard_id, SandboxId,
 };
+#[cfg(test)]
+use layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
 use layer3_adapter::{
     hosted::with_acknowledged_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxTransportOwner,
     },
     RuntimeHandle,
 };
@@ -419,6 +421,16 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>> for DurableSan
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.store.confirm_grant(scope, request, grant).await
+    }
+
+    // formal: no decision — Forward the original renewal request, scope and grant to the Store.
+    async fn extend_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'request>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        self.store.renew_grant(scope, request, grant).await
     }
 
     // formal: no decision — Forward the exact confirmation and handle to the Runtime.

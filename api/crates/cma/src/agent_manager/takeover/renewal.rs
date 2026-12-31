@@ -17,11 +17,10 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
-use cma_operation_runner::receiver::confirmation::{owner_token, readback_plan};
+use cma_operation_runner::receiver::confirmation::{owner_token, refresh_receiver};
 use cma_operation_runner::receiver::renewing_send::send_renewing;
 use cma_operation_runner::receiver::{
-    provisioning_create, provisioning_readback, receiver_challenge_admission,
-    receiver_owner_echo_matches, ChallengeAdmission, ReceiverChallenge, ReceiverReadbackPlan,
+    provisioning_create, provisioning_readback, receiver_owner_echo_matches,
 };
 use cma_operation_runner::routing::renewal_scope_matches;
 
@@ -274,7 +273,7 @@ impl DurableSandboxReceiverCustody {
     /// deadline already acknowledged. Returns the new deadline only when the
     /// grant was proved both before the confirmation and after its
     /// acknowledgement. Nothing here reserves a grant or advances an epoch.
-    // formal: core — Pass the exact wire owners and grant span to receiver_challenge_admission, while the previous acknowledgement bounds the effect sequence. | receiver::receiver_challenge_admission
+    // formal: core — Keep the original placement and previous acknowledgement deadline around the Runner refresh. | receiver::receiver_owner_echo_matches
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -315,58 +314,7 @@ impl DurableSandboxReceiverCustody {
                 // only an extension of this exact lease.
                 PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
             };
-            if !request.matches(scope, &grant) {
-                return Ok(None);
-            }
-            // Preproof: the same-epoch grant is still live, and extended.
-            let Some(granted_until) = self.store.renew_grant(scope, request, &grant).await? else {
-                return Ok(None);
-            };
-            let started = Instant::now();
-            let challenge = self.receiver.challenge(&pin.target.handle, &owner).await?;
-            let received = Instant::now();
-            let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-            let valid_until = started + lifetime;
-            let expires_by = received + lifetime;
-            if receiver_challenge_admission(ReceiverChallenge {
-                requested_owner: owner_token(&owner),
-                echoed_owner: owner_token(&challenge.owner),
-                nonce: &challenge.nonce,
-                advertised_lease_ms: challenge.valid_for_ms,
-                required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
-                // Renewal is bounded by the previous acknowledgement and checks it again after readback.
-                local_remaining_ns: None,
-                grant_headroom_ns: granted_until
-                    .saturating_duration_since(expires_by)
-                    .as_nanos(),
-            }) != ChallengeAdmission::Admit
-            {
-                return Ok(None);
-            }
-            let confirmation = SandboxOwnerConfirmation {
-                owner,
-                nonce: challenge.nonce,
-            };
-            let acknowledgement = self
-                .receiver
-                .confirm(&pin.target.handle, &confirmation)
-                .await?;
-            if !receiver_owner_echo_matches(
-                owner_token(&confirmation.owner),
-                owner_token(&acknowledgement.owner),
-            ) {
-                return Ok(None);
-            }
-            // Postproof: the grant survived the acknowledgement.
-            let readback = self.store.confirm_grant(scope, request, &grant).await?;
-            let plan = readback_plan(readback, expires_by, || {
-                Some(
-                    previous
-                        .saturating_duration_since(Instant::now())
-                        .as_nanos(),
-                )
-            });
-            Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
+            refresh_receiver(self, scope, request, &grant, owner, previous).await
         })
         .await
         .map_err(|_| custody_timeout())?

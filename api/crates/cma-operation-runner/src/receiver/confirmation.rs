@@ -60,6 +60,13 @@ pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
         request: R,
         grant: &Self::Grant,
     ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
+    fn extend_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: R,
+        grant: &Self::Grant,
+    ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
+
     fn acknowledge(
         &self,
         handle: &RuntimeHandle,
@@ -192,6 +199,72 @@ where
     }))
 }
 
+/// Refresh an exact grant under the caller's existing acknowledgement deadline.
+// formal: core — Apply challenge admission after the grant extension, then check the exact acknowledgement before reading the grant again. | receiver::receiver_challenge_admission
+pub async fn refresh_receiver<P, R>(
+    port: &P,
+    scope: &WorkScope<'_>,
+    request: R,
+    grant: &P::Grant,
+    owner: SandboxTransportOwner,
+    previous: Instant,
+) -> Result<Option<Instant>, P::Error>
+where
+    P: ReceiverConfirmationPort<R>,
+    R: Copy + Send + Sync,
+{
+    if !port.grant_matches(scope, request, grant) {
+        return Ok(None);
+    }
+    // Preproof: the same-epoch grant is still live, and extended.
+    let Some(granted_until) = port.extend_grant(scope, request, grant).await? else {
+        return Ok(None);
+    };
+    let target = port.grant_target(grant);
+    let started = Instant::now();
+    let challenge = port.challenge(target.handle, &owner).await?;
+    let received = Instant::now();
+    let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+    let valid_until = started + lifetime;
+    let expires_by = received + lifetime;
+    if receiver_challenge_admission(ReceiverChallenge {
+        requested_owner: owner_token(&owner),
+        echoed_owner: owner_token(&challenge.owner),
+        nonce: &challenge.nonce,
+        advertised_lease_ms: challenge.valid_for_ms,
+        required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
+        // Renewal is bounded by the previous acknowledgement and checks it again after readback.
+        local_remaining_ns: None,
+        grant_headroom_ns: granted_until
+            .saturating_duration_since(expires_by)
+            .as_nanos(),
+    }) != ChallengeAdmission::Admit
+    {
+        return Ok(None);
+    }
+    let confirmation = SandboxOwnerConfirmation {
+        owner,
+        nonce: challenge.nonce,
+    };
+    let acknowledgement = port.acknowledge(target.handle, &confirmation).await?;
+    if !receiver_owner_echo_matches(
+        owner_token(&confirmation.owner),
+        owner_token(&acknowledgement.owner),
+    ) {
+        return Ok(None);
+    }
+    // Postproof: the grant survived the acknowledgement.
+    let readback = port.readback_grant(scope, request, grant).await?;
+    let plan = readback_plan(readback, expires_by, || {
+        Some(
+            previous
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
+        )
+    });
+    Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
+}
+
 // formal: core — Project the difference between the observed deadlines to select the earlier Instant. | receiver::receiver_window_live
 fn confirmation_deadline(receiver: Instant, request: Instant) -> Instant {
     if receiver_window_live(request.saturating_duration_since(receiver).as_nanos()) {
@@ -215,7 +288,7 @@ pub fn owner_token(owner: &SandboxTransportOwner) -> SandboxOwnerToken<'_> {
 }
 
 // formal: core — Project the observed clock spans into the receiver readback rule. | receiver::receiver_readback_plan
-pub fn readback_plan(
+fn readback_plan(
     deadline: Option<Instant>,
     expires_by: Instant,
     local_remaining: impl FnOnce() -> Option<u128>,

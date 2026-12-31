@@ -1,5 +1,6 @@
 use cma_operation_runner::receiver::confirmation::{
-    confirm_receiver, owner_token, ReceiverConfirmationPort, ReceiverConfirmationTarget,
+    confirm_receiver, owner_token, refresh_receiver, ReceiverConfirmationPort,
+    ReceiverConfirmationTarget,
 };
 use cma_runtime_wire::{
     owner_protocol::{
@@ -27,6 +28,8 @@ struct Recorder {
     challenge_boot_differs: bool,
     acknowledgement_epoch_differs: bool,
     pending_operation: Option<&'static str>,
+    extension: Option<Instant>,
+    readback_delay: Duration,
     readbacks: Mutex<VecDeque<Option<Instant>>>,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -103,7 +106,23 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
     ) -> Result<Option<Instant>, Self::Error> {
         self.calls.lock().unwrap().push("readback");
         assert_eq!(grant.owner, self.grant.owner);
+        if !self.readback_delay.is_zero() {
+            tokio::time::sleep(self.readback_delay).await;
+        }
         Ok(self.readbacks.lock().unwrap().pop_front().unwrap())
+    }
+
+    async fn extend_grant(
+        &self,
+        _: &WorkScope<'_>,
+        _: &'request SandboxId,
+        grant: &Grant,
+    ) -> Result<Option<Instant>, Self::Error> {
+        self.calls.lock().unwrap().push("extend");
+        assert_eq!(grant.owner, self.grant.owner);
+        assert_eq!(grant.handle, self.grant.handle);
+        assert_eq!(grant.until, self.grant.until);
+        Ok(self.extension)
     }
 
     async fn acknowledge(
@@ -245,6 +264,8 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
             challenge_boot_differs: boot_differs,
             acknowledgement_epoch_differs: epoch_differs,
             pending_operation: None,
+            extension: None,
+            readback_delay: Duration::ZERO,
             readbacks: Mutex::new(reads.into()),
             calls: Mutex::new(Vec::new()),
         };
@@ -279,6 +300,8 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
             challenge_boot_differs: false,
             acknowledgement_epoch_differs: false,
             pending_operation: Some(operation),
+            extension: None,
+            readback_delay: Duration::ZERO,
             readbacks: Mutex::new(if operation == "acknowledge" {
                 [Some(until)].into()
             } else {
@@ -384,4 +407,169 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
     let requested = requested.into_inner().unwrap();
     assert!(requested.len() > 1);
     assert!(requested.into_iter().all(|until| until == previous));
+}
+
+#[tokio::test(start_paused = true)]
+async fn takeover_refresh_extends_before_challenge_and_rechecks_the_previous_deadline() {
+    let sandbox = SandboxId("sandbox".into());
+    let buckets = [sandbox_shard_id(sandbox.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: RuntimeIdentity {
+            sandbox_id: sandbox.0.clone(),
+            generation: 9,
+            boot_id: "boot".into(),
+            home_identity: "home".into(),
+        },
+        instance_id: "manager".into(),
+        epoch: 7,
+    };
+    let qualified = ["qualify"];
+    let extended = ["qualify", "extend"];
+    let challenged = ["qualify", "extend", "challenge"];
+    let acknowledged = ["qualify", "extend", "challenge", "acknowledge"];
+    let proved = ["qualify", "extend", "challenge", "acknowledge", "readback"];
+    for (
+        matches,
+        extension_ms,
+        boot_differs,
+        epoch_differs,
+        readback_ms,
+        readback_delay_ms,
+        expected_calls,
+        renewed,
+    ) in [
+        (
+            false,
+            Some(1001),
+            false,
+            false,
+            None,
+            0,
+            qualified.as_slice(),
+            false,
+        ),
+        (
+            true,
+            None,
+            false,
+            false,
+            None,
+            0,
+            extended.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1000),
+            false,
+            false,
+            None,
+            0,
+            challenged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            true,
+            false,
+            None,
+            0,
+            challenged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            false,
+            true,
+            None,
+            0,
+            acknowledged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            false,
+            false,
+            None,
+            0,
+            proved.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            false,
+            false,
+            Some(1000),
+            0,
+            proved.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            false,
+            false,
+            Some(1001),
+            500,
+            proved.as_slice(),
+            false,
+        ),
+        (
+            true,
+            Some(1001),
+            false,
+            false,
+            Some(1001),
+            499,
+            proved.as_slice(),
+            true,
+        ),
+    ] {
+        let started = Instant::now();
+        let previous = started + Duration::from_millis(500);
+        let port = Recorder {
+            grant: Grant {
+                handle: RuntimeHandle::new("handle"),
+                owner: owner.clone(),
+                until: previous,
+            },
+            matches,
+            challenge_boot_differs: boot_differs,
+            acknowledgement_epoch_differs: epoch_differs,
+            pending_operation: None,
+            extension: extension_ms.map(|ms| started + Duration::from_millis(ms)),
+            readback_delay: Duration::from_millis(readback_delay_ms),
+            readbacks: Mutex::new(if expected_calls == proved.as_slice() {
+                [readback_ms.map(|ms| started + Duration::from_millis(ms))].into()
+            } else {
+                VecDeque::new()
+            }),
+            calls: Mutex::new(Vec::new()),
+        };
+        let refresh = refresh_receiver(
+            &port,
+            &scope,
+            &sandbox,
+            &port.grant,
+            owner.clone(),
+            previous,
+        );
+        assert_eq!(
+            require_send(refresh).await.unwrap(),
+            renewed.then_some(started + Duration::from_millis(1_000))
+        );
+        assert_eq!(*port.calls.lock().unwrap(), expected_calls);
+        assert!(port.readbacks.lock().unwrap().is_empty());
+    }
 }
