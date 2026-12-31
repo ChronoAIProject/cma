@@ -14,6 +14,8 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+pub mod identity;
+
 // formal: open — Read and validate the exact projection at the caller’s snapshot.
 pub async fn read_budgeted<P: ReadPort>(
     projections: &Collection<Document>,
@@ -42,25 +44,43 @@ pub async fn read_budgeted<P: ReadPort>(
     validate_projection::<P>(row, agent, head)
 }
 
-// formal: open — Check all mirrored identity fields and record sequence before returning semantic state.
+// formal: core — Decode the stored projection and apply its original observation and validation. | BSON and layer2_core projection | agent_log_segments::projection::identity::plan_projection_read
 pub fn validate_projection<P: ReadPort>(
     row: Document,
     agent: &Agent,
     head: &Head,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
     let projection: Projection = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
-    if projection.agent_id == head.agent_id && projection.incarnation == head.incarnation {
-        P::evidence_lag("projection", projection.through_seq, head.last_seq);
-    }
-    if projection.format_version != 1
-        || projection.agent_id != head.agent_id
-        || projection.incarnation != head.incarnation
-        || projection.evidence_generation != head.evidence_generation
-        || projection.through_seq != head.last_seq
-        || projection.head_revision != head.revision
-        || u64::try_from(head.last_seq).ok() != Some(projection.record.through_seq)
-    {
-        return Err(corrupt().into());
+    use identity::{plan_projection_read, ProjectionHead, ProjectionRead, StoredProjection};
+    let plan = plan_projection_read(
+        ProjectionHead {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            evidence_generation: &head.evidence_generation,
+            last: head.last_seq,
+            revision: head.revision,
+        },
+        StoredProjection {
+            head: ProjectionHead {
+                agent: &projection.agent_id,
+                incarnation: &projection.incarnation,
+                evidence_generation: &projection.evidence_generation,
+                last: projection.through_seq,
+                revision: projection.head_revision,
+            },
+            format: projection.format_version,
+            record_through: projection.record.through_seq,
+        },
+    );
+    match plan {
+        ProjectionRead::Foreign => return Err(corrupt().into()),
+        ProjectionRead::Inconsistent { through, expected } => {
+            P::evidence_lag("projection", through, expected);
+            return Err(corrupt().into());
+        }
+        ProjectionRead::Current { through, expected } => {
+            P::evidence_lag("projection", through, expected)
+        }
     }
     projection
         .record
