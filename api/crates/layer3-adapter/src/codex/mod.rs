@@ -1,7 +1,6 @@
 //! Codex-specific configuration, home layout, and bridge launch.
 
 mod config;
-mod connections;
 mod construction;
 pub(crate) mod deliverable_output;
 pub use construction::{CodexAdapter, CodexSandboxSpec};
@@ -16,7 +15,9 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 pub use config::{render_config, CodexConfig};
-pub use connections::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE};
+pub use cma_sandbox_contract::codex::connections::{
+    CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
+};
 pub use home::{
     checkpoint_exclusions, render_agent_home, render_launch, AGENT_HOME_ROOT, BRIDGE_PROGRAM,
     SHARED_AUTH_PATH,
