@@ -823,3 +823,5 @@ mod agent_log_audit_command_client;
 mod task_audit_client;
 
 mod capacity_commit_result_client;
+
+mod capacity_status_projection_client;
