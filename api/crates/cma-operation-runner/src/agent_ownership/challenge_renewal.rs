@@ -1,6 +1,6 @@
 //! Share a member write only among challenges already waiting for that write.
 
-use super::challenge_rules::{challenge_joins, challenge_reply, ChallengeReply};
+use super::challenge_rules::{challenge_joins, challenge_reply, peer_position, ChallengeReply};
 use super::member_admission::MemberPermit;
 use super::{remaining_ns, OwnershipError, OwnershipLease, OwnershipToken, RenewalBatch};
 use cma_types::AgentId;
@@ -46,12 +46,15 @@ struct Waiting {
 }
 
 impl Drop for Waiting {
-    // formal: no decision — Send every remaining peer back to its own renewal.
+    // formal: core — Answer every remaining peer as after a confirmed abort, because nothing was written. | tokio oneshot channels | A peer leaves this map before its write starts. | agent_ownership::challenge_rules::challenge_reply
     fn drop(&mut self) {
         // Only peers still waiting for admission can retry if the first
         // receiver disappears. Once admitted their senders move to the write.
+        let unwritten = Ok(RenewalBatch::PartialMatchAborted);
         for (_, reply) in std::mem::take(&mut self.peers).into_values() {
-            let _ = reply.send(Ok(None));
+            if let Some(receipt) = receipt(&unwritten, 0) {
+                let _ = reply.send(receipt);
+            }
         }
     }
 }
@@ -86,6 +89,25 @@ fn receipt(settled: &Result<RenewalBatch, OwnershipError>, position: usize) -> O
     }
 }
 
+// formal: core — Take the waiting peers, write the first challenge first and pair every peer with the position from peer_position. | mutex and tokio oneshot channels | A closed channel means that the peer's caller has gone. | agent_ownership::challenge_rules::peer_position
+fn written_challenges(
+    first: OwnershipToken,
+    waiting: &Mutex<Waiting>,
+) -> (Vec<OwnershipToken>, Vec<(usize, Reply)>) {
+    let mut group = waiting.lock().unwrap();
+    let peers = std::mem::take(&mut group.peers);
+    drop(group);
+    let mut tokens = vec![first];
+    let mut replies = Vec::new();
+    for (peer, reply) in peers.into_values() {
+        if let Some(position) = peer_position(reply.is_closed(), replies.len()) {
+            tokens.push(peer);
+            replies.push((position, reply));
+        }
+    }
+    (tokens, replies)
+}
+
 impl Challenges {
     // formal: core — Join the write that still waits for admission, open a new one, or renew alone. | mutex and Weak | The locks cover the lookup and the new peer. | agent_ownership::challenge_rules::challenge_joins
     fn enqueue(&self, token: &OwnershipToken, until: Instant) -> Admission {
@@ -115,7 +137,7 @@ impl Challenges {
         Admission::First(waiting)
     }
 
-    // formal: blocked — Await the shared or single write and send each peer the receipt chosen by challenge_reply. Tokio channels and timeouts carry the wait. | challenge_renewal::one_write_answers_every_waiting_challenge
+    // formal: core — Write this challenge first and each waiting peer at the position from peer_position, then send every sender the receipt of its own position. | tokio channels, timeouts and the ChallengeStore write | The store returns the leases in the order of the written tokens. | agent_ownership::challenge_rules::peer_position
     pub async fn renew<S: ChallengeStore>(
         &self,
         store: &S,
@@ -142,18 +164,10 @@ impl Challenges {
         let Ok(permit) = permit else {
             return Ok(None);
         };
-        let peers = std::mem::take(&mut waiting.lock().unwrap().peers);
-        let mut tokens = vec![token.clone()];
-        let mut replies = Vec::new();
-        for (peer, reply) in peers.into_values() {
-            if !reply.is_closed() {
-                tokens.push(peer);
-                replies.push(reply);
-            }
-        }
+        let (tokens, replies) = written_challenges(token.clone(), &waiting);
         let settled = store.renew_together(&tokens, until, permit).await?;
-        for (peer, reply) in replies.into_iter().enumerate() {
-            if let Some(receipt) = receipt(&settled, peer + 1) {
+        for (position, reply) in replies {
+            if let Some(receipt) = receipt(&settled, position) {
                 let _ = reply.send(receipt);
             }
         }

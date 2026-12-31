@@ -41,18 +41,13 @@ pub async fn record_failure(
     .now_or_never()
     .ok_or_else(|| unavailable("owner busy during diagnostic write"))?
     .map_err(unavailable)?;
-    bounded(async {
-        let result = owners
-            .update_one(filter, update)
-            .await
-            .map_err(unavailable)?;
-        if owner_write_matched(result.matched_count) {
-            Ok(())
-        } else {
-            Err(OwnershipError::Stale)
-        }
-    })
-    .await
+    let written =
+        bounded(async { owners.update_one(filter, update).await.map_err(unavailable) }).await?;
+    if owner_write_matched(written.matched_count) {
+        Ok(())
+    } else {
+        Err(OwnershipError::Stale)
+    }
 }
 
 // formal: blocked — Let MongoDB keep the first failure of the exact owner and epoch, and hash the member identity in the record. | failure_record::the_first_failure_of_an_owner_is_kept_by_the_update_itself

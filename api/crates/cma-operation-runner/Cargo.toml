@@ -2883,6 +2883,10 @@ items = [
     "agent_ownership::failure_record::diagnostics_enabled",
     "agent_ownership::failure_record::failure_update",
     "agent_ownership::failure_record::record_failure",
+    "agent_ownership::challenge_rules::peer_position",
+    "agent_ownership::member_turns::member_is_free",
+    "agent_ownership::member_turns::member_needs_permit",
+    "agent_ownership::member_turns::ticket_after",
 ]
 
 [[package.metadata.cma.does_not]]

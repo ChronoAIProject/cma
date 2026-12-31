@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -76,1 +76,1 @@
+-    needed <==> member@.len() > 0 && admitted is Some
++    needed ==> member@.len() > 0 && admitted is Some

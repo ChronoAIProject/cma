@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::member_turns::{
-    admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_local,
-    member_is_named, next_ticket, turn_is_available, turn_state_after, uses_heartbeat_lane,
-    waiter_is_live, write_priority, AdmissionEnd, Priority, TurnState, WaitingTickets,
+    admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_free,
+    member_is_local, member_is_named, member_needs_permit, next_ticket, turn_is_available,
+    turn_state_after, uses_heartbeat_lane, waiter_is_live, write_priority, AdmissionEnd, Priority,
+    TurnState, WaitingTickets, ticket_after,
 };
 
 verus! {
@@ -19,6 +20,12 @@ pub fn check_member_turn_order() {
 }
 
 pub fn check_member_turn_grant() {
+    let second = ticket_after(1);
+    let restarted = ticket_after(u64::MAX);
+    assert(second == 2 && restarted == 0); // checks ticket_after_result with check_member_turn_grant in member_turns::arrival_numbers_rise_and_restart
+    let free = member_is_free(false);
+    let busy = member_is_free(true);
+    assert(free && !busy); // checks member_free_result with check_member_turn_grant in member_turns::only_the_selected_ticket_takes_a_free_member
     let mine = turn_is_available(false, Some(7), 7);
     let held = turn_is_available(true, Some(7), 7);
     let other = turn_is_available(false, Some(8), 7);
@@ -88,6 +95,10 @@ pub fn check_member_lanes() {
     let named = member_is_named("a");
     let unnamed = member_is_named("");
     assert(named && !unnamed); // checks member_named_result with check_member_lanes in member_turns::a_local_effect_names_this_process
+    let gated = member_needs_permit("a", Some("b"));
+    let nameless = member_needs_permit("", Some("b"));
+    let disabled = member_needs_permit("a", None);
+    assert(gated && !nameless && !disabled); // checks member_permit_result with check_member_lanes in member_turns::a_write_needs_a_permit_only_with_a_gate_and_a_member
     let mine = member_is_local("a", Some("a"));
     let other = member_is_local("b", Some("a"));
     let anonymous = member_is_local("", Some(""));

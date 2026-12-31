@@ -491,6 +491,48 @@ async fn overlapping_renewals_cannot_starve_queued_normal_waiters() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_held_member_keeps_its_queue_and_a_free_one_skips_expired_writers() {
+    let queue = MemberQueue::new();
+    let now = Instant::now();
+    let expired = Waiter::new(&queue, now, None);
+    let live = Waiter::new(&queue, now + Duration::from_secs(1), None);
+
+    let mut state = queue.state.lock().unwrap();
+    state.held = true;
+    assert_eq!(state.next_if_free(now), None);
+    assert_eq!(state.normal_queue.len(), 2);
+
+    state.held = false;
+    assert_eq!(state.next_if_free(now), Some(live.ticket));
+    assert_eq!(state.normal_queue.len(), 1);
+    drop(state);
+
+    // The expired writer leaves a free member and hands its turn to the live one.
+    let mut turn = Box::pin(live.ready.notified());
+    assert!(futures_util::poll!(&mut turn).is_pending());
+    drop(expired);
+    assert!(futures_util::poll!(&mut turn).is_ready());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_an_enabled_gate_and_a_named_member_take_permits() {
+    let gate = MemberAdmission::new("member-a".into());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    for (admission, member, admitted) in [
+        (Some(&gate), "member-a", true),
+        (Some(&gate), "", false),
+        (None, "member-a", false),
+    ] {
+        assert_eq!(uses_admission(admission, member), admitted);
+        let one = admit_write(admission, member, deadline, "release").await;
+        assert_eq!(one.unwrap().is_some(), admitted);
+        let all = admit_writes(admission, &["", member], deadline, "release").await;
+        let names: Vec<_> = all.unwrap().iter().map(|p| p.member().to_owned()).collect();
+        assert_eq!(names, if admitted { vec![member] } else { Vec::new() });
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn multi_member_admission_deduplicates_and_avoids_abba_deadlock() {
     let admission = Arc::new(MemberAdmission::new("member-a".into()));
     let deadline = Instant::now() + Duration::from_secs(2);

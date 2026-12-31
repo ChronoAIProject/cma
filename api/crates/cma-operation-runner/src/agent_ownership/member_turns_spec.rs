@@ -17,6 +17,15 @@ pub open spec fn next_ticket_result(
     &&& (next is None <==> waiting.normal is None && waiting.maintenance is None && waiting.interrupt is None)
 }
 
+pub open spec fn ticket_after_result(ticket: u64, next: u64) -> bool {
+    &&& (ticket < u64::MAX ==> next == ticket + 1)
+    &&& (ticket == u64::MAX ==> next == 0)
+}
+
+pub open spec fn member_free_result(held: bool, free: bool) -> bool {
+    free <==> !held
+}
+
 pub open spec fn turn_available_result(held: bool, next: Option<u64>, ticket: u64, taken: bool) -> bool {
     taken <==> !held && next == Some(ticket)
 }
@@ -61,6 +70,10 @@ pub open spec fn lane_kept_result(member: &str, local: &str, holders: usize, kep
 
 pub open spec fn member_named_result(member: &str, named: bool) -> bool {
     named <==> member@.len() > 0
+}
+
+pub open spec fn member_permit_result(member: &str, admitted: Option<&str>, needed: bool) -> bool {
+    needed <==> member@.len() > 0 && admitted is Some
 }
 
 pub open spec fn local_member_result(member: &str, admitted: Option<&str>, local: bool) -> bool {

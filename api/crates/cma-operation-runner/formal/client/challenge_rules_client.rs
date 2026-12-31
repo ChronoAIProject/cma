@@ -1,5 +1,5 @@
 use cma_operation_runner::agent_ownership::challenge_rules::{
-    challenge_joins, challenge_reply, ChallengeReply,
+    challenge_joins, challenge_reply, peer_position, ChallengeReply,
 };
 
 verus! {
@@ -15,6 +15,13 @@ pub fn check_challenge_joins() {
     let same = challenge_joins(0, "a", "a", false);
     let queued = challenge_joins(0, "a", "b", true);
     assert(peer && !later && !same && !queued); // checks challenge_joins_result with check_challenge_joins in challenge_renewal::a_challenge_joins_only_a_write_that_ends_in_time
+}
+
+pub fn check_peer_position() {
+    let gone = peer_position(true, 1);
+    let second = peer_position(false, 0);
+    let third = peer_position(false, 1);
+    assert(gone is None && second == Some(1usize) && third == Some(2usize)); // checks peer_position_result with check_peer_position in challenge_renewal::a_cancelled_challenge_takes_no_lease_position
 }
 
 pub fn check_challenge_reply() {

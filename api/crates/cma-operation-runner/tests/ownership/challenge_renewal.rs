@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::{
     challenge_renewal::{ChallengeStore, Challenges, Receipt},
-    challenge_rules::{challenge_joins, challenge_reply, ChallengeReply},
+    challenge_rules::{challenge_joins, challenge_reply, peer_position, ChallengeReply},
     member_admission::MemberPermit,
     OwnershipError, OwnershipLease, OwnershipToken, RenewalBatch, PROTOCOL_VERSION,
 };
@@ -116,6 +116,53 @@ async fn one_write_answers_every_waiting_challenge() {
         [["a", "b", "c"].map(token).to_vec()]
     );
     assert!(store.alone.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_challenge_takes_no_lease_position() {
+    assert_eq!(peer_position(true, 0), None);
+    assert_eq!(peer_position(false, 0), Some(1));
+    assert_eq!(peer_position(false, 1), Some(2));
+    assert_eq!(peer_position(false, usize::MAX), None);
+
+    let store = Store::new(|tokens| {
+        let leases = tokens.iter().zip(10..).map(|(token, at)| lease(token, at));
+        Ok(Ok(RenewalBatch::Committed(leases.collect())))
+    });
+    let challenges = Challenges::default();
+    let until = Instant::now() + Duration::from_secs(1);
+    let [mut a, mut b, mut c] =
+        ["a", "b", "c"].map(|agent| Box::pin(challenges.renew(&store, token(agent), until)));
+    for writer in [&mut a, &mut b, &mut c] {
+        assert!(futures_util::poll!(writer).is_pending());
+    }
+    drop(b);
+    store.admit.notify_one();
+    let (a, c) = tokio::join!(a, c);
+    assert_eq!(a, Ok(Some(lease(&token("a"), 10))));
+    assert_eq!(c, Ok(Some(lease(&token("c"), 11))));
+    assert_eq!(
+        *store.together.lock().unwrap(),
+        [["a", "c"].map(token).to_vec()]
+    );
+    assert!(store.alone.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_challenge_cancelled_before_admission_frees_its_peers() {
+    let store = Store::new(|_| unreachable!("no shared write without its first challenge"));
+    let challenges = Challenges::default();
+    let until = Instant::now() + Duration::from_secs(1);
+    let [mut a, mut b, mut c] =
+        ["a", "b", "c"].map(|agent| Box::pin(challenges.renew(&store, token(agent), until)));
+    for writer in [&mut a, &mut b, &mut c] {
+        assert!(futures_util::poll!(writer).is_pending());
+    }
+    drop(a);
+    let (b, c) = tokio::join!(b, c);
+    assert_eq!(b, Ok(Some(lease(&token("b"), 1))));
+    assert_eq!(c, Ok(Some(lease(&token("c"), 1))));
+    assert_eq!(*store.alone.lock().unwrap(), ["b", "c"].map(token));
 }
 
 #[tokio::test(start_paused = true)]

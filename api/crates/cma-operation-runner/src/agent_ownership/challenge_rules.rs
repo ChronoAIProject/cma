@@ -26,6 +26,16 @@ pub fn challenge_joins(
     write_beyond_challenge_ns <= 0 && first != agent && !queued
 }
 
+/// Rule — A challenge whose caller has gone takes no place in the write. Every other one follows the first challenge, which keeps position 0, and the peers already taken.
+#[cfg_attr(verus_keep_ghost, verus_spec(position => ensures peer_position_result(closed, peers, position)))]
+pub fn peer_position(closed: bool, peers: usize) -> Option<usize> {
+    if closed {
+        None
+    } else {
+        peers.checked_add(1)
+    }
+}
+
 /// Rule — A committed write answers only the positions that have a lease. A confirmed abort sends each challenge back to its own renewal, and any other failure refuses all of them.
 #[cfg_attr(verus_keep_ghost, verus_spec(reply => ensures challenge_reply_result(committed, position, reply)))]
 pub fn challenge_reply(committed: Result<Option<usize>, ()>, position: usize) -> ChallengeReply {

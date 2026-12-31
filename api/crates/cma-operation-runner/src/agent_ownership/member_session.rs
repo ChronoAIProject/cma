@@ -43,12 +43,12 @@ impl AdmittedOpenError {
         }
     }
 
-    // formal: no decision — Report an elapsed wait as unavailable.
+    // formal: core — Report an elapsed wait as unavailable. | driver boundary | MongoDB supplies the error. | agent_ownership::member_session_rules::open_refusal
     pub fn into_store<E: MemberWriteError>(self) -> E {
         self.refuse(OpenWait::Unavailable)
     }
 
-    // formal: no decision — Report an elapsed wait as a conflict that the caller can retry.
+    // formal: core — Report an elapsed wait as a conflict that the caller can retry. | driver boundary | MongoDB supplies the error. | agent_ownership::member_session_rules::open_refusal
     pub fn into_conflict<E: MemberWriteError>(self) -> E {
         self.refuse(OpenWait::Conflict)
     }
@@ -94,7 +94,7 @@ pub fn store_deadline() -> Instant {
     Instant::now() + std::time::Duration::from_millis(STORE_DEADLINE_MS)
 }
 
-// formal: no decision — Pass the optional member as a list of at most one.
+// formal: core — Open the session under the permit of at most one member. | driver session and tokio timeout | The guard keeps the permits until its session is settled. | agent_ownership::member_session_rules::session_is_admitted
 pub async fn admit_session<S: AdmittedSession>(
     client: &Client,
     admission: Option<&MemberAdmission>,
@@ -105,7 +105,7 @@ pub async fn admit_session<S: AdmittedSession>(
     admit_session_members(client, admission, member.as_slice(), deadline, operation).await
 }
 
-// formal: no decision — Take the permits first, then open the session that keeps them.
+// formal: core — Take the permits first, then open the session that keeps them. | driver session and tokio timeout | The guard keeps the permits until its session is settled. | agent_ownership::member_session_rules::session_is_admitted
 pub async fn admit_session_members<S: AdmittedSession>(
     client: &Client,
     admission: Option<&MemberAdmission>,
