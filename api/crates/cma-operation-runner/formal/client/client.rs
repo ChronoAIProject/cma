@@ -795,3 +795,6 @@ mod membership_watch_client;
 
 #[path = "late_acquisition_client.rs"]
 mod late_acquisition_client;
+
+#[path = "legacy_handoff_client.rs"]
+mod legacy_handoff_client;

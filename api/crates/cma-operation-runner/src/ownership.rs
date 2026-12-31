@@ -388,6 +388,27 @@ pub fn acquisition_publication<Deadline>(
     }
 }
 
+/// A cancelled legacy owner can be forgotten only after observing a newer stored epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cancelled_successor_result(retained, observed, result)))]
+pub fn legacy_cancelled_successor(retained: u64, observed: Option<u64>) -> Option<u64> {
+    match observed {
+        Some(epoch) if acquisition_is_newer(epoch, retained) => Some(epoch),
+        _ => None,
+    }
+}
+
+/// Unconfirmed legacy retirement retains the exact owner while its token is still stored.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_unconfirmed_may_forget_result(retained, observed, result)))]
+pub fn legacy_unconfirmed_may_forget(
+    retained: OwnerIdentity<'_>,
+    observed: Option<OwnerIdentity<'_>>,
+) -> bool {
+    match observed {
+        Some(owner) => !same_owner(retained, owner),
+        None => true,
+    }
+}
+
 /// Evidence of a durable successor during retirement of a retained owner.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -180,6 +180,19 @@ pub open spec fn acquisition_publication_result<Deadline>(
     }
 }
 
+pub open spec fn legacy_cancelled_successor_result(
+    retained: u64, observed: Option<u64>, result: Option<u64>,
+) -> bool {
+    &&& (result is Some <==> (observed matches Some(epoch) && retained < epoch))
+    &&& (result is Some ==> result == observed)
+}
+
+pub open spec fn legacy_unconfirmed_may_forget_result(
+    retained: OwnerIdentity<'_>, observed: Option<OwnerIdentity<'_>>, result: bool,
+) -> bool {
+    !result <==> (observed matches Some(owner) && owner_identity_result(retained, owner, true))
+}
+
 pub open spec fn successor_observation_result(
     agent_id: &str, retained_epoch: u64, protocol: u32,
     observed: Option<(OwnerIdentity<'_>, i64)>, result: SuccessorObservation,

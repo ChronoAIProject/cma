@@ -1248,3 +1248,27 @@ fn late_acquisition_readback_keeps_exact_owner_and_minimum_expiry() {
         assert!(!late_acquisition_readback_matches(granted, Some((other, 101))));
     }
 }
+
+#[test]
+fn legacy_retirement_readbacks_keep_their_distinct_rules() {
+    use cma_operation_runner::ownership::{
+        legacy_cancelled_successor, legacy_unconfirmed_may_forget, OwnerIdentity,
+    };
+    assert_eq!(legacy_cancelled_successor(7, None), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(6)), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(7)), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(8)), Some(8));
+    assert_eq!(legacy_cancelled_successor(u64::MAX, Some(u64::MAX)), None);
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "peer",
+        epoch: 7,
+        protocol: 1,
+    };
+    assert!(!legacy_unconfirmed_may_forget(owner, Some(owner)));
+    assert!(legacy_unconfirmed_may_forget(owner, None));
+    assert!(legacy_unconfirmed_may_forget(
+        owner,
+        Some(OwnerIdentity { epoch: 8, ..owner })
+    ));
+}
