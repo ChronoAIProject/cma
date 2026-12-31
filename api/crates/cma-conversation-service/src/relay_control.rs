@@ -87,20 +87,8 @@ pub trait DrainHost: Send + Sync + 'static {
     fn drain<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<(), String>>;
 }
 
-// formal: no decision — Register the local control route with its existing host.
-pub fn router<H: DrainHost>(
-    router: axum::Router,
-    host: Arc<H>,
-    proof_header: &'static str,
-) -> axum::Router {
-    router.layer(axum::middleware::from_fn_with_state(
-        (host, proof_header),
-        admission::<H>,
-    ))
-}
-
 // formal: core — Admit readiness and the local control path before reading a verified peer. | relay_control::ready_membership
-async fn admission<H: DrainHost>(
+pub async fn admission<H: DrainHost>(
     State((host, proof_header)): State<(Arc<H>, &'static str)>,
     request: Request,
     next: Next,
@@ -124,22 +112,8 @@ async fn admission<H: DrainHost>(
     drain_response(host.drain(&request)).await
 }
 
-// formal: no decision — Register the same local drain-only handler and its original dependencies.
-pub fn process_drain(
-    proof_header: &'static str,
-    verify: impl Fn(&str, &Request) -> Option<(String, OwnershipToken)> + Clone + Send + Sync + 'static,
-    drain: impl Fn() -> BoxFuture<'static, Result<(), String>> + Clone + Send + Sync + 'static,
-) -> axum::Router {
-    axum::Router::new().route(
-        DRAIN,
-        axum::routing::any(move |request: Request| {
-            drain_request(request, proof_header, verify, drain)
-        }),
-    )
-}
-
 // formal: core — Run the original local drain only after the same request and custody checks. | relay_control::admit_drain_request
-async fn drain_request(
+pub async fn drain_request(
     request: Request,
     proof_header: &'static str,
     verify: impl FnOnce(&str, &Request) -> Option<(String, OwnershipToken)> + Send,

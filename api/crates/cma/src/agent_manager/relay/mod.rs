@@ -62,7 +62,10 @@ mod control {
         manager: Arc<crate::agent_manager::AgentManager>,
         relay: Arc<Relay>,
     ) -> axum::Router {
-        relay_control::router(router, Arc::new(Control { manager, relay }), PROOF)
+        router.layer(axum::middleware::from_fn_with_state(
+            (Arc::new(Control { manager, relay }), PROOF),
+            relay_control::admission::<Control>,
+        ))
     }
 
     pub(crate) fn process_drain(
@@ -70,10 +73,16 @@ mod control {
         drain: impl Fn() -> BoxFuture<'static, Result<(), String>> + Clone + Send + Sync + 'static,
     ) -> axum::Router {
         let authentication = Arc::new(authentication::Authentication::new(key));
-        relay_control::process_drain(
-            PROOF,
-            move |raw, request| verified(&authentication, raw, request),
-            drain,
+        axum::Router::new().route(
+            relay_control::DRAIN,
+            axum::routing::any(move |request: Request| {
+                relay_control::drain_request(
+                    request,
+                    PROOF,
+                    move |raw, request| verified(&authentication, raw, request),
+                    drain,
+                )
+            }),
         )
     }
 
