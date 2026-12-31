@@ -18,6 +18,53 @@ use super::fixtures_tests::{
 use crate::worker::LaunchResourceError;
 
 #[tokio::test]
+async fn worker_refuses_discovered_workspace_with_changed_frozen_content() {
+    let mut harness = Harness::new(
+        LaunchAuthorityClass::Visitor,
+        LaunchResolution::pending(),
+        Vec::new(),
+        true,
+    );
+    let calls = harness.record_worker_calls();
+    harness.run(1).await;
+    let created = harness.launch();
+    let sandbox_id = created.resolution.sandbox.id().unwrap().clone();
+    let profile_id = harness.inputs.profiles.workspace.profile_id.clone();
+    let mut observed = workspace_resource(
+        &harness.inputs.profiles,
+        created.owner.clone(),
+        sandbox_id.clone(),
+        WorkspaceId("wks_discovered".into()),
+        WorkspaceStatus::Ready,
+        WorkspaceOrigin::SandboxProfile { index: 0 },
+    );
+    observed
+        .profile
+        .content
+        .setup_commands
+        .push("unreviewed".into());
+    harness.driver.put_workspace(observed);
+    calls.lock().unwrap().clear();
+
+    harness.run(2).await;
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            WorkerCall::ReadSandbox(sandbox_id.clone()),
+            WorkerCall::FindWorkspace(created.owner, sandbox_id, profile_id),
+            WorkerCall::RecordFailure("discovered_workspace_invalid".into()),
+        ],
+    );
+    assert_terminal_code(&harness, "discovered_workspace_invalid");
+    assert_eq!(
+        harness.launch().resolution.workspace,
+        ResolvedResource::Pending
+    );
+    assert_eq!(harness.driver.calls().len(), 1);
+}
+
+#[tokio::test]
 async fn workspace_worker_settles_the_selected_read_refusal_before_dispatch() {
     for (observation, expected) in [
         ("missing", "launch_resource_missing"),
@@ -47,12 +94,14 @@ async fn workspace_worker_settles_the_selected_read_refusal_before_dispatch() {
         calls.lock().unwrap().clear();
         match observation {
             "missing" => {}
-            "driver refusal" => harness
-                .driver
-                .fail_next_workspace_read(LaunchResourceError::terminal(
-                    "workspace_read_refused",
-                    "The selected Workspace read was refused",
-                )),
+            "driver refusal" => {
+                harness
+                    .driver
+                    .fail_next_workspace_read(LaunchResourceError::terminal(
+                        "workspace_read_refused",
+                        "The selected Workspace read was refused",
+                    ))
+            }
             "wrong profile index" => harness.driver.put_workspace(workspace_resource(
                 &harness.inputs.profiles,
                 owner,
@@ -334,7 +383,10 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
         );
         assert_terminal_code(&harness, expected);
         let refused = harness.launch();
-        assert_eq!(refused.first_message_evidence, pending.first_message_evidence);
+        assert_eq!(
+            refused.first_message_evidence,
+            pending.first_message_evidence
+        );
         assert_eq!(refused.first_message, pending.first_message);
         assert_eq!(harness.driver.calls().len(), 3);
     }

@@ -53,6 +53,7 @@ pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
     ReadWorkspace(WorkspaceId),
     ReadRequirements(SubjectId, Vec<ServiceId>),
+    FindWorkspace(SubjectId, SandboxId, layer2_core::WorkspaceProfileId),
     ReadAgent(AgentId),
     ReadAdmittedAgent(LaunchId),
     ReadLaunch(LaunchId, SubjectId),
@@ -746,6 +747,13 @@ impl LaunchResourceDriver for FakeDriver {
         sandbox_id: &SandboxId,
         profile_id: &layer2_core::WorkspaceProfileId,
     ) -> Result<Option<Workspace>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls.lock().unwrap().push(WorkerCall::FindWorkspace(
+                owner.clone(),
+                sandbox_id.clone(),
+                profile_id.clone(),
+            ));
+        }
         Ok(self
             .workspaces
             .lock()

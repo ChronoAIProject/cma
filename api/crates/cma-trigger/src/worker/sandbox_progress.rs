@@ -153,6 +153,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Qualify a discovered Workspace before committing readiness on the selected Sandbox. | rules::worker_discover_workspace
     async fn record_sandbox_ready(
         &self,
         mut launch: Launch,
