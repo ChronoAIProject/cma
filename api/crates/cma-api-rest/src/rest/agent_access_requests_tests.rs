@@ -258,6 +258,38 @@ async fn github_approval_forwards_one_exact_owner_decision() {
 }
 
 #[tokio::test]
+async fn approval_never_uses_the_direct_credential_for_a_present_signed_refusal() {
+    use std::time::SystemTime;
+
+    let (router, service) = app();
+    let approval = |owner: &str, choice: Option<Value>| {
+        let mut body = json!({"services":["api-github"]});
+        if let Some(choice) = choice {
+            body["github_connection"] = choice;
+        }
+        let mut request = request(Method::POST, Some("approve"), Some("key"), Some(body));
+        request.extensions_mut().insert(SignedApprover {
+            owner: layer2_core::SubjectId::new(owner),
+            expires_at: SystemTime::UNIX_EPOCH,
+            key: None,
+        });
+        request
+    };
+    let choice = json!({
+        "sandbox_id": "sandbox-one",
+        "user_service_id": "repository-connection",
+        "scope_revision": 3,
+        "credential_generation": 7,
+    });
+    for request in [approval("another-owner", None), approval("owner", Some(choice))] {
+        let (status, refusal) = agents_tests::json_response(&router, request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal["code"], "agent_access_forbidden");
+    }
+    assert!(service.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn authentication_context_and_delegation_are_verified_before_effects() {
     let (router, service) = app();
     let approve = || {
