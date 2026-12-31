@@ -6,6 +6,7 @@ use crate::store::workspace_admission::commit::{
     read_removal_children, settle_paused_workspace_removal, settle_workspace_removal,
     stage_workspace_removal,
 };
+use crate::store::workspace_worker_store::child_controls;
 use cma_core_store::workspace_removal_cascade::stage_child_controls;
 pub(in crate::store) use cma_core_store::workspace_removal_preparation::PreparedWorkspaceRemoval;
 use cma_core_store::workspace_removal_preparation::{self, RemovalPort};
@@ -89,7 +90,7 @@ pub(in crate::store) async fn apply_removal(
             (scope.release(), prepared.children)
         } else {
             Box::pin(stage_child_controls(
-                store,
+                &child_controls(store),
                 &mut scope,
                 &prepared.lease,
                 prepared.parent.status,

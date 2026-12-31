@@ -1,26 +1,20 @@
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::{retained_decisions, workspace_removal_children::workspace as removing_workspace};
-use cma_core_store::agent_log_segments::{
-    transaction_scope::TransactionScope, TransactionLogError,
-};
+use cma_core_store::agent_log_segments::TransactionLogError;
 use cma_core_store::work_claim_authority::workspace_claim;
 use cma_core_store::workspace_admission_retry::ApplyError;
 use cma_core_store::workspace_numbered_renewal::live_workspace_operation_claim;
-use cma_core_store::workspace_prepare_recovery::RecoveryPort;
 use cma_core_store::workspace_removal_cascade::{rules::*, *};
 use cma_core_store::workspace_removal_children::RemovalChildren;
 use cma_core_store::CoreStore;
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{
-    AgentControlResult, AgentDeleteRequest, AgentStopRequest, SandboxStoreError, MAX_PAGE_SIZE,
-};
+use layer2_core::sandbox::store::{AgentControlResult, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{
     Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus, Workspace, WorkspaceWorkLease,
 };
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
-use mongodb::{Client, ClientSession};
+use mongodb::Client;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -120,13 +114,40 @@ impl Fixture {
         advance(
             &self.client,
             &self.store,
-            self,
-            workspace,
-            parent,
-            lease,
-            AT,
+            ClaimedRemoval {
+                workspace,
+                parent,
+                lease,
+                at: AT,
+            },
+            read_parent,
+            read_children,
+            self.child_controls(),
+            |sandbox| self.wake(sandbox),
         )
         .await
+    }
+
+    fn child_controls(&self) -> ChildControls<'_, Self> {
+        ChildControls {
+            store: self,
+            stop: |fixture, _, request, held| {
+                assert_eq!(request.reason, AgentStopReason::Owner);
+                assert_eq!((request.requested_at.as_str(), held), (AT, &lease()));
+                Box::pin(async move { fixture.control("stop", &request.target) })
+            },
+            delete: |fixture, _, request, held| {
+                assert_eq!((request.requested_at.as_str(), held), (AT, &lease()));
+                Box::pin(async move { fixture.control("delete", &request.target) })
+            },
+        }
+    }
+
+    /// The wake follows the commit.
+    fn wake(&self, sandbox: &SandboxId) {
+        let commands = &self.server.lock().unwrap().commands;
+        assert!(commands.last().unwrap().contains_key("commitTransaction"));
+        self.woken.lock().unwrap().push(sandbox.clone());
     }
 
     fn sent(&self) -> Vec<String> {
@@ -166,87 +187,27 @@ impl Fixture {
     }
 }
 
-impl RecoveryPort for Fixture {
-    fn lock_parent<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), ApplyError>> {
-        unreachable!("the cascade locks its parent itself")
-    }
-
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
-        Ok(Sandbox {
-            revision: document.get_i64("revision").unwrap() as u64,
-            ..parent()
-        })
-    }
-
-    fn children<'a>(
-        &'a self,
-        _: &'a Workspace,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<RemovalChildren, ApplyError>> {
-        unreachable!("the cascade reads its children page by page")
-    }
-
-    fn reserved_workspaces<'a>(
-        &'a self,
-        _: &'a SandboxId,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<u64, ApplyError>> {
-        unreachable!("the cascade reserves no slot")
-    }
-
-    fn admission_filter(_: &str, _: &str, _: Document) -> Result<Document, ApplyError> {
-        unreachable!("the cascade admits no Workspace")
-    }
+fn read_parent(document: &Document) -> Result<Sandbox, SandboxStoreError> {
+    Ok(Sandbox {
+        revision: document.get_i64("revision").unwrap() as u64,
+        ..parent()
+    })
 }
 
-impl CascadePort for Fixture {
-    fn parse_children(
-        _: &Workspace,
-        worktrees: Vec<Document>,
-        agents: Vec<Document>,
-    ) -> Result<RemovalChildren, ApplyError> {
-        assert!(worktrees.is_empty());
-        let read = |row: &Document| {
-            let status = mongodb::bson::deserialize_from_bson(row.get("status").unwrap().clone());
-            child(row.get_str("_id").unwrap(), status.unwrap())
-        };
-        Ok(RemovalChildren {
-            agents: agents.iter().map(read).collect(),
-            worktrees: BTreeMap::new(),
-        })
-    }
-
-    fn stage_child_stop<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        request: AgentStopRequest,
-        held: &'a ActiveOpLease,
-    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
-        assert_eq!(request.reason, AgentStopReason::Owner);
-        assert_eq!((request.requested_at.as_str(), held), (AT, &lease()));
-        Box::pin(async move { self.control("stop", &request.target) })
-    }
-
-    fn stage_child_delete<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        request: AgentDeleteRequest,
-        held: &'a ActiveOpLease,
-    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
-        assert_eq!((request.requested_at.as_str(), held), (AT, &lease()));
-        Box::pin(async move { self.control("delete", &request.target) })
-    }
-
-    fn child_control_admitted(&self, sandbox: &SandboxId) {
-        // The wake follows the commit.
-        let commands = &self.server.lock().unwrap().commands;
-        assert!(commands.last().unwrap().contains_key("commitTransaction"));
-        self.woken.lock().unwrap().push(sandbox.clone());
-    }
+fn read_children(
+    _: &Workspace,
+    worktrees: Vec<Document>,
+    agents: Vec<Document>,
+) -> Result<RemovalChildren, ApplyError> {
+    assert!(worktrees.is_empty());
+    let read = |row: &Document| {
+        let status = mongodb::bson::deserialize_from_bson(row.get("status").unwrap().clone());
+        child(row.get_str("_id").unwrap(), status.unwrap())
+    };
+    Ok(RemovalChildren {
+        agents: agents.iter().map(read).collect(),
+        worktrees: BTreeMap::new(),
+    })
 }
 
 /// The reads of one attempt, in their order.

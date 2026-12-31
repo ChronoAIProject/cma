@@ -4191,11 +4191,6 @@ check = "exports"
 text = "Advance the child controls of one Workspace removal under its claimed operation and its Active Sandbox."
 items = [
     "workspace_removal_cascade",
-    "workspace_removal_cascade::CascadePort",
-    "workspace_removal_cascade::CascadePort::child_control_admitted",
-    "workspace_removal_cascade::CascadePort::parse_children",
-    "workspace_removal_cascade::CascadePort::stage_child_delete",
-    "workspace_removal_cascade::CascadePort::stage_child_stop",
     "workspace_removal_cascade::advance",
     "workspace_removal_cascade::custody_filter",
     "workspace_removal_cascade::parent_filter",
@@ -4252,6 +4247,18 @@ items = [
     "workspace_removal_cascade::rules::phase_proof",
     "workspace_removal_cascade::rules::removal_may_cascade",
     "workspace_removal_cascade::stage_child_controls",
+    "workspace_removal_cascade::ChildControls",
+    "workspace_removal_cascade::ChildControls::delete",
+    "workspace_removal_cascade::ChildControls::stop",
+    "workspace_removal_cascade::ChildControls::store",
+    "workspace_removal_cascade::ClaimedRemoval",
+    "workspace_removal_cascade::ClaimedRemoval::at",
+    "workspace_removal_cascade::ClaimedRemoval::lease",
+    "workspace_removal_cascade::ClaimedRemoval::parent",
+    "workspace_removal_cascade::ClaimedRemoval::workspace",
+    "workspace_removal_cascade::ParseChildren",
+    "workspace_removal_cascade::ReadSandbox",
+    "workspace_removal_cascade::StageControl",
 ]
 
 [[package.metadata.cma.does]]

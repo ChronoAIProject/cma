@@ -22,7 +22,6 @@ use crate::transaction_terminal::GuardedTerminal as _;
 use crate::work_claim_authority::workspace_claim;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_numbered_renewal::live_workspace_operation_claim;
-use crate::workspace_prepare_recovery::RecoveryPort;
 use crate::workspace_removal_children::RemovalChildren;
 use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
@@ -35,30 +34,36 @@ use rules::{
     CascadeParent, ChildControl, CustodyTerm, ParentTerm, PhaseGuard,
 };
 
-/// What the application lends beside its Sandbox reader.
-pub trait CascadePort: RecoveryPort {
-    /// Read the exact children of the removal from the rows of the caller's snapshot.
-    fn parse_children(
-        workspace: &Workspace,
-        worktrees: Vec<Document>,
-        agents: Vec<Document>,
-    ) -> Result<RemovalChildren, ApplyError>;
-    /// Stage the Stop of one child in the transaction of the removal.
-    fn stage_child_stop<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        request: AgentStopRequest,
-        lease: &'a ActiveOpLease,
+/// Stage one control of a child in the transaction of the removal. `C` is the store of the application.
+pub type StageControl<C, R> =
+    for<'a, 's> fn(
+        &'a C,
+        &'a mut TransactionScope<'s>,
+        R,
+        &'a ActiveOpLease,
     ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>>;
-    /// Stage the Delete of one child in the transaction of the removal.
-    fn stage_child_delete<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        request: AgentDeleteRequest,
-        lease: &'a ActiveOpLease,
-    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>>;
-    /// Wake the workers after a committed child control.
-    fn child_control_admitted(&self, sandbox: &SandboxId);
+
+/// The two controls that a removal gives to its children, with the store they run on.
+pub struct ChildControls<'c, C> {
+    pub store: &'c C,
+    pub stop: StageControl<C, AgentStopRequest>,
+    pub delete: StageControl<C, AgentDeleteRequest>,
+}
+
+/// Read a stored Sandbox.
+pub type ReadSandbox = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
+
+/// Read the exact children of the removal from the Worktree and Agent rows of its snapshot.
+pub type ParseChildren =
+    fn(&Workspace, Vec<Document>, Vec<Document>) -> Result<RemovalChildren, ApplyError>;
+
+/// One claimed removal as its worker read it.
+#[derive(Clone, Copy)]
+pub struct ClaimedRemoval<'a> {
+    pub workspace: &'a Workspace,
+    pub parent: &'a Sandbox,
+    pub lease: &'a ActiveOpLease,
+    pub at: &'a str,
 }
 
 enum CascadeProgress {
@@ -67,16 +72,23 @@ enum CascadeProgress {
 }
 
 /// Return the children once all are final. Otherwise stage their next controls and return nothing.
+/// `wake` runs after the commit of a newly scheduled control.
 // formal: core — Advance one removal in at most the shared number of attempts. | MongoDB client, session and task-local work authority | The Kit reports a transient driver error and the outcome of the commit. No new transaction starts after an uncertain commit. Also decided by workspace_removal_cascade::rules::attempt_is_repeated. | workspace_removal_cascade::rules::removal_may_cascade
-pub async fn advance<P: CascadePort>(
+pub async fn advance<C: Sync>(
     client: &Client,
     store: &CoreStore,
-    port: &P,
-    workspace: &Workspace,
-    parent: &Sandbox,
-    lease: &ActiveOpLease,
-    at: &str,
+    removal: ClaimedRemoval<'_>,
+    read_sandbox: ReadSandbox,
+    parse_children: ParseChildren,
+    controls: ChildControls<'_, C>,
+    wake: impl FnOnce(&SandboxId),
 ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+    let ClaimedRemoval {
+        workspace,
+        parent,
+        lease,
+        ..
+    } = removal;
     if !removal_may_cascade(CascadeParent {
         kind: lease.op_kind,
         status: parent.status,
@@ -102,7 +114,15 @@ pub async fn advance<P: CascadePort>(
                 return Err(unavailable(error));
             }
         };
-        let result = advance_in_scope(store, port, &mut scope, workspace, parent, lease, at).await;
+        let result = advance_in_scope(
+            store,
+            &mut scope,
+            removal,
+            read_sandbox,
+            parse_children,
+            &controls,
+        )
+        .await;
         let session = scope.release();
         let progress = match result {
             Ok(progress) => progress,
@@ -130,7 +150,7 @@ pub async fn advance<P: CascadePort>(
                 CascadeProgress::Terminal(agents) => return Ok(Some(agents)),
                 CascadeProgress::Pending { admitted } => {
                     if admitted {
-                        port.child_control_admitted(&parent.id);
+                        wake(&parent.id);
                     }
                     return Ok(None);
                 }
@@ -145,15 +165,20 @@ pub async fn advance<P: CascadePort>(
 }
 
 // formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, worktrees::rules::cas_matched_one. | workspace_removal_cascade::rules::origin_is_unchanged
-async fn advance_in_scope<P: CascadePort>(
+async fn advance_in_scope<C: Sync>(
     store: &CoreStore,
-    port: &P,
     scope: &mut TransactionScope<'_>,
-    workspace: &Workspace,
-    parent: &Sandbox,
-    lease: &ActiveOpLease,
-    at: &str,
+    removal: ClaimedRemoval<'_>,
+    read_sandbox: ReadSandbox,
+    parse_children: ParseChildren,
+    controls: &ChildControls<'_, C>,
 ) -> Result<CascadeProgress, ApplyError> {
+    let ClaimedRemoval {
+        workspace,
+        parent,
+        lease,
+        at,
+    } = removal;
     let filter = custody_filter(workspace, lease)?;
     let row = scope
         .find_one(&store.workspace_rows(), filter.clone())
@@ -175,12 +200,12 @@ async fn advance_in_scope<P: CascadePort>(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    if P::read_sandbox(&parent_row).map_err(ApplyError::Domain)? != *parent {
+    if read_sandbox(&parent_row).map_err(ApplyError::Domain)? != *parent {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let trees = workspace_rows(scope, &store.worktree_rows(), workspace).await?;
     let agents = workspace_rows(scope, &store.agents(), workspace).await?;
-    let children = P::parse_children(workspace, trees, agents)?;
+    let children = parse_children(workspace, trees, agents)?;
     match removal_cascade(
         children.matches_admitted(row.get_document("workspace_removal_victims").ok()),
         children.is_terminal(),
@@ -214,7 +239,7 @@ async fn advance_in_scope<P: CascadePort>(
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let admitted = stage_child_controls(
-        port,
+        controls,
         scope,
         &current_lease,
         parent.status,
@@ -227,8 +252,8 @@ async fn advance_in_scope<P: CascadePort>(
 
 /// The caller holds the locks of the Sandbox and the Workspace and has proved the exact victims.
 // formal: core — Stage the next control of every child in order and report whether one was newly scheduled. | Agent control transaction of the application | A control that was scheduled before counts as not admitted here. | workspace_removal_cascade::rules::child_control
-pub async fn stage_child_controls<P: CascadePort>(
-    port: &P,
+pub async fn stage_child_controls<C: Sync>(
+    controls: &ChildControls<'_, C>,
     scope: &mut TransactionScope<'_>,
     lease: &ActiveOpLease,
     parent_status: SandboxStatus,
@@ -246,14 +271,14 @@ pub async fn stage_child_controls<P: CascadePort>(
                     reason: AgentStopReason::Owner,
                     requested_at: at.to_owned(),
                 };
-                port.stage_child_stop(scope, request, lease)
+                (controls.stop)(controls.store, scope, request, lease)
             }
             ChildControl::Delete => {
                 let request = AgentDeleteRequest {
                     target: AgentControlTarget::from(child),
                     requested_at: at.to_owned(),
                 };
-                port.stage_child_delete(scope, request, lease)
+                (controls.delete)(controls.store, scope, request, lease)
             }
             ChildControl::Refuse => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
         };
