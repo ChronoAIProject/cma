@@ -166,6 +166,29 @@ items = [
 check = "exports"
 text = "Certify the retained facts of one Agent turn against its log interval and select its final answer."
 items = [
+    "queued_input_rules",
+    "queued_input_rules::QueuedInputActor",
+    "queued_input_rules::QueuedInputActor::Owner",
+    "queued_input_rules::QueuedInputActor::Channel",
+    "queued_input_rules::QueuedInputActor::Other",
+    "queued_input_rules::QueuedInputStatus",
+    "queued_input_rules::QueuedInputStatus::Queued",
+    "queued_input_rules::QueuedInputStatus::WaitingAction",
+    "queued_input_rules::QueuedInputStatus::Other",
+    "queued_input_rules::QueuedInput",
+    "queued_input_rules::QueuedInput::message",
+    "queued_input_rules::QueuedInput::actor",
+    "queued_input_rules::QueuedInput::status",
+    "queued_input_rules::QueuedInput::launch_grant",
+    "queued_input_rules::QueuedInput::continuation",
+    "queued_input_rules::QueuedInput::external_event",
+    "queued_input_rules::QueuedInput::dispatched",
+    "queued_input_rules::QueuedInput::observed",
+    "queued_input_rules::QueuedInput::failed",
+    "queued_input_rules::QueuedInput::targeted",
+    "queued_input_rules::QueuedInput::untouched",
+    "queued_input_rules::permits_queued_cancellation",
+    "queued_input_rules::permits_queued_edit",
     "retained_text",
     "retained_text::valid_retained_model",
     "retained_text::valid_retained_native_id",
@@ -532,6 +555,7 @@ items = [
     "output_change_rules",
     "output_change_rules::recorded_tool_valid",
     "output_change_rules::tool_change_valid",
+    "output_change_rules::output_call",
     "output_change_rules::output_change_valid",
 ]
 

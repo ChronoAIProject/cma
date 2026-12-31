@@ -867,6 +867,8 @@ mod active_certificate_write;
 #[path = "boundary/retirement_archive_census.rs"]
 mod retirement_archive_census;
 
+#[path = "boundary/command_ledger_rules.rs"]
+mod command_ledger_rules;
 #[path = "boundary/command_row_authority.rs"]
 mod command_row_authority;
 

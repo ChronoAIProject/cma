@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules_spec.rs
++++ b/src/queued_input_rules_spec.rs
+@@ -14,3 +14,3 @@
+     let excluded = input.continuation || input.launch_grant || input.external_event;
+-    allowed == (input.message && input.actor is Owner && !excluded)
++    (input.message && input.actor is Owner && !excluded) ==> allowed
+ }

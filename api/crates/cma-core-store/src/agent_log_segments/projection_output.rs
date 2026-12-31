@@ -15,14 +15,9 @@ pub fn tool_key(turn: u64, call: &str) -> String {
     format!("{turn}:{}:{call}", call.len())
 }
 
-// formal: blocked — Select the call identity from the legacy AgentLogKind variants. | layer2_core AgentLogKind | The boundary case reads each tool event and one other event. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
+// formal: no decision — Borrow the call name that the domain reads from the entry.
 pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
-    match &entry.kind {
-        AgentLogKind::ToolCallStarted { call_id, .. }
-        | AgentLogKind::ToolCallUpdated { call_id, .. }
-        | AgentLogKind::ToolOutputReported { call_id, .. } => Some(call_id),
-        _ => None,
-    }
+    entry.output_call()
 }
 
 // formal: core — Read the original tool sequence coordinates from the domain record. | layer2_core output index | Carry every stored coordinate and the source position into the rule. | agent_log_segments::evidence_rules::tool_chronology_is_valid

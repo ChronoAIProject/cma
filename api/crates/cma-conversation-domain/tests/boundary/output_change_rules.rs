@@ -1,8 +1,9 @@
 use cma_conversation_domain::agent_output_index::{
-    AgentOutputChange, AgentOutputTotals, AgentTextOutputTotals, AgentToolOutputState,
+    AgentOutputChange, AgentOutputEvent, AgentOutputTotals, AgentTextOutputTotals,
+    AgentToolOutputState,
 };
 use cma_conversation_domain::output_change_rules::{
-    output_change_valid, recorded_tool_valid, tool_change_valid,
+    output_call, output_change_valid, recorded_tool_valid, tool_change_valid,
 };
 
 fn tool(start: u64, output: Option<u64>, terminal: Option<u64>) -> AgentToolOutputState {
@@ -48,6 +49,33 @@ fn finish() -> AgentOutputChange {
         item_ordinal: 0,
         message_ordinal: None,
         tool: Some(tool(3, Some(4), Some(5))),
+    }
+}
+
+#[test]
+fn only_the_three_tool_events_name_a_call() {
+    let (call_id, status) = ("call", "completed");
+    for event in [
+        AgentOutputEvent::ToolStarted { call_id, status },
+        AgentOutputEvent::ToolUpdated {
+            call_id,
+            status,
+            output: true,
+        },
+        AgentOutputEvent::ToolOutput { call_id },
+    ] {
+        assert_eq!(output_call(event), Some("call"));
+    }
+    for event in [
+        AgentOutputEvent::TurnStarted { turn_sequence: 2 },
+        AgentOutputEvent::Text {
+            offset: 0,
+            bytes: 4,
+        },
+        AgentOutputEvent::Message { bytes: 4 },
+        AgentOutputEvent::Other,
+    ] {
+        assert_eq!(output_call(event), None);
     }
 }
 

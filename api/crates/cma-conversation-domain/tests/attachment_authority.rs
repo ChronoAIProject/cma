@@ -30,6 +30,9 @@ mod output_change_rules;
 #[path = "boundary/published_text.rs"]
 mod published_text;
 
+#[path = "boundary/queued_input_rules.rs"]
+mod queued_input_rules;
+
 #[path = "boundary/turn_fact_rules.rs"]
 mod turn_fact_rules;
 

@@ -2,6 +2,15 @@ use crate::agent_output_index::{exact, one_if, totals_sound, valid_message_chang
 
 verus! {
 
+pub open spec fn output_call_rule(event: AgentOutputEvent, call: Option<&str>) -> bool {
+    match event {
+        AgentOutputEvent::ToolStarted { call_id, .. } => call is Some && call->0@ == call_id@,
+        AgentOutputEvent::ToolUpdated { call_id, .. } => call is Some && call->0@ == call_id@,
+        AgentOutputEvent::ToolOutput { call_id } => call is Some && call->0@ == call_id@,
+        _ => call is None,
+    }
+}
+
 pub open spec fn recorded_tool_rule(tool: AgentToolOutputState, through: u64, valid: bool) -> bool {
     valid <==> {
         &&& 1 <= tool.turn_sequence < tool.start_sequence <= through && exact(through as int)

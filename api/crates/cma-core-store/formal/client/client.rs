@@ -893,3 +893,5 @@ mod folded_claim_client;
 mod writer_evidence_acceptance_client;
 
 mod writer_evidence_output_row_client;
+
+mod command_ledger_client;

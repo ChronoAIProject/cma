@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules.rs
++++ b/src/queued_input_rules.rs
+@@ -51,3 +51,3 @@
+         QueuedInputStatus::WaitingAction => {
+-            matches!(input.actor, QueuedInputActor::Channel) && input.untouched
++            matches!(input.actor, QueuedInputActor::Channel)
+         }

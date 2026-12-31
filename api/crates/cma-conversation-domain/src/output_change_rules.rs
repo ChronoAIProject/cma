@@ -1,5 +1,7 @@
 //! Check one stored output change against the counters around it.
-use crate::agent_output_index::{output_totals_valid, AgentOutputChange, AgentToolOutputState};
+use crate::agent_output_index::{
+    output_totals_valid, AgentOutputChange, AgentOutputEvent, AgentToolOutputState,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -13,6 +15,17 @@ impl AgentOutputChange {
     // formal: core — Check a decoded change before it is stored or returned. | output_change_rules::output_change_valid
     pub fn is_valid(&self) -> bool {
         output_change_valid(self)
+    }
+}
+
+// Rule — Exactly the three tool events name a call, and the name is returned unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(call => ensures output_call_rule(event, call)))]
+pub fn output_call(event: AgentOutputEvent<'_>) -> Option<&str> {
+    match event {
+        AgentOutputEvent::ToolStarted { call_id, .. }
+        | AgentOutputEvent::ToolUpdated { call_id, .. }
+        | AgentOutputEvent::ToolOutput { call_id } => Some(call_id),
+        _ => None,
     }
 }
 

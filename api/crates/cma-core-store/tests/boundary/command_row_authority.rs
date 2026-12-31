@@ -334,3 +334,60 @@ fn reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox() {
         ReconcileApprovalPolicy::Absent
     ));
 }
+
+#[tokio::test]
+async fn ledger_updates_name_their_row_and_revision() {
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let store = cma_core_store::CoreStore::new(client.database("ledger_fixture"));
+    let command = command();
+    let update = store.command_row_update(&command, 4).unwrap();
+    assert_eq!(
+        update.filter,
+        doc! { "_id": "command-1", "channel_history_seal": {"$exists": false}, "revision": 4_i64 }
+    );
+    let mongodb::options::UpdateModifications::Document(change) = update.update else {
+        panic!("a command update is one document");
+    };
+    let fields = change.get_document("$set").unwrap();
+    assert!(!fields.contains_key("_id"));
+    let mut stored = records::document(&command).unwrap();
+    stored.remove("_id");
+    assert_eq!(fields, &stored);
+    assert!(store.command_row_update(&command, u64::MAX).is_err());
+
+    let lane = store
+        .command_lane_update(&command, &Default::default())
+        .unwrap();
+    assert_eq!(lane.filter, doc! { "_id": "agt_fixture" });
+    assert_eq!(lane.upsert, None);
+}
+
+#[tokio::test]
+async fn a_command_read_returns_the_driver_error() {
+    let client = mongodb::Client::with_uri_str(
+        "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50",
+    )
+    .await
+    .unwrap();
+    let store = cma_core_store::CoreStore::new(client.database("ledger_fixture"));
+    let command = command();
+    let envelope = &command.receipt.envelope;
+    let response = command.receipt.response_id.as_ref().unwrap();
+    for result in [
+        store.admitted_command_row("scope", "key").await,
+        store.external_event_command_row("event").await,
+        store.response_command_row(response).await,
+        store.command_row(&envelope.command_id).await,
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(
+                *error.kind,
+                mongodb::error::ErrorKind::ServerSelection { .. }
+            ),
+            "{error}"
+        );
+    }
+}
