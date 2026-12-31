@@ -52,6 +52,31 @@ pub open spec fn actor_opaque_id(value: &str) -> bool {
         && forall |i: int| 0 <= i < bytes.len() ==> crate::rules::token_byte_rule(#[trigger] bytes[i])
 }
 
+pub open spec fn actor_confirmation_entry_rule(
+    authority: &ActorAuthority,
+    retained_actor: &ActorIdentity, requested_actor: &ActorIdentity,
+    retained_revision: u64, requested_revision: u64,
+    requested_subject: &SubjectId, entry: ActorConfirmationEntry,
+) -> bool {
+    let principal = authority.activation is LegacyChatProof
+        && !authority.revoked
+        && crate::actor_wakeup_rules::wakeup_actor_identity(retained_actor, requested_actor)
+        && (authority.subject matches Some(subject) && subject.0@ == requested_subject.0@);
+    let active = principal && authority.active && 0 < requested_revision <= retained_revision;
+    let pending = principal && !authority.active && requested_revision == retained_revision;
+    match entry {
+        ActorConfirmationEntry::CheckActiveCode => active,
+        ActorConfirmationEntry::CheckPendingExpiry => pending,
+        ActorConfirmationEntry::Refuse => !active && !pending,
+    }
+}
+
+pub open spec fn actor_confirmation_window_rule(
+    expires_at: u64, observed_at: u64, failures: u8, admitted: bool,
+) -> bool {
+    admitted <==> observed_at < expires_at && failures < 5
+}
+
 pub open spec fn actor_link_fields_rule(facts: &ActorLinkFacts, result: Result<(), StoreError>) -> bool {
     let authority = facts.authority;
     let active_evidence = (authority.activation is LegacyChatProof && facts.confirmation_digest is Some)

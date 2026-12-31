@@ -1,4 +1,4 @@
-use cma_auth::{actor_rules::{ActorAuthority, ActorGrantScope}, actor_wakeup_rules::*};
+use cma_auth::{actor_rules::{actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorGrantScope}, actor_wakeup_rules::*};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -131,6 +131,34 @@ pub fn check_change(wakeup: &ActorWakeup, notice: &str, holder: &str, next: &Act
         },
         _ => true,
     });
+}
+
+pub fn check_actor_confirmation_entry(
+    subject: &cma_types::SubjectId, other: &cma_types::SubjectId, actor: &ActorIdentity,
+) {
+    let legacy = ActorAuthority {
+        active: true, revoked: false, link_id: "link",
+        subject: Some(subject), incarnation: Some("incarnation"),
+        activation: &ActorActivation::LegacyChatProof,
+    };
+    let active = actor_confirmation_entry(&legacy, actor, actor, 9, 3, subject);
+    let old_zero = actor_confirmation_entry(&legacy, actor, actor, 9, 0, subject);
+    let future = actor_confirmation_entry(&legacy, actor, actor, 9, 10, subject);
+    let personal = actor_confirmation_entry(&legacy, actor, actor, 9, 3, other);
+    let pending = ActorAuthority { active: false, ..legacy };
+    let exact = actor_confirmation_entry(&pending, actor, actor, 9, 9, subject);
+    let stale = actor_confirmation_entry(&pending, actor, actor, 9, 8, subject);
+    let browser = ActorAuthority { activation: &ActorActivation::BrowserConsent, ..pending };
+    let consent = actor_confirmation_entry(&browser, actor, actor, 9, 9, subject);
+    assert(active is CheckActiveCode && old_zero is Refuse && future is Refuse && (subject.0@ != other.0@ ==> personal is Refuse) && exact is CheckPendingExpiry && stale is Refuse && consent is Refuse); // checks actor_confirmation_entry_rule as actor-wakeup-actor_confirmation_entry_rule with check_actor_confirmation_entry in actor_wakeup::actor_confirmation_keeps_sender_subject_and_revision
+}
+
+pub fn check_actor_confirmation_window(expires: u64, observed: u64, failures: u8) {
+    let window = actor_confirmation_window(expires, observed, failures);
+    let live = actor_confirmation_window(21, 20, 4);
+    let equal = actor_confirmation_window(21, 21, 4);
+    let exhausted = actor_confirmation_window(21, 20, 5);
+    assert((window <==> observed < expires && failures < 5) && live && !equal && !exhausted); // checks actor_confirmation_window_rule as actor-wakeup-actor_confirmation_window_rule with check_actor_confirmation_window in actor_wakeup::actor_confirmation_requires_strict_expiry_and_attempt_room
 }
 
 }

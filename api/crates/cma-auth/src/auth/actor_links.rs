@@ -7,6 +7,9 @@ use super::{
     AuthMode, AuthState,
 };
 
+use crate::actor_rules::{
+    actor_confirmation_entry, actor_confirmation_window, ActorConfirmationEntry,
+};
 use layer2_core::{
     bots::BotError,
     resource_access::{CallerContext, OrganizationAuthority, ResourceActor, ResourceOwner},
@@ -231,30 +234,28 @@ impl AuthState {
             .map_err(|_| BotError::Unavailable)?
             .ok_or(BotError::Forbidden)?;
         row.validate().map_err(|_| BotError::Unavailable)?;
-        if row.activation != ActorActivation::LegacyChatProof {
-            return Err(BotError::Forbidden);
+        match actor_confirmation_entry(
+            &row.authority(),
+            &row.actor.wakeup_identity(),
+            &actor.wakeup_identity(),
+            row.revision,
+            expected_revision,
+            expected_subject,
+        ) {
+            ActorConfirmationEntry::CheckActiveCode => {
+                if opaque(confirmation_code)
+                    && row.confirmation_digest.as_deref()
+                        == Some(digest("actor-link-confirmation", confirmation_code).as_str())
+                {
+                    self.link_token(&row).await?;
+                    return row.grant();
+                }
+                return Err(BotError::Forbidden);
+            }
+            ActorConfirmationEntry::CheckPendingExpiry => {}
+            ActorConfirmationEntry::Refuse => return Err(BotError::Forbidden),
         }
-        if row.active
-            && !row.revoked
-            && row.actor == *actor
-            && row.subject.as_ref() == Some(expected_subject)
-            && expected_revision > 0
-            && expected_revision <= row.revision
-            && opaque(confirmation_code)
-            && row.confirmation_digest.as_deref()
-                == Some(digest("actor-link-confirmation", confirmation_code).as_str())
-        {
-            self.link_token(&row).await?;
-            return row.grant();
-        }
-        if row.actor != *actor
-            || row.revision != expected_revision
-            || row.subject.as_ref() != Some(expected_subject)
-            || row.active
-            || row.revoked
-            || row.expires_at <= now()
-            || !crate::rules::confirmation_budget_available(row.confirmation_failures)
-        {
+        if !actor_confirmation_window(row.expires_at, now(), row.confirmation_failures) {
             return Err(BotError::Forbidden);
         }
         if !opaque(confirmation_code)

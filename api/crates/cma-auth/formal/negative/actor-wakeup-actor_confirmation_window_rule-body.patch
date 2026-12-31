@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -175,3 +175,3 @@
+ pub fn actor_confirmation_window(expires_at: u64, observed_at: u64, failures: u8) -> bool {
+-    expires_at > observed_at && crate::rules::confirmation_budget_available(failures)
++    expires_at >= observed_at && crate::rules::confirmation_budget_available(failures)
+ }

@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -158,3 +158,3 @@
+     if authority.active {
+-        if requested_revision > 0 && requested_revision <= retained_revision {
++        if requested_revision <= retained_revision {
+             ActorConfirmationEntry::CheckActiveCode

@@ -189,7 +189,7 @@ impl std::fmt::Debug for ActorLinkRecord {
 }
 impl ActorLinkRecord {
     // formal: no decision — Borrow the stored actor authority fields.
-    fn authority(&self) -> ActorAuthority<'_> {
+    pub(crate) fn authority(&self) -> ActorAuthority<'_> {
         ActorAuthority {
             active: self.active,
             revoked: self.revoked,

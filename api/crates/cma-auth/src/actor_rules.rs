@@ -1,5 +1,6 @@
 //! Stored actor-link authority and grant selection.
 
+use crate::actor_wakeup_rules::{wakeup_actor_matches, ActorIdentity};
 use cma_types::{StoreError, SubjectId};
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
@@ -124,6 +125,55 @@ fn same_optional_text(left: Option<&str>, right: Option<&str>) -> bool {
         (Some(left), Some(right)) => left == right,
         _ => false,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActorConfirmationEntry {
+    CheckActiveCode,
+    CheckPendingExpiry,
+    Refuse,
+}
+
+// Rule — Only the original unrevoked legacy actor and subject can confirm at a valid revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry =>
+    ensures actor_confirmation_entry_rule(authority, retained_actor, requested_actor,
+        retained_revision, requested_revision, requested_subject, entry),
+))]
+pub fn actor_confirmation_entry(
+    authority: &ActorAuthority<'_>,
+    retained_actor: &ActorIdentity<'_>,
+    requested_actor: &ActorIdentity<'_>,
+    retained_revision: u64,
+    requested_revision: u64,
+    requested_subject: &SubjectId,
+) -> ActorConfirmationEntry {
+    if !matches!(authority.activation, ActorActivation::LegacyChatProof)
+        || authority.revoked
+        || !wakeup_actor_matches(retained_actor, requested_actor)
+        || !matches!(authority.subject, Some(subject) if subject.as_str() == requested_subject.as_str())
+    {
+        return ActorConfirmationEntry::Refuse;
+    }
+    if authority.active {
+        if requested_revision > 0 && requested_revision <= retained_revision {
+            ActorConfirmationEntry::CheckActiveCode
+        } else {
+            ActorConfirmationEntry::Refuse
+        }
+    } else if requested_revision == retained_revision {
+        ActorConfirmationEntry::CheckPendingExpiry
+    } else {
+        ActorConfirmationEntry::Refuse
+    }
+}
+
+// Rule — A pending confirmation requires a strictly live deadline and a remaining failed attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    ensures actor_confirmation_window_rule(expires_at, observed_at, failures, admitted),
+))]
+pub fn actor_confirmation_window(expires_at: u64, observed_at: u64, failures: u8) -> bool {
+    expires_at > observed_at && crate::rules::confirmation_budget_available(failures)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

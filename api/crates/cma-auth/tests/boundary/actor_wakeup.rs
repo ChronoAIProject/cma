@@ -252,3 +252,44 @@ fn wakeup_receipt_accepts_the_same_scalars_as_rusts_control_check() {
         }
     }
 }
+
+#[test]
+fn actor_confirmation_keeps_sender_subject_and_revision() {
+    use cma_auth::actor_rules::{actor_confirmation_entry, ActorConfirmationEntry::*};
+    use cma_types::SubjectId;
+
+    let subject = SubjectId::new("owner");
+    let other = SubjectId::new("other");
+    let sender = actor("widget");
+    let foreign = actor("elsewhere");
+    let legacy = ActorAuthority {
+        active: true,
+        revoked: false,
+        link_id: "link",
+        subject: Some(&subject),
+        incarnation: Some("incarnation"),
+        activation: &ActorActivation::LegacyChatProof,
+    };
+    assert_eq!(actor_confirmation_entry(&legacy, &sender, &sender, 9, 3, &subject), CheckActiveCode);
+    assert_eq!(actor_confirmation_entry(&legacy, &sender, &sender, 9, 0, &subject), Refuse);
+    assert_eq!(actor_confirmation_entry(&legacy, &sender, &sender, 9, 10, &subject), Refuse);
+    assert_eq!(actor_confirmation_entry(&legacy, &sender, &foreign, 9, 3, &subject), Refuse);
+    assert_eq!(actor_confirmation_entry(&legacy, &sender, &sender, 9, 3, &other), Refuse);
+    let pending = ActorAuthority { active: false, ..legacy };
+    assert_eq!(actor_confirmation_entry(&pending, &sender, &sender, 9, 9, &subject), CheckPendingExpiry);
+    assert_eq!(actor_confirmation_entry(&pending, &sender, &sender, 9, 8, &subject), Refuse);
+    let revoked = ActorAuthority { revoked: true, ..pending };
+    assert_eq!(actor_confirmation_entry(&revoked, &sender, &sender, 9, 9, &subject), Refuse);
+    let browser = ActorAuthority { activation: &ActorActivation::BrowserConsent, ..pending };
+    assert_eq!(actor_confirmation_entry(&browser, &sender, &sender, 9, 9, &subject), Refuse);
+}
+
+#[test]
+fn actor_confirmation_requires_strict_expiry_and_attempt_room() {
+    use cma_auth::actor_rules::actor_confirmation_window;
+
+    assert!(actor_confirmation_window(21, 20, 4));
+    assert!(!actor_confirmation_window(21, 21, 4));
+    assert!(!actor_confirmation_window(21, 22, 4));
+    assert!(!actor_confirmation_window(21, 20, 5));
+}

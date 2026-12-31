@@ -1,0 +1,7 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -67,3 +67,3 @@
+     match entry {
+-        ActorConfirmationEntry::CheckActiveCode => active,
++        ActorConfirmationEntry::CheckActiveCode => principal && authority.active,
+         ActorConfirmationEntry::CheckPendingExpiry => pending,
