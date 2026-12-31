@@ -4,7 +4,7 @@ use layer2_core::ids::{
     LaunchId, PlacementId, PublicTriggerId, ServiceHandoffId, SubjectId, TriggerId,
 };
 use layer2_core::trigger_domain::{
-    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchReviewPlace,
+    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchReview, LaunchReviewPlace,
     LaunchStoreError, ServiceConnectionHandoff,
 };
 use mongodb::bson::{doc, Document};
@@ -337,11 +337,13 @@ pub(super) async fn due(
 
 /// Read Launches whose first message has no clear result. The index for due
 /// work starts with these fields, and none of these Launches holds a lease.
+/// A stored Launch that cannot be used is returned with its reason and its
+/// index key. Only a failed read ends the page.
 pub(super) async fn unclear_first_messages(
     store: &MongoTriggerDefinitionStore,
     after: Option<&LaunchReviewPlace>,
     limit: u16,
-) -> Result<Vec<Launch>, LaunchStoreError> {
+) -> Result<Vec<LaunchReview>, LaunchStoreError> {
     if limit == 0 || limit > layer2_core::trigger_domain::MAX_LAUNCH_EVENT_LIMIT {
         return Err(LaunchStoreError::InvalidCursor);
     }
@@ -361,14 +363,39 @@ pub(super) async fn unclear_first_messages(
         .session(&mut session)
         .await
         .map_err(unavailable)?;
-    let mut launches = Vec::new();
+    let mut page = Vec::new();
     while let Some(document) = cursor.next(&mut session).await {
         let document = document.map_err(unavailable)?;
-        let mut launch = read_launch(&document)?.launch;
-        input_protocol::verify_snapshot(store, &mut launch, &mut session).await?;
-        launches.push(launch);
+        let place = review_place(&document)?;
+        let launch = match read_launch(&document) {
+            Ok(stored) => {
+                let mut launch = stored.launch;
+                input_protocol::verify_snapshot(store, &mut launch, &mut session)
+                    .await
+                    .map(|()| launch)
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error @ LaunchStoreError::Unavailable(_)) = launch {
+            return Err(error);
+        }
+        page.push(LaunchReview { place, launch });
     }
-    Ok(launches)
+    Ok(page)
+}
+
+/// The index key of a stored Launch, read before the Launch itself.
+fn review_place(document: &Document) -> Result<LaunchReviewPlace, LaunchStoreError> {
+    let key = |name| {
+        document
+            .get_str(name)
+            .map(str::to_owned)
+            .map_err(|_| corrupt("stored Launch has no usable work key"))
+    };
+    Ok(LaunchReviewPlace {
+        ready_at: key("work_ready_at")?,
+        id: LaunchId(key("_id")?),
+    })
 }
 
 pub(super) async fn launch_in_session(

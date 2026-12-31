@@ -4,8 +4,8 @@ use cma_trigger::{launch_store_due as due, launch_store_indexes as indexes};
 use layer2_core::ids::{LaunchId, PublicTriggerId, ServiceHandoffId, SubjectId};
 use layer2_core::trigger_domain::{
     Launch, LaunchAdmission, LaunchAdmissionResult, LaunchCommit, LaunchEvent, LaunchPage,
-    LaunchPageRequest, LaunchPlacementStats, LaunchReviewPlace, LaunchStore, LaunchStoreError,
-    ServiceConnectionHandoff, ServiceConnectionStore,
+    LaunchPageRequest, LaunchPlacementStats, LaunchReview, LaunchReviewPlace, LaunchStore,
+    LaunchStoreError, ServiceConnectionHandoff, ServiceConnectionStore,
 };
 use layer2_core::StoreError;
 use mongodb::bson::Document;
@@ -190,7 +190,7 @@ impl LaunchStore for MongoTriggerDefinitionStore {
         &self,
         after: Option<&LaunchReviewPlace>,
         limit: u16,
-    ) -> Result<Vec<Launch>, LaunchStoreError> {
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
         queries::unclear_first_messages(self, after, limit).await
     }
 

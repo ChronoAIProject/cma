@@ -2,7 +2,7 @@
 use layer2_core::trigger_domain::LaunchReviewPlace;
 use mongodb::bson::{doc, Bson, Document};
 
-// formal: no decision — Build the fixed MongoDB filter for unclear first messages after the supplied place.
+// formal: blocked — MongoDB BSON encodes the recovery filter and the optional strict cursor. | message_review_cases::the_filter_names_only_unclear_messages_and_walks_on
 pub fn unclear_message_filter(after: Option<&LaunchReviewPlace>) -> Document {
     let mut filter = doc! {
         "blocked_reason": { "type": "recovery_required" },

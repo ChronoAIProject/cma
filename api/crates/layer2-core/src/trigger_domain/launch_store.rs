@@ -176,6 +176,24 @@ impl LaunchReviewPlace {
     }
 }
 
+/// One Launch of that walk. A stored Launch that cannot be used keeps its
+/// place and its reason, so that the walk can pass it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchReview {
+    pub place: LaunchReviewPlace,
+    pub launch: Result<Launch, LaunchStoreError>,
+}
+
+impl From<Launch> for LaunchReview {
+    // formal: no decision — Keep the Launch with its own place.
+    fn from(launch: Launch) -> Self {
+        Self {
+            place: LaunchReviewPlace::of(&launch),
+            launch: Ok(launch),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchCommit {
     pub expected_revision: u64,
@@ -351,11 +369,12 @@ pub trait LaunchStore: Send + Sync {
     /// Launches whose first message has no clear result yet, in the order of
     /// their work time and identity, after the given place. Reading them
     /// claims nothing. A caller may change one only at the revision it read.
+    /// One Launch that cannot be used does not end the page.
     async fn unclear_first_messages(
         &self,
         _after: Option<&LaunchReviewPlace>,
         _limit: u16,
-    ) -> Result<Vec<Launch>, LaunchStoreError> {
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
         Ok(Vec::new())
     }
 

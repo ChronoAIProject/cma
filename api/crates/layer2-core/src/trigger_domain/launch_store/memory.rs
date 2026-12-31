@@ -245,7 +245,7 @@ impl LaunchStore for InMemoryLaunchStore {
         &self,
         after: Option<&LaunchReviewPlace>,
         limit: u16,
-    ) -> Result<Vec<Launch>, LaunchStoreError> {
+    ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
         if limit == 0 || limit > MAX_LAUNCH_EVENT_LIMIT {
             return Err(LaunchStoreError::InvalidCursor);
         }
@@ -259,7 +259,7 @@ impl LaunchStore for InMemoryLaunchStore {
             .collect::<Vec<_>>();
         waiting.sort_by_key(LaunchReviewPlace::of);
         waiting.truncate(usize::from(limit));
-        Ok(waiting)
+        Ok(waiting.into_iter().map(LaunchReview::from).collect())
     }
 
     async fn claim_launch(

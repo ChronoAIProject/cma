@@ -30,7 +30,7 @@ pub fn check_follow_message() {
         reveal_strlit("agent-b");
     }
     let unclear = follow_message(review("agent-a", 2, RecordedDelivery::RecoveryRequired));
-    assert(!unclear); // checks follow_message_rule with check_follow_message in a_launch_follows_only_a_recorded_message_result
+    assert(!unclear); // checks follow_message_rule with check_follow_message in message_review_cases::a_launch_follows_only_a_recorded_message_result
     let observed = follow_message(review("agent-a", 1, RecordedDelivery::ExecutionObserved));
     assert(observed);
     let failed = follow_message(review("agent-a", 1, RecordedDelivery::Failed));
@@ -45,10 +45,12 @@ pub fn check_follow_message() {
 }
 
 pub fn check_walk_goes_on() {
-    let short = walk_goes_on(31, 32);
-    assert(!short); // checks walk_goes_on_rule with check_walk_goes_on in a_walk_goes_on_only_after_a_full_batch
-    let full = walk_goes_on(32, 32);
+    let short = walk_goes_on(31, 31, 32);
+    assert(!short); // checks walk_goes_on_rule with check_walk_goes_on in message_review_cases::a_walk_goes_on_after_a_full_or_unfinished_batch
+    let full = walk_goes_on(32, 32, 32);
     assert(full);
+    let unfinished = walk_goes_on(31, 30, 32);
+    assert(unfinished);
 }
 
 } // verus!

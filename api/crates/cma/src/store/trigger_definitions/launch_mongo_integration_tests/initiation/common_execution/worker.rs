@@ -199,6 +199,35 @@ async fn wait_for_unclear_message(
     assert_eq!(stats.get_i32("nReturned").unwrap(), 1);
 }
 
+/// Put a damaged copy before the Launch. The page reports it with its key and
+/// still returns the Launch.
+async fn put_an_unusable_launch_first(f: &Fixture, launch: &Launch) {
+    use layer2_core::trigger_domain::{LaunchReviewPlace, LaunchStoreError};
+    let launches = f
+        .seed
+        .client
+        .database(&f.seed.database)
+        .collection::<mongodb::bson::Document>("trigger_launches");
+    let mut damaged = launches
+        .find_one(doc! {"_id": launch.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let place = LaunchReviewPlace {
+        ready_at: "2020-01-01T00:00:00Z".into(),
+        id: layer2_core::LaunchId("lch_damaged".into()),
+    };
+    damaged.insert("_id", place.id.as_str());
+    damaged.insert("work_ready_at", &place.ready_at);
+    damaged.insert("command_key_hash", "f".repeat(64));
+    launches.insert_one(damaged).await.unwrap();
+    let page = f.seed.store.unclear_first_messages(None, 32).await.unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].place, place);
+    assert!(matches!(page[0].launch, Err(LaunchStoreError::Corrupt(_))));
+    assert_eq!(page[1].launch.as_ref().unwrap().id, launch.id);
+}
+
 async fn run_launch_scenario(stopped: bool, unclear: bool) {
     let (f, launch, admitted) = pending().await;
     if stopped {
@@ -294,6 +323,7 @@ async fn run_launch_scenario(stopped: bool, unclear: bool) {
         .unwrap();
     let now = if unclear {
         let now = now + std::time::Duration::from_secs(4);
+        put_an_unusable_launch_first(&f, &launch).await;
         assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
         now
     } else {

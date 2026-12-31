@@ -23,6 +23,7 @@ struct Probe {
     fail_poll: AtomicBool,
     reviews: Mutex<Vec<Option<LaunchReviewPlace>>>,
     review_results: Mutex<Vec<Result<Option<LaunchReviewPlace>, LaunchWorkerError>>>,
+    review_times: Mutex<Vec<Duration>>,
 }
 
 impl Probe {
@@ -76,6 +77,8 @@ impl LaunchScheduleWork for Probe {
         _now: SystemTime,
     ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError> {
         self.reviews.lock().unwrap().push(after);
+        let time = self.review_times.lock().unwrap().pop();
+        tokio::time::sleep(time.unwrap_or_default()).await;
         self.review_results
             .lock()
             .unwrap()
@@ -209,6 +212,27 @@ async fn unclear_messages_are_reviewed_in_a_paced_walk_that_survives_errors() {
     assert_eq!(
         *probe.reviews.lock().unwrap(),
         [None, Some(place.clone()), Some(place), None]
+    );
+    stop.send(true).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_review_keeps_its_place_and_a_hanging_one_only_its_start() {
+    let probe = Arc::new(Probe::default());
+    let place = LaunchReviewPlace {
+        ready_at: "2026-09-05T00:00:00Z".into(),
+        id: LaunchId("lch_8".into()),
+    };
+    // Taken from the end: the longest round of the worker, then one that hangs.
+    *probe.review_times.lock().unwrap() = vec![REVIEW_LIMIT * 2, Duration::from_secs(45)];
+    *probe.review_results.lock().unwrap() = vec![Ok(None), Ok(Some(place.clone()))];
+    let (stop, shutdown) = watch::channel(false);
+    let task = probe.scheduler(1).spawn(shutdown);
+    tokio::time::sleep(REVIEW_INTERVAL + REVIEW_LIMIT * 2 + Duration::from_secs(5)).await;
+    assert_eq!(
+        *probe.reviews.lock().unwrap(),
+        [None, Some(place.clone()), Some(place)]
     );
     stop.send(true).unwrap();
     task.await.unwrap();

@@ -53,10 +53,33 @@ fn a_launch_follows_only_its_own_agent_and_owner() {
 }
 
 #[test]
-fn a_walk_goes_on_only_after_a_full_batch() {
-    assert!(!walk_goes_on(0, 32));
-    assert!(!walk_goes_on(31, 32));
-    assert!(walk_goes_on(32, 32));
+fn a_walk_goes_on_after_a_full_or_unfinished_batch() {
+    assert!(!walk_goes_on(0, 0, 32));
+    assert!(!walk_goes_on(31, 31, 32));
+    assert!(walk_goes_on(32, 32, 32));
+    for passed in [0, 1, 30] {
+        assert!(walk_goes_on(31, passed, 32));
+    }
+}
+
+#[test]
+fn first_message_delivery_preserves_every_layer_two_state() {
+    use layer2_core::sandbox::FirstMessageDelivery as Source;
+
+    for (state, expected) in [
+        (Source::Queued, RecordedDelivery::Queued),
+        (Source::DispatchFenced, RecordedDelivery::DispatchFenced),
+        (Source::WriteConfirmed, RecordedDelivery::WriteConfirmed),
+        (
+            Source::ExecutionObserved,
+            RecordedDelivery::ExecutionObserved,
+        ),
+        (Source::Completed, RecordedDelivery::Completed),
+        (Source::Failed, RecordedDelivery::Failed),
+        (Source::RecoveryRequired, RecordedDelivery::RecoveryRequired),
+    ] {
+        assert_eq!(RecordedDelivery::from(state), expected, "{state:?}");
+    }
 }
 
 #[test]
