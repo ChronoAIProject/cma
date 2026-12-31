@@ -28,6 +28,7 @@ pub mod child_writer_claim_diagnostics;
 pub mod cleanup_admission;
 pub mod command_control_resources;
 pub mod control_publication_error;
+pub mod conversation_append;
 pub mod conversation_capacity_prefix;
 pub mod conversation_checkpoint_storage;
 pub mod conversation_interrupt_timing;

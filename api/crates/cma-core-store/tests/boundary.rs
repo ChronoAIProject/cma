@@ -1343,6 +1343,8 @@ mod title_effects;
 mod title_publication;
 #[path = "boundary/conversation_mutation_validation.rs"]
 mod conversation_mutation_validation;
+#[path = "boundary/conversation_append.rs"]
+mod conversation_append;
 #[path = "boundary/credential_issuance.rs"]
 mod credential_issuance;
 #[path = "boundary/credential_purge.rs"]

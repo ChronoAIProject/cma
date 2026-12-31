@@ -160,7 +160,7 @@ fn each_retained_value_is_compared() {
     assert!(!keeps_retained_values(&current, &install));
 }
 
-fn append() -> (Agent, AgentConversationMutation) {
+pub(super) fn append() -> (Agent, AgentConversationMutation) {
     let mut current = agent();
     current.conversation.conversation_id = Some("conversation".into());
     current.conversation.last_seq = 2;
