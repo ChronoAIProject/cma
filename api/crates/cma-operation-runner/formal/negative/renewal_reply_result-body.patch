@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement.rs
++++ b/src/agent_ownership/renewal_settlement.rs
+@@ -25,3 +25,3 @@
+     match outcome {
+-        LeaseWriteOutcome::Renewed(lease) => RenewalReply::Validate(lease),
++        LeaseWriteOutcome::Renewed(_) => RenewalReply::WrongOperation,
+         LeaseWriteOutcome::RenewalRefused(error)

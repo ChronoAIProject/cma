@@ -1,16 +1,17 @@
 use super::Authority;
 use crate::agent_ownership::coordination::{
-    lease_operation::{LeaseWrite, WriteOutcome},
-    OwnershipError, OwnershipLease, STORE_DEADLINE_MS,
+    lease_operation::LeaseWrite, OwnershipError, OwnershipLease, STORE_DEADLINE_MS,
 };
-use crate::ownership::{
-    renewal_admission, renewal_receipt, RenewalAdmission, RenewalReceipt,
+use crate::agent_ownership::renewal_settlement::{
+    renewal_abort, renewal_join, renewal_readback, renewal_reply, RenewalJoin, RenewalReply,
 };
+use crate::ownership::{renewal_admission, renewal_receipt, RenewalAdmission, RenewalReceipt};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
 impl Authority {
+    // formal: core — Admit the retained write and wait for its proved renewal reply at the sampled store deadline. | agent_ownership::renewal_settlement::renewal_reply
     pub(in crate::agent_ownership::coordination) async fn renew_store_owned(
         &self,
     ) -> Result<OwnershipLease, OwnershipError> {
@@ -22,10 +23,13 @@ impl Authority {
         .await
     }
 
+    // formal: core — Use the qualification port's optional attempt and deliver the proved reply to its retained waiter. | agent_ownership::renewal_settlement::renewal_reply
     pub(in crate::agent_ownership::coordination) async fn renew_store_qualified(
         &self,
         window: crate::agent_ownership::coordination::RenewalWindow,
-        select: impl FnOnce() -> Option<crate::agent_ownership::coordination::qualification::RenewalAttempt>,
+        select: impl FnOnce() -> Option<
+            crate::agent_ownership::coordination::qualification::RenewalAttempt,
+        >,
     ) -> Result<OwnershipLease, OwnershipError> {
         let mut waiter = None;
         let operation = self.admit_renewal(|| match select() {
@@ -45,12 +49,13 @@ impl Authority {
         };
         // The coordinator supplies the caller deadline. Keep the store task
         // available for settlement after that caller stops waiting.
-        let until = Instant::now() + crate::agent_ownership::coordination::lease_operation::OPERATION_LIMIT;
+        let until =
+            Instant::now() + crate::agent_ownership::coordination::lease_operation::OPERATION_LIMIT;
         let result = self.await_renewal(operation, until).await;
         waiter.deliver(result, window, &self.token).await
     }
 
-    // formal: blocked — The mutex and retained Tokio task provide the observation and execute the renewal plan. | challenged_renewal_replaces_a_valid_write_and_refuses_revoked_authority
+    // formal: core — Sample current custody and the retained task under the slot lock, then apply the checked admission and exact renewal receipt. | ownership::renewal_admission
     fn admit_renewal(
         &self,
         start: impl FnOnce() -> Arc<LeaseWrite>,
@@ -58,7 +63,12 @@ impl Authority {
         let mut retained = self.renewal.lock().unwrap();
         let current = self.is_current();
         let observation = retained.as_ref().filter(|_| current).map(|operation| {
-            matches!(operation.completed(), Some(WriteOutcome::Renewed(ref lease)) if self.validate_renewal(lease).is_ok())
+            operation
+                .completed()
+                .is_some_and(|outcome| match renewal_reply(outcome) {
+                    RenewalReply::Validate(lease) => self.validate_renewal(&lease).is_ok(),
+                    RenewalReply::Failed(_) | RenewalReply::WrongOperation => false,
+                })
         });
         match renewal_admission(current, observation) {
             RenewalAdmission::Refuse => return Err(OwnershipError::Stale),
@@ -70,6 +80,7 @@ impl Authority {
         Ok(retained.get_or_insert_with(start).clone())
     }
 
+    // formal: core — Admit the supplied challenge task and await the checked result at the caller's deadline. | agent_ownership::renewal_settlement::renewal_reply
     pub(in crate::agent_ownership::coordination) async fn renew_challenged_owner(
         &self,
         renewal: super::super::ChallengeRenewal,
@@ -79,6 +90,7 @@ impl Authority {
         self.await_renewal(operation, until).await
     }
 
+    // formal: no decision — Start the retained store renewal for the exact authority token.
     fn start_store_renewal(&self) -> Arc<LeaseWrite> {
         LeaseWrite::renewal(
             self.store.as_ref().expect("store-backed authority").clone(),
@@ -86,25 +98,16 @@ impl Authority {
         )
     }
 
+    // formal: core — Observe the retained task and apply the checked renewal reply. | agent_ownership::renewal_settlement::renewal_reply
     async fn await_renewal(
         &self,
         operation: Arc<LeaseWrite>,
         until: Instant,
     ) -> Result<OwnershipLease, OwnershipError> {
-        match operation.join_until(until).await? {
-            WriteOutcome::Renewed(lease) => {
-                self.validate_renewal(&lease)?;
-                Ok(lease)
-            }
-            WriteOutcome::RenewalRefused(error)
-            | WriteOutcome::Uncertain(error)
-            | WriteOutcome::NotIssued(error) => Err(error),
-            WriteOutcome::Acquired { .. } | WriteOutcome::ReconciledAcquisition(_) => Err(
-                OwnershipError::Invalid("renewal returned another operation".into()),
-            ),
-        }
+        self.apply_renewal_reply(renewal_reply(operation.join_until(until).await?))
     }
 
+    // formal: core — Apply the checked join plan and make the owner read only when it requests one. | agent_ownership::renewal_settlement::renewal_join
     pub(in crate::agent_ownership::coordination) async fn join_renewal_until(
         &self,
         until: Instant,
@@ -113,33 +116,24 @@ impl Authority {
         let Some(operation) = operation else {
             return Ok(());
         };
-        match operation.join_until(until).await? {
-            WriteOutcome::Renewed(lease) => self.validate_renewal(&lease),
-            // This is termination of the store operation, not authority or
-            // receiver settlement. The ordinary caller still receives Stale.
-            WriteOutcome::RenewalRefused(OwnershipError::Stale) | WriteOutcome::NotIssued(_) => {
-                Ok(())
-            }
-            WriteOutcome::Uncertain(error @ OwnershipError::Unavailable(_)) => {
-                // The write task has finished. A lost reply must fence a live lease,
-                // but cannot pin local custody past store-confirmed expiry. The
-                // subsequent release still matches the exact owner and epoch.
-                let Some(store) = self.store.as_ref() else {
-                    return Err(error);
+        match renewal_join(operation.join_until(until).await?) {
+            RenewalJoin::Settled => Ok(()),
+            RenewalJoin::Reply(reply) => self.apply_renewal_reply(reply).map(|_| ()),
+            RenewalJoin::ReadOwner(error) => {
+                let readback = match self.store.as_ref() {
+                    Some(store) => {
+                        tokio::time::timeout_at(until, store.owner(&self.token.agent_id))
+                            .await
+                            .ok()
+                    }
+                    None => None,
                 };
-                match tokio::time::timeout_at(until, store.owner(&self.token.agent_id)).await {
-                    Ok(Ok(None)) => Ok(()),
-                    Ok(Err(reason)) => Err(reason),
-                    Ok(Ok(Some(_))) | Err(_) => Err(error),
-                }
+                renewal_readback(error, readback)
             }
-            WriteOutcome::RenewalRefused(error) | WriteOutcome::Uncertain(error) => Err(error),
-            WriteOutcome::Acquired { .. } | WriteOutcome::ReconciledAcquisition(_) => Err(
-                OwnershipError::Invalid("renewal returned another operation".into()),
-            ),
         }
     }
 
+    // formal: core — Abort the retained task before reading its final receipt and applying the checked abort rule. | agent_ownership::renewal_settlement::renewal_abort
     pub(in crate::agent_ownership::coordination) async fn abort_renewal_until(
         &self,
         until: Instant,
@@ -147,20 +141,28 @@ impl Authority {
         let operation: Option<Arc<LeaseWrite>> = self.renewal.lock().unwrap().clone();
         if let Some(operation) = operation {
             operation.abort_until(until).await?;
-            match operation.completed() {
-                Some(WriteOutcome::Renewed(lease)) => self.validate_renewal(&lease)?,
-                Some(WriteOutcome::RenewalRefused(error) | WriteOutcome::Uncertain(error))
-                    if !matches!(
-                        error,
-                        OwnershipError::Unavailable(_) | OwnershipError::Stale
-                    ) =>
-                {
-                    return Err(error)
-                }
-                _ => (),
+            if let Some(lease) = renewal_abort(operation.completed())? {
+                self.validate_renewal(&lease)?;
             }
         }
         Ok(())
+    }
+
+    // formal: core — Validate the selected lease and render the exact legacy error for the other-operation plan. | agent_ownership::renewal_settlement::renewal_reply
+    fn apply_renewal_reply(
+        &self,
+        reply: RenewalReply<OwnershipLease>,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        match reply {
+            RenewalReply::Validate(lease) => {
+                self.validate_renewal(&lease)?;
+                Ok(lease)
+            }
+            RenewalReply::Failed(error) => Err(error),
+            RenewalReply::WrongOperation => Err(OwnershipError::Invalid(
+                "renewal returned another operation".into(),
+            )),
+        }
     }
 
     // formal: blocked — Project the legacy token and allocate the existing error text. | challenged_renewal_preserves_the_error_and_retains_the_rejected_write

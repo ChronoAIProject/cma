@@ -778,3 +778,5 @@ include!("incarnation_client.rs");
 
 #[path = "create_prepared_client.rs"]
 mod create_prepared_client;
+
+include!("renewal_settlement_client.rs");

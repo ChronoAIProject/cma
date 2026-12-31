@@ -20,6 +20,7 @@ pub mod receiver_binding;
 pub mod record_rules;
 pub mod records;
 pub mod renewal_diagnostics;
+pub mod renewal_settlement;
 mod validity;
 
 use cma_types::AgentId;

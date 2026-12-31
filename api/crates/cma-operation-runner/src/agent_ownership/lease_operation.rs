@@ -136,19 +136,22 @@ pub fn lease_task_loss(abort_requested: bool) -> LeaseTaskLoss {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone)]
-pub enum WriteOutcome {
+pub enum LeaseWriteOutcome<Clock, Lease, Token> {
     Acquired {
-        started: Instant,
+        started: Clock,
         now_ms: i64,
-        lease: Option<OwnershipLease>,
+        lease: Option<Lease>,
     },
-    ReconciledAcquisition(Option<OwnershipToken>),
-    Renewed(OwnershipLease),
+    ReconciledAcquisition(Option<Token>),
+    Renewed(Lease),
     RenewalRefused(OwnershipError),
     NotIssued(OwnershipError),
     Uncertain(OwnershipError),
 }
+
+pub type WriteOutcome = LeaseWriteOutcome<Instant, OwnershipLease, OwnershipToken>;
 
 /// The coordinator slot or exact authority owns the actual store task and its
 /// result. A timed-out or cancelled waiter cannot drop either one.
