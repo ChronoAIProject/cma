@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose.rs
++++ b/src/mutation_purpose.rs
+@@ -41,1 +41,1 @@
+-    guarded && refresh && matches!(stage, DeliveryStage::Fenced)
++    guarded && refresh && matches!(stage, DeliveryStage::Fenced | DeliveryStage::Written)

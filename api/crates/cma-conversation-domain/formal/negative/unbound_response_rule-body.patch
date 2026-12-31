@@ -1,0 +1,5 @@
+--- a/src/read_custody.rs
++++ b/src/read_custody.rs
+@@ -64,1 +64,1 @@
+-    bound || rows == 0
++    bound || rows <= 1

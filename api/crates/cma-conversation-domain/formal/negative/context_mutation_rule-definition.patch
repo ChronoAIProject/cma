@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose_spec.rs
++++ b/src/mutation_purpose_spec.rs
+@@ -8,1 +8,1 @@
+-    !admits <==> !guarded || !refresh || !(stage is Fenced)
++    !admits ==> !guarded || !refresh || !(stage is Fenced)

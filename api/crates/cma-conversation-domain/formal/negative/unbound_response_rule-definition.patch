@@ -1,0 +1,5 @@
+--- a/src/read_custody_spec.rs
++++ b/src/read_custody_spec.rs
+@@ -21,1 +21,1 @@
+-    !valid <==> !bound && rows > 0
++    !valid ==> !bound && rows > 0

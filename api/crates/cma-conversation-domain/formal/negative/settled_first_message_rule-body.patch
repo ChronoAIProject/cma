@@ -1,0 +1,5 @@
+--- a/src/prompt_progress.rs
++++ b/src/prompt_progress.rs
+@@ -102,1 +102,1 @@
+-        | FirstMessageStage::Uncertain => true,
++        | FirstMessageStage::Uncertain => false,

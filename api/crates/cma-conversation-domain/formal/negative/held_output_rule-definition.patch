@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose_spec.rs
++++ b/src/mutation_purpose_spec.rs
+@@ -34,1 +34,1 @@
+-    !settles <==> held == Some(HeldOutput { current: false, empty: false })
++    !settles ==> held == Some(HeldOutput { current: false, empty: false })

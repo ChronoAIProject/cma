@@ -124,3 +124,11 @@ include!("delivery_client.rs");
 include!("replay_client.rs");
 
 include!("observed_client.rs");
+
+include!("visible_client.rs");
+
+include!("prompt_client.rs");
+
+include!("purpose_client.rs");
+
+include!("custody_client.rs");

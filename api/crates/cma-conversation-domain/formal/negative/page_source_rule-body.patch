@@ -1,0 +1,5 @@
+--- a/src/read_admission.rs
++++ b/src/read_admission.rs
+@@ -124,1 +124,1 @@
+-        Some(through) if through > head => PageSource::Refuse,
++        Some(through) if through > head => PageSource::Current,

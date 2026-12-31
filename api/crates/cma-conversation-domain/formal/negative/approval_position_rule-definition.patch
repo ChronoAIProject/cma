@@ -1,0 +1,5 @@
+--- a/src/prompt_progress_spec.rs
++++ b/src/prompt_progress_spec.rs
+@@ -42,1 +42,1 @@
+-    &&& position < ends.len() ==> ends[position as int]
++    &&& position < ends.len() ==> true

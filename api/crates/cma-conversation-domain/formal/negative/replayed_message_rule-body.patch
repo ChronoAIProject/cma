@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose.rs
++++ b/src/mutation_purpose.rs
+@@ -124,1 +124,1 @@
+-    follows && same_key && same_agent
++    follows && same_key

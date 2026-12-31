@@ -1,0 +1,5 @@
+--- a/src/prompt_progress.rs
++++ b/src/prompt_progress.rs
+@@ -69,1 +69,1 @@
+-        OperationEvidence::Unseen => false,
++        OperationEvidence::Unseen => prompt,

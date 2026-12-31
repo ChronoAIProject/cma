@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose_spec.rs
++++ b/src/mutation_purpose_spec.rs
+@@ -42,1 +42,1 @@
+-    !same <==> !follows || !same_key || !same_agent
++    !same ==> !follows || !same_key || !same_agent

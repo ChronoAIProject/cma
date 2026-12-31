@@ -1,0 +1,5 @@
+--- a/src/text_chunk.rs
++++ b/src/text_chunk.rs
+@@ -29,1 +29,1 @@
+-    after > before && (published || (incremental && before == 0))
++    after > before && (published || incremental)

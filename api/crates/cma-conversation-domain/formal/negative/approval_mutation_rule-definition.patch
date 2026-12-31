@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose_spec.rs
++++ b/src/mutation_purpose_spec.rs
+@@ -4,1 +4,1 @@
+-    !answers <==> !guarded || !resolves
++    !answers ==> !guarded || !resolves

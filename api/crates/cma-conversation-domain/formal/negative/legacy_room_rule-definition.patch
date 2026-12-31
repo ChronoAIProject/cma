@@ -1,0 +1,5 @@
+--- a/src/fold_custody_spec.rs
++++ b/src/fold_custody_spec.rs
+@@ -4,1 +4,1 @@
+-    room <==> through + 1 <= 10_128
++    room ==> through + 1 <= 10_128

@@ -1,0 +1,5 @@
+--- a/src/read_custody.rs
++++ b/src/read_custody.rs
+@@ -41,1 +41,1 @@
+-    } else if complete {
++    } else if !complete {

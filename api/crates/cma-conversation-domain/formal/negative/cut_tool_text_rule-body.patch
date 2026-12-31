@@ -1,0 +1,5 @@
+--- a/src/prompt_progress.rs
++++ b/src/prompt_progress.rs
+@@ -140,1 +140,1 @@
+-    held.saturating_add(added) > limit
++    held.saturating_add(added) >= limit

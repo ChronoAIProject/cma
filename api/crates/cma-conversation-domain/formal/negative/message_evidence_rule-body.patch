@@ -1,0 +1,5 @@
+--- a/src/text_chunk.rs
++++ b/src/text_chunk.rs
+@@ -21,1 +21,1 @@
+-    (assembled == 0 || held) && chunk
++    chunk

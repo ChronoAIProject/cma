@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose.rs
++++ b/src/mutation_purpose.rs
+@@ -78,1 +78,1 @@
+-        active && logged
++        logged

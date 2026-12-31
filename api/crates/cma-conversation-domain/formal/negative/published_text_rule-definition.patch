@@ -1,0 +1,5 @@
+--- a/src/text_chunk_spec.rs
++++ b/src/text_chunk_spec.rs
+@@ -13,1 +13,1 @@
+-    publishes <==> started && before < after
++    publishes ==> started && before < after

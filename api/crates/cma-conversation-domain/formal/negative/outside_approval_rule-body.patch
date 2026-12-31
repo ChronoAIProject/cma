@@ -1,0 +1,5 @@
+--- a/src/read_custody.rs
++++ b/src/read_custody.rs
+@@ -23,1 +23,1 @@
+-    owner && interacts
++    interacts

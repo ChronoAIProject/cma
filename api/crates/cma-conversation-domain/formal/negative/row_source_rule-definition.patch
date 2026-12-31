@@ -1,0 +1,5 @@
+--- a/src/read_custody_spec.rs
++++ b/src/read_custody_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& source is Refuse <==> complete && !open
++    &&& source is Refuse ==> complete && !open

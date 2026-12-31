@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose.rs
++++ b/src/mutation_purpose.rs
+@@ -97,1 +97,1 @@
+-    output && matches!(settlement, CapacitySettlement::Private)
++    output && matches!(settlement, CapacitySettlement::Failure)

@@ -1,0 +1,5 @@
+--- a/src/prompt_progress.rs
++++ b/src/prompt_progress.rs
+@@ -113,1 +113,1 @@
+-    } else if matches.len() == 1 {
++    } else if matches.len() <= 2 {

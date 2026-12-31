@@ -1,0 +1,5 @@
+--- a/src/text_chunk.rs
++++ b/src/text_chunk.rs
+@@ -13,1 +13,1 @@
+-    assembled > 0 && !same_message
++    !same_message

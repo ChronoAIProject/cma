@@ -1,0 +1,5 @@
+--- a/src/read_custody.rs
++++ b/src/read_custody.rs
+@@ -54,1 +54,1 @@
+-        Some(through) => through < head,
++        Some(through) => through <= head,

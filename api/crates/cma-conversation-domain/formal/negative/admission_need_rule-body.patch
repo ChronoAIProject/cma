@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose.rs
++++ b/src/mutation_purpose.rs
+@@ -89,1 +89,1 @@
+-    installs || renames || input
++    installs || input

@@ -1,0 +1,5 @@
+--- a/src/prompt_progress_spec.rs
++++ b/src/prompt_progress_spec.rs
+@@ -47,1 +47,1 @@
+-    !current <==> moved || !source.same_agent || !source.same_owner
++    !current ==> moved || !source.same_agent || !source.same_owner

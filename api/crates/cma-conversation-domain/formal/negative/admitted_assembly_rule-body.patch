@@ -1,0 +1,5 @@
+--- a/src/fold_custody.rs
++++ b/src/fold_custody.rs
+@@ -25,1 +25,1 @@
+-    !matches!(same_policy, Some(false))
++    !matches!(same_policy, Some(_))

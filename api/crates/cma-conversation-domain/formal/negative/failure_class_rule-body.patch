@@ -1,0 +1,5 @@
+--- a/src/prompt_progress.rs
++++ b/src/prompt_progress.rs
+@@ -126,1 +126,1 @@
+-    class.as_bytes().len() <= 128
++    class.as_bytes().len() <= 129

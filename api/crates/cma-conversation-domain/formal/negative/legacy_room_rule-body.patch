@@ -1,0 +1,5 @@
+--- a/src/fold_custody.rs
++++ b/src/fold_custody.rs
+@@ -17,1 +17,1 @@
+-    through < MAX_LEGACY_LOG_ROWS
++    through <= MAX_LEGACY_LOG_ROWS

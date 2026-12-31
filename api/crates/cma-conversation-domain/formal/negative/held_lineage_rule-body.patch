@@ -1,0 +1,5 @@
+--- a/src/read_admission.rs
++++ b/src/read_admission.rs
+@@ -115,1 +115,1 @@
+-    held.same_agent && held.same_sandbox && held.same_workspace && held.same_worktree
++    held.same_agent  && held.same_workspace && held.same_worktree

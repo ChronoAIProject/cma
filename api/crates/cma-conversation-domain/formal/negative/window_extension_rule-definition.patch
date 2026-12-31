@@ -1,0 +1,5 @@
+--- a/src/read_custody_spec.rs
++++ b/src/read_custody_spec.rs
+@@ -17,1 +17,1 @@
+-    !extends <==> kept is None || head <= kept->Some_0
++    !extends ==> kept is None || head <= kept->Some_0

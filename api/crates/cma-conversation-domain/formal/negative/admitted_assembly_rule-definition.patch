@@ -1,0 +1,5 @@
+--- a/src/fold_custody_spec.rs
++++ b/src/fold_custody_spec.rs
+@@ -8,1 +8,1 @@
+-    !accepts <==> same_policy == Some(false)
++    !accepts ==> same_policy == Some(false)

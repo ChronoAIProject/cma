@@ -1,0 +1,5 @@
+--- a/src/read_admission_spec.rs
++++ b/src/read_admission_spec.rs
+@@ -4,1 +4,1 @@
+-    !admitted <==> !held.own_sandboxes && !held.binding_conversations && !held.read_all && !held.control_any
++    !admitted ==> !held.own_sandboxes && !held.binding_conversations && !held.read_all && !held.control_any

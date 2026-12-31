@@ -1,0 +1,5 @@
+--- a/src/mutation_purpose_spec.rs
++++ b/src/mutation_purpose_spec.rs
+@@ -13,1 +13,1 @@
+-    retires <==> ended && logged == Some(lost)
++    retires ==> ended && logged == Some(lost)

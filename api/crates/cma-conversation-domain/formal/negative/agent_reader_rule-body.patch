@@ -1,0 +1,5 @@
+--- a/src/read_admission.rs
++++ b/src/read_admission.rs
+@@ -81,1 +81,1 @@
+-    held.own_sandboxes || held.binding_conversations || held.read_all || held.control_any
++    held.own_sandboxes || held.binding_conversations || held.read_all
