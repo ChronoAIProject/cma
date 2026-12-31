@@ -4,6 +4,7 @@ use crate::first_message::rules::{
     DispatchPlan, FirstMessageEntry, FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan,
     Worker,
 };
+use crate::operation_admission::rules::capability_operation_result;
 use crate::operation_outcome::rules::operation_failure_detail;
 use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 
@@ -62,10 +63,9 @@ impl AgentOperationService {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self.read_operation_agent(id).await?;
             require_work_authority(&current, &authority)?;
-            current
-                .capabilities
-                .require([RuntimeCapability::Conversation])
-                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+            capability_operation_result(
+                current.capabilities.require([RuntimeCapability::Conversation]),
+            )?;
             let retained = current
                 .conversation
                 .first_message
@@ -263,10 +263,9 @@ impl AgentOperationService {
             .resolve(&target)
             .await
             .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
-        connection
-            .capabilities
-            .require([RuntimeCapability::Conversation])
-            .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+        capability_operation_result(
+            connection.capabilities.require([RuntimeCapability::Conversation]),
+        )?;
 
         let at = now_rfc3339();
         let previous = current

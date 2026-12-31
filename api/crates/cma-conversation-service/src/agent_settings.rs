@@ -13,7 +13,7 @@ use crate::agent_operation_dispatch::{
 use crate::agent_operation_service::{AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use crate::agent_operation_settlement::should_reconnect_after_dispatch;
 use crate::agent_settings_recovery::setting_fields;
-use crate::operation_admission::rules::preferences_revision;
+use crate::operation_admission::rules::{capability_operation_result, preferences_revision};
 use crate::operation_commit::rules::operation_last_sequence;
 use crate::settings_replay::rules::{changed_system_prompt, replay_settings};
 
@@ -87,10 +87,9 @@ impl AgentOperationService {
             }
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            current
-                .capabilities
-                .require([RuntimeCapability::Conversation])
-                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+            capability_operation_result(
+                current.capabilities.require([RuntimeCapability::Conversation]),
+            )?;
             let current_settings = current.settings();
             if replay_settings(
                 Some(setting_fields(&current_settings)),
@@ -111,10 +110,9 @@ impl AgentOperationService {
                 .resolve_for_settings(&target)
                 .await
                 .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
-            connection
-                .capabilities
-                .require(required.iter().copied())
-                .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+            capability_operation_result(
+                connection.capabilities.require(required.iter().copied()),
+            )?;
             let changing_prompt = changed_system_prompt(
                 current_settings.system_prompt.as_deref(),
                 settings.system_prompt.as_deref(),

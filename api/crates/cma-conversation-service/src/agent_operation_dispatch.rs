@@ -10,7 +10,8 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, approval_requires_credit, approval_runtime_value, claimed_message_effect, interrupt_status,
+    agent_message_valid, approval_requires_credit, approval_runtime_value,
+    capability_operation_result, claimed_message_effect, interrupt_status,
     no_recorded_turn, pending_approval,
     positive_active_turn, queue_admission, recover_runtime_attachment, runtime_coordinates,
     ApprovalEntry, AttachmentRefusal, MissingRuntime, QueueAdmission,
@@ -444,10 +445,9 @@ impl AgentOperationService {
                 return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
             }
         };
-        connection
-            .capabilities
-            .require(required.iter().copied())
-            .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })
+        capability_operation_result(
+            connection.capabilities.require(required.iter().copied()),
+        )
     }
 }
 

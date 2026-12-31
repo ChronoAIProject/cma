@@ -1,5 +1,7 @@
 use crate::agent_operation_service::{AgentMessageOutcome, AgentOperationService};
-use crate::operation_admission::rules::{trigger_readiness_current, trigger_ready_without_dispatch};
+use crate::operation_admission::rules::{
+    capability_operation_result, trigger_readiness_current, trigger_ready_without_dispatch,
+};
 use layer2_core::sandbox::agent_io::{
     is_bound_trigger_first, AdmittedAgentCommand, AgentCommand, TriggerExecutionAuthorization,
 };
@@ -63,10 +65,9 @@ impl AgentOperationService {
         };
         let text = input.clone().into_text()?;
         self.validate_message(&text)?;
-        current
-            .capabilities
-            .require([RuntimeCapability::Conversation])
-            .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+        capability_operation_result(
+            current.capabilities.require([RuntimeCapability::Conversation]),
+        )?;
         self.require_dispatch_available(&current)?;
         let sandbox = self.connected_parent(&current, None).await?;
         let (parent, queues) = self.check_parent_admission(&current, &sandbox)?;
