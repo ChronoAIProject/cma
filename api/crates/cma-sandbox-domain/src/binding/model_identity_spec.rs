@@ -1,0 +1,79 @@
+use super::profile::{binding_profile_equality_rule, honoured_fields_match, refused_fields_match};
+use crate::profiles::agent::retained_optional_text;
+
+verus! {
+
+pub enum RetainedBindingState {
+    Provisioning,
+    Ready,
+    Failed(Seq<char>),
+    Retired,
+}
+
+pub open spec fn retained_binding_state(state: &BindingState) -> RetainedBindingState {
+    match state {
+        BindingState::Provisioning => RetainedBindingState::Provisioning,
+        BindingState::Ready => RetainedBindingState::Ready,
+        BindingState::Failed { reason } => RetainedBindingState::Failed(reason@),
+        BindingState::Retired => RetainedBindingState::Retired,
+    }
+}
+
+pub open spec fn binding_subjects(binding: &ProviderBinding)
+    -> (Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>, Option<(Seq<char>, Seq<char>)>)
+{
+    let borrowed = match &binding.existing_agent {
+        None => None,
+        Some(agent) => Some((agent.agent_id.0@, agent.worktree_id.0@)),
+    };
+    (binding.binding_id@, binding.manager.0@, binding.owner.0@,
+        binding.sandbox_id.0@, binding.workspace_id.0@, borrowed)
+}
+
+pub open spec fn retained_reset_format(format: Option<ConversationResetFormat>) -> Option<()> {
+    match format {
+        None => None,
+        Some(ConversationResetFormat::V1) => Some(()),
+    }
+}
+
+pub open spec fn binding_custody(binding: &ProviderBinding)
+    -> (Option<()>, Option<(u64, Seq<char>)>,
+        Option<(u64, Seq<char>, Seq<char>, bool)>, RetainedBindingState, BindingWork)
+{
+    let guard = match &binding.generation_guard {
+        None => None,
+        Some(guard) => Some((guard.generation, guard.operation_id@)),
+    };
+    let previous = match &binding.previous {
+        None => None,
+        Some(previous) => Some((previous.generation, previous.sandbox_id.0@,
+            previous.workspace_id.0@, previous.retire_sandbox)),
+    };
+    (retained_reset_format(binding.reset_format), guard, previous, retained_binding_state(&binding.state), binding.work)
+}
+
+pub open spec fn binding_version(binding: &ProviderBinding) -> (u64, u64, Seq<char>, Seq<char>) {
+    (binding.generation, binding.revision, binding.created_at@, binding.updated_at@)
+}
+
+pub open spec fn binding_configuration(binding: &ProviderBinding)
+    -> (Seq<char>, Seq<char>, Option<Seq<char>>, u8)
+{
+    (binding.profile_digest@, binding.key_sha256@,
+        retained_optional_text(&binding.tool_endpoint), binding.level)
+}
+
+pub open spec fn provider_binding_equality_rule(
+    left: &ProviderBinding, right: &ProviderBinding, equal: bool,
+) -> bool {
+    equal == (binding_subjects(left) == binding_subjects(right)
+        && binding_custody(left) == binding_custody(right)
+        && binding_version(left) == binding_version(right)
+        && binding_configuration(left) == binding_configuration(right)
+        && honoured_fields_match(left.honoured@, right.honoured@)
+        && refused_fields_match(left.refused@, right.refused@)
+        && binding_profile_equality_rule(&left.profile, &right.profile, true))
+}
+
+}

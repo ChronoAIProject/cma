@@ -3,102 +3,17 @@ use super::{
         conversation_identity_allowed, lifecycle_allowed, provider_binding_identity_allowed,
         valid_sha256, ConversationIdentity, Lifecycle, ProviderBindingIdentity, State, Work,
     },
-    BindingFieldRefusal, BindingProfilePlan,
+    BindingProfilePlan,
 };
 use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use serde::{Deserialize, Serialize};
 
 pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
-/// Borrowed hierarchy is validated by CMA; channel retirement only revokes this
-/// association and never owns the existing Agent's resource lifecycle.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExistingBindingAgent {
-    pub agent_id: AgentId,
-    pub worktree_id: WorktreeId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BindingState {
-    Provisioning,
-    Ready,
-    Failed { reason: String },
-    Retired,
-}
-
-/// Durable work remains discoverable after a control-plane restart. Credential
-/// admission is completed before acknowledging the initial caller request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BindingWork {
-    AwaitingCredential,
-    DeliverCredential,
-    RetirePreviousConversations,
-    RetirePreviousSandbox,
-    ProvisionSandbox,
-    ProvisionWorkspace,
-    RetireCurrentConversations,
-    RetireCurrentSandbox,
-    Idle,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PreviousBindingEnvironment {
-    pub generation: u64,
-    pub sandbox_id: SandboxId,
-    pub workspace_id: WorkspaceId,
-    /// Only compatible immutable environment and credential snapshots can reuse
-    /// the parent; old conversation Agents are retired in either case.
-    pub retire_sandbox: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProviderBinding {
-    pub binding_id: String,
-    /// Promoted atomically with reset state; predecessors reject this strict record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "reset_format"
-    )]
-    pub reset_format: Option<super::ConversationResetFormat>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub existing_agent: Option<ExistingBindingAgent>,
-    /// The management principal is independent of the resource owner.
-    pub manager: SubjectId,
-    pub owner: SubjectId,
-    pub profile_digest: String,
-    pub sandbox_id: SandboxId,
-    pub workspace_id: WorkspaceId,
-    pub state: BindingState,
-    pub level: u8,
-    pub honoured: Vec<String>,
-    pub refused: Vec<BindingFieldRefusal>,
-    pub profile: BindingProfilePlan,
-    pub key_sha256: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_endpoint: Option<String>,
-    pub generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generation_guard: Option<super::BindingGenerationGuard>,
-    pub work: BindingWork,
-    pub previous: Option<PreviousBindingEnvironment>,
-    pub created_at: String,
-    pub updated_at: String,
-    pub revision: u64,
-}
-
-// formal: no decision — Decode the strict retained reset marker and wrap its exact value.
-fn reset_format<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<super::ConversationResetFormat>, D::Error> {
-    super::ConversationResetFormat::deserialize(deserializer).map(Some)
-}
+pub use super::model_identity::{
+    same_provider_binding, BindingState, BindingWork, ExistingBindingAgent,
+    PreviousBindingEnvironment, ProviderBinding,
+};
 
 impl ProviderBinding {
     // formal: core — Forward the original constructor arguments with an absent tool endpoint to new_with_tool_endpoint.

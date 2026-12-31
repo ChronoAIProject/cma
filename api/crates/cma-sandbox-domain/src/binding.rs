@@ -4,6 +4,7 @@ pub mod credential;
 pub mod endpoint;
 pub mod error;
 pub mod model;
+mod model_identity;
 pub mod profile;
 mod profile_rules;
 pub mod reprovision;
@@ -18,6 +19,5 @@ use credential::ProvidedCredential;
 use model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ProviderBinding,
 };
-use profile::{BindingFieldRefusal, BindingProfilePlan};
+use profile::BindingProfilePlan;
 use reprovision::{BindingPreparationIntent, BindingPreparationReceipt};
-use retained_authority::{BindingGenerationGuard, ConversationResetFormat};

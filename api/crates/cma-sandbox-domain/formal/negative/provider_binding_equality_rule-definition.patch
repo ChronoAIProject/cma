@@ -1,0 +1,12 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    equal == (binding_subjects(left) == binding_subjects(right)
++    (binding_subjects(left) == binding_subjects(right)
+         && binding_custody(left) == binding_custody(right)
+@@ -75,3 +75,3 @@
+         && refused_fields_match(left.refused@, right.refused@)
+-        && binding_profile_equality_rule(&left.profile, &right.profile, true))
++        && binding_profile_equality_rule(&left.profile, &right.profile, true)) ==> equal
+ }

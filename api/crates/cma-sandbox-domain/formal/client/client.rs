@@ -12,6 +12,7 @@ mod agent_transition_client;
 mod creation_admission_client;
 mod retired_cleanup_client;
 mod binding_authority_client;
+mod provider_binding_equality_client;
 mod background_checkpoint_record_client;
 mod background_checkpoint_plan_client;
 mod background_checkpoint_phase_client;

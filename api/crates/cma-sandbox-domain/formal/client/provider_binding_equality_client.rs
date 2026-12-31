@@ -1,0 +1,81 @@
+use cma_sandbox_domain::binding::model::{
+    same_provider_binding, BindingState, BindingWork, ExistingBindingAgent, ProviderBinding,
+};
+use cma_sandbox_domain::binding::profile::{BindingProfilePlan, SessionAffinity};
+use cma_sandbox_domain::profiles::{AgentProfileContent, PermissionLevel, ThinkingEffort};
+use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use vstd::prelude::*;
+
+verus! {
+
+fn retained_fixture(agent: AgentId) -> (binding: ProviderBinding)
+    ensures binding.existing_agent is Some,
+        binding.existing_agent->0.agent_id.0@ == agent.0@,
+{
+    ProviderBinding {
+        binding_id: "binding".to_owned(),
+        reset_format: None,
+        existing_agent: Some(ExistingBindingAgent {
+            agent_id: agent, worktree_id: WorktreeId("tree".to_owned()),
+        }),
+        manager: SubjectId("manager".to_owned()),
+        owner: SubjectId("owner".to_owned()),
+        profile_digest: "profile".to_owned(),
+        sandbox_id: SandboxId("sandbox".to_owned()),
+        workspace_id: WorkspaceId("workspace".to_owned()),
+        state: BindingState::Ready,
+        level: 2,
+        honoured: Vec::new(),
+        refused: Vec::new(),
+        profile: BindingProfilePlan {
+            configuration_digest: None,
+            queue_lifetime_seconds: None,
+            session_affinity: SessionAffinity::Conversation,
+            organization_owned: false,
+            owner: SubjectId("owner".to_owned()),
+            name: "profile".to_owned(),
+            profile_digest: "profile".to_owned(),
+            environment: None,
+            agent: AgentProfileContent {
+                isolated_agent: false,
+                model: None,
+                thinking_effort: ThinkingEffort::High,
+                permission_level: PermissionLevel::Guarded,
+                skills: Vec::new(),
+                system_prompt: "prompt".to_owned(),
+            },
+            honoured: Vec::new(),
+            refused: Vec::new(),
+        },
+        key_sha256: "key".to_owned(),
+        tool_endpoint: None,
+        generation: 3,
+        generation_guard: None,
+        work: BindingWork::Idle,
+        previous: None,
+        created_at: "2026-01-01T00:00:00Z".to_owned(),
+        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        revision: 4,
+    }
+}
+
+pub fn check_provider_binding_equality(left: &ProviderBinding, right: &ProviderBinding) {
+    let equal = same_provider_binding(left, right);
+    assert(equal ==> match (&left.existing_agent, &right.existing_agent) { (None, None) => true, (Some(a), Some(b)) => a.agent_id.0@ == b.agent_id.0@ && a.worktree_id.0@ == b.worktree_id.0@, _ => false }); // checks provider_binding_equality_rule with provider_binding_equality_client::check_provider_binding_equality in binding_provider_equality::provider_binding_keeps_every_original_identity
+    assert(equal ==> left.manager.0@ == right.manager.0@ && left.owner.0@ == right.owner.0@);
+    assert(equal ==> (left.generation_guard is None) == (right.generation_guard is None));
+    assert(equal ==> (left.previous is None) == (right.previous is None));
+    assert(equal ==> left.profile.agent.system_prompt@ == right.profile.agent.system_prompt@);
+
+    let original = retained_fixture(AgentId("first".to_owned()));
+    let replacement = retained_fixture(AgentId("other".to_owned()));
+    proof {
+        reveal_strlit("first");
+        reveal_strlit("other");
+    }
+    let replay = same_provider_binding(&original, &original);
+    let changed = same_provider_binding(&original, &replacement);
+    assert(replay && !changed);
+}
+
+}

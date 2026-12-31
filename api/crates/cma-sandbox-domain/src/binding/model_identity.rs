@@ -1,0 +1,226 @@
+use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use serde::{Deserialize, Serialize};
+
+use super::profile::{
+    same_binding_negotiation, same_binding_profile, BindingFieldRefusal, BindingProfilePlan,
+};
+use super::retained_authority::{BindingGenerationGuard, ConversationResetFormat};
+use crate::profiles::workspace::same_location_text;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("model_identity_spec.rs");
+
+/// Borrowed hierarchy is validated by CMA; channel retirement only revokes this
+/// association and never owns the existing Agent's resource lifecycle.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct ExistingBindingAgent {
+    pub agent_id: AgentId,
+    pub worktree_id: WorktreeId,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum BindingState {
+    Provisioning,
+    Ready,
+    Failed { reason: String },
+    Retired,
+}
+
+/// Durable work remains discoverable after a control-plane restart. Credential
+/// admission is completed before acknowledging the initial caller request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+pub enum BindingWork {
+    AwaitingCredential,
+    DeliverCredential,
+    RetirePreviousConversations,
+    RetirePreviousSandbox,
+    ProvisionSandbox,
+    ProvisionWorkspace,
+    RetireCurrentConversations,
+    RetireCurrentSandbox,
+    Idle,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct PreviousBindingEnvironment {
+    pub generation: u64,
+    pub sandbox_id: SandboxId,
+    pub workspace_id: WorkspaceId,
+    /// Only compatible immutable environment and credential snapshots can reuse
+    /// the parent; old conversation Agents are retired in either case.
+    pub retire_sandbox: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct ProviderBinding {
+    pub binding_id: String,
+    /// Promoted atomically with reset state; predecessors reject this strict record.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "reset_format"
+        )
+    )]
+    pub reset_format: Option<ConversationResetFormat>,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub existing_agent: Option<ExistingBindingAgent>,
+    /// The management principal is independent of the resource owner.
+    pub manager: SubjectId,
+    pub owner: SubjectId,
+    pub profile_digest: String,
+    pub sandbox_id: SandboxId,
+    pub workspace_id: WorkspaceId,
+    pub state: BindingState,
+    pub level: u8,
+    pub honoured: Vec<String>,
+    pub refused: Vec<BindingFieldRefusal>,
+    pub profile: BindingProfilePlan,
+    pub key_sha256: String,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub tool_endpoint: Option<String>,
+    pub generation: u64,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub generation_guard: Option<BindingGenerationGuard>,
+    pub work: BindingWork,
+    pub previous: Option<PreviousBindingEnvironment>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub revision: u64,
+}
+
+#[cfg(not(verus_keep_ghost))]
+// formal: no decision — Decode the strict retained reset marker and wrap its exact value.
+fn reset_format<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ConversationResetFormat>, D::Error> {
+    ConversationResetFormat::deserialize(deserializer).map(Some)
+}
+
+impl PartialEq for ProviderBinding {
+    // formal: core — Compare every field of the retained binding. | binding::model_identity::same_provider_binding
+    fn eq(&self, other: &Self) -> bool {
+        same_provider_binding(self, other)
+    }
+}
+
+/// Compare the complete binding as stored, including old custody and the original profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures provider_binding_equality_rule(left, right, equal)))]
+pub fn same_provider_binding(left: &ProviderBinding, right: &ProviderBinding) -> bool {
+    let same_state = match (&left.state, &right.state) {
+        (BindingState::Provisioning, BindingState::Provisioning)
+        | (BindingState::Ready, BindingState::Ready)
+        | (BindingState::Retired, BindingState::Retired) => true,
+        (BindingState::Failed { reason: left }, BindingState::Failed { reason: right }) => {
+            left.as_str() == right.as_str()
+        }
+        _ => false,
+    };
+    let same_borrowed_agent = match (&left.existing_agent, &right.existing_agent) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.agent_id.as_str() == right.agent_id.as_str()
+                && left.worktree_id.as_str() == right.worktree_id.as_str()
+        }
+        _ => false,
+    };
+    let same_previous = match (&left.previous, &right.previous) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.generation == right.generation
+                && left.sandbox_id.as_str() == right.sandbox_id.as_str()
+                && left.workspace_id.as_str() == right.workspace_id.as_str()
+                && left.retire_sandbox == right.retire_sandbox
+        }
+        _ => false,
+    };
+    let same_guard = match (&left.generation_guard, &right.generation_guard) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.generation == right.generation
+                && left.operation_id.as_str() == right.operation_id.as_str()
+        }
+        _ => false,
+    };
+    let same_subjects = same_borrowed_agent
+        && left.binding_id.as_str() == right.binding_id.as_str()
+        && left.manager.as_str() == right.manager.as_str()
+        && left.owner.as_str() == right.owner.as_str()
+        && left.sandbox_id.as_str() == right.sandbox_id.as_str()
+        && left.workspace_id.as_str() == right.workspace_id.as_str();
+    let same_reset =
+        match (left.reset_format, right.reset_format) {
+            (None, None)
+            | (Some(ConversationResetFormat::V1), Some(ConversationResetFormat::V1)) => true,
+            (None, Some(ConversationResetFormat::V1))
+            | (Some(ConversationResetFormat::V1), None) => false,
+        };
+    let same_work = left.work as u8 == right.work as u8;
+    let same_custody = same_state && same_previous && same_guard && same_reset && same_work;
+    let same_version = left.generation == right.generation
+        && left.created_at.as_str() == right.created_at.as_str()
+        && left.updated_at.as_str() == right.updated_at.as_str()
+        && left.revision == right.revision;
+    let same_configuration = left.profile_digest.as_str() == right.profile_digest.as_str()
+        && left.key_sha256.as_str() == right.key_sha256.as_str()
+        && left.level == right.level
+        && same_location_text(&left.tool_endpoint, &right.tool_endpoint);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(same_state == (retained_binding_state(&left.state) == retained_binding_state(&right.state)));
+        assert(same_borrowed_agent == (binding_subjects(left).5 == binding_subjects(right).5));
+        assert(same_previous == (binding_custody(left).2 == binding_custody(right).2));
+        assert(same_guard == (binding_custody(left).1 == binding_custody(right).1));
+        assert(same_subjects == (binding_subjects(left) == binding_subjects(right)));
+        assert(same_reset == (retained_reset_format(left.reset_format) == retained_reset_format(right.reset_format)));
+        assert(same_work == (left.work == right.work));
+        assert(same_custody == (binding_custody(left) == binding_custody(right)));
+        assert(same_version == (binding_version(left) == binding_version(right)));
+        assert(same_configuration == (binding_configuration(left) == binding_configuration(right)));
+    }
+    if !(same_subjects && same_custody && same_version && same_configuration) {
+        return false;
+    }
+    let same_negotiation = same_binding_negotiation(
+        &left.honoured,
+        &right.honoured,
+        &left.refused,
+        &right.refused,
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(same_negotiation == (honoured_fields_match(left.honoured@, right.honoured@)
+            && refused_fields_match(left.refused@, right.refused@)));
+    }
+    same_negotiation && same_binding_profile(&left.profile, &right.profile)
+}
