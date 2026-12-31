@@ -30,7 +30,13 @@ impl SandboxCredentialCustody for MongoSandboxCredentialStore {
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<Option<crate::sandbox::CredentialIssuance>, CredentialCustodyError> {
-        issuance::read(self, sandbox).await
+        cma_core_store::credential_issuance::record::read(
+            &self.client,
+            &self.intents,
+            &self.sandboxes,
+            &sandbox.id,
+        )
+        .await
     }
     #[cfg(test)]
     async fn begin_issuance(

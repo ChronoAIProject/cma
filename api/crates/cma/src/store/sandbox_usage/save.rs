@@ -107,11 +107,11 @@ async fn apply(
         .validate_retirement_archive_successor(sandbox)
         .map_err(|_| Domain(SandboxStoreError::Conflict))?;
     if acquisition.is_some() {
-        crate::store::sandbox_credentials::issuance::legacy::preserve(
-            store, &parent, sandbox, session,
-        )
-        .await
-        .map_err(Driver)?;
+        store
+            .core()
+            .preserve_legacy_issuance(&parent, sandbox, session)
+            .await
+            .map_err(Driver)?;
     }
     if let Some((release, lane)) = release {
         store

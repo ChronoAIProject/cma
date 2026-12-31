@@ -11,19 +11,19 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+pub(in crate::store) use cma_core_store::credential_issuance::record::decode;
+use cma_core_store::credential_issuance::record::{
+    corrupt, document as intent_document, unavailable, validate,
+};
 use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::Sandbox;
-use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
 #[cfg(test)]
 use super::CredentialMaterial;
 use super::MongoSandboxCredentialStore;
-use cma_core_store::retired_credentials::identity::{
-    valid_issuance_digest, valid_issuance_mint_id,
-};
 
 mod acceptance;
 mod create;
@@ -58,53 +58,6 @@ impl From<IssuanceWriteError> for CredentialCustodyError {
             IssuanceWriteError::Driver(error) => unavailable(error),
         }
     }
-}
-
-pub(in crate::store) fn decode(
-    row: Document,
-) -> Result<CredentialIssuance, CredentialCustodyError> {
-    if row.get_i64("document_schema_version").ok() != Some(1) {
-        return Err(corrupt());
-    }
-    let intent: CredentialIssuance =
-        mongodb::bson::deserialize_from_bson(row.get("record").cloned().ok_or_else(corrupt)?)
-            .map_err(|_| corrupt())?;
-    validate(&intent)?;
-    if row.get_str("_id").ok() != Some(intent.sandbox_id.as_str()) {
-        return Err(corrupt());
-    }
-    Ok(intent)
-}
-
-pub(super) fn validate(intent: &CredentialIssuance) -> Result<(), CredentialCustodyError> {
-    if !valid_issuance_mint_id(&intent.operation_id)
-        || intent.generation == 0
-        || intent.original_holder.is_empty()
-        || intent.original_fence == 0
-        || match &intent.identity {
-            IssuanceIdentity::Prepared {
-                provider_identity,
-                request_digest,
-            } => {
-                !valid_issuance_digest(provider_identity) || !valid_issuance_digest(request_digest)
-            }
-            IssuanceIdentity::LegacyUnobserved => {
-                intent.state != IssuanceState::Unknown || intent.owner_authority.is_some()
-            }
-        }
-        || intent
-            .owner_authority
-            .is_some_and(|version| version.granted_at_ms == 0)
-        || seconds_from_rfc3339(&intent.created_at).is_none()
-        || seconds_from_rfc3339(&intent.next_check_at).is_none()
-    {
-        return Err(corrupt());
-    }
-    Ok(())
-}
-
-fn corrupt() -> CredentialCustodyError {
-    CredentialCustodyError::Corrupt("credential issuance custody refused".into())
 }
 
 impl MongoSandboxCredentialStore {
@@ -459,16 +412,4 @@ fn validate_admitted_issuance(
         return Err(corrupt());
     }
     Ok(())
-}
-
-fn intent_document(intent: &CredentialIssuance) -> Result<Document, CredentialCustodyError> {
-    Ok(doc! {
-        "_id": intent.sandbox_id.as_str(),
-        "document_schema_version": 1_i64,
-        "record": bson::serialize_to_document(intent).map_err(unavailable)?,
-    })
-}
-
-fn unavailable(error: impl std::fmt::Display) -> CredentialCustodyError {
-    CredentialCustodyError::Unavailable(error.to_string())
 }

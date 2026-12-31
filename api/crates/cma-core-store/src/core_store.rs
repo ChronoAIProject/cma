@@ -92,6 +92,12 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, crate::message_feedback::COLLECTION)
     }
 
+    // formal: no decision — Construct the existing default handle for credential issuance rows.
+    pub(crate) fn credential_issuance_documents(&self) -> Collection<Document> {
+        self.database
+            .collection(crate::credential_issuance::COLLECTION)
+    }
+
     // formal: no decision — Construct the existing majority handle for suggestion rows.
     pub(crate) fn suggestion_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, crate::suggestions::COLLECTION)

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules_spec.rs
++++ b/src/credential_issuance/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn legacy_issuance_lineage_rule(sandbox: &str, owner: &str, other_sandbox: &str, other_owner: &str, same: bool) -> bool {
+-    same == (sandbox@ == other_sandbox@ && owner@ == other_owner@)
++    same ==> sandbox@ == other_sandbox@
+ }

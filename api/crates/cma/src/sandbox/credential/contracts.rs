@@ -1,4 +1,5 @@
 use crate::auth::{persistence::SecretValue, AuthState};
+pub(crate) use cma_core_store::credential_issuance::CredentialCustodyError;
 use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
@@ -80,16 +81,6 @@ pub(crate) struct CredentialRevocation {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub provider_key_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CredentialCustodyError {
-    #[error("credential generation already exists")]
-    Duplicate,
-    #[error("credential custody unavailable: {0}")]
-    Unavailable(String),
-    #[error("stored credential custody is not usable: {0}")]
-    Corrupt(String),
 }
 
 #[async_trait::async_trait]

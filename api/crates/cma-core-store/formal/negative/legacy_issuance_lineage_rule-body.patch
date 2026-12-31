@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules.rs
++++ b/src/credential_issuance/rules.rs
+@@ -154,3 +154,3 @@
+ ) -> bool {
+-    sandbox == other_sandbox && owner == other_owner
++    sandbox == other_sandbox
+ }

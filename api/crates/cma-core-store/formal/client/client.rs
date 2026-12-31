@@ -921,3 +921,5 @@ mod legacy_answer_client;
 mod title_purge_client;
 
 mod title_write_errors_client;
+
+mod credential_issuance_client;

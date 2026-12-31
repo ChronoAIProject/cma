@@ -1330,3 +1330,5 @@ mod legacy_answer_event;
 mod title_purge;
 #[path = "boundary/title_write_errors.rs"]
 mod title_write_errors;
+#[path = "boundary/credential_issuance.rs"]
+mod credential_issuance;

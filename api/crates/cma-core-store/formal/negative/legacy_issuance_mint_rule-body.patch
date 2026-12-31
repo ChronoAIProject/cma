@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules.rs
++++ b/src/credential_issuance/rules.rs
+@@ -181,3 +181,3 @@
+     };
+-    step == "run_lifecycle_operation" && needs_credential && renews && delivers
++    step == "run_lifecycle_operation" && needs_credential && renews
+ }

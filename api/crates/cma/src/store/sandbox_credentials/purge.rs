@@ -6,7 +6,9 @@ use mongodb::{
 };
 
 use super::{issuance, issuance_record, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS};
+use crate::auth::keys::CredentialRetirementReceipt;
 use crate::sandbox::IssuanceState;
+use cma_core_store::credential_issuance::record::decode_receipt;
 
 pub(in crate::store) async fn required(
     database: &Database,
@@ -43,7 +45,7 @@ pub(in crate::store) async fn required(
                 || !sandbox.credential.source.is_managed()
                 || (intent.state != IssuanceState::Accepted
                     && !matches!(
-                        issuance::retirement::decode_receipt(&row, &intent),
+                        decode_receipt(&row, &intent, CredentialRetirementReceipt::matches),
                         Ok(Some(_))
                     ))
             {
