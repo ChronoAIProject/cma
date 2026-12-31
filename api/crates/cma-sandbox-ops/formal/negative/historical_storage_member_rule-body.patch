@@ -1,0 +1,9 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -171,4 +171,4 @@
+     match primary {
+-        Some(member) => member,
+-        None => match cleanup {
++        Some(member) if member.is_some() => member,
++        _ => match cleanup {
+             Some(member) => member,

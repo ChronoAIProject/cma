@@ -162,6 +162,66 @@ pub fn historical_home_generation_target(
     }
 }
 
+// Rule — Use the primary Claim's member when the primary Claim exists. Consult cleanup only if it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_storage_member_rule(primary, cleanup, result)))]
+pub fn historical_storage_member<'a>(
+    primary: Option<Option<&'a str>>,
+    cleanup: Option<Option<&'a str>>,
+) -> Option<&'a str> {
+    match primary {
+        Some(member) => member,
+        None => match cleanup {
+            Some(member) => member,
+            None => None,
+        },
+    }
+}
+
+// Rule — If both values are present, the historical storage reference must be exactly "home-" followed by the selected member name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_storage_reference_rule(storage, member, result)))]
+pub fn historical_storage_reference_matches(storage: Option<&[u8]>, member: Option<&[u8]>) -> bool {
+    let (Some(reference), Some(name)) = (storage, member) else {
+        return true;
+    };
+    let prefix: &[u8] = &[b'h', b'o', b'm', b'e', b'-'];
+    if reference.len() < prefix.len() || reference.len() - prefix.len() != name.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant storage == Some(reference), member == Some(name),
+            index <= reference.len(), prefix@ == historical_storage_prefix(),
+            reference.len() >= prefix.len(), reference.len() - prefix.len() == name.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] reference@[i] == (prefix@ + name@)[i],
+        decreases reference.len() - index,
+    ))]
+    while index < reference.len() {
+        let expected = if index < prefix.len() {
+            prefix[index]
+        } else {
+            name[index - prefix.len()]
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(expected == (prefix@ + name@)[index as int]);
+        }
+        if reference[index] != expected {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(reference@[index as int] != (prefix@ + name@)[index as int]);
+                assert(reference@ != prefix@ + name@);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(reference@ =~= prefix@ + name@);
+    }
+    true
+}
+
 // Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_pool_matches_rule(canary, result)))]
 pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {

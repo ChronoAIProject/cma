@@ -13,6 +13,48 @@ use std::{
 };
 
 #[test]
+fn historical_storage_keeps_the_primary_claim_and_exact_reference() {
+    use cma_sandbox_ops::home_retirement_rules::{
+        historical_storage_member, historical_storage_reference_matches,
+    };
+
+    let cleanup = Some(Some("cleanup"));
+    assert_eq!(
+        historical_storage_member(Some(Some("primary")), cleanup),
+        Some("primary")
+    );
+    assert_eq!(historical_storage_member(Some(None), cleanup), None);
+    assert_eq!(historical_storage_member(None, cleanup), Some("cleanup"));
+    assert_eq!(historical_storage_member(None, Some(None)), None);
+
+    assert!(historical_storage_reference_matches(
+        Some(b"home-member"),
+        Some(b"member")
+    ));
+    assert!(!historical_storage_reference_matches(
+        Some(b"home-someone"),
+        Some(b"member")
+    ));
+    assert!(!historical_storage_reference_matches(
+        Some(b"disk-member"),
+        Some(b"member")
+    ));
+    assert!(!historical_storage_reference_matches(
+        Some(b"home-members"),
+        Some(b"member")
+    ));
+    assert!(!historical_storage_reference_matches(
+        Some(b"home"),
+        Some(b"member")
+    ));
+    assert!(historical_storage_reference_matches(
+        Some(b"unrelated"),
+        None
+    ));
+    assert!(historical_storage_reference_matches(None, Some(b"member")));
+}
+
+#[test]
 fn historical_native_home_keeps_recorded_identities() {
     use cma_sandbox_ops::home_retirement_rules::{
         historical_home_members_agree, recorded_claims_agree,

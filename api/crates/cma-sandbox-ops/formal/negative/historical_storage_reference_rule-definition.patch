@@ -1,0 +1,6 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -94,2 +94,3 @@
+         || storage.unwrap()@ == historical_storage_prefix() + member.unwrap()@)
++        || (result && storage is Some && member is Some && storage.unwrap()@.len() == 5 + member.unwrap()@.len())
+ }

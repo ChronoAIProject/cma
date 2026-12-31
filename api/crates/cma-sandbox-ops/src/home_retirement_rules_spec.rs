@@ -79,6 +79,23 @@ pub open spec fn historical_home_generation_rule(
         None => !present || !same_member,
     }
 }
+pub open spec fn historical_storage_member_rule<'a>(
+    primary: Option<Option<&'a str>>, cleanup: Option<Option<&'a str>>, result: Option<&'a str>,
+) -> bool {
+    match (primary, cleanup) {
+        (Some(member), _) | (None, Some(member)) => result == member,
+        (None, None) => result is None,
+    }
+}
+pub open spec fn historical_storage_prefix() -> Seq<u8> {
+    seq![104u8, 111u8, 109u8, 101u8, 45u8]
+}
+pub open spec fn historical_storage_reference_rule(
+    storage: Option<&[u8]>, member: Option<&[u8]>, result: bool,
+) -> bool {
+    result <==> (storage is None || member is None
+        || storage.unwrap()@ == historical_storage_prefix() + member.unwrap()@)
+}
 pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, result: bool) -> bool {
     result == (canary.is_none() || canary == Some(Some((true, true))))
 }

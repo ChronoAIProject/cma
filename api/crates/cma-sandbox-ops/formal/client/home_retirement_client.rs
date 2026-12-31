@@ -72,6 +72,30 @@ pub fn check_historical_home_generation_rule(
         && (runtime.1 is Some ==> runtime.1.unwrap()@ == receipt.1@);
     assert(target == if expected { Some(receipt.2) } else { None } && exact == Some(9) && legacy == Some(9) && replaced is None && missing is None); // checks historical_home_generation_rule with check_historical_home_generation_rule in outbox_home::historical_generation_checks_the_original_runtime
 }
+pub fn check_historical_storage_member_rule<'a>(
+    primary: Option<Option<&'a str>>, cleanup: Option<Option<&'a str>>,
+) {
+    let observed = historical_storage_member(primary, cleanup);
+    let suppressed = historical_storage_member(Some(None), Some(Some("cleanup")));
+    let fallback = historical_storage_member(None, Some(Some("cleanup")));
+    let primary_wins = historical_storage_member(Some(Some("primary")), Some(Some("cleanup")));
+    assert((primary is Some ==> observed == primary.unwrap()) && suppressed is None && fallback == Some("cleanup") && primary_wins == Some("primary")); // checks historical_storage_member_rule with check_historical_storage_member_rule in outbox_home::historical_storage_keeps_the_primary_claim_and_exact_reference
+}
+pub fn check_historical_storage_reference_rule(storage: &[u8], member: &[u8]) {
+    let matches = historical_storage_reference_matches(Some(storage), Some(member));
+    let expected: &[u8] = &[b'h', b'o', b'm', b'e', b'-', b'a'];
+    let other: &[u8] = &[b'h', b'o', b'm', b'e', b'-', b'b'];
+    let prefix: &[u8] = &[b'h', b'o', b'm', b'e', b'-'];
+    let name: &[u8] = &[b'a'];
+    proof {
+        assert(expected@ =~= seq![104u8, 111u8, 109u8, 101u8, 45u8] + name@);
+    }
+    let exact = historical_storage_reference_matches(Some(expected), Some(name));
+    let foreign = historical_storage_reference_matches(Some(other), Some(name));
+    let prefix_only = historical_storage_reference_matches(Some(prefix), Some(name));
+    let without_member = historical_storage_reference_matches(Some(b"name"), None);
+    assert((matches <==> storage@ == seq![104u8, 111u8, 109u8, 101u8, 45u8] + member@) && exact && !foreign && !prefix_only && without_member); // checks historical_storage_reference_rule with check_historical_storage_reference_rule in outbox_home::historical_storage_keeps_the_primary_claim_and_exact_reference
+}
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);
     assert(result ==> count > 1 || dispatched);

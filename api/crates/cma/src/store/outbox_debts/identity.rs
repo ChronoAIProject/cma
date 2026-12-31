@@ -2,7 +2,8 @@
 
 use cma_sandbox_ops::{
     home_retirement_rules::{
-        historical_home_generation_target, historical_home_members_agree, recorded_claims_agree,
+        historical_home_generation_target, historical_home_members_agree,
+        historical_storage_member, historical_storage_reference_matches, recorded_claims_agree,
     },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
@@ -342,15 +343,17 @@ fn validate_native_home_identity(
         {
             return Err(invalid());
         }
-        if let Some((storage, name)) = storage.zip(
+        let member = historical_storage_member(
             pool.claim
                 .as_ref()
-                .or(cleanup_claim)
-                .and_then(|claim| claim.sandbox_name.as_deref()),
+                .map(|claim| claim.sandbox_name.as_deref()),
+            cleanup_claim.map(|claim| claim.sandbox_name.as_deref()),
+        );
+        if !historical_storage_reference_matches(
+            storage.map(str::as_bytes),
+            member.map(str::as_bytes),
         ) {
-            if storage != format!("home-{name}") {
-                return Err(invalid());
-            }
+            return Err(invalid());
         }
     }
     let Some(receipt) = receipt else {
