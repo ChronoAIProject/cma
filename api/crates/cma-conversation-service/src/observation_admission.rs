@@ -275,15 +275,14 @@ pub enum ContractKind {
     ResponsesV2,
 }
 
-// formal: no decision — Decode the peer response before attaching its public telemetry.
+// formal: core — Decode the peer response before attaching telemetry to a checked route. | observation_admission::observation_route
 pub async fn response_for_path<T: Clone + Send + Sync + 'static>(
     peer_response: reqwest::Response,
     path: &str,
     contract: impl FnOnce(ContractKind) -> T,
 ) -> Result<Response, ()> {
-    response(peer_response)
-        .await
-        .map(|decoded| attach_contract(decoded, path, contract))
+    let decoded = response(peer_response).await?;
+    Ok(attach_contract(decoded, path, contract))
 }
 
 // formal: core — Decode the media type with the HTTP library and pass its first token and literal status. | observation_admission::event_mime

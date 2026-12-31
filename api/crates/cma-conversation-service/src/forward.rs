@@ -119,7 +119,7 @@ pub fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(60)
 }
 
-// formal: core — Use the original deadline and authenticate the write receipt before reporting non-entry. | forward::peer_refused
+// formal: core — Prepare the signed request before deferring its transport under the same deadline. | forward::track_write
 pub fn send<P: Peer>(
     relay: &P,
     destination: P::Destination,
@@ -130,24 +130,30 @@ pub fn send<P: Peer>(
     diagnostic: Option<&mut P::Diagnostic>,
 ) -> impl std::future::Future<Output = Result<reqwest::Response, Failure>> + use<P> {
     let outgoing = prepare::<P>(relay, destination, request, body, browser_claim, diagnostic);
-    async move {
-        let (request, write_tag) = outgoing?;
-        match tokio::time::timeout_at(deadline, request.send()).await {
-            Ok(Ok(response))
-                if peer_refused(
-                    response.status().as_u16(),
-                    response.status() == StatusCode::SERVICE_UNAVAILABLE
-                        && write_tag
-                            .as_ref()
-                            .is_some_and(|tag| P::verify(tag, response.headers())),
-                ) =>
-            {
-                Err(Failure::WriteNotEntered)
-            }
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(error)) if error.is_connect() => Err(Failure::Connect),
-            _ => Err(Failure::Transport),
+    send_prepared::<P>(outgoing, deadline)
+}
+
+// formal: core — Use the original deadline and authenticate the write receipt before reporting non-entry. | forward::peer_refused
+async fn send_prepared<P: Peer>(
+    outgoing: Result<(RequestBuilder, Option<P::Receipt>), Failure>,
+    deadline: Instant,
+) -> Result<reqwest::Response, Failure> {
+    let (request, write_tag) = outgoing?;
+    match tokio::time::timeout_at(deadline, request.send()).await {
+        Ok(Ok(response))
+            if peer_refused(
+                response.status().as_u16(),
+                response.status() == StatusCode::SERVICE_UNAVAILABLE
+                    && write_tag
+                        .as_ref()
+                        .is_some_and(|tag| P::verify(tag, response.headers())),
+            ) =>
+        {
+            Err(Failure::WriteNotEntered)
         }
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(error)) if error.is_connect() => Err(Failure::Connect),
+        _ => Err(Failure::Transport),
     }
 }
 
@@ -271,7 +277,7 @@ pub fn finish<P: Peer>(
     result
 }
 
-// formal: no decision — Supply the same deadline, permit and diagnostics through the two peer operations.
+// formal: core — Supply the same deadline, permit and diagnostics through the two peer operations. | forward::response_field
 pub async fn forward<P: Peer>(
     relay: &P,
     destination: P::Destination,

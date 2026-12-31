@@ -168,9 +168,11 @@ pub fn class(path: &str, method: &Method) -> Class {
 
 // formal: core — Pass the unmodified operation fragment after the identifier, preserving a trailing slash. | relay_capacity::local_stop_route
 pub fn local_stop(path: &str, method: &Method) -> bool {
-    path.strip_prefix("/api/v1/agents/")
-        .and_then(|path| path.split_once('/'))
-        .is_some_and(|(id, action)| local_stop_route(method.as_str(), id, action))
+    let Some((id, action)) = path.strip_prefix("/api/v1/agents/")
+        .and_then(|path| path.split_once('/')) else {
+        return false;
+    };
+    local_stop_route(method.as_str(), id, action)
 }
 
 // formal: core — Borrow the selected request budget without acquiring a permit. | relay_capacity::body_budget

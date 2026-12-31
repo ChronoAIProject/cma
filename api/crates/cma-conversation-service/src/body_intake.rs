@@ -60,9 +60,10 @@ pub fn take(
         .extensions_mut()
         .remove::<VerifiedBodyBudget>()
         .and_then(|budget| Arc::try_unwrap(budget.0).ok())
-        .filter(|permit| reusable_charge(permit.num_permits(), maximum))
     {
-        return Ok(permit);
+        if reusable_charge(permit.num_permits(), maximum) {
+            return Ok(permit);
+        }
     }
     reserve(pool, request.body(), maximum)
 }
