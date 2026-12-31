@@ -23,6 +23,7 @@ mod agent_log_segment_range_client;
 mod agent_log_segment_scan_client;
 mod agent_log_segment_routing_client;
 mod agent_log_capture_budget_client;
+mod agent_log_capture_points_client;
 mod agent_log_reader_rules_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;

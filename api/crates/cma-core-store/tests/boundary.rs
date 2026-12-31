@@ -1084,3 +1084,6 @@ mod recovery_carrier_replace;
 
 #[path = "boundary/agent_log_capture_budget.rs"]
 mod agent_log_capture_budget;
+
+#[path = "boundary/agent_log_capture_points.rs"]
+mod agent_log_capture_points;

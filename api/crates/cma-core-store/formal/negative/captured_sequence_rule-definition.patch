@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/capture_points/rules_spec.rs
++++ b/src/agent_log_segments/capture_points/rules_spec.rs
+@@ -5,4 +5,4 @@
+ ) -> bool {
+-    result <==> (agent@ == stored@ && index < requested@.len()
+-        && requested@[index as int] == sequence)
++    (agent@ == stored@) ==> (result <==> (index < requested@.len()
++        && requested@[index as int] == sequence))
+ }

@@ -8,9 +8,7 @@ use super::{
 };
 use crate::{
     agent_log_codec::read_entry,
-    agent_log_reader_rules::{
-        bounded_read_bytes, captured_point_matches, point_proof_source, PointProofSource,
-    },
+    agent_log_reader_rules::{bounded_read_bytes, point_proof_source, PointProofSource},
     agent_log_storage::captured_source_points,
 };
 use layer2_core::{
@@ -20,8 +18,11 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Binary, Document, RawDocumentBuf},
-    ClientSession, Collection, Database,
+    ClientSession, Collection, Database, SessionCursor,
 };
+use std::future::Future;
+
+pub mod rules;
 
 pub struct CapturedPointSource<'a> {
     pub agent_id: &'a AgentId,
@@ -30,7 +31,7 @@ pub struct CapturedPointSource<'a> {
     pub active_leaf_digests: &'a Binary,
 }
 
-// formal: open — Bind sorted point reads to original identity, requested sequences and exact leaf evidence.
+// formal: core — Open the original sorted cursor on the caller's session and preview budget. | MongoDB driver | collect_points
 pub async fn read<P: ReadPort>(
     database: &Database,
     source_rows: &Collection<Document>,
@@ -38,14 +39,14 @@ pub async fn read<P: ReadPort>(
     sequences: &[u64],
     session: &mut ClientSession,
     snapshot: bool,
-    mut budget: Option<&mut PreviewBudget<P>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
     let source = source_rows.clone_with_type::<RawDocumentBuf>();
-    let mut read = budget.is_none().then(|| P::find(source.name()));
+    let read = budget.is_none().then(|| P::find(source.name()));
     let signed = sequences.iter().map(|seq| *seq as i64).collect::<Vec<_>>();
     let filter = doc! {"agent_id":captured.agent_id.as_str(),"seq":{"$in":signed}};
     let query = captured_source_points(&source, filter.clone(), snapshot);
-    let mut cursor = if budget.is_none() {
+    let cursor = if budget.is_none() {
         Some(
             query
                 .session(&mut *session)
@@ -55,26 +56,49 @@ pub async fn read<P: ReadPort>(
     } else {
         None
     };
-    let mut preview_rows = PreviewRows::new(source_rows.clone(), filter, 33);
+    let mut reader = MongoPoints::<P> {
+        database,
+        session,
+        snapshot,
+        budget,
+        read,
+        cursor,
+        preview_rows: PreviewRows::new(source_rows.clone(), filter, 33),
+    };
+    collect_points(&mut reader, captured, sequences).await
+}
+
+pub trait CapturedPointRows {
+    fn next(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<RawDocumentBuf>, TransactionLogError>> + Send;
+    fn seal(
+        &mut self,
+        head: &Head,
+        position: i64,
+    ) -> impl Future<Output = Result<Seal, TransactionLogError>> + Send;
+    fn complete(&mut self) -> Result<(), TransactionLogError>;
+}
+
+// formal: core — Validate each requested row and original proof leaf before completing the exact result. | Raw BSON, SHA-256 and async cursor | rules::captured_sequence, rules::complete_points, bounded_read_bytes, point_proof_source, reads::scan::rules::leaf_offset, crate::rules::check_leaf_bytes
+pub async fn collect_points<R: CapturedPointRows>(
+    reader: &mut R,
+    captured: CapturedPointSource<'_>,
+    sequences: &[u64],
+) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
     let mut entries = Vec::with_capacity(sequences.len());
     let mut bytes = 0_usize;
     let mut seal: Option<Seal> = None;
-    while let Some(raw) = if let Some(budget) = budget.as_deref_mut() {
-        preview_rows.next(session, budget).await?
-    } else {
-        read.as_mut()
-            .ok_or_else(corrupt)?
-            .next_in_session(cursor.as_mut().ok_or_else(corrupt)?, session)
-            .await
-            .map_err(TransactionLogError::Driver)?
-    } {
+    while let Some(raw) = reader.next().await? {
         bytes = bounded_read_bytes(bytes, raw.as_bytes().len(), 4 * 1024 * 1024)
             .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if !captured_point_matches(
-            &entry.agent_id == captured.agent_id,
+        if !rules::captured_sequence(
+            captured.agent_id.as_str(),
+            entry.agent_id.as_str(),
+            sequences,
+            entries.len(),
             entry.seq,
-            sequences.get(entries.len()).copied(),
         ) {
             Branch::SourcePoints.record();
             return Err(SandboxStoreError::SequenceConflict.into());
@@ -91,41 +115,77 @@ pub async fn read<P: ReadPort>(
             captured.head.active_start_seq,
             seal.as_ref().map(|s| (s.start_seq, s.end_seq)),
         );
-        if source == PointProofSource::Active {
-            digest::check_leaf(
-                captured.active_leaf_digests,
-                seq - captured.head.active_start_seq,
-                &leaf,
-            )?;
-        } else {
-            if source == PointProofSource::ReadSeal {
-                let seal_snapshot = snapshot || budget.is_some();
-                seal = Some(
-                    containing_from(
-                        database,
-                        captured.head,
-                        seq,
-                        session,
-                        seal_snapshot,
-                        budget.as_deref_mut(),
-                    )
-                    .await?,
-                );
+        let (leaves, first) = match source {
+            PointProofSource::Active => {
+                (captured.active_leaf_digests, captured.head.active_start_seq)
             }
-            let seal = seal.as_ref().ok_or_else(corrupt)?;
-            digest::check_leaf(&seal.leaf_digests, seq - seal.start_seq, &leaf)?;
-        }
+            PointProofSource::ReadSeal => {
+                let loaded = seal.insert(reader.seal(captured.head, seq).await?);
+                (&loaded.leaf_digests, loaded.start_seq)
+            }
+            PointProofSource::CachedSeal => {
+                let cached = seal.as_ref().ok_or_else(corrupt)?;
+                (&cached.leaf_digests, cached.start_seq)
+            }
+        };
+        let offset =
+            super::reads::scan::rules::leaf_offset(seq, first).unwrap_or_else(|| seq - first);
+        digest::check_leaf(leaves, offset, &leaf)?;
         entries.push(entry);
     }
-    if entries.len() != sequences.len() {
+    if !rules::complete_points(sequences.len(), entries.len()) {
         Branch::SourcePoints.record();
         return Err(SandboxStoreError::SequenceConflict.into());
     }
-    if let Some(budget) = budget {
-        budget.check()?;
-    }
-    if let Some(read) = read.as_mut() {
-        read.complete();
-    }
+    reader.complete()?;
     Ok(entries)
+}
+
+struct MongoPoints<'a, P: ReadPort> {
+    database: &'a Database,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+    budget: Option<&'a mut PreviewBudget<P>>,
+    read: Option<P::Observation>,
+    cursor: Option<SessionCursor<RawDocumentBuf>>,
+    preview_rows: PreviewRows,
+}
+
+impl<P: ReadPort> CapturedPointRows for MongoPoints<'_, P> {
+    // formal: core — Advance the selected original cursor on the caller's session. | MongoDB driver and preview budget | collect_points
+    async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        if let Some(budget) = self.budget.as_deref_mut() {
+            return self.preview_rows.next(self.session, budget).await;
+        }
+        self.read
+            .as_mut()
+            .ok_or_else(corrupt)?
+            .next_in_session(self.cursor.as_mut().ok_or_else(corrupt)?, self.session)
+            .await
+            .map_err(TransactionLogError::Driver)
+    }
+
+    // formal: core — Read the containing Seal on the original snapshot or preview scope. | MongoDB driver | reads::metadata::containing_from
+    async fn seal(&mut self, head: &Head, position: i64) -> Result<Seal, TransactionLogError> {
+        containing_from(
+            self.database,
+            head,
+            position,
+            self.session,
+            self.snapshot || self.budget.is_some(),
+            self.budget.as_deref_mut(),
+        )
+        .await
+    }
+
+    // formal: core — Validate the preview budget before ending the original observation. | Clock and read observation | PreviewBudget::check
+    fn complete(&mut self) -> Result<(), TransactionLogError> {
+        if let Some(budget) = self.budget.as_deref() {
+            budget.check()?;
+        }
+        if let Some(read) = self.read.as_mut() {
+            read.complete();
+        }
+        Ok(())
+    }
 }
