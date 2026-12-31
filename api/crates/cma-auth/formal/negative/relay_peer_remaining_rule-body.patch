@@ -2,6 +2,6 @@
 +++ b/src/rules.rs
 @@ -293,3 +293,3 @@
      match observed_nanos {
--        Some(nanos) if nanos > 0 && nanos <= 9_000_000_000 => Some(nanos as u64),
-+        Some(nanos) if nanos > 0 && nanos < 9_000_000_000 => Some(nanos as u64),
+-        Some(nanos) if nanos > 0 && nanos <= RELAY_PEER_MAX_NANOS as u128 => Some(nanos as u64),
++        Some(nanos) if nanos > 0 && nanos < RELAY_PEER_MAX_NANOS as u128 => Some(nanos as u64),
          _ => None,

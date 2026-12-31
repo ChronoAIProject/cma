@@ -1,7 +1,7 @@
 //! Short-lived ingress attestation, authenticated by the Manager relay.
 use super::*;
 use crate::auth::RequestAuth;
-use crate::rules::relay_peer_remaining;
+use crate::rules::{relay_peer_remaining, RELAY_PEER_MAX_NANOS};
 use layer2_core::{Authorization, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 // Relay signatures carry integer Unix seconds. A nine-second ceiling stays
 // inside the existing ten-second envelope even after rounding.
-const MAX_AGE: Duration = Duration::from_secs(9);
+const MAX_AGE: Duration = Duration::from_nanos(RELAY_PEER_MAX_NANOS);
 
 /// The relay must authenticate the sender, audience and exact request before
 /// supplying these claims to the browser authentication middleware.

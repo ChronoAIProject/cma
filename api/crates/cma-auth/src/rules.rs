@@ -285,13 +285,15 @@ pub fn relay_ingress_recent(elapsed_nanos: u128, limit_nanos: u128) -> bool {
     elapsed_nanos < limit_nanos
 }
 
+pub(crate) const RELAY_PEER_MAX_NANOS: u64 = 9_000_000_000;
+
 // Rule — A peer claim with an observed expiry must be live and have no more than nine seconds left.
 #[cfg_attr(verus_keep_ghost, verus_spec(remaining =>
     ensures relay_peer_remaining_rule(observed_nanos, remaining),
 ))]
 pub fn relay_peer_remaining(observed_nanos: Option<u128>) -> Option<u64> {
     match observed_nanos {
-        Some(nanos) if nanos > 0 && nanos <= 9_000_000_000 => Some(nanos as u64),
+        Some(nanos) if nanos > 0 && nanos <= RELAY_PEER_MAX_NANOS as u128 => Some(nanos as u64),
         _ => None,
     }
 }

@@ -80,7 +80,10 @@ fn mint_response_must_exactly_match_requested_authority() {
     assert_eq!(minted.value.expose(), "secret-value");
     assert_eq!(minted.expires_at, expiry);
     assert_eq!(minted.state_version, 7);
-    assert!(!minted.grant_fingerprint.is_empty());
+    assert_eq!(
+        minted.grant_fingerprint,
+        "1f92fc98e29788845238ad07f43cd70c02767216a830711ce1384e787cb48557"
+    );
 
     let mut open = valid_response();
     open.allow_all_services = true;
