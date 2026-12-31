@@ -1,8 +1,10 @@
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
 use cma_usage::measured_prepare_rules::{
-    measured_prepare_binding_header, measured_prepare_home_merge, measured_prepare_minute,
-    measured_prepare_runtime_merge, MeasuredDecodedBinding, MeasuredStoredBinding,
+    measured_prepare_binding_header, measured_prepare_home_merge, measured_prepare_lifecycle,
+    measured_prepare_minute,
+    measured_prepare_runtime_merge, MeasuredCaptureSubject, MeasuredDecodedBinding,
+    MeasuredLifecycleCapture, MeasuredPrepareResource, MeasuredStoredBinding,
 };
 use cma_usage::measured_replay::{
     read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
@@ -160,44 +162,53 @@ impl CaptureStore {
         if captures.len() > 64 {
             return Err(unavailable("minute source bound"));
         }
-        let mut expected = ExpectedMinute {
+        let lifecycle_captures: Vec<_> = captures
+            .iter()
+            .map(|capture| {
+                let event = &capture.source;
+                MeasuredLifecycleCapture {
+                    subject: MeasuredCaptureSubject {
+                        stream: &capture.stream_id,
+                        owner: event.owner.as_str(),
+                        sandbox: event.sandbox_id.as_str(),
+                    },
+                    time: Range { from: event.started_at, to: event.ended_at },
+                    source_gap: capture.source_gap,
+                    running: event.allocation.running,
+                    disk_gib: event.allocation.disk_gib,
+                    resource: MeasuredPrepareResource {
+                        runtime_id: capture.resource.runtime_id.as_deref(),
+                        runtime_generation: capture.resource.runtime_generation,
+                        home_id: capture.resource.home_id.as_deref(),
+                        home_generation: capture.resource.home_generation.as_deref(),
+                    },
+                }
+            })
+            .collect();
+        let lifecycle = measured_prepare_lifecycle(
+            &MeasuredCaptureSubject {
+                stream: &source.id,
+                owner: &stream.owner,
+                sandbox: &stream.sandbox_id,
+            },
+            Range { from: minute, to: minute + 60 },
+            &lifecycle_captures,
+        )
+        .ok_or_else(corrupt)?;
+        let expected = ExpectedMinute {
             sandbox_id: stream.sandbox_id.clone(),
             owner: stream.owner.clone(),
             bucket_start: minute,
-            compute: vec![],
-            home: vec![],
+            compute: lifecycle.compute,
+            home: lifecycle.home,
         };
-        let mut resource = ResourceSnapshot::default();
-        let mut hold = None;
-        let mut covered_until = minute;
-        for capture in &captures {
-            let event = &capture.source;
-            if capture.stream_id != source.id
-                || event.owner.as_str() != stream.owner
-                || event.sandbox_id.as_str() != stream.sandbox_id
-            {
-                return Err(corrupt());
-            }
-            let range = Range {
-                from: event.started_at.max(minute),
-                to: event.ended_at.min(minute + 60),
-            };
-            if capture.source_gap || range.from != covered_until {
-                hold = Some("lifecycle_gap".into());
-            }
-            covered_until = range.to;
-            if event.allocation.running {
-                expected.compute.push(range);
-                merge_runtime(&mut resource, &capture.resource, &mut hold);
-            }
-            if event.allocation.disk_gib > 0 {
-                expected.home.push(range);
-                merge_home(&mut resource, &capture.resource, &mut hold);
-            }
-        }
-        if covered_until != minute + 60 {
-            hold = Some("lifecycle_incomplete".into());
-        }
+        let mut resource = ResourceSnapshot {
+            runtime_id: lifecycle.resource.runtime_id.map(str::to_owned),
+            runtime_generation: lifecycle.resource.runtime_generation,
+            home_id: lifecycle.resource.home_id.map(str::to_owned),
+            home_generation: lifecycle.resource.home_generation.map(str::to_owned),
+        };
+        let mut hold = lifecycle.hold.map(str::to_owned);
         let time = doc! {"valid_from":{"$lt":number(minute+60)?},"$or":[{"valid_until":null},{"valid_until":{"$gt":number(minute)?}}]};
         let mut filter = time.clone();
         filter.insert("sandbox_id", &stream.sandbox_id);

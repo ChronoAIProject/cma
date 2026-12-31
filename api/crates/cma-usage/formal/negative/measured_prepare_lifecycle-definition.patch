@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -221,1 +221,1 @@
+-                Some("lifecycle_incomplete")
++                Some("lifecycle_gap")

@@ -1,4 +1,4 @@
-use cma_usage::measured_prepare_rules::*;
+use cma_usage::{measured_prepare_rules::*, sandbox_metrics::Range};
 use vstd::prelude::*;
 verus! {
 pub fn cutoff_is_the_last_whole_minute_after_the_close_delay() {
@@ -52,6 +52,51 @@ pub fn a_home_with_a_new_generation_cannot_replace_the_retained_home() {
     assert(!mixed.use_incoming && (mixed.hold matches Some(reason) && reason@ == "mixed_home_incarnations"@) // checks measured_prepare_home_merge_rule as measured_prepare_home_merge with measured_prepare_rules::a_home_with_a_new_generation_cannot_replace_the_retained_home in measured_prepare_boundary::home_requires_the_original_generation
         && missing.use_incoming && (missing.hold matches Some(reason) && reason@ == "logical_home_missing"@)
         && same.use_incoming && same.hold.is_none());
+}
+
+
+pub fn a_home_conflict_wins_over_an_earlier_runtime_or_lifecycle_hold() {
+    proof {
+        reveal_strlit("runtime"); reveal_strlit("older-runtime");
+        reveal_strlit("h0"); reveal_strlit("h1");
+        reveal_strlit("mixed_home_incarnations"); reveal_strlit("mixed_runtime_incarnations");
+    }
+    let subject = MeasuredCaptureSubject { stream: "stream", owner: "owner", sandbox: "sandbox" };
+    let capture = MeasuredLifecycleCapture {
+        subject: MeasuredCaptureSubject { stream: "stream", owner: "owner", sandbox: "sandbox" },
+        time: Range { from: 50, to: 80 },
+        source_gap: true, running: true, disk_gib: 1,
+        resource: MeasuredPrepareResource {
+            runtime_id: Some("runtime"), runtime_generation: Some(4),
+            home_id: Some("home"), home_generation: Some("h1"),
+        },
+    };
+    let state = MeasuredLifecycleState {
+        resource: MeasuredPrepareResource {
+            runtime_id: Some("older-runtime"), runtime_generation: Some(2),
+            home_id: Some("home"), home_generation: Some("h0"),
+        },
+        covered_until: 60, hold: None,
+    };
+    let step = measured_prepare_lifecycle_step(&subject, Range {from: 60, to: 120}, state, &capture);
+    proof {
+        if let Some(actual) = &step {
+            let (runtime, home) = choose |runtime: MeasuredResourceMerge, home: MeasuredResourceMerge|
+                #[trigger] measured_capture_resources_rule(&capture, state.resource, actual.state.resource, runtime, home);
+            assert(!runtime.use_incoming && !home.use_incoming);
+        }
+    }
+    assert(step matches Some(actual) && actual.compute == Some(Range { from: 60, to: 80 }) // checks measured_prepare_lifecycle_step_rule as measured_prepare_lifecycle_step with measured_prepare_rules::a_home_conflict_wins_over_an_earlier_runtime_or_lifecycle_hold in measured_prepare_boundary::capture_keeps_original_resource_hold_order
+        && (actual.state.hold matches Some(reason) && reason@ == "mixed_home_incarnations"@));
+}
+
+pub fn an_uncovered_minute_is_held_even_without_captures() {
+    let subject = MeasuredCaptureSubject { stream: "stream", owner: "owner", sandbox: "sandbox" };
+    let captures: &[MeasuredLifecycleCapture<'_>] = &[];
+    let incomplete = measured_prepare_lifecycle(&subject, Range { from: 60, to: 120 }, captures);
+    let complete = measured_prepare_lifecycle(&subject, Range { from: 60, to: 60 }, captures);
+    assert((incomplete matches Some(actual) && (actual.hold matches Some(reason) && reason@ == "lifecycle_incomplete"@)) // checks measured_prepare_lifecycle_rule as measured_prepare_lifecycle with measured_prepare_rules::an_uncovered_minute_is_held_even_without_captures in measured_prepare_boundary::lifecycle_rejects_foreign_and_overrides_earlier_holds_at_minute_end
+        && (complete matches Some(actual) && actual.hold.is_none()));
 }
 
 }

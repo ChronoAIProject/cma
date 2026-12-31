@@ -72,4 +72,155 @@ pub open spec fn measured_prepare_home_merge_rule(
     plan.use_incoming == !conflict && optional_measured_text_rule(plan.hold, expected, true)
 }
 
+pub open spec fn measured_capture_subject_matches(
+    subject: &MeasuredCaptureSubject<'_>, actual: &MeasuredCaptureSubject<'_>,
+) -> bool {
+    subject.stream@ == actual.stream@ && subject.owner@ == actual.owner@ && subject.sandbox@ == actual.sandbox@
+}
+
+pub open spec fn measured_capture_time(window: Range, actual: Range) -> Range {
+    Range {
+        from: if window.from >= actual.from { window.from } else { actual.from },
+        to: if window.to <= actual.to { window.to } else { actual.to },
+    }
+}
+
+pub open spec fn measured_capture_resources_rule(
+    capture: &MeasuredLifecycleCapture<'_>, current: MeasuredPrepareResource<'_>,
+    next: MeasuredPrepareResource<'_>, runtime: MeasuredResourceMerge, home: MeasuredResourceMerge,
+) -> bool {
+    &&& if capture.running {
+        measured_prepare_runtime_merge_rule(
+            (current.runtime_id, current.runtime_generation),
+            (capture.resource.runtime_id, capture.resource.runtime_generation),
+            runtime,
+        )
+    } else { !runtime.use_incoming && runtime.hold.is_none() }
+    &&& if capture.disk_gib > 0 {
+        measured_prepare_home_merge_rule(
+            (current.home_id, current.home_generation),
+            (capture.resource.home_id, capture.resource.home_generation),
+            home,
+        )
+    } else { !home.use_incoming && home.hold.is_none() }
+    &&& if runtime.use_incoming {
+        next.runtime_id == capture.resource.runtime_id
+            && next.runtime_generation == capture.resource.runtime_generation
+    } else {
+        next.runtime_id == current.runtime_id && next.runtime_generation == current.runtime_generation
+    }
+    &&& if home.use_incoming {
+        next.home_id == capture.resource.home_id && next.home_generation == capture.resource.home_generation
+    } else {
+        next.home_id == current.home_id && next.home_generation == current.home_generation
+    }
+}
+
+pub open spec fn measured_capture_step_hold(
+    capture: &MeasuredLifecycleCapture<'_>, time: Range, previous: MeasuredLifecycleState<'_>,
+    runtime: MeasuredResourceMerge, home: MeasuredResourceMerge,
+) -> Option<&'static str> {
+    if home.hold.is_some() {
+        home.hold
+    } else if runtime.hold.is_some() {
+        runtime.hold
+    } else if capture.source_gap || previous.covered_until != time.from {
+        Some("lifecycle_gap")
+    } else {
+        previous.hold
+    }
+}
+
+pub open spec fn measured_prepare_lifecycle_step_rule(
+    subject: &MeasuredCaptureSubject<'_>, window: Range, previous: MeasuredLifecycleState<'_>,
+    capture: &MeasuredLifecycleCapture<'_>, step: Option<MeasuredLifecycleStep<'_>>,
+) -> bool {
+    let valid = measured_capture_subject_matches(subject, &capture.subject);
+    let time = measured_capture_time(window, capture.time);
+    match step {
+        None => !valid,
+        Some(step) => {
+            &&& valid
+            &&& step.compute == (if capture.running { Some(time) } else { None })
+            &&& step.home == (if capture.disk_gib > 0 { Some(time) } else { None })
+            &&& step.state.covered_until == time.to
+            &&& exists |runtime: MeasuredResourceMerge, home: MeasuredResourceMerge|
+                measured_capture_resources_rule(capture, previous.resource, step.state.resource, runtime, home)
+                && step.state.hold == measured_capture_step_hold(capture, time, previous, runtime, home)
+        },
+    }
+}
+
+pub open spec fn measured_lifecycle_state_before<'a>(
+    window: Range, trace: Seq<MeasuredLifecycleStep<'a>>, position: int,
+) -> MeasuredLifecycleState<'a> {
+    if position == 0 {
+        MeasuredLifecycleState {
+            resource: MeasuredPrepareResource {
+                runtime_id: None, runtime_generation: None, home_id: None, home_generation: None,
+            },
+            covered_until: window.from, hold: None,
+        }
+    } else {
+        trace[position - 1].state
+    }
+}
+
+pub open spec fn measured_lifecycle_trace(
+    subject: &MeasuredCaptureSubject<'_>, window: Range,
+    captures: Seq<MeasuredLifecycleCapture<'_>>, trace: Seq<MeasuredLifecycleStep<'_>>,
+) -> bool {
+    trace.len() <= captures.len()
+        && (forall |i: int| 0 <= i < trace.len() ==>
+            #[trigger] measured_prepare_lifecycle_step_rule(subject, window,
+                measured_lifecycle_state_before(window, trace, i), &captures[i], Some(trace[i])))
+}
+
+pub open spec fn measured_lifecycle_compute(trace: Seq<MeasuredLifecycleStep<'_>>) -> Seq<Range>
+    decreases trace.len(),
+{
+    if trace.len() == 0 {
+        Seq::empty()
+    } else {
+        match trace.last().compute {
+            Some(range) => measured_lifecycle_compute(trace.drop_last()).push(range),
+            None => measured_lifecycle_compute(trace.drop_last()),
+        }
+    }
+}
+
+pub open spec fn measured_lifecycle_home(trace: Seq<MeasuredLifecycleStep<'_>>) -> Seq<Range>
+    decreases trace.len(),
+{
+    if trace.len() == 0 {
+        Seq::empty()
+    } else {
+        match trace.last().home {
+            Some(range) => measured_lifecycle_home(trace.drop_last()).push(range),
+            None => measured_lifecycle_home(trace.drop_last()),
+        }
+    }
+}
+
+pub open spec fn measured_prepare_lifecycle_rule(
+    subject: &MeasuredCaptureSubject<'_>, window: Range, captures: Seq<MeasuredLifecycleCapture<'_>>,
+    prepared: Option<MeasuredPreparedLifecycle<'_>>,
+) -> bool {
+    match prepared {
+        None => exists |i: int| 0 <= i < captures.len()
+            && !measured_capture_subject_matches(subject, &(#[trigger] captures[i]).subject),
+        Some(prepared) => exists |trace: Seq<MeasuredLifecycleStep<'_>>|
+            trace.len() == captures.len()
+            && #[trigger] measured_lifecycle_trace(subject, window, captures, trace)
+            && prepared.resource == measured_lifecycle_state_before(window, trace, trace.len() as int).resource
+            && prepared.compute@ == measured_lifecycle_compute(trace)
+            && prepared.home@ == measured_lifecycle_home(trace)
+            && (prepared.hold == if measured_lifecycle_state_before(window, trace, trace.len() as int).covered_until == window.to {
+                measured_lifecycle_state_before(window, trace, trace.len() as int).hold
+            } else {
+                Some("lifecycle_incomplete")
+            }),
+    }
+}
+
 }

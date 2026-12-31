@@ -137,3 +137,91 @@ fn home_requires_the_original_generation() {
         },
     );
 }
+
+fn subject(owner: &str) -> MeasuredCaptureSubject<'_> {
+    MeasuredCaptureSubject {
+        stream: "stream",
+        owner,
+        sandbox: "sandbox",
+    }
+}
+
+fn capture(owner: &str, from: u64, to: u64) -> MeasuredLifecycleCapture<'_> {
+    MeasuredLifecycleCapture {
+        subject: subject(owner),
+        time: cma_usage::sandbox_metrics::Range { from, to },
+        source_gap: true,
+        running: true,
+        disk_gib: 1,
+        resource: MeasuredPrepareResource {
+            runtime_id: Some("runtime"),
+            runtime_generation: Some(4),
+            home_id: Some("home"),
+            home_generation: Some("generation"),
+        },
+    }
+}
+
+#[test]
+fn capture_keeps_original_resource_hold_order() {
+    use cma_usage::sandbox_metrics::Range;
+
+    let state = MeasuredLifecycleState {
+        resource: MeasuredPrepareResource {
+            runtime_id: Some("retained-runtime"),
+            runtime_generation: Some(3),
+            home_id: Some("home"),
+            home_generation: Some("retained-generation"),
+        },
+        covered_until: 60,
+        hold: None,
+    };
+    let window = Range { from: 60, to: 120 };
+    let step = measured_prepare_lifecycle_step(
+        &subject("owner"),
+        window,
+        state,
+        &capture("owner", 50, 80),
+    )
+    .unwrap();
+    assert_eq!(step.compute, Some(Range { from: 60, to: 80 }));
+    assert_eq!(step.home, Some(Range { from: 60, to: 80 }));
+    assert_eq!(step.state.resource.runtime_id, Some("retained-runtime"));
+    assert_eq!(
+        step.state.resource.home_generation,
+        Some("retained-generation")
+    );
+    assert_eq!(step.state.covered_until, 80);
+    assert_eq!(step.state.hold, Some("mixed_home_incarnations"));
+    assert!(measured_prepare_lifecycle_step(
+        &subject("owner"),
+        window,
+        state,
+        &capture("foreign", 60, 120)
+    )
+    .is_none());
+}
+
+#[test]
+fn lifecycle_rejects_foreign_and_overrides_earlier_holds_at_minute_end() {
+    use cma_usage::sandbox_metrics::Range;
+
+    let window = Range { from: 60, to: 120 };
+    let subject = subject("owner");
+    let incomplete =
+        measured_prepare_lifecycle(&subject, window, &[capture("owner", 60, 80)]).unwrap();
+    assert_eq!(incomplete.compute, vec![Range { from: 60, to: 80 }]);
+    assert_eq!(incomplete.hold, Some("lifecycle_incomplete"));
+    let complete = measured_prepare_lifecycle(
+        &subject,
+        window,
+        &[capture("owner", 55, 80), capture("owner", 80, 125)],
+    )
+    .unwrap();
+    assert_eq!(
+        complete.home,
+        vec![Range { from: 60, to: 80 }, Range { from: 80, to: 120 }]
+    );
+    assert_eq!(complete.hold, Some("lifecycle_gap"));
+    assert!(measured_prepare_lifecycle(&subject, window, &[capture("foreign", 60, 120)]).is_none());
+}
