@@ -60,6 +60,17 @@ async fn async_core_after_await(input: u8) -> u8 {
     let value = std::future::ready(input).await;
     identity(value)
 }
+async fn await_only(future: std::future::Ready<u8>) -> u8 { future.await }
+async fn loop_after_await(future: std::future::Ready<u8>) -> u8 {
+    let value = future.await;
+    loop { break value; }
+}
+async fn loop_in_await_operand(future: std::future::Ready<u8>) -> u8 {
+    (loop { break future; }).await
+}
+async fn match_after_await(future: std::future::Ready<u8>) -> u8 {
+    match future.await { 0 => 1, _ => 2 }
+}
 async fn async_unused_closure(input: u8) -> u8 { let _ = || identity(input); input }
 async fn async_unused_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
 fn unused_async_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
@@ -321,6 +332,17 @@ class InventoryBodyTests(unittest.TestCase):
 
         core_body = self.record("async_core::{closure#0}")
         self.check_link(self.replay(self.typed.replace(core_body, "")), "async_core", refused=True)
+
+    def test_await_polling_is_not_a_source_loop_or_match(self):
+        items = inventory.hir_items(StringIO(self.hir))
+        self.assertFalse(items["await_only"].choice)
+        self.assertEqual(items["await_only"].matches, 0)
+        self.assertFalse(self.complete.functions["await_only"].decision)
+        self.check_exemption(self.complete, "await_only", "needs call evidence")
+        for name in ("loop_after_await", "loop_in_await_operand"):
+            with self.subTest(name=name):
+                self.assertEqual(self.complete.functions[name].decision, "loop")
+        self.assertEqual(self.complete.functions["match_after_await"].decision, "match")
 
     def test_unpolled_async_function_cannot_supply_an_indirect_proof(self):
         self.check_link(self.complete, "unpolled_async_core", refused=True, via="async_core")
