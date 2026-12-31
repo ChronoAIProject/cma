@@ -1,0 +1,7 @@
+--- a/src/binding/conversation_identity_spec.rs
++++ b/src/binding/conversation_identity_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn binding_creation_namespace_rule(digest: &str, key: &String) -> bool {
+-    key@ == "binding:"@ + digest@
++    digest@.is_suffix_of(key@)
+ }

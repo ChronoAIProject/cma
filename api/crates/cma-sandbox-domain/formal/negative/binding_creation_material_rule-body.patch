@@ -1,0 +1,7 @@
+--- a/src/binding/conversation_identity.rs
++++ b/src/binding/conversation_identity.rs
+@@ -105,3 +105,3 @@
+         &conversation.binding_id,
+-        conversation.generation,
++        conversation.revision,
+         &conversation.conversation_id,

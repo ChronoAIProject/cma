@@ -161,3 +161,39 @@ fn conversation_validation_preserves_transfer_refusal_order() {
         Err("profile transfer receipt disagrees with retired source".into())
     );
 }
+
+#[test]
+fn binding_creation_key_binds_exact_generation_and_conversation() {
+    let mut conversation = BindingConversation {
+        binding_id: "binding".into(),
+        profile_transfer: None,
+        borrowed: false,
+        generation: 7,
+        conversation_id: "conversation".into(),
+        owner: SubjectId("owner".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        workspace_id: WorkspaceId("workspace".into()),
+        agent_id: AgentId("agent".into()),
+        worktree_id: WorktreeId("worktree".into()),
+        state: BindingConversationState::Ready,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:01Z".into(),
+        revision: 2,
+    };
+    let legacy = cma_types::content_digest(&(
+        &conversation.binding_id,
+        conversation.generation,
+        &conversation.conversation_id,
+    ))
+    .unwrap();
+    let key = conversation.creation_key().unwrap();
+    assert_eq!(key, format!("binding:{legacy}"));
+
+    conversation.revision += 1;
+    assert_eq!(conversation.creation_key().unwrap(), key);
+    conversation.generation += 1;
+    assert_ne!(conversation.creation_key().unwrap(), key);
+    conversation.generation -= 1;
+    conversation.conversation_id = "other-conversation".into();
+    assert_ne!(conversation.creation_key().unwrap(), key);
+}

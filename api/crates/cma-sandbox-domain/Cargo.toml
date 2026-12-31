@@ -4913,6 +4913,8 @@ text = "Compare full retained binding conversations including their original tra
 items = [
     "binding::conversation_identity",
     "binding::conversation_identity::same_binding_conversation",
+    "binding::conversation_identity::binding_creation_material",
+    "binding::conversation_identity::binding_creation_namespace",
 ]
 
 [[package.metadata.cma.does]]

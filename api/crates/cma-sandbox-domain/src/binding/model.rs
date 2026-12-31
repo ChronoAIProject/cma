@@ -1,3 +1,4 @@
+use super::conversation_identity::{binding_creation_material, binding_creation_namespace};
 use super::profile::{first_retained_skill_update, same_retained_runtime_configuration};
 use super::{
     validation::{conversation_identity_allowed, ConversationIdentity},
@@ -201,10 +202,10 @@ impl BindingConversation {
 }
 
 impl BindingConversation {
-    // formal: open — Prove the exact retained digest tuple and result namespace.
+    // formal: core — Hash the exact retained key material and apply the binding namespace. | binding::conversation_identity::binding_creation_material
     pub fn creation_key(&self) -> Result<String, crate::store::SandboxStoreError> {
-        cma_types::content_digest(&(&self.binding_id, self.generation, &self.conversation_id))
-            .map(|hash| format!("binding:{hash}"))
+        cma_types::content_digest(&binding_creation_material(self))
+            .map(|hash| binding_creation_namespace(hash.as_str()))
             .map_err(|_| {
                 crate::store::SandboxStoreError::Corrupt("content_not_serializable: content".into())
             })

@@ -1,5 +1,5 @@
 use cma_sandbox_domain::binding::conversation_identity::{
-    same_binding_conversation, BindingConversation, BindingConversationState,
+    binding_creation_material, binding_creation_namespace, same_binding_conversation, BindingConversation, BindingConversationState,
 };
 use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use vstd::prelude::*;
@@ -36,6 +36,17 @@ pub fn check_binding_conversation_equality(left: &BindingConversation, right: &B
     let replay = same_binding_conversation(&original, &original);
     let differs = same_binding_conversation(&original, &newer);
     assert(replay && !differs);
+}
+
+pub fn check_binding_creation_material(conversation: &BindingConversation) {
+    let (binding, generation, id) = binding_creation_material(conversation);
+    assert(generation == conversation.generation); // checks binding_creation_material_rule with binding_conversation_identity_client::check_binding_creation_material in binding_transfer_identity::binding_creation_key_binds_exact_generation_and_conversation
+    assert(binding@ == conversation.binding_id@ && id@ == conversation.conversation_id@);
+}
+
+pub fn check_binding_creation_namespace(digest: &str) {
+    let key = binding_creation_namespace(digest);
+    assert(key@ == "binding:"@ + digest@); // checks binding_creation_namespace_rule with binding_conversation_identity_client::check_binding_creation_namespace in binding_transfer_identity::binding_creation_key_binds_exact_generation_and_conversation
 }
 
 }

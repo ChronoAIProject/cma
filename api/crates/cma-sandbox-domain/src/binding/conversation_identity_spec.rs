@@ -28,4 +28,15 @@ pub open spec fn binding_conversation_equality_rule(
         && retained_conversation_stamp(left) == retained_conversation_stamp(right) && transfer)
 }
 
+pub open spec fn binding_creation_material_rule(
+    conversation: &BindingConversation, material: (&String, u64, &String),
+) -> bool {
+    (material.0@, material.1, material.2@)
+        == (conversation.binding_id@, conversation.generation, conversation.conversation_id@)
+}
+
+pub open spec fn binding_creation_namespace_rule(digest: &str, key: &String) -> bool {
+    key@ == "binding:"@ + digest@
+}
+
 }

@@ -97,3 +97,21 @@ pub fn same_binding_conversation(left: &BindingConversation, right: &BindingConv
             _ => false,
         }
 }
+
+/// Scope the creation digest to the original binding generation and conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(material => ensures binding_creation_material_rule(conversation, material)))]
+pub fn binding_creation_material(conversation: &BindingConversation) -> (&String, u64, &String) {
+    (
+        &conversation.binding_id,
+        conversation.generation,
+        &conversation.conversation_id,
+    )
+}
+
+/// Prefix the digest emitted by the existing serializer with its binding namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(key => ensures binding_creation_namespace_rule(digest, &key)))]
+pub fn binding_creation_namespace(digest: &str) -> String {
+    let mut key = "binding:".to_owned();
+    key.push_str(digest);
+    key
+}
