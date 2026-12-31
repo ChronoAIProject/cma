@@ -1,0 +1,7 @@
+--- a/src/capacity_spec.rs
++++ b/src/capacity_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn active_watermark_rule(generation: u64, fence: u64, watermark: Option<(u64, u64, bool)>, result: bool) -> bool {
+-    result <==> watermark == Some((generation, fence, false))
++    result ==> watermark == Some((generation, fence, false))
+ }

@@ -1,4 +1,4 @@
-use super::super::*;
+use super::*;
 use layer2_core::{
     sandbox::{AgentConversationError, AgentMessageAssembly, AgentUpdateOutcome},
     RuntimeCapability,

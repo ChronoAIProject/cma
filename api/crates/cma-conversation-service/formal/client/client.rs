@@ -7,6 +7,7 @@ include!("continuation_policy_client.rs");
 include!("artifact_policy_client.rs");
 include!("attestation_policy_client.rs");
 include!("body_intake_client.rs");
+include!("capacity_client.rs");
 include!("command_entry_client.rs");
 include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");

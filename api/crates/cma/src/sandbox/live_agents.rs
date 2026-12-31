@@ -14,7 +14,8 @@ use tokio::task::AbortHandle;
 mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
-mod capacity;
+#[cfg(test)]
+mod capacity_tests;
 mod ownership;
 mod publication;
 mod recovery;
@@ -107,6 +108,40 @@ pub(crate) struct LiveAgentRegistry {
 }
 
 impl LiveAgentRegistry {
+    /// Read the live registry under one guard. This observation does not publish an attachment.
+    pub(crate) fn recovery_attachment_is_active(
+        &self,
+        target: &LiveAgentTarget,
+        authority_fence: u64,
+    ) -> bool {
+        cma_conversation_service::capacity::recovery_attachment_is_active(
+            &target.conversation_id,
+            target.runtime_generation,
+            authority_fence,
+            || self.lock(),
+            |state| {
+                state.watermarks.get(&target.agent_id).map(|watermark| {
+                    (
+                        watermark.runtime_generation,
+                        watermark.authority_fence,
+                        watermark.fenced,
+                    )
+                })
+            },
+            |state| {
+                state.entries.get(&target.agent_id).map(|entry| {
+                    (
+                        entry.conversation_id.as_str(),
+                        entry.runtime_generation,
+                        entry.authority_fence,
+                        entry.published,
+                        &entry.task,
+                    )
+                })
+            },
+        )
+    }
+
     /// Serialize receiver replacement and publication for each Agent across workers.
     pub(crate) async fn lock_verified_attachment(
         &self,

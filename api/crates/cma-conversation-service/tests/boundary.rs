@@ -1192,3 +1192,76 @@ fn relay_write_precondition_boundaries() {
         "fixture-owner-receipt"
     );
 }
+
+#[test]
+fn recovery_observation_boundaries() {
+    use cma_conversation_service::capacity::{
+        active_entry, active_watermark, can_observe_attachment, recovery_attachment_is_active,
+    };
+
+    assert!(!can_observe_attachment(0, 7));
+    assert!(!can_observe_attachment(3, 0));
+    assert!(can_observe_attachment(u64::MAX, u64::MAX));
+    assert!(!active_watermark(3, 7, None));
+    assert!(!active_watermark(3, 7, Some((3, 7, true))));
+    assert!(!active_watermark(3, 7, Some((3, 8, false))));
+    assert!(!active_watermark(3, 7, Some((4, 7, false))));
+    assert!(active_watermark(3, 7, Some((3, 7, false))));
+    assert!(!active_entry("a", 3, 7, None));
+    for stale in [
+        ("b", 3, 7, true, false),
+        ("a", 2, 7, true, false),
+        ("a", 3, 6, true, false),
+        ("a", 3, 7, false, false),
+        ("a", 3, 7, true, true),
+    ] {
+        assert!(!active_entry("a", 3, 7, Some(stale)));
+    }
+    assert!(active_entry("a", 3, 7, Some(("a", 3, 7, true, false))));
+    assert!(!recovery_attachment_is_active(
+        "a",
+        0,
+        7,
+        || panic!("zero generation took lock"),
+        |_: &()| None,
+        |_| None
+    ));
+    assert!(!recovery_attachment_is_active(
+        "a",
+        3,
+        7,
+        || (),
+        |_| Some((3, 8, false)),
+        |_| panic!("stale reader checked entry")
+    ));
+    assert!(!recovery_attachment_is_active(
+        "a",
+        3,
+        7,
+        || (),
+        |_| Some((3, 7, false)),
+        |_| None
+    ));
+}
+
+#[tokio::test]
+async fn attachment_observation_checks_the_task_within_one_snapshot() {
+    use cma_conversation_service::capacity::recovery_attachment_is_active;
+
+    let task = tokio::spawn(std::future::pending::<()>());
+    let snapshot = std::sync::Mutex::new((String::from("a"), task.abort_handle()));
+    let observe = || {
+        recovery_attachment_is_active(
+            "a",
+            3,
+            7,
+            || snapshot.lock().unwrap(),
+            |_| Some((3, 7, false)),
+            |state| Some((state.0.as_str(), 3, 7, true, &state.1)),
+        )
+    };
+    assert!(observe());
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert!(!observe());
+}

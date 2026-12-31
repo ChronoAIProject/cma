@@ -4,6 +4,8 @@
 
 #[doc(hidden)]
 pub mod body_intake;
+#[doc(hidden)]
+pub mod capacity;
 mod command_entry;
 mod execution;
 #[doc(hidden)]
