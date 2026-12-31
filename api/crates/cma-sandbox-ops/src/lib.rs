@@ -233,6 +233,7 @@ pub mod worker {
         pub mod home_recovery_rules;
         pub mod home_transition;
         pub mod home_transition_rules;
+        pub mod image_stopped_source;
         pub mod image_update_admission;
         pub mod image_update_refusal;
         pub mod image_update_reopen;

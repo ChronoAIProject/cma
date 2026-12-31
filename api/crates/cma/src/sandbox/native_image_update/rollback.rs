@@ -20,13 +20,13 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_anchor_source, image_launch_permit_current, image_parked_probe,
+    image_anchor_source, image_launch_permit_current,
     image_rollback_finality_current, image_unlaunched_source, image_update_leg_admitted,
     ImageLaunchPermitRead, ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback,
     ImageUpdateLeg,
 };
-use cma_sandbox_ops::worker::lifecycle::revive_rules::{
-    stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
+use cma_sandbox_ops::worker::lifecycle::image_stopped_source::{
+    image_runtime_request, inspect_stopped_image_source,
 };
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -176,52 +176,10 @@ impl NativeImageUpdate {
         };
         let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
-        let source = probe.primary_override.map_or_else(
-            || original.clone(),
-            |binding| image_runtime(&original, binding.image, binding.generation),
-        );
-        let Some(policy) = self.adapter.retained_startup_policy() else {
-            return Ok(None);
-        };
-        let qualify = |request: &RuntimeAdoptionRequest,
-                       observed: &RetainedStartupPolicyPredecessor| {
-            request.spec.home_volume.as_ref().is_some_and(|home| {
-                home.receipt
-                    .native_authority
-                    .as_ref()
-                    .is_some_and(|authority| {
-                        let home_identity = home.identity().ok();
-                        stopped_predecessor_matches(
-                            RetainedSource {
-                                uid: &authority.sandbox_uid,
-                                home_identity: home_identity.as_deref(),
-                                generation: request.generation,
-                                image: request.expected_image.as_deref(),
-                            },
-                            StoppedPredecessor {
-                                uid: &observed.uid,
-                                home_identity: &observed.home_identity,
-                                generation: observed.generation,
-                                image: &observed.image,
-                                resource_version: &observed.resource_version,
-                            },
-                        )
-                    })
-            })
-        };
-        let mut stopped = policy
-            .inspect_retained_startup_policy(&source)
-            .await
-            .ok()
-            .filter(|observed| qualify(&source, observed));
-        if let Some(binding) = image_parked_probe(stopped.as_ref(), probe.parked_fallback) {
-            let parked = image_runtime(&original, binding.image, binding.generation);
-            stopped = policy
-                .inspect_retained_startup_policy(&parked)
-                .await
-                .ok()
-                .filter(|observed| qualify(&parked, observed));
-        }
+        let stopped = inspect_stopped_image_source(&original, probe, || {
+            self.adapter.retained_startup_policy()
+        })
+        .await;
         if stopped.is_none()
             || self
                 .store
@@ -255,7 +213,7 @@ impl NativeImageUpdate {
         sandbox
             .require_unpublished_runtime_quiescence()
             .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        let successor = image_runtime(&original, &target.target_image, target.generation);
+        let successor = image_runtime_request(&original, &target.target_image, target.generation);
         let leg = match self
             .store
             .read_anchored_image_rollback(ctx)
@@ -356,7 +314,7 @@ impl NativeImageUpdate {
         let closed_anchor = self
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
             .await?;
-        let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
+        let anchor = image_runtime_request(&original, &target.original.runtime_version, leg.generation);
         let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
             // The anchor may have stopped or the previous park may already have applied.
             suspended_anchor(target.original, leg.generation)
@@ -470,17 +428,6 @@ fn suspended_anchor(original: RuntimeBinding, generation: u64) -> RuntimeBinding
         boot_id: None,
         ..original
     }
-}
-
-fn image_runtime(
-    original: &RuntimeAdoptionRequest,
-    image: &str,
-    generation: u64,
-) -> RuntimeAdoptionRequest {
-    let mut request = original.clone();
-    request.spec.runtime_image = Some(image.to_owned());
-    request.generation = generation;
-    request.with_expected_image(image)
 }
 
 /// Each rollback attempt combines the durable target closure with a fresh

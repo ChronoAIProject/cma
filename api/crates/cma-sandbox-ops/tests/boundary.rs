@@ -2613,6 +2613,8 @@ mod image_update_reopen;
 
 #[path = "boundary/image_update_admission.rs"]
 mod image_update_admission;
+#[path = "boundary/image_stopped_source.rs"]
+mod image_stopped_source;
 
 #[path = "boundary/lifecycle_admission.rs"]
 mod lifecycle_admission;

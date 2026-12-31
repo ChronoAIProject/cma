@@ -6188,3 +6188,12 @@ items = [
     "native_image_reopen::publish_image_reopen",
     "native_image_reopen::reopen_image_update",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Inspect an unlaunched image change through its exact stopped predecessor."
+items = [
+    "worker::lifecycle::image_stopped_source",
+    "worker::lifecycle::image_stopped_source::image_runtime_request",
+    "worker::lifecycle::image_stopped_source::inspect_stopped_image_source",
+]
