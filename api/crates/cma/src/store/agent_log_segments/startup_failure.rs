@@ -4,17 +4,19 @@ use std::sync::Arc;
 use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentStatus, SandboxEvent};
 use layer3_adapter::wire::v4::MutationProvenance;
-use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
+use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 
 use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{
-    confirmed_transition, Confirmed, OperationContext, OperationResource, QuiescenceEvidence,
-    QuiescenceTarget, RollbackCause, RollbackConfirmation,
+    confirmed_transition, Confirmed, OperationContext, QuiescenceTarget, RollbackCause,
+    RollbackConfirmation,
 };
+use crate::store::agent_commands::ApplyError as CommandApplyError;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_worker_transaction::{
@@ -32,8 +34,9 @@ use crate::store::transaction_terminal::{
 };
 use crate::store::MongoSandboxStore;
 use cma_core_store::agent_log_segments::startup_failure::claim::{
-    StartupCustody, StartupHierarchy, StartupStore,
+    StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore,
 };
+use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::FailedStartup;
 use cma_core_store::guarded::GuardedWriteError;
 use tokio::time::{timeout_at, Instant};
 
@@ -134,13 +137,45 @@ impl StartupStore for MongoSandboxStore {
     ) -> Result<bool, GuardedWriteError> {
         pin_startup_hierarchy(self, hierarchy, session).await
     }
+
+    async fn startup_command<'a>(
+        &'a self,
+        row: &'a Document,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<StartupCommandWitness, GuardedWriteError> {
+        super::admission::first_message::command_witness(self, row, agent, session).await
+    }
+
+    async fn settle_startup_failure<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
+    ) -> Result<(), CommandApplyError> {
+        // The inherent method of the command store, not this trait method.
+        MongoSandboxStore::settle_startup_failure(self, session, fence, command, hold, failure)
+            .await
+    }
 }
 
-struct Failure<'a> {
-    rollback: Rollback<'a>,
-    proof: &'a StartupRollbackProof,
-    cause: RollbackCause,
-    appended_at: String,
+/// The failed startup with the steps that have not moved to Core Store yet.
+struct Failure<'a>(FailedStartup<'a>);
+
+impl<'a> std::ops::Deref for Failure<'a> {
+    type Target = FailedStartup<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a> Failure<'a> {
+    fn rollback(&self) -> Rollback<'a> {
+        Rollback(self.0.rollback)
+    }
 }
 
 impl Failure<'_> {
@@ -154,7 +189,7 @@ impl Failure<'_> {
             claim,
             context,
             scope_is_current,
-        } = *self.rollback;
+        } = self.rollback;
         if !(scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
@@ -173,13 +208,13 @@ impl Failure<'_> {
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
-        let mut reservation = self.rollback.bind_open_pin(&row, reservation)?;
+        let mut reservation = self.rollback().bind_open_pin(&row, reservation)?;
         if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
             return Ok(Confirmed::Superseded);
         }
         let current = read_agent(&row)?;
         if !self
-            .rollback
+            .rollback()
             .matches_claimed_agent(store, scope, &row, &current)
             .await?
             || !self.rollback.pin_hierarchy(store, scope, &current).await?
@@ -211,7 +246,7 @@ impl Failure<'_> {
             .publish_worktree(store, scope, &claim.worktree)
             .await?;
         let event = projection.append_event(store, scope).await?;
-        self.settle_command(store, scope, fence, &projection)
+        self.settle_command(store, scope, fence, &projection.command_failure)
             .await?;
         let settled = transition_with_fence_where(
             &store.agents, scope.session(), id, fence, "failed",
@@ -368,23 +403,23 @@ impl MongoAgentStartupCustody {
         cause: RollbackCause,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let failure = Failure {
-            rollback: Rollback(StartupCustody {
+        let failure = Failure(FailedStartup {
+            rollback: StartupCustody {
                 claim,
                 context,
                 scope_is_current,
-            }),
+            },
             proof,
             cause,
             appended_at: layer2_core::now_rfc3339(),
-        };
+        });
         if !failure.rollback.matches_claim() || !proof.matches(context) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent rollback proof does not match custody",
             ));
         }
         let reservation = failure
-            .rollback
+            .rollback()
             .reservation()
             .map_err(ApplyError::into_store)?;
         failure

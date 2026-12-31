@@ -1463,6 +1463,8 @@ mod agent_startup_claim;
 mod agent_startup_failure_class;
 #[path = "boundary/agent_startup_notice.rs"]
 mod agent_startup_notice;
+#[path = "boundary/agent_startup_refusal.rs"]
+mod agent_startup_refusal;
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
 #[path = "boundary/checkpoint_receipt.rs"]

@@ -18,12 +18,12 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
         scope_is_current: &|| true,
     });
     let reservation = rollback.reservation().unwrap();
-    let failure = Failure {
-        rollback,
+    let failure = Failure(FailedStartup {
+        rollback: rollback.0,
         proof: &purged,
         cause: RollbackCause::EffectRefused,
         appended_at: NOW.into(),
-    };
+    });
     let project = |failure: &Failure<'_>, reservation: &Document| {
         FailedProjection::new(&claim.agent, &claim.worktree, failure, reservation).unwrap()
     };
@@ -121,10 +121,10 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
     reservation.insert("open_payload_sha256", &refusal.request_sha256);
     reservation.insert(WORKTREE_REFUSAL, serialize_to_bson(&refusal).unwrap());
     let proof = StartupRollbackProof::Worktree(refusal);
-    let failure = Failure {
+    let failure = Failure(FailedStartup {
         proof: &proof,
-        ..failure
-    };
+        ..failure.0
+    });
     let mut retained = project(&failure, &reservation);
     let witness = retained.witness(&failure, &reservation).unwrap();
     let row = completed_row(&retained, witness);

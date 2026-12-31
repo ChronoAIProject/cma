@@ -26,11 +26,7 @@ const STARTUP_INPUT: &str = "startup_first_input";
 const HOLD_FIELD: &str = "startup_command_hold";
 const COMMAND_ORIGIN: &str = "startup_command_origin";
 
-pub(in crate::store) struct StartupCommandWitness {
-    pub receipt: Option<AdmissionReceipt>,
-    pub hold: Option<String>,
-    pub pending: bool,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupCommandWitness;
 
 pub(super) async fn reserve(
     store: &MongoSandboxStore,

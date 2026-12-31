@@ -4,9 +4,10 @@ use super::{
     startup_open_codec::claim as stored_claim,
 };
 use cma_core_store::{
+    agent_commands::ApplyError as CommandApplyError,
     agent_log_segments::{
         startup_failure::{
-            claim::{StartupCustody, StartupHierarchy, StartupStore},
+            claim::{StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore},
             claim_rules::*,
         },
         transaction_scope::TransactionScope,
@@ -23,11 +24,15 @@ use cma_sandbox_domain::{
     OpExecPhase,
 };
 use layer2_core::{
-    sandbox::{store::AgentStartupClaim, Agent},
+    sandbox::{
+        agent_io::{AdmissionReceipt, CommandFailure},
+        store::AgentStartupClaim,
+        Agent,
+    },
     AgentId,
 };
 use mongodb::{
-    bson::{doc, Bson},
+    bson::{doc, Bson, Document},
     ClientSession,
 };
 use std::{cell::Cell, sync::Mutex};
@@ -190,7 +195,7 @@ fn every_fact_of_the_claim_must_match() {
 }
 
 /// The claim of the fixture with the operation that rolls it back.
-fn operation() -> (AgentStartupClaim, OperationContext) {
+pub(super) fn operation() -> (AgentStartupClaim, OperationContext) {
     let mut claim = stored_claim();
     claim.agent.status = AgentStatus::Starting;
     claim.receiver_epoch = Some(4);
@@ -344,6 +349,9 @@ fn rows(facts: &[u64; 6]) -> StartupParents<'_, u64, u64, u64, u64> {
 /// The parents that the application would read, and the step that it refuses.
 static PARENTS: Mutex<Option<StartupHierarchy>> = Mutex::new(None);
 static REFUSED: Mutex<&str> = Mutex::new("");
+/// The durable first command that the application would read, and the one that it failed.
+pub(super) static COMMAND: Mutex<Option<StartupCommandWitness>> = Mutex::new(None);
+pub(super) static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>> = Mutex::new(None);
 
 impl StartupStore for UnansweredStore {
     async fn startup_hierarchy<'a>(
@@ -380,6 +388,27 @@ impl StartupStore for UnansweredStore {
             return Err(GuardedWriteError::Invalid("damaged".into()));
         }
         Ok(*REFUSED.lock().unwrap() != "pin")
+    }
+    async fn startup_command<'a>(
+        &'a self,
+        _: &'a Document,
+        agent: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<StartupCommandWitness, GuardedWriteError> {
+        assert_eq!(agent.id.as_str(), "agt_fixture");
+        Ok(COMMAND.lock().unwrap().take().expect("one read"))
+    }
+    async fn settle_startup_failure<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
+    ) -> Result<(), CommandApplyError> {
+        assert_eq!(failure.at, "2026-09-05T00:00:09Z");
+        *FAILED.lock().unwrap() = Some((fence, command.clone(), hold.map(str::to_owned)));
+        Ok(())
     }
 }
 

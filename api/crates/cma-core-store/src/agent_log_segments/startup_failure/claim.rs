@@ -2,6 +2,7 @@
 use cma_kit_mongo::{record_bson, signed};
 use cma_operation_runner::fenced_timeout::OperationContext;
 use layer2_core::sandbox::{
+    agent_io::{AdmissionReceipt, CommandFailure},
     lifecycle::{ActiveOpLease, OpExecPhase},
     store::AgentStartupClaim,
     Agent, Sandbox, Workspace, Worktree,
@@ -22,6 +23,7 @@ use super::{
     projection::classification::{invalid, ApplyError},
 };
 use crate::{
+    agent_commands::ApplyError as CommandApplyError,
     agent_log_segments::transaction_scope::TransactionScope,
     agent_log_storage::legacy_proof::LegacyProofStore, guarded::GuardedWriteError,
 };
@@ -33,6 +35,13 @@ pub struct StartupHierarchy {
     pub workspace: Workspace,
     pub workspace_fence: Option<u64>,
     pub worktree: Worktree,
+}
+
+/// The durable first command of a startup, with its hold and whether it still waits.
+pub struct StartupCommandWitness {
+    pub receipt: Option<AdmissionReceipt>,
+    pub hold: Option<String>,
+    pub pending: bool,
 }
 
 /// What the end of a startup asks of its application besides the Agent log.
@@ -59,6 +68,24 @@ pub trait StartupStore: LegacyProofStore {
         hierarchy: &'a StartupHierarchy,
         session: &'a mut ClientSession,
     ) -> impl Future<Output = Result<bool, GuardedWriteError>> + Send + 'a;
+
+    /// Read the durable first command that the row of this Agent names.
+    fn startup_command<'a>(
+        &'a self,
+        row: &'a Document,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = Result<StartupCommandWitness, GuardedWriteError>> + Send + 'a;
+
+    /// Fail the original first command of this startup.
+    fn settle_startup_failure<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
+    ) -> impl Future<Output = Result<(), CommandApplyError>> + Send + 'a;
 }
 
 /// One claimed startup, the operation that ends it, and whether that operation is still current.
