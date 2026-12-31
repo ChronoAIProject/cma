@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -178,3 +178,3 @@
+ pub fn retry_upload_source_guard(error: SourceGuardFailure) -> bool {
+-    matches!(error, SourceGuardFailure::Unavailable)
++    matches!(error, SourceGuardFailure::Unavailable | SourceGuardFailure::NotReady)
+ }

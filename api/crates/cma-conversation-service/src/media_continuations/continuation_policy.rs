@@ -172,3 +172,9 @@ pub fn retry_source_guard(error: SourceGuardFailure) -> bool {
         SourceGuardFailure::Unavailable | SourceGuardFailure::NotReady
     )
 }
+
+// Rule — Only transient unavailability can retry an attachment writer's source check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures upload_source_guard_retry_rule(error, result)))]
+pub fn retry_upload_source_guard(error: SourceGuardFailure) -> bool {
+    matches!(error, SourceGuardFailure::Unavailable)
+}

@@ -2,6 +2,17 @@ use cma_conversation_service::media_continuations::continuation_policy::*;
 
 verus! {
 
+pub fn only_unavailable_upload_source_retries(error: SourceGuardFailure) {
+    let waiting = retry_upload_source_guard(SourceGuardFailure::NotReady);
+    assert(!waiting); // checks upload_source_guard_retry_rule with only_unavailable_upload_source_retries in upload_source_retries_only_unavailable_evidence
+    let unavailable = retry_upload_source_guard(SourceGuardFailure::Unavailable);
+    assert(unavailable);
+    let refused = retry_upload_source_guard(SourceGuardFailure::Refused);
+    assert(!refused);
+    let actual = retry_upload_source_guard(error);
+    assert(actual <==> error is Unavailable);
+}
+
 pub fn continuation_keeps_the_original_file() {
     let name = "a.wav".to_string();
     let media_type = "audio/wav".to_string();

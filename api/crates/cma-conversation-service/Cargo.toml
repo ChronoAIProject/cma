@@ -1093,6 +1093,7 @@ items = [
     "media_continuations::continuation_policy::matches_original_artifact",
     "media_continuations::continuation_policy::rendered_digest_matches",
     "media_continuations::continuation_policy::retry_source_guard",
+    "media_continuations::continuation_policy::retry_upload_source_guard",
     "media_continuations::continuation_policy::supplement_index_matches",
     "media_continuations::artifact_policy",
     "media_continuations::artifact_policy::ArtifactSyntax",

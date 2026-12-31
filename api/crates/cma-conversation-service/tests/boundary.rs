@@ -1224,6 +1224,17 @@ fn continuation_checks_bind_the_completed_upload() {
 }
 
 #[test]
+fn upload_source_retries_only_unavailable_evidence() {
+    use cma_conversation_service::media_continuations::continuation_policy::{
+        retry_upload_source_guard, SourceGuardFailure,
+    };
+
+    assert!(retry_upload_source_guard(SourceGuardFailure::Unavailable));
+    assert!(!retry_upload_source_guard(SourceGuardFailure::NotReady));
+    assert!(!retry_upload_source_guard(SourceGuardFailure::Refused));
+}
+
+#[test]
 fn media_upload_record_rejects_a_different_original_or_receipt() {
     use cma_conversation_service::media_continuations::{
         protocol::{MediaArtifactClaim, MediaContinuationKind},

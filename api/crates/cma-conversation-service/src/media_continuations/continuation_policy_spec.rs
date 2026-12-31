@@ -59,4 +59,8 @@ pub open spec fn source_guard_retry_rule(error: SourceGuardFailure, result: bool
     &&& !(error is Refused) ==> result
 }
 
+pub open spec fn upload_source_guard_retry_rule(error: SourceGuardFailure, result: bool) -> bool {
+    result == (error is Unavailable)
+}
+
 } // verus!
