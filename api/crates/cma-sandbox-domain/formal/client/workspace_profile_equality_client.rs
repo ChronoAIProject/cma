@@ -1,7 +1,8 @@
 use cma_sandbox_domain::profiles::workspace::{
     same_location_text, same_workspace_location, same_workspace_profile,
     same_workspace_profile_snapshot, public_snapshot_refusal, workspace_commands_for_phase,
-    workspace_credential_marker, workspace_github_authority_matches, workspace_repository_reference_allowed,
+    workspace_credential_marker, workspace_github_authority_matches,
+    workspace_repository_path_is_pair, workspace_repository_reference_allowed,
     WorkspaceLocation, WorkspaceProfileContent,
     WorkspaceProfileSnapshot,
 };
@@ -196,6 +197,23 @@ pub fn check_workspace_github_authority() {
         assert(suffixed.spec_bytes()[18] == b':');
     }
     assert(allowed && !refused); // checks workspace_github_authority_rule with workspace_profile_equality_client::check_workspace_github_authority in binding_workspace_profile_equality::public_snapshot_and_repository_refusal_precedence
+}
+
+pub fn check_workspace_repository_path() {
+    let pair = "/a/b";
+    let too_many = "/a/b/c";
+    let keep = workspace_repository_path_is_pair(pair);
+    let refuse = workspace_repository_path_is_pair(too_many);
+    proof {
+        reveal_strlit("/a/b");
+        reveal_strlit("/a/b/c");
+        vstd::string::is_ascii_spec_bytes(pair);
+        vstd::string::is_ascii_spec_bytes(too_many);
+        assert(pair.spec_bytes() =~= seq![b'/', b'a', b'/', b'b']);
+        assert(too_many.spec_bytes() =~= seq![b'/', b'a', b'/', b'b', b'/', b'c']);
+        reveal_with_fuel(cma_sandbox_domain::profiles::workspace::workspace_repository_segment_count, 8);
+    }
+    assert(keep && !refuse); // checks workspace_repository_path_rule with workspace_profile_equality_client::check_workspace_repository_path in binding_workspace_profile_equality::workspace_repository_paths_count_only_nonempty_segments
 }
 
 }

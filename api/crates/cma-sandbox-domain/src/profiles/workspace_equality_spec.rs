@@ -144,4 +144,24 @@ pub open spec fn workspace_github_authority_rule(url: Seq<char>, allowed: bool) 
     }
 }
 
+pub open spec fn workspace_repository_segment_count(path: Seq<u8>, end: nat) -> nat
+    decreases end,
+{
+    if end == 0 {
+        0
+    } else {
+        let previous = (end - 1) as nat;
+        workspace_repository_segment_count(path, previous) +
+            if path[previous as int] != b'/'
+                && (previous == 0 || path[previous as int - 1] == b'/') {
+                1nat
+            } else { 0nat }
+    }
+}
+
+pub open spec fn workspace_repository_path_rule(path: Seq<char>, allowed: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(path);
+    allowed == (workspace_repository_segment_count(bytes, bytes.len()) == 2)
+}
+
 }

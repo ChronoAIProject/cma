@@ -2259,6 +2259,7 @@ items = [
     "profiles::workspace::PublicSnapshotRefusal",
     "profiles::workspace::public_snapshot_refusal",
     "profiles::workspace::workspace_repository_reference_allowed",
+    "profiles::workspace::workspace_repository_path_is_pair",
     "profiles::workspace::workspace_github_authority_matches",
     "profiles::workspace::workspace_credential_marker",
     "profiles::workspace::workspace_commands_for_phase",

@@ -205,3 +205,23 @@ fn public_snapshot_and_repository_refusal_precedence() {
         );
     }
 }
+
+#[test]
+fn workspace_repository_paths_count_only_nonempty_segments() {
+    let validate = |path: &str| {
+        WorkspaceLocation::GitRepository {
+            url: format!("https://github.com{path}"),
+            reference: None,
+        }
+        .validate()
+    };
+
+    for path in ["/a/b", "//a//b/", "/a%2Fb/c", "/a/extra/../b"] {
+        assert!(validate(path).is_ok(), "{path}");
+    }
+    for path in ["", "/", "/a", "/a/b/c", "/a//b//c/"] {
+        let refusal = validate(path).unwrap_err();
+        assert_eq!(refusal.code, "invalid_repository", "{path}");
+        assert_eq!(refusal.field, "location.url");
+    }
+}

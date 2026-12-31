@@ -167,13 +167,9 @@ impl WorkspaceLocation {
                 {
                     return Err(ProfileError::new("invalid_repository", "location.url"));
                 }
-                let components: Vec<_> = parsed
-                    .path_segments()
-                    .into_iter()
-                    .flatten()
-                    .filter(|part| !part.is_empty())
-                    .collect();
-                if components.len() != 2 {
+                if parsed.path_segments().is_none()
+                    || !workspace_repository_path_is_pair(parsed.path())
+                {
                     return Err(ProfileError::new("invalid_repository", "location.url"));
                 }
                 if !workspace_repository_reference_allowed(reference.as_deref()) {
@@ -531,4 +527,26 @@ pub fn workspace_github_authority_matches(url: &str) -> bool {
         index += 1;
     }
     index == bytes.len() || matches!(bytes[index], b'/' | b'?' | b'#')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_repository_path_rule(path@, result)))]
+pub fn workspace_repository_path_is_pair(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut count = 0usize;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), count <= index,
+            bytes@ == vstd::utf8::encode_utf8(path@),
+            count == workspace_repository_segment_count(bytes@, index as nat),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        if bytes[index] != b'/' && (index == 0 || bytes[index - 1] == b'/') {
+            count += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { reveal_with_fuel(workspace_repository_segment_count, 2); }
+        index += 1;
+    }
+    count == 2
 }

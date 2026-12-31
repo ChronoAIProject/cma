@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -550,3 +550,3 @@
+     }
+-    count == 2
++    count == 1
+ }
