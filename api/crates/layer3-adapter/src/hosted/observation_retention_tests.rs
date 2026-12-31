@@ -113,10 +113,12 @@ fn maximal_metadata_and_usage_match_their_allowance_through_final_clone_drop() {
         let encoded = serde_json::to_vec(&value).unwrap();
         assert_eq!(encoded.len(), 4 * 1024 * 1024);
         crate::hosted::output_json_budget::inspect(&encoded).unwrap();
-        let allowance = Fields::read(&value["params"]["update"])
-            .unwrap()
-            .weight()
-            .unwrap();
+        let retained_strings = if kind == "metadata" {
+            extra + "/workspace".len() + "exact input".len()
+        } else {
+            extra
+        };
+        let allowance = RuntimeOutputUpdate::ACCOUNTED_STORAGE_BYTES + retained_strings;
         let pool = Arc::new(Semaphore::new(PROCESS_BYTES));
         let aggregate = IngressBudget::new(PROCESS_BYTES);
         drop(IngressReservation::try_acquire(&pool, Some(&aggregate), 1).unwrap());

@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -34,3 +34,3 @@
+             value is Some && value->Some_0@ == "prompt_preview"@,
+-        None => value is None
++        None => value is None || value->Some_0@ == "provider_title"@
+             || (value->Some_0@ != "provider_title"@ && value->Some_0@ != "prompt_preview"@),

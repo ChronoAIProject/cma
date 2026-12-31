@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn hosted_observation_update_rule(tag: Option<&str>, result: bool) -> bool {
+-    result == (tag is Some && (tag->Some_0@ == "session_info_update"@ || tag->Some_0@ == "usage_update"@))
++    result ==> (tag is Some && (tag->Some_0@ == "session_info_update"@ || tag->Some_0@ == "usage_update"@))
+ }

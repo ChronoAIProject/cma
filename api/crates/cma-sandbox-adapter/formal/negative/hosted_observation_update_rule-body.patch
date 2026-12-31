@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -8,3 +8,3 @@
+     match tag {
+-        Some(tag) => tag == "session_info_update" || tag == "usage_update",
++        Some(tag) => tag == "session_info_update",
+         None => false,

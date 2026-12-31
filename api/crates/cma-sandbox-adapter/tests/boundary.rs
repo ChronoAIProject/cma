@@ -940,3 +940,6 @@ mod hosted_reply;
 
 #[path = "boundary/hosted_runtime_decode.rs"]
 mod hosted_runtime_decode;
+
+#[path = "boundary/hosted_observation.rs"]
+mod hosted_observation;

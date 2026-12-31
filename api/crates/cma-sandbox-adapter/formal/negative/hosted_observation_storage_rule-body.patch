@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -75,3 +75,3 @@
+     let total = total.checked_add(strings.1)?;
+-    total.checked_add(strings.2)
++    Some(total)
+ }

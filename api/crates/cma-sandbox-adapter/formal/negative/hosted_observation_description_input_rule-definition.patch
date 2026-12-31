@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -46,3 +46,3 @@
+                 && (if current { position->Some_0@ == "current"@ } else { position->Some_0@ == "first"@ }),
+-        None => input is None || position is None
++        None => input is None || position is None || position->Some_0@ == "current"@
+             || (position->Some_0@ != "current"@ && position->Some_0@ != "first"@),

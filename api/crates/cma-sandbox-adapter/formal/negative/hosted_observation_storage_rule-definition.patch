@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -57,3 +57,3 @@
+         Some(bytes) => total == bytes as int,
+-        None => total > usize::MAX as int,
++        None => total >= usize::MAX as int,
+     }

@@ -550,3 +550,5 @@ mod hosted_provider_binding;
 mod hosted_reply;
 
 mod hosted_runtime_decode;
+
+mod hosted_observation;

@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -22,3 +22,3 @@
+         ObservationFields::Usage(value) => metadata is None && usage == Some(value),
+-        ObservationFields::None => metadata is None && usage is None,
++        ObservationFields::None => true,
+     }

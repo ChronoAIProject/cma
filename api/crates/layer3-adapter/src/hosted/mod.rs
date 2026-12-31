@@ -15,6 +15,7 @@ mod acp_credit_diagnostic_tests;
 mod acp_credit_failure_tests;
 mod acp_handshake;
 mod acp_inbound;
+#[path = "observation_bridge.rs"]
 mod acp_observations;
 mod acp_open_completion;
 mod acp_open_reply_loss;
@@ -95,6 +96,7 @@ mod ledger_hold_tests;
 mod managed_context;
 mod memory;
 mod nonexecuting;
+#[path = "observation_retention_bridge.rs"]
 mod observation_retention;
 mod output_json_budget;
 #[cfg(test)]

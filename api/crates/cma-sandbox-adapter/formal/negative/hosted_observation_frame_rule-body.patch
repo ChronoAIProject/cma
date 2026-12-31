@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -20,3 +20,3 @@
+     match (method, session) {
+-        (Some(method), Some(_)) if method == "session/update" => update,
++        (Some(method), Some(_)) if method == "session/update" => None,
+         _ => None,

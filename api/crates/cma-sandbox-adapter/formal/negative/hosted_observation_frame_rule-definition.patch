@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -10,3 +10,3 @@
+     if method is Some && method->Some_0@ == "session/update"@ && session is Some {
+-        result == update
++        result is None || result == update
+     } else {

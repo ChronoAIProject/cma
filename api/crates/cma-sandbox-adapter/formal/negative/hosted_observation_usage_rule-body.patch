@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -105,3 +105,3 @@
+         last_output: counters.3?,
+-        context_used: counters.4?,
++        context_used: counters.3?,
+     })

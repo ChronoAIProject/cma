@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -65,3 +65,3 @@
+     match (input, position) {
+-        (Some(input), Some(position)) if position == "current" => Some((input, true)),
++        (Some(input), Some(position)) if position == "current" => Some((input, false)),
+         (Some(input), Some(position)) if position == "first" => Some((input, false)),

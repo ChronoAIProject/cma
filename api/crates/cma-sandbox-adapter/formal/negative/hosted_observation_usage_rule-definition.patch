@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy_spec.rs
++++ b/src/hosted/observation_policy_spec.rs
+@@ -73,3 +73,3 @@
+             && counters.4 == Some(usage.context_used),
+-        None => turn is None || counters.0 is None || counters.1 is None
++        None => turn is None || counters.0 is None || counters.0 == Some(1) || counters.1 is None
+             || counters.2 is None || counters.3 is None || counters.4 is None,

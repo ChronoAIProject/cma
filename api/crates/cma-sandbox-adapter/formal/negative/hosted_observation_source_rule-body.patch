@@ -1,0 +1,7 @@
+--- a/src/hosted/observation_policy.rs
++++ b/src/hosted/observation_policy.rs
+@@ -53,3 +53,3 @@
+     match value {
+-        Some(value) if value == "provider_title" => Some(DescriptionSource::ProviderTitle),
++        Some(value) if value == "provider_title" => None,
+         Some(value) if value == "prompt_preview" => Some(DescriptionSource::PromptPreview),
