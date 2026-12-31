@@ -9,7 +9,7 @@ use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio::sync::mpsc;
 
-pub(super) struct Files {
+pub(crate) struct Files {
     pub kind: String,
     pub entries: Mutex<BTreeMap<String, Option<Vec<u8>>>>,
     pub browser_reply: Mutex<BrowserObservation>,
@@ -376,7 +376,7 @@ impl SandboxAdapter for Files {
     }
 }
 
-pub(super) fn persistent_home() -> SandboxHome {
+pub(crate) fn persistent_home() -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,

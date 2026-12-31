@@ -151,7 +151,7 @@ mod profiles_sandbox;
 mod profiles_tests;
 mod profiles_workspace;
 #[cfg(test)]
-mod public_contract_tests;
+pub(crate) mod public_contract_tests;
 mod remediation;
 mod resource_access;
 pub(crate) mod resource_access_problem;

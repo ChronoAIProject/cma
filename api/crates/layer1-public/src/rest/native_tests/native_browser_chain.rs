@@ -6,13 +6,13 @@ use layer3_adapter::{
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc, time::Duration};
 
-pub(super) async fn forward(directory: &Path, request: &BrowserRequest) -> Result<BrowserReceipt> {
+pub(crate) async fn forward(directory: &Path, request: &BrowserRequest) -> Result<BrowserReceipt> {
     let value = forward_frame(directory, serde_json::to_value(request).unwrap(), "browser").await?;
     serde_json::from_value(value)
         .map_err(|_| AdapterError::Unavailable("invalid runtime browser reply".into()))
 }
 
-pub(super) async fn forward_control(
+pub(crate) async fn forward_control(
     directory: &Path,
     request: &BrowserControlRequest,
 ) -> Result<BrowserControlReceipt> {

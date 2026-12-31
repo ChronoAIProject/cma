@@ -16,9 +16,6 @@ use std::sync::Arc;
 
 use super::filesystem_runtime as runtime;
 
-#[cfg(test)]
-#[path = "native_deliverables.rs"]
-mod native_deliverables;
 #[path = "filesystem_scope_tests.rs"]
 mod scope_tests;
 
@@ -28,8 +25,6 @@ mod browser_cases;
 mod browser_control_cases;
 #[path = "computer_recovery_cases.rs"]
 mod computer_recovery_cases;
-#[path = "native_browser_chain.rs"]
-mod native_browser_chain;
 
 #[tokio::test]
 async fn browser_public_contract_requires_explicit_owner_enablement_and_current_incarnation() {
@@ -176,7 +171,7 @@ async fn scenario_with_runtime(
     scenario_with_runtime_boot(name, adapter, &"b".repeat(32)).await
 }
 
-async fn scenario_with_runtime_boot(
+pub(crate) async fn scenario_with_runtime_boot(
     name: &str,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     boot: &str,

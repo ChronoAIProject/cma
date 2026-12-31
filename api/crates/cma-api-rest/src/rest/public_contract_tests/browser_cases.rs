@@ -16,7 +16,7 @@ impl BrowserAdapter for super::runtime::Files {
         request: &BrowserControlRequest,
     ) -> Result<BrowserControlReceipt> {
         if let Some(directory) = &self.browser_relay {
-            return super::native_browser_chain::forward_control(directory, request).await;
+            return crate::native_tests::native_browser_chain::forward_control(directory, request).await;
         }
         super::browser_control_cases::runtime_reply(self, request).await
     }
@@ -34,7 +34,7 @@ impl BrowserAdapter for super::runtime::Files {
             barrier.wait().await;
         }
         if let Some(directory) = &self.browser_relay {
-            return super::native_browser_chain::forward(directory, request).await;
+            return crate::native_tests::native_browser_chain::forward(directory, request).await;
         }
         if self.kind == "browser_unavailable" {
             return Err(AdapterError::Unavailable("browser unavailable".into()));

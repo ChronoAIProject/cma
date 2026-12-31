@@ -37,8 +37,8 @@ mod domains;
 mod event_worker_cases;
 mod experience_cases;
 mod fault_cases;
-mod filesystem_cases;
-mod filesystem_runtime;
+pub(crate) mod filesystem_cases;
+pub(crate) mod filesystem_runtime;
 mod gateway_cases;
 mod gateway_interaction_cases;
 mod inventory;
@@ -86,7 +86,7 @@ mod workspace_prepare_recovery_cases;
 
 use symbols::Symbols;
 
-pub(super) struct Scenario {
+pub(crate) struct Scenario {
     pub router: Router,
     pub subject: Option<&'static str>,
     pub authorization: Authorization,
