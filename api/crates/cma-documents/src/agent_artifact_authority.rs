@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use cma_types::resource_access::{ResourceActor, ResourceScope, SharingIsolation};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -22,6 +24,35 @@ pub enum ArtifactPublicationActor<'a> {
     Human(&'a str),
     Api { subject: &'a str, delegated: bool },
     Other,
+}
+
+/// Borrow the original actor's publication identity and delegation presence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_publication_actor_result(actor, result)))]
+pub fn artifact_publication_actor(actor: &ResourceActor) -> ArtifactPublicationActor<'_> {
+    match actor {
+        ResourceActor::Human { subject } => ArtifactPublicationActor::Human(subject.as_str()),
+        ResourceActor::Api { subject, delegation_id } => ArtifactPublicationActor::Api {
+            subject: subject.as_str(),
+            delegated: delegation_id.is_some(),
+        },
+        ResourceActor::Trigger { .. } | ResourceActor::Channel { .. } => {
+            ArtifactPublicationActor::Other
+        }
+    }
+}
+
+/// Borrow the authorized resource scope, including its original isolation variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_artifact_scope_result(scope, result)))]
+pub fn observed_artifact_scope(scope: &ResourceScope) -> ArtifactScopeView<'_> {
+    ArtifactScopeView {
+        sandbox: scope.sandbox_id.as_str(),
+        agent: match &scope.agent_id {
+            Some(agent) => Some(agent.as_str()),
+            None => None,
+        },
+        owner: crate::agent_artifact_policy::artifact_owner_view(&scope.owner),
+        independently_isolated: matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated),
+    }
 }
 
 /// Match the subject and the complete ordered capability sets of the two callers.
@@ -88,8 +119,10 @@ pub fn permits_artifact_publication(
 /// Match both Caller records before consulting principal validity, then classify the observed actor.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        artifact_caller_match_result(caller, context, true) ==> principal.requires(()),
-        actor.requires(()),
+        artifact_caller_match_result(caller, context, true)
+            ==> principal.requires(()) && unique_artifact_observation(principal),
+        artifact_caller_match_result(caller, context, true) && principal.ensures((), true)
+            ==> actor.requires(()) && unique_artifact_observation(actor),
     ensures artifact_publication_caller_result(caller, context, principal, actor, result)
 ))]
 pub fn check_artifact_publication_caller<'a, P, A>(
@@ -102,15 +135,15 @@ where
     P: FnOnce() -> bool,
     A: FnOnce() -> ArtifactPublicationActor<'a>,
 {
-    let same_caller = artifact_caller_matches(caller, context);
-    let valid_principal = same_caller && principal();
-    let observed_actor = actor();
-    permits_artifact_publication(same_caller, valid_principal, observed_actor, caller.0)
+    if !artifact_caller_matches(caller, context) || !principal() {
+        return false;
+    }
+    permits_artifact_publication(true, true, actor(), caller.0)
 }
 
 /// The publication deadline takes precedence over the capability decision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires !expired ==> capability.requires(()),
+    requires !expired ==> capability.requires(()) && unique_artifact_observation(capability),
     ensures artifact_authority_window_result(expired, capability, result)
 ))]
 pub fn check_artifact_publication_window<E, C: FnOnce() -> Result<(), E>>(
@@ -129,7 +162,7 @@ pub fn check_artifact_publication_window<E, C: FnOnce() -> Result<(), E>>(
 
 /// A publication still has time only when the clock is strictly before its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires order is Less ==> capability.requires(()),
+    requires order is Less ==> capability.requires(()) && unique_artifact_observation(capability),
     ensures artifact_publication_deadline_result(order, capability, result)
 ))]
 pub fn check_artifact_publication_deadline<E, C: FnOnce() -> Result<(), E>>(
@@ -170,7 +203,10 @@ pub fn artifact_publication_scope_matches(
 
 /// Check the fence, retained binding and full scope in that order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires binding.requires(()), scope.requires(()),
+    requires
+        same_fence ==> binding.requires(()) && unique_artifact_observation(binding),
+        same_fence && binding.ensures((), Ok(true))
+            ==> scope.requires(()) && unique_artifact_observation(scope),
     ensures artifact_authority_snapshot_result(same_fence, binding, scope, result)
 ))]
 pub fn check_artifact_publication_snapshot<E, B, S>(

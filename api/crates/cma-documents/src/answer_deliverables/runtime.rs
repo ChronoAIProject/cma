@@ -8,8 +8,8 @@ use cma_types::{Authorization, Caller, Capability, SubjectId};
 use vstd::prelude::*;
 
 use crate::deliverable_runtime_authority::{
-    deliverable_runtime_authority, runtime_deliverable_route, DeliverableRuntimeIdentity,
-    RuntimeDeliverable, RuntimeDeliverableRoute,
+    deliverable_runtime_authority, observed_runtime_deliverable, DeliverableRuntimeIdentity,
+    RuntimeDeliverableRoute,
 };
 
 pub struct DeliverableRuntimeRequester<'a> {
@@ -43,19 +43,14 @@ pub trait DeliverableRuntimeAuth: Send + Sync {
 }
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
-    // formal: blocked — Runtime authentication and lineage reads are awaited. runtime_deliverable_route selects the allowed path before authentication. deliverable_runtime_authority compares retained keys before reading the resource.
+    // formal: blocked — Runtime authentication and lineage reads are awaited. observed_runtime_deliverable selects the allowed original variant before authentication. deliverable_runtime_authority compares retained keys before reading the resource.
     pub async fn describe_for_agent<A: DeliverableRuntimeAuth + ?Sized>(
         &self,
         auth: &A,
         capability: &str,
         resource: DeliverableResource,
     ) -> Result<DeliverableDescription, Error<P>> {
-        let resource = match resource {
-            DeliverableResource::LiveFile { path } => RuntimeDeliverable::File(path),
-            DeliverableResource::AgentArtifact { id } => RuntimeDeliverable::Artifact(id),
-            DeliverableResource::Document { .. } => RuntimeDeliverable::Document,
-        };
-        let route = runtime_deliverable_route(resource).ok_or(DeliverableError::Invalid)?;
+        let route = observed_runtime_deliverable(resource).ok_or(DeliverableError::Invalid)?;
         let identity = auth
             .authenticate(capability)
             .await

@@ -4,6 +4,103 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_artifact_publication_actor(actor: &cma_types::resource_access::ResourceActor) {
+    use cma_documents::agent_artifact_authority::{artifact_publication_actor, ArtifactPublicationActor};
+    let observed = artifact_publication_actor(actor);
+    assert(match actor { // checks artifact_publication_actor_result with deliverable_service_client::check_artifact_publication_actor in agent_artifact_authority_boundary::artifact_publication_keeps_the_raw_actor_and_delegation
+        cma_types::resource_access::ResourceActor::Human { subject } => match observed {
+            ArtifactPublicationActor::Human(text) => text@ == subject.0@,
+            _ => false,
+        },
+        cma_types::resource_access::ResourceActor::Api { subject, delegation_id } =>
+            match observed {
+                ArtifactPublicationActor::Api { subject: text, delegated } =>
+                    text@ == subject.0@ && delegated == delegation_id.is_some(),
+                _ => false,
+            },
+        _ => observed is Other,
+    });
+}
+
+pub fn check_observed_artifact_scope(scope: &cma_types::resource_access::ResourceScope) {
+    use cma_documents::agent_artifact_authority::observed_artifact_scope;
+    let observed = observed_artifact_scope(scope);
+    assert(observed.independently_isolated == (scope.sharing_isolation is IndependentlyIsolated) // checks observed_artifact_scope_result with deliverable_service_client::check_observed_artifact_scope in agent_artifact_authority_boundary::artifact_scope_keeps_the_raw_owner_and_isolation
+        && observed.sandbox@ == scope.sandbox_id.0@
+        && observed.owner.0 == (scope.owner is Organization)
+        && match &scope.agent_id {
+            Some(id) => observed.agent is Some && observed.agent->Some_0@ == id.0@,
+            None => observed.agent is None,
+        });
+}
+
+pub fn check_artifact_owner_variant(owner: &cma_types::resource_access::ResourceOwner) {
+    use cma_documents::agent_artifact_policy::artifact_owner_view;
+    use cma_types::resource_access::ResourceOwner;
+    let observed = artifact_owner_view(owner);
+    assert(match owner { // checks artifact_owner_view_result with deliverable_service_client::check_artifact_owner_variant in agent_artifact_authority_boundary::artifact_scope_keeps_the_raw_owner_and_isolation
+        ResourceOwner::Person { subject } => !observed.0 && observed.1@ == subject.0@,
+        ResourceOwner::Organization { subject } => observed.0 && observed.1@ == subject.0@,
+    });
+}
+
+pub fn check_artifact_actor_variant(actor: &cma_types::resource_access::ResourceActor) {
+    use cma_documents::agent_artifact_policy::{artifact_actor_view, ArtifactActorView};
+    use cma_types::resource_access::ResourceActor;
+    let observed = artifact_actor_view(actor);
+    assert(match actor { // checks artifact_actor_view_result with deliverable_service_client::check_artifact_actor_variant in agent_artifact_policy_boundary::artifact_replay_observes_all_original_actor_fields
+        ResourceActor::Channel { bridge_id, grant_id, platform, chat_id, sender_id } => match observed {
+            ArtifactActorView::Channel(fields) => fields@[0]@ == bridge_id@
+                && fields@[1]@ == grant_id@ && fields@[2]@ == platform@
+                && fields@[3]@ == chat_id@ && fields@[4]@ == sender_id@,
+            _ => false,
+        },
+        ResourceActor::Trigger { subject, launch_id } => match observed {
+            ArtifactActorView::Trigger(text, launch) => text@ == subject.0@ && launch@ == launch_id.0@,
+            _ => false,
+        },
+        ResourceActor::Human { subject } => match observed {
+            ArtifactActorView::Human(text) => text@ == subject.0@,
+            _ => false,
+        },
+        ResourceActor::Api { subject, delegation_id } => match observed {
+            ArtifactActorView::Api(text, delegation) => text@ == subject.0@ && match delegation_id {
+                Some(id) => delegation is Some && delegation->Some_0@ == id@,
+                None => delegation is None,
+            },
+            _ => false,
+        },
+    });
+}
+
+pub fn check_artifact_audit_target(target: &cma_types::resource_access::ResourceTarget) {
+    use cma_documents::agent_artifact_policy::artifact_audit_target;
+    use cma_types::resource_access::ResourceTarget;
+    let observed = artifact_audit_target(target);
+    assert(match target { // checks artifact_audit_target_result with deliverable_service_client::check_artifact_audit_target in agent_artifact_policy_boundary::artifact_audit_observes_only_the_original_agent_target
+        ResourceTarget::Agent { agent_id } => observed is Some && observed->Some_0@ == agent_id.0@,
+        _ => observed is None,
+    });
+}
+
+pub fn check_original_runtime_resource(resource: cma_conversation_types::sandbox::answer_deliverables::DeliverableResource) {
+    use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
+    use cma_documents::deliverable_runtime_authority::{observed_runtime_deliverable, RuntimeDeliverableRoute};
+    let ghost original = resource;
+    let observed = observed_runtime_deliverable(resource);
+    assert(match original { // checks observed_runtime_deliverable_result with deliverable_service_client::check_original_runtime_resource in deliverable_runtime_authority_boundary::runtime_deliverable_routes_the_raw_resource_before_authentication
+        DeliverableResource::LiveFile { path } => match observed {
+            Some(RuntimeDeliverableRoute::File(actual)) => actual@ == path@,
+            _ => false,
+        },
+        DeliverableResource::AgentArtifact { id } => match observed {
+            Some(RuntimeDeliverableRoute::Artifact(actual)) => actual@ == id@,
+            _ => false,
+        },
+        DeliverableResource::Document { .. } => observed is None,
+    });
+}
+
 pub fn check_project_artifact_metadata(value: u8, error: u8) {
     use cma_documents::agent_artifact_records::project_artifact_metadata;
     let project = |record: u8| -> (out: u8) ensures out == record { record };
@@ -533,6 +630,20 @@ pub fn check_artifact_authority_context(
     assert(accepted && !refused); // checks artifact_authority_context_result with deliverable_service_client::check_artifact_authority_context in agent_artifact_authority_boundary::artifact_publication_requires_a_direct_principal
 }
 
+pub fn check_artifact_observation_uniqueness<F: FnOnce() -> Result<(), u8>>(observe: F)
+    requires observe.ensures((), Ok(())), observe.ensures((), Err(7)),
+{
+    use cma_documents::agent_artifact_authority::unique_artifact_observation;
+    assert(!unique_artifact_observation(observe)); // checks unique_artifact_observation with deliverable_service_client::check_artifact_observation_uniqueness in agent_artifact_authority_boundary::artifact_publication_prefers_the_expired_window definition of agent_artifact_authority::check_artifact_publication_window
+}
+
+pub fn check_artifact_row_observation_uniqueness<F: Fn(usize) -> Result<(), u8>>(observe: F)
+    requires observe.ensures((1usize,), Ok(())), observe.ensures((1usize,), Err(7)),
+{
+    use cma_documents::agent_artifact_authority::unique_artifact_observation_at;
+    assert(!unique_artifact_observation_at(observe, 1usize)); // checks unique_artifact_observation_at with deliverable_service_client::check_artifact_row_observation_uniqueness in agent_artifact_policy_boundary::artifact_service_page_authorizes_lookahead_and_retains_the_original_cursor definition of agent_artifact_policy::select_artifact_service_page
+}
+
 pub fn check_artifact_authority_window(expired: bool) {
     use cma_documents::agent_artifact_authority::{check_artifact_publication_window, ArtifactAuthorityError};
     let allowed = || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) };
@@ -945,6 +1056,17 @@ pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Op
     assert(first && !repeated && !other); // checks artifact_store_row_matches_result with deliverable_service_client::check_artifact_store_row_matches in agent_artifact_store_page_boundary::storage_page_excludes_other_bindings_and_repeated_cursors
 }
 
+
+pub fn check_encoded_reference_observation<F: Fn(usize) -> Option<String>>(
+    encode: F, first: String, second: String,
+)
+    requires first@ != second@,
+        encode.ensures((0usize,), Some(first)),
+        encode.ensures((0usize,), Some(second)),
+{
+    use cma_documents::deliverable_lookup::unique_encoded_reference_at;
+    assert(!unique_encoded_reference_at(encode, 0usize)); // checks unique_encoded_reference_at with deliverable_service_client::check_encoded_reference_observation in deliverable_lookup_boundary::deliverable_lookup_compares_the_actual_encoded_id_in_order definition of deliverable_lookup::first_encoded_reference
+}
 
 pub fn check_encoded_reference_lookup() {
     use cma_documents::deliverable_lookup::{

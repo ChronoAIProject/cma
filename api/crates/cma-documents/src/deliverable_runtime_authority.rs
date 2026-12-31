@@ -1,5 +1,7 @@
 //! The retained Agent and runtime identities required to describe a resource.
 
+use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -43,6 +45,16 @@ pub enum RuntimeDeliverableRoute<T> {
     Artifact(T),
 }
 
+/// Admit the original live file or retained artifact before authenticating the runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_runtime_deliverable_result(resource, result)))]
+pub fn observed_runtime_deliverable(resource: DeliverableResource) -> Option<RuntimeDeliverableRoute<String>> {
+    runtime_deliverable_route(match resource {
+        DeliverableResource::LiveFile { path } => RuntimeDeliverable::File(path),
+        DeliverableResource::AgentArtifact { id } => RuntimeDeliverable::Artifact(id),
+        DeliverableResource::Document { .. } => RuntimeDeliverable::Document,
+    })
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_deliverable_route_result(resource, result)))]
 pub fn runtime_deliverable_route<T>(
     resource: RuntimeDeliverable<T>,
@@ -67,7 +79,8 @@ pub struct RuntimeRequesterView<'a> {
 
 /// The readback must retain the exact requester and complete creation record.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires runtime_requester_key(first) == runtime_requester_key(second) ==> creation.requires(()),
+    requires runtime_requester_key(first) == runtime_requester_key(second)
+        ==> creation.requires(()) && crate::agent_artifact_authority::unique_artifact_observation(creation),
     ensures runtime_requester_recheck_result(first, second, creation, result)
 ))]
 pub fn runtime_requester_matches<C: FnOnce() -> bool>(

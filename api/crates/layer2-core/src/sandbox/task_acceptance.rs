@@ -13,6 +13,10 @@ const MAX_REQUIREMENTS: usize = 16;
 const MAX_STEP_TITLE_BYTES: usize = 160;
 const MAX_OUTPUT_PATH_BYTES: usize = 512;
 
+#[cfg(test)]
+#[path = "task_delivery_verdict_tests.rs"]
+mod task_delivery_verdict_tests;
+
 pub(super) fn permits_admission(
     policy: &super::task_experience::TaskExperiencePolicy,
     context: &crate::resource_access::CallerContext,
@@ -147,6 +151,17 @@ pub enum TaskAcceptanceReason {
     Interrupted,
     ExecutionFailed,
     HistoryIncomplete,
+}
+
+// formal: blocked — Layer 2 owns the Serde task verdict and reason. The raw bridge supplies the exact retained reason to may_record_delivery.
+fn has_pending_delivery(verdict: TaskAcceptanceVerdict) -> bool {
+    matches!(
+        verdict,
+        TaskAcceptanceVerdict::NeedsAttention(
+            TaskAcceptanceReason::RequiredDeliverablesMissing
+                | TaskAcceptanceReason::RequiredStepsIncomplete
+        )
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,16 +309,10 @@ impl TaskAcceptance {
     }
 
     pub(super) fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
-        use TaskAcceptanceReason::{RequiredDeliverablesMissing, RequiredStepsIncomplete};
         if !cma_documents::deliverable_receipt::may_record_delivery(
             self.turn_sequence,
             reading.turn_sequence,
-            matches!(
-                self.verdict,
-                TaskAcceptanceVerdict::NeedsAttention(
-                    RequiredDeliverablesMissing | RequiredStepsIncomplete
-                )
-            ),
+            has_pending_delivery(self.verdict),
             reading.item.status,
         ) {
             return false;

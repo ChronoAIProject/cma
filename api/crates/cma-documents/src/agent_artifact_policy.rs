@@ -2,6 +2,7 @@
 
 use crate::document_artifacts::DocumentError;
 use crate::rules::{after_cursor, page_cursor};
+use cma_types::resource_access::{ResourceActor, ResourceOwner, ResourceTarget};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -46,6 +47,45 @@ pub enum ArtifactActorView<'a> {
     Api(&'a str, Option<&'a str>),
     Trigger(&'a str, &'a str),
     Channel([&'a str; 5]),
+}
+
+/// Borrow the original owner subject and distinguish the organization variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_owner_view_result(owner, result)))]
+pub fn artifact_owner_view(owner: &ResourceOwner) -> (bool, &str) {
+    match owner {
+        ResourceOwner::Person { subject } => (false, subject.as_str()),
+        ResourceOwner::Organization { subject } => (true, subject.as_str()),
+    }
+}
+
+/// Retain the actor tag and the exact payload present in the historical audit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_actor_view_result(actor, result)))]
+pub fn artifact_actor_view(actor: &ResourceActor) -> ArtifactActorView<'_> {
+    match actor {
+        ResourceActor::Human { subject } => ArtifactActorView::Human(subject.as_str()),
+        ResourceActor::Api { subject, delegation_id } => ArtifactActorView::Api(
+            subject.as_str(),
+            match delegation_id {
+                Some(delegation) => Some(delegation.as_str()),
+                None => None,
+            },
+        ),
+        ResourceActor::Trigger { subject, launch_id } => {
+            ArtifactActorView::Trigger(subject.as_str(), launch_id.as_str())
+        }
+        ResourceActor::Channel { bridge_id, grant_id, platform, chat_id, sender_id } => {
+            ArtifactActorView::Channel([bridge_id, grant_id, platform, chat_id, sender_id])
+        }
+    }
+}
+
+/// Only an Agent resource target can carry an artifact audit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_audit_target_result(target, result)))]
+pub fn artifact_audit_target(target: &ResourceTarget) -> Option<&str> {
+    match target {
+        ResourceTarget::Agent { agent_id } => Some(agent_id.as_str()),
+        _ => None,
+    }
 }
 
 /// All fields of the historical actor must agree before an artifact may replay.
@@ -205,7 +245,9 @@ pub enum ArtifactPageReadFailure<E> {
 /// Check the length before reading any audit, then validate every row in order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        forall|i: usize| i < rows.len() ==> #[trigger] validate.requires((i,)),
+        forall|i: usize| 0 < limit && rows.len() as int <= limit as int + 1 && i < rows.len()
+            ==> (#[trigger] validate.requires((i,))
+                && crate::agent_artifact_authority::unique_artifact_observation_at(validate, i)),
     ensures artifact_service_page_result(rows@, limit, cursor, requested, validate, result)
 ))]
 pub fn select_artifact_service_page<'a, E, F>(

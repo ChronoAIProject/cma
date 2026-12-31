@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn observed_runtime_deliverable_result(
+    resource: DeliverableResource, route: Option<RuntimeDeliverableRoute<String>>,
+) -> bool {
+    match (resource, route) {
+        (DeliverableResource::LiveFile { path }, Some(RuntimeDeliverableRoute::File(actual))) => actual@ == path@,
+        (DeliverableResource::AgentArtifact { id }, Some(RuntimeDeliverableRoute::Artifact(actual))) => actual@ == id@,
+        (DeliverableResource::Document { .. }, None) => true,
+        _ => false,
+    }
+}
+
 pub open spec fn runtime_deliverable_route_result<T>(
     resource: RuntimeDeliverable<T>, result: Option<RuntimeDeliverableRoute<T>>,
 ) -> bool {

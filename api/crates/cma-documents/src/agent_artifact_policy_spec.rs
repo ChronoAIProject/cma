@@ -1,5 +1,41 @@
 verus! {
 
+pub open spec fn artifact_owner_view_result(owner: &ResourceOwner, view: (bool, &str)) -> bool {
+    &&& view.0 == (owner is Organization)
+    &&& match owner {
+        ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => view.1@ == subject.0@,
+    }
+}
+
+pub open spec fn artifact_actor_view_result(actor: &ResourceActor, view: ArtifactActorView<'_>) -> bool {
+    match (actor, view) {
+        (ResourceActor::Human { subject }, ArtifactActorView::Human(text)) => text@ == subject.0@,
+        (ResourceActor::Api { subject, delegation_id }, ArtifactActorView::Api(text, delegation)) => {
+            &&& text@ == subject.0@
+            &&& delegation.is_some() == delegation_id.is_some()
+            &&& (delegation is Some ==> delegation->Some_0@ == delegation_id->Some_0@)
+        },
+        (ResourceActor::Trigger { subject, launch_id }, ArtifactActorView::Trigger(text, launch)) =>
+            text@ == subject.0@ && launch@ == launch_id.0@,
+        (ResourceActor::Channel { bridge_id, grant_id, platform, chat_id, sender_id }, ArtifactActorView::Channel(fields)) => {
+            &&& fields@[0]@ == bridge_id@
+            &&& fields@[1]@ == grant_id@
+            &&& fields@[2]@ == platform@
+            &&& fields@[3]@ == chat_id@
+            &&& fields@[4]@ == sender_id@
+        },
+        _ => false,
+    }
+}
+
+pub open spec fn artifact_audit_target_result(target: &ResourceTarget, view: Option<&str>) -> bool {
+    match (target, view) {
+        (ResourceTarget::Agent { agent_id }, Some(agent)) => agent@ == agent_id.0@,
+        (_, None) => !(target is Agent),
+        _ => false,
+    }
+}
+
 pub open spec fn artifact_binding_fields(view: ArtifactBindingView<'_>)
     -> ((bool, Seq<char>), (Seq<char>, Seq<char>), (Seq<char>, Seq<char>),
         (Seq<char>, Seq<char>), (Seq<char>, Seq<char>))

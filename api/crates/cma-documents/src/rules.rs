@@ -2908,8 +2908,6 @@ pub use baseline_review::{
     baseline_scan, baseline_source, inventory_binding, inventory_install, manifest_admission,
     manifest_length, BaselineAccounting, BaselineCliStatus, InventoryInstall, MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
 };
-#[cfg(verus_keep_ghost)]
-pub use baseline_review::baseline_prefix;
 mod binding_review;
 pub use binding_review::{
     bind_activation, binding_readback, reclamation_readiness, require_generations, verify_binding,

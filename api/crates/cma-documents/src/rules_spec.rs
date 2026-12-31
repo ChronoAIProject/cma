@@ -1,5 +1,7 @@
 verus! {
 
+pub use baseline_review::baseline_prefix;
+
 pub open spec fn access_result(owner: bool, direct: Option<DocumentPermission>, link: Option<DocumentPermission>, result: Result<DocumentAccess, DocumentError>) -> bool {
     let comment = direct == Some(DocumentPermission::Comment) || link == Some(DocumentPermission::Comment);
     let read = direct == Some(DocumentPermission::Read) || link == Some(DocumentPermission::Read);

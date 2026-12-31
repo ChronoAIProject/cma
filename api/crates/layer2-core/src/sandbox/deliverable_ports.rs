@@ -28,6 +28,10 @@ use crate::{
     AgentId, Caller,
 };
 
+#[cfg(test)]
+#[path = "deliverable_ports_tests.rs"]
+mod tests;
+
 pub use cma_documents::answer_deliverables::{
     AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
     DeliverableReference, DeliverableResource, DeliverableStatus,
@@ -55,14 +59,29 @@ impl DeliverablePorts for AgentDeliverablePorts {
         super::workspace::SANDBOX_HOME
     }
 
+    // formal: blocked — Layer 2 AgentFileError carries opaque adapter and access errors. The raw bridge supplies the actual variant to deliverable_service_status, runtime_file_fallback and retained_file_read_changed.
     fn file_failure(error: &AgentFileError) -> ObservedDeliverableFailure {
         use ObservedDeliverableFailure::*;
         match error {
             AgentFileError::NotFound => FileMissing,
             AgentFileError::TooLarge => FileTooLarge,
             AgentFileError::NotReady => FileNotReady,
-            AgentFileError::Access(error) if Self::artifact_refused(error) => FileAccessRefused,
-            _ => Other,
+            AgentFileError::Access(error) => {
+                if Self::artifact_refused(error) {
+                    FileAccessRefused
+                } else {
+                    Other
+                }
+            }
+            AgentFileError::RuntimeCapacity(_)
+            | AgentFileError::Invalid
+            | AgentFileError::NameTooLong
+            | AgentFileError::Conflict
+            | AgentFileError::RenameDisabled
+            | AgentFileError::NameTaken
+            | AgentFileError::RenamePermission
+            | AgentFileError::Unsupported
+            | AgentFileError::Unavailable => Other,
         }
     }
 
@@ -70,6 +89,7 @@ impl DeliverablePorts for AgentDeliverablePorts {
         AgentFileError::Invalid
     }
 
+    // formal: blocked — Layer 2 ResourceAccessError carries opaque store and membership errors. The raw bridge supplies the original access refusal to deliverable_service_status.
     fn artifact_refused(error: &ResourceAccessError) -> bool {
         matches!(
             error,
@@ -214,6 +234,14 @@ fn readback_requester(identity: &AgentAccessRequester) -> RuntimeRequesterView<'
     }
 }
 
+// formal: blocked — Layer 2 AgentAccessError is the result of the async authenticator. The raw bridge converts its original variant for deliverable_runtime_refusal.
+fn runtime_refusal(error: AgentAccessError) -> DeliverableRuntimeRefusal {
+    match error {
+        AgentAccessError::Unavailable => DeliverableRuntimeRefusal::Unavailable,
+        _ => DeliverableRuntimeRefusal::NotFound,
+    }
+}
+
 #[async_trait]
 impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
     type Identity = AgentAccessRequester;
@@ -224,20 +252,12 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
     ) -> Result<AgentAccessRequester, DeliverableRuntimeRefusal> {
         AgentAccessToolAuthenticator::authenticate(self, credential)
             .await
-            .map_err(|error| {
-                if matches!(error, AgentAccessError::Unavailable) {
-                    DeliverableRuntimeRefusal::Unavailable
-                } else {
-                    DeliverableRuntimeRefusal::NotFound
-                }
-            })
+            .map_err(runtime_refusal)
     }
 
     // formal: core — Compare the observed requester and its creation record. | deliverable_runtime_authority::runtime_requester_matches
     fn matches_readback(&self, first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
-        runtime_requester_matches(readback_requester(first), readback_requester(second), || {
-            first.creation == second.creation
-        })
+        matches_runtime_readback(first, second)
     }
 
     fn requester<'a>(&self, identity: &'a AgentAccessRequester) -> DeliverableRuntimeRequester<'a> {
@@ -256,6 +276,13 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
             },
         }
     }
+}
+
+// formal: core — Borrow the original requester fields and compare the complete Layer 2 creation record with its derived Eq. | deliverable_runtime_authority::runtime_requester_matches
+fn matches_runtime_readback(first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
+    runtime_requester_matches(readback_requester(first), readback_requester(second), || {
+        first.creation == second.creation
+    })
 }
 
 impl DeliverableTask for TaskAcceptance {
@@ -303,11 +330,52 @@ impl DeliverableTaskStore for dyn AgentStore + '_ {
     type Agent = Agent;
 
     async fn save_agent(&self, expected_revision: u64, agent: Agent) -> DeliverableTaskSave {
-        match AgentStore::save_agent(self, expected_revision, agent).await {
-            Ok(()) => DeliverableTaskSave::Saved,
-            Err(SandboxStoreError::Conflict) => DeliverableTaskSave::Conflict,
-            Err(SandboxStoreError::NotFound) => DeliverableTaskSave::NotFound,
-            Err(_) => DeliverableTaskSave::Unavailable,
-        }
+        task_save_observation(AgentStore::save_agent(self, expected_revision, agent).await)
+    }
+}
+
+// formal: blocked — The async Layer 2 store returns SandboxStoreError with opaque aggregate and budget payloads. The raw bridge preserves Conflict, NotFound and the write receipt for deliverable_task_save_action.
+fn task_save_observation(observed: Result<(), SandboxStoreError>) -> DeliverableTaskSave {
+    use SandboxStoreError::*;
+
+    match observed {
+        Ok(()) => DeliverableTaskSave::Saved,
+        Err(Conflict) => DeliverableTaskSave::Conflict,
+        Err(NotFound) => DeliverableTaskSave::NotFound,
+        Err(
+            AccountDeletionInProgress
+            | Budget(_)
+            | AdmissionPaused
+            | SessionCapacityUnavailable
+            | TransactionCleanupCapacityExhausted
+            | Duplicate
+            | AuthorityEnded
+            | CheckpointInProgress
+            | LifecycleBusy { .. }
+            | SequenceConflict
+            | CaptureAdvanced
+            | CommandOutputMismatch
+            | AgentLogCapacityExceeded
+            | LimitReached { .. }
+            | GlobalCapacityReached
+            | SandboxNotReady
+            | RetainedRuntimeUnverified
+            | WorkspaceRemovalSandboxPaused
+            | WorkspaceNameConflict
+            | WorkspaceLimitReached { .. }
+            | WorkspaceHasLiveAgents
+            | WorkspaceOriginConflict
+            | WorkspaceRecoveryConflict
+            | SandboxOriginConflict
+            | WorkspaceNotReady
+            | AgentLimitReached { .. }
+            | FirstMessageAttributionInvalid
+            | AgentCreationConflict
+            | InvalidPage
+            | InvalidTransaction(_)
+            | Unavailable(_)
+            | AgentMessageUpdateUnpublished(_)
+            | Corrupt(_),
+        ) => DeliverableTaskSave::Unavailable,
     }
 }

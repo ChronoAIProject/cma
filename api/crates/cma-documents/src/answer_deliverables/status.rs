@@ -48,8 +48,13 @@ pub fn deliverable_runtime_refusal<A, R, F>(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        match observed { Err(DeliverableError::File(error)) => file_failure.requires((error,)), _ => true },
-        match observed { Err(DeliverableError::Artifact(error)) => artifact_refused.requires((error,)), _ => true },
+        match observed {
+            Err(DeliverableError::File(error)) => file_failure.requires((error,))
+                && crate::agent_artifact_authority::unique_artifact_observation_at(file_failure, error),
+            Err(DeliverableError::Artifact(error)) => artifact_refused.requires((error,))
+                && crate::agent_artifact_authority::unique_artifact_observation_at(artifact_refused, error),
+            _ => true,
+        },
     ensures deliverable_service_status_result(observed, file_failure, artifact_refused, result)
 ))]
 pub fn deliverable_service_status<'a, A, R, F, File, Artifact>(
@@ -79,7 +84,12 @@ where
 
 /// Only a missing relative file can retry inside the worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match first { Err(DeliverableError::File(error)) => classify.requires((error,)), _ => true },
+    requires match first {
+        Err(DeliverableError::File(error))
+            => classify.requires((error,))
+                && crate::agent_artifact_authority::unique_artifact_observation_at(classify, error),
+        _ => true,
+    },
     ensures runtime_file_fallback_result(first, relative@, prefix, classify, result)
 ))]
 pub fn runtime_file_fallback<'a, T, A, R, F, File>(
@@ -102,7 +112,12 @@ where
 
 /// A bounded read reports changed content when the file outgrows its retained size.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match observed { DeliverableError::File(error) => classify.requires((error,)), _ => true },
+    requires match observed {
+        DeliverableError::File(error)
+            => classify.requires((error,))
+                && crate::agent_artifact_authority::unique_artifact_observation_at(classify, error),
+        _ => true,
+    },
     ensures retained_file_read_changed_result(observed, classify, result)
 ))]
 pub fn retained_file_read_changed<'a, A, R, F, File>(

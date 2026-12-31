@@ -12,8 +12,8 @@ use super::{AgentArtifactMetadata, ArtifactPageRequest, ArtifactPublication};
 use crate::{
     agent_artifact_ancestry::complete_artifact_ancestry,
     agent_artifact_policy::{
-        artifact_binding_matches, ArtifactActorView, ArtifactBindingView, ArtifactReplayFields,
-        ArtifactReplayObservation,
+        artifact_actor_view, artifact_audit_target, artifact_binding_matches, artifact_owner_view,
+        ArtifactBindingView, ArtifactReplayFields, ArtifactReplayObservation,
     },
     agent_artifact_records::{
         decode_stored_artifact, observe_artifact_audit, validate_artifact_metadata,
@@ -96,7 +96,7 @@ mod actor_tests {
     #[test]
     fn artifact_replay_retains_the_exact_historical_actor() {
         fn same_actor(left: &ResourceActor, right: &ResourceActor) -> bool {
-            artifact_actor_matches(actor_view(left), actor_view(right))
+            artifact_actor_matches(artifact_actor_view(left), artifact_actor_view(right))
         }
         let api = |delegation: Option<&str>| ResourceActor::Api {
             subject: SubjectId::new("fixture"),
@@ -170,14 +170,19 @@ pub trait ArtifactAccess: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactBinding {
+    #[serde(with = "crate::codec::SandboxIdWire")]
     pub sandbox_id: SandboxId,
     pub sandbox_created_at: String,
+    #[serde(with = "crate::codec::WorkspaceIdWire")]
     pub workspace_id: WorkspaceId,
     pub workspace_created_at: String,
+    #[serde(with = "crate::codec::WorktreeIdWire")]
     pub worktree_id: WorktreeId,
     pub worktree_identity_sha256: String,
+    #[serde(with = "crate::codec::AgentIdWire")]
     pub agent_id: AgentId,
     pub agent_created_at: String,
+    #[serde(with = "crate::codec::ResourceOwnerWire")]
     pub owner: ResourceOwner,
 }
 
@@ -190,7 +195,7 @@ impl ArtifactBinding {
     // formal: no decision — Borrow each retained ancestry identity, including the owner variant.
     pub(super) fn view(&self) -> ArtifactBindingView<'_> {
         ArtifactBindingView {
-            owner: owner_view(&self.owner),
+            owner: artifact_owner_view(&self.owner),
             sandbox: (self.sandbox_id.as_str(), &self.sandbox_created_at),
             workspace: (self.workspace_id.as_str(), &self.workspace_created_at),
             worktree: (self.worktree_id.as_str(), &self.worktree_identity_sha256),
@@ -232,35 +237,6 @@ impl ArtifactBinding {
     }
 }
 
-// formal: no decision — Project the ResourceOwner variant and borrow its subject.
-pub(super) fn owner_view(owner: &ResourceOwner) -> (bool, &str) {
-    match owner {
-        ResourceOwner::Person { subject } => (false, subject.as_str()),
-        ResourceOwner::Organization { subject } => (true, subject.as_str()),
-    }
-}
-
-// formal: no decision — Project the actor variant and every field it carries.
-fn actor_view(actor: &ResourceActor) -> ArtifactActorView<'_> {
-    match actor {
-        ResourceActor::Human { subject } => ArtifactActorView::Human(subject.as_str()),
-        ResourceActor::Api {
-            subject,
-            delegation_id,
-        } => ArtifactActorView::Api(subject.as_str(), delegation_id.as_deref()),
-        ResourceActor::Trigger { subject, launch_id } => {
-            ArtifactActorView::Trigger(subject.as_str(), launch_id.as_str())
-        }
-        ResourceActor::Channel {
-            bridge_id,
-            grant_id,
-            platform,
-            chat_id,
-            sender_id,
-        } => ArtifactActorView::Channel([bridge_id, grant_id, platform, chat_id, sender_id]),
-    }
-}
-
 /// Internal immutable bytes and historical publication evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,7 +266,7 @@ impl<A: ArtifactAudit> StoredAgentArtifact<A> {
                 content_base64: &self.content_base64,
             },
             binding: self.binding.view(),
-            actor: actor_view(self.authorization.fields().actor),
+            actor: artifact_actor_view(self.authorization.fields().actor),
         }
     }
 
@@ -337,14 +313,10 @@ fn audit_binding(
     binding: &ArtifactBinding,
     audit: ArtifactAuditFields<'_>,
 ) -> ArtifactAuditBinding {
-    let target_agent = match audit.target {
-        ResourceTarget::Agent { agent_id } => Some(agent_id.as_str()),
-        _ => None,
-    };
     observe_artifact_audit(
         ArtifactAuditView {
-            target_agent,
-            owner: owner_view(audit.owner),
+            target_agent: artifact_audit_target(audit.target),
+            owner: artifact_owner_view(audit.owner),
             sandbox: (audit.sandbox_id.as_str(), audit.sandbox_created_at),
             captured_at: audit.captured_at,
             capability: audit.capability as isize,

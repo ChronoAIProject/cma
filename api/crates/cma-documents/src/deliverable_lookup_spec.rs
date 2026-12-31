@@ -14,6 +14,19 @@ pub open spec fn deliverable_lookup_result<F: Fn(usize) -> bool>(
 }
 
 #[verifier::prophetic]
+pub open spec fn unique_encoded_reference_at<F: Fn(usize) -> Option<String>>(
+    encode: F, index: usize,
+) -> bool {
+    forall|left: Option<String>, right: Option<String>|
+        #[trigger] encode.ensures((index,), left) && #[trigger] encode.ensures((index,), right)
+            ==> match (left, right) {
+                (Some(left), Some(right)) => left@ == right@,
+                (None, None) => true,
+                _ => false,
+            }
+}
+
+#[verifier::prophetic]
 pub open spec fn encoded_reference_hit<F: Fn(usize) -> Option<String>>(
     requested: &str, encode: F, index: usize,
 ) -> bool {

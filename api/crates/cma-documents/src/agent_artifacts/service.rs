@@ -2,7 +2,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
 use crate::agent_artifact_authority::{
-    check_artifact_publication_caller, check_artifact_read_caller, ArtifactPublicationActor,
+    artifact_publication_actor, check_artifact_publication_caller, check_artifact_read_caller,
 };
 use crate::agent_artifact_policy::{
     lookup_bound_artifact, select_artifact_service_page, ArtifactPageReadFailure,
@@ -86,21 +86,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 (caller.subject.as_str(), &caller_capabilities),
                 (context_caller.subject.as_str(), &context_capabilities),
                 || self.access.valid_principal(context),
-                || match self.access.actor(context) {
-                    ResourceActor::Human { subject } => {
-                        ArtifactPublicationActor::Human(subject.as_str())
-                    }
-                    ResourceActor::Api {
-                        subject,
-                        delegation_id,
-                    } => ArtifactPublicationActor::Api {
-                        subject: subject.as_str(),
-                        delegated: delegation_id.is_some(),
-                    },
-                    ResourceActor::Trigger { .. } | ResourceActor::Channel { .. } => {
-                        ArtifactPublicationActor::Other
-                    }
-                },
+                || artifact_publication_actor(self.access.actor(context)),
             ) {
                 return Err(AccessError::NotFound.into());
             }

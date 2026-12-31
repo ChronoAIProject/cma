@@ -2,27 +2,15 @@ use std::{sync::Arc, time::Duration};
 
 use crate::agent_artifact_authority::{
     artifact_publication_fence_matches, artifact_publication_scope_matches,
-    check_artifact_publication_deadline, check_artifact_publication_snapshot, ArtifactAuthorityError,
-    ArtifactScopeView,
+    check_artifact_publication_deadline, check_artifact_publication_snapshot,
+    observed_artifact_scope, ArtifactAuthorityError,
 };
 use crate::agent_artifact_policy::replay_observed_artifact;
 
 use super::{
     ArtifactAccess, ArtifactBinding, ArtifactSnapshot, ArtifactStoreFailure, StoredAgentArtifact,
 };
-use cma_types::resource_access::{
-    AccessError, ResourceCapability, ResourceScope, ResourceTarget, SharingIsolation,
-};
-
-// formal: no decision — Borrow the scope IDs and owner subject and project the isolation variant.
-fn scope_view(scope: &ResourceScope) -> ArtifactScopeView<'_> {
-    ArtifactScopeView {
-        sandbox: scope.sandbox_id.as_str(),
-        agent: scope.agent_id.as_ref().map(|id| id.as_str()),
-        owner: super::types::owner_view(&scope.owner),
-        independently_isolated: matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated),
-    }
-}
+use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
 /// Opaque live authority created only by the publication service. Persisted
 /// audit cannot be reconstructed into this proof or renew its deadline.
@@ -69,7 +57,10 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             || {
                 let observed = snapshot.scope(&self.target())?;
                 let authorized = self.access.snapshot(&self.authorized).scope(&self.target())?;
-                Ok(artifact_publication_scope_matches(scope_view(&observed), scope_view(&authorized)))
+                Ok(artifact_publication_scope_matches(
+                    observed_artifact_scope(&observed),
+                    observed_artifact_scope(&authorized),
+                ))
             },
         )
         .map_err(|error: ArtifactAuthorityError<A::StoreError>| match error {

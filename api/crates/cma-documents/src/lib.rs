@@ -40,11 +40,3 @@ use cma_types::{
 fn now_rfc3339() -> String {
     rfc3339_at(std::time::SystemTime::now())
 }
-
-#[cfg(all(test, feature = "storage"))]
-#[path = "../../cma-auth/src/dependency_test_support.rs"]
-mod dependency_test_support;
-
-#[cfg(all(test, feature = "storage"))]
-#[path = "../../cma/src/store/test_visibility.rs"]
-mod test_visibility;

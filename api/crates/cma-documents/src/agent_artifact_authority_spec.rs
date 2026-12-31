@@ -1,5 +1,25 @@
 verus! {
 
+pub open spec fn artifact_publication_actor_result(
+    actor: &ResourceActor, view: ArtifactPublicationActor<'_>,
+) -> bool {
+    match (actor, view) {
+        (ResourceActor::Human { subject }, ArtifactPublicationActor::Human(text)) => text@ == subject.0@,
+        (ResourceActor::Api { subject, delegation_id }, ArtifactPublicationActor::Api { subject: text, delegated }) =>
+            text@ == subject.0@ && delegated == delegation_id.is_some(),
+        (ResourceActor::Trigger { .. } | ResourceActor::Channel { .. }, ArtifactPublicationActor::Other) => true,
+        _ => false,
+    }
+}
+
+pub open spec fn observed_artifact_scope_result(scope: &ResourceScope, view: ArtifactScopeView<'_>) -> bool {
+    &&& view.sandbox@ == scope.sandbox_id.0@
+    &&& scope.agent_id.is_some() == view.agent.is_some()
+    &&& (view.agent is Some ==> view.agent->Some_0@ == scope.agent_id->Some_0.0@)
+    &&& crate::agent_artifact_policy::artifact_owner_view_result(&scope.owner, view.owner)
+    &&& view.independently_isolated == (scope.sharing_isolation is IndependentlyIsolated)
+}
+
 pub open spec fn artifact_caller_match_result(
     caller: (&str, &[isize]), context: (&str, &[isize]), result: bool,
 ) -> bool {
@@ -34,6 +54,22 @@ pub open spec fn artifact_authority_context_result(
 }
 
 #[verifier::prophetic]
+pub open spec fn unique_artifact_observation<T, F: FnOnce() -> T>(observe: F) -> bool {
+    forall |left: T, right: T|
+        #[trigger] observe.ensures((), left) && #[trigger] observe.ensures((), right)
+            ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn unique_artifact_observation_at<A, T, F: FnOnce(A) -> T>(
+    observe: F, argument: A,
+) -> bool {
+    forall |left: T, right: T|
+        #[trigger] observe.ensures((argument,), left) && #[trigger] observe.ensures((argument,), right)
+            ==> left == right
+}
+
+#[verifier::prophetic]
 pub open spec fn artifact_publication_caller_result<'a, P, A>(
     caller: (&str, &[isize]), context: (&str, &[isize]), principal: P, read_actor: A,
     result: bool,
@@ -43,14 +79,13 @@ where
     A: FnOnce() -> ArtifactPublicationActor<'a>,
 {
     let same_caller = caller.0@ == context.0@ && caller.1@ == context.1@;
-    exists|actor: ArtifactPublicationActor<'a>| #[trigger] read_actor.ensures((), actor) && (
-        if same_caller {
-            exists|valid: bool| #[trigger] principal.ensures((), valid)
-                && artifact_authority_context_result(true, valid, actor, caller.0, result)
-        } else {
-            !result
-        }
-    )
+    if !same_caller || principal.ensures((), false) {
+        !result
+    } else {
+        principal.ensures((), true)
+            && exists|actor: ArtifactPublicationActor<'a>| #[trigger] read_actor.ensures((), actor)
+                && artifact_authority_context_result(true, true, actor, caller.0, result)
+    }
 }
 
 #[verifier::prophetic]

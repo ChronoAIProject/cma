@@ -7,7 +7,8 @@ include!("deliverable_lookup_spec.rs");
 
 /// Select the first successful equality observation in retained answer order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall|index: usize| index < length ==> #[trigger] matches.requires((index,)),
+    requires forall|index: usize| index < length ==> (#[trigger] matches.requires((index,))
+        && crate::agent_artifact_authority::unique_artifact_observation_at(matches, index)),
     ensures deliverable_lookup_result(length, matches, result)
 ))]
 pub fn first_matching_reference<F: Fn(usize) -> bool>(length: usize, matches: F) -> Option<usize> {
@@ -29,7 +30,8 @@ pub fn first_matching_reference<F: Fn(usize) -> bool>(length: usize, matches: F)
 
 /// Return the first reference whose encoded ID equals the requested ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall|index: usize| index < length ==> #[trigger] encode.requires((index,)),
+    requires forall|index: usize| index < length ==> (#[trigger] encode.requires((index,))
+        && unique_encoded_reference_at(encode, index)),
     ensures encoded_reference_lookup_result(length, requested, encode, result)
 ))]
 pub fn first_encoded_reference<F: Fn(usize) -> Option<String>>(

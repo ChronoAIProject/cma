@@ -184,5 +184,94 @@ fn artifact_publication_requires_matching_direct_custody_after_valid_request() {
     assert!(!artifact_caller_matches(caller, other));
     assert!(check_artifact_publication_caller(caller, caller, || true, direct));
     assert!(!check_artifact_publication_caller(caller, caller, || true, delegated));
-    assert!(!check_artifact_publication_caller(caller, other, || panic!("wrong caller"), direct));
+    assert!(!check_artifact_publication_caller(
+        caller,
+        other,
+        || panic!("principal read for a different caller"),
+        || panic!("actor read for a different caller"),
+    ));
+    assert!(!check_artifact_publication_caller(
+        caller,
+        caller,
+        || false,
+        || panic!("actor read after principal refusal"),
+    ));
+}
+
+#[test]
+fn artifact_publication_keeps_the_raw_actor_and_delegation() {
+    use cma_documents::agent_artifact_authority::{
+        artifact_publication_actor, ArtifactPublicationActor,
+    };
+    use cma_types::{ids::LaunchId, resource_access::ResourceActor, SubjectId};
+
+    let subject = SubjectId::new("subject");
+    let human = ResourceActor::Human {
+        subject: subject.clone(),
+    };
+    assert!(matches!(
+        artifact_publication_actor(&human),
+        ArtifactPublicationActor::Human("subject")
+    ));
+    for delegation_id in [None, Some(String::new()), Some("delegation".into())] {
+        let delegated = delegation_id.is_some();
+        let api = ResourceActor::Api {
+            subject: subject.clone(),
+            delegation_id,
+        };
+        assert!(matches!(
+            artifact_publication_actor(&api),
+            ArtifactPublicationActor::Api { subject: "subject", delegated: observed } if observed == delegated
+        ));
+    }
+    let trigger = ResourceActor::Trigger {
+        subject,
+        launch_id: LaunchId("launch".into()),
+    };
+    assert!(matches!(
+        artifact_publication_actor(&trigger),
+        ArtifactPublicationActor::Other
+    ));
+}
+
+#[test]
+fn artifact_scope_keeps_the_raw_owner_and_isolation() {
+    use cma_documents::agent_artifact_authority::observed_artifact_scope;
+    use cma_types::{
+        resource_access::{ResourceOwner, ResourceScope, SharingIsolation},
+        AgentId, SandboxId, SubjectId,
+    };
+
+    let mut scope = ResourceScope {
+        sandbox_id: SandboxId("sandbox".into()),
+        agent_id: Some(AgentId("agent".into())),
+        owner: ResourceOwner::Organization {
+            subject: SubjectId::new("org"),
+        },
+        sharing_isolation: SharingIsolation::IndependentlyIsolated,
+    };
+    let isolated = observed_artifact_scope(&scope);
+    assert_eq!(
+        (
+            isolated.sandbox,
+            isolated.agent,
+            isolated.owner,
+            isolated.independently_isolated
+        ),
+        ("sandbox", Some("agent"), (true, "org"), true)
+    );
+    scope.owner = ResourceOwner::Person {
+        subject: SubjectId::new("person"),
+    };
+    scope.sharing_isolation = SharingIsolation::Unproved;
+    scope.agent_id = None;
+    let unproved = observed_artifact_scope(&scope);
+    assert_eq!(
+        (
+            unproved.agent,
+            unproved.owner,
+            unproved.independently_isolated
+        ),
+        (None, (false, "person"), false)
+    );
 }

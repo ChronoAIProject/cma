@@ -57,6 +57,7 @@ pub fn decode_artifact_upload(
 #[serde(deny_unknown_fields)]
 pub struct AgentArtifactMetadata {
     pub id: String,
+    #[serde(with = "crate::codec::AgentIdWire")]
     pub agent_id: AgentId,
     pub name: String,
     pub media_type: String,

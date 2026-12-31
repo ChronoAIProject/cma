@@ -111,3 +111,67 @@ fn artifact_service_page_authorizes_lookahead_and_retains_the_original_cursor() 
     });
     assert!(matches!(refused, Err(ArtifactPageReadFailure::Validation(1, 9))));
 }
+
+#[test]
+fn artifact_replay_observes_all_original_actor_fields() {
+    use cma_documents::agent_artifact_policy::{artifact_actor_view, ArtifactActorView};
+    use cma_types::{ids::LaunchId, resource_access::ResourceActor, SubjectId};
+
+    let actor = ResourceActor::Channel {
+        bridge_id: "bridge".into(),
+        grant_id: "grant".into(),
+        platform: "platform".into(),
+        chat_id: "chat".into(),
+        sender_id: "sender".into(),
+    };
+    assert!(matches!(
+        artifact_actor_view(&actor),
+        ArtifactActorView::Channel(["bridge", "grant", "platform", "chat", "sender"])
+    ));
+    let subject = SubjectId::new("subject");
+    let trigger = ResourceActor::Trigger {
+        subject: subject.clone(),
+        launch_id: LaunchId("launch".into()),
+    };
+    let api = ResourceActor::Api {
+        subject: subject.clone(),
+        delegation_id: Some("delegation".into()),
+    };
+    let human = ResourceActor::Human { subject };
+    assert!(matches!(
+        artifact_actor_view(&trigger),
+        ArtifactActorView::Trigger("subject", "launch")
+    ));
+    assert!(matches!(
+        artifact_actor_view(&api),
+        ArtifactActorView::Api("subject", Some("delegation"))
+    ));
+    assert!(matches!(
+        artifact_actor_view(&human),
+        ArtifactActorView::Human("subject")
+    ));
+}
+
+#[test]
+fn artifact_audit_observes_only_the_original_agent_target() {
+    use cma_documents::agent_artifact_policy::artifact_audit_target;
+    use cma_types::{resource_access::ResourceTarget, AgentId, SandboxId, WorkspaceId, WorktreeId};
+
+    let target = ResourceTarget::Agent {
+        agent_id: AgentId("shared-text".into()),
+    };
+    assert_eq!(artifact_audit_target(&target), Some("shared-text"));
+    for target in [
+        ResourceTarget::Sandbox {
+            sandbox_id: SandboxId("shared-text".into()),
+        },
+        ResourceTarget::Workspace {
+            workspace_id: WorkspaceId("shared-text".into()),
+        },
+        ResourceTarget::Worktree {
+            worktree_id: WorktreeId("shared-text".into()),
+        },
+    ] {
+        assert_eq!(artifact_audit_target(&target), None);
+    }
+}

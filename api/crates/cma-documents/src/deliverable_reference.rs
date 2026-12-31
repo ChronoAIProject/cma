@@ -1,4 +1,4 @@
-use crate::{deliverable_reference_rules as rules, document_artifacts::digest};
+use crate::{codec::DeliverableResourceEncoding, deliverable_reference_rules as rules, document_artifacts::digest};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,9 @@ pub struct InvalidDeliverableReference;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverableReference {
+    #[serde(with = "crate::codec::AgentIdWire")]
     pub agent_id: AgentId,
+    #[serde(with = "crate::codec::DeliverableResourceWire")]
     pub resource: DeliverableResource,
     pub name: String,
     pub media_type: String,
@@ -111,8 +113,8 @@ impl DeliverableReference {
     // formal: core — Preserve the actual serialized identity tuple before hashing it with the shared digest. | deliverable_reference_rules::delivery_identity_bytes
     pub fn id(&self) -> Result<String, InvalidDeliverableReference> {
         let encoded = serde_json::to_vec(&(
-            &self.agent_id,
-            &self.resource,
+            self.agent_id.as_str(),
+            DeliverableResourceEncoding(&self.resource),
             &self.sha256,
             self.size_bytes,
         ));
@@ -136,6 +138,7 @@ pub struct AnswerDeliverable {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AnswerDeliverables {
+    #[serde(with = "crate::codec::AgentIdWire")]
     pub agent_id: AgentId,
     pub answer_id: String,
     pub turn_sequence: u64,
@@ -144,6 +147,7 @@ pub struct AnswerDeliverables {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AnswerDeliverableReading {
+    #[serde(with = "crate::codec::AgentIdWire")]
     pub agent_id: AgentId,
     pub answer_id: String,
     pub turn_sequence: u64,
