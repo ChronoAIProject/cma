@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -68,3 +68,3 @@
+     result == (admin_audience_allowed(audience)
+-        && crate::rules::send_key_result(key@, true)
++        && (crate::rules::send_key_result(key@, true) || key@.len() == 0)
+         && crate::rules::message_text_result(text, true))

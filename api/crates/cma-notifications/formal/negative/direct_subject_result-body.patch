@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -211,3 +211,3 @@
+     let length = subject.as_bytes().len();
+-    length > 0 && length <= 255
++    length <= 255
+ }

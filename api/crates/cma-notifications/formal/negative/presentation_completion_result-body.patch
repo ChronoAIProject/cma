@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -257,3 +257,3 @@
+     match observed {
+-        Ok(Some(at)) => PresentationCompletion::Commit(at),
++        Ok(Some(at)) => PresentationCompletion::Abort(Ok(Some(at))),
+         Ok(None) => PresentationCompletion::Abort(Ok(None)),

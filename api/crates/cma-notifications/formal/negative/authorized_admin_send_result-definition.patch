@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -118,3 +118,3 @@
+         Ok(()) => allowed && valid_admin_message_result(audience, key, text, true),
+-        Err(SendError::Forbidden) => !allowed,
++        Err(SendError::Forbidden) => true,
+         Err(SendError::Invalid) => allowed && valid_admin_message_result(audience, key, text, false),

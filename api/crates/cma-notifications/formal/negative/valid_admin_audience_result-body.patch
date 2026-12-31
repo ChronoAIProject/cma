@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -131,3 +131,3 @@
+             Self::Direct(recipient) => valid_direct_subject(recipient.as_str()),
+-            Self::Broadcast => true,
++            Self::Broadcast => false,
+         }

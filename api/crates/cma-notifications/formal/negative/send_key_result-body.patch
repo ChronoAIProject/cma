@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -227,3 +227,3 @@
+         let byte = key[index];
+-        if byte < 33 || byte > 126 {
++        if byte < 34 || byte > 126 {
+             return false;

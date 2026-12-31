@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -155,3 +155,3 @@
+     &&& plan.upsert
+-    &&& plan.return_post_image
++    &&& (plan.return_post_image || plan.upsert)
+ }

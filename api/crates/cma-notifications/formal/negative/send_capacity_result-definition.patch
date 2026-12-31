@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn send_capacity_result(retained: u64, result: bool) -> bool {
+-    result == ((retained as int) + 1 <= 100)
++    ((retained as int) + 1 <= 100) ==> result
+ }

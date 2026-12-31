@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -493,3 +493,3 @@
+     };
+-    evaluate_preview_recount(confirmed, observed.recipients)
++    evaluate_preview_recount(confirmed, preview.count.recipients)
+ }

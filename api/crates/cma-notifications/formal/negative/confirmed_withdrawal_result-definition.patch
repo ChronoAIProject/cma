@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -189,3 +189,3 @@
+         Ok(id) => valid && id@ == item@,
+-        Err(error) => !valid && error == SendError::Corrupt,
++        Err(error) => error == SendError::Corrupt,
+     }

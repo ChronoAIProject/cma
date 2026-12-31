@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -387,3 +387,3 @@
+ pub fn committed_withdrawal<Item>(item: Item, committed: bool) -> Result<Option<Item>, SendError> {
+-    if committed {
++    if !committed {
+         Ok(Some(item))

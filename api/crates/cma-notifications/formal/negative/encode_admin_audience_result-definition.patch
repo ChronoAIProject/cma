@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -9,3 +9,3 @@
+             && (match result.1 { Some(recipient) => subject@ == recipient@, None => false }),
+-        AdminAudience::Broadcast => result.0@ == "broadcast"@ && result.1 is None,
++        AdminAudience::Broadcast => result.1 is None,
+     }

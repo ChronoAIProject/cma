@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -118,3 +118,3 @@
+     }
+-    let Some(expires_at_millis) = expiry_millis(now, 600) else {
++    let Some(expires_at_millis) = expiry_millis(now, 601) else {
+         return Err(SendError::Invalid);

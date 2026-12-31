@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -139,3 +139,3 @@
+         Ok(()) => (retained as int) + 1 <= 100,
+-        Err(SendError::Capacity) => retained >= 100,
++        Err(SendError::Capacity) => true,
+         _ => false,

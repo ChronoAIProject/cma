@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -379,3 +379,3 @@
+         upsert: true,
+-        return_post_image: true,
++        return_post_image: false,
+     }

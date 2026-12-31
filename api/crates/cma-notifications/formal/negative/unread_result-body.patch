@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -70,3 +70,3 @@
+ pub fn is_unread(position: u64, read_through: u64, marked: bool) -> bool {
+-    position > read_through && !marked
++    position >= read_through && !marked
+ }

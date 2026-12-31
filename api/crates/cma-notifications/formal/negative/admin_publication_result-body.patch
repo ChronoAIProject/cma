@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -131,3 +131,3 @@
+     let command_expires_at_millis = if command_expiry <= i64::MAX as i128 {
+-        Some(command_expiry as i64)
++        Some(item_expiry as i64)
+     } else {

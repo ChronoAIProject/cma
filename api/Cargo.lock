@@ -551,6 +551,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-notifications",
  "cma-runtime-policy",
  "cma-trigger",
  "cma-types",
@@ -841,6 +842,20 @@ version = "0.1.0"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
+]
+
+[[package]]
+name = "cma-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-kit-mongo",
+ "cma-types",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

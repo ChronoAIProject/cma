@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -363,3 +363,3 @@
+         item: item.id,
+-        mark_withdrawn: !item.withdrawn,
++        mark_withdrawn: item.withdrawn,
+         replay_expires_at_millis: deadline as i64,
