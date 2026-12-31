@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules_spec.rs
++++ b/src/agent_ownership/handoff_rules_spec.rs
+@@ -12,1 +12,1 @@
+-    ends <==> owns_slot == Some(true)
++    ends ==> owns_slot == Some(true)

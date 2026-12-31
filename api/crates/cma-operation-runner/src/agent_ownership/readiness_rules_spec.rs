@@ -87,4 +87,12 @@ pub open spec fn lifecycle_publication_result(same_registration: bool, same_clai
     &&& (publication is Withdraw <==> same_registration && same_claim && !replied)
 }
 
+pub open spec fn heartbeat_answer_result<Sample>(answer: Option<Result<Sample, HeartbeatError>>, end: Result<Sample, HeartbeatError>) -> bool {
+    end == match answer { Some(answer) => answer, None => Err::<Sample, HeartbeatError>(HeartbeatError::Deadline) }
+}
+
+pub open spec fn heartbeat_refused_as_result(error: HeartbeatError, message: String, refusal: OwnershipError) -> bool {
+    refusal == match error { HeartbeatError::Deadline => OwnershipError::Unavailable(message), HeartbeatError::Store(error) => error }
+}
+
 }

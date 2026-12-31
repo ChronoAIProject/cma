@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules.rs
++++ b/src/agent_ownership/handoff_rules.rs
+@@ -40,1 +40,1 @@
+-        None => forgotten,
++        None => false,

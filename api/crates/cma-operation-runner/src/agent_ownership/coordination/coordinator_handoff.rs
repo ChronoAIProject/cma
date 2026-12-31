@@ -2,10 +2,15 @@ use super::*;
 use crate::agent_ownership::cleanup_pacing::{
     background_handoff_error, BackgroundHandoffError,
 };
+use crate::agent_ownership::handoff_rules::{
+    cleanup_stays_deferred, drain_handoff_is_admitted, handoff_ends_pacing, hold_is_lifted,
+    holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change, LegacySlotChange,
+};
 use crate::ownership::{legacy_cancelled_successor, legacy_unconfirmed_may_forget};
 use std::collections::BTreeSet;
 
 impl OwnershipCoordinator {
+    // formal: core — Settle the retirement when failures are contained, and otherwise hand the owner off on the legacy path. | tokio clock and store port | The cleanup lock admits one settlement at a time. | agent_ownership::coordinator_rules::failures_are_contained
     pub async fn handoff<F>(
         &self,
         authority: &Arc<Authority>,
@@ -31,18 +36,20 @@ impl OwnershipCoordinator {
 
     /// Receiver shutdown can outlast one store operation. The caller's drain
     /// deadline covers the lock, receiver acknowledgement and fenced release.
+    // formal: core — Hand the owner off within the deadline of the drain. | tokio clock and store port | The timer ends the handoff at the deadline. | agent_ownership::handoff_rules::drain_handoff_is_admitted
     pub async fn handoff_during_drain(
         &self,
         authority: &Arc<Authority>,
         revoke_transport: impl std::future::Future<Output = Result<(), OwnershipError>>,
         until: Instant,
     ) -> Result<(), OwnershipError> {
-        if self.contains_failures() || !self.is_draining() {
+        if !drain_handoff_is_admitted(self.contains_failures(), self.is_draining()) {
             return Err(OwnershipError::Stale);
         }
         retirement::within(until, self.handoff_legacy(authority, revoke_transport)).await
     }
 
+    // formal: core — Revoke the owner, settle its receivers, release it and only then forget it under the cleanup lock. | tokio clock and store port | Every earlier step ends the handoff with its error. | agent_ownership::handoff_rules::legacy_cleanup_is_finished
     async fn handoff_legacy(
         &self,
         authority: &Arc<Authority>,
@@ -51,7 +58,7 @@ impl OwnershipCoordinator {
         // Serialize exact-token retirement through receiver confirmation and
         // durable release. Cancellation leaves completion false for safe retry.
         let mut complete = authority.cleanup.lock().await;
-        if complete.settlement.is_some() || complete.legacy_forgotten {
+        if legacy_cleanup_is_finished(complete.settlement, complete.legacy_forgotten) {
             return Ok(());
         }
         authority.retiring.store(true, Ordering::Release);
@@ -61,13 +68,12 @@ impl OwnershipCoordinator {
         revoke_transport.await?;
         // Cooperative cleanup also ends its retry episode. Old completion
         // must not clear observations belonging to a replacement authority.
-        if self
-            .owned
-            .lock()
-            .unwrap()
-            .get(&authority.token.agent_id)
-            .is_some_and(|slot| slot.owns(authority))
-        {
+        let owns_slot = {
+            let owned = self.owned.lock().unwrap();
+            let slot = owned.get(&authority.token.agent_id);
+            slot.map(|slot| slot.owns(authority))
+        };
+        if handoff_ends_pacing(owns_slot) {
             self.cleanup_pacing
                 .receiver_cleanup_completed(&authority.token.agent_id);
         }
@@ -140,29 +146,39 @@ impl OwnershipCoordinator {
         Ok(true)
     }
 
+    // formal: core — Clear the authority or remove its slot under the map lock. | BTreeMap | The lock covers the comparison and the change. | agent_ownership::handoff_rules::legacy_slot_change
     fn forget_legacy_authority(&self, authority: &Arc<Authority>) {
         let mut owned = self.owned.lock().unwrap();
         let id = &authority.token.agent_id;
-        if let Some(slot) = owned.get_mut(id).filter(|slot| slot.owns(authority)) {
-            slot.authority = None;
-            if slot.acquisition.is_none() {
+        let slot = owned.get_mut(id);
+        let found = slot
+            .as_ref()
+            .map(|slot| (slot.owns(authority), slot.acquisition.is_some()));
+        match (legacy_slot_change(found), slot) {
+            (LegacySlotChange::ClearAuthority, Some(slot)) => slot.authority = None,
+            (LegacySlotChange::Remove, _) => {
                 owned.remove(id);
             }
+            _ => {}
         }
     }
 }
 
 impl OwnershipCoordinator {
     /// Observe holds once per discovery pass, before the store applies its page limit.
+    // formal: core — Compare every held Agent with its current owner and lift the hold of a replaced receiver. | Mutex and tokio clock | Each look takes the pacing lock again. | agent_ownership::handoff_rules::hold_is_lifted
     pub async fn background_cleanup_holds(&self) -> BTreeSet<AgentId> {
         let mut ids = self.cleanup_pacing.deferred_ids();
-        if !ids.is_empty() && self.is_ready() {
+        if holds_are_checked(ids.len(), self.is_ready()) {
             for authority in self.owned().await {
                 let id = &authority.token.agent_id;
-                if ids.contains(id)
-                    && authority.is_current()
-                    && self.cleanup_pacing.verified_replacement(authority.as_ref())
-                {
+                let held = ids.contains(id);
+                // Reading the validity records an expiry and the comparison clears a
+                // replaced receiver's history, so each needs the answer before it.
+                let current = held && authority.is_current();
+                let owner: &Authority = &authority;
+                let replaced = current && self.cleanup_pacing.verified_replacement(owner);
+                if hold_is_lifted(held, current, replaced) {
                     ids.remove(id);
                 }
             }
@@ -171,17 +187,22 @@ impl OwnershipCoordinator {
     }
 
     /// Advisory only. Public control admission and shutdown drain never consult this.
+    // formal: core — Read the deferral, compare the receiver of a deferred owner, then read the deferral again. | Mutex and tokio clock | Each look takes the pacing lock again. | agent_ownership::handoff_rules::cleanup_stays_deferred
     pub async fn background_cleanup_deferred(&self, id: &AgentId) -> bool {
-        if !self.cleanup_pacing.deferred(id) {
-            return false;
+        let before = self.cleanup_pacing.deferred(id);
+        if before {
+            // The comparison clears the history of a replaced receiver.
+            if let Some(authority) = self.local(id).await {
+                let owner: &Authority = &authority;
+                self.cleanup_pacing.verified_replacement(owner);
+            }
         }
-        if let Some(authority) = self.local(id).await {
-            self.cleanup_pacing.verified_replacement(authority.as_ref());
-        }
-        self.cleanup_pacing.deferred(id)
+        let after = self.cleanup_pacing.deferred(id);
+        cleanup_stays_deferred(before, after)
     }
 
     /// `false` retains custody for a later audit; it never means release completed.
+    // formal: core — Hand the owner off in the background and return the plain ownership error. | agent_ownership::cleanup_pacing::background_handoff_error
     pub async fn handoff_background(
         &self,
         authority: &Arc<Authority>,
@@ -191,6 +212,7 @@ impl OwnershipCoordinator {
             .map_err(BackgroundHandoffError::into_ownership_error)
     }
 
+    // formal: core — Retire a contained owner, or hand a paced one off and name an error before the acknowledgement as one of the receiver. | tokio clock and store port | A refused attempt starts nothing. | agent_ownership::cleanup_pacing::background_handoff_error
     pub async fn handoff_background_classified(
         &self,
         authority: &Arc<Authority>,
@@ -202,7 +224,8 @@ impl OwnershipCoordinator {
                 .map(|result| result.is_some())
                 .map_err(BackgroundHandoffError::Ownership);
         }
-        let Some(mut attempt) = self.cleanup_pacing.begin(authority.as_ref()) else {
+        let owner: &Authority = authority;
+        let Some(mut attempt) = self.cleanup_pacing.begin(owner) else {
             return Ok(false);
         };
         let result = self
@@ -214,14 +237,15 @@ impl OwnershipCoordinator {
                 Ok(())
             })
             .await;
-        if result.is_ok() {
-            attempt.confirmed();
-        }
         // Legacy handoff can return Unavailable from receiver revocation (or
         // its deadline) before the acknowledgement, or from durable release
         // afterward. The attempt records that boundary even without pacing.
-        result
-            .map(|()| true)
-            .map_err(|error| background_handoff_error(attempt.acknowledged(), error))
+        match result {
+            Ok(()) => {
+                attempt.confirmed();
+                Ok(true)
+            }
+            Err(error) => Err(background_handoff_error(attempt.acknowledged(), error)),
+        }
     }
 }

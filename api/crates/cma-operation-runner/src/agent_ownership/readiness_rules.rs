@@ -1,6 +1,6 @@
 //! Decide what a member may still do with its confirmed lease and its view of the others.
 
-use super::{coordinator_lifecycle::Lifecycle, HeartbeatError};
+use super::{coordinator_lifecycle::Lifecycle, HeartbeatError, OwnershipError};
 use crate::ownership::RenewalMemberState;
 
 #[cfg(verus_keep_ghost)]
@@ -289,5 +289,25 @@ pub fn lifecycle_publication(
         LifecyclePublication::Confirm
     } else {
         LifecyclePublication::Withdraw
+    }
+}
+
+/// Rule — A heartbeat without an answer at its write cutoff has passed its deadline. Every answer is kept.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures heartbeat_answer_result(answer, end)))]
+pub fn heartbeat_answer<Sample>(
+    answer: Option<Result<Sample, HeartbeatError>>,
+) -> Result<Sample, HeartbeatError> {
+    match answer {
+        Some(answer) => answer,
+        None => Err(HeartbeatError::Deadline),
+    }
+}
+
+/// Rule — A passed deadline is an unavailable store under the given message. A store error is kept.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures heartbeat_refused_as_result(error, message, refusal)))]
+pub fn heartbeat_refused_as(error: HeartbeatError, message: String) -> OwnershipError {
+    match error {
+        HeartbeatError::Deadline => OwnershipError::Unavailable(message),
+        HeartbeatError::Store(error) => error,
     }
 }

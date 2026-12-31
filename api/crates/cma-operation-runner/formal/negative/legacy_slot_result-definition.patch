@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules_spec.rs
++++ b/src/agent_ownership/handoff_rules_spec.rs
+@@ -17,1 +17,1 @@
+-    &&& (change is ClearAuthority <==> slot == Some((true, true)))
++    &&& true
