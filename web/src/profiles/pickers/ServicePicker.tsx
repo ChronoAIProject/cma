@@ -16,23 +16,8 @@ import styles from './ServicePicker.module.css';
 import type { RequestableServiceCatalogClient } from '../client';
 import { RequestableServiceFields } from './RequestableServiceFields';
 
-export function ServicePicker({
-  catalog,
-  catalogView = 'legacy',
-  catalogScope,
-  value,
-  onChange,
-  disabled,
-  excluded = [],
-  fixed = [],
-  optionalTools = false,
-  granted = [],
-  scopeHelp,
-  help = 'Choose the services this sandbox needs. We’ll help each user connect any missing services before opening their sandbox.',
-}: {
+interface PickerProps {
   readonly catalog?: RequestableServiceCatalogClient;
-  readonly catalogView?: 'legacy' | 'requestable';
-  readonly catalogScope?: string;
   readonly value: readonly string[];
   readonly onChange: (value: readonly string[]) => void;
   readonly disabled: boolean;
@@ -42,6 +27,35 @@ export function ServicePicker({
   readonly fixed?: readonly { readonly id: string; readonly reason: string }[];
   readonly optionalTools?: boolean;
   readonly granted?: readonly string[];
+}
+
+export function ServicePicker({
+  catalogView,
+  catalogScope,
+  ...props
+}: PickerProps & {
+  readonly catalogView?: 'legacy' | 'requestable';
+  readonly catalogScope?: string;
+}) {
+  const services = usePickerServices(props.catalog, catalogView, catalogScope);
+  return <ServicePickerFields {...props} services={services} />;
+}
+
+// A dialog that already owns this read can render the picker without another subscription.
+export function ServicePickerFields({
+  catalog,
+  services,
+  value,
+  onChange,
+  disabled,
+  excluded = [],
+  fixed = [],
+  optionalTools = false,
+  granted = [],
+  scopeHelp,
+  help = 'Choose the services this sandbox needs. We’ll help each user connect any missing services before opening their sandbox.',
+}: PickerProps & {
+  readonly services: ReturnType<typeof usePickerServices>;
 }) {
   const searchId = useId();
   const helpId = useId();
@@ -54,7 +68,6 @@ export function ServicePicker({
     setLastCatalog(catalog);
     setQuery('');
   }
-  const services = usePickerServices(catalog, catalogView, catalogScope);
   const error = useMemo(() => {
     if (services.error === null) return;
     const failure = catalogFailure(services.error);

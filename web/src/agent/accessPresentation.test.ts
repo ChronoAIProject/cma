@@ -45,7 +45,42 @@ it('keeps the scope visible without confirmed reach and identifies unnamed addit
     reviewGithubConnection: false,
     catalog: entries,
   });
-  expect(scope.additions.map(({ label }) => label)).toEqual(['Calendar', 'Service unavailable']);
+  expect(scope.additions.map(({ label }) => label)).toEqual([
+    'Calendar',
+    'unknown-service (not connected)',
+  ]);
   expect(scope.unchanged).toEqual([]);
   expect(scope.unnamedAddition).toBe(true);
+});
+
+it('uses the catalog first and names only missing requested additions without granting them', () => {
+  const scope = accessServiceScope({
+    proposed: ['api-github', 'missing', 'missing', 'granted', 'extra', 'other'],
+    requested: ['api-github', 'missing', 'granted', 'other'],
+    confirmedGrants: ['granted'],
+    reviewGithubConnection: false,
+    catalog: [{ id: 'api-github', name: 'Repository host' }],
+  });
+  expect(scope.additions.map(({ label }) => label)).toEqual([
+    'Repository host',
+    'missing (not connected)',
+    'Service unavailable',
+    'other (not connected)',
+  ]);
+  expect(scope.missingServices?.message).toBe('Connect missing and other before approving access.');
+  expect(scope.unnamedAddition).toBe(true);
+});
+
+it('does not infer a missing connection from a pending read or a blank catalog name', () => {
+  for (const catalog of [undefined, [{ id: 'api-github', name: '  ' }]]) {
+    const scope = accessServiceScope({
+      proposed: ['api-github'],
+      confirmedGrants: [],
+      reviewGithubConnection: false,
+      catalog,
+    });
+    expect(scope.additions[0]?.label).toBe('GitHub');
+    expect(scope.missingServices).toBeUndefined();
+    expect(scope.unnamedAddition).toBe(true);
+  }
 });
