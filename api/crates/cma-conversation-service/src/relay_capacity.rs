@@ -227,18 +227,12 @@ impl Pools {
         }
     }
 
-    // formal: core — Apply the ordinary ceiling only to the ordinary class of the selected pool. | relay_capacity::serialize_ordinary
+    // formal: core — Apply the live ceiling to the selected ordinary semaphore only. | relay_capacity::ordinary_room
     pub fn available(&self, class: Class) -> usize {
         let pool = self.for_class(class);
-        if serialize_ordinary(class) {
-            self.ordinary_available(pool)
-        } else {
-            pool.available_permits()
+        if !serialize_ordinary(class) {
+            return pool.available_permits();
         }
-    }
-
-    // formal: core — Read the live ceiling once and apply it to the original pool's available permits. | relay_capacity::ordinary_room
-    fn ordinary_available(&self, pool: &Arc<Semaphore>) -> usize {
         let updated = match &self.concurrency {
             Some(current) => current.borrow().1.ordinary_relay_requests,
             None => None,
