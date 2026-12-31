@@ -21,6 +21,19 @@ pub open spec fn startup_open_route_result(
     &&& (access is ChronoaiManaged && phase is FencingRollback ==> route is Inspect)
 }
 
+pub open spec fn startup_expected_open_resources_result(
+    observed: &Option<(RuntimeOptions, String, Option<String>)>,
+    result: &Option<PreparedAgentResources>,
+) -> bool {
+    let (options, branch, commit) = observed->Some_0;
+    let resources = result->Some_0;
+    &&& (result is Some <==> observed is Some && commit is Some)
+    &&& (result is Some ==> resources.worktree_path@ == options.working_directory@)
+    &&& (result is Some ==> (resources.agent_id.0@, resources.home@)
+        == (options.slot.0@, options.home_directory@))
+    &&& (result is Some ==> (resources.branch@, resources.base_commit@) == (branch@, commit->Some_0@))
+}
+
 pub open spec fn startup_open_ready_result(
     target: &QuiescenceTarget, expected_key: &str, expected: &PreparedAgentResources,
     reply: &OpenAgentCompleteReplyEvidence<'_>, request_digest: &str, generation: u64,

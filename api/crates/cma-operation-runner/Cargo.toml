@@ -2237,6 +2237,7 @@ items = [
     "fenced_timeout::StartupOpenRoute::Inspect",
     "fenced_timeout::StartupOpenRoute::InspectWithNotice",
     "fenced_timeout::startup_open_ready",
+    "fenced_timeout::startup_expected_open_resources",
     "fenced_timeout::startup_open_ready_from_response",
     "fenced_timeout::reply_acknowledges_request_fence",
     "fenced_timeout::startup_notice_reply_matches",

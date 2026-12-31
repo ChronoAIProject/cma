@@ -7,6 +7,41 @@ use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 use cma_types::AgentId;
 
 #[test]
+fn open_resource_expectation_retains_admitted_values() {
+    use cma_operation_runner::fenced_timeout::startup_expected_open_resources;
+    use cma_runtime_wire::agent::RuntimeOptions;
+
+    let options = RuntimeOptions {
+        slot: AgentSlot("slot-9".into()),
+        working_directory: "/home/tree-é".into(),
+        home_directory: "/home/agent".into(),
+        ..RuntimeOptions::default()
+    };
+    let branch = "cma/tree-é-open-7".to_owned();
+    assert_eq!(startup_expected_open_resources(None), None);
+    assert_eq!(
+        startup_expected_open_resources(Some((options.clone(), branch.clone(), None))),
+        None,
+    );
+    for base in ["retained-base", ""] {
+        assert_eq!(
+            startup_expected_open_resources(Some((
+                options.clone(),
+                branch.clone(),
+                Some(base.into()),
+            ))),
+            Some(PreparedAgentResources {
+                agent_id: AgentSlot("slot-9".into()),
+                worktree_path: "/home/tree-é".into(),
+                branch: "cma/tree-é-open-7".into(),
+                base_commit: base.into(),
+                home: "/home/agent".into(),
+            }),
+        );
+    }
+}
+
+#[test]
 fn ready_retains_only_the_exact_open_acknowledgement() {
     let target = QuiescenceTarget::AgentSlot {
         runtime_id: "runtime".into(),

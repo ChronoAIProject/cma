@@ -46,6 +46,7 @@ pub use driver::{
     StartupTransactionOutcome, TimeoutError, TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
+use cma_runtime_wire::agent::RuntimeOptions;
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use crate::receiver::{startup_open_reply_matches, StartupOpenResources};
 use cma_runtime_wire::wire::v4::{
@@ -100,6 +101,23 @@ pub fn startup_open_route(access: ModelAccess, phase: OpExecPhase) -> StartupOpe
         (ModelAccess::ChronoaiManaged, OpExecPhase::FencingRollback) => StartupOpenRoute::Inspect,
         (ModelAccess::OwnCredentials, _) => StartupOpenRoute::InspectWithNotice,
     }
+}
+
+/// Rule — Expect Open resources only from a startup claim with a resolved base. Preserve its exact runtime slot, paths, branch and commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_expected_open_resources_result(&observed, &result)))]
+pub fn startup_expected_open_resources(
+    observed: Option<(RuntimeOptions, String, Option<String>)>,
+) -> Option<PreparedAgentResources> {
+    let Some((options, branch, Some(base_commit))) = observed else {
+        return None;
+    };
+    Some(PreparedAgentResources {
+        agent_id: options.slot,
+        worktree_path: options.working_directory,
+        branch,
+        base_commit,
+        home: options.home_directory,
+    })
 }
 
 /// Rule — Build the Ready receipt only from the exact fenced Open acknowledgement and the original request.

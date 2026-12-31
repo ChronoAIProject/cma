@@ -1,4 +1,5 @@
 use cma_operation_runner::fenced_timeout::*;
+use cma_runtime_wire::agent::{PermissionLevel, ReasoningEffort, RuntimeOptions};
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{
     OpenAgentCompleteEvidence, OpenAgentCompleteReplyEvidence, PreparedAgentResources,
@@ -44,6 +45,43 @@ pub fn check_startup_open_route(
     let direct = startup_open_route(ModelAccess::ChronoaiManaged, OpExecPhase::Executing);
     let own = startup_open_route(ModelAccess::OwnCredentials, OpExecPhase::FencingRollback);
     assert(direct == StartupOpenRoute::TryDirect && own == StartupOpenRoute::InspectWithNotice);
+}
+
+pub fn check_startup_expected_open_resources(input: Option<(RuntimeOptions, String, Option<String>)>) {
+    let ghost admitted = input;
+    let actual = startup_expected_open_resources(input);
+    let absent = startup_expected_open_resources(None);
+    let settings = RuntimeOptions {
+        model: None,
+        reasoning_effort: ReasoningEffort::Low,
+        permission: PermissionLevel::Guarded,
+        own_credential: false,
+        isolated_agent: false,
+        working_directory: "worktree".to_string(),
+        home_directory: "home".to_string(),
+        slot: AgentSlot("slot".to_string()),
+    };
+    let ghost chosen_directory = settings.working_directory@;
+    let base = "base".to_string();
+    let ghost chosen_base = base@;
+    let exact = startup_expected_open_resources(Some((settings, "branch".to_string(), Some(base))));
+    let ghost actual = actual;
+    let ghost exact = exact;
+    assert(exact is Some);
+    let ghost kept_directory = actual is Some ==>
+        actual->Some_0.worktree_path@ == admitted->Some_0.0.working_directory@;
+    assert(kept_directory && exact->Some_0.worktree_path@ == chosen_directory); // checks startup_expected_open_resources_result with check_startup_expected_open_resources in fenced_timeout::startup_open_ready::open_resource_expectation_retains_admitted_values
+    assert(absent is None);
+    assert(actual is Some <==> admitted is Some && admitted->Some_0.2 is Some);
+    proof {
+        if actual is Some {
+            let resources = actual->Some_0;
+            let (options, branch, commit) = admitted->Some_0;
+            assert(resources.agent_id.0@ == options.slot.0@ && resources.home@ == options.home_directory@);
+            assert(resources.branch@ == branch@ && resources.base_commit@ == commit->Some_0@);
+        }
+    }
+    assert(exact->Some_0.base_commit@ == chosen_base);
 }
 
 pub fn check_startup_open_ready(

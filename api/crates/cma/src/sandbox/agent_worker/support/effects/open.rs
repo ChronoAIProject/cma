@@ -6,6 +6,7 @@ use cma_operation_runner::fenced_timeout::startup_open::{
 };
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
+    startup_expected_open_resources,
     startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
     startup_open_route, StartupAgentSlot, StartupNoticeAction, StartupOpenMaterialRefusal,
     StartupOpenPinRefusal, StartupOpenRoute,
@@ -424,20 +425,18 @@ impl AgentOperationClaim {
         }
         Ok(runtime)
     }
+    // formal: core — Project the retained claim, runtime options, formatted branch and Workspace commit into fenced_timeout::startup_expected_open_resources. | fenced_timeout::startup_expected_open_resources
     fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
-        let startup = self.startup.as_deref()?;
-        let options = crate::sandbox::runtime_mapping::runtime_options(
-            &startup.agent,
-            &startup.sandbox,
-            &startup.worktree,
-        );
-        Some(PreparedAgentResources {
-            agent_id: options.slot,
-            worktree_path: options.working_directory,
-            branch: format!("cma/{}-{effect_key}", self.worktree.name),
-            base_commit: startup.workspace.resolved_commit.clone()?,
-            home: options.home_directory,
-        })
+        let observed = self.startup.as_deref().map(|startup| {
+            let options = crate::sandbox::runtime_mapping::runtime_options(
+                &startup.agent,
+                &startup.sandbox,
+                &startup.worktree,
+            );
+            let branch = format!("cma/{}-{effect_key}", self.worktree.name);
+            (options, branch, startup.workspace.resolved_commit.clone())
+        });
+        startup_expected_open_resources(observed)
     }
     // formal: core — Pass the original Open response and request facts to startup_open_ready_from_response. | fenced_timeout::startup_open_ready
     pub(in crate::sandbox) fn verify_open_reply(
