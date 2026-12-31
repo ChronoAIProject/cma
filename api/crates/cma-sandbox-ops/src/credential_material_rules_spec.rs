@@ -93,6 +93,13 @@ pub open spec fn issuance_operation_allowed_rule(
 pub open spec fn issuance_generation_allowed_rule(pending: Option<u64>, committed: u64, requested: u64, result: bool) -> bool {
     result == (pending.is_none() && requested as int == committed as int + 1)
 }
+pub open spec fn mint_write_disposition_rule<E>(write: &Result<bool, E>, result: MintWriteDisposition) -> bool {
+    match result {
+        MintWriteDisposition::Written => *write == Ok(true),
+        MintWriteDisposition::Refused => *write == Ok(false),
+        MintWriteDisposition::Uncertain => (*write) is Err,
+    }
+}
 pub open spec fn mint_result_matches_rule(observed_owner: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool, result: bool) -> bool {
     result == (observed_owner@ == owner@ && source && authority && route && material)
 }

@@ -327,6 +327,24 @@ pub fn issuance_generation_allowed(pending: Option<u64>, committed: u64, request
     pending.is_none() && committed.checked_add(1) == Some(requested)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MintWriteDisposition {
+    Written,
+    Refused,
+    Uncertain,
+}
+
+// Rule — A guarded mint write succeeds on Ok(true), is refused on Ok(false), and is uncertain on a store error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_write_disposition_rule(write, result)))]
+pub fn mint_write_disposition<E>(write: &Result<bool, E>) -> MintWriteDisposition {
+    match write {
+        Ok(true) => MintWriteDisposition::Written,
+        Ok(false) => MintWriteDisposition::Refused,
+        Err(_) => MintWriteDisposition::Uncertain,
+    }
+}
+
 // Rule — A persisted result reconciles the mint only if its owner, source, authority, route and secret value all agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_result_matches_rule(observed_owner, owner, source, authority, route, material, result)))]
 pub fn mint_result_matches(

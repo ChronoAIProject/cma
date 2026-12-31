@@ -380,6 +380,18 @@ fn issuance_generation_allowed_rule() {
 }
 
 #[test]
+fn mint_write_disposition_rule() {
+    use MintWriteDisposition::{Refused, Uncertain, Written};
+
+    assert_eq!(mint_write_disposition(&Ok::<_, &str>(true)), Written);
+    assert_eq!(mint_write_disposition(&Ok::<_, &str>(false)), Refused);
+    assert_eq!(
+        mint_write_disposition(&Err("store response lost")),
+        Uncertain
+    );
+}
+
+#[test]
 fn mint_result_matches_rule() {
     assert!(mint_result_matches(
         "owner", "owner", true, true, true, true

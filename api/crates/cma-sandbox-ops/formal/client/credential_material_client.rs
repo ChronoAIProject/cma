@@ -186,6 +186,15 @@ pub fn check_issuance_generation_allowed_rule(pending: Option<u64>, committed: u
     let overflow = issuance_generation_allowed(None, u64::MAX, 0);
     assert(!overflow);
 }
+pub fn check_mint_write_disposition_rule(write: &Result<bool, u8>) {
+    let disposition = mint_write_disposition(write);
+    let ghost expected = match *write {
+        Ok(true) => MintWriteDisposition::Written,
+        Ok(false) => MintWriteDisposition::Refused,
+        Err(_) => MintWriteDisposition::Uncertain,
+    };
+    assert(disposition == expected); // checks mint_write_disposition_rule with check_mint_write_disposition_rule in credential_material::mint_write_disposition_rule
+}
 pub fn check_mint_result_matches_rule(observed: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool) {
     let result = mint_result_matches(observed, owner, source, authority, route, material);
     assert(result ==> observed@ == owner@ && source && authority && route && material);

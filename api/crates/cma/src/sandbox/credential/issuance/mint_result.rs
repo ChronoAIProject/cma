@@ -1,6 +1,7 @@
 use super::*;
 use cma_sandbox_ops::credential_material_rules::{
-    mint_result_matches, rejected_mint_refusal, RejectedMintRefusal,
+    mint_result_matches, mint_write_disposition, rejected_mint_refusal, MintWriteDisposition,
+    RejectedMintRefusal,
 };
 
 impl ManagedSandboxCredentials {
@@ -12,7 +13,8 @@ impl ManagedSandboxCredentials {
         token: &SecretValue,
         accepted: Result<bool, CredentialCustodyError>,
     ) -> Result<CredentialMaterial, CredentialError> {
-        if matches!(accepted, Ok(true)) {
+        let disposition = mint_write_disposition(&accepted);
+        if matches!(disposition, MintWriteDisposition::Written) {
             return Ok(material);
         }
         if let Err(error) = &accepted {
@@ -42,7 +44,7 @@ impl ManagedSandboxCredentials {
             {
                 return Ok(stored);
             }
-            None if matches!(accepted, Ok(false)) => {
+            None if matches!(disposition, MintWriteDisposition::Refused) => {
                 // The guarded write refused this result and a fresh read found
                 // no custody. Revoke only the exact key returned by this mint.
                 let retained = match grant {
