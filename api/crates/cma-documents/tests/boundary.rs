@@ -2958,6 +2958,19 @@ fn grant_write_boundary() {
 }
 
 #[test]
+fn live_permission_boundaries() {
+    assert_eq!(grant_subject("owner", "recipient"), Ok(()));
+    for subject in ["owner", "", " leading", "trailing ", "non-ascii-é", "a\nb"] {
+        assert_eq!(grant_subject("owner", subject), Err(InvalidShareRecipient));
+    }
+    assert_eq!(grant_recipient_standing(false), Ok(()));
+    assert_eq!(grant_recipient_standing(true), Err(ShareRecipientUnavailable));
+    assert_eq!(live_document_row::<u64>(Ok(None)), Ok(true));
+    assert_eq!(live_document_row(Ok(Some(19))), Ok(false));
+    assert_eq!(live_document_row::<u64>(Err(Corrupt)), Err(Corrupt));
+}
+
+#[test]
 fn grant_retry_boundary() {
     assert_eq!(grant_retry(true, true), Err(Unavailable));
     assert_eq!(grant_retry(true, false), Err(Unavailable));

@@ -904,6 +904,33 @@ pub open spec fn grant_admission_result(caller: &str, subject: &str, erasing: bo
         && (result == Err(DocumentError::InvalidShareRecipient)) == !canonical
         && (result == Err(DocumentError::ShareRecipientUnavailable)) == (canonical && (!registered || erasing))
 }
+pub open spec fn grant_subject_result(
+    caller: &str,
+    subject: &str,
+    result: Result<(), DocumentError>,
+) -> bool {
+    result == if recipient_text_result(subject, caller, true) {
+        Ok(())
+    } else {
+        Err(DocumentError::InvalidShareRecipient)
+    }
+}
+pub open spec fn grant_recipient_standing_result(
+    erasing: bool,
+    result: Result<(), DocumentError>,
+) -> bool {
+    result == if erasing { Err(DocumentError::ShareRecipientUnavailable) } else { Ok(()) }
+}
+pub open spec fn live_document_row_result<T>(
+    tombstone: Result<Option<T>, DocumentError>,
+    result: Result<bool, DocumentError>,
+) -> bool {
+    result == match tombstone {
+        Ok(None) => Ok(true),
+        Ok(Some(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
 pub open spec fn recipient_selection_result<T>(hit: Option<T>, erasing: bool, result: Option<Option<T>>) -> bool {
     (result is None) == (hit is None)
         && (result == Some(None)) == (hit is Some && erasing)

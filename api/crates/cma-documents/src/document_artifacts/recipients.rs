@@ -114,24 +114,22 @@ impl DocumentService {
         Ok(crate::rules::ordered_results(recipients))
     }
 
-    // formal: blocked — DocumentAccountStanding::authoritative supplies fresh erasure status and DocumentRecipientDirectory::exact_user supplies registration. grant_admission checks canonicality and refusal priority.
+    // formal: blocked — DocumentAccountStanding::authoritative and DocumentRecipientDirectory::exact_user supply the observations. grant_subject gates the standing lookup, grant_recipient_standing gates the directory lookup, and grant_admission checks the exact subject and registration.
     pub(super) async fn require_share_recipient(
         &self,
         caller: &Caller,
         subject: &str,
     ) -> Result<(), DocumentError> {
-        if !valid_recipient(caller, subject) {
-            return crate::rules::grant_admission(caller.subject.as_str(), subject, false, false);
-        }
+        crate::rules::grant_subject(caller.subject.as_str(), subject)?;
         let subject = SubjectId::new(subject);
         let erasing = self.account_erasing(&subject, true).await?;
-        let registered = !erasing
-            && self
-                .recipient_directory()?
-                .exact_user(&subject)
-                .await
-                .map_err(directory_error)?
-                .is_some();
+        crate::rules::grant_recipient_standing(erasing)?;
+        let registered = self
+            .recipient_directory()?
+            .exact_user(&subject)
+            .await
+            .map_err(directory_error)?
+            .is_some();
         crate::rules::grant_admission(
             caller.subject.as_str(),
             subject.as_str(),

@@ -10,6 +10,8 @@ mod mongo_quota_client;
 mod mongo_write_client;
 #[path = "live_deletion_client.rs"]
 mod live_deletion_client;
+#[path = "live_permissions_client.rs"]
+mod live_permissions_client;
 
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};

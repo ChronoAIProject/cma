@@ -2,8 +2,11 @@
 use crate::document_artifacts::{DocumentError, StoredDocument};
 use cma_types::SubjectId;
 use crate::rules::{
+    grant_recipient_standing,
     mongo_quota::grant_retry_delay,
-    mongo_write::{document_attempts, grant_selector, write_failure, WriteFailure},
+    mongo_write::{
+        document_attempts, document_write_action, grant_selector, DocumentWriteAction, WriteFailure,
+    },
 };
 use super::write_plan::document_filter;
 use mongodb::{
@@ -13,7 +16,7 @@ use mongodb::{
     Collection,
 };
 
-// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_write binds erasure to the CAS result and grant_retry rejects unknown commit results. document_attempts and grant_retry_delay bind the attempt schedule to the sampled UUID. Tokio sleeps for that duration. grant_selector binds the fenced recipient and exact metadata selector.
+// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_recipient_standing gates the CAS, grant_write checks the exact match, document_write_action selects commit or abort, and grant_retry refuses an unknown commit. document_attempts and grant_retry_delay select the attempt schedule. grant_selector binds the recipient and exact metadata selector.
 pub(super) async fn exchange(
     hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,
@@ -44,28 +47,31 @@ pub(super) async fn exchange(
         let result = async {
             hooks.open_barrier(&mut session).await?;
             let erasing = hooks.fence_recipient(&database,&recipient,&mut session).await?;
-            if erasing {
-                return Ok::<_,mongodb::error::Error>(crate::rules::grant_write(erasing, 0));
+            if let Err(refusal) = grant_recipient_standing(erasing) {
+                return Ok::<_, mongodb::error::Error>(Err(refusal));
             }
             let result = rows.replace_one(document_filter(plan.document),encoded.clone()).session(&mut session).await?;
             Ok(crate::rules::grant_write(erasing, result.matched_count))
         }.await;
-        let matched = match result {
-            Ok(Ok(true)) => true,
-            Ok(outcome) => {
+        let staged = match result {
+            Ok(outcome) => outcome.map_err(WriteFailure::Domain),
+            Err(error) => Err(WriteFailure::Driver {
+                confirmed_retry: error.contains_label(TRANSIENT_TRANSACTION_ERROR),
+            }),
+        };
+        match document_write_action(staged) {
+            DocumentWriteAction::Commit => {}
+            DocumentWriteAction::AbortAndReturn(outcome) => {
                 let _ = hooks.abort_guarded(&mut session).await;
                 return outcome;
             }
-            Err(error) => {
+            DocumentWriteAction::AbortAndRetry => {
                 let _ = hooks.abort_guarded(&mut session).await;
-                write_failure(WriteFailure::Driver {
-                    confirmed_retry: error.contains_label(TRANSIENT_TRANSACTION_ERROR),
-                })?;
                 continue;
             }
-        };
+        }
         match hooks.commit_guarded(&mut session).await {
-            Ok(()) => return Ok(matched),
+            Ok(()) => return Ok(true),
             // An unknown commit can already have persisted the grant receipt.
             // The exact operation key reconciles it; never repeat its effects.
             Err(error) => crate::rules::grant_retry(

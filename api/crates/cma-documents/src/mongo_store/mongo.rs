@@ -106,17 +106,20 @@ impl MongoDocumentStore {
 }
 #[async_trait::async_trait]
 impl DocumentStore for MongoDocumentStore {
-    // formal: blocked — MongoDB find_one supplies the raw row and the tombstone BSON decoder determines whether to hide it.
+    // formal: blocked — MongoDB find_one and the tombstone BSON decoder supply the row and its classification. live_document_row requires the tombstone to be absent before decoding the live document.
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         let value = self
             .rows
             .find_one(doc! {"_id": id})
             .await
             .map_err(|_| DocumentError::Unavailable)?;
-        match value.as_ref() {
-            Some(value) if super::deletion::decode(value)?.is_some() => Ok(None),
-            _ => value.as_ref().map(decode).transpose(),
+        let Some(row) = value.as_ref() else {
+            return Ok(None);
+        };
+        if !crate::rules::live_document_row(super::deletion::decode(row))? {
+            return Ok(None);
         }
+        decode(row).map(Some)
     }
     // formal: no decision — Forward the document ID to the deletion adapter.
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
