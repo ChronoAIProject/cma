@@ -986,4 +986,22 @@ pub fn check_retained_byte_slice_rule(bytes: &[u8]) {
     assert(retained@ == bytes@ && example@ == seq![17u8, 3u8, 9u8]); // checks retained_byte_slice_rule with check_retained_byte_slice_rule in retained_body_keeps_the_permit_with_the_final_byte_owner
 }
 
+pub fn check_address_from_bits_rule(v4: u32, v6: u128) {
+    let native4 = address_from_bits(Ok(v4));
+    let native6 = address_from_bits(Err(v6));
+    let example4 = address_from_bits(Ok(0x10203040));
+    let example6 = address_from_bits(Err(0xffff10203040));
+    assert(native4 == Address::V4(v4) && native6 == Address::V6(v6) // checks address_from_bits_rule with check_address_from_bits_rule in address_ranges_and_mapped_family
+        && example4 == Address::V4(0x10203040) && example6 == Address::V6(0xffff10203040));
+}
+
+pub fn check_address_bits_rule(v4: u32, v6: u128) {
+    let native4 = address_bits(Address::V4(v4));
+    let native6 = address_bits(Address::V6(v6));
+    let example4 = address_bits(Address::V4(0x10203040));
+    let example6 = address_bits(Address::V6(0xffff10203040));
+    assert(native4 == Ok(v4) && native6 == Err(v6) // checks address_bits_rule with check_address_bits_rule in address_ranges_and_mapped_family
+        && example4 == Ok(0x10203040u32) && example6 == Err(0xffff10203040u128));
+}
+
 }

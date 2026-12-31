@@ -27,21 +27,22 @@ pub fn public_ip(ip: IpAddr) -> bool {
 }
 
 impl From<IpAddr> for Address {
-    // formal: no decision — Carry the original address family and exact network-order bits.
+    // formal: core — Carry the native address family and network-order word through the checked conversion. | rules::address_from_bits
     fn from(ip: IpAddr) -> Self {
-        match ip {
-            IpAddr::V4(ip) => Self::V4(ip.to_bits()),
-            IpAddr::V6(ip) => Self::V6(ip.to_bits()),
-        }
+        let bits = match ip {
+            IpAddr::V4(ip) => Ok(ip.to_bits()),
+            IpAddr::V6(ip) => Err(ip.to_bits()),
+        };
+        rules::address_from_bits(bits)
     }
 }
 
 impl From<Address> for IpAddr {
-    // formal: no decision — Carry the original address family and exact network-order bits.
+    // formal: core — Reconstruct the standard IP address from its checked family and exact network-order word. | rules::address_bits
     fn from(address: Address) -> Self {
-        match address {
-            Address::V4(address) => Ipv4Addr::from_bits(address).into(),
-            Address::V6(address) => std::net::Ipv6Addr::from_bits(address).into(),
+        match rules::address_bits(address) {
+            Ok(bits) => Ipv4Addr::from_bits(bits).into(),
+            Err(bits) => std::net::Ipv6Addr::from_bits(bits).into(),
         }
     }
 }

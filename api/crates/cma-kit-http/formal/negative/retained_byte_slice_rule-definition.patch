@@ -1,12 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -567,5 +567,5 @@
+@@ -567,3 +567,3 @@
  pub open spec fn retained_byte_slice_rule(bytes: &[u8], result: &[u8]) -> bool {
 -    result == bytes
--}
--
--}
 +    true
-+}
-+
-+}
+ }

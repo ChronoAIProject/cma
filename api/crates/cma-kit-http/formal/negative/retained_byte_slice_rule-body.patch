@@ -3,6 +3,5 @@
 @@ -1003,3 +1003,3 @@
  pub fn retained_byte_slice(bytes: &[u8]) -> &[u8] {
 -    bytes
--}
 +    &[]
-+}
+ }

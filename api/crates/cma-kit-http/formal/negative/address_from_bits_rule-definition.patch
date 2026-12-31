@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -573,3 +573,3 @@
+         Address::V4(word) => bits == Ok(word),
+-        Address::V6(word) => bits == Err(word),
++        Address::V6(_) => true,
+     }

@@ -568,4 +568,18 @@ pub open spec fn retained_byte_slice_rule(bytes: &[u8], result: &[u8]) -> bool {
     result == bytes
 }
 
+pub open spec fn address_from_bits_rule(bits: Result<u32, u128>, result: Address) -> bool {
+    match result {
+        Address::V4(word) => bits == Ok(word),
+        Address::V6(word) => bits == Err(word),
+    }
+}
+
+pub open spec fn address_bits_rule(address: Address, result: Result<u32, u128>) -> bool {
+    match result {
+        Ok(word) => address == Address::V4(word),
+        Err(word) => address == Address::V6(word),
+    }
+}
+
 }

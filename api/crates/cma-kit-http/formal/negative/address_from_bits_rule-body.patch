@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1011,3 +1011,3 @@
+         Ok(bits) => Address::V4(bits),
+-        Err(bits) => Address::V6(bits),
++        Err(_) => Address::V6(0),
+     }

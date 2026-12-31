@@ -276,6 +276,15 @@ fn header_rewrite_clears_duplicates_before_inserting_the_replacement() {
 
 #[test]
 fn address_ranges_and_mapped_family() {
+    use cma_kit_http::client_network::normalize_client_ip;
+    use std::net::IpAddr;
+
+    let ipv4: IpAddr = "16.32.48.64".parse().unwrap();
+    let mapped: IpAddr = "::ffff:16.32.48.64".parse().unwrap();
+    let ipv6: IpAddr = "2001:2345:6789:abcd::".parse().unwrap();
+    assert_eq!(normalize_client_ip(ipv4), ipv4);
+    assert_eq!(normalize_client_ip(mapped), ipv4);
+    assert_eq!(normalize_client_ip(ipv6), ipv6);
     for refused in [
         "10.255.255.255",
         "172.16.0.0",

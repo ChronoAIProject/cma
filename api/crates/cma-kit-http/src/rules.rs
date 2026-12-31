@@ -1003,3 +1003,20 @@ pub fn lease_table_inputs<Observer, Clock>(
 pub fn retained_byte_slice(bytes: &[u8]) -> &[u8] {
     bytes
 }
+
+/// The success variant carries the IPv4 word. The other variant carries the IPv6 word.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures address_from_bits_rule(bits, result)))]
+pub fn address_from_bits(bits: Result<u32, u128>) -> Address {
+    match bits {
+        Ok(bits) => Address::V4(bits),
+        Err(bits) => Address::V6(bits),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures address_bits_rule(address, result)))]
+pub fn address_bits(address: Address) -> Result<u32, u128> {
+    match address {
+        Address::V4(bits) => Ok(bits),
+        Address::V6(bits) => Err(bits),
+    }
+}
