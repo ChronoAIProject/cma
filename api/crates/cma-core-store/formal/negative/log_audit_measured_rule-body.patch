@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -251,3 +251,3 @@
+ ) -> bool {
+-    if size != measured {
++    if size > measured {
+         return false;

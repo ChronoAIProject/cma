@@ -4,7 +4,10 @@ use std::time::Duration;
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use serde_json::{json, Value};
 
-use super::agent_log_segments::{audit, command as gate, schema, writer_control};
+use super::agent_log_segments::{
+    audit, schema,
+    writer_control::{self, command as gate},
+};
 
 mod authority;
 mod parse;

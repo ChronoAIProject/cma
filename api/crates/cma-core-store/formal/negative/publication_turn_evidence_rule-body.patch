@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -306,3 +306,3 @@
+         (Some(captured), StoredTurn::Turn(stored)) => equal(captured, stored),
+-        (None, StoredTurn::Absent) => last >= 0 && sequence > last as u64,
++        (None, StoredTurn::Absent) => last >= 0 && sequence >= last as u64,
+         _ => false,

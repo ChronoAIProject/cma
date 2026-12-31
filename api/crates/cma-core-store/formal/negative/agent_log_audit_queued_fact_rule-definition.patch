@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -99,3 +99,3 @@
+ ) -> bool {
+-    current == (fact matches Some(fact) && fact.sequence == sequence
++    current ==> (fact matches Some(fact) && fact.sequence == sequence
+         && (waiting ==> fact.consumed_by is None))

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -41,3 +41,3 @@
+             bytes: stored.bytes,
+-            lineage_matches: same_digest(stored.lineage, lineage),
++            lineage_matches: true,
+             zero_tail: zero_digest(stored.tail),

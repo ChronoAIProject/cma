@@ -1,5 +1,5 @@
 //! Qualify source-key reads with CMA's existing index inspection and accounting.
-use super::{capture::preview_budget::PreviewBudget, Head};
+use super::{capture::PreviewBudget, Head};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     migrations::agent_log_source_keys,
@@ -18,9 +18,9 @@ use mongodb::{
 };
 use std::future::{Future, IntoFuture};
 
-pub(in crate::store) struct CmaReadPort;
+pub struct CmaReadPort;
 
-pub(in crate::store) struct CmaReadObservation(Read);
+pub struct CmaReadObservation(Read);
 
 impl ReadObservation for CmaReadObservation {
     fn document(&mut self, encoded_bytes: usize) {

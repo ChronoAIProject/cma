@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -151,3 +151,3 @@
+ pub fn answer_range_end(after: u64, limit: u16, maximum: u16, head: u64) -> Option<u64> {
+-    if limit == 0 || limit > maximum || after > head || limit as u64 > head - after {
++    if limit == 0 || limit > maximum || after > head || limit as u64 >= head - after {
+         return None;

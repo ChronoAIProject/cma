@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -121,3 +121,3 @@
+     let count = through - after;
+-    if count > maximum {
++    if count >= maximum {
+         CompatibilityRows::Exceeded

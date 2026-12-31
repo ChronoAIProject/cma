@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    holds == (recorded == turn && first_answer is Some && first_answer->0 <= message
++    holds == (first_answer is Some && first_answer->0 <= message
+         && (end is None || message < end->0))

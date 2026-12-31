@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -69,3 +69,4 @@
+         UnitResult::Promoted => UnitReport::Progress,
+-        UnitResult::Corrupt | UnitResult::SequenceConflict => UnitReport::Quarantine,
++        UnitResult::Corrupt => UnitReport::Quarantine,
++        UnitResult::SequenceConflict => UnitReport::Failure,
+         UnitResult::Failed => UnitReport::Failure,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -69,3 +69,3 @@
+             &&& !(plan is Create)
+-            &&& (plan is CompareIndexes) == (found.same_validator && found.strict && found.refuses_writes
++            &&& (plan is CompareIndexes) ==> (found.same_validator && found.strict && found.refuses_writes
+                 && !found.collated && found.capped != Some(true))

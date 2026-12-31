@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -109,3 +109,3 @@
+     ::vstd::prelude::proof! { assert(inventory@.take(listed as int) =~= inventory@); }
+-    present
++    listed
+ }

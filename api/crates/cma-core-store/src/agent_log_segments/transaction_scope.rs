@@ -2,6 +2,7 @@
 //!
 //! The driver exposes a session id but no transaction number. Never infer
 //! transaction identity from the session id or its operation/cluster time.
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Document, ClientSession, Collection};
 use uuid::Uuid;
@@ -18,6 +19,7 @@ use crate::{
 };
 
 pub mod rules;
+use super::capture::CaptureScope;
 use rules::{same_transaction, TransactionStamp};
 
 /// One transaction that this scope has started itself. Its fields are private,
@@ -252,6 +254,34 @@ impl TransactionIdentity {
             ));
         }
         Ok(())
+    }
+}
+
+impl CaptureScope for TransactionScope<'_> {
+    type Identity = TransactionIdentity;
+
+    // formal: no decision — Return the identity of this exclusive transaction.
+    fn identity(&self) -> TransactionIdentity {
+        TransactionScope::identity(self)
+    }
+
+    // formal: no decision — Compare the capture with this exclusive transaction.
+    fn require(&self, identity: &TransactionIdentity) -> Result<(), SandboxStoreError> {
+        TransactionScope::require(self, identity)
+    }
+
+    // formal: no decision — Return the session of this exclusive transaction.
+    fn session(&mut self) -> &mut ClientSession {
+        TransactionScope::session(self)
+    }
+
+    // formal: no decision — Read one Agent row in this exclusive transaction.
+    fn find_agent<'a>(
+        &'a mut self,
+        agents: &'a Collection<Document>,
+        filter: Document,
+    ) -> BoxFuture<'a, mongodb::error::Result<Option<Document>>> {
+        Box::pin(self.find_one(agents, filter))
     }
 }
 

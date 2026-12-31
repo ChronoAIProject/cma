@@ -1,7 +1,8 @@
 use cma_core_store::agent_log_segments::capture_legacy::suffix_rules::{
-    membership_matches, replay_row, reply_action, suffix_limit, suffix_row, suffix_step,
+    membership_matches, replay_row, reply_action, row_membership, suffix_limit, suffix_row, suffix_step,
     ReplyAction, SuffixEvent, SuffixStep,
 };
+use cma_core_store::agent_log_codec::turn::StoredOrdinal;
 use vstd::prelude::*;
 
 verus! {
@@ -54,6 +55,16 @@ fn replay_keeps_only_rows_inside_the_enclosing_turn() {
     let inside = replay_row(Some(8), 9u64);
     let idle = replay_row(None, 9u64);
     assert(inside == Some(9u64) && idle == None); // checks legacy_suffix_replay_row_rule with replay_keeps_only_rows_inside_the_enclosing_turn in agent_log_legacy_preview::suffix_keeps_the_exact_latest_reply_and_reads_the_idle_boundary
+}
+
+fn every_stored_ordinal_needs_its_enclosing_turn() {
+    let missing = row_membership(StoredOrdinal::Missing, &SuffixEvent::Message, Some(9), None);
+    let null = row_membership(StoredOrdinal::Null, &SuffixEvent::Message, Some(9), None);
+    let unnamed = row_membership(StoredOrdinal::Int64(2), &SuffixEvent::Message, Some(9), None);
+    let foreign = row_membership(StoredOrdinal::Int32(2), &SuffixEvent::Message, Some(9), Some(8));
+    let malformed = row_membership(StoredOrdinal::Other, &SuffixEvent::Message, Some(9), None);
+    let named = row_membership(StoredOrdinal::Other, &SuffixEvent::Message, Some(9), Some(9));
+    assert(missing && null && !unnamed && !foreign && !malformed && named); // checks legacy_suffix_row_membership_rule with every_stored_ordinal_needs_its_enclosing_turn in agent_log_bson_views::a_suffix_row_with_any_ordinal_names_its_turn
 }
 
 }

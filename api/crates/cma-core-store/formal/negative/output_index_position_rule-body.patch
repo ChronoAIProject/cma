@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules.rs
++++ b/src/agent_log_segments/writer_commit/output_rules.rs
+@@ -14,3 +14,3 @@
+ pub fn output_index_current(stored: Option<u64>, through: u64) -> bool {
+-    stored == Some(through)
++    stored.is_some()
+ }

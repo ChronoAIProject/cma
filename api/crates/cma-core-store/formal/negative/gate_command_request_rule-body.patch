@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules.rs
++++ b/src/agent_log_segments/writer_control/rules.rs
+@@ -61,3 +61,3 @@
+     match gate_flag(arguments[0]) {
+-        Some(GateFlag::Status) if arguments.len() == 2 => GateRequest::Status { gate },
++        Some(GateFlag::Status) if arguments.len() >= 2 => GateRequest::Status { gate },
+         Some(GateFlag::Close) if arguments.len() == 3 => GateRequest::Close {

@@ -43,3 +43,29 @@ pub fn sizing_read(proof_bytes: Option<i64>, active_bytes: i64, remaining: i64) 
         None => SizingRead::Aggregate,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CertificatePoint<'a> {
+    pub identity: (&'static str, &'a str),
+    pub incarnation: (&'static str, &'a str),
+    pub head_revision: (&'static str, i64),
+    pub agent_revision: (&'static str, i64),
+}
+
+/// Size only the certificate of this exact Head and Agent revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures capture_certificate_point_rule(agent, incarnation, head, revision, result),
+))]
+pub fn certificate_point<'a>(
+    agent: &'a str,
+    incarnation: &'a str,
+    head: i64,
+    revision: i64,
+) -> CertificatePoint<'a> {
+    CertificatePoint {
+        identity: ("_id", agent),
+        incarnation: ("head.incarnation", incarnation),
+        head_revision: ("head.revision", head),
+        agent_revision: ("agent_revision", revision),
+    }
+}

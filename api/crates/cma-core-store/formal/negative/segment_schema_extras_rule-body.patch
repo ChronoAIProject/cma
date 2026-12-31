@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -81,3 +81,3 @@
+         captured_source: matches!(collection, SchemaCollection::Audits),
+-        agent_digest: matches!(collection, SchemaCollection::Publications),
++        agent_digest: matches!(collection, SchemaCollection::Evidence),
+         output_change: matches!(collection, SchemaCollection::Evidence),

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules_spec.rs
++++ b/src/agent_log_segments/ordinary/rules_spec.rs
+@@ -34,3 +34,3 @@
+         ],
+-        TitlePoints::Absent => facts.turn == turn && !complete,
++        TitlePoints::Absent => true,
+         TitlePoints::Corrupt => facts.turn != turn,

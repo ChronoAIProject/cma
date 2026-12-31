@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules.rs
++++ b/src/agent_log_segments/writer_control/rules.rs
+@@ -24,3 +24,3 @@
+     if argument == "--agent-log-gate-status" {
+-        Some(GateFlag::Status)
++        Some(GateFlag::Close)
+     } else if argument == "--agent-log-gate-replace" {

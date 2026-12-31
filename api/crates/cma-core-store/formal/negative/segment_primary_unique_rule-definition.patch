@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -153,3 +153,3 @@
+ pub open spec fn segment_primary_unique_rule(reported: Option<bool>, unique: bool) -> bool {
+-    unique == (reported != Some(false))
++    unique ==> (reported != Some(false))
+ }

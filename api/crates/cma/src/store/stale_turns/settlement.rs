@@ -205,7 +205,7 @@ impl StaleTurnStore {
         } else {
             budget
                 .with_writer(stale_turn_segment_bytes(
-                    &self.store,
+                    &*self.store,
                     &agent.id,
                     &row,
                     budget.remaining(),

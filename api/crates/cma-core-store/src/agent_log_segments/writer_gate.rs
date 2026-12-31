@@ -36,7 +36,7 @@ pub struct Policy {
 }
 
 impl Policy {
-    // formal: core — Bound the original JSON before validating decoded policy. | JSON codec | Decode exactly once after the byte limit. | rules::policy_json_fits, rules::policy_valid
+    // formal: core — Bound the original JSON before validating decoded policy. | JSON codec | Decode exactly once after the byte limit, then validate the policy. | agent_log_segments::writer_gate::rules::policy_json_fits
     pub fn parse(json: &str) -> Result<Self, SandboxStoreError> {
         if !rules::policy_json_fits(json.as_bytes()) {
             return Err(invalid());
@@ -46,7 +46,7 @@ impl Policy {
         Ok(policy)
     }
 
-    // formal: core — Validate exact policy cohort entries, seed, percentages and enablement. | Domain error | Use the original corruption error. | rules::policy_valid
+    // formal: core — Validate exact policy cohort entries, seed, percentages and enablement. | Domain error | Use the original corruption error. | agent_log_segments::writer_gate::rules::policy_valid
     fn validate(&self) -> Result<(), SandboxStoreError> {
         if !rules::policy_valid(
             self.enabled,
@@ -60,7 +60,7 @@ impl Policy {
         Ok(())
     }
 
-    // formal: core — Apply recovery restrictions after shared policy validation. | Domain error | Use the original corruption error. | rules::policy_scope_valid
+    // formal: core — Apply recovery restrictions after shared policy validation. | Domain error | Use the original corruption error. | agent_log_segments::writer_gate::rules::policy_scope_valid
     fn validate_for(&self, name: GateName) -> Result<(), SandboxStoreError> {
         self.validate()?;
         if !rules::policy_scope_valid(name, &self.owners, &self.cohort_seed, self.basis_points) {
@@ -69,7 +69,7 @@ impl Policy {
         Ok(())
     }
 
-    // formal: core — Admit only an exact named subject or deterministic cohort. | SHA-256 | Hash only the cohort selected by the policy and use its exact threshold. | rules::cohort_selection, rules::cohort_threshold
+    // formal: core — Admit only an exact named subject or its cohort. | Stored policy | Ask the cohort only when the policy selects it by seed. | agent_log_segments::writer_gate::rules::cohort_selection
     pub fn selects(&self, agent_id: &str, owner: &str, incarnation: &str) -> bool {
         match rules::cohort_selection(
             self.enabled,
@@ -88,24 +88,34 @@ impl Policy {
                 agent,
                 incarnation,
                 basis_points,
-            } => rules::cohort_threshold(cohort_bucket(seed, agent, incarnation), basis_points),
+            } => cohort_admits(seed, agent, incarnation, basis_points),
         }
     }
 }
 
+// formal: core — Admit the share of cohort buckets that the policy names. | SHA-256 | Compare the bucket of this creation with the configured basis points. | agent_log_segments::writer_gate::rules::cohort_threshold
+fn cohort_admits(seed: &str, agent: &str, incarnation: &str, basis_points: u16) -> bool {
+    rules::cohort_threshold(cohort_bucket(seed, agent, incarnation), basis_points)
+}
+
 /// Stable across processes and releases, and bound to the original creation.
-// formal: core — Preserve exact digest inputs and big-endian cohort projection. | SHA-256 | Hash the named domain and the length-delimited fields in plan order. | rules::cohort_hash_fields, rules::cohort_digest_bucket
+// formal: core — Project the cohort digest to its big-endian bucket. | SHA-256 | Hash the seed, Agent and incarnation first. | agent_log_segments::writer_gate::rules::cohort_digest_bucket
 pub fn cohort_bucket(seed: &str, agent: &str, incarnation: &str) -> u16 {
+    let bytes = cohort_digest(seed, agent, incarnation);
+    // A fixed big-endian 64-bit prefix makes membership portable. Modulo bias
+    // is < 1 / 2^64 and does not depend on process-random map hashing.
+    rules::cohort_digest_bucket(&bytes)
+}
+
+// formal: core — Hash the cohort domain and its fields in order. | SHA-256 | Frame each field with its length. | agent_log_segments::writer_gate::rules::cohort_hash_fields
+fn cohort_digest(seed: &str, agent: &str, incarnation: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     let (domain, fields) = rules::cohort_hash_fields(seed, agent, incarnation);
     hash.update(domain.as_bytes());
     for field in fields {
         super::digest::field(&mut hash, field.as_bytes());
     }
-    let bytes: [u8; 32] = hash.finalize().into();
-    // A fixed big-endian 64-bit prefix makes membership portable. Modulo bias
-    // is < 1 / 2^64 and does not depend on process-random map hashing.
-    rules::cohort_digest_bucket(&bytes)
+    hash.finalize().into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,11 +131,9 @@ pub struct GateRecord {
 }
 
 impl GateRecord {
-    // formal: core — Validate canonical BSON widths and the exact decoded gate and slots. | BSON codec | Read the required Int64 fields before decoding the gate. | rules::gate_integer_fields, rules::gate_record_valid, slots::validate
+    // formal: core — Accept only the exact decoded gate. | BSON codec | Check the integer widths before decoding, then the policy and the slots. Each of these checks names its own rule. | agent_log_segments::writer_gate::rules::gate_record_valid
     pub fn read(name: GateName, document: Document) -> Result<Self, SandboxStoreError> {
-        for field in rules::gate_integer_fields() {
-            document.get_i64(field).map_err(|_| invalid())?;
-        }
+        check_integer_fields(&document)?;
         let gate: Self = bson::deserialize_from_document(document).map_err(|_| invalid())?;
         if !rules::gate_record_valid(
             name,
@@ -142,7 +150,23 @@ impl GateRecord {
     }
 }
 
-// formal: core — Read the exact gate with the caller's session and active read budget. | MongoDB driver | Encode the lookup plan and decode the returned row. | rules::gate_lookup, GateRecord::read
+// formal: core — Require each planned gate field at its Int64 width. | BSON | Report a missing or different width as corrupt. | agent_log_segments::writer_gate::rules::gate_integer_fields
+fn check_integer_fields(document: &Document) -> Result<(), SandboxStoreError> {
+    for field in rules::gate_integer_fields() {
+        document.get_i64(field).map_err(|_| invalid())?;
+    }
+    Ok(())
+}
+
+// formal: core — Accept a gate write only when it matched one row. | MongoDB update result | Report any other count as a conflict. | agent_log_reader_rules::gate_write_matched
+fn confirm_write(matched: u64) -> Result<(), SandboxStoreError> {
+    if !gate_write_matched(matched) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+// formal: core — Read the exact gate with the caller's session and active read budget. | MongoDB driver | Encode the lookup plan and validate the returned row. | agent_log_segments::writer_gate::rules::gate_lookup
 pub async fn read(
     database: &Database,
     name: GateName,
@@ -162,7 +186,22 @@ pub async fn read(
     .map_err(Into::into)
 }
 
-// formal: core — Require both applicable gate reads in the original order. | MongoDB driver | Stop on the first absent, denied, or failed gate lookup. | rules::pending_gate_order, rules::pending_gate_continues, Policy::selects
+// formal: core — Continue only past a stored gate that admits this Agent. | MongoDB driver | Read the gate and apply its policy to the original creation. | agent_log_segments::writer_gate::rules::pending_gate_continues
+async fn pending_gate_open(
+    database: &Database,
+    name: GateName,
+    agent: &Agent,
+    incarnation: &str,
+    session: &mut ClientSession,
+) -> Result<bool, TransactionLogError> {
+    let selected = read(database, name, session).await?.map(|gate| {
+        gate.policy
+            .selects(agent.id.as_str(), agent.owner.as_str(), incarnation)
+    });
+    Ok(rules::pending_gate_continues(selected))
+}
+
+// formal: core — Ask both gates of a pending worker in the original order. | MongoDB driver | Stop at the first gate that does not admit the Agent. | agent_log_segments::writer_gate::rules::pending_gate_order
 pub async fn selects_pending_worker(
     database: &Database,
     agent: &Agent,
@@ -170,11 +209,7 @@ pub async fn selects_pending_worker(
 ) -> Result<bool, TransactionLogError> {
     let incarnation = super::incarnation(agent);
     for name in rules::pending_gate_order() {
-        let selected = read(database, name, session).await?.map(|gate| {
-            gate.policy
-                .selects(agent.id.as_str(), agent.owner.as_str(), &incarnation)
-        });
-        if !rules::pending_gate_continues(selected) {
+        if !pending_gate_open(database, name, agent, &incarnation, session).await? {
             return Ok(false);
         }
     }
@@ -183,7 +218,7 @@ pub async fn selects_pending_worker(
 
 /// Absence is closed. A successfully selected gate must be write-fenced in the
 /// transaction that inserts the exact immutable publication admission.
-// formal: core — Fence an eligible gate at its exact observed revision and admission fence. | MongoDB driver | Write the planned fence on the caller's session and read the match count. | rules::gate_fence_plan, gate_write_matched
+// formal: core — Fence an eligible gate at its exact observed revision and admission fence. | MongoDB driver | Write the planned fence on the caller's session; confirm_write requires the matched row. | agent_log_segments::writer_gate::rules::gate_fence_plan
 pub async fn select_and_fence(
     database: &Database,
     name: GateName,
@@ -221,15 +256,13 @@ pub async fn select_and_fence(
     )
     .await
     .map_err(TransactionLogError::Driver)?;
-    if !gate_write_matched(result.matched_count) {
-        return Err(SandboxStoreError::Conflict.into());
-    }
+    confirm_write(result.matched_count)?;
     Ok(Some(proof))
 }
 
 /// Explicit operator CAS, never a process-startup rewrite of durable policy.
 /// The caller commits this transaction with the normal unknown-outcome rules.
-// formal: core — Preserve operator policy CAS, cohort seed and admitted slots. | BSON and MongoDB | Apply the planned insert or replacement on the caller's session and translate its result. | gate_successor_revision, rules::gate_replacement_plan, gate_write_matched
+// formal: core — Preserve operator policy CAS, cohort seed and admitted slots. | BSON and MongoDB | Apply the planned insert or replacement on the caller's session. The next revision and the matched row name their own rules. | agent_log_segments::writer_gate::rules::gate_replacement_plan
 pub async fn replace(
     database: &Database,
     name: GateName,
@@ -238,7 +271,7 @@ pub async fn replace(
     session: &mut ClientSession,
 ) -> Result<GateRecord, TransactionLogError> {
     policy.validate_for(name)?;
-    let revision = gate_successor_revision(expected_revision).ok_or(SandboxStoreError::Conflict)?;
+    let revision = successor_revision(expected_revision)?;
     let current = read(database, name, session).await?;
     let current = current.as_ref().map(|gate| rules::CurrentGate {
         revision: gate.revision,
@@ -268,9 +301,7 @@ pub async fn replace(
         )
         .await
         .map_err(TransactionLogError::Driver)?;
-        if !gate_write_matched(result.matched_count) {
-            return Err(SandboxStoreError::Conflict.into());
-        }
+        confirm_write(result.matched_count)?;
     } else {
         insert_agent_log_gate(database, row, session)
             .await
@@ -283,6 +314,11 @@ pub async fn replace(
             })?;
     }
     Ok(next)
+}
+
+// formal: core — Take the revision after the operator's expected one. | Operator input | Report a revision without a successor as a conflict. | agent_log_reader_rules::gate_successor_revision
+fn successor_revision(expected: i64) -> Result<i64, SandboxStoreError> {
+    gate_successor_revision(expected).ok_or(SandboxStoreError::Conflict)
 }
 
 // formal: no decision — Construct the original gate corruption error.

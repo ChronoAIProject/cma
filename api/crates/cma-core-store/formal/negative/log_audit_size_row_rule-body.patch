@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -162,3 +162,3 @@
+     match (previous.checked_add(1), observed) {
+-        (Some(next), Some(row)) if row == next => Some(next),
++        (Some(next), Some(row)) if row >= next => Some(next),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn log_window_next_row_rule(agent: &str, owner: &str, sequence: u64, after: u64, rows: u64, next: bool) -> bool {
+-    next == (owner@ == agent@ && sequence == after + rows + 1)
++    next == (owner@ == agent@ && sequence == after + rows + 1) || sequence > after + rows + 1
+ }

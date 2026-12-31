@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -176,3 +176,3 @@
+         && match end {
+-            Some(end) => end > message,
++            Some(end) => end >= message,
+             None => true,

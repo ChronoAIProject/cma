@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -142,3 +142,3 @@
+ pub fn reads_latest(through: u64) -> bool {
+-    through > 0
++    through > 1
+ }

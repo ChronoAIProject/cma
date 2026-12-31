@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/rules_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    asks == (adoption is None && capacity is Normal)
++    adoption is None && capacity is Normal ==> asks
+ }

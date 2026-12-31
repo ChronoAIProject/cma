@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules_spec.rs
++++ b/src/agent_log_segments/current_publication/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn publication_source_rule(format: PointFormat, segmented: bool) -> bool {
+-    segmented == (format is Segmented)
++    (format is Segmented) ==> segmented
+ }

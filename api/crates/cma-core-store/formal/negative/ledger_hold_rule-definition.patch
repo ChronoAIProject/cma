@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_progress/rules_spec.rs
++++ b/src/ledger_collection_progress/rules_spec.rs
+@@ -55,3 +55,3 @@
+         (HoldStep::Kept, Some(current)) => equal.ensures((current, initial), true),
+-        (HoldStep::Conflict, Some(current)) => equal.ensures((current, initial), false),
++        (HoldStep::Conflict, Some(_)) => true,
+         _ => false,

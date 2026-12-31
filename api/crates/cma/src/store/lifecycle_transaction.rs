@@ -27,7 +27,6 @@ use super::agent_log::{read_entry, scan_complete_log_with_session};
 use super::agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError};
 use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use super::agents::{agent_replacement_fields, read_agent};
-use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::{
     append_in_transaction, reconcile_event_with_snapshot_session, TransactionEventError,
 };
@@ -36,6 +35,7 @@ use super::sandbox_mongo::{
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 #[derive(Clone)]
 pub(super) struct LifecycleReceipt {

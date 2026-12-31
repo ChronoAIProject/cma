@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn publication_lineage_rule(current: &Lineage, next: &Lineage, same: bool) -> bool {
+-    same == lineage_kept(current, next)
++    lineage_kept(current, next) ==> same
+ }

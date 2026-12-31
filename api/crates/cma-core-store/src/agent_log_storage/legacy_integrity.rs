@@ -8,7 +8,9 @@ use mongodb::{
 };
 
 pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
-use super::legacy_integrity_rules::{after_head, encoded_byte_count, quarantine_write};
+use super::legacy_integrity_rules::{
+    after_head, encoded_byte_count, integrity_hash, quarantine_write, HashRefusal, StoredHash,
+};
 pub use super::legacy_integrity_rules::{LegacyQuarantine, QUARANTINE_FIELD};
 use crate::agent_log_reader_rules::supports_legacy_integrity;
 pub use crate::agent_log_reader_rules::INTEGRITY_FORMAT;
@@ -27,7 +29,7 @@ pub struct LogIntegrity {
 }
 
 impl LogIntegrity {
-    // formal: blocked — Serialize the original signed BSON fields and checkpoint in order. | BSON and Serde | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+    // formal: blocked — Serialize the original signed BSON fields and checkpoint in order. | BSON and Serde | The boundary case compares every encoded field. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
     pub fn to_document(&self) -> Result<Document, SandboxStoreError> {
         Ok(doc! {
             "format": INTEGRITY_FORMAT,
@@ -60,7 +62,7 @@ impl LogIntegrity {
     }
 }
 
-// formal: core — Decode the versioned record in the original refusal order. | BSON and domain checkpoint | Decode the fields in order and convert the byte count through the checked rule. | legacy_integrity_rules::encoded_byte_count
+// formal: core — Decode the versioned record in the original refusal order. | BSON and domain checkpoint | Decode the fields in order and convert the byte count through the checked rule. | agent_log_storage::legacy_integrity_rules::encoded_byte_count
 pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, SandboxStoreError> {
     let Some(value) = document.get(INTEGRITY_FIELD) else {
         return Ok(None);
@@ -112,40 +114,44 @@ pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, Sand
     }))
 }
 
-// formal: blocked — Read the signed 64-bit BSON field and preserve the driver error text. | BSON | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+// formal: blocked — Read the signed 64-bit BSON field and preserve the driver error text. | BSON | The boundary case checks the width and the error text. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 fn i64_value(document: &Document, field: &str) -> Result<i64, SandboxStoreError> {
     document
         .get_i64(field)
         .map_err(|error| SandboxStoreError::Corrupt(format!("{field}: {error}")))
 }
 
-// formal: core — Parse the original generic binary field or report its stored-shape error. | BSON boundary | Read the subtype and length from the BSON value. | rules::segment_digest_shape
+// formal: core — Read a complete generic digest or report why the field is none. | BSON boundary | Name the field in the error of each refusal. | agent_log_storage::legacy_integrity_rules::integrity_hash
 fn hash_value(
     document: &Document,
     field: &str,
 ) -> Result<[u8; INTEGRITY_HASH_BYTES], SandboxStoreError> {
-    let value = document
-        .get(field)
-        .ok_or_else(|| SandboxStoreError::Corrupt(format!("missing integrity field {field}")))?;
-    let Bson::Binary(binary) = value else {
-        return Err(SandboxStoreError::Corrupt(format!(
-            "integrity field {field} is not binary"
-        )));
-    };
-    if !crate::rules::segment_digest_shape(
-        binary.subtype == mongodb::bson::spec::BinarySubtype::Generic,
-        binary.bytes.len(),
-    ) {
-        return Err(SandboxStoreError::Corrupt(format!(
-            "integrity field {field} has invalid length"
-        )));
-    }
+    let hash = integrity_hash(stored_hash(document.get(field))).map_err(|refusal| {
+        SandboxStoreError::Corrupt(match refusal {
+            HashRefusal::Missing => format!("missing integrity field {field}"),
+            HashRefusal::NotBinary => format!("integrity field {field} is not binary"),
+            HashRefusal::Shape => format!("integrity field {field} has invalid length"),
+        })
+    })?;
     let mut output = [0_u8; INTEGRITY_HASH_BYTES];
-    output.copy_from_slice(&binary.bytes);
+    output.copy_from_slice(hash);
     Ok(output)
 }
 
-// formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+// formal: blocked — Name the stored hash by its BSON type and subtype. | BSON value type | Decided by integrity_hash from this view. | agent_log_bson_views::a_stored_hash_keeps_its_type_subtype_and_bytes
+#[doc(hidden)]
+pub fn stored_hash(stored: Option<&Bson>) -> StoredHash<'_> {
+    match stored {
+        None => StoredHash::Missing,
+        Some(Bson::Binary(binary)) => StoredHash::Binary {
+            generic: binary.subtype == mongodb::bson::spec::BinarySubtype::Generic,
+            bytes: &binary.bytes,
+        },
+        Some(_) => StoredHash::Other,
+    }
+}
+
+// formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | The domain checkpoint validates itself. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, SandboxStoreError> {
     let checkpoint: AgentLogCheckpoint = mongodb::bson::deserialize_from_document(document.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -155,7 +161,7 @@ pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, Sandbox
 
 /// Match only later rows for a captured nonempty log. An empty log must
 /// establish absence of every row belonging to the Agent.
-// formal: core — Encode the identity and optional strict BSON bound. | BSON | Encode the resolved query fields. | legacy_integrity_rules::after_head
+// formal: core — Encode the identity and optional strict BSON bound. | BSON | Encode the resolved query fields. | agent_log_storage::legacy_integrity_rules::after_head
 pub fn legacy_after_head_filter(agent_id: &str, head: Option<i64>) -> Document {
     encode_after_head(after_head(agent_id, head))
 }
@@ -170,7 +176,7 @@ pub(super) fn encode_after_head(plan: super::legacy_integrity_rules::AfterHead<'
 }
 
 /// Persist invalidation for the observed incarnation outside the failed transaction.
-// formal: core — Use the original monotonic fence and majority write. | MongoDB driver | Encode the exact filter and payload. | legacy_integrity_rules::quarantine_write
+// formal: core — Use the original monotonic fence and majority write. | MongoDB driver | Encode the exact filter and payload. | agent_log_storage::legacy_integrity_rules::quarantine_write
 pub async fn write_legacy_quarantine(
     agents: &Collection<Document>,
     observed: LegacyQuarantine<'_>,

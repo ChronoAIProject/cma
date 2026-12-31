@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -313,3 +313,3 @@
+ pub fn audit_mode(commands: usize) -> AuditMode {
+-    if commands == 1 {
++    if commands <= 1 {
+         AuditMode::Single

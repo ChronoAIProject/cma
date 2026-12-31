@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules.rs
++++ b/src/agent_log_storage/recovery_rules.rs
+@@ -50,3 +50,3 @@
+ pub fn confirms_head<R>(successor: Option<&R>) -> bool {
+-    successor.is_none()
++    successor.is_some()
+ }

@@ -360,7 +360,7 @@ async fn large_active_unit_and_oversized_sealed_point_refuse_before_payload_down
     let (bytes, writes, source, commands) = trace.finish();
     assert_eq!(writes, 0);
     assert!(
-        bytes < capture::preview_budget::MAX_SOURCE_BYTES,
+        bytes < cma_core_store::agent_log_segments::preview_budget::MAX_SOURCE_BYTES,
         "aggregate download exceeded budget: {bytes}"
     );
     eprintln!("cumulative source_reads={source} all_commands={commands} reply_bytes={bytes}");

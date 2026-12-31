@@ -1,16 +1,19 @@
 //! Materialize certified transcript content at its existing watermark.
 use layer2_core::sandbox::{
-    store::SandboxStoreError, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
-    AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome,
+    store::SandboxStoreError, AgentLogEntry, AgentLogTurnFacts, AgentTranscriptMessage,
+    AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome,
 };
 
 pub mod header;
 pub mod messages;
 pub mod rules;
 
+use super::event_views::{
+    owner_text, recorded_end, transcript_event, turn_end, turn_metadata, turn_start,
+};
 use crate::agent_log_reader_rules::bounded_read_bytes;
-use header::{source_index, start_matches, terminal_matches, visibility, End, Ending, Start};
-use messages::{message_action, message_bytes, MessageAction, TranscriptEvent};
+use header::{source_index, start_matches, terminal_matches, visibility, Start};
+use messages::{message_action, message_bytes, MessageAction};
 
 pub struct TranscriptHeaderRequest<'a> {
     facts: &'a AgentLogTurnFacts,
@@ -50,14 +53,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
         let Self { facts, owner, .. } = self;
         let positions: Vec<_> = rows.iter().map(|row| row.seq).collect();
         let start = &rows[source_index(&positions, facts.turn_sequence).ok_or_else(corrupt)?];
-        let AgentLogKind::TurnStarted {
-            turn_sequence,
-            origin_key,
-            model,
-        } = &start.kind
-        else {
-            return Err(corrupt());
-        };
+        let started = turn_start(start).ok_or_else(corrupt)?;
         if !start_matches(
             Start {
                 sequence: facts.turn_sequence,
@@ -65,19 +61,12 @@ impl<'a> TranscriptHeaderRequest<'a> {
                 origin: facts.origin_key.as_deref(),
                 model: facts.model.as_deref(),
             },
-            Start {
-                sequence: *turn_sequence,
-                at: &start.appended_at,
-                origin: origin_key.as_deref(),
-                model: model.as_deref(),
-            },
+            started,
         ) {
             return Err(corrupt());
         }
         let owner_row = &rows[source_index(&positions, owner).ok_or_else(corrupt)?];
-        let AgentLogKind::OwnerMessage { content } = &owner_row.kind else {
-            return Err(corrupt());
-        };
+        let content = owner_text(&owner_row.kind).ok_or_else(corrupt)?;
         let visible = visibility(
             facts.metadata_sequence,
             facts.end_sequence,
@@ -88,14 +77,8 @@ impl<'a> TranscriptHeaderRequest<'a> {
         let mut metadata = Default::default();
         if let Some(seq) = facts.metadata_sequence {
             let row = &rows[source_index(&positions, seq).ok_or_else(corrupt)?];
-            let AgentLogKind::TurnMetadataSet {
-                turn_sequence,
-                metadata: value,
-            } = &row.kind
-            else {
-                return Err(corrupt());
-            };
-            if !header::metadata_matches(facts.turn_sequence, *turn_sequence) {
+            let (turn_sequence, value) = turn_metadata(&row.kind).ok_or_else(corrupt)?;
+            if !header::metadata_matches(facts.turn_sequence, turn_sequence) {
                 return Err(corrupt());
             }
             if visible.metadata {
@@ -118,13 +101,13 @@ impl<'a> TranscriptHeaderRequest<'a> {
             turn_sequence: facts.turn_sequence,
             started_at: facts.started_at.clone(),
             origin_key: facts.origin_key.clone(),
-            owner_message: content.clone(),
+            owner_message: content.to_owned(),
             agent_messages: vec![],
             messages: if visible.echo_owner {
                 vec![AgentTranscriptMessage {
                     sequence: owner_row.seq,
                     role: AgentTranscriptRole::Owner,
-                    content: content.clone(),
+                    content: content.to_owned(),
                     appended_at: owner_row.appended_at.clone(),
                 }]
             } else {
@@ -141,43 +124,8 @@ fn validate_terminal(
     facts: &AgentLogTurnFacts,
     row: &AgentLogEntry,
 ) -> Result<(), SandboxStoreError> {
-    let (observed_turn, observed_ending) = match &row.kind {
-        AgentLogKind::TurnCompleted { turn_sequence } => (*turn_sequence, Ending::Completed),
-        AgentLogKind::TurnFailed {
-            turn_sequence,
-            failure,
-        } => (
-            *turn_sequence,
-            Ending::Failed {
-                class: &failure.class,
-                detail: &failure.detail,
-            },
-        ),
-        AgentLogKind::TurnInterrupted { turn_sequence } => (*turn_sequence, Ending::Interrupted),
-        _ => return Err(corrupt()),
-    };
-    let expected = match &facts.outcome {
-        AgentTurnOutcome::Completed { at } => End {
-            at,
-            ending: Ending::Completed,
-        },
-        AgentTurnOutcome::Failed { at, failure } => End {
-            at,
-            ending: Ending::Failed {
-                class: &failure.class,
-                detail: &failure.detail,
-            },
-        },
-        AgentTurnOutcome::Interrupted { at } => End {
-            at,
-            ending: Ending::Interrupted,
-        },
-        AgentTurnOutcome::Active => return Err(corrupt()),
-    };
-    let observed = End {
-        at: &row.appended_at,
-        ending: observed_ending,
-    };
+    let (observed_turn, observed) = turn_end(row).ok_or_else(corrupt)?;
+    let expected = recorded_end(&facts.outcome).ok_or_else(corrupt)?;
     if !terminal_matches(
         facts.turn_sequence,
         observed_turn,
@@ -204,14 +152,7 @@ pub fn append(
     }
     let mut admitted = 0;
     for entry in entries {
-        let event = match entry.kind {
-            AgentLogKind::OwnerMessage { content } => TranscriptEvent::Owner(content),
-            AgentLogKind::AgentMessage { content } => TranscriptEvent::Agent(content),
-            AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                TranscriptEvent::Start(turn_sequence)
-            }
-            _ => TranscriptEvent::Other,
-        };
+        let event = transcript_event(entry.kind);
         let (role, content) =
             match message_action(facts.turn_sequence, facts.end_sequence, entry.seq, event) {
                 MessageAction::Owner(content) => (AgentTranscriptRole::Owner, content),

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -88,3 +88,3 @@
+ pub fn retains_row<F: FnOnce() -> bool>(selected: bool, done: F) -> bool {
+-    selected && !done()
++    selected && done()
+ }

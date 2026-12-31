@@ -1,5 +1,6 @@
 //! Retained integrity bounds and quarantine write inputs.
 
+use crate::rules::segment_digest_shape;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -77,5 +78,37 @@ pub fn quarantine_write<'a>(observation: LegacyQuarantine<'a>) -> QuarantineWrit
         format: ("format", crate::agent_log_reader_rules::INTEGRITY_FORMAT),
         reason: ("reason", "integrity_validation_failed"),
         observed: ("observed_head", observation.observed_head),
+    }
+}
+
+/// A stored hash by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoredHash<'a> {
+    Missing,
+    Binary { generic: bool, bytes: &'a [u8] },
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashRefusal {
+    Missing,
+    NotBinary,
+    Shape,
+}
+
+/// Only a complete generic digest is a hash. Each refusal keeps its own reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_integrity_hash(stored, result)))]
+pub fn integrity_hash(stored: StoredHash<'_>) -> Result<&[u8], HashRefusal> {
+    match stored {
+        StoredHash::Missing => Err(HashRefusal::Missing),
+        StoredHash::Other => Err(HashRefusal::NotBinary),
+        StoredHash::Binary { generic, bytes } => {
+            if segment_digest_shape(generic, bytes.len()) {
+                Ok(bytes)
+            } else {
+                Err(HashRefusal::Shape)
+            }
+        }
     }
 }

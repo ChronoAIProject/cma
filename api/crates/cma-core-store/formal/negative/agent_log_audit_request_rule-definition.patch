@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules_spec.rs
++++ b/src/agent_log_segments/audit/progress_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn agent_log_audit_request_rule(agent: &str, audit: &str, admitted: bool) -> bool {
+-    admitted == (1 <= agent.spec_bytes().len() <= 512 && 1 <= audit.spec_bytes().len() <= 128)
++    admitted == (1 <= agent.spec_bytes().len() <= 512 && 1 <= audit.spec_bytes().len() <= 129)
+ }

@@ -1,12 +1,15 @@
 use cma_core_store::agent_log_segments::{
-    preview_budget::{catalog_response, PreviewBudget, MAX_SOURCE_BYTES, READ_DEADLINE},
+    preview_budget::{
+        catalog_response, PreviewBudget, PreviewRows, MAX_SOURCE_BYTES, READ_DEADLINE,
+    },
     read_observation::{ReadObservation, ReadPort},
     TransactionLogError,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
-    ClientSession, Database, SessionCursor,
+    options::ClientOptions,
+    Client, ClientSession, Database, SessionCursor,
 };
 use std::future::{ready, Future, IntoFuture};
 
@@ -138,4 +141,44 @@ async fn preview_keeps_raw_and_catalog_charges_before_refusal() {
         ))
     ));
     assert_eq!((budget.reads, budget.bytes), (2, MAX_SOURCE_BYTES + 2));
+}
+
+#[tokio::test]
+async fn an_unanswered_preview_read_charges_nothing() {
+    let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    options.server_selection_timeout = Some(std::time::Duration::from_millis(20));
+    let database = Client::with_options(options).unwrap().database("cma");
+    let mut session = database.client().start_session().await.unwrap();
+    let rows = database.collection::<Document>("rows");
+    let row = || doc! {"_id": "row"};
+    let mut budget = PreviewBudget::<UnusedReadPort>::new();
+    let driver = |failed: Option<TransactionLogError>| {
+        assert!(matches!(failed, Some(TransactionLogError::Driver(_))));
+    };
+    driver(
+        budget
+            .document(&rows, row(), None, &mut session)
+            .await
+            .err(),
+    );
+    driver(
+        budget
+            .raw_at_offset(&rows, row(), None, 1, &mut session)
+            .await
+            .err(),
+    );
+    driver(
+        budget
+            .preceding_log_row(&rows, row(), &mut session)
+            .await
+            .err(),
+    );
+    let mut scan = PreviewRows::new(rows.clone(), row(), 1);
+    driver(scan.next(&mut session, &mut budget).await.err());
+    assert_eq!((budget.reads, budget.bytes), (0, 0));
+    let mut finished = PreviewRows::new(rows, row(), 0);
+    assert!(matches!(
+        finished.next(&mut session, &mut budget).await,
+        Ok(None)
+    ));
 }

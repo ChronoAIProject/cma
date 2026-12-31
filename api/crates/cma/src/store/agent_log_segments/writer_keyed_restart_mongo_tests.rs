@@ -116,8 +116,8 @@ async fn unknown_without_receipt_survives_restart_and_later_head_without_replan(
     // preserve the unresolved keyed fence, even when its own receipt commits.
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let prepared = f.prepared(&scope);
-    let aggregate = update(&prepared);
+    let prepared = f.prepared(&mut scope, None).await;
+    let aggregate = update(&f);
     succeeded(persist(&f.store, &mut scope, prepared, aggregate).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,

@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -159,3 +159,2 @@
+         && change.worktree.0 == change.worktree.1
+-        && change.status.0 != change.status.1
+         && equal(change.conversation.0, change.conversation.1)
