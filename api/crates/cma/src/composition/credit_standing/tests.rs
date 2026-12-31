@@ -83,6 +83,7 @@ fn answer(revision: u64, state: &str, reason: &str) -> Value {
         "funding_state": state,
         "reason_code": reason,
         "standing_revision": revision.to_string(),
+        "restricted_since_revision": (state == "restricted").then(|| revision.to_string()),
         "observed_at_ms": observed.to_string(),
         "valid_until_ms": (observed + 60_000).to_string(),
         "low": state == "restricted",
@@ -200,6 +201,7 @@ async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown()
             id: "fixture-standing-8".into(),
             owner: payer.clone(),
             revision: 8,
+            restricted_since_revision: None,
         })
         .await
         .unwrap();
@@ -214,10 +216,10 @@ async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown()
         .preflight(&payer, CreditStart::Ordinary)
         .await
         .unwrap();
-    assert_eq!(obsolete.read, CreditRead::Cached);
+    assert_eq!(obsolete.read, CreditRead::Unknown);
     assert_eq!(
         read_admission(&f.replica, &payer, &obsolete).await,
-        CreditAdmission::Unavailable
+        CreditAdmission::Allowed
     );
 
     f.peer.respond(StatusCode::SERVICE_UNAVAILABLE, Value::Null);
@@ -226,7 +228,7 @@ async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown()
         assert_eq!(unknown.read, CreditRead::Unknown);
         assert_eq!(
             read_admission(&f.replica, &payer, &unknown).await,
-            CreditAdmission::Unavailable
+            CreditAdmission::Allowed
         );
     }
     assert!(f
@@ -357,6 +359,7 @@ async fn account_deletion_excludes_an_in_flight_standing_answer_and_later_hint()
             id: "fixture-standing-8".into(),
             owner: payer,
             revision: 8,
+            restricted_since_revision: None,
         })
         .await
         .unwrap();
@@ -382,6 +385,7 @@ async fn paced_usage_keeps_the_cursor_when_a_low_owner_page_is_empty() {
     let now = clock().unwrap();
     let low = StandingEvidence {
         revision: 7,
+        restricted_since_revision: None,
         observed_at_ms: now,
         valid_until_ms: now + 300_000,
         state: CreditState::Normal,
@@ -441,6 +445,7 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(restricted.restricted_since_revision, Some(7));
     let stop_clock_ms = restricted.observed_at_ms + 1_000;
     let target = CreditStopTarget {
         sandbox: layer2_core::SandboxId("fixture-sandbox".into()),
@@ -449,6 +454,15 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
         action: CreditStopAction::Pause,
     };
     let mut session = snapshot(&f.standing).await;
+    let different_episode = CreditObservation {
+        restricted_since_revision: Some(6),
+        ..restricted
+    };
+    assert!(!f
+        .standing
+        .fence_credit_stop_in_session(&mut session, &payer, different_episode, &target, stop_clock_ms)
+        .await
+        .unwrap());
     assert!(f
         .standing
         .fence_credit_stop_in_session(&mut session, &payer, restricted, &target, stop_clock_ms)

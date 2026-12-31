@@ -116,7 +116,7 @@ impl CreditStanding {
         }
         // A rejected response supplies no fresh evidence.
         let standing = store.read(payer.as_str()).await.map_err(driver)?;
-        Ok(Some(StandingRead::Cached(standing)))
+        Ok(Some(StandingRead::Unknown(standing)))
     }
 }
 
@@ -251,6 +251,7 @@ impl OwnerCreditStanding for CreditStanding {
 fn observation(answer: StandingEvidence) -> CreditObservation {
     CreditObservation {
         revision: answer.revision,
+        restricted_since_revision: answer.restricted_since_revision,
         observed_at_ms: answer.observed_at_ms,
         valid_until_ms: answer.valid_until_ms,
     }

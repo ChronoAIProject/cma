@@ -46,6 +46,7 @@ pub struct CreditStandingHint {
     pub id: String,
     pub owner: SubjectId,
     pub revision: u64,
+    pub restricted_since_revision: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -223,10 +224,20 @@ fn credit_hint(
     let revision = u64::try_from(revision)
         .ok()
         .filter(|revision| *revision > 0)?;
+    // The episode is advisory on a delivery. The standing read authorizes any action.
+    let restricted_since_revision = data
+        .get("restricted_since_revision")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|decimal| {
+            let episode: u64 = decimal.parse().ok()?;
+            (episode > 0 && episode <= revision && episode.to_string() == decimal)
+                .then_some(episode)
+        });
     Some(CreditStandingHint {
         id,
         owner: SubjectId::new(owner),
         revision,
+        restricted_since_revision,
     })
 }
 

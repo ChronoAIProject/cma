@@ -13,6 +13,7 @@ pub enum CreditStart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreditObservation {
     pub revision: u64,
+    pub restricted_since_revision: Option<u64>,
     pub observed_at_ms: u64,
     pub valid_until_ms: u64,
 }

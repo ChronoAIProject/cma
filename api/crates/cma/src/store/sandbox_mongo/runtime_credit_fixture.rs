@@ -51,6 +51,7 @@ impl OwnerCreditStanding for FreshRuntimeStanding {
                     u64::try_from(mongodb::bson::DateTime::now().timestamp_millis()).unwrap();
                 CreditRead::Refreshed(CreditObservation {
                     revision: 7,
+                    restricted_since_revision: None,
                     observed_at_ms,
                     valid_until_ms: observed_at_ms + 10_000,
                 })

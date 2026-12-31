@@ -330,7 +330,8 @@ async fn signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off()
         vec![CreditStandingHint {
             id: EVENT.into(),
             owner: SubjectId::new(PERSON),
-            revision: 27
+            revision: 27,
+            restricted_since_revision: None,
         }],
     );
 }
@@ -369,7 +370,8 @@ async fn credit_hint_acknowledgement_waits_for_the_write_and_retries_the_same_de
         "billing.standing_changed",
         "2026-12-24T08:00:00Z",
         serde_json::json!({
-            "user_id": PERSON, "service_id": "fixture-billing-id", "standing_revision": "41"
+            "user_id": PERSON, "service_id": "fixture-billing-id", "standing_revision": "41",
+            "restricted_since_revision": "39"
         }),
     );
 
@@ -388,6 +390,7 @@ async fn credit_hint_acknowledgement_waits_for_the_write_and_retries_the_same_de
             id: EVENT.into(),
             owner: SubjectId::new(PERSON),
             revision: 41,
+            restricted_since_revision: Some(39),
         }]
     );
     assert!(receiver.notices.rows().is_empty());
