@@ -49,6 +49,7 @@ pub mod rules;
 pub mod sandbox_colors;
 pub mod sandbox_storage;
 pub mod sandbox_transaction_validation;
+pub mod sandbox_summary_projection;
 pub mod sandbox_transactions;
 pub mod sealed_retirement_discovery;
 pub mod segment_indexed_capture;
