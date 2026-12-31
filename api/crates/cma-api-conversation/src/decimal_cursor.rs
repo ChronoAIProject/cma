@@ -28,7 +28,17 @@ pub fn parse_decimal_bytes(bytes: &[u8]) -> Option<u64> {
         let next = u128::from(parsed) * 10 + u128::from(byte - b'0');
         if next > u128::from(u64::MAX) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn decimal_never_shrinks(bytes: Seq<u8>, start: int, prefix: int)
+                    requires 0 <= start <= bytes.len(), prefix >= 0
+                    ensures decimal_value(bytes, start, prefix).is_some()
+                        ==> decimal_value(bytes, start, prefix).unwrap() >= prefix
+                    decreases bytes.len() - start
+                {
+                    if start < bytes.len() && 48 <= bytes[start] <= 57 {
+                        decimal_never_shrinks(bytes, start + 1, prefix * 10 + bytes[start] as int - 48);
+                    }
+                }
                 decimal_never_shrinks(bytes@, index as int + 1, next as int);
             }
             return None;
@@ -58,7 +68,7 @@ pub fn response_id_fields<'a>(agent: &'a str, turn: &str) -> Option<(&'a str, u6
         return None;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(bytes@.take(4) =~= seq![b'a', b'g', b't', b'_']); }
+    ::vstd::prelude::proof! { assert(bytes@.take(4) =~= seq![b'a', b'g', b't', b'_']); }
     let turn = parse_decimal(turn)?;
     if turn == 0 {
         return None;
