@@ -26,6 +26,35 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
+items = [
+    "key_expiry",
+    "key_expiry::key_expired_for_retirement",
+    "key_expiry::retirement_expiry_ceiling_ms",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the unique sealed credential Key and match retirement expiry evidence."
+items = [
+    "retirement_expiry_evidence",
+    "retirement_expiry_evidence::AcceptedExpiryIdentity",
+    "retirement_expiry_evidence::ExpiryIssuance",
+    "retirement_expiry_evidence::ExpiryTarget",
+    "retirement_expiry_evidence::ExpiryTarget::Key",
+    "retirement_expiry_evidence::ExpiryTarget::Mint",
+    "retirement_expiry_evidence::RetirementExpiryEvidence",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Accepted",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::CreatedAt",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Material",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Receipt",
+    "retirement_expiry_evidence::SealedExpiryTarget",
+    "retirement_expiry_evidence::covered_expiry_key",
+    "retirement_expiry_evidence::retirement_expiry_evidence_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when a retained Home Backup is due for expiry and classify validated orphan observations."
 items = [
     "backup_retention",
