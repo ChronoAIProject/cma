@@ -25,8 +25,9 @@ use mongodb::bson::{doc, Document};
 
 pub(in crate::store) mod adoption;
 pub(in crate::store) mod checkpoint;
-mod retirement;
-pub(in crate::store) use retirement::{plan_retirement, RetirementPublication};
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::retirement::{
+    plan_retirement, RetirementPublication,
+};
 
 pub(in crate::store) enum PublicationSource<'a> {
     Conversation,

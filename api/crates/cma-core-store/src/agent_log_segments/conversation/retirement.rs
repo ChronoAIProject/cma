@@ -1,26 +1,30 @@
 //! Single-update segmented Agent retirement publication for ordered bulk batches.
-
-use super::super::{
-    capture::{self, CapturedFormat, PrefetchedSegmentedCapture},
-    publication,
-    transaction_scope::TransactionScope,
-    writer_commit::{self, AggregateUpdate, PublicationInput},
-};
-use crate::store::{
-    agent_log_integrity::{AppendCapacity, TransactionLogError},
-    agents::agent_replacement_fields,
-    native_retirement_action::bulk_batch::RetirementWriteBatch,
-    sandbox_mongo::MongoSandboxStore,
-};
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus},
     DeterministicKeyTree,
 };
 use mongodb::bson::{doc, Bson, Document};
 
-const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
+use crate::agent_log_segments::{
+    capture::{self, CaptureScope, PrefetchedSegmentedCapture},
+    publication,
+    writer_commit::{
+        self, rules::adoption_fits, AggregateUpdate, PublicationBatch, PublicationInput,
+        PublicationStore,
+    },
+    writer_plan::AppendCapacity,
+    TransactionLogError,
+};
 
-pub(in crate::store) struct RetirementPublication<'a> {
+#[doc(hidden)]
+pub mod rules;
+use rules::{
+    retirement_closes, retirement_condition, retirement_fence, retirement_settlement, ClosingEntry,
+    FenceRefusal, RetirementFacts, RetirementSettlement, StoredLease,
+};
+
+/// One retired Agent, its last log entries and the lease of the operation that retires it.
+pub struct RetirementPublication<'a> {
     pub current: &'a Agent,
     pub next: &'a Agent,
     pub logs: &'a [AgentLogEntry],
@@ -30,14 +34,15 @@ pub(in crate::store) struct RetirementPublication<'a> {
 /// Prepare and queue a segmented Agent retirement onto the caller's ordered
 /// `bulk_write` batch, merging lease preemption, aggregate deletion, and
 /// optional `agent_settled_operation` into ONE `agents.update_one`.
-pub(in crate::store) async fn plan_retirement(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
+// formal: core — Refuse a second retirement, take the next fence and queue the closing publication against the read row. | MongoDB driver, BSON and typed equality | The caller's transaction runs the batch, and the writer guards the Agent row itself. Also decided by agent_log_segments::conversation::retirement::rules::retirement_fence, agent_log_segments::conversation::retirement::rules::retirement_condition, agent_log_segments::conversation::retirement::rules::retirement_settlement, agent_log_segments::writer_commit::rules::adoption_fits. | agent_log_segments::conversation::retirement::rules::retirement_closes
+pub async fn plan_retirement<S: PublicationStore>(
+    store: &S,
+    scope: &mut impl CaptureScope<Identity = S::Identity>,
     retirement: RetirementPublication<'_>,
     agent_row: &Document,
     prefetched: Option<PrefetchedSegmentedCapture>,
     include_settlement: bool,
-    batch: &mut RetirementWriteBatch,
+    batch: &mut impl PublicationBatch,
 ) -> Result<(u64, u64), TransactionLogError> {
     let RetirementPublication {
         current,
@@ -45,47 +50,34 @@ pub(in crate::store) async fn plan_retirement(
         logs,
         mut lease,
     } = retirement;
-    let terminal = logs
-        .last()
-        .filter(|entry| {
-            entry.agent_id == current.id
-                && entry.seq == next.conversation.last_seq
-                && matches!(entry.kind, AgentLogKind::Deleted)
-        })
-        .ok_or(SandboxStoreError::Conflict)?;
-    if next.status != AgentStatus::Deleted || next.conversation.active_turn.is_some() {
+    let terminal = logs.last();
+    let op_id = lease.get_str("op_id").ok().map(str::to_owned);
+    let facts = RetirementFacts {
+        entry: terminal.map(|entry| ClosingEntry {
+            own: entry.agent_id == current.id,
+            last: entry.seq == next.conversation.last_seq,
+            deletion: matches!(entry.kind, AgentLogKind::Deleted),
+        }),
+        deleted: next.status == AgentStatus::Deleted,
+        active_turn: next.conversation.active_turn.is_some(),
+        operation: op_id.as_ref().map(|id| id.as_bytes()),
+        stored_status: agent_row.get_str("status").ok(),
+    };
+    let (true, Some(terminal), Some(op_id)) = (retirement_closes(facts), terminal, op_id) else {
         return Err(SandboxStoreError::Conflict.into());
-    }
-    let op_id = lease
-        .get_str("op_id")
-        .ok()
-        .filter(|id| !id.is_empty())
-        .ok_or(SandboxStoreError::Conflict)?
-        .to_owned();
-    if agent_row
-        .get_str("status")
-        .is_ok_and(|status| TERMINAL_STATUSES.contains(&status))
-    {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    let current_fence = stored_fence(agent_row)?;
-    let next_fence_i64 = current_fence
-        .unwrap_or_default()
-        .checked_add(1)
-        .ok_or_else(|| {
-            SandboxStoreError::Corrupt("op_fence exceeds the BSON integer range".into())
-        })?;
-    let fence = u64::try_from(next_fence_i64)
+    };
+    let fence = retirement_fence(stored_lease(agent_row)).map_err(refused_fence)?;
+    let next_fence = u64::try_from(fence.next)
         .map_err(|_| SandboxStoreError::Corrupt("invalid op_fence".into()))?;
 
     let captured =
         capture::capture_transaction_segmented_row(store, current, agent_row, prefetched, scope)
             .await?;
-    if captured.format() != CapturedFormat::Segmented {
+    if !adoption_fits::<()>(captured.format(), None) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let operation = publication::PublicationIdentity {
-        key: DeterministicKeyTree::new(current.id.as_str(), &op_id, fence)
+        key: DeterministicKeyTree::new(current.id.as_str(), &op_id, next_fence)
             .supervisor_operation_key("agent_retirement_log")
             .as_str()
             .to_owned(),
@@ -114,24 +106,30 @@ pub(in crate::store) async fn plan_retirement(
     )
     .await?;
 
-    lease.insert("op_fence", next_fence_i64);
-    let mut fields = agent_replacement_fields(next)?;
+    lease.insert("op_fence", fence.next);
+    let mut fields = S::replacement_fields(next)?;
     fields.insert("op_lease", lease);
-    if include_settlement {
-        let revision = i64::try_from(next.revision)
-            .map_err(|_| SandboxStoreError::Corrupt("Agent retirement revision overflow".into()))?;
-        fields.insert(
-            "agent_settled_operation",
-            doc! {
-                "operation_id": &op_id,
-                "op_fence": next_fence_i64,
-                "observation_generation": revision,
-            },
-        );
+    match retirement_settlement(include_settlement, next.revision) {
+        RetirementSettlement::Unasked => {}
+        RetirementSettlement::Observed(revision) => {
+            fields.insert(
+                "agent_settled_operation",
+                doc! {
+                    "operation_id": &op_id,
+                    "op_fence": fence.next,
+                    "observation_generation": revision,
+                },
+            );
+        }
+        RetirementSettlement::Overflow => {
+            let overflow = "Agent retirement revision overflow";
+            return Err(SandboxStoreError::Corrupt(overflow.into()).into());
+        }
     }
+    let condition = retirement_condition(fence.current);
     let filter = doc! {
-        "op_lease.op_fence": current_fence,
-        "status": { "$nin": TERMINAL_STATUSES },
+        condition.fence.0: condition.fence.1,
+        condition.closed.0: { "$nin": condition.closed.1.to_vec() },
     };
     writer_commit::plan_persist_writes(
         store,
@@ -140,23 +138,30 @@ pub(in crate::store) async fn plan_retirement(
         AggregateUpdate { filter, fields },
         batch,
     )?;
-    Ok((fence, terminal.seq))
+    Ok((next_fence, terminal.seq))
 }
 
-fn stored_fence(document: &Document) -> Result<Option<i64>, SandboxStoreError> {
-    match document.get("op_lease") {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::Document(lease)) => {
-            let fence = match lease.get("op_fence") {
-                Some(Bson::Int32(value)) => i64::from(*value),
-                Some(Bson::Int64(value)) => *value,
-                _ => return Err(SandboxStoreError::Corrupt("invalid stored op_fence".into())),
-            };
-            if fence < 0 {
-                return Err(SandboxStoreError::Corrupt("invalid stored op_fence".into()));
-            }
-            Ok(Some(fence))
-        }
-        _ => Err(SandboxStoreError::Corrupt("invalid stored op_lease".into())),
+/// The operation lease of the stored row, before anything is decided about it.
+// formal: blocked — Tell a missing lease, its integer fence, a lease without one and any other value apart. | BSON | The library type has no specification here. | agent_log_retirement::a_stored_lease_keeps_its_fence
+pub fn stored_lease(row: &Document) -> StoredLease {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => StoredLease::Absent,
+        Some(Bson::Document(lease)) => match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) => StoredLease::Fence(i64::from(*fence)),
+            Some(Bson::Int64(fence)) => StoredLease::Fence(*fence),
+            _ => StoredLease::Unfenced,
+        },
+        Some(_) => StoredLease::Other,
     }
+}
+
+/// The message that a refused fence has always had.
+// formal: blocked — Name each refusal of a stored fence as the store error it has always been. | layer2_core SandboxStoreError | The error type of the application has no specification here. | agent_log_retirement::a_refused_fence_keeps_its_message
+pub fn refused_fence(refusal: FenceRefusal) -> SandboxStoreError {
+    let message = match refusal {
+        FenceRefusal::InvalidFence => "invalid stored op_fence",
+        FenceRefusal::InvalidLease => "invalid stored op_lease",
+        FenceRefusal::Exhausted => "op_fence exceeds the BSON integer range",
+    };
+    SandboxStoreError::Corrupt(message.into())
 }
