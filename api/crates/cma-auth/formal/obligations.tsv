@@ -190,3 +190,6 @@ redirect_rules::redirect_query_allowed	deciding	statement	Allow no key or a sing
 redirect_rules::redirect_path_plan	deciding	statement	Keep the exact root or inspect components on a safe absolute path.	Refuse relative paths, overlong paths and percent escapes.	proof	redirect_path_plan_rule
 redirect_rules::decoded_prefill_text_allowed	deciding	statement	Require nonblank text within the scalar budget and without blocked characters.	Inspect the original decoded Unicode text.	proof	decoded_prefill_text_rule
 redirect_rules::task_prefill_encoded_tail	deciding	statement	Require the exact task-prefill prefix.	Carry the original bytes following that prefix.	proof	task_prefill_prefix_rule
+login_callback_rules::callback_provider_failure_code	deciding	statement	Keep the exact refusal code for the failing callback stage.	Distinguish discovery, token exchange and identity resolution.	proof	callback_provider_code_rule
+login_callback_rules::observe_callback_provider	deciding	statement	Preserve the original provider success or error.	On error pair the original value with the correct stage code.	proof	callback_provider_read_rule
+login_callback_rules::observe_callback_start	deciding	statement	Keep the stored or derived start only for explicit sign-in.	Use the epoch if a retained attempt cannot derive its explicit start.	proof	callback_start_observation_rule

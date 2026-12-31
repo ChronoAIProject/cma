@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -173,3 +173,3 @@
+     &&& (start is None) == (plan is Silent)
+-    &&& (plan matches ExplicitStart::Stored(time) ==> start == Some(time))
++    &&& (plan is Stored ==> start is Some)
+     &&& (plan is FromExpiry) ==> start == Some(match derived {

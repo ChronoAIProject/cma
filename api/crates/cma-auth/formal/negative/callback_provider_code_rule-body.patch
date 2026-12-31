@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -327,3 +327,3 @@
+         CallbackProviderStage::Discovery => "identity_discovery_failed",
+-        CallbackProviderStage::Exchange => "identity_token_exchange_failed",
++        CallbackProviderStage::Exchange => "identity_resolution_failed",
+         CallbackProviderStage::Identity => "identity_resolution_failed",

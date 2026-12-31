@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -342,3 +342,3 @@
+         Ok(value) => Ok(value),
+-        Err(error) => Err((callback_provider_failure_code(stage), error)),
++        Err(error) => Err((callback_provider_failure_code(CallbackProviderStage::Discovery), error)),
+     }

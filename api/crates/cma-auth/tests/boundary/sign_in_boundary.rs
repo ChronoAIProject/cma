@@ -340,3 +340,30 @@ fn callback_persistence_keeps_stage_specific_refusals() {
         Some(SubjectWriteFailed(41))
     );
 }
+
+#[test]
+fn callback_provider_failures_keep_the_original_stage_and_error() {
+    use cma_auth::login_callback_rules::{
+        callback_provider_failure_code, observe_callback_provider, CallbackProviderStage::*,
+    };
+
+    for (stage, code) in [
+        (Discovery, "identity_discovery_failed"),
+        (Exchange, "identity_token_exchange_failed"),
+        (Identity, "identity_resolution_failed"),
+    ] {
+        assert_eq!(callback_provider_failure_code(stage), code);
+        assert_eq!(observe_callback_provider::<u64, _>(stage, Err(29)), Err((code, 29)));
+        assert_eq!(observe_callback_provider::<_, u64>(stage, Ok(31)), Ok(31));
+    }
+}
+
+#[test]
+fn callback_uses_stored_or_derived_start_only_for_explicit_sign_in() {
+    use cma_auth::login_callback_rules::{observe_callback_start, ExplicitStart::*};
+
+    assert_eq!(observe_callback_start(Silent, Some(2), 0), None);
+    assert_eq!(observe_callback_start(Stored(7), Some(2), 0), Some(7));
+    assert_eq!(observe_callback_start(FromExpiry, Some(2), 0), Some(2));
+    assert_eq!(observe_callback_start(FromExpiry, None, 1), Some(1));
+}

@@ -163,4 +163,34 @@ pub fn check_callback_persistence(stage: CallbackPersistenceStage, write: Result
     assert((observed matches Some(SubjectWriteFailed(error)) ==> stage is Subject && write == Err(error)) && (observed == Some(AuditUnavailable) <==> (stage is Audit && write is Err)) && audit_pass is None && subject_pass is None && audit_fail == Some(AuditUnavailable) && subject_fail == Some(SubjectWriteFailed(41))); // checks login_callback_persistence_rule with login_callback_code_client::check_callback_persistence in sign_in_boundary::callback_persistence_keeps_stage_specific_refusals
 }
 
+pub fn check_callback_provider_code(stage: CallbackProviderStage) {
+    use CallbackProviderStage::*;
+
+    let actual = callback_provider_failure_code(stage);
+    let discovery = callback_provider_failure_code(Discovery);
+    let exchange = callback_provider_failure_code(Exchange);
+    let identity = callback_provider_failure_code(Identity);
+    assert((stage is Discovery ==> actual@ == "identity_discovery_failed"@) && discovery@ == "identity_discovery_failed"@ && exchange@ == "identity_token_exchange_failed"@ && identity@ == "identity_resolution_failed"@); // checks callback_provider_code_rule with login_callback_code_client::check_callback_provider_code in sign_in_boundary::callback_provider_failures_keep_the_original_stage_and_error
+}
+
+pub fn check_callback_provider_read(observed: Result<u64, u64>) {
+    use CallbackProviderStage::*;
+
+    let actual = observe_callback_provider(Identity, observed);
+    let success = observe_callback_provider::<u64, u64>(Discovery, Ok(31));
+    let failed = observe_callback_provider::<u64, u64>(Exchange, Err(41));
+    assert((actual matches Err((code, error)) ==> code@ == "identity_resolution_failed"@ && observed == Err(error)) && (actual matches Ok(value) ==> observed == Ok(value)) && success == Ok(31) && (failed matches Err((code, error)) && code@ == "identity_token_exchange_failed"@ && error == 41)); // checks callback_provider_read_rule with login_callback_code_client::check_callback_provider_read in sign_in_boundary::callback_provider_failures_keep_the_original_stage_and_error
+}
+
+pub fn check_callback_start(plan: ExplicitStart<u64>, derived: Option<u64>, epoch: u64) {
+    use ExplicitStart::*;
+
+    let actual = observe_callback_start(plan, derived, epoch);
+    let silent = observe_callback_start(Silent, Some(2u64), 0);
+    let stored = observe_callback_start(Stored(7u64), Some(2), 0);
+    let legacy = observe_callback_start(FromExpiry, Some(2u64), 0);
+    let defaulted = observe_callback_start(FromExpiry, None, 1u64);
+    assert((plan matches Stored(time) ==> actual == Some(time)) && silent is None && stored == Some(7) && legacy == Some(2) && defaulted == Some(1)); // checks callback_start_observation_rule with login_callback_code_client::check_callback_start in sign_in_boundary::callback_uses_stored_or_derived_start_only_for_explicit_sign_in
+}
+
 }

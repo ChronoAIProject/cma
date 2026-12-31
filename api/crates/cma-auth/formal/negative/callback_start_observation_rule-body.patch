@@ -1,0 +1,10 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -358,4 +358,4 @@
+         ExplicitStart::Stored(time) => Some(time),
+-        ExplicitStart::FromExpiry => Some(derived.unwrap_or(epoch)),
+-    }
+-}
++        ExplicitStart::FromExpiry => Some(epoch),
++    }
++}

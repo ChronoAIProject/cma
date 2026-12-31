@@ -309,3 +309,53 @@ pub fn callback_persistence_refusal<E>(
         CallbackPersistenceStage::Subject => CallbackPersistenceRefusal::SubjectWriteFailed(error),
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackProviderStage {
+    Discovery,
+    Exchange,
+    Identity,
+}
+
+// Rule — Each failed provider step keeps its existing public refusal code.
+#[cfg_attr(verus_keep_ghost, verus_spec(code =>
+    ensures callback_provider_code_rule(stage, code),
+))]
+pub fn callback_provider_failure_code(stage: CallbackProviderStage) -> &'static str {
+    match stage {
+        CallbackProviderStage::Discovery => "identity_discovery_failed",
+        CallbackProviderStage::Exchange => "identity_token_exchange_failed",
+        CallbackProviderStage::Identity => "identity_resolution_failed",
+    }
+}
+
+// Rule — Continue with the original provider result or retain its error under the exact stage code.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures callback_provider_read_rule(stage, observed, result),
+))]
+pub fn observe_callback_provider<T, E>(
+    stage: CallbackProviderStage,
+    observed: Result<T, E>,
+) -> Result<T, (&'static str, E)> {
+    match observed {
+        Ok(value) => Ok(value),
+        Err(error) => Err((callback_provider_failure_code(stage), error)),
+    }
+}
+
+// Rule — Silent callbacks have no explicit start. Legacy callbacks use their derived time or the epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(start =>
+    ensures callback_start_observation_rule(plan, derived, epoch, start),
+))]
+pub fn observe_callback_start<T>(
+    plan: ExplicitStart<T>,
+    derived: Option<T>,
+    epoch: T,
+) -> Option<T> {
+    match plan {
+        ExplicitStart::Silent => None,
+        ExplicitStart::Stored(time) => Some(time),
+        ExplicitStart::FromExpiry => Some(derived.unwrap_or(epoch)),
+    }
+}

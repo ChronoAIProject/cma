@@ -152,4 +152,30 @@ pub open spec fn login_callback_persistence_rule<E>(
     }
 }
 
+pub open spec fn callback_provider_code_rule(stage: CallbackProviderStage, code: &str) -> bool {
+    &&& (stage is Discovery) == (code@ == "identity_discovery_failed"@)
+    &&& (stage is Exchange) == (code@ == "identity_token_exchange_failed"@)
+    &&& (stage is Identity) == (code@ == "identity_resolution_failed"@)
+}
+
+pub open spec fn callback_provider_read_rule<T, E>(
+    stage: CallbackProviderStage, observed: Result<T, E>, result: Result<T, (&str, E)>,
+) -> bool {
+    match result {
+        Ok(value) => observed == Ok(value),
+        Err((code, error)) => observed == Err(error) && callback_provider_code_rule(stage, code),
+    }
+}
+
+pub open spec fn callback_start_observation_rule<T>(
+    plan: ExplicitStart<T>, derived: Option<T>, epoch: T, start: Option<T>,
+) -> bool {
+    &&& (start is None) == (plan is Silent)
+    &&& (plan matches ExplicitStart::Stored(time) ==> start == Some(time))
+    &&& (plan is FromExpiry) ==> start == Some(match derived {
+        Some(time) => time,
+        None => epoch,
+    })
+}
+
 }

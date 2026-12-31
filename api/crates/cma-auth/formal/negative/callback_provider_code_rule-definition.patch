@@ -1,0 +1,6 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -156,3 +156,2 @@
+     &&& (stage is Discovery) == (code@ == "identity_discovery_failed"@)
+-    &&& (stage is Exchange) == (code@ == "identity_token_exchange_failed"@)
+     &&& (stage is Identity) == (code@ == "identity_resolution_failed"@)

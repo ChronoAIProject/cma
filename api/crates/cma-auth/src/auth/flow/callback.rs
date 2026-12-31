@@ -2,11 +2,13 @@
 use super::*;
 use crate::login_callback_rules::{
     accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
-    callback_lifetime_seconds, callback_persistence_refusal, callback_release, callback_target,
+    callback_lifetime_seconds, callback_persistence_refusal, callback_provider_failure_code,
+    callback_release, callback_target, observe_callback_provider, observe_callback_start,
     plan_callback_cleanup, select_callback_code, select_callback_custody, select_callback_entry,
     select_callback_registration, select_callback_token, select_callback_write, CallbackCode,
     CallbackCustody, CallbackEntry, CallbackPersistenceRefusal, CallbackPersistenceStage,
-    CallbackRegistration, CallbackToken, CallbackWrite, ConsumedAttempt, ExplicitStart,
+    CallbackProviderStage, CallbackRegistration, CallbackToken, CallbackWrite, ConsumedAttempt,
+    ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -119,7 +121,8 @@ async fn callback_for_scope(
     response
 }
 
-// formal: open — Complete provider sign-in and preserve current account standing before publication. | complete_login_callback
+// Also applies the callback custody, registration, standing and persistence rules before issuing the browser cookie.
+// formal: core — Observe and apply the sign-in decisions in order and publish only after the actor-link completion. | login_callback_rules::callback_release
 async fn complete_callback(
     auth: &Arc<AuthState>,
     params: &CallbackParams,
@@ -181,12 +184,12 @@ async fn complete_callback(
         }
         CallbackCode::Exchange(code) => code,
     };
-    let metadata = match auth.metadata().await {
+    let metadata = match callback_provider_result(CallbackProviderStage::Discovery, auth.metadata().await) {
         Ok(metadata) => metadata,
-        Err(error) => return provider_failure("identity_discovery_failed", error),
+        Err(response) => return response,
     };
     let redirect_uri = format!("{}/auth/callback", public_url.trim_end_matches('/'));
-    let response = match auth
+    let sent = auth
         .http
         .post(&metadata.token_endpoint)
         .form(&[
@@ -198,14 +201,14 @@ async fn complete_callback(
             ("code_verifier", attempt.verifier.expose()),
         ])
         .send()
-        .await
-    {
+        .await;
+    let response = match callback_provider_result(CallbackProviderStage::Exchange, sent) {
         Ok(response) => response,
-        Err(error) => return provider_failure("identity_token_exchange_failed", error.to_string()),
+        Err(response) => return response,
     };
     if !crate::service_consent_rules::consent_json_status(response.status().as_u16()) {
         return provider_failure(
-            "identity_token_exchange_failed",
+            callback_provider_failure_code(CallbackProviderStage::Exchange),
             format!(
                 "identity token endpoint returned HTTP {}",
                 response.status().as_u16()
@@ -221,13 +224,17 @@ async fn complete_callback(
             expires_in: token.expires_in,
         });
     let Some(token) = select_callback_token(decoded) else {
-        return provider_failure("identity_token_exchange_failed", "invalid token response");
+        return provider_failure(
+            callback_provider_failure_code(CallbackProviderStage::Exchange),
+            "invalid token response",
+        );
     };
     let lifetime = Duration::from_secs(callback_lifetime_seconds(token.expires_in));
+    let identity = identity::resolve_subject(auth, &metadata, &token.access_token).await;
     let (subject, permission_names, profile) =
-        match identity::resolve_subject(auth, &metadata, &token.access_token).await {
+        match callback_provider_result(CallbackProviderStage::Identity, identity) {
             Ok(identity) => identity,
-            Err(error) => return provider_failure("identity_resolution_failed", error),
+            Err(response) => return response,
         };
     // Registration is decided before the subject is persisted or a browser
     // login is minted (platform spend decision 25). The caller clears the
@@ -272,16 +279,13 @@ async fn complete_callback(
         return response;
     }
     auth.note_sign_in(&subject, &profile).await;
-    let explicit_started_at = match callback_explicit_start(attempt.silent, attempt.started_at) {
-        ExplicitStart::Silent => None,
-        ExplicitStart::Stored(started_at) => Some(started_at),
-        ExplicitStart::FromExpiry => Some(
-            attempt
-                .expires_at
-                .checked_sub(ATTEMPT_LIFETIME)
-                .unwrap_or(SystemTime::UNIX_EPOCH),
-        ),
+    let start_plan = callback_explicit_start(attempt.silent, attempt.started_at);
+    let derived_start = if matches!(start_plan, ExplicitStart::FromExpiry) {
+        attempt.expires_at.checked_sub(ATTEMPT_LIFETIME)
+    } else {
+        None
     };
+    let explicit_started_at = observe_callback_start(start_plan, derived_start, SystemTime::UNIX_EPOCH);
     // Never turn a pre-authentication secret into authenticated authority.
     let browser_login = random_token();
     let completion = auth
@@ -335,6 +339,14 @@ async fn complete_callback(
         );
     }
     response
+}
+
+// formal: core — Project the original provider error and its proved public code. | login_callback_rules::observe_callback_provider
+fn callback_provider_result<T, E: ToString>(
+    stage: CallbackProviderStage,
+    observed: Result<T, E>,
+) -> Result<T, Response> {
+    observe_callback_provider(stage, observed).map_err(|(code, error)| provider_failure(code, error))
 }
 
 // formal: core — Project the proved persistence refusal into the existing HTTP response and diagnostic. | login_callback_rules::callback_persistence_refusal
