@@ -235,8 +235,26 @@ pub fn diff_total_lines<T>(files: &[(T, FileDiffCounts)]) -> Option<DiffLineCoun
     ))]
     while index < files.len() {
         let lines = files[index].1.lines;
-        let added = total.added.checked_add(lines.added)?;
-        let removed = total.removed.checked_add(lines.removed)?;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert((total.added as int + lines.added as int,
+                total.removed as int + lines.removed as int)
+                == diff_counts_through(files@, index as int + 1));
+        }
+        let Some(added) = total.added.checked_add(lines.added) else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(!diff_counts_fit(files@, index as int + 1)); }
+            return None;
+        };
+        let Some(removed) = total.removed.checked_add(lines.removed) else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(!diff_counts_fit(files@, index as int + 1)); }
+            return None;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(diff_counts_fit(files@, index as int + 1));
+        }
         total = DiffLineCounts { added, removed };
         index += 1;
     }
