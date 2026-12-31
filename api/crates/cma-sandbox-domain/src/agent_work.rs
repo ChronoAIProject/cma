@@ -6,6 +6,7 @@ use cma_types::SkillId;
 use super::SandboxModelError;
 
 mod fence;
+pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
 pub use fence::{hydrated_operation_fence, work_control_fence};
 
 #[cfg(verus_keep_ghost)]
@@ -421,11 +422,13 @@ impl AgentWorkState {
         Ok(fence)
     }
 
-    // formal: open — Prove exact equality of retained holder and fence.
+    // formal: core — Pass the original ordinary lease holder and fence. | agent_work::fence::ordinary_work_owner_matches
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
+        ordinary_work_owner_matches(
+            self.lease.as_ref().map(|lease| (lease.holder.as_str(), lease.fence)),
+            holder,
+            fence,
+        )
     }
 
     // formal: open — Prove holder and fence precedence, checked attempts and exact reschedule.
