@@ -1,0 +1,90 @@
+use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
+    allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
+    journaled_marker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+};
+use cma_sandbox_domain::lease::MajorOpKind;
+use vstd::prelude::*;
+
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+    pub fn linked_cold_allocation_name(sandbox: &[u8], allocation: &[u8], expected: &[u8], foreign: &[u8])
+        requires sandbox@ == seq![97u8],
+            expected@ == seq![115u8, 98u8, 120u8, 45u8, 97u8],
+            foreign@ == seq![115u8, 98u8, 120u8, 45u8, 98u8],
+    {
+        let candidate = cold_allocation_name_matches(sandbox, allocation);
+        let correct = cold_allocation_name_matches(sandbox, expected);
+        let wrong = cold_allocation_name_matches(sandbox, foreign);
+        assert forall |i: int| 0 <= i < 1 implies #[trigger] sandbox@[i] == expected@[i + 4] by {
+            assert(i == 0);
+        }
+        assert(sandbox@[0] != foreign@[4]);
+        assert(wrong ==> sandbox@[0] == foreign@[4]);
+        let ghost exact = correct && !wrong && (candidate ==> allocation@.len() == sandbox@.len() + 4);
+        assert(exact); // checks cold_allocation_name_result with create_allocation_dispatch_client::linked_cold_allocation_name in create_allocation_dispatch::cold_allocation_names_require_exact_sandbox_identity
+    }
+
+    pub fn linked_cold_dispatch_identity(sandbox: &str, name: &str, origin: u64, fence: u64, generation: u64)
+        requires sandbox.spec_bytes() == seq![97u8],
+            name.spec_bytes() == seq![115u8, 98u8, 120u8, 45u8, 97u8],
+    {
+        proof { reveal_strlit("op"); }
+        assert forall |i: int| 0 <= i < 1 implies #[trigger] sandbox.spec_bytes()[i] == name.spec_bytes()[i + 4] by {
+            assert(i == 0);
+        }
+        let result = cold_dispatch_identity(ColdDispatchContext {
+            sandbox_id: sandbox, operation_id: "op", originating_fence: origin, write_fence: fence,
+            runtime_generation: generation, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
+            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+        });
+        let accepted = cold_dispatch_identity(ColdDispatchContext {
+            sandbox_id: sandbox, operation_id: "op", originating_fence: 2, write_fence: 3,
+            runtime_generation: 4, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
+            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+        });
+        let refused = cold_dispatch_identity(ColdDispatchContext {
+            sandbox_id: sandbox, operation_id: "op", originating_fence: u64::MAX, write_fence: u64::MAX,
+            runtime_generation: u64::MAX, kind: MajorOpKind::ProvisionSandbox, uses_sandbox_resource: true,
+            target: Some(ColdAllocationTarget { allocation_id: name, has_claim: false, has_controller: false }),
+        });
+        let ghost exact = (match result {
+            Ok(dispatch) => dispatch.bson_origin_fence as int == origin as int
+                && dispatch.bson_runtime_generation as int == generation as int
+                && dispatch.operation_id@ == "op"@,
+            Err(ColdDispatchRefusal::Invalid) => origin == 0 || origin > fence || generation == 0,
+            Err(ColdDispatchRefusal::OriginFence) => origin > i64::MAX as u64,
+            Err(ColdDispatchRefusal::RuntimeGeneration) => origin <= i64::MAX as u64 && generation > i64::MAX as u64,
+        }) && (accepted matches Ok(dispatch) && dispatch.bson_origin_fence == 2
+            && dispatch.bson_runtime_generation == 4 && dispatch.sandbox_id@ == sandbox@
+            && dispatch.operation_id@ == "op"@ && dispatch.allocation_id@ == name@
+            && dispatch.originating_fence == 2 && dispatch.runtime_generation == 4)
+            && (refused matches Err(ColdDispatchRefusal::OriginFence));
+        assert(exact); // checks cold_dispatch_identity_rule with create_allocation_dispatch_client::linked_cold_dispatch_identity in create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
+    }
+
+    pub fn linked_journaled_marker(dispatch: ColdDispatch<'_>) {
+        let result = journaled_marker(dispatch);
+        let example = journaled_marker(ColdDispatch {
+            sandbox_id: "a", allocation_id: "sbx-a", operation_id: "create-a",
+            originating_fence: 2, runtime_generation: 4, bson_origin_fence: 2, bson_runtime_generation: 4,
+        });
+        let ghost exact = result.dispatch == dispatch
+            && (&result.version matches Some(version) && version.field@ == "provider_post_version"@ && version.value == 1)
+            && example.dispatch.bson_origin_fence == 2 && example.dispatch.bson_runtime_generation == 4;
+        assert(exact); // checks journaled_marker_rule with create_allocation_dispatch_client::linked_journaled_marker in create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
+    }
+
+    pub fn linked_allocation_marker_forms(dispatch: ColdDispatch<'_>) {
+        let result = allocation_marker_forms(dispatch);
+        let example = allocation_marker_forms(ColdDispatch {
+            sandbox_id: "a", allocation_id: "sbx-a", operation_id: "create-a",
+            originating_fence: 2, runtime_generation: 4, bson_origin_fence: 2, bson_runtime_generation: 4,
+        });
+        let ghost exact = result@[0].dispatch == dispatch && result@[0].version is None
+            && result@[1].dispatch == dispatch
+            && (result@[1].version matches Some(version) && version.field@ == "provider_post_version"@ && version.value == 1)
+            && example@[0].dispatch.bson_origin_fence == 2 && example@[1].dispatch.bson_runtime_generation == 4;
+        assert(exact); // checks allocation_marker_forms_rule with create_allocation_dispatch_client::linked_allocation_marker_forms in create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
+    }
+}

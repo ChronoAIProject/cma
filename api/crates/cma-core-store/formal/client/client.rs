@@ -704,3 +704,5 @@ mod channel_reuse_client;
 mod reconciliation_park_write_client;
 
 mod channel_storage_retention_client;
+
+mod create_allocation_dispatch_client;

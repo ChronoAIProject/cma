@@ -782,3 +782,6 @@ mod operation_readback;
 
 #[path = "boundary/channel_reuse.rs"]
 mod channel_reuse;
+
+#[path = "boundary/create_allocation_dispatch.rs"]
+mod create_allocation_dispatch;
