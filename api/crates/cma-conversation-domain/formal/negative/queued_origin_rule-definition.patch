@@ -1,0 +1,5 @@
+--- a/src/projected_queue_spec.rs
++++ b/src/projected_queue_spec.rs
+@@ -4,1 +4,1 @@
+-    !open <==> origin is Some && (!held || origin->Some_0 >= row)
++    !open ==> origin is Some && (!held || origin->Some_0 >= row)

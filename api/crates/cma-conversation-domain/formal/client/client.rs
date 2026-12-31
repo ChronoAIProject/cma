@@ -122,3 +122,5 @@ include!("control_client.rs");
 include!("delivery_client.rs");
 
 include!("replay_client.rs");
+
+include!("observed_client.rs");

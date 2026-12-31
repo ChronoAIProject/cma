@@ -1,0 +1,5 @@
+--- a/src/observed_metadata_spec.rs
++++ b/src/observed_metadata_spec.rs
+@@ -39,1 +39,1 @@
+-    is_setup <==> origin is Preview && (matched || (prompt is None && repeated))
++    is_setup ==> origin is Preview && (matched || (prompt is None && repeated))

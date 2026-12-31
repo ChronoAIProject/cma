@@ -1,0 +1,5 @@
+--- a/src/projected_queue_spec.rs
++++ b/src/projected_queue_spec.rs
+@@ -14,1 +14,1 @@
+-    projected <==> same_content && rows.len() == queued && queued <= limit
++    projected ==> same_content && rows.len() == queued && queued <= limit

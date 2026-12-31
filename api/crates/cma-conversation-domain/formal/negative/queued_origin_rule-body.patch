@@ -1,0 +1,5 @@
+--- a/src/projected_queue.rs
++++ b/src/projected_queue.rs
+@@ -14,1 +14,1 @@
+-        Some(sequence) => sequence < row && held,
++        Some(sequence) => sequence < row,

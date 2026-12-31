@@ -1,0 +1,5 @@
+--- a/src/projected_queue_spec.rs
++++ b/src/projected_queue_spec.rs
+@@ -8,1 +8,1 @@
+-    certified <==> held && 1 <= sequence <= through
++    certified ==> held && 1 <= sequence <= through

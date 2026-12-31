@@ -1,0 +1,5 @@
+--- a/src/observed_metadata.rs
++++ b/src/observed_metadata.rs
+@@ -122,1 +122,1 @@
+-            prompt.same_text && (!prompt.current || in_turn)
++            prompt.same_text && (!prompt.current || active.is_some())

@@ -1,0 +1,5 @@
+--- a/src/observed_metadata.rs
++++ b/src/observed_metadata.rs
+@@ -77,1 +77,1 @@
+-    (1..=256).contains(&id.as_bytes().len())
++    (0..=256).contains(&id.as_bytes().len())
