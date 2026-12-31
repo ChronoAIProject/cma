@@ -3,7 +3,13 @@ use cma_sandbox_domain::binding::validation::{
     conversation_identity_allowed, lifecycle_allowed, provider_binding_identity_allowed, valid_id,
     valid_sha256,
 };
+use cma_sandbox_domain::binding::{
+    model::{BindingState, BindingWork, PreviousBindingEnvironment, ProviderBinding},
+    profile::BindingProfilePlan,
+};
 use cma_sandbox_domain::credential::SandboxCredentialSource;
+use cma_types::{CoreError, SandboxId, SubjectId, WorkspaceId};
+use serde_json::json;
 
 #[test]
 fn binding_document_checks_retained_lifecycle() {
@@ -82,4 +88,71 @@ fn binding_conversation_document_preserves_exact_partition_identity() {
     assert!(conversation_identity_allowed(identity(1, 37)));
     assert!(!conversation_identity_allowed(identity(0, 37)));
     assert!(!conversation_identity_allowed(identity(1, 36)));
+}
+
+#[test]
+fn binding_credential_retirement_checks_exact_held_target() {
+    let profile: BindingProfilePlan = serde_json::from_value(json!({
+        "owner": "subject",
+        "name": "profile",
+        "profile_digest": format!("sha256:{}", "ab".repeat(32)),
+        "agent": {"thinking_effort": "high", "permission_level": "guarded"},
+        "honoured": [],
+        "refused": []
+    }))
+    .unwrap();
+    let mut binding = ProviderBinding::new(
+        "binding_1".into(),
+        SubjectId::new("manager"),
+        profile,
+        "cd".repeat(32),
+        "2026-01-01T00:00:00Z".into(),
+    )
+    .unwrap();
+    let current = SandboxId("sbx_current".into());
+    let previous = SandboxId("sbx_previous".into());
+    let missing = SandboxId("sbx_previous_suffix".into());
+    binding.sandbox_id = current.clone();
+    binding.generation = 2;
+    binding.previous = Some(PreviousBindingEnvironment {
+        generation: 1,
+        sandbox_id: previous.clone(),
+        workspace_id: WorkspaceId("wks_previous".into()),
+        retire_sandbox: true,
+    });
+    let refused = |binding: &ProviderBinding, target: &SandboxId| {
+        assert!(matches!(
+            binding.require_credential_retirement(target),
+            Err(CoreError::InvalidState(reason)) if reason == "binding does not retire credentials"
+        ));
+    };
+    binding.state = BindingState::Retired;
+    binding.work = BindingWork::RetireCurrentSandbox;
+    binding.require_credential_retirement(&current).unwrap();
+    refused(&binding, &previous);
+    binding.state = BindingState::Failed {
+        reason: "unavailable".into(),
+    };
+    refused(&binding, &current);
+
+    binding.work = BindingWork::RetirePreviousSandbox;
+    binding.require_credential_retirement(&previous).unwrap();
+    refused(&binding, &current);
+    refused(&binding, &missing);
+    binding.previous.as_mut().unwrap().retire_sandbox = false;
+    refused(&binding, &previous);
+    binding.previous.as_mut().unwrap().sandbox_id = current.clone();
+    refused(&binding, &current);
+    binding.previous = None;
+    refused(&binding, &previous);
+    binding.state = BindingState::Retired;
+    binding.work = BindingWork::Idle;
+    refused(&binding, &current);
+
+    binding.work = BindingWork::RetireCurrentSandbox;
+    binding.revision = 0;
+    assert!(matches!(
+        binding.require_credential_retirement(&current),
+        Err(CoreError::InvalidState(reason)) if reason == "invalid provider binding record"
+    ));
 }

@@ -8,6 +8,9 @@ use super::{
 use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
@@ -20,8 +23,13 @@ pub struct ExistingBindingAgent {
     pub worktree_id: WorktreeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum BindingState {
     Provisioning,
     Ready,
@@ -31,8 +39,10 @@ pub enum BindingState {
 
 /// Durable work remains discoverable after a control-plane restart. Credential
 /// admission is completed before acknowledging the initial caller request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BindingWork {
     AwaitingCredential,
     DeliverCredential,
@@ -56,18 +66,22 @@ pub struct PreviousBindingEnvironment {
     pub retire_sandbox: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ProviderBinding {
     pub binding_id: String,
     /// Promoted atomically with reset state; predecessors reject this strict record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "reset_format"
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "reset_format"
+        )
     )]
     pub reset_format: Option<super::ConversationResetFormat>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub existing_agent: Option<ExistingBindingAgent>,
     /// The management principal is independent of the resource owner.
     pub manager: SubjectId,
@@ -81,10 +95,10 @@ pub struct ProviderBinding {
     pub refused: Vec<BindingFieldRefusal>,
     pub profile: BindingProfilePlan,
     pub key_sha256: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub tool_endpoint: Option<String>,
     pub generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub generation_guard: Option<super::BindingGenerationGuard>,
     pub work: BindingWork,
     pub previous: Option<PreviousBindingEnvironment>,

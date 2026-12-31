@@ -1,7 +1,13 @@
 use super::authority_rules::binding_credential_bytes_valid;
+use super::model::{BindingState, BindingWork};
 use cma_types::{CoreError, SandboxId, ServiceId, SubjectId};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("credential_retirement_spec.rs");
 
 /// Request-only secret. Retained binding records contain its hash, never bytes.
 #[derive(Clone)]
@@ -145,22 +151,41 @@ impl super::ProviderBinding {
         Ok(())
     }
 
-    // formal: open — Prove exact current or prior retirement scope from the held record.
+    // formal: core — Validate the original binding before checking retirement custody. | binding::credential::credential_retirement_allowed
     pub fn require_credential_retirement(&self, id: &SandboxId) -> Result<(), CoreError> {
         self.validate().map_err(CoreError::InvalidState)?;
-        let allowed = (self.state == super::BindingState::Retired
-            && self.work == super::BindingWork::RetireCurrentSandbox
-            && *id == self.sandbox_id)
-            || (self.work == super::BindingWork::RetirePreviousSandbox
-                && self
-                    .previous
-                    .as_ref()
-                    .is_some_and(|old| old.retire_sandbox && old.sandbox_id == *id));
-        if !allowed {
+        if !credential_retirement_allowed(
+            &self.state,
+            self.work,
+            &self.sandbox_id,
+            self.previous.as_ref().map(|old| (&old.sandbox_id, old.retire_sandbox)),
+            id,
+        ) {
             return Err(CoreError::InvalidState(
                 "binding does not retire credentials".into(),
             ));
         }
         Ok(())
+    }
+}
+
+/// Check whether the retained binding work authorizes retiring this Sandbox's credentials.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_retirement_scope(state, work, current, previous, id, result)))]
+pub fn credential_retirement_allowed(
+    state: &BindingState,
+    work: BindingWork,
+    current: &SandboxId,
+    previous: Option<(&SandboxId, bool)>,
+    id: &SandboxId,
+) -> bool {
+    match work {
+        BindingWork::RetireCurrentSandbox => {
+            matches!(state, BindingState::Retired) && current.as_str() == id.as_str()
+        }
+        BindingWork::RetirePreviousSandbox => match previous {
+            Some((old_id, retire_sandbox)) => retire_sandbox && old_id.as_str() == id.as_str(),
+            None => false,
+        },
+        _ => false,
     }
 }

@@ -86,8 +86,9 @@ impl BindingPreparationIntent {
 
 /// One immutable receipt also archives the complete former binding generation.
 /// No TTL: event expiry never makes the same operation eligible to allocate again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BindingPreparationReceipt {
     pub version: u8,
     pub operation_id: String,

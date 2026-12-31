@@ -4838,6 +4838,7 @@ items = [
     "binding::model::BindingConversation::validate",
     "binding::model::BindingConversation::creation_key",
     "binding::credential",
+    "binding::credential::credential_retirement_allowed",
     "binding::credential::ProvidedCredential",
     "binding::credential::ProvidedCredential::new",
     "binding::credential::ProvidedCredential::expose",
