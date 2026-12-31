@@ -65,7 +65,7 @@ fn fixture(script: Vec<(&'static str, Value)>) -> Client {
             .expect("unexpected provider read");
         assert_eq!(request.method(), http::Method::GET);
         assert_eq!(request.uri().path(), path);
-        async move { Ok::<_, Infallible>(Response::new(Body::from(value.to_string()))) }
+        async move { Ok::<_, Infallible>(Response::new(Body::from(value.to_string().into_bytes()))) }
     });
     Client::new(service, "fixture")
 }
