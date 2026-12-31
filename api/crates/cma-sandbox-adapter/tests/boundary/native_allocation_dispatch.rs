@@ -12,11 +12,23 @@ use cma_sandbox_adapter::{
     CreateDisposition,
 };
 use http::{Method, Request, Response};
-use kube::{api::DynamicObject, client::Body, Client};
+use kube::{
+    api::DynamicObject,
+    client::Body,
+    core::{ApiResource, GroupVersionKind},
+    Api, Client,
+};
 use serde_json::json;
 use tower::service_fn;
 
-use super::native_cleanup_inventory::dynamic;
+fn claim_api(client: Client) -> Api<DynamicObject> {
+    let kind = GroupVersionKind::gvk("extensions.agents.x-k8s.io", "v1beta1", "SandboxClaim");
+    Api::namespaced_with(
+        client,
+        "fixture",
+        &ApiResource::from_gvk_with_plural(&kind, "sandboxclaims"),
+    )
+}
 
 fn object(namespace: &str, name: &str, uid: &str, version: &str, marker: &str) -> DynamicObject {
     serde_json::from_value(json!({
@@ -129,13 +141,7 @@ async fn post_replays_only_proved_unsent_and_never_resends_after_an_unknown_resu
                 )
             }
         });
-        let api = dynamic(
-            Client::new(service, "fixture"),
-            "extensions.agents.x-k8s.io",
-            "v1beta1",
-            "SandboxClaim",
-            "sandboxclaims",
-        );
+        let api = claim_api(Client::new(service, "fixture"));
         let recorded = std::cell::Cell::new(0);
         let result = send_admitted_post(
             &api,
@@ -194,13 +200,7 @@ async fn readback_reads_only_the_original_name() {
                 )
             }
         });
-        let api = dynamic(
-            Client::new(service, "fixture"),
-            "extensions.agents.x-k8s.io",
-            "v1beta1",
-            "SandboxClaim",
-            "sandboxclaims",
-        );
+        let api = claim_api(Client::new(service, "fixture"));
         let result = read_original_post(
             &api,
             "claim",
