@@ -53,7 +53,7 @@ use shared::Shared;
 mod mutex;
 use mutex::BridgeMutex as Mutex;
 
-#[path = "acp_declaration.rs"]
+#[path = "acp_declaration_bridge.rs"]
 mod declaration;
 use declaration::validate_ready;
 

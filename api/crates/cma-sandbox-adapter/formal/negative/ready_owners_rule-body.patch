@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -73,3 +73,3 @@
+         && observed.instance_id == held.instance_id
+-        && observed.epoch == held.epoch
++        && observed.epoch >= held.epoch
+ }

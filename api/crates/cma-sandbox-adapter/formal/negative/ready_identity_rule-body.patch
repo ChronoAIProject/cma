@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -57,3 +57,3 @@
+     kind == "ready"
+-        && version == 1
++        && version == 2
+         && actual_agent == expected_agent

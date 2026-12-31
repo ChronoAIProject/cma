@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -65,3 +65,3 @@
+ pub fn ready_owner_protocol_matches(observed: u32, required: u32) -> bool {
+-    observed == required
++    observed >= required
+ }

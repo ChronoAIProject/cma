@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -95,3 +95,3 @@
+ pub fn ready_output_missing(bounded: bool, output_present: bool) -> bool {
+-    bounded && !output_present
++    bounded && output_present
+ }

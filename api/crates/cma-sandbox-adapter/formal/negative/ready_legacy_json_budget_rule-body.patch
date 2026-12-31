@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -23,3 +23,3 @@
+ pub fn ready_uses_legacy_json_budget(bounded: bool, pools_present: bool) -> bool {
+-    bounded && !pools_present
++    bounded && pools_present
+ }

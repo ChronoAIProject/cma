@@ -982,3 +982,6 @@ mod hosted_acp_open_reply_loss;
 
 #[path = "boundary/hosted_acp_settings_support.rs"]
 mod hosted_acp_settings_support;
+
+#[path = "boundary/hosted_acp_declaration.rs"]
+mod hosted_acp_declaration;

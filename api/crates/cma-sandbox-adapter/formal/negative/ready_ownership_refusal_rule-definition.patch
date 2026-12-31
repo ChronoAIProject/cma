@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -34,3 +34,3 @@
+         Some(ReadyOwnershipRefusal::Unowned) => !active && declared,
+-        None => (active && declared && exact && output_present) || (!active && !declared),
++        None => (active && declared && exact) || (!active && !declared),
+     }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn ready_owners_rule(observed: ReadyOwner<'_>, held: ReadyOwner<'_>, matches: bool) -> bool {
+-    matches == (observed.epoch == held.epoch && observed.instance_id@ == held.instance_id@
++    matches == (observed.instance_id@ == held.instance_id@
+         && observed.agent_id@ == held.agent_id@ && observed.protocol == held.protocol)

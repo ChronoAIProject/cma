@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ready_legacy_json_budget_rule(bounded: bool, pools_present: bool, checked: bool) -> bool {
+-    checked == (bounded && !pools_present)
++    !checked || (bounded && !pools_present)
+ }

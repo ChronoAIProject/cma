@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn ready_output_missing_rule(bounded: bool, output_present: bool, refused: bool) -> bool {
+-    refused == (bounded && !output_present)
++    refused == (bounded && output_present)
+ }

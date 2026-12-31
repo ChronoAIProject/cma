@@ -1,86 +1,97 @@
 //! Validate the runtime identity before admitting a conversation attachment.
-use super::output;
-use crate::ingress_budget::diagnostic::make;
-use crate::AdapterError;
-use serde::Deserialize;
-use tokio_tungstenite::tungstenite::Message;
 
-#[derive(Deserialize)]
-struct Ready {
-    t: String,
-    #[serde(rename = "wireVersion")]
-    wire_version: u32,
-    lanes: Vec<String>,
-    #[serde(rename = "agentId")]
-    agent_id: String,
-    #[serde(default, rename = "outputAcknowledgement")]
-    output_acknowledgement: Option<output::OutputCapability>,
-    #[serde(default, rename = "managerOwnership")]
-    manager_ownership: Option<crate::owner_protocol::OwnerAcknowledgement>,
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("acp_declaration_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReadyOwner<'a> {
+    pub protocol: u32,
+    pub agent_id: &'a str,
+    pub instance_id: &'a str,
+    pub epoch: u64,
 }
 
-pub(super) fn validate_ready(
-    message: Message,
-    expected_agent: &str,
-    json_budget: bool,
-    pools: Option<&crate::hosted::retained_json::JsonPools>,
-) -> crate::Result<Option<uuid::Uuid>> {
-    let Message::Text(text) = message else {
-        return Err(make(
-            AdapterError::Rejected,
-            format_args!("runtime sent a non-text Ready declaration"),
-        ));
-    };
-    let _admission = pools
-        .map(|pools| pools.admit(text.as_bytes()))
-        .transpose()?;
-    if json_budget && pools.is_none() {
-        super::super::output_json_budget::validate(text.as_bytes())
-            .map_err(|error| error.adapter_error())?;
-    }
-    let ready: Ready = serde_json::from_str(&text).map_err(|_| {
-        make(
-            AdapterError::Rejected,
-            format_args!("runtime Ready declaration is malformed"),
-        )
-    })?;
-    if ready.t != "ready"
-        || ready.wire_version != 1
-        || ready.agent_id != expected_agent
-        || !ready.lanes.iter().any(|lane| lane == "ctl")
-        || !ready.lanes.iter().any(|lane| lane == "conv")
-    {
-        return Err(make(
-            AdapterError::Rejected,
-            format_args!("runtime Ready declaration does not match the requested agent"),
-        ));
-    }
-    if let Some(authority) = crate::owner_protocol::current_authority() {
-        if ready.manager_ownership.as_ref().is_none_or(|negotiated| {
-            negotiated.protocol != crate::owner_protocol::OWNER_PROTOCOL_VERSION
-                || negotiated.owner != authority.owner()
-        }) || ready.output_acknowledgement.is_none()
-        {
-            return Err(make(
-                AdapterError::Rejected,
-                format_args!("runtime lacks the exact ownership and durable output capabilities"),
-            ));
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReadyOwnershipRefusal {
+    MissingCapabilities,
+    Unowned,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_legacy_json_budget_rule(bounded, pools_present, result)))]
+pub fn ready_uses_legacy_json_budget(bounded: bool, pools_present: bool) -> bool {
+    bounded && !pools_present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures ready_lane_rule(lanes@, required, found)))]
+fn has_ready_lane(lanes: &[String], required: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= lanes@.len(),
+            forall|prior: int| 0 <= prior < index ==> (#[trigger] lanes@[prior]@) != required@,
+        decreases lanes@.len() - index,
+    ))]
+    while index < lanes.len() {
+        if lanes[index].as_str() == required {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(lanes@[index as int]@ == required@);
+                assert(exists|prior: int| 0 <= prior < lanes@.len() && (#[trigger] lanes@[prior]@) == required@);
+            }
+            return true;
         }
-    } else if ready.manager_ownership.is_some() {
-        return Err(make(
-            AdapterError::Rejected,
-            format_args!("runtime requires an owned attachment"),
-        ));
+        index += 1;
     }
-    let output = ready
-        .output_acknowledgement
-        .map(|capability| capability.validate())
-        .transpose()?;
-    if json_budget && output.is_none() {
-        return Err(make(
-            AdapterError::Rejected,
-            format_args!("bounded output JSON requires retained runtime output"),
-        ));
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_identity_rule(kind, version, actual_agent, expected_agent, lanes@, result)))]
+pub fn ready_identity_matches(
+    kind: &str,
+    version: u32,
+    actual_agent: &str,
+    expected_agent: &str,
+    lanes: &[String],
+) -> bool {
+    kind == "ready"
+        && version == 1
+        && actual_agent == expected_agent
+        && has_ready_lane(lanes, "ctl")
+        && has_ready_lane(lanes, "conv")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_owner_protocol_rule(observed, required, result)))]
+pub fn ready_owner_protocol_matches(observed: u32, required: u32) -> bool {
+    observed == required
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_owners_rule(observed, held, result)))]
+pub fn ready_owners_match(observed: ReadyOwner<'_>, held: ReadyOwner<'_>) -> bool {
+    observed.protocol == held.protocol
+        && observed.agent_id == held.agent_id
+        && observed.instance_id == held.instance_id
+        && observed.epoch == held.epoch
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_ownership_refusal_rule(active, declared, exact, output_present, result)))]
+pub fn ready_ownership_refusal(
+    active: bool,
+    declared: bool,
+    exact: bool,
+    output_present: bool,
+) -> Option<ReadyOwnershipRefusal> {
+    if active {
+        if !declared || !exact || !output_present {
+            return Some(ReadyOwnershipRefusal::MissingCapabilities);
+        }
+    } else if declared {
+        return Some(ReadyOwnershipRefusal::Unowned);
     }
-    Ok(output)
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_output_missing_rule(bounded, output_present, result)))]
+pub fn ready_output_missing(bounded: bool, output_present: bool) -> bool {
+    bounded && !output_present
 }

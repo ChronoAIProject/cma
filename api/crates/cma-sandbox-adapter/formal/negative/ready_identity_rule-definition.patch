@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    matches == (kind@ == "ready"@ && version == 1 && actual_agent@ == expected_agent@
++    matches == (kind@ == "ready"@ && version <= 2 && actual_agent@ == expected_agent@
+         && ready_lane_rule(lanes, "ctl", true) && ready_lane_rule(lanes, "conv", true))

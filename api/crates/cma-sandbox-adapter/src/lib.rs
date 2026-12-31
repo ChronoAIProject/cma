@@ -163,3 +163,4 @@ pub use hosted::{provider_history as hosted_provider_history, provider_history_p
 pub use hosted::{acp_write as hosted_acp_write, acp_write_policy as hosted_acp_write_policy};
 pub use hosted::acp_open_reply_loss as hosted_acp_open_reply_loss;
 pub use hosted::acp_settings_support as hosted_acp_settings_support;
+pub use hosted::acp_declaration as hosted_acp_declaration;

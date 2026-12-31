@@ -234,19 +234,30 @@ fn ready_declaration_requires_exact_version_agent_and_lanes() {
         }),
         serde_json::json!({
             "t": "ready", "wireVersion": 1,
+            "lanes": ["ctl"], "agentId": "agent-1",
+        }),
+        serde_json::json!({
+            "t": "ready", "wireVersion": 1,
             "lanes": ["ctl", "conv"], "agentId": "agent-2",
         }),
     ];
     for declaration in invalid {
-        assert!(validate_ready(
-            Message::Text(declaration.to_string()),
-            "agent-1",
-            false,
-            None
-        )
-        .is_err());
+        assert!(matches!(
+            validate_ready(Message::Text(declaration.to_string()), "agent-1", false, None),
+            Err(AdapterError::Rejected(reason))
+                if &*reason == "runtime Ready declaration does not match the requested agent"
+        ));
     }
-    assert!(validate_ready(Message::Binary(vec![1, 2, 3]), "agent-1", false, None).is_err());
+    assert!(matches!(
+        validate_ready(Message::Binary(vec![1, 2, 3]), "agent-1", false, None),
+        Err(AdapterError::Rejected(reason))
+            if &*reason == "runtime sent a non-text Ready declaration"
+    ));
+    assert!(matches!(
+        validate_ready(Message::Text("{".into()), "agent-1", false, None),
+        Err(AdapterError::Rejected(reason))
+            if &*reason == "runtime Ready declaration is malformed"
+    ));
 }
 
 #[tokio::test]

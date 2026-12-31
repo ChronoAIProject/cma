@@ -132,6 +132,25 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Require the observed ACP Ready declaration and retained ownership capabilities before attaching."
+items = [
+    "hosted_acp_declaration",
+    "hosted_acp_declaration::ReadyOwner",
+    "hosted_acp_declaration::ReadyOwner::protocol", "hosted_acp_declaration::ReadyOwner::agent_id",
+    "hosted_acp_declaration::ReadyOwner::instance_id", "hosted_acp_declaration::ReadyOwner::epoch",
+    "hosted_acp_declaration::ReadyOwnershipRefusal",
+    "hosted_acp_declaration::ReadyOwnershipRefusal::MissingCapabilities",
+    "hosted_acp_declaration::ReadyOwnershipRefusal::Unowned",
+    "hosted_acp_declaration::ready_uses_legacy_json_budget",
+    "hosted_acp_declaration::ready_identity_matches",
+    "hosted_acp_declaration::ready_owner_protocol_matches",
+    "hosted_acp_declaration::ready_owners_match",
+    "hosted_acp_declaration::ready_ownership_refusal",
+    "hosted_acp_declaration::ready_output_missing",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

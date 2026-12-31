@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration_spec.rs
++++ b/src/hosted/acp_declaration_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn ready_lane_rule(lanes: Seq<String>, required: &str, found: bool) -> bool {
+-    found == (exists|index: int| 0 <= index < lanes.len() && (#[trigger] lanes[index]@) == required@)
++    found == (exists|index: int| 0 <= index && index + 1 < lanes.len() && (#[trigger] lanes[index]@) == required@)
+ }

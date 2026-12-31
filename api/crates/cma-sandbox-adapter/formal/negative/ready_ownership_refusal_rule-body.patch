@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_declaration.rs
++++ b/src/hosted/acp_declaration.rs
+@@ -84,3 +84,3 @@
+     if active {
+-        if !declared || !exact || !output_present {
++        if !declared || !exact {
+             return Some(ReadyOwnershipRefusal::MissingCapabilities);

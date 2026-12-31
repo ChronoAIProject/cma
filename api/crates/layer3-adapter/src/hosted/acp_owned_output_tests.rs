@@ -169,7 +169,15 @@ async fn owned_ready_requires_exact_epoch_and_durable_output_without_legacy_down
     })
     .await
     .is_ok());
-    for defect in ["missing", "epoch", "protocol", "ack"] {
+    for defect in [
+        "missing",
+        "epoch",
+        "protocol",
+        "owner-protocol",
+        "agent",
+        "manager",
+        "ack",
+    ] {
         let mut ready = base.clone();
         match defect {
             "missing" => {
@@ -177,6 +185,9 @@ async fn owned_ready_requires_exact_epoch_and_durable_output_without_legacy_down
             }
             "epoch" => ready["managerOwnership"]["owner"]["epoch"] = 1.into(),
             "protocol" => ready["managerOwnership"]["protocol"] = 2.into(),
+            "owner-protocol" => ready["managerOwnership"]["owner"]["protocol"] = 2.into(),
+            "agent" => ready["managerOwnership"]["owner"]["agent_id"] = "agent-2".into(),
+            "manager" => ready["managerOwnership"]["owner"]["instance_id"] = "other".into(),
             _ => {
                 ready
                     .as_object_mut()
@@ -184,11 +195,21 @@ async fn owned_ready_requires_exact_epoch_and_durable_output_without_legacy_down
                     .remove("outputAcknowledgement");
             }
         }
-        assert!(scope(authority.clone(), async {
+        let result = scope(authority.clone(), async {
             validate_ready(Message::Text(ready.to_string()), "agent-1", false, None)
         })
-        .await
-        .is_err());
+        .await;
+        assert!(
+            matches!(
+                result,
+                Err(AdapterError::Rejected(reason))
+                    if &*reason == "runtime lacks the exact ownership and durable output capabilities"
+            ),
+            "Ready defect {defect}"
+        );
     }
-    assert!(validate_ready(Message::Text(base.to_string()), "agent-1", false, None).is_err());
+    assert!(matches!(
+        validate_ready(Message::Text(base.to_string()), "agent-1", false, None),
+        Err(AdapterError::Rejected(reason)) if &*reason == "runtime requires an owned attachment"
+    ));
 }
