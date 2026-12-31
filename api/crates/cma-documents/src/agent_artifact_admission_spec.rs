@@ -18,7 +18,7 @@ pub open spec fn artifact_capacity_step_result(
     count: u64,
     result: Option<u64>,
 ) -> bool {
-    let next = count as int + if agent@ == retained_agent@ { 1 } else { 0 };
+    let next = count as int + if agent@ == retained_agent@ { 1int } else { 0int };
     &&& (result is Some) == (next < 256)
     &&& result is Some ==> result->Some_0 as int == next
 }
