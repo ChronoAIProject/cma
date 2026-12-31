@@ -402,6 +402,29 @@ items = [
     "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Unchanged",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Channel storage before a caller removes its records."
+items = [
+    "channel_storage_retention::rules",
+    "channel_storage_retention::rules::root_fields",
+    "channel_storage_retention::rules::RootFields",
+    "channel_storage_retention::rules::RootFields::alternatives",
+    "channel_storage_retention::rules::RootFields::creates_sandbox",
+    "channel_storage_retention::rules::RootFields::placement_kind",
+    "channel_storage_retention::rules::RootFields::excluded",
+    "channel_storage_retention::rules::RootFields::reuse_parent",
+    "channel_storage_retention::rules::RootFields::existing_agent",
+    "channel_storage_retention::rules::RootFields::sandbox_admission",
+    "channel_storage_retention::rules::RootFields::present",
+    "channel_storage_retention::rules::allocation_lookup",
+    "channel_storage_retention::rules::AllocationLookup",
+    "channel_storage_retention::rules::AllocationLookup::alternatives",
+    "channel_storage_retention::rules::AllocationLookup::admission_id",
+    "channel_storage_retention::rules::AllocationLookup::placement_id",
+    "channel_storage_retention::rules::AllocationLookup::sandbox_id",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
