@@ -22,23 +22,23 @@ pub fn check_hosted_runtime_mismatch(
         runtime_state_is_running(vstd::utf8::encode_utf8(lifecycle.state@)),
     ];
     let ghost index = match result {
-        Some(HostedRuntimeMismatch::Handle) => 0int,
-        Some(HostedRuntimeMismatch::Sandbox) => 1int,
-        Some(HostedRuntimeMismatch::Generation) => 2int,
-        Some(HostedRuntimeMismatch::Image) => 3int,
-        Some(HostedRuntimeMismatch::Spec) => 4int,
-        Some(HostedRuntimeMismatch::Contract) => 5int,
-        Some(HostedRuntimeMismatch::Lifecycle) => 6int,
-        None => 7int,
+        Some(HostedRuntimeMismatch::Handle) => 0u8,
+        Some(HostedRuntimeMismatch::Sandbox) => 1u8,
+        Some(HostedRuntimeMismatch::Generation) => 2u8,
+        Some(HostedRuntimeMismatch::Image) => 3u8,
+        Some(HostedRuntimeMismatch::Spec) => 4u8,
+        Some(HostedRuntimeMismatch::Contract) => 5u8,
+        Some(HostedRuntimeMismatch::Lifecycle) => 6u8,
+        None => 7u8,
     };
     let ghost exact = match index {
-        0 => !fields[0],
-        1 => fields[0] && !fields[1],
-        2 => fields[0] && fields[1] && !fields[2],
-        3 => fields[0] && fields[1] && fields[2] && !fields[3],
-        4 => fields[0] && fields[1] && fields[2] && fields[3] && !fields[4],
-        5 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && !fields[5],
-        6 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && !fields[6],
+        0u8 => !fields[0],
+        1u8 => fields[0] && !fields[1],
+        2u8 => fields[0] && fields[1] && !fields[2],
+        3u8 => fields[0] && fields[1] && fields[2] && !fields[3],
+        4u8 => fields[0] && fields[1] && fields[2] && fields[3] && !fields[4],
+        5u8 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && !fields[5],
+        6u8 => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && !fields[6],
         _ => fields[0] && fields[1] && fields[2] && fields[3] && fields[4] && fields[5] && fields[6],
     };
     assert(exact); // checks hosted_runtime_identity_rule with hosted_identity_policy_client::check_hosted_runtime_mismatch in hosted_identity::hosted_runtime_identity_preserves_every_category
