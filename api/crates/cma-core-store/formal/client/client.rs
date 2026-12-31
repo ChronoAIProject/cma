@@ -925,3 +925,5 @@ mod title_write_errors_client;
 mod credential_issuance_client;
 
 mod credential_purge_client;
+
+mod checkpoint_publication_client;

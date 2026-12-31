@@ -2,13 +2,11 @@
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxCheckpointMutation, SandboxStoreError};
 use layer2_core::sandbox::{Sandbox, SandboxCheckpointHistory, SandboxCheckpointRef};
 use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
-use serde::{Deserialize, Serialize};
 
 use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::TransactionEventError;
@@ -19,21 +17,20 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use cma_core_store::checkpoint_objects::retention::{prune_evicted, RetentionError};
+use cma_core_store::checkpoint_publication::{
+    checkpoint_document, PublicationReceipt, PublicationRows,
+};
 
 mod agents;
-mod reconciliation;
 mod transaction;
-use reconciliation::{reconcile_after_unknown, reconcile_publication};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct CheckpointDoc {
-    #[serde(rename = "_id")]
-    id: String,
-    document_schema_version: i64,
-    sandbox_id: String,
-    sandbox_revision: i64,
-    sealed_at: String,
-    record: SandboxCheckpointRef,
+fn publication_rows(store: &MongoSandboxStore) -> PublicationRows<'_> {
+    PublicationRows {
+        client: &store.client,
+        sandboxes: &store.sandboxes,
+        checkpoints: &store.checkpoints,
+        read_sandbox,
+    }
 }
 
 pub(super) async fn ensure_indexes(
@@ -56,39 +53,6 @@ fn checkpoint_indexes() -> Vec<IndexModel> {
                 .build(),
         )
         .build()]
-}
-
-fn checkpoint_id(sandbox_id: &SandboxId, revision: u64) -> String {
-    format!("{}:{revision:020}", sandbox_id.as_str())
-}
-
-fn checkpoint_document(
-    sandbox_id: &SandboxId,
-    sandbox_revision: u64,
-    checkpoint: &SandboxCheckpointRef,
-) -> Result<Document, SandboxStoreError> {
-    mongodb::bson::serialize_to_document(&CheckpointDoc {
-        id: checkpoint_id(sandbox_id, sandbox_revision),
-        document_schema_version: DOCUMENT_SCHEMA_VERSION,
-        sandbox_id: sandbox_id.0.clone(),
-        sandbox_revision: signed(sandbox_revision, "checkpoint sandbox revision")
-            .map_err(SandboxStoreError::Corrupt)?,
-        sealed_at: checkpoint.sealed_at.clone(),
-        record: checkpoint.clone(),
-    })
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-}
-
-fn read_checkpoint(document: Document) -> Result<CheckpointDoc, SandboxStoreError> {
-    let checkpoint: CheckpointDoc = mongodb::bson::deserialize_from_document(document)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if checkpoint.document_schema_version != DOCUMENT_SCHEMA_VERSION {
-        return Err(SandboxStoreError::Corrupt(format!(
-            "unsupported checkpoint schema version {}",
-            checkpoint.document_schema_version
-        )));
-    }
-    Ok(checkpoint)
 }
 
 enum PublishError {
@@ -140,11 +104,6 @@ impl From<RetentionError> for PublishError {
             RetentionError::Driver(error) => Self::Driver(error),
         }
     }
-}
-
-struct PublicationReceipt {
-    sandbox: Sandbox,
-    checkpoint: SandboxCheckpointRef,
 }
 
 pub(super) async fn publish_checkpoint(
@@ -254,7 +213,9 @@ pub(super) async fn publish_checkpoint(
             Step::Domain(error) => {
                 if (error == SandboxStoreError::Duplicate
                     || (mutation.nonblocking && error == SandboxStoreError::Conflict))
-                    && reconcile_publication(store, &mutation).await?
+                    && publication_rows(store)
+                        .reconcile_publication(&mutation)
+                        .await?
                 {
                     return Ok(());
                 }
@@ -270,7 +231,10 @@ pub(super) async fn publish_checkpoint(
                 let unresolved = commit_error.clone();
                 let store = store.clone();
                 return wait_for_reconciliation("checkpoint publication", async move {
-                    if reconcile_after_unknown(&store, &receipt, snapshot_time).await? {
+                    if publication_rows(&store)
+                        .reconcile_after_unknown(&receipt, snapshot_time)
+                        .await?
+                    {
                         Ok(())
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
@@ -353,7 +317,7 @@ fn classify_write(error: mongodb::error::Error) -> PublishError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::ids::AgentId;
+    use layer2_core::ids::{AgentId, SandboxId};
     use layer2_core::sandbox::SandboxCheckpointConversation;
     use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
     use sha2::{Digest, Sha256};

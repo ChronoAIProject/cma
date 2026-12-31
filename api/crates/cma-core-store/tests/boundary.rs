@@ -1334,3 +1334,5 @@ mod title_write_errors;
 mod credential_issuance;
 #[path = "boundary/credential_purge.rs"]
 mod credential_purge;
+#[path = "boundary/checkpoint_publication.rs"]
+mod checkpoint_publication;

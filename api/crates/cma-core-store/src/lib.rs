@@ -20,6 +20,7 @@ pub mod binding_version;
 pub mod channel_storage_retention;
 #[doc(hidden)]
 pub mod checkpoint_part_layout;
+pub mod checkpoint_publication;
 pub mod checkpoint_storage;
 pub mod checkpoint_tombstone;
 pub mod checkpoint_objects;
