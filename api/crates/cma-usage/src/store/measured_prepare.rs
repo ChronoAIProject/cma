@@ -61,7 +61,7 @@ impl MeasuredInput {
         measured_prepare_query_range(self.minute)
     }
 
-    // formal: core — Return the binding values from the same segment decision, in order. | binding_segments
+    // formal: core — Return the binding values from the same segment decision, in order. | measured_prepare_rules::measured_prepare_segment_indices
     pub fn bindings(&self) -> Vec<Binding> {
         self.binding_segments()
             .into_iter()
