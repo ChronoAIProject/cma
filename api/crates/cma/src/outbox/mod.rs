@@ -7,6 +7,13 @@ pub(crate) mod credential;
 mod debt_store_mongo_tests;
 pub(crate) mod home;
 pub(crate) mod late_mint_patrol;
-mod metrics;
+#[cfg(test)]
+mod metrics {
+    use cma_sandbox_ops::outbox_metrics::{invalidate, publish, settled};
+
+    mod tests {
+        include!("metrics_tests.rs");
+    }
+}
 pub(crate) mod pool_claim_cleanup;
 pub(crate) mod worker;

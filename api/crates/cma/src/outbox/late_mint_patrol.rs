@@ -13,12 +13,12 @@
 use std::time::Duration;
 
 use cma_auth::auth::keys::{valid_provider_key_id, KeyIssuerError};
+use cma_sandbox_ops::outbox_metrics;
 use futures_util::{stream, StreamExt as _};
 use tokio::time;
 
 use super::{
     credential::{issuer_failure, listing_failure, CredentialFailure, CredentialSettlement},
-    metrics,
     worker::{CredentialEffects, OutboxDependencies},
 };
 use crate::store::outbox_debts::{
@@ -243,7 +243,7 @@ pub(crate) async fn attempt_watch_with_tuning(
         .finish_late_mint_watch(&claim, outcome, finish_at)
         .await?;
     if matches!(committed, WriteDisposition::Applied(_)) {
-        metrics::late_mint_watch_completed(metric_label);
+        outbox_metrics::late_mint_watch_completed(metric_label);
     }
     Ok(Some(committed))
 }

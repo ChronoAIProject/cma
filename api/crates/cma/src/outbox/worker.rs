@@ -4,6 +4,7 @@ use cma_sandbox_ops::outbox_rules::{
 };
 use cma_sandbox_ops::{
     outbox_attempt::{run_attempt, AttemptEffect, AttemptPort, EffectOutcome},
+    outbox_metrics as metrics,
     outbox_rules::{outbox_deadline, outbox_poll_seconds},
 };
 use futures_util::{stream, StreamExt};
@@ -22,7 +23,6 @@ use super::{
     channel::deliver_channels,
     credential::{self, CredentialFailure, CredentialSettlement, ExactKeyRetirement},
     home::{HomeRelease, HomeReleaseFailure},
-    metrics,
     pool_claim_cleanup::{PoolClaimCleanupEffects, PoolClaimCleanupOutcome},
 };
 use crate::{

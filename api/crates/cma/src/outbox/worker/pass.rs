@@ -1,6 +1,7 @@
 use super::{now_ms, run_attempt, run_batch, DispatchEffect, OutboxDependencies, CLAIM_LIMIT};
 use crate::agent_manager::shard_router::ShardView;
-use crate::outbox::{late_mint_patrol, metrics};
+use crate::outbox::late_mint_patrol;
+use cma_sandbox_ops::outbox_metrics;
 use crate::store::outbox_debts::WriterError;
 use tokio::{sync::watch, time::Instant};
 
@@ -57,7 +58,7 @@ pub(in crate::outbox) async fn pass(
         .await;
         match result {
             Ok(Some(elapsed)) => {
-                metrics::settled(row.kind, elapsed);
+                outbox_metrics::settled(row.kind, elapsed);
                 deps.retirement_wake.notify_one();
             }
             Err(_) => tracing::warn!(
