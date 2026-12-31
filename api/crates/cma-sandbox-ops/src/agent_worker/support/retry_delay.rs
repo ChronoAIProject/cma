@@ -42,12 +42,10 @@ fn removal_delay(base: Duration, attempts: u32) -> Duration {
     ))
 }
 
-// formal: blocked — Reassemble a duration from the nanosecond value of bounded representable duration inputs | retry_review::removal_delay_rule
+// formal: core — Assemble the exact seconds and remainder as a Duration. | retry_rules::retry_duration_parts
 fn duration_from_nanos(nanos: u128) -> Duration {
-    Duration::new(
-        (nanos / 1_000_000_000) as u64,
-        (nanos % 1_000_000_000) as u32,
-    )
+    let (seconds, subsecond) = crate::retry_rules::retry_duration_parts(nanos);
+    Duration::new(seconds, subsecond)
 }
 
 #[cfg(test)]
