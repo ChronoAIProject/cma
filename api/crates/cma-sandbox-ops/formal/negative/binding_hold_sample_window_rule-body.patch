@@ -1,6 +1,5 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -988,2 +988,2 @@
--    (count.min(BINDING_HOLD_SAMPLE_LIMIT), count > BINDING_HOLD_SAMPLE_LIMIT)
-+    (count.min(BINDING_HOLD_SAMPLE_LIMIT), count >= BINDING_HOLD_SAMPLE_LIMIT)
- }
+@@ -1016,1 +1016,1 @@
+-        count > BINDING_HOLD_SAMPLE_LIMIT,
++        count >= BINDING_HOLD_SAMPLE_LIMIT,

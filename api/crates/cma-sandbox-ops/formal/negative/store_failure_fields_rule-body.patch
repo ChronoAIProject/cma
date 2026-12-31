@@ -1,9 +1,5 @@
 --- a/src/lifecycle_failure.rs
 +++ b/src/lifecycle_failure.rs
-@@ -338,5 +338,5 @@
- pub fn store_failure_fields(origin: Origin, source: StoreFailureSource<'_>) -> (CauseClass, DetailCode) {
-     match source {
+@@ -343,1 +343,1 @@
 -        StoreFailureSource::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
 +        StoreFailureSource::Conflict => (CauseClass::DomainRefusal, DetailCode::NotApplicable),
-         StoreFailureSource::CleanupCapacity => (CauseClass::StoreUnavailable, DetailCode::NotApplicable),
-         StoreFailureSource::Unavailable(text) => (
