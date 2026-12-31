@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules.rs
++++ b/src/store/work_lease/rules.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    if renewable || protocol.is_some() {
++    if renewable {
+         *protocol = Some(renewed);

@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules.rs
++++ b/src/store/work_lease/rules.rs
+@@ -22,3 +22,3 @@
+     let seconds = until.checked_sub(now)?;
+-    if seconds > (i64::MAX / 1000) as u64 {
++    if seconds >= (i64::MAX / 1000) as u64 {
+         return None;

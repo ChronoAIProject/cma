@@ -10,6 +10,103 @@ use cma_types::SandboxId;
 use serde_json::json;
 
 #[test]
+fn work_lease_grants_use_exact_remaining_authority() {
+    use cma_sandbox_domain::store::work_lease::{
+        rules::checked_work_lease_remaining, WorkLeaseGrant,
+    };
+    use std::time::Duration;
+
+    let now = "2026-01-01T00:00:00Z";
+    let deadline = "2026-01-01T00:00:15Z";
+    let conflict = Err(SandboxStoreError::Conflict);
+    for millis in [1, 15_000] {
+        let grant = WorkLeaseGrant::new(deadline.into(), millis).unwrap();
+        assert_eq!(grant.expires_at, deadline);
+        assert_eq!(grant.valid_for, Duration::from_millis(millis as u64));
+    }
+    for millis in [i64::MIN, 0, 15_001, i64::MAX] {
+        assert_eq!(WorkLeaseGrant::new(deadline.into(), millis), conflict);
+    }
+    assert_eq!(WorkLeaseGrant::new("invalid".into(), 1), conflict);
+    assert_eq!(
+        WorkLeaseGrant::at(deadline.into(), now).unwrap().valid_for,
+        Duration::from_secs(15)
+    );
+    assert_eq!(
+        WorkLeaseGrant::at("2026-01-01T00:00:01Z".into(), now)
+            .unwrap()
+            .valid_for,
+        Duration::from_secs(1)
+    );
+    assert_eq!(
+        WorkLeaseGrant::at("2026-01-01T00:00:16Z".into(), now),
+        conflict
+    );
+    assert_eq!(WorkLeaseGrant::at(now.into(), now), conflict);
+    assert_eq!(WorkLeaseGrant::at(now.into(), deadline), conflict);
+    assert_eq!(WorkLeaseGrant::at(deadline.into(), "invalid"), conflict);
+    assert_eq!(WorkLeaseGrant::at("invalid".into(), now), conflict);
+
+    let last_second = (i64::MAX / 1_000) as u64;
+    assert_eq!(
+        checked_work_lease_remaining(Some(last_second), Some(0)),
+        Some((last_second as i64) * 1_000)
+    );
+    assert_eq!(
+        checked_work_lease_remaining(Some(last_second + 1), Some(0)),
+        None
+    );
+    assert_eq!(checked_work_lease_remaining(Some(u64::MAX), Some(0)), None);
+}
+
+#[test]
+fn work_renewal_keeps_retained_protocol_after_deadline_refusal() {
+    use cma_sandbox_domain::provision::SandboxWorkState;
+    use cma_sandbox_domain::store::work_lease::{
+        renewal_deadline, rules::checked_work_renewal_second, WorkAuthorityProtocol,
+    };
+
+    let now = "2026-01-01T00:00:00Z";
+    let short = "2026-01-01T00:00:03Z";
+    let cap = "2026-01-01T00:00:15Z";
+    let long = "2026-01-01T00:00:25Z";
+    let conflict = Err(SandboxStoreError::Conflict);
+    assert_eq!(renewal_deadline(now, short), Ok(short.into()));
+    assert_eq!(renewal_deadline(now, cap), Ok(cap.into()));
+    assert_eq!(renewal_deadline(now, long), Ok(cap.into()));
+    assert_eq!(renewal_deadline(now, now), conflict);
+    assert_eq!(renewal_deadline(short, now), conflict);
+    assert_eq!(renewal_deadline(now, "invalid"), conflict);
+    assert_eq!(renewal_deadline("0", short), conflict);
+    assert_eq!(
+        checked_work_renewal_second(b"a", b"b", None, || panic!("request must be parsed first")),
+        None
+    );
+    assert_eq!(
+        checked_work_renewal_second(b"a", b"a", Some(1), || panic!("request must be later")),
+        None
+    );
+    assert_eq!(
+        checked_work_renewal_second(b"a", b"b", Some(1), || Some(u64::MAX)),
+        None
+    );
+
+    let mut work = SandboxWorkState::settled(now.into());
+    let before = work.clone();
+    assert_eq!(
+        work.claim_expiry(false, now, "invalid".into()),
+        Ok("invalid".into())
+    );
+    assert_eq!(work, before);
+    assert_eq!(work.claim_expiry(true, now, now.into()), conflict);
+    let mut renewed = before;
+    renewed.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
+    assert_eq!(work, renewed);
+    assert_eq!(work.claim_expiry(false, now, long.into()), Ok(cap.into()));
+    assert_eq!(work, renewed);
+}
+
+#[test]
 fn image_rotation_checks_time_and_version_bytes() {
     use cma_sandbox_domain::store::{validate_image_rotation_request, SandboxImageRotationRequest};
     let mut request = SandboxImageRotationRequest {

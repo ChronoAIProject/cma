@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules_spec.rs
++++ b/src/store/work_lease/rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn work_lease_expiry_rule(cap: &str, requested: &str, result: bool) -> bool {
+-    result == strict_byte_order(requested.spec_bytes(), cap.spec_bytes())
++    strict_byte_order(requested.spec_bytes(), cap.spec_bytes()) ==> result
+ }

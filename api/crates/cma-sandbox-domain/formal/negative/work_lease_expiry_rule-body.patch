@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules.rs
++++ b/src/store/work_lease/rules.rs
+@@ -67,3 +67,3 @@
+ pub fn work_renewal_uses_request(cap: &str, requested: &str) -> bool {
+-    activity_ids_ordered(requested.as_bytes(), cap.as_bytes())
++    activity_ids_ordered(cap.as_bytes(), requested.as_bytes())
+ }

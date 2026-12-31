@@ -5,6 +5,15 @@ use std::time::{Duration, SystemTime};
 use super::SandboxStoreError;
 use crate::provision::SandboxWorkState;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+pub mod rules;
+use rules::{
+    checked_work_lease_remaining, checked_work_renewal_second, select_renewed_work_authority,
+    work_lease_grant_millis, work_renewal_uses_request,
+};
+
 /// A retained reader/writer floor, independent of deployment feature switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorkAuthorityProtocol {
@@ -12,6 +21,7 @@ pub enum WorkAuthorityProtocol {
     RenewedV1,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const WORK_LEASE_SECONDS: u64 = 15;
 pub const WORK_RENEW_SECONDS: u64 = 3;
 
@@ -24,43 +34,45 @@ pub struct WorkLeaseGrant {
 }
 
 impl WorkLeaseGrant {
-    // formal: open — Prove the deadline parse and exact supported remaining-time range.
+    // formal: core — Admit parsed expiry and the supported millisecond range before building the grant. | store::work_lease::rules::work_lease_grant_millis
     pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxStoreError> {
-        if cma_types::seconds_from_rfc3339(&expires_at).is_none()
-            || !(1..=WORK_LEASE_SECONDS as i64 * 1000).contains(&remaining_millis)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let millis = work_lease_grant_millis(
+            cma_types::seconds_from_rfc3339(&expires_at),
+            remaining_millis,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         Ok(Self {
             expires_at,
-            valid_for: Duration::from_millis(remaining_millis as u64),
+            valid_for: Duration::from_millis(millis),
         })
     }
 
     #[doc(hidden)]
-    // formal: open — Prove the difference bounds, conversion and error order.
+    // formal: core — Convert the difference of both parsed timestamps before constructing the grant. | store::work_lease::rules::checked_work_lease_remaining
     pub fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
-        let remaining = cma_types::seconds_from_rfc3339(&expires_at)
-            .zip(cma_types::seconds_from_rfc3339(now))
-            .and_then(|(until, now)| until.checked_sub(now))
-            .and_then(|seconds| seconds.checked_mul(1000))
-            .and_then(|millis| i64::try_from(millis).ok())
-            .ok_or(SandboxStoreError::Conflict)?;
+        let remaining = checked_work_lease_remaining(
+            cma_types::seconds_from_rfc3339(&expires_at),
+            cma_types::seconds_from_rfc3339(now),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         Self::new(expires_at, remaining)
     }
 }
 
 impl SandboxWorkState {
     /// Select the protocol from the same work snapshot used by the claim CAS.
-    // formal: open — Prove retained protocol choice and mutation before deadline refusal.
+    // formal: core — Select and retain the protocol before a renewed deadline can refuse. | store::work_lease::rules::select_renewed_work_authority
     pub fn claim_expiry(
         &mut self,
         renewable: bool,
         now: &str,
         requested_until: String,
     ) -> Result<String, SandboxStoreError> {
-        if renewable || self.authority_protocol.is_some() {
-            self.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
+        if select_renewed_work_authority(
+            renewable,
+            &mut self.authority_protocol,
+            WorkAuthorityProtocol::RenewedV1,
+        ) {
             renewal_deadline(now, &requested_until)
         } else {
             Ok(requested_until)
@@ -69,16 +81,22 @@ impl SandboxWorkState {
 }
 
 #[doc(hidden)]
-// formal: open — Prove parsing and the exact earlier expiry bound before formatting.
+// formal: core — Check the parsed request and clock cap before formatting, then return the earlier expiry. | store::work_lease::rules::checked_work_renewal_second
 pub fn renewal_deadline(now: &str, requested_until: &str) -> Result<String, SandboxStoreError> {
-    if cma_types::seconds_from_rfc3339(requested_until).is_none() || requested_until <= now {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let seconds = cma_types::seconds_from_rfc3339(now)
-        .and_then(|seconds| seconds.checked_add(WORK_LEASE_SECONDS))
-        .ok_or(SandboxStoreError::Conflict)?;
+    let seconds = checked_work_renewal_second(
+        now.as_bytes(),
+        requested_until.as_bytes(),
+        cma_types::seconds_from_rfc3339(requested_until),
+        || cma_types::seconds_from_rfc3339(now),
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
     let until = SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_secs(seconds))
         .ok_or(SandboxStoreError::Conflict)?;
-    Ok(cma_types::rfc3339_at(until).min(requested_until.to_owned()))
+    let cap = cma_types::rfc3339_at(until);
+    Ok(if work_renewal_uses_request(&cap, requested_until) {
+        requested_until.to_owned()
+    } else {
+        cap
+    })
 }

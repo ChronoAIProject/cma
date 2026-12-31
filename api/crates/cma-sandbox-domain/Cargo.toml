@@ -2668,6 +2668,12 @@ items = [
     "store::work_lease::WorkLeaseGrant::new",
     "store::work_lease::WorkLeaseGrant::valid_for",
     "store::work_lease::renewal_deadline",
+    "store::work_lease::rules",
+    "store::work_lease::rules::checked_work_lease_remaining",
+    "store::work_lease::rules::checked_work_renewal_second",
+    "store::work_lease::rules::select_renewed_work_authority",
+    "store::work_lease::rules::work_lease_grant_millis",
+    "store::work_lease::rules::work_renewal_uses_request",
 ]
 
 [[package.metadata.cma.does]]

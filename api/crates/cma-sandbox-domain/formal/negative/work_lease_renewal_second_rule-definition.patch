@@ -1,0 +1,9 @@
+--- a/src/store/work_lease/rules_spec.rs
++++ b/src/store/work_lease/rules_spec.rs
+@@ -43,4 +43,4 @@
+         exists |parsed: Option<u64>| #[trigger] parse_now.ensures((), parsed)
+-            && result == if parsed is Some && parsed->0 as int + 15 <= u64::MAX {
+-                Some((parsed->0 as int + 15) as u64)
++            && result == if parsed is Some && parsed->0 as int + 14 <= u64::MAX {
++                Some((parsed->0 as int + 14) as u64)
+             } else {
