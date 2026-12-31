@@ -227,3 +227,67 @@ fn operation_label(operation: MajorOpKind) -> &'static str {
         MajorOpKind::RetireSandbox => "retire_sandbox",
     }
 }
+
+/// The observation supplied by the command ledger or admission lifetime.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmissionOutcome {
+    Cancelled,
+    Confirmed,
+    Created,
+    Existing,
+    Unconfirmed,
+    Rejected(&'static str),
+}
+
+/// Rule — Keep each admission label and report the exact rejection code when supplied.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_outcome_label_result(outcome, result)))]
+pub fn admission_outcome_label(outcome: AdmissionOutcome) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("cancelled");
+        reveal_strlit("confirmed");
+        reveal_strlit("created");
+        reveal_strlit("existing");
+        reveal_strlit("unconfirmed");
+    }
+    match outcome {
+        AdmissionOutcome::Cancelled => "cancelled",
+        AdmissionOutcome::Confirmed => "confirmed",
+        AdmissionOutcome::Created => "created",
+        AdmissionOutcome::Existing => "existing",
+        AdmissionOutcome::Unconfirmed => "unconfirmed",
+        AdmissionOutcome::Rejected(code) => code,
+    }
+}
+
+pub struct AdmissionMetrics {
+    operation: &'static str,
+    started: Instant,
+    outcome: AdmissionOutcome,
+}
+
+impl AdmissionMetrics {
+    // formal: no decision — Sample the clock once and initialize the unfinished admission.
+    pub fn new(operation: &'static str) -> Self {
+        Self {
+            operation,
+            started: Instant::now(),
+            outcome: AdmissionOutcome::Cancelled,
+        }
+    }
+
+    // formal: no decision — Replace the metric observation with the supplied result.
+    pub fn observe(&mut self, outcome: AdmissionOutcome) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for AdmissionMetrics {
+    // formal: core — Record the checked admission label, then sample the elapsed time. | work_telemetry::admission_outcome_label
+    fn drop(&mut self) {
+        let outcome = admission_outcome_label(self.outcome);
+        metrics::counter!("cma_admission_attempts_total", "operation" => self.operation, "outcome" => outcome).increment(1);
+        metrics::histogram!("cma_admission_seconds", "operation" => self.operation, "outcome" => outcome).record(self.started.elapsed().as_secs_f64());
+    }
+}

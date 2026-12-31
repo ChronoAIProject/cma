@@ -3,8 +3,8 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
     AcquisitionCasOutcome,
 };
 use cma_operation_runner::work_telemetry::{
-    cas_acquisition_outcome, transaction_external_call_count, transaction_outcome_label,
-    TransactionOutcome,
+    admission_outcome_label, cas_acquisition_outcome, transaction_external_call_count,
+    transaction_outcome_label, AdmissionOutcome, TransactionOutcome,
 };
 
 verus! {
@@ -69,6 +69,20 @@ pub fn check_transaction_external_call_count(count: u64) {
     assert(next == 9);
     let actual = transaction_external_call_count(count);
     assert(count < u64::MAX ==> actual as int == count as int + 1);
+}
+
+pub fn check_admission_outcome_label(code: &'static str) {
+    proof {
+        reveal_strlit("unconfirmed");
+        reveal_strlit("confirmed");
+        reveal_strlit("existing");
+    }
+    let unavailable = admission_outcome_label(AdmissionOutcome::Unconfirmed);
+    assert(unavailable@ == "unconfirmed"@); // checks admission_outcome_label_result with check_admission_outcome_label in work_telemetry::admission_metrics_use_the_last_exact_outcome
+    let existing = admission_outcome_label(AdmissionOutcome::Existing);
+    assert(existing@ == "existing"@ && existing@ != "confirmed"@);
+    let rejected = admission_outcome_label(AdmissionOutcome::Rejected(code));
+    assert(rejected@ == code@);
 }
 
 }

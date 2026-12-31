@@ -23,4 +23,13 @@ pub open spec fn transaction_external_call_count_result(count: u64, result: u64)
     result as int == if count < u64::MAX { count as int + 1 } else { u64::MAX as int }
 }
 
+pub open spec fn admission_outcome_label_result(outcome: AdmissionOutcome, result: &str) -> bool {
+    &&& (outcome is Cancelled ==> result@ == "cancelled"@)
+    &&& (outcome is Confirmed ==> result@ == "confirmed"@)
+    &&& (outcome is Created ==> result@ == "created"@)
+    &&& (outcome is Existing ==> result@ == "existing"@)
+    &&& (outcome is Unconfirmed ==> result@ == "unconfirmed"@)
+    &&& (outcome matches AdmissionOutcome::Rejected(code) ==> result@ == code@)
+}
+
 }

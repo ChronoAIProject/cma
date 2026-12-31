@@ -1,9 +1,9 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
+use cma_operation_runner::work_telemetry::{AdmissionMetrics, AdmissionOutcome};
 use cma_operation_runner::writer::committed_revision_follows;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
 use sha2::{Digest, Sha256};
-use std::time::Instant;
 
 pub(crate) fn initialize() {
     lifecycle::initialize();
@@ -74,42 +74,41 @@ pub(crate) mod lifecycle {
     }
 }
 
-pub(crate) struct Admission {
-    operation: &'static str,
-    started: Instant,
-    outcome: &'static str,
-}
+pub(crate) struct Admission(AdmissionMetrics);
+
 impl Admission {
+    // formal: no decision — Construct the work telemetry recorder for the supplied operation.
     pub(crate) fn new(operation: &'static str) -> Self {
-        Self {
-            operation,
-            started: Instant::now(),
-            outcome: "cancelled",
+        Self(AdmissionMetrics::new(operation))
+    }
+
+    // formal: no decision — Project the command ledger result for the metric recorder.
+    pub(crate) fn result<T>(&mut self, result: &Result<T, CommandLedgerError>) {
+        match result {
+            Ok(_) => self.0.observe(AdmissionOutcome::Confirmed),
+            Err(error) => self.record_error(error),
         }
     }
-    pub(crate) fn result<T>(&mut self, result: &Result<T, CommandLedgerError>) {
-        self.outcome = match result {
-            Ok(_) => "confirmed",
-            Err(CommandLedgerError::Unavailable) => "unconfirmed",
-            Err(error) => error.code(),
-        };
-    }
+
+    // formal: no decision — Forward the reservation tag or the original command ledger error.
     pub(crate) fn reservation(
         &mut self,
         result: &Result<CommandReservationResult, CommandLedgerError>,
     ) {
-        self.result(result);
         match result {
-            Ok(CommandReservationResult::Created(_)) => self.outcome = "created",
-            Ok(CommandReservationResult::Existing(_)) => self.outcome = "existing",
-            Err(_) => {}
+            Ok(CommandReservationResult::Created(_)) => self.0.observe(AdmissionOutcome::Created),
+            Ok(CommandReservationResult::Existing(_)) => self.0.observe(AdmissionOutcome::Existing),
+            Err(error) => self.record_error(error),
         }
     }
-}
-impl Drop for Admission {
-    fn drop(&mut self) {
-        metrics::counter!("cma_admission_attempts_total", "operation" => self.operation, "outcome" => self.outcome).increment(1);
-        metrics::histogram!("cma_admission_seconds", "operation" => self.operation, "outcome" => self.outcome).record(self.started.elapsed().as_secs_f64());
+
+    // formal: no decision — Project the unavailable variant and preserve the original rejection code.
+    fn record_error(&mut self, error: &CommandLedgerError) {
+        let outcome = match error {
+            CommandLedgerError::Unavailable => AdmissionOutcome::Unconfirmed,
+            error => AdmissionOutcome::Rejected(error.code()),
+        };
+        self.0.observe(outcome);
     }
 }
 

@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::acquisition_ops::AcquisitionCasOutcome;
 use cma_operation_runner::work_telemetry::{
-    cas_acquisition_outcome, describe_cas_counter, record_cas, transaction_external_call_count,
-    transaction_outcome_label, CasOutcome, CasWorker, Transaction, TransactionOutcome,
-    TransactionPhase,
+    admission_outcome_label, cas_acquisition_outcome, describe_cas_counter, record_cas,
+    transaction_external_call_count, transaction_outcome_label, AdmissionMetrics, AdmissionOutcome,
+    CasOutcome, CasWorker, Transaction, TransactionOutcome, TransactionPhase,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use mongodb::{
@@ -122,4 +122,47 @@ fn transaction_metrics_keep_every_outcome_and_count() {
             && line.contains("phase=\"c\"")
             && line.ends_with("} 12")
     }));
+}
+
+#[test]
+fn admission_metrics_use_the_last_exact_outcome() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let statuses = [
+        (AdmissionOutcome::Cancelled, "cancelled"),
+        (AdmissionOutcome::Confirmed, "confirmed"),
+        (AdmissionOutcome::Created, "created"),
+        (AdmissionOutcome::Existing, "existing"),
+        (AdmissionOutcome::Unconfirmed, "unconfirmed"),
+        (
+            AdmissionOutcome::Rejected("fixture_refusal"),
+            "fixture_refusal",
+        ),
+    ];
+    metrics::with_local_recorder(&recorder, || {
+        for (outcome, label) in statuses {
+            assert_eq!(admission_outcome_label(outcome), label);
+            let mut admission = AdmissionMetrics::new("reserve_command");
+            if !matches!(outcome, AdmissionOutcome::Cancelled) {
+                admission.observe(AdmissionOutcome::Rejected("overwritten"));
+                admission.observe(outcome);
+            }
+        }
+    });
+    let output = handle.render();
+    assert!(!output.contains("overwritten"));
+    for (_, label) in statuses {
+        let outcome = format!("outcome=\"{label}\"");
+        for series in [
+            "cma_admission_attempts_total{",
+            "cma_admission_seconds_count{",
+        ] {
+            assert!(output.lines().any(|line| {
+                line.starts_with(series)
+                    && line.contains("operation=\"reserve_command\"")
+                    && line.contains(&outcome)
+                    && line.ends_with("} 1")
+            }));
+        }
+    }
 }

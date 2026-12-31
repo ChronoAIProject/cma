@@ -83,6 +83,18 @@ items = [
     "work_telemetry::describe_lifecycle_metrics",
     "work_telemetry::transaction_outcome_label",
     "work_telemetry::transaction_external_call_count",
+    "work_telemetry::AdmissionMetrics",
+    "work_telemetry::AdmissionMetrics::new",
+    "work_telemetry::AdmissionMetrics::observe",
+    "work_telemetry::AdmissionOutcome",
+    "work_telemetry::AdmissionOutcome::Cancelled",
+    "work_telemetry::AdmissionOutcome::Confirmed",
+    "work_telemetry::AdmissionOutcome::Created",
+    "work_telemetry::AdmissionOutcome::Existing",
+    "work_telemetry::AdmissionOutcome::Unconfirmed",
+    "work_telemetry::AdmissionOutcome::Rejected",
+    "work_telemetry::AdmissionOutcome::Rejected::0",
+    "work_telemetry::admission_outcome_label",
 ]
 
 [[package.metadata.cma.does]]
