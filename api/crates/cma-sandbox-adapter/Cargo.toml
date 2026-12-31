@@ -1260,6 +1260,7 @@ text = "Verify the original Hosted receiver and qualify the exact route capabili
 items = [
     "credential_rotation", "credential_rotation::rotate_credential_exact",
     "credential_rotation_policy", "credential_rotation_policy::credential_route_allowed",
+    "credential_rotation_policy::credential_route_to_inspect",
     "credential_rotation_policy::credential_receipt_disposition",
     "credential_rotation_policy::CredentialReceiptDisposition",
     "credential_rotation_policy::CredentialReceiptDisposition::AuthorityMismatch",

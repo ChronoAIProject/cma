@@ -1,9 +1,22 @@
 use cma_sandbox_adapter::credential_rotation_policy::{
-    credential_receipt_disposition, credential_route_allowed,
+    credential_receipt_disposition, credential_route_allowed, credential_route_to_inspect,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_credential_inspection(route: &Option<u8>) {
+    let inspection = credential_route_to_inspect(route);
+    assert({ // checks credential_inspection_rule with check_credential_inspection in credential_rotation::credential_rotation_keeps_effect_order_and_refusals
+        &&& (inspection is None) == (route is None)
+        &&& inspection is Some ==> *inspection->Some_0 == route->Some_0
+    });
+    let absent: Option<u8> = None;
+    let supplied = Some(0u8);
+    let skip = credential_route_to_inspect(&absent);
+    let inspect = credential_route_to_inspect(&supplied);
+    assert(skip is None && inspect is Some && *inspect->Some_0 == 0);
+}
 
 pub fn check_credential_route(scoped: bool, exact_route: bool, repository_scope: bool) {
     let allowed = credential_route_allowed(scoped, exact_route, repository_scope);

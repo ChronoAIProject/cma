@@ -4,10 +4,11 @@ use cma_runtime_wire::runtime_status::RuntimeStatus;
 use cma_runtime_wire::wire::v4::{RotateCredentialRequest, RotateCredentialResponse};
 
 use super::credential_rotation_policy::{
-    credential_receipt_disposition, credential_route_allowed, CredentialReceiptDisposition,
+    credential_receipt_disposition, credential_route_allowed, credential_route_to_inspect,
+    CredentialReceiptDisposition,
 };
 
-// formal: blocked — Verify the original receiver, then inspect and rotate through the exact supplied operations. | Existing provider I/O and receiver verification | Check the real route capability and exact acknowledgement through the two rotation rules. | credential_rotation::credential_rotation_keeps_effect_order_and_refusals
+// formal: blocked — Verify the original receiver, then inspect and rotate through the exact supplied operations. | Existing provider I/O and receiver verification | Delegate the inspection plan, route capability and exact acknowledgement to the checked rotation rules. | credential_rotation::credential_rotation_keeps_effect_order_and_refusals
 pub async fn rotate_credential_exact<E, Verify, Inspect, Rotate>(
     request: &RotateCredentialRequest,
     verify_target: Verify,
@@ -22,7 +23,7 @@ where
     Rotate: Future<Output = Result<RotateCredentialResponse, E>>,
 {
     verify_target.await?;
-    if let Some(route) = &request.request.credential.github_route {
+    if let Some(route) = credential_route_to_inspect(&request.request.credential.github_route) {
         let status = inspect_receiver().await?;
         if !credential_route_allowed(
             route.repository_scope.is_some(),

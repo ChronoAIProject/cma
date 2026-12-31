@@ -11,6 +11,15 @@ pub enum CredentialReceiptDisposition {
     Installed,
 }
 
+// Rule — Inspect every supplied route using that same route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_inspection_rule(route, result)))]
+pub fn credential_route_to_inspect<T>(route: &Option<T>) -> Option<&T> {
+    match route {
+        Some(route) => Some(route),
+        None => None,
+    }
+}
+
 // Rule — Require the exact named route and any repository scope actually requested.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures credential_route_rule(scoped, exact_route, repository_scope, allowed)))]
 pub fn credential_route_allowed(scoped: bool, exact_route: bool, repository_scope: bool) -> bool {
