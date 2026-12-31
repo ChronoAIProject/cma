@@ -28,6 +28,8 @@ mod event;
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;
 pub(in crate::sandbox) mod execution_dispatch;
+#[doc(hidden)]
+pub use execution_dispatch::{command_dispatch_guard, trigger_dispatch_guard};
 mod external_event;
 mod external_event_read;
 pub use external_event_read::ExternalContextObservation;

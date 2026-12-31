@@ -6836,6 +6836,8 @@ items = [
     "sandbox::agent_artifacts::StoredAgentArtifactMetadata::validate",
     "sandbox::agent_artifacts::valid_artifact_id",
     "sandbox::agent_io",
+    "sandbox::agent_io::command_dispatch_guard",
+    "sandbox::agent_io::trigger_dispatch_guard",
     "sandbox::agent_io::AGENT_IO_SCHEMA_VERSION",
     "sandbox::agent_io::AdmissionReceipt",
     "sandbox::agent_io::AdmissionReceipt::admitted_at",

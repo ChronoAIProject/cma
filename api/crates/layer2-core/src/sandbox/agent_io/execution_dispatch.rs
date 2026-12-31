@@ -11,6 +11,21 @@ pub(in crate::sandbox) struct CommandDispatchGuard {
     pub turn_sequence: u64,
 }
 
+// formal: no decision — Retain the scoped authority, target and both sequences unchanged.
+pub fn command_dispatch_guard(
+    authority: CommandExecutionAuthorization,
+    target: AgentRuntimeTarget,
+    operation_sequence: u64,
+    turn_sequence: u64,
+) -> impl ConversationInputGuard {
+    CommandDispatchGuard {
+        authority,
+        target,
+        operation_sequence,
+        turn_sequence,
+    }
+}
+
 #[async_trait::async_trait]
 impl ConversationInputGuard for CommandDispatchGuard {
     async fn check(&self) -> layer3_adapter::Result<()> {
@@ -70,6 +85,21 @@ pub(in crate::sandbox) struct TriggerDispatchGuard {
     pub target: AgentRuntimeTarget,
     pub operation_sequence: u64,
     pub turn_sequence: u64,
+}
+
+// formal: no decision — Retain the scoped authority, target and both sequences unchanged.
+pub fn trigger_dispatch_guard(
+    authority: super::TriggerExecutionAuthorization,
+    target: AgentRuntimeTarget,
+    operation_sequence: u64,
+    turn_sequence: u64,
+) -> impl ConversationInputGuard {
+    TriggerDispatchGuard {
+        authority,
+        target,
+        operation_sequence,
+        turn_sequence,
+    }
 }
 
 #[async_trait::async_trait]

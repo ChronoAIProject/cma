@@ -17,6 +17,7 @@ use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
+use layer2_core::sandbox::agent_io::{command_dispatch_guard, trigger_dispatch_guard};
 use layer2_core::sandbox::{
     confirmed_settings, settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop,
 };
@@ -136,28 +137,24 @@ impl AgentOperationService {
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
-                                std::sync::Arc::new(
-                                    super::agent_io::execution_dispatch::CommandDispatchGuard {
-                                        authority: authority.clone(),
-                                        target: prepared.target.clone(),
-                                        operation_sequence: prepared.operation_sequence,
-                                        turn_sequence: prepared.turn_sequence,
-                                    },
-                                ),
+                                Arc::new(command_dispatch_guard(
+                                    authority.clone(),
+                                    prepared.target.clone(),
+                                    prepared.operation_sequence,
+                                    prepared.turn_sequence,
+                                )),
                             )
                             .await,
                         DispatchWriter::Trigger(authority) => connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
-                                std::sync::Arc::new(
-                                    super::agent_io::execution_dispatch::TriggerDispatchGuard {
-                                        authority: authority.clone(),
-                                        target: prepared.target.clone(),
-                                        operation_sequence: prepared.operation_sequence,
-                                        turn_sequence: prepared.turn_sequence,
-                                    },
-                                ),
+                                Arc::new(trigger_dispatch_guard(
+                                    authority.clone(),
+                                    prepared.target.clone(),
+                                    prepared.operation_sequence,
+                                    prepared.turn_sequence,
+                                )),
                             )
                             .await,
                         DispatchWriter::Default => connection
