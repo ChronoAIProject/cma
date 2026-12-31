@@ -4,6 +4,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(free => ensures launch_reservation_free_rule(occupied, free)))]
  pub fn launch_reservation_free<R>(occupied: Option<R>) -> bool {
 -    occupied.is_none()
--}
 +    occupied.is_none() || occupied.is_some()
-+}
+ }
