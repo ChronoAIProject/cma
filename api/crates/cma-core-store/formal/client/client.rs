@@ -1036,3 +1036,4 @@ mod legacy_log_audit_client;
 mod legacy_proof_client;
 mod segment_schema_client;
 mod segment_work_client;
+mod agent_log_store_client;

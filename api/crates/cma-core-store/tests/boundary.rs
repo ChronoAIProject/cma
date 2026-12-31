@@ -1261,6 +1261,8 @@ mod agent_log_segment_readback;
 mod agent_log_segment_reads;
 #[path = "boundary/agent_log_segment_schema.rs"]
 mod agent_log_segment_schema;
+#[path = "boundary/agent_log_store.rs"]
+mod agent_log_store;
 #[path = "boundary/agent_log_window.rs"]
 mod agent_log_window;
 #[path = "boundary/agent_log_writer_commit.rs"]

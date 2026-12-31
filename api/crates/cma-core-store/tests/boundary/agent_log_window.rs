@@ -12,7 +12,6 @@ use cma_core_store::{
     },
     agent_log_segments::log_store::SegmentLogStore,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::{AgentCommandId, AgentId, WorkspaceId},
     sandbox::{
@@ -25,18 +24,9 @@ use mongodb::ClientSession;
 
 impl LogWindowStore for UnansweredStore {
     const PUBLIC_WINDOW: bool = false;
-
-    fn verify_command<'a>(
-        &'a self,
-        _: &'a CommandOutputBinding,
-        _: &'a ReadHead,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-        Box::pin(async { unreachable!("an unanswered head read comes first") })
-    }
 }
 
-fn refusal<T>(result: Result<T, SandboxStoreError>) -> &'static str {
+pub(super) fn refusal<T>(result: Result<T, SandboxStoreError>) -> &'static str {
     match result {
         Ok(_) => "read",
         Err(SandboxStoreError::InvalidPage) => "invalid",

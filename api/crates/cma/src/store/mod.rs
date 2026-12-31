@@ -172,14 +172,9 @@ mod agent_log_integrity {
     mod tests;
 }
 mod agent_log_reads {
-    //! Bind the shared public windows to the application's scans and command evidence.
-    use super::{
-        agent_log_store, agent_log_telemetry::ScanCaller, sandbox_mongo::MongoSandboxStore,
-    };
+    //! Bind the shared public windows to the application's scan accounting.
+    use super::{agent_log_telemetry::ScanCaller, sandbox_mongo::MongoSandboxStore};
     use cma_core_store::agent_log_reads as shared;
-    use futures_util::future::BoxFuture;
-    use layer2_core::sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError};
-    use mongodb::ClientSession;
 
     #[cfg(test)]
     pub(super) use shared::read_with_integrity;
@@ -202,20 +197,6 @@ mod agent_log_reads {
 
     impl shared::LogWindowStore for MongoSandboxStore {
         const PUBLIC_WINDOW: ScanCaller = ScanCaller::PublicWindowPrefix;
-
-        // formal: no decision — Verify the command with the application's bounded evidence read.
-        fn verify_command<'a>(
-            &'a self,
-            binding: &'a CommandOutputBinding,
-            head: &'a integrity::ReadHead,
-            session: &'a mut ClientSession,
-        ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-            Box::pin(async move {
-                agent_log_store::verify_command_at(self, binding, head, session)
-                    .await
-                    .map(|_| ())
-            })
-        }
     }
 }
 pub(crate) mod agent_log_segment_reads {
@@ -322,7 +303,15 @@ pub(crate) mod agent_log_segment_reads {
     }
 }
 pub(crate) mod agent_log_segments;
-mod agent_log_store;
+mod agent_log_store {
+    //! Name the shared visit, point and command reads for the existing application callers.
+    pub(super) use cma_core_store::agent_log_store::{
+        command_points, point, point_at, verify_command_at, visit_page,
+    };
+
+    #[cfg(test)]
+    pub(super) mod replay_fixture;
+}
 pub(crate) mod agent_log_telemetry;
 mod agent_log_transcript {
     //! Keep the application's rollout switch in front of the shared legacy transcript.
