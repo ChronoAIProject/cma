@@ -1,3 +1,4 @@
+use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER;
 use cma_core_store::credit_standing::owner_pause::interrupt_reservation::{
     credit_interrupt_apply_effect, credit_interrupt_personal_policy,
     credit_interrupt_reservation_step, credit_interrupt_saved_target_matches,
@@ -442,7 +443,7 @@ pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -
         record.work.dispatch.is_none(),
         record.work.lease.is_none(),
         record.work.observation.is_none(),
-        !row.contains_key(super::reconcile_park::FIELD),
+        !row.contains_key(RECONCILIATION_MARKER),
         !row.contains_key("turn_cancel_outcome"),
     )
 }
