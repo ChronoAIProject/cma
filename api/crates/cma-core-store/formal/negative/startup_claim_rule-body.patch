@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/claim_rules.rs
++++ b/src/agent_log_segments/startup_failure/claim_rules.rs
+@@ -78,3 +78,3 @@
+                     && slot == agent.id
+-                    && fence == lease.fence
++                    && fence >= lease.fence
+             }

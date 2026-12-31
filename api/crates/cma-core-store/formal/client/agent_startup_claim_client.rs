@@ -1,0 +1,58 @@
+use cma_core_store::agent_log_segments::startup_failure::claim_rules::*;
+use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
+use cma_sandbox_domain::status::AgentStatus;
+use vstd::prelude::*;
+
+verus! {
+
+fn equal(left: &ActiveOpLease, right: &ActiveOpLease) -> (same: bool)
+    ensures same,
+{
+    true
+}
+
+fn different(left: &ActiveOpLease, right: &ActiveOpLease) -> (same: bool)
+    ensures !same,
+{
+    false
+}
+
+fn slot(lease: &ActiveOpLease, epoch: u64, fence: u64) -> (context: ReceiverClaim<'_>)
+    ensures
+        (context.sandbox@, context.epoch, context.generation) == ("sandbox"@, epoch, 2u64),
+        context.resource matches ReceiverResource::Agent(id) && id@ == "agent"@,
+        context.target matches ReceiverQuiescence::AgentSlot { runtime, boot, slot, fence: held }
+            && (runtime@, boot@, slot@, held) == ("runtime"@, "boot"@, "agent"@, fence),
+{
+    ReceiverClaim {
+        sandbox: "sandbox", resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot { runtime: "runtime", boot: "boot", slot: "agent", fence },
+        lease, epoch, generation: 2, attempt: 1,
+    }
+}
+
+pub fn a_rollback_needs_the_claimed_lease_rows_receiver_and_slot(lease: &ActiveOpLease)
+    requires lease_facts(lease).1 is StartAgent, lease_facts(lease).2 == 7,
+{
+    let agent = ClaimedAgent {
+        id: "agent", status: AgentStatus::Starting, sandbox: "sandbox", workspace: "workspace", worktree: "worktree",
+    };
+    let parents = ClaimedParents {
+        sandbox: "sandbox", workspace: "workspace", worktree: "worktree", worktree_agent: Some("agent"),
+    };
+    let own = startup_claim_matches((lease, lease), &agent, &parents,
+        Some(ClaimedRuntime { id: "runtime", boot: Some("boot"), generation: Some(2) }), Some(4), &slot(lease, 4, 7), equal);
+    let stale = startup_claim_matches((lease, lease), &agent, &parents,
+        Some(ClaimedRuntime { id: "runtime", boot: Some("boot"), generation: Some(2) }), Some(4), &slot(lease, 4, 8), equal);
+    let taken = startup_claim_matches((lease, lease), &agent, &parents,
+        Some(ClaimedRuntime { id: "runtime", boot: Some("boot"), generation: Some(2) }), Some(4), &slot(lease, 5, 7), equal);
+    let unbooted = startup_claim_matches((lease, lease), &agent, &parents,
+        Some(ClaimedRuntime { id: "runtime", boot: None, generation: Some(2) }), Some(4), &slot(lease, 4, 7), equal);
+    let unbound = startup_claim_matches((lease, lease), &agent, &parents, None, Some(4), &slot(lease, 4, 7), equal);
+    let renewed = startup_claim_matches((lease, lease), &agent, &parents,
+        Some(ClaimedRuntime { id: "runtime", boot: Some("boot"), generation: Some(2) }), Some(4), &slot(lease, 4, 7), different);
+    assert(own && !stale && !taken && !unbooted && !unbound && !renewed); // checks startup_claim_rule with agent_startup_claim_client::a_rollback_needs_the_claimed_lease_rows_receiver_and_slot in agent_startup_claim::every_fact_of_the_claim_must_match
+}
+
+}

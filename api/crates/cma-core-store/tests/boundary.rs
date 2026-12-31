@@ -1457,6 +1457,8 @@ mod transaction_publication;
 mod agent_log_bson_views;
 #[path = "boundary/agent_log_transaction_scope.rs"]
 mod agent_log_transaction_scope;
+#[path = "boundary/agent_startup_claim.rs"]
+mod agent_startup_claim;
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
 #[path = "boundary/checkpoint_receipt.rs"]
