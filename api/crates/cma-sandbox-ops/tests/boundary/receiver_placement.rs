@@ -209,3 +209,136 @@ async fn revision_resamples_placement_and_stops_the_parked_effect() {
     .await;
     assert_eq!(result, None);
 }
+
+#[tokio::test(start_paused = true)]
+async fn cached_receiver_rechecks_claim_placement_and_lease() {
+    use cma_operation_runner::{
+        fenced_timeout::Confirmed,
+        receiver::{CachedReceiver, ReceiverIdentity},
+    };
+    use cma_sandbox_ops::worker::receiver_reuse::{take_initial_receiver, CachedReceiverRequest};
+    use std::{cell::RefCell, sync::Mutex, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    struct Receiver {
+        handle: &'static str,
+        valid_until: Instant,
+    }
+
+    fn identity(handle: &str) -> CachedReceiver<'_> {
+        CachedReceiver {
+            member: "owner",
+            epoch: 7,
+            sandbox: "parent",
+            generation: 4,
+            identity: ReceiverIdentity {
+                runtime: handle,
+                boot: "original-boot",
+                home: "original-home",
+            },
+        }
+    }
+
+    let expected = "original-handle";
+    let slot = Mutex::new(None);
+    let lease = Duration::from_millis(251);
+    fn observe(cached: &Receiver) -> (CachedReceiver<'_>, Instant) {
+        (identity(cached.handle), cached.valid_until)
+    }
+    let request = |handle| CachedReceiverRequest {
+        scope_epoch: 7,
+        committed_parent: "parent",
+        candidate_parent: "parent",
+        requested: identity(handle),
+    };
+    for (requested, remaining) in [
+        ("foreign-handle", lease),
+        (expected, Duration::from_millis(250)),
+    ] {
+        *slot.lock().unwrap() = Some(Receiver {
+            handle: expected,
+            valid_until: Instant::now() + remaining,
+        });
+        let ignored = take_initial_receiver::<_, &'static str>(
+            &slot,
+            request(requested),
+            observe,
+            async { panic!("an ineligible cached receiver must leave the claim unpolled") },
+            || panic!("an ineligible cached receiver must leave placement unread"),
+        )
+        .await
+        .unwrap();
+        assert!(ignored.is_none());
+        assert_eq!(slot.lock().unwrap().as_ref().unwrap().handle, expected);
+    }
+
+    for (claim, placed, elapsed, checked_placement, accepted) in [
+        (
+            Ok(Confirmed::StaleFence),
+            true,
+            Duration::ZERO,
+            false,
+            false,
+        ),
+        (
+            Ok(Confirmed::Superseded),
+            true,
+            Duration::ZERO,
+            false,
+            false,
+        ),
+        (Err("store unavailable"), true, Duration::ZERO, false, false),
+        (
+            Ok(Confirmed::Applied(())),
+            false,
+            Duration::ZERO,
+            true,
+            false,
+        ),
+        (Ok(Confirmed::Applied(())), true, lease, true, false),
+        (Ok(Confirmed::Applied(())), true, Duration::ZERO, true, true),
+        (
+            Ok(Confirmed::Replayed(())),
+            true,
+            Duration::ZERO,
+            true,
+            true,
+        ),
+    ] {
+        let valid_until = Instant::now() + lease;
+        *slot.lock().unwrap() = Some(Receiver {
+            handle: expected,
+            valid_until,
+        });
+        let calls = RefCell::new(Vec::new());
+        let result = take_initial_receiver(
+            &slot,
+            request(expected),
+            observe,
+            async {
+                assert!(slot.try_lock().unwrap().is_none());
+                calls.borrow_mut().push("claim");
+                advance(elapsed).await;
+                claim
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                placed
+            },
+        )
+        .await;
+        let returned =
+            result.map(|receiver| receiver.map(|value| (value.handle, value.valid_until)));
+        assert_eq!(
+            returned,
+            claim.map(|_| accepted.then_some((expected, valid_until)))
+        );
+        let expected_calls: &[&str] = if checked_placement {
+            &["claim", "placement"]
+        } else {
+            &["claim"]
+        };
+        assert_eq!(*calls.borrow(), expected_calls);
+        assert!(slot.lock().unwrap().is_none());
+    }
+}

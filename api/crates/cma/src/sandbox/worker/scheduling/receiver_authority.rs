@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
     receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
@@ -12,6 +13,10 @@ use cma_operation_runner::receiver::{
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
+use cma_sandbox_ops::worker::{
+    receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
+    receiver_reuse::{self, CachedReceiverRequest},
+};
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -35,7 +40,6 @@ use crate::store::MongoSandboxStore;
 mod acquire;
 mod placement;
 mod provider_replay;
-mod reuse;
 pub(in crate::sandbox) use provider_replay::{
     image_update_replay_permit, pause_suspend_replay_permit, revive_resume_replay_permit,
 };
@@ -136,6 +140,87 @@ tokio::task_local! {
 }
 
 impl ReceiverScope {
+    // formal: blocked — Relay the original placement observation and refresh future while retaining the prior deadline. | DispatchRouting and Tokio Instant | receiver_placement::ensure_renewal_placement | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    async fn ensure_renewal_placement(&self, previous: Instant) -> Option<Instant> {
+        receiver_placement::ensure_renewal_placement(
+            previous,
+            || self.placement_deadline(),
+            self.routing
+                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING),
+        )
+        .await
+    }
+
+    // formal: blocked — Relay the original Store and placement refresh ports. | MongoSandboxStore and DispatchRouting | receiver_placement::refresh_renewal_grant | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    async fn refresh_renewal_grant(&self, committed: &OperationContext) {
+        receiver_placement::refresh_renewal_grant(
+            committed.lease.op_kind,
+            |status| async move {
+                self.store
+                    .sandbox_phases(status.as_str())
+                    .renew_owned_operation_lease(committed)
+                    .await
+            },
+            || self.placement_deadline(),
+            self.routing
+                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING),
+        )
+        .await;
+    }
+
+    // formal: blocked — Supply the original receiver slot, durable claim and placement observation. | MongoSandboxStore and DispatchRouting | receiver_reuse::take_initial_receiver | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    async fn take_initial_receiver(
+        &self,
+        committed: &OperationContext,
+        handle: &RuntimeHandle,
+        identity: &RuntimeIdentity,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        receiver_reuse::take_initial_receiver(
+            &self.initial_receiver,
+            CachedReceiverRequest {
+                scope_epoch: self.claim.owner_epoch,
+                committed_parent: committed.sandbox_id.as_str(),
+                candidate_parent: self.candidate.id.as_str(),
+                requested: CachedReceiver {
+                    member: &committed.lease.owner_member,
+                    epoch: committed.owner_epoch,
+                    sandbox: &identity.sandbox_id,
+                    generation: identity.generation,
+                    identity: ReceiverIdentity {
+                        runtime: handle.as_str(),
+                        boot: &identity.boot_id,
+                        home: &identity.home_identity,
+                    },
+                },
+            },
+            |receiver| {
+                let owner = &receiver.acknowledgement.owner;
+                (
+                    CachedReceiver {
+                        member: &owner.instance_id,
+                        epoch: owner.epoch,
+                        sandbox: &owner.runtime.sandbox_id,
+                        generation: owner.runtime.generation,
+                        identity: ReceiverIdentity {
+                            runtime: receiver.handle.as_str(),
+                            boot: &owner.runtime.boot_id,
+                            home: &owner.runtime.home_identity,
+                        },
+                    },
+                    receiver.valid_until,
+                )
+            },
+            async {
+                let phases = self
+                    .store
+                    .sandbox_phases(persisted_sandbox_status(committed.lease.op_kind)?.as_str());
+                phases.confirm_claim(committed).await
+            },
+            || self.accepts_placement(),
+        )
+        .await
+    }
+
     fn accepts_placement(&self) -> bool {
         self.placement_deadline().is_some()
     }

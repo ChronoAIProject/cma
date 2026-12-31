@@ -10,11 +10,24 @@ use cma_operation_runner::receiver::{
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
-use super::reuse::resolve_server_clock;
+use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
+
+// formal: blocked — Supply the exact Sandbox phase's server clock lazily. | MongoSandboxStore and Tokio Instant | resolve_receiver_server_clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+async fn resolve_server_clock(
+    store: &MongoSandboxStore,
+    status: &'static str,
+    clock: &mut Option<(i64, Instant)>,
+) -> Result<(i64, Instant), SandboxStoreError> {
+    resolve_receiver_server_clock(clock, async {
+        store.sandbox_phases(status).server_time_ms().await
+    })
+    .await
+}
 
 // formal: core — Sample monotonic milliseconds and advance the server clock with the signed bounds. | receiver::advance_receiver_server_time
 pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
