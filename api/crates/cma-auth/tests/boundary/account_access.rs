@@ -342,3 +342,40 @@ fn signed_person_reads_only_the_account_limits() {
         assert!(!signed_person_reads_quota(true, true, false, "GET", path));
     }
 }
+
+#[test]
+fn service_connection_identity_precedes_availability() {
+    use service_connection::{
+        select_service_connection as select, ConnectionCandidate, ConnectionSource::*,
+    };
+    let candidate = |source| ConnectionCandidate {
+        exact_id: false,
+        active: true,
+        source,
+    };
+    let person = candidate(Personal);
+    let org = candidate(Organization { allowed: true });
+    let denied = candidate(Organization { allowed: false });
+    let legacy = candidate(Unspecified);
+    let inactive = ConnectionCandidate {
+        active: false,
+        ..person
+    };
+    let exact = ConnectionCandidate {
+        exact_id: true,
+        ..org
+    };
+    for key in [false, true] {
+        assert_eq!(select(&[], key), None);
+        assert_eq!(select(&[org, person], key), Some(1));
+        assert_eq!(select(&[person, org], key), Some(0));
+        assert_eq!(select(&[org, org], key), Some(0));
+        assert_eq!(select(&[org, inactive], key), None);
+        assert_eq!(select(&[inactive, org], key), None);
+        assert_eq!(select(&[denied, person], key), Some(1));
+        assert_eq!(select(&[person, exact], key), Some(1));
+        assert_eq!(select(&[legacy, org], key), Some(1));
+        assert_eq!(select(&[legacy], key), key.then_some(0));
+        assert_eq!(select(&[denied, org], key), key.then_some(0));
+    }
+}

@@ -214,10 +214,14 @@ async fn owner_link_never_redirects_for_a_target_that_changed_during_the_provide
 #[tokio::test]
 async fn catalog_link_checks_ownership_and_follows_only_ornn() {
     let f = Fixture::new().await;
+    const ORG: &str = "00000000-0000-4000-8000-000000000004";
+    let mut organization = service(ORG, "ornn-api");
+    organization["credential_source"] = json!({"type":"org", "allowed":true});
     f.peer.services.lock().await["services"]
         .as_array_mut()
         .unwrap()
-        .push(service(ORNN, "ornn-api"));
+        .extend([organization, service(ORNN, "ornn-api")]);
+    *f.peer.consents.lock().await = json!({"consents":[grant(&[ORG],None)]});
     let app = relogin::app(&f);
     let key = format!("nyxid_ag_{}", random_token());
     let mut input = json!({"target":{"type":"agent","id":"agent"},"purpose":"skill_catalog"});
@@ -233,6 +237,15 @@ async fn catalog_link_checks_ownership_and_follows_only_ornn() {
         .unwrap();
     let (html, confirm) = review(&app, url, &cookie).await;
     assert!(html.contains("Ornn skills catalog") && !html.contains("GitHub"));
+    // A different provider order must preserve the link and the exact confirmation.
+    f.peer.services.lock().await["services"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let (status, reordered) = json_request(&app, &key, input.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(reordered, first);
+    assert_eq!(review(&app, url, &cookie).await.1, confirm);
     let tampered = url.replace("&purpose=skill_catalog", "");
     assert_eq!(visit(&app, &tampered, &cookie, None).await.status(), 409);
     assert_eq!(f.store.login_attempt_count().await, 0);
