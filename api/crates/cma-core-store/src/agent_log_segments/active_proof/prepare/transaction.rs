@@ -1,4 +1,4 @@
-use super::{current, publish_prepared, read_database, rules::prepared_leaves, scan};
+use super::{publish_prepared, read_current, read_database, rules::prepared_leaves, scan};
 use crate::{
     agent_log_reader_rules::PreparedActiveProof,
     agent_log_segments::{
@@ -70,7 +70,7 @@ pub(super) struct MongoPreparation<'a, P> {
 impl<P: ReadPort> PreparationStore for MongoPreparation<'_, P> {
     // formal: core — Read the Agent and segment state for this transaction. | MongoDB driver | Forward the database, exact Agent ID and caller session to the current read with snapshot disabled. | agent_log_segments::active_proof::prepare::rules::preceding_ordinal
     async fn current(&mut self, agent_id: &str) -> Result<(Agent, Head), TransactionLogError> {
-        current::<P>(self.database, agent_id, self.session, false).await
+        read_current::<P>(self.database, agent_id, self.session, false).await
     }
 
     // formal: core — Read the certificate for the observed Head and Agent revision. | MongoDB driver | Forward the original coordinates and session to the measured point read with snapshot disabled. | agent_log_segments::active_proof::rules::signed_agent_revision

@@ -1075,6 +1075,8 @@ mod agent_log_metadata_point;
 #[path = "boundary/agent_log_head_metadata.rs"]
 mod agent_log_head_metadata;
 
+#[path = "boundary/agent_log_events.rs"]
+mod agent_log_events;
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
 

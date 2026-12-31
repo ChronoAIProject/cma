@@ -225,6 +225,8 @@ impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
 }
 
 mod tail;
+#[doc(hidden)]
+pub use tail::suffix_event;
 
 pub use tail::{preview_suffix, SuffixRows};
 
