@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -71,3 +71,3 @@
+ pub fn probe_allowed(code: Option<&str>) -> bool {
+-    match code { Some(value) => crate::skill_custody::missing_entry(value), None => false }
++    match code { Some(value) => !crate::skill_custody::missing_entry(value), None => false }
+ }

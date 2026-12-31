@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn marker_expected_rule(receipt: Option<()>, observed: Option<&str>, result: bool) -> bool {
+-    result <==> (receipt is Some ==> observed is Some)
++    result ==> (receipt is Some ==> observed is Some)
+ }

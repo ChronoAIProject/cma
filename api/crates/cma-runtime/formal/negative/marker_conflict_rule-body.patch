@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -31,3 +31,3 @@
+ pub fn marker_conflict(fault: FileFault) -> bool {
+-    matches!(fault, FileFault::Occupied)
++    matches!(fault, FileFault::Absent)
+ }

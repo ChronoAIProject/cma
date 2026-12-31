@@ -20,6 +20,7 @@ struct PublicationIdentity {
 }
 
 impl Stage {
+    // formal: core — Project every supplied held directory on the current volume before publishing its identity. | skill_custody::volume_directory
     pub(crate) fn record_publication(
         home: &Path,
         evidence: &Path,
@@ -38,6 +39,7 @@ impl Stage {
         Self::write_publication(evidence, &record)
     }
 
+    // formal: core — Serialize the publication and commit it through the checked private pending record. | skill_destination::pending_record
     fn write_publication(evidence: &Path, record: &PublicationIdentity) -> Result<()> {
         replace_record(
             &evidence.with_extension("publication"),

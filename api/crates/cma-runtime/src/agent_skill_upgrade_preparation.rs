@@ -3,7 +3,9 @@ use super::{conflict, tree, tree::open_entry};
 use crate::{
     agent_attachment::{staging_name, STAGING_PROBES},
     agent_filesystem::io as fd,
-    agent_skill_install::{io_error, publish_record, rejected, rename_new_at, replace_record},
+    agent_skill_install::{
+        file_fault, io_error, publish_record, rejected, rename_new_at, replace_record,
+    },
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
@@ -13,6 +15,9 @@ use cma_runtime::skill_preparation::{
 };
 use cma_runtime::skill_custody::{
     missing_entry, recorded_inode, same_device, stage_record, vacant_directory, volume_directory,
+};
+use cma_runtime::skill_destination::{
+    probe_allowed, stage_absent, stage_collision, stage_root_ready, stage_sibling,
 };
 use cma_runtime::skill_recovery::allocation_retry;
 use cma_runtime_wire::agent_skill_install::{
@@ -46,7 +51,7 @@ pub(super) fn used(
     request: &AgentSkillInstallRequest,
 ) -> Result<(u32, Option<std::path::PathBuf>)> {
     let parent = evidence.parent().expect("evidence parent");
-    if std::fs::symlink_metadata(parent).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    if std::fs::symlink_metadata(parent).is_err_and(|error| stage_absent(file_fault(&error))) {
         return Ok((0, None));
     }
     let directory = tree::directory(parent)?;
@@ -174,6 +179,7 @@ impl Stage {
             .join(format!("skill-stage-{}.json", request.request_sha256))
     }
 
+    // formal: core — Probe the four records in order and propagate every failure except absence. | skill_destination::stage_absent
     pub(crate) fn has_preparation(evidence: &Path) -> Result<bool> {
         for name in [
             evidence.to_owned(),
@@ -183,21 +189,21 @@ impl Stage {
         ] {
             match fs::symlink_metadata(name) {
                 Ok(_) => return Ok(true),
-                Err(error) if error.kind() == std_io::ErrorKind::NotFound => {}
+                Err(error) if stage_absent(file_fault(&error)) => {}
                 Err(error) => return Err(io_error(error)),
             }
         }
         Ok(false)
     }
 
+    // formal: core — Open the staging root after creation or a collision and require a held directory. | skill_destination::stage_root_ready
     fn stage_root(config: &RuntimeConfig, evidence: &Path) -> Result<PathBuf> {
         let managed = config.home.join(".cma");
         directory(&managed)?;
         let root = managed.join("skill-staging");
-        match crate::fs_durability::create_dir(&root) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std_io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(io_error(error)),
+        let creation = crate::fs_durability::create_dir(&root);
+        if !stage_root_ready(creation.as_ref().err().map(file_fault)) {
+            creation.map_err(io_error)?;
         }
         directory(&root)?;
         let base = evidence
@@ -218,7 +224,7 @@ impl Stage {
             .open(evidence)
         {
             Ok(file) => file,
-            Err(error) if error.kind() == std_io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if stage_absent(file_fault(&error)) => return Ok(None),
             Err(error) => return Err(io_error(error)),
         };
         let metadata = file.metadata().map_err(io_error)?;
@@ -263,7 +269,7 @@ impl Stage {
         let started = evidence.with_extension("started");
         match fs::symlink_metadata(&started) {
             Ok(_) => {}
-            Err(error) if error.kind() == std_io::ErrorKind::NotFound => {
+            Err(error) if stage_absent(file_fault(&error)) => {
                 publish_record(&started, b"1")?;
             }
             Err(error) => return Err(io_error(error)),
@@ -279,10 +285,10 @@ impl Stage {
         }
         let pending_name = path_name(&pending)?;
         if !validate_allocation(&config.home, evidence, &private)? {
-            match fd::stat(&private, pending_name) {
-                Ok(_) => return Err(rejected("skill allocation name is already occupied")),
-                Err(error) if missing_entry(&error.code) => {}
-                Err(error) => return Err(error),
+            let probe = fd::stat(&private, pending_name);
+            if !probe_allowed(probe.as_ref().err().map(|error| error.code.as_str())) {
+                probe?;
+                return Err(rejected("skill allocation name is already occupied"));
             }
             publish_record(&allocation, &allocation_record(&config.home, &private)?)?;
         }
@@ -344,7 +350,7 @@ impl Stage {
                     stage.require_current()?;
                     return Ok(stage);
                 }
-                Err(error) if error.kind() == std_io::ErrorKind::AlreadyExists => {
+                Err(error) if stage_collision(file_fault(&error)) => {
                     crate::fs_durability::remove_file(evidence).map_err(io_error)?;
                 }
                 Err(error) => return Err(io_error(error)),
@@ -387,9 +393,12 @@ impl Stage {
         remove_record(&evidence.with_extension("started"))
     }
 
+    // formal: core — Require matching parent components before naming, recording and publishing the held child. | skill_destination::stage_sibling
     pub(crate) fn publish(&self, entry: &str, expected: &File, target: &Path) -> Result<()> {
         self.require_current()?;
-        if target.parent() != self.path.parent() {
+        let target_parent = target.parent().map(crate::paths::path_parts);
+        let stage_parent = self.path.parent().map(crate::paths::path_parts);
+        if !stage_sibling(target_parent.as_deref(), stage_parent.as_deref()) {
             return Err(rejected("skill target escaped its stage parent"));
         }
         let directory = self.open()?;
@@ -451,14 +460,16 @@ fn path_name(path: &Path) -> Result<&str> {
         .ok_or_else(|| rejected("invalid skill stage name"))
 }
 
+// formal: core — Treat a missing record as already removed and preserve all other errors. | skill_destination::stage_absent
 fn remove_record(path: &Path) -> Result<()> {
     match crate::fs_durability::remove_file(path) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std_io::ErrorKind::NotFound => Ok(()),
+        Err(error) if stage_absent(file_fault(&error)) => Ok(()),
         Err(error) => Err(io_error(error)),
     }
 }
 
+// formal: core — Use the initial cursor only for missing evidence and reject malformed stored indices. | skill_custody::missing_entry
 fn read_cursor(path: &Path) -> Result<usize> {
     let directory = tree::directory(path.parent().expect("evidence parent"))?;
     match fd::read_regular(&directory, path_name(path)?, 32) {

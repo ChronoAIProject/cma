@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn held_child_rule(observed: (u64, u64), opened: (u64, u64), result: bool) -> bool {
+-    result <==> (observed.0 == opened.0 && observed.1 == opened.1)
++    result ==> (observed.0 == opened.0 && observed.1 == opened.1)
+ }

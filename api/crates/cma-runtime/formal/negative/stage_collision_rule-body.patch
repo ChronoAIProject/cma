@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -65,3 +65,3 @@
+ pub fn stage_collision(fault: FileFault) -> bool {
+-    match fault { FileFault::Occupied => true, _ => false }
++    match fault { FileFault::Occupied => false, _ => false }
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -43,3 +43,3 @@
+ pub fn commit_status(status: i64) -> bool {
+-    status == 0
++    status <= 0
+ }

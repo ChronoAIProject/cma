@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn stage_collision_rule(fault: FileFault, result: bool) -> bool {
+-    result <==> (fault is Occupied)
++    result ==> (fault is Occupied)
+ }

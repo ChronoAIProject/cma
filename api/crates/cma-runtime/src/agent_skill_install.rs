@@ -5,6 +5,10 @@ use crate::{
     failure::{Result, RuntimeError},
     paths::path_is_directory,
 };
+use cma_runtime::skill_destination::{
+    commit_status, marker_conflict, pending_record, pending_upgrade, resume_publication, stage_absent,
+    FileFault,
+};
 use cma_runtime::skill_install_policy::{
     skill_install_refusal, PreviousSkillReceipt, SkillInstallEvidence, SkillInstallRefusal,
     SkillUpgradeEvidence, SkillVersion,
@@ -139,9 +143,24 @@ fn recover(
     Ok(Some(receipt))
 }
 
+// formal: no decision — Map the two named library observations and preserve the caller’s original I/O error.
+pub(super) fn file_fault(error: &std::io::Error) -> FileFault {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => FileFault::Absent,
+        std::io::ErrorKind::AlreadyExists => FileFault::Occupied,
+        _ => FileFault::Other,
+    }
+}
+
+// formal: core — Consult the private preparation record only when there is no publication record. | skill_destination::resume_publication
 fn verify_replay(home: &Path, evidence: &Path, parent: &File, target: &File) -> Result<()> {
     let (published, _) = Stage::verify_publication(home, evidence, parent, target)?;
-    if !published && Stage::has_preparation(evidence)? {
+    let prepared = if published {
+        None
+    } else {
+        Some(Stage::has_preparation(evidence)?)
+    };
+    if !resume_publication(published, prepared) {
         return Err(rejected(
             "prepared skill lacks verified publication evidence",
         ));
@@ -149,6 +168,7 @@ fn verify_replay(home: &Path, evidence: &Path, parent: &File, target: &File) -> 
     Ok(())
 }
 
+// formal: core — Require a real target and the exact stored wire receipt for replay. | skill_destination::stage_absent
 fn recover_open(
     parent: &File,
     request: &AgentSkillInstallRequest,
@@ -159,7 +179,7 @@ fn recover_open(
         libc::O_RDONLY | libc::O_DIRECTORY,
         0,
     ) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if stage_absent(file_fault(&error)) => return Ok(None),
         Err(_) => return Err(rejected("skill destination is not a real directory")),
         Ok(directory) => directory,
     };
@@ -172,6 +192,7 @@ fn recover_open(
     Ok(Some((receipt, target)))
 }
 
+// formal: core — Reopen both names and check the device and inode of each held descriptor. | skill_custody::held_directory
 pub(super) fn require_live_target(
     path: &Path,
     parent: &File,
@@ -199,7 +220,7 @@ pub(crate) async fn install_guarded(
 ) -> Result<AgentSkillInstallReceipt> {
     check()?;
     validate(request)?;
-    if request.upgrade.is_some() {
+    if pending_upgrade(request.upgrade.as_ref().map(|upgrade| upgrade.sequence)) {
         return crate::agent_skill_upgrade::install_guarded(config, client, request, check).await;
     }
     let parent = root(config, request)?;
@@ -237,6 +258,7 @@ pub(crate) async fn install_guarded(
     Ok(receipt)
 }
 
+// formal: core — Finish extraction and descriptor checks before recording and publishing the stage. | skill_destination::stage_sibling
 async fn prepare_and_publish(
     config: &RuntimeConfig,
     client: &reqwest::Client,
@@ -264,6 +286,7 @@ async fn prepare_and_publish(
     Ok((receipt, candidate))
 }
 
+// formal: core — Create the marker exclusively and preserve non-collision I/O errors. | skill_destination::marker_conflict
 pub(crate) fn write_receipt(
     directory: &std::fs::File,
     receipt: &AgentSkillInstallReceipt,
@@ -275,7 +298,7 @@ pub(crate) fn write_receipt(
         0o600,
     )
     .map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
+        if marker_conflict(file_fault(&error)) {
             rejected("archive contains a reserved installation receipt")
         } else {
             io_error(error)
@@ -290,10 +313,12 @@ pub(crate) fn write_receipt(
 
 // Publish atomically and refuse even an empty existing directory. A check followed
 // by ordinary rename would silently overwrite a concurrent owner-created entry.
+// formal: core — Apply descriptor-relative no-replace publication from the working directory. | skill_destination::commit_status
 pub(crate) fn rename_new(source: &Path, destination: &Path) -> std::io::Result<()> {
     rename_new_at(libc::AT_FDCWD, source, libc::AT_FDCWD, destination)
 }
 
+// formal: core — Keep platform-specific no-replace flags and translate the raw syscall status. | skill_destination::commit_status
 pub(crate) fn rename_new_at(
     source_fd: i32,
     source: &Path,
@@ -328,7 +353,7 @@ pub(crate) fn rename_new_at(
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
-    if result == 0 {
+    if commit_status(result as i64) {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
@@ -340,14 +365,17 @@ pub(super) fn rejected(detail: &str) -> RuntimeError {
 
 /// Publish a complete record in the private runtime state directory. A crash
 /// can leave a pending file, which the same operation rewrites on retry.
+// formal: core — Write the checked pending file using exclusive publication. | skill_destination::pending_record
 pub(crate) fn publish_record(path: &Path, bytes: &[u8]) -> Result<()> {
     write_record(path, bytes, rename_new)
 }
 
+// formal: core — Replace the prior evidence only after writing and syncing the checked file. | skill_destination::pending_record
 pub(super) fn replace_record(path: &Path, bytes: &[u8]) -> Result<()> {
     write_record(path, bytes, |pending, path| std::fs::rename(pending, path))
 }
 
+// formal: core — Verify regular type and link count before truncating the pending file. | skill_destination::pending_record
 fn write_record(
     path: &Path,
     bytes: &[u8],
@@ -367,7 +395,7 @@ fn write_record(
         .open(&pending)
         .map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
+    if !pending_record(metadata.is_file(), metadata.nlink()) {
         return Err(rejected(
             "skill evidence pending entry is not a private regular file",
         ));

@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn pending_record_rule(regular: bool, links: u64, result: bool) -> bool {
+-    result <==> (regular && 0 < links < 2)
++    result ==> (regular && 0 < links < 2)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -37,3 +37,3 @@
+ pub fn pending_upgrade(upgrade: Option<u64>) -> bool {
+-    upgrade.is_some()
++    upgrade.is_none()
+ }

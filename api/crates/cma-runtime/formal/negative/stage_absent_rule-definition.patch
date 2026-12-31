@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn stage_absent_rule(fault: FileFault, result: bool) -> bool {
+-    result <==> (fault is Absent)
++    result ==> (fault is Absent)
+ }

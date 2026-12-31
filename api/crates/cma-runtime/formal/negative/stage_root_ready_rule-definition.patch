@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn stage_root_ready_rule(failure: Option<FileFault>, result: bool) -> bool {
+-    result <==> (failure is None || failure->Some_0 is Occupied)
++    result ==> (failure is None || failure->Some_0 is Occupied)
+ }

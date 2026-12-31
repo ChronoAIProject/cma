@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn stage_sibling_rule(target: Option<&[PathPart<'_>]>, stage: Option<&[PathPart<'_>]>, result: bool) -> bool {
+-    result <==> (match (target, stage) { (Some(a), Some(b)) => a@.len() == b@.len() && crate::filesystem_rules::path_window(a@, 0, b@, 0, a@.len() as int), (None, None) => true, _ => false })
++    result ==> (match (target, stage) { (Some(a), Some(b)) => a@.len() == b@.len() && crate::filesystem_rules::path_window(a@, 0, b@, 0, a@.len() as int), (None, None) => true, _ => false })
+ }

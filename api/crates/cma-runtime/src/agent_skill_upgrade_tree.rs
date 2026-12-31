@@ -5,11 +5,16 @@ use super::{
     MARKER,
 };
 use crate::{
-    agent_filesystem::io as fd, agent_skill_install::rename_new_at, config::RuntimeConfig,
+    agent_filesystem::io as fd,
+    agent_skill_install::{file_fault, rename_new_at},
+    config::RuntimeConfig,
     failure::Result,
 };
 use cma_runtime::skill_custody::{
     held_directory, missing_entry, receipt_file, receipt_read, same_device,
+};
+use cma_runtime::skill_destination::{
+    archive_flags, commit_status, held_child, marker_expected, open_directory, stage_absent,
 };
 use cma_runtime::skill_limits::{
     archive_mode, archive_source, copy_fallback, digest_chunk, digest_progress, linked_content,
@@ -90,7 +95,7 @@ pub(crate) fn read_receipt(directory: &File) -> Result<Option<AgentSkillInstallR
         0,
     ) {
         Ok(file) => file,
-        Err(error) if error.kind() == std_io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if stage_absent(file_fault(&error)) => return Ok(None),
         Err(_) => return Err(conflict("invalid installation receipt")),
     };
     let metadata = file.metadata().map_err(io)?;
@@ -163,6 +168,7 @@ pub(super) fn prove_previous(
     Ok((actual, expected.digest()))
 }
 
+// formal: core — Apply the existing tree size and identity checks before digesting. | skill_limits::snapshot_bytes
 pub(super) fn digest_open(
     directory: &File,
     receipt: Option<&AgentSkillInstallReceipt>,
@@ -170,6 +176,7 @@ pub(super) fn digest_open(
     Ok(snapshot_open(directory, receipt)?.digest())
 }
 
+// formal: core — Initialize the counters and traverse one held tree under the comparison limits. | skill_limits::snapshot_entry
 fn snapshot_open(directory: &File, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
     let mut tree = BTreeMap::new();
     let mut entries = 0usize;
@@ -252,12 +259,14 @@ pub(crate) async fn install_staged_archive(
     result
 }
 
+// formal: core — Open the new child only after successful exclusive mkdirat. | skill_destination::commit_status
 fn create_directory(parent: &File, name: &str) -> Result<File> {
     let component = CString::new(name)
         .map_err(std_io::Error::other)
         .map_err(io)?;
     // SAFETY: the pathname is a single component beneath the held parent.
-    if unsafe { libc::mkdirat(parent.as_raw_fd(), component.as_ptr(), 0o700) } != 0 {
+    let status = unsafe { libc::mkdirat(parent.as_raw_fd(), component.as_ptr(), 0o700) };
+    if !commit_status(i64::from(status)) {
         return Err(io(std_io::Error::last_os_error()));
     }
     child_directory(parent, name)
@@ -295,6 +304,7 @@ fn copy_archive(source: &File, destination: &File) -> Result<()> {
         .map_err(io)?;
     destination.sync_all().map_err(io)
 }
+// formal: core — Check the root marker, each opened inode, and the bounds before reading content. | skill_destination::held_child
 fn walk(
     directory: &File,
     prefix: &str,
@@ -308,9 +318,12 @@ fn walk(
     }
     let mut names = fd::names(directory).map_err(|_| conflict("unreadable skill directory"))?;
     names.sort();
-    if receipt.is_some()
-        && !names.iter().any(|name| root_marker(prefix.len(), name, MARKER))
-    {
+    let marker = receipt.and_then(|_| {
+        names
+            .iter()
+            .find(|name| root_marker(prefix.len(), name, MARKER))
+    });
+    if !marker_expected(receipt.map(|_| ()), marker.map(String::as_str)) {
         return Err(conflict("previous installation receipt is absent"));
     }
     for name in names {
@@ -340,12 +353,7 @@ fn walk(
         let mut file = fd::open_at(
             directory,
             &name,
-            libc::O_RDONLY
-                | if is_directory {
-                    libc::O_DIRECTORY
-                } else {
-                    0
-                },
+            archive_flags(is_directory, libc::O_RDONLY, libc::O_DIRECTORY),
             0,
         )
         .map_err(|_| conflict("skill entry changed during comparison"))?;
@@ -354,7 +362,7 @@ fn walk(
         let device = metadata.st_dev as u64;
         #[cfg(not(target_os = "macos"))]
         let device = metadata.st_dev;
-        if before.ino() != metadata.st_ino || before.dev() != device {
+        if !held_child((device, metadata.st_ino), (before.dev(), before.ino())) {
             return Err(conflict("skill entry changed during comparison"));
         }
         let relative = format!("{prefix}{name}");
@@ -392,10 +400,12 @@ fn walk(
     Ok(())
 }
 
+// formal: no decision — Open the named child with the directory-only flag beneath the held parent.
 pub(super) fn child_directory(parent: &File, name: &str) -> Result<File> {
     fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)
 }
 
+// formal: core — Confirm both held descriptors again under their exchanged names. | skill_custody::held_directory
 pub(super) fn exchange(
     parent: &File,
     staged: &File,
@@ -411,6 +421,7 @@ pub(super) fn exchange(
     require_child(parent, target, candidate)
 }
 
+// formal: core — Preserve swap flags and report nonzero syscall results immediately. | skill_destination::commit_status
 pub(crate) fn exchange_entries(
     source_parent: &File,
     source: &std::ffi::CStr,
@@ -442,15 +453,20 @@ pub(crate) fn exchange_entries(
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let result = -1;
-    if result != 0 {
+    if !commit_status(result as i64) {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
 
+// formal: core — Mask the observed type before opening and preserve every error except a missing entry. | skill_destination::open_directory
 pub(super) fn open_entry(parent: &File, name: &str) -> Result<Option<File>> {
     match fd::stat(parent, name) {
-        Ok(stat) if stat.st_mode & libc::S_IFMT == libc::S_IFDIR => {
+        Ok(stat) if open_directory(
+            stat.st_mode as u32,
+            libc::S_IFMT as u32,
+            libc::S_IFDIR as u32,
+        ) => {
             fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(Some)
         }
         Ok(_) => Ok(None),

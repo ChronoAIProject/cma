@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn commit_status_rule(status: i64, result: bool) -> bool {
+-    result <==> (-1 < status < 1)
++    result ==> (-1 < status < 1)
+ }

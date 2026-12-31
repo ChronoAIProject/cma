@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -89,3 +89,3 @@
+ pub fn marker_expected(receipt: Option<()>, observed: Option<&str>) -> bool {
+-    receipt.is_none() || observed.is_some()
++    receipt.is_none() && observed.is_some()
+ }

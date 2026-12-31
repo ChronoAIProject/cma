@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn archive_flags_rule(directory: bool, read: i32, flag: i32, result: i32) -> bool {
+-    (!directory ==> result == read) && (directory ==> result == (read | flag))
++    (!directory ==> result <= read) && (directory ==> result == (read | flag))
+ }

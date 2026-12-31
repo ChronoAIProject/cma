@@ -1,0 +1,7 @@
+--- a/src/skill_destination_spec.rs
++++ b/src/skill_destination_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn pending_upgrade_rule(upgrade: Option<u64>, result: bool) -> bool {
+-    result <==> (upgrade is Some)
++    result ==> (upgrade is Some)
+ }

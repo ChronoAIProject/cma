@@ -1922,6 +1922,8 @@ mod ledger_format_checks;
 mod authority_admission;
 #[path = "boundary/skill_recovery.rs"]
 mod skill_recovery;
+#[path = "boundary/skill_destination.rs"]
+mod skill_destination;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

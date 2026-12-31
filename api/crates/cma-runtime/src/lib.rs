@@ -30,6 +30,7 @@ pub mod permit_evidence;
 pub mod ledger_format_checks;
 pub mod authority_admission;
 pub mod skill_recovery;
+pub mod skill_destination;
 pub mod journal_recovery;
 pub mod skill_custody;
 pub mod skill_install_policy;

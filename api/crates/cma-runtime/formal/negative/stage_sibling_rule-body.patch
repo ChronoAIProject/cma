@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -50,3 +50,3 @@
+     match (target, stage) {
+-        (Some(a), Some(b)) => a.len() == b.len() && path_components_equal(a, 0, b, 0, a.len()),
++        (Some(a), Some(b)) => a.len() != b.len() && path_components_equal(a, 0, b, 0, a.len()),
+         (None, None) => true,

@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -59,3 +59,3 @@
+ pub fn stage_absent(fault: FileFault) -> bool {
+-    match fault { FileFault::Absent => true, _ => false }
++    match fault { FileFault::Absent => false, _ => false }
+ }

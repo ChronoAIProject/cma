@@ -732,6 +732,31 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check held Skill destination paths, file observations and publication status."
+items = [
+    "skill_destination",
+    "skill_destination::FileFault",
+    "skill_destination::FileFault::Absent",
+    "skill_destination::FileFault::Occupied",
+    "skill_destination::FileFault::Other",
+    "skill_destination::resume_publication",
+    "skill_destination::pending_record",
+    "skill_destination::marker_conflict",
+    "skill_destination::pending_upgrade",
+    "skill_destination::commit_status",
+    "skill_destination::stage_sibling",
+    "skill_destination::stage_absent",
+    "skill_destination::stage_collision",
+    "skill_destination::probe_allowed",
+    "skill_destination::stage_root_ready",
+    "skill_destination::open_directory",
+    "skill_destination::marker_expected",
+    "skill_destination::held_child",
+    "skill_destination::archive_flags",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

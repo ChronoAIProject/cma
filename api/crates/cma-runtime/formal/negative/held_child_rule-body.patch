@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -95,3 +95,3 @@
+ pub fn held_child(observed: (u64, u64), opened: (u64, u64)) -> bool {
+-    crate::skill_custody::held_directory(observed, opened)
++    !crate::skill_custody::held_directory(observed, opened)
+ }

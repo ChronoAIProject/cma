@@ -1,0 +1,7 @@
+--- a/src/skill_destination.rs
++++ b/src/skill_destination.rs
+@@ -83,3 +83,3 @@
+ pub fn open_directory(mode: u32, mask: u32, directory: u32) -> bool {
+-    mode & mask == directory
++    mode & mask != directory
+ }
