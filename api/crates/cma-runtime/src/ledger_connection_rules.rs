@@ -121,3 +121,49 @@ pub const MAX_CONNECTION_VALUE_BYTES: i32 = 2_097_152;
 pub fn connection_value_limit(observed: i32) -> bool {
     observed == MAX_CONNECTION_VALUE_BYTES
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PragmaValue {
+    Text(&'static str),
+    Integer(i64),
+    Flag(bool),
+}
+
+// Rule — Preserve the exact write order and supplied page count for SQLite configuration.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures connection_write_rule(pages, plan),
+))]
+pub fn connection_write_plan(pages: u32) -> [(&'static str, PragmaValue); 9] {
+    [
+        ("synchronous", PragmaValue::Text("EXTRA")),
+        ("page_size", PragmaValue::Integer(4096)),
+        ("journal_mode", PragmaValue::Text("DELETE")),
+        ("foreign_keys", PragmaValue::Flag(true)),
+        ("trusted_schema", PragmaValue::Flag(false)),
+        ("secure_delete", PragmaValue::Flag(true)),
+        ("max_page_count", PragmaValue::Integer(i64::from(pages))),
+        ("cache_size", PragmaValue::Integer(-2048)),
+        ("temp_store", PragmaValue::Text("MEMORY")),
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ConnectionLimits {
+    pub busy_timeout_ms: u64,
+    pub value_bytes: i32,
+    pub sql_bytes: i32,
+    pub variable_count: i32,
+}
+
+// Rule — Configure the original wait and per-connection SQLite limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(limits =>
+    ensures connection_limits_rule(limits),
+))]
+pub fn connection_limits() -> ConnectionLimits {
+    ConnectionLimits {
+        busy_timeout_ms: 250,
+        value_bytes: MAX_CONNECTION_VALUE_BYTES,
+        sql_bytes: 64 * 1024,
+        variable_count: 128,
+    }
+}

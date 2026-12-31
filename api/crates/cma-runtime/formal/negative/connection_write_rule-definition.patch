@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules_spec.rs
++++ b/src/ledger_connection_rules_spec.rs
+@@ -60,3 +60,3 @@
+     &&& plan@[3] == ("foreign_keys", PragmaValue::Flag(true))
+-    &&& plan@[4] == ("trusted_schema", PragmaValue::Flag(false))
++    &&& plan@[4] == ("trusted_schema", PragmaValue::Flag(true))
+     &&& plan@[5] == ("secure_delete", PragmaValue::Flag(true))

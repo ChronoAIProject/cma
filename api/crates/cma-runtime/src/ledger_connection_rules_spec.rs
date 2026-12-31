@@ -53,4 +53,21 @@ pub open spec fn connection_value_limit_rule(observed: i32, valid: bool) -> bool
     valid <==> observed == 2_097_152
 }
 
+pub open spec fn connection_write_rule(pages: u32, plan: [(&str, PragmaValue); 9]) -> bool {
+    &&& plan@[0] == ("synchronous", PragmaValue::Text("EXTRA"))
+    &&& plan@[1] == ("page_size", PragmaValue::Integer(4096))
+    &&& plan@[2] == ("journal_mode", PragmaValue::Text("DELETE"))
+    &&& plan@[3] == ("foreign_keys", PragmaValue::Flag(true))
+    &&& plan@[4] == ("trusted_schema", PragmaValue::Flag(false))
+    &&& plan@[5] == ("secure_delete", PragmaValue::Flag(true))
+    &&& plan@[6] == ("max_page_count", PragmaValue::Integer(pages as i64))
+    &&& plan@[7] == ("cache_size", PragmaValue::Integer(-2048))
+    &&& plan@[8] == ("temp_store", PragmaValue::Text("MEMORY"))
+}
+
+pub open spec fn connection_limits_rule(limits: ConnectionLimits) -> bool {
+    (limits.busy_timeout_ms, limits.value_bytes, limits.sql_bytes, limits.variable_count)
+        == (250u64, 2_097_152i32, 65_536i32, 128i32)
+}
+
 }

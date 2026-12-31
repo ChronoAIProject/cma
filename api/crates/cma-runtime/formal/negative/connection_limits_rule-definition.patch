@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules_spec.rs
++++ b/src/ledger_connection_rules_spec.rs
+@@ -69,3 +69,3 @@
+     (limits.busy_timeout_ms, limits.value_bytes, limits.sql_bytes, limits.variable_count)
+-        == (250u64, 2_097_152i32, 65_536i32, 128i32)
++        == (500u64, 2_097_152i32, 65_536i32, 128i32)
+ }

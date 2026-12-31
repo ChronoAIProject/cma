@@ -3,12 +3,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use cma_runtime::ledger_connection_rules::{
-    connection_journal, connection_pages, connection_pragma, connection_pragma_name,
-    connection_pragma_order, connection_value_limit, sqlite_incremental,
+    connection_journal, connection_limits, connection_pages, connection_pragma,
+    connection_pragma_name, connection_pragma_order, connection_value_limit, connection_write_plan,
+    sqlite_incremental, PragmaValue,
 };
 use rusqlite::{limits::Limit, Connection, OpenFlags};
 
-use super::{diagnostics, invalid, paths, storage_error, MAX_VALUE_BYTES};
+use super::{diagnostics, invalid, paths, storage_error};
 use crate::failure::Result;
 
 const VACUUM_PAGES: u32 = 64;
@@ -86,21 +87,21 @@ pub(crate) fn reclaim_incremental(connection: &Connection) -> Result<u32> {
         .map_err(|error| diagnostics::sqlite("storage.incremental.reclaim", &error, storage_error))
 }
 
+// formal: core — Apply the original connection limits and ordered settings before readback. | ledger_connection_rules::connection_write_plan
 pub(super) fn configure(connection: &Connection, pages: u32) -> Result<()> {
     let configure = || -> rusqlite::Result<()> {
-        connection.busy_timeout(Duration::from_millis(250))?;
-        connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)?;
-        connection.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, 64 * 1024)?;
-        connection.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128)?;
-        connection.pragma_update(None, "synchronous", "EXTRA")?;
-        connection.pragma_update(None, "page_size", 4096)?;
-        connection.pragma_update(None, "journal_mode", "DELETE")?;
-        connection.pragma_update(None, "foreign_keys", true)?;
-        connection.pragma_update(None, "trusted_schema", false)?;
-        connection.pragma_update(None, "secure_delete", true)?;
-        connection.pragma_update(None, "max_page_count", pages)?;
-        connection.pragma_update(None, "cache_size", -2048)?;
-        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        let limits = connection_limits();
+        connection.busy_timeout(Duration::from_millis(limits.busy_timeout_ms))?;
+        connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, limits.value_bytes)?;
+        connection.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, limits.sql_bytes)?;
+        connection.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, limits.variable_count)?;
+        for (name, value) in connection_write_plan(pages) {
+            match value {
+                PragmaValue::Text(value) => connection.pragma_update(None, name, value)?,
+                PragmaValue::Integer(value) => connection.pragma_update(None, name, value)?,
+                PragmaValue::Flag(value) => connection.pragma_update(None, name, value)?,
+            }
+        }
         Ok(())
     };
     configure().map_err(|_| storage_error())?;

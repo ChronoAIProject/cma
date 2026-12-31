@@ -1,6 +1,7 @@
 use cma_runtime::ledger_connection_rules::{
     connection_journal, connection_pages, connection_pragma, connection_pragma_name,
-    connection_pragma_order, connection_value_limit, sqlite_incremental, Pragma,
+    connection_pragma_order, connection_value_limit, connection_write_plan,
+    connection_limits, sqlite_incremental, Pragma, PragmaValue,
 };
 use vstd::prelude::*;
 
@@ -49,6 +50,16 @@ pub fn check_connection_value_limit() {
     let original = connection_value_limit(2_097_152);
     let different = connection_value_limit(2_097_151);
     assert(original && !different); // checks connection_value_limit_rule with ledger_connection_rules_client::check_connection_value_limit in ledger_connection_rules::sqlite_value_ceiling_has_exact_readback
+}
+
+pub fn check_connection_write() {
+    let plan = connection_write_plan(321);
+    assert(plan@[0] == ("synchronous", PragmaValue::Text("EXTRA")) && plan@[4] == ("trusted_schema", PragmaValue::Flag(false)) && plan@[6] == ("max_page_count", PragmaValue::Integer(321))); // checks connection_write_rule with ledger_connection_rules_client::check_connection_write in ledger_connection_rules::connection_configures_original_pragma_order_and_values
+}
+
+pub fn check_connection_limits() {
+    let limits = connection_limits();
+    assert(limits.busy_timeout_ms == 250 && limits.value_bytes == 2_097_152 && limits.sql_bytes == 65_536 && limits.variable_count == 128); // checks connection_limits_rule with ledger_connection_rules_client::check_connection_limits in ledger_connection_rules::connection_applies_exact_wait_and_sqlite_limits
 }
 
 }

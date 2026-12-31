@@ -1,6 +1,7 @@
 use cma_runtime::ledger_connection_rules::{
-    connection_journal, connection_pages, connection_pragma, connection_pragma_name,
-    connection_pragma_order, connection_value_limit, sqlite_incremental, Pragma,
+    connection_journal, connection_limits, connection_pages, connection_pragma,
+    connection_pragma_name, connection_pragma_order, connection_value_limit, connection_write_plan,
+    sqlite_incremental, Pragma, PragmaValue,
 };
 
 #[test]
@@ -66,4 +67,33 @@ fn sqlite_value_ceiling_has_exact_readback() {
     assert!(connection_value_limit(2_097_152));
     assert!(!connection_value_limit(2_097_151));
     assert!(!connection_value_limit(2_097_153));
+}
+
+#[test]
+fn connection_configures_original_pragma_order_and_values() {
+    use PragmaValue::{Flag, Integer, Text};
+    let plan = connection_write_plan(321);
+    assert!(matches!(
+        plan,
+        [
+            ("synchronous", Text("EXTRA")),
+            ("page_size", Integer(4096)),
+            ("journal_mode", Text("DELETE")),
+            ("foreign_keys", Flag(true)),
+            ("trusted_schema", Flag(false)),
+            ("secure_delete", Flag(true)),
+            ("max_page_count", Integer(321)),
+            ("cache_size", Integer(-2048)),
+            ("temp_store", Text("MEMORY")),
+        ]
+    ));
+}
+
+#[test]
+fn connection_applies_exact_wait_and_sqlite_limits() {
+    let limits = connection_limits();
+    assert_eq!(limits.busy_timeout_ms, 250);
+    assert_eq!(limits.value_bytes, 2_097_152);
+    assert_eq!(limits.sql_bytes, 65_536);
+    assert_eq!(limits.variable_count, 128);
 }

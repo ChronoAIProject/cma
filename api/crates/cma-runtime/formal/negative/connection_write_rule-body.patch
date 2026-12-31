@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -141,3 +141,3 @@
+         ("foreign_keys", PragmaValue::Flag(true)),
+-        ("trusted_schema", PragmaValue::Flag(false)),
++        ("trusted_schema", PragmaValue::Flag(true)),
+         ("secure_delete", PragmaValue::Flag(true)),
