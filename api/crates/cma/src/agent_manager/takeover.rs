@@ -9,9 +9,9 @@ use cma_operation_runner::receiver::confirmation::{
 };
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_grant_matches,
-    receiver_identity_evidence_matches, receiver_send_action, receiver_window_live,
+    receiver_identity_evidence_matches, receiver_window_live,
     undispatched_create_scope, OperationGrantRoute, ReceiverGrantCustody, ReceiverGrantObservation,
-    ReceiverIdentityEvidence, ReceiverSendAction, ReceiverSendObservation,
+    ReceiverIdentityEvidence,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -26,14 +26,13 @@ use layer2_core::{
 #[cfg(test)]
 use layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
 use layer3_adapter::{
-    hosted::with_acknowledged_sandbox_owner,
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
         SandboxTransportOwner,
     },
     RuntimeHandle,
 };
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 #[path = "takeover/store_port.rs"]
@@ -45,6 +44,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
 pub(crate) use mongo::MongoOperationGrant;
 pub(crate) use renewal::RenewableSandboxReceiver;
 use targets::ReceiverTarget;
@@ -227,46 +227,6 @@ pub(crate) trait SandboxEpochReceiver: Send + Sync {
         handle: &RuntimeHandle,
         confirmation: &SandboxOwnerConfirmation,
     ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError>;
-}
-
-/// Authority for one exact receiver, bounded by its installed lease.
-pub(crate) struct ConfirmedSandboxReceiver {
-    pub(crate) handle: RuntimeHandle,
-    pub(crate) acknowledgement: SandboxOwnerAcknowledgement,
-    pub(crate) valid_until: Instant,
-}
-
-impl ConfirmedSandboxReceiver {
-    /// Send `effect` on this exact receiver as its acknowledged owner, bounded
-    /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
-    /// sent once the lease has passed, and an effect still pending at
-    /// `valid_until`, binding and endpoint lookup included, is abandoned.
-    // formal: core — Check the exact handle before sampling the lease and keep the deadline-first send. | receiver::receiver_send_action
-    pub(crate) async fn send<F: Future>(
-        &self,
-        handle: &RuntimeHandle,
-        effect: F,
-    ) -> Option<F::Output> {
-        if receiver_send_action(ReceiverSendObservation::Handle {
-            pinned: self.handle.as_str(),
-            requested: handle.as_str(),
-        }) != ReceiverSendAction::ReadPlacement
-            || !receiver_window_live(
-                self.valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
-        {
-            return None;
-        }
-        tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(self.valid_until) => None,
-            output = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect) => {
-                Some(output)
-            }
-        }
-    }
 }
 
 /// A confirmed receiver and the exact grant that authorized it.

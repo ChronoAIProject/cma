@@ -52,85 +52,114 @@ pub fn receiver_renewal_completion<D>(
 const RENEWAL_LEAD: Duration =
     Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS - SANDBOX_RECEIVER_LEASE_MS / 3);
 
-/// Keep the acknowledged effect and renewal in the same task so their polling order stays explicit.
-// formal: core — Check the exact handle and lease, then apply the checked renewal completion and reply rules in the original biased select. | receiver::receiver_send_action
-pub async fn send_renewing<F, R, Fut>(
-    pinned_handle: &RuntimeHandle,
-    handle: &RuntimeHandle,
-    acknowledgement: &SandboxOwnerAcknowledgement,
-    initial_until: Instant,
-    effect: F,
-    mut renew: R,
-) -> Option<F::Output>
-where
-    F: Future,
-    R: FnMut(Instant) -> Fut,
-    Fut: Future<Output = Option<Instant>>,
-{
-    if receiver_send_action(ReceiverSendObservation::Handle {
-        pinned: pinned_handle.as_str(),
-        requested: handle.as_str(),
-    }) != ReceiverSendAction::ReadPlacement
-        || !receiver_window_live(
-            initial_until
-                .saturating_duration_since(Instant::now())
-                .as_nanos(),
-        )
-    {
-        return None;
-    }
-    let mut valid_until = initial_until;
-    let mut next_renewal = valid_until
-        .checked_sub(RENEWAL_LEAD)
-        .unwrap_or_else(Instant::now);
-    let mut renewal: Option<Pin<Box<Fut>>> = None;
-    let mut reply: Option<F::Output> = None;
-    let effect = with_acknowledged_sandbox_owner(handle, acknowledgement, effect);
-    tokio::pin!(effect);
-    loop {
-        // The deadline, then a renewal outcome, then a reply.
+/// Authority for one exact receiver, bounded by its installed lease.
+pub struct ConfirmedSandboxReceiver {
+    pub handle: RuntimeHandle,
+    pub acknowledgement: SandboxOwnerAcknowledgement,
+    pub valid_until: Instant,
+}
+
+impl ConfirmedSandboxReceiver {
+    /// Send `effect` on this exact receiver as its acknowledged owner, bounded
+    /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
+    /// sent once the lease has passed, and an effect still pending at
+    /// `valid_until`, binding and endpoint lookup included, is abandoned.
+    // formal: core — Check the exact handle before sampling the lease and keep the deadline-first send. | receiver::receiver_send_action
+    pub async fn send<F: Future>(&self, handle: &RuntimeHandle, effect: F) -> Option<F::Output> {
+        if !self.admits_send(handle) {
+            return None;
+        }
         tokio::select! {
             biased;
-            () = tokio::time::sleep_until(valid_until) => {
-                let owner = &acknowledgement.owner;
-                tracing::warn!(
-                    target: "cma::agent_manager::takeover::renewal",
-                    sandbox_id = %owner.runtime.sandbox_id,
-                    owner_epoch = owner.epoch,
-                    renewal_in_flight = renewal.is_some(),
-                    reply_held = reply.is_some(),
-                    "Sandbox receiver lease deadline expired before renewal completed"
-                );
-                return None;
-            }
-            renewed = async { renewal.as_mut().expect("renewal in flight").await },
-                if renewal.is_some() =>
-            {
-                renewal = None;
-                match receiver_renewal_completion(renewed, reply.is_some()) {
-                    ReceiverRenewalCompletion::Stop => return None,
-                    ReceiverRenewalCompletion::ReleaseReply => return reply,
-                    ReceiverRenewalCompletion::Reschedule(until) => {
-                        if receiver_window_live(
-                            until.saturating_duration_since(valid_until).as_nanos(),
-                        ) {
-                            valid_until = until;
-                        }
-                        next_renewal = valid_until.checked_sub(RENEWAL_LEAD).unwrap_or_else(Instant::now);
-                    }
-                }
-            }
-            output = &mut effect, if reply.is_none() => {
-                if receiver_reply_can_publish(renewal.is_some()) {
-                    return Some(output);
-                }
-                reply = Some(output);
-            }
-            () = tokio::time::sleep_until(next_renewal),
-                if renewal.is_none() && reply.is_none() =>
-            {
-                renewal = Some(Box::pin(renew(valid_until)));
+            () = tokio::time::sleep_until(self.valid_until) => None,
+            output = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect) => {
+                Some(output)
             }
         }
+    }
+
+    /// Keep the acknowledged effect and renewal in the same task so their polling order stays explicit.
+    // formal: core — Check the exact handle and lease, then apply the checked renewal completion and reply rules in the original biased select. | receiver::receiver_send_action
+    pub async fn send_renewing<F, R, Fut>(
+        &self,
+        handle: &RuntimeHandle,
+        effect: F,
+        mut renew: R,
+    ) -> Option<F::Output>
+    where
+        F: Future,
+        R: FnMut(Instant) -> Fut,
+        Fut: Future<Output = Option<Instant>>,
+    {
+        if !self.admits_send(handle) {
+            return None;
+        }
+        let mut valid_until = self.valid_until;
+        let mut next_renewal = valid_until
+            .checked_sub(RENEWAL_LEAD)
+            .unwrap_or_else(Instant::now);
+        let mut renewal: Option<Pin<Box<Fut>>> = None;
+        let mut reply: Option<F::Output> = None;
+        let effect = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect);
+        tokio::pin!(effect);
+        loop {
+            // The deadline, then a renewal outcome, then a reply.
+            tokio::select! {
+                biased;
+                () = tokio::time::sleep_until(valid_until) => {
+                    let owner = &self.acknowledgement.owner;
+                    tracing::warn!(
+                        target: "cma::agent_manager::takeover::renewal",
+                        sandbox_id = %owner.runtime.sandbox_id,
+                        owner_epoch = owner.epoch,
+                        renewal_in_flight = renewal.is_some(),
+                        reply_held = reply.is_some(),
+                        "Sandbox receiver lease deadline expired before renewal completed"
+                    );
+                    return None;
+                }
+                renewed = async { renewal.as_mut().expect("renewal in flight").await },
+                    if renewal.is_some() =>
+                {
+                    renewal = None;
+                    match receiver_renewal_completion(renewed, reply.is_some()) {
+                        ReceiverRenewalCompletion::Stop => return None,
+                        ReceiverRenewalCompletion::ReleaseReply => return reply,
+                        ReceiverRenewalCompletion::Reschedule(until) => {
+                            if receiver_window_live(
+                                until.saturating_duration_since(valid_until).as_nanos(),
+                            ) {
+                                valid_until = until;
+                            }
+                            next_renewal = valid_until.checked_sub(RENEWAL_LEAD).unwrap_or_else(Instant::now);
+                        }
+                    }
+                }
+                output = &mut effect, if reply.is_none() => {
+                    if receiver_reply_can_publish(renewal.is_some()) {
+                        return Some(output);
+                    }
+                    reply = Some(output);
+                }
+                () = tokio::time::sleep_until(next_renewal),
+                    if renewal.is_none() && reply.is_none() =>
+                {
+                    renewal = Some(Box::pin(renew(valid_until)));
+                }
+            }
+        }
+    }
+
+    // formal: core — Qualify the exact handle before reading the remaining lease. | receiver::receiver_send_action
+    fn admits_send(&self, handle: &RuntimeHandle) -> bool {
+        receiver_send_action(ReceiverSendObservation::Handle {
+            pinned: self.handle.as_str(),
+            requested: handle.as_str(),
+        }) == ReceiverSendAction::ReadPlacement
+            && receiver_window_live(
+                self.valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            )
     }
 }

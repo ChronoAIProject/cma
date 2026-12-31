@@ -325,7 +325,7 @@ fn require_send<T: Send>(value: T) -> T {
 
 #[tokio::test(start_paused = true)]
 async fn renewing_sender_preserves_reply_and_deadline_order() {
-    use cma_operation_runner::receiver::renewing_send::send_renewing;
+    use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
     let handle = RuntimeHandle::new("handle");
     let acknowledgement = SandboxOwnerAcknowledgement {
         owner: SandboxTransportOwner {
@@ -350,26 +350,29 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
         let started = Instant::now();
         let previous = started + Duration::from_millis(1_000);
         let polls = Mutex::new(Vec::new());
-        let reply = send_renewing(
-            &handle,
-            &handle,
-            &acknowledgement,
-            previous,
-            async {
-                tokio::time::sleep(Duration::from_millis(reply_at)).await;
-                polls.lock().unwrap().push("reply");
-                "reply"
-            },
-            |until| {
-                assert_eq!(until, previous);
-                polls.lock().unwrap().push("renew");
-                async move {
-                    tokio::time::sleep(Duration::from_millis(renew_time)).await;
-                    success.then_some(previous + Duration::from_millis(1_000))
-                }
-            },
-        )
-        .await;
+        let receiver = ConfirmedSandboxReceiver {
+            handle: handle.clone(),
+            acknowledgement: acknowledgement.clone(),
+            valid_until: previous,
+        };
+        let reply = receiver
+            .send_renewing(
+                &handle,
+                async {
+                    tokio::time::sleep(Duration::from_millis(reply_at)).await;
+                    polls.lock().unwrap().push("reply");
+                    "reply"
+                },
+                |until| {
+                    assert_eq!(until, previous);
+                    polls.lock().unwrap().push("renew");
+                    async move {
+                        tokio::time::sleep(Duration::from_millis(renew_time)).await;
+                        success.then_some(previous + Duration::from_millis(1_000))
+                    }
+                },
+            )
+            .await;
         assert_eq!(reply, expected_reply);
         assert_eq!(Instant::now() - started, Duration::from_millis(expected_ms));
         let expected = match reply_at {
@@ -383,13 +386,25 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
     let started = Instant::now();
     let previous = started + Duration::from_millis(1_000);
     let requested = Mutex::new(Vec::new());
-    let completed: Option<()> = send_renewing(
-        &handle,
-        &handle,
-        &acknowledgement,
-        previous,
-        pending(),
-        |until| {
+    let receiver = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement,
+        valid_until: previous,
+    };
+    assert_eq!(
+        receiver
+            .send(&RuntimeHandle::new("foreign"), async {
+                panic!("foreign handle started the effect")
+            })
+            .await,
+        None::<()>
+    );
+    assert_eq!(
+        receiver.send(&handle, async { "ready" }).await,
+        Some("ready")
+    );
+    let completed: Option<()> = receiver
+        .send_renewing(&handle, pending(), |until| {
             let mut requested = requested.lock().unwrap();
             requested.push(until);
             let first = requested.len() == 1;
@@ -399,11 +414,18 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
                 }
                 Some(until - Duration::from_millis(100))
             }
-        },
-    )
-    .await;
+        })
+        .await;
     assert_eq!(completed, None);
     assert_eq!(Instant::now(), previous);
+    assert_eq!(
+        receiver
+            .send(&handle, async {
+                panic!("expired receiver started the effect")
+            })
+            .await,
+        None::<()>
+    );
     let requested = requested.into_inner().unwrap();
     assert!(requested.len() > 1);
     assert!(requested.into_iter().all(|until| until == previous));

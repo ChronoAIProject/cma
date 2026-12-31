@@ -18,12 +18,12 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_operation_runner::receiver::confirmation::{owner_token, refresh_receiver};
-use cma_operation_runner::receiver::renewing_send::send_renewing;
 use cma_operation_runner::receiver::{
-    provisioning_create, provisioning_readback, receiver_owner_echo_matches,
-    workspace_receiver_route, WorkspaceReceiverRoute,
+    provisioning_create, provisioning_readback, receiver_owner_echo_matches, receiver_send_action,
+    workspace_receiver_route, ReceiverSendAction, ReceiverSendObservation, WorkspaceReceiverRoute,
 };
 use cma_operation_runner::routing::renewal_scope_matches;
+use std::future::Future;
 
 /// The exact grant a receiver was confirmed under. Renewal proves this same
 /// parent snapshot, member, epoch, runtime, handle and fence again, under the
@@ -142,41 +142,6 @@ impl RenewableSandboxReceiver {
             "Workspace Sandbox receiver renewal ended the mutation attempt"
         );
         None
-    }
-}
-
-impl ConfirmedSandboxReceiver {
-    /// Send `effect` as `send` does, renewing the receiver while it runs.
-    ///
-    /// `renew(previous)` returns the new acknowledged deadline, or `None` when
-    /// the grant was not proved again before `previous`. A failed renewal ends
-    /// the attempt at once: no reply is accepted after it. A reply that
-    /// arrives while a renewal is in flight is held until that renewal and its
-    /// postproof succeed under the previous deadline, and is discarded
-    /// otherwise. A reply still pending at the deadline is abandoned. The
-    /// remote effect may nevertheless have committed, so a retry must keep
-    /// the original operation key.
-    // formal: core — Supply the exact handle, acknowledgement, deadline and renewal action to the Runner. | receiver::renewing_send::send_renewing
-    pub(crate) async fn send_renewing<F, R, Fut>(
-        &self,
-        handle: &RuntimeHandle,
-        effect: F,
-        renew: R,
-    ) -> Option<F::Output>
-    where
-        F: Future,
-        R: FnMut(Instant) -> Fut,
-        Fut: Future<Output = Option<Instant>>,
-    {
-        send_renewing(
-            &self.handle,
-            handle,
-            &self.acknowledgement,
-            self.valid_until,
-            effect,
-            renew,
-        )
-        .await
     }
 }
 
