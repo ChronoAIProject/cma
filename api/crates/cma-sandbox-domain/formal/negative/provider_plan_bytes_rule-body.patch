@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1013,2 +1013,2 @@
+ pub fn provider_plan_bytes(bytes: &[u8]) -> bool {
+-    bytes.len() <= MAX_PROVIDER_PLAN_BYTES
++    bytes.len() < MAX_PROVIDER_PLAN_BYTES

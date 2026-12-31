@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -642,2 +642,2 @@
+ pub open spec fn provider_plan_object_rule(entries: Option<usize>, result: bool) -> bool {
+-    result <==> entries is Some && entries->Some_0 > 0
++    result <==> entries is Some && entries->Some_0 == 0

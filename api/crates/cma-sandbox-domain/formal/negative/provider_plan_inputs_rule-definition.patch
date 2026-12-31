@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -652,2 +652,2 @@
+ ) -> bool {
+-    result == if required { Some((plan, expected)) } else { None }
++    result == if !required { Some((plan, expected)) } else { None }

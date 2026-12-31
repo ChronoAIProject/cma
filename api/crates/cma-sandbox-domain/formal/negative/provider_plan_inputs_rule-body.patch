@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1022,2 +1022,2 @@
+ ) -> Option<(&'a Plan, &'a str)> {
+-    if required {
++    if !required {
