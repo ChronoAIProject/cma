@@ -13,13 +13,9 @@ pub mod rules;
 use rules::Phase;
 
 impl From<SandboxStatus> for Phase {
+    // formal: core — Delegate the original status unchanged to the proved phase projection. | legacy_reuse_lifecycle::rules::phase_from_status
     fn from(status: SandboxStatus) -> Self {
-        match status {
-            SandboxStatus::Active => Self::Active,
-            SandboxStatus::Pausing => Self::Pausing,
-            SandboxStatus::Rotating => Self::Rotating,
-            _ => Self::Other,
-        }
+        rules::phase_from_status(status)
     }
 }
 
@@ -41,7 +37,10 @@ impl CoreStore {
         next: &Sandbox,
         session: &mut ClientSession,
     ) -> Result<bool, mongodb::error::Error> {
-        if !rules::requires_pending_check(current.status.into(), next.status.into()) {
+        if !rules::requires_pending_check(
+            rules::phase_from_status(current.status),
+            rules::phase_from_status(next.status),
+        ) {
             return Ok(false);
         }
         self.pending_legacy_reuse(&current.id, session).await

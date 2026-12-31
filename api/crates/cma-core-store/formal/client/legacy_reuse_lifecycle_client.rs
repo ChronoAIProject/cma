@@ -1,6 +1,7 @@
 use cma_core_store::legacy_reuse_lifecycle::rules::{
-    pending_filter, requires_pending_check, Phase,
+    pending_filter, phase_from_status, requires_pending_check, Phase,
 };
+use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
 verus! {
@@ -23,5 +24,18 @@ verus! {
         assert(plan.excluded_phase@ != "pending"@);
         let observed = pending_filter(sandbox);
         assert(observed.sandbox_id@ == sandbox@ && observed.requires_reuse_marker);
+    }
+
+    fn check_status_phase(status: SandboxStatus) {
+        let rotating = phase_from_status(SandboxStatus::Rotating);
+        assert(rotating == Phase::Rotating); // checks legacy_reuse_phase_rule with legacy_reuse_lifecycle_client::check_status_phase in legacy_reuse_lifecycle::original_sandbox_statuses_keep_their_reuse_phase
+        let active = phase_from_status(SandboxStatus::Active);
+        assert(active == Phase::Active);
+        let paused = phase_from_status(SandboxStatus::Paused);
+        assert(paused == Phase::Other);
+        let actual = phase_from_status(status);
+        assert((actual == Phase::Active) == (status == SandboxStatus::Active));
+        assert((actual == Phase::Pausing) == (status == SandboxStatus::Pausing));
+        assert((actual == Phase::Rotating) == (status == SandboxStatus::Rotating));
     }
 }
