@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
-        forward_publication,
+        forward_publication, revive_resume_read, revive_resume_route, ReviveResumeRead, ReviveResumeRoute,
         revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
         ReviveRollbackPublication, ReviveRollbackSource,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
@@ -40,6 +40,35 @@ pub fn check_revive_dispatch_read(permit: bool, stopped: bool) {
     let pinned = revive_needs_dispatch_read(true, true);
     let needs_proof = revive_needs_dispatch_read(false, false);
     assert(!fresh && pinned && needs_proof);
+}
+
+pub fn check_revive_resume_read(permit: bool, predecessor: Option<bool>) {
+    let replay = revive_resume_read(true, None);
+    assert(replay is Dispatch); // checks revive_resume_read_result with revive_client::check_revive_resume_read in fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+    let first = revive_resume_read(false, None);
+    let stopped = revive_resume_read(false, Some(true));
+    let unconfirmed = revive_resume_read(false, Some(false));
+    let replay_with_stop = revive_resume_read(true, Some(true));
+    assert(first is StoppedPredecessor && stopped is SkipDispatch && unconfirmed is Dispatch && replay_with_stop is Dispatch);
+
+    let next = revive_resume_read(permit, predecessor);
+    assert((next is StoppedPredecessor) <==> (!permit && predecessor is None));
+    assert((next is Dispatch) <==> (permit || predecessor == Some(false)));
+    assert((next is SkipDispatch) <==> (!permit && predecessor == Some(true)));
+}
+
+pub fn check_revive_resume_route<D>(dispatch: Option<D>) {
+    let known = revive_resume_route(Some(7u64));
+    assert(known matches ReviveResumeRoute::Inspect(7u64)); // checks revive_resume_route_result with revive_client::check_revive_resume_route in fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+    let missing = revive_resume_route::<u64>(None);
+    assert(missing is Resume);
+
+    let ghost observed = dispatch;
+    let route = revive_resume_route(dispatch);
+    assert(match route {
+        ReviveResumeRoute::Inspect(retained) => observed == Some(retained),
+        ReviveResumeRoute::Resume => observed is None,
+    });
 }
 
 pub fn check_revive_rollback_lookup<P>(permit: P) {
