@@ -69,7 +69,7 @@ pub fn reject_conflict(pending: bool, stored: Option<&Observed>, offered: &Obser
             while index < left.len() {
                 if left[index].as_str() != right[index].as_str() {
                     #[cfg(verus_keep_ghost)]
-                    proof! {
+                    ::vstd::prelude::proof! {
                         let position = index as int;
                         assert(left@[position]@ != right@[position]@);
                         assert(!(forall |i: int| 0 <= i < left@.len() ==>
