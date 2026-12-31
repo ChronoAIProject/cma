@@ -364,7 +364,7 @@
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-agent-request",
           "title": "invalid agent request",
           "status": 422,
-          "detail": "The agent request does not satisfy its validation contract.",
+          "detail": "name must contain 1 to 64 Unicode characters, with no leading or trailing whitespace and no control characters",
           "code": "invalid_agent_request"
         },
         "bodyKind": "json"
