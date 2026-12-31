@@ -794,3 +794,6 @@ mod channel_reuse;
 
 #[path = "boundary/command_row_authority.rs"]
 mod command_row_authority;
+
+#[path = "boundary/recovery_result.rs"]
+mod recovery_result;

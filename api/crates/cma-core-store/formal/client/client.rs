@@ -714,3 +714,5 @@ mod turn_timeout_purge_client;
 mod turn_timeout_publication_client;
 
 mod restart_acceptance_receipt_client;
+
+mod result_rules_client;
