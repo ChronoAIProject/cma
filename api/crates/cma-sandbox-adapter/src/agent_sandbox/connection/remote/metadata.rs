@@ -52,7 +52,7 @@ struct TokenResponse {
     token_type: String,
 }
 impl MetadataTokens {
-    // formal: core — Construct the HTTP client and initially empty cache. | reqwest and Tokio | Use the configured timeouts on the fixed endpoint. | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
+    // formal: no decision — Build an empty cache and configure reqwest with the supplied endpoint and timeout, disabling proxies and redirects.
     fn new(endpoint: &str, timeout: Duration) -> Result<Self> {
         Ok(Self {
             endpoint: endpoint.into(),
@@ -73,7 +73,7 @@ impl MetadataTokens {
             .await
             .map_err(|_| token_unavailable())?
     }
-    // formal: core — Refresh behind the cache lock and retain only a verified token within its checked lease. | HTTP, Tokio clock and cache lock | agent_sandbox::connection::remote::token_policy::metadata_token_is_fresh and metadata_refresh_delay
+    // formal: core — Refresh behind the cache lock and retain only a verified token within its checked lease. | HTTP, Tokio clock and cache lock | agent_sandbox::connection::remote::token_policy::metadata_token_is_fresh
     async fn cached_authorization(&self) -> Result<HeaderValue> {
         let mut cache = self.cache.lock().await;
         let started = Instant::now();

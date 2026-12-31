@@ -36,7 +36,7 @@ pub struct RemoteKubernetesConfig {
 }
 
 impl RemoteKubernetesConfig {
-    // formal: core — Validate and project the configured URL and native path with their checked value rules. | url::Url and std::path::Path | agent_sandbox::connection::remote::config_policy::remote_origin_fields_allowed
+    // formal: core — Validate and project the configured URL and native path with their checked value rules. | url::Url and std::path::Path | Pass the parsed fields, canonical origin and original path bytes to the value policy. | agent_sandbox::connection::remote::config_policy::remote_origin_fields_allowed
     pub fn validate(&self) -> Result<()> {
         let url = url::Url::parse(&self.server)
             .map_err(|_| rejected("native Kubernetes API must be a canonical HTTPS origin"))?;
