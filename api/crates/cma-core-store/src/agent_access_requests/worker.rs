@@ -33,6 +33,12 @@ impl From<mongodb::error::Error> for WorkerStoreError {
 // formal: core — Encode the proved active phases, due time, Pending age and lease expiry. | BSON Document | The filter keeps the two disjunctions within the same conjunction. | agent_access_requests::query_rules::claimable
 pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
     let query = query_rules::claimable(now, pending_cutoff);
+    let lease = query.lease_options.map(|lease| match lease {
+        query_rules::ClaimLease::Missing(field) => doc! {(field): null},
+        query_rules::ClaimLease::Expired(field, comparison, sample) => {
+            doc! {(field): {(comparison): sample}}
+        }
+    });
     doc! {
         "record.phase": {(query.phase_membership): query.phases},
         "record.retry_at": {(query.cutoff_comparison): query.retry_through},
@@ -41,18 +47,8 @@ pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
                 {"record.phase": {(query.pending_comparison): query.pending}},
                 {"record.created_at": {(query.cutoff_comparison): query.pending_through}},
             ]},
-            {(query.alternative): Vec::from(query.lease_options.map(encode_claim_lease))},
+            {(query.alternative): Vec::from(lease)},
         ],
-    }
-}
-
-// formal: core — Encode the proved missing or expired lease alternatives. | BSON Document | Map the selected variant to a null test or an exact cutoff. | agent_access_requests::query_rules::claimable
-fn encode_claim_lease(lease: query_rules::ClaimLease) -> Document {
-    match lease {
-        query_rules::ClaimLease::Missing(field) => doc! {(field): null},
-        query_rules::ClaimLease::Expired(field, comparison, sample) => {
-            doc! {(field): {(comparison): sample}}
-        }
     }
 }
 

@@ -30,7 +30,7 @@ pub fn reuse_filter(sandbox_id: &str) -> Document {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB ClientSession lookup executes the plan from legacy_reuse_lifecycle::rules::requires_pending_check.
+    // formal: blocked — MongoDB ClientSession lookup executes the plan from legacy_reuse_lifecycle::rules::requires_pending_check. | legacy_reuse_lifecycle::a_pending_reuse_is_read_once_on_the_callers_session
     pub async fn legacy_reuse_blocks_quiescence(
         &self,
         current: &Sandbox,
@@ -46,7 +46,7 @@ impl CoreStore {
         self.pending_legacy_reuse(&current.id, session).await
     }
 
-    // formal: blocked — MongoDB Collection::find_one executes legacy_reuse_lifecycle::rules::pending_filter on the caller's session.
+    // formal: blocked — MongoDB Collection::find_one executes legacy_reuse_lifecycle::rules::pending_filter on the caller's session. | legacy_reuse_lifecycle::a_pending_reuse_is_read_once_on_the_callers_session
     pub async fn pending_legacy_reuse(
         &self,
         id: &layer2_core::SandboxId,

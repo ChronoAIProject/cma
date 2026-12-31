@@ -48,7 +48,7 @@ impl Entry {
             result: "invalid_record",
         }
     }
-    // formal: blocked — The Layer 2 RFC3339 parser supplies the admission clock for the proved age rule. | task_audit::rules::audit_observed_age
+    // formal: blocked — Read the admission clock for the proved age rule and keep the command's identity and status. | Layer 2 RFC3339 parser | Decided by task_audit::rules::audit_observed_age. | task_audit::a_command_entry_keeps_its_status_and_age
     pub fn from_command(command: &AdmittedAgentCommand, observed: u64) -> Self {
         let at = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
         let age = audit_observed_age(at, observed);
@@ -106,7 +106,7 @@ impl Report {
             writes: false,
         }
     }
-    // formal: blocked — The BTreeMap entry API and Vec append apply the exact counter and exception plans. | task_audit::rules::audit_counter_next | task_audit::rules::audit_report_entry
+    // formal: blocked — Apply the exact counter and exception plans. | BTreeMap entries and Vec | Decided by task_audit::rules::audit_counter_next and task_audit::rules::audit_report_entry. | task_audit::report_increments_each_present_bucket_and_preserves_the_counter_limit
     pub fn push(&mut self, entry: Entry) {
         update_count(self.classes.entry(entry.result).or_default(), true);
         if let Some(status) = entry.status {
@@ -124,7 +124,7 @@ impl Report {
             self.exceptions.push(entry);
         }
     }
-    // formal: blocked — BTreeMap and std::fmt::Write iterate and render the original metric labels and exact exceptional-class determination. | task_audit::rules::audit_metrics_incomplete
+    // formal: blocked — Render the original metric labels and exact exceptional-class determination. | BTreeMap and std::fmt::Write | Decided by task_audit::rules::audit_metrics_incomplete. | task_audit::report_selects_exceptions_and_ignores_terminal_ages
     pub fn metrics(&self) -> String {
         let mut text = String::new();
         for (name, value) in [

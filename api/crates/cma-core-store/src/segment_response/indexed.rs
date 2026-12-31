@@ -10,8 +10,11 @@ use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
-    store::indexed::{
-        AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
+    store::{
+        indexed::{
+            AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
+        },
+        AgentMessageCheckpoint,
     },
     AgentLogEntry,
 };
@@ -31,6 +34,23 @@ struct Reader<P: ReadPort> {
     captured: P::IndexedCapture,
     metadata: AgentOutputMetadata,
     message_checkpoint: Option<Bson>,
+}
+
+// formal: core — Accept only a valid checkpoint whose own anchor equals the captured one. | segment_indexed_capture::rules::checkpoint_gate
+fn retained_checkpoint_gate(
+    retained: &AgentMessageCheckpoint,
+    captured: CapturedAnchor<'_>,
+) -> Result<(), CheckpointRejection<SandboxStoreError>> {
+    checkpoint_gate(
+        retained.validate(),
+        captured,
+        CheckpointAnchor {
+            through: retained.after_seq,
+            active_turn: retained.active_turn,
+            generation: retained.runtime_generation,
+            conversation: &retained.native_conversation_id,
+        },
+    )
 }
 
 // formal: core — Open one snapshot and follow the bounded rows from the requested to the captured head. The Conversation Domain capture rules prove the advance. | segment_indexed_capture::rules::capture_interval
@@ -193,15 +213,14 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         self.source_points(sequences).await
     }
-    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::checkpoint_gate
+    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::capture_published_text
     async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
-        let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
-            mongodb::bson::deserialize_from_bson(
-                self.message_checkpoint
-                    .clone()
-                    .ok_or_else(checkpoint_error)?,
-            )
-            .map_err(|_| checkpoint_error())?;
+        let checkpoint: AgentMessageCheckpoint = mongodb::bson::deserialize_from_bson(
+            self.message_checkpoint
+                .clone()
+                .ok_or_else(checkpoint_error)?,
+        )
+        .map_err(|_| checkpoint_error())?;
         match capture_published_text(
             CapturedAnchor {
                 through: self.metadata.through,
@@ -214,18 +233,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
                     .map(|turn| turn.facts.conversation_id.as_str()),
             },
             &checkpoint,
-            |retained, captured| {
-                checkpoint_gate(
-                    retained.validate(),
-                    captured,
-                    CheckpointAnchor {
-                        through: retained.after_seq,
-                        active_turn: retained.active_turn,
-                        generation: retained.runtime_generation,
-                        conversation: &retained.native_conversation_id,
-                    },
-                )
-            },
+            retained_checkpoint_gate,
             |retained| retained.assembly.published_text(),
         ) {
             Ok(Some(text)) => Ok(text.to_owned()),

@@ -24,16 +24,17 @@ pub enum ReopenWrite<R> {
 }
 
 // formal: core — Apply the verified reopen write order and retain the first failure. | conversation_reopen_fence::rules::reopen_plan
-pub async fn apply<P, R, E, F>(
+pub async fn apply<P, R, V, E, F>(
     port: P,
-    plan: ReopenPlan<R>,
+    validation: Result<(), V>,
+    owner_restart: Option<R>,
     stale: impl FnOnce() -> E,
     mut write: impl FnMut(P, ReopenWrite<R>) -> F,
 ) -> Result<(), E>
 where
     F: Future<Output = Result<P, E>>,
 {
-    let port = match plan {
+    let port = match reopen_plan(validation, owner_restart) {
         ReopenPlan::Stale => return Err(stale()),
         ReopenPlan::AgentThenSandbox(restart) => write(port, ReopenWrite::Agent(restart)).await?,
         ReopenPlan::Sandbox => port,
@@ -93,10 +94,10 @@ impl CoreStore {
             .ok_or(Domain(SandboxStoreError::Conflict))?;
         let parent = port.decode_parent(&row).map_err(Domain)?;
         let validation = guard.validate(&parent, agent, &layer2_core::now_rfc3339());
-        let plan = reopen_plan(validation, guard.owner_restart.as_ref());
         apply(
             session,
-            plan,
+            validation,
+            guard.owner_restart.as_ref(),
             || {
                 Domain(SandboxStoreError::InvalidTransaction(
                     "reopen output authority is stale",

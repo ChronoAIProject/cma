@@ -1045,6 +1045,8 @@ fn isolated_epoch_record_keeps_client_and_reaper_custody() {
 
 #[path = "boundary/agent_log_codec_key.rs"]
 mod agent_log_codec_key;
+#[path = "boundary/mongo_peer.rs"]
+mod mongo_peer;
 
 #[path = "boundary/operation_claims.rs"]
 mod operation_claims;
