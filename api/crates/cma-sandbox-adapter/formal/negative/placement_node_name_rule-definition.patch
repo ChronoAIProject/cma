@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn placement_node_name_rule(bytes: usize, labels_valid: bool, result: bool) -> bool {
+-    result <==> bytes <= 253 && labels_valid
++    result <==> bytes <= 253
+ }

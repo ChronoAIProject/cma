@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -80,3 +80,3 @@
+ pub fn placement_node_name(bytes: usize, labels_valid: bool) -> bool {
+-    bytes <= PLACEMENT_NAME_MAX_BYTES && labels_valid
++    bytes <= PLACEMENT_NAME_MAX_BYTES
+ }

@@ -84,4 +84,27 @@ pub fn source_pod_requires_ownership_and_a_live_uid() {
     assert(valid && !unowned && !deleting && !no_uid); // checks placement_pod_live_rule with resume_placement::source_pod_requires_ownership_and_a_live_uid in resume_placement::native_resume_records_preserve_shape_and_authority
 }
 
+pub fn attachment_uid_requires_bytes_and_excludes_controls() {
+    let empty = placement_attachment_uid(0, false);
+    let limit = placement_attachment_uid(253, false);
+    let over = placement_attachment_uid(254, false);
+    let control = placement_attachment_uid(3, true);
+    assert(!empty && limit && !over && !control); // checks placement_attachment_uid_rule with resume_placement::attachment_uid_requires_bytes_and_excludes_controls in resume_placement::native_resume_attachment_qualifies_each_link
+}
+
+pub fn placement_node_requires_the_entire_label_sequence() {
+    let limit = placement_node_name(253, true);
+    let over = placement_node_name(254, true);
+    let empty_label = placement_node_name(0, false);
+    assert(limit && !over && !empty_label); // checks placement_node_name_rule with resume_placement::placement_node_requires_the_entire_label_sequence in resume_placement::native_resume_records_preserve_shape_and_authority
+}
+
+pub fn only_present_placement_requires_native_home() {
+    let absent_legacy = placement_native_record(None::<u8>, false);
+    let absent_native = placement_native_record(None::<u8>, true);
+    let legacy = placement_native_record(Some(7u8), false);
+    let native = placement_native_record(Some(7u8), true);
+    assert(absent_legacy == Ok(None) && absent_native == Ok(None) && legacy == Err(()) && native == Ok(Some(7))); // checks placement_native_record_rule with resume_placement::only_present_placement_requires_native_home in resume_placement::native_resume_records_preserve_shape_and_authority
+}
+
 }

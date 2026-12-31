@@ -810,6 +810,8 @@ items = [
     "resume_placement_policy::placement_home_matches", "resume_placement_policy::placement_advances",
     "resume_placement_policy::pause_is_fresh", "resume_placement_policy::placement_record_fits",
     "resume_placement_policy::placement_pod_live",
+    "resume_placement_policy::placement_attachment_uid", "resume_placement_policy::placement_node_name",
+    "resume_placement_policy::placement_native_record",
 ]
 
 [[package.metadata.cma.does_not]]

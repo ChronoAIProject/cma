@@ -66,3 +66,25 @@ pub fn placement_record_fits(bytes: usize) -> bool {
 pub fn placement_pod_live(owned: bool, deleting: bool, uid: Option<&str>) -> bool {
     owned && !deleting && uid.is_some()
 }
+
+// Kubernetes DNS subdomain names and retained attachment identifiers use this byte limit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const PLACEMENT_NAME_MAX_BYTES: usize = 253;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures placement_attachment_uid_rule(bytes, contains_control, result)))]
+pub fn placement_attachment_uid(bytes: usize, contains_control: bool) -> bool {
+    bytes > 0 && bytes <= PLACEMENT_NAME_MAX_BYTES && !contains_control
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures placement_node_name_rule(bytes, labels_valid, result)))]
+pub fn placement_node_name(bytes: usize, labels_valid: bool) -> bool {
+    bytes <= PLACEMENT_NAME_MAX_BYTES && labels_valid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures placement_native_record_rule(decoded, native_vct, result)))]
+pub fn placement_native_record<T>(decoded: Option<T>, native_vct: bool) -> Result<Option<T>, ()> {
+    match decoded {
+        Some(_) if !native_vct => Err(()),
+        _ => Ok(decoded),
+    }
+}

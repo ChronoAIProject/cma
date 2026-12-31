@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -75,3 +75,3 @@
+ pub fn placement_attachment_uid(bytes: usize, contains_control: bool) -> bool {
+-    bytes > 0 && bytes <= PLACEMENT_NAME_MAX_BYTES && !contains_control
++    bytes > 0 && bytes <= PLACEMENT_NAME_MAX_BYTES
+ }

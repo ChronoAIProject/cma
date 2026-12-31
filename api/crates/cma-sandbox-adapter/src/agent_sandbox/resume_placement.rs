@@ -1,9 +1,9 @@
 //! Native retained placement records and Kubernetes observations.
 use super::resume_affinity::{self, PAUSE_NODE, PLACEMENT};
 use super::resume_placement_policy::{
-    attachment_matches, pause_is_fresh, placement_advances, placement_bound,
-    placement_home_matches, placement_identity, placement_pod_live, placement_record_fits,
-    placement_request_matches,
+    attachment_matches, pause_is_fresh, placement_advances, placement_attachment_uid,
+    placement_bound, placement_home_matches, placement_identity, placement_native_record,
+    placement_node_name, placement_pod_live, placement_record_fits, placement_request_matches,
 };
 use cma_runtime_wire::agent_sandbox::model::dns_label;
 use k8s_openapi::api::{
@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const READ_TIMEOUT: Duration = Duration::from_millis(500);
 pub const RUNTIME_REQUEST_ANNOTATION: &str = "cma/native-runtime-request-sha256";
 const RUNTIME_GENERATION: &str = "cma/runtime-generation";
+const SUCCESSOR_AUTHORITY: &str = "native resume placement differs from successor authority";
 
 #[derive(Clone)]
 pub struct AttachmentReader {
@@ -263,11 +264,12 @@ impl Placement {
         sandbox_uid: &str,
         pvc_uid: &str,
     ) -> Result<Option<Self>, &'static str> {
-        let Some(placement) = Self::from_annotation(member)? else {
+        let Some(placement) = placement_native_record(Self::from_annotation(member)?, native_vct)
+            .map_err(|()| SUCCESSOR_AUTHORITY)?
+        else {
             return Ok(None);
         };
-        if !native_vct
-            || !placement.prior.matches_origin(sandbox_uid, pvc_uid)
+        if !placement.prior.matches_origin(sandbox_uid, pvc_uid)
             || !placement_identity(member.metadata.uid.as_deref(), sandbox_uid)
             || !placement.successor.matches_member(member)
             || !identifier(&placement.attachment_uid)
@@ -276,7 +278,7 @@ impl Placement {
                 placement.successor.generation,
             )
         {
-            return Err("native resume placement differs from successor authority");
+            return Err(SUCCESSOR_AUTHORITY);
         }
         Ok(Some(placement))
     }
@@ -341,12 +343,12 @@ pub fn unix_millis() -> Option<u64> {
 
 // formal: blocked — Qualify the original UID length and control-character exclusion. | Rust Unicode char classification | Reject empty, overlong and control-containing observations. | resume_placement::native_resume_attachment_qualifies_each_link
 fn identifier(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 253 && !value.chars().any(char::is_control)
+    placement_attachment_uid(value.len(), value.chars().any(char::is_control))
 }
 
 // formal: blocked — Apply the existing bounded Kubernetes node grammar to every dot-delimited label. | Rust string split and verified Wire DNS label | Empty, oversized or invalid node labels cannot become a scheduling preference. | resume_placement::native_resume_records_preserve_shape_and_authority
 pub fn valid_node(node: &str) -> bool {
-    node.len() <= 253 && node.split('.').all(dns_label)
+    placement_node_name(node.len(), node.split('.').all(dns_label))
 }
 
 // formal: blocked — Serialize the original record with the existing typed refusal. | Serde | Keep the annotation string and refusal text. | resume_placement::native_resume_records_preserve_shape_and_authority

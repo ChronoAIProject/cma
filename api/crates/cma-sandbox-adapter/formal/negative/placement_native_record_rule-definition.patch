@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -68,3 +68,3 @@
+         None => result == Ok(None),
+-        Some(record) => if native_vct { result == Ok(Some(record)) } else { result == Err(()) },
++        Some(record) => if native_vct { result == Ok(Some(record)) } else { result == Ok(Some(record)) },
+     }

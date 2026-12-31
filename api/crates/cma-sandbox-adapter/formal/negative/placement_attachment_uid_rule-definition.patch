@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy_spec.rs
++++ b/src/agent_sandbox/resume_placement_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn placement_attachment_uid_rule(bytes: usize, contains_control: bool, result: bool) -> bool {
+-    result <==> 1 <= bytes && bytes <= 253 && !contains_control
++    result <==> 1 <= bytes && bytes <= 253
+ }

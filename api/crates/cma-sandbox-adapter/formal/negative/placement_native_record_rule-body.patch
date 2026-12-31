@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_placement_policy.rs
++++ b/src/agent_sandbox/resume_placement_policy.rs
+@@ -86,3 +86,3 @@
+     match decoded {
+-        Some(_) if !native_vct => Err(()),
++        Some(_) if !native_vct => Ok(decoded),
+         _ => Ok(decoded),

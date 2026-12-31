@@ -55,4 +55,19 @@ pub open spec fn placement_pod_live_rule(owned: bool, deleting: bool, uid: Optio
     result <==> owned && !deleting && uid.is_some()
 }
 
+pub open spec fn placement_attachment_uid_rule(bytes: usize, contains_control: bool, result: bool) -> bool {
+    result <==> 1 <= bytes && bytes <= 253 && !contains_control
+}
+
+pub open spec fn placement_node_name_rule(bytes: usize, labels_valid: bool, result: bool) -> bool {
+    result <==> bytes <= 253 && labels_valid
+}
+
+pub open spec fn placement_native_record_rule<T>(decoded: Option<T>, native_vct: bool, result: Result<Option<T>, ()>) -> bool {
+    match decoded {
+        None => result == Ok(None),
+        Some(record) => if native_vct { result == Ok(Some(record)) } else { result == Err(()) },
+    }
+}
+
 }

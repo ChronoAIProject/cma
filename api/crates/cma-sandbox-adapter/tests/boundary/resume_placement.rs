@@ -1,7 +1,7 @@
 use cma_sandbox_adapter::{
     resume_affinity::{PAUSE_NODE, PLACEMENT},
     resume_placement::{
-        attachment_name, clear_pause_annotation, observe_pause_pod, pause_pod_node,
+        attachment_name, clear_pause_annotation, observe_pause_pod, pause_pod_node, valid_node,
         AttachmentReader, PauseNode, Placement, RequestIdentity, RUNTIME_REQUEST_ANNOTATION,
     },
     resume_placement_policy::pause_is_fresh,
@@ -176,6 +176,16 @@ async fn native_resume_attachment_qualifies_each_link() {
         assert_eq!(lookup(chain).await.unwrap(), None, "{pointer}");
     }
 
+    for (uid, accepted) in [
+        (format!("{}a", "é".repeat(126)), true),
+        ("é".repeat(127), false),
+    ] {
+        let mut chain = attachment_chain();
+        chain[2].2["metadata"]["uid"] = json!(uid);
+        let expected = if accepted { Some(uid) } else { None };
+        assert_eq!(lookup(chain).await.unwrap(), expected);
+    }
+
     for step in 0..3 {
         for (code, reason) in [(404, "NotFound"), (403, "Forbidden")] {
             let mut chain = attachment_chain()
@@ -305,6 +315,30 @@ fn native_resume_records_preserve_shape_and_authority() {
         Some("native resume placement differs from successor authority")
     );
     assert!(read(&member()).unwrap().is_none());
+    assert!(
+        Placement::from_member(&member(), false, "member-uid", "pvc-uid")
+            .unwrap()
+            .is_none()
+    );
+    let mut malformed_legacy = member();
+    malformed_legacy
+        .annotations_mut()
+        .insert(PLACEMENT.into(), "invalid JSON".into());
+    assert_eq!(
+        Placement::from_member(&malformed_legacy, false, "member-uid", "pvc-uid").err(),
+        Some("invalid native resume placement record")
+    );
+
+    let label = "a".repeat(63);
+    let stem = format!("{label}.{label}.{label}.");
+    let exact = format!("{stem}{}", "b".repeat(61));
+    let above = format!("{stem}{}", "b".repeat(62));
+    assert_eq!((exact.len(), above.len()), (253, 254));
+    assert!(valid_node(&exact));
+    assert!(!valid_node(&above));
+    for bad in ["", ".node", "node.", "node..other", "Node", "é"] {
+        assert!(!valid_node(bad), "{bad:?}");
+    }
     for (annotation, error) in [
         (" ".repeat(2048), "invalid native resume placement record"),
         (" ".repeat(2049), "native resume placement record exceeds its bound"),
