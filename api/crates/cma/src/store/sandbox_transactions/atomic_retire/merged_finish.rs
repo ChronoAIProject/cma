@@ -12,7 +12,6 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 use mongodb::{ClientSession, Namespace};
 
-use super::retire_prefetch::PrefetchedCommandSettlement;
 use super::*;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::native_retirement_action::batch_close::{
@@ -25,6 +24,7 @@ use crate::store::native_retirement_action::bulk_batch::{
 use crate::store::outbox_debts::{ExpectedDebtGroups, RetirementNoEffectProof};
 use crate::store::sandbox_usage::{plan_lifecycle_events_for_sandbox, UsageStateWrite};
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
+use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedCommandSettlement;
 
 pub(super) struct DeferredParentWrite {
     pub owner: SubjectId,

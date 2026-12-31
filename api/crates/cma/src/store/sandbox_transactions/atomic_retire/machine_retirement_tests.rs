@@ -1,8 +1,8 @@
-use super::super::{build_retiring_sandbox, Parent};
-use super::sandbox_projection_stage;
+use super::{build_retiring_sandbox, Parent};
 use crate::sandbox::native_retire::{RetireAdmission, RetireRequest};
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::sandboxes::admitted_sandbox_document;
+use cma_core_store::sandbox_storage::retirement_prefetch::sandbox_projection_stage;
 use layer2_core::profiles::{content_digest, EnvironmentVariable};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};

@@ -133,7 +133,28 @@ impl Parent {
         owner: &SubjectId,
         claim: Option<&layer2_core::OperationClaim>,
     ) -> Result<Option<(Self, RetirePrefetch)>, ApplyError> {
-        retire_prefetch::load_for_seal(store, tx, sandbox_id, owner, claim).await
+        let names = RetirementPrefetchNames {
+            issuance: crate::store::sandbox_credentials::issuance::COLLECTION,
+            credentials: crate::store::sandbox_credentials::SANDBOX_CREDENTIALS,
+            credential_projection:
+                crate::store::sandbox_credentials::retirement_identity::retirement_material_projection(),
+            revocations: crate::store::sandbox_credentials::SANDBOX_CREDENTIAL_REVOCATIONS,
+            account_deletions: crate::store::account_deletions::RECORDS,
+            model_budgets: crate::store::budget::COLLECTION,
+            bindings: crate::store::bindings::BINDINGS,
+            usage: crate::store::sandbox_usage::STATES,
+        };
+        let request = RetirementPrefetchRequest {
+            sandbox_id,
+            owner,
+            claim,
+            segmented: store.segment_logs.observed(),
+            active_proofs: store.active_log_proofs,
+        };
+        store
+            .core()
+            .load_retirement_prefetch(&names, request, Self::from_row, tx)
+            .await
     }
 
     pub(super) fn from_row(row: Document) -> Result<Self, ApplyError> {
@@ -275,15 +296,19 @@ impl Seal {
 
 mod admission;
 mod finish;
+#[cfg(test)]
+mod machine_retirement_tests;
 mod merged_finish;
 pub(in crate::store) mod operator_recovery;
-pub(in crate::store) mod retire_prefetch;
 pub(in crate::store) use admission::{
     prepare_seal, prepare_seal_with_claim, seal_in_transaction, seal_in_transaction_with_claim,
     seal_in_transaction_with_sandbox, PendingSeal, PreparedSeal,
 };
+use cma_core_store::sandbox_storage::retirement_prefetch::RetirementPrefetchNames;
+pub(in crate::store) use cma_core_store::sandbox_storage::retirement_prefetch::{
+    RetirePrefetch, RetirementPrefetchRequest,
+};
 pub(in crate::store) use finish::{finish_seal, finish_seal_with_claim};
-pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.

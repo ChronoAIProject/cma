@@ -225,14 +225,7 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
-pub(in crate::store) struct PrefetchedSegmentedCapture {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub segments_empty: bool,
-    pub creation_entry: Option<Option<Document>>,
-    pub active_proof: Option<Option<Document>>,
-}
+pub(in crate::store) use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedSegmentedCapture;
 
 /// Capture an already-loaded segmented Agent row in the exclusive transaction
 /// scope without repeating its `agents.find_one` read, reusing any prefetched
@@ -343,9 +336,9 @@ pub(in crate::store) async fn stale_turn_segment_bytes(
     scope: &mut TransactionScope<'_>,
 ) -> Result<i64, TransactionLogError> {
     let head = super::read_head(store, row, scope.session(), false).await?;
-    let proofs = store.active_log_proofs.then(|| {
-        super::collections::collection(store, super::active_proof::COLLECTION)
-    });
+    let proofs = store
+        .active_log_proofs
+        .then(|| super::collections::collection(store, super::active_proof::COLLECTION));
     cma_core_store::agent_log_segments::capture_budget::stale_turn_segment_bytes(
         &store.agent_log,
         proofs.as_ref().map(|proofs| (proofs, row)),

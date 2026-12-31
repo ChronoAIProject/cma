@@ -2,28 +2,61 @@
 
 use std::collections::HashMap;
 
-use cma_core_store::operation_claims::{
-    folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS,
+use super::rules::{
+    migrated_debt_matches, prefetch_scope, prefetched_audit_applies, MigratedDebt,
+    PREFETCH_UNFINISHED_COMMANDS_LIMIT,
 };
-use cma_core_store::sandbox_storage::retirement_prefetch::{
-    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage,
-};
+use super::{budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage};
+use crate::agent_commands::records::UNFINISHED;
+use crate::agent_log_segments::{AUDITS, HEADS, PROJECTIONS, SEGMENTS};
+use crate::agent_log_storage::ACTIVE_PROOFS;
+use crate::operation_claims::{folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS};
+use crate::sandbox_transactions::ApplyError;
+use crate::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS, WORKSPACES};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
-use super::{corrupt, Parent};
-use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
-use crate::store::sandbox_credentials::{
-    issuance::COLLECTION as ISSUANCE, retirement_identity::retirement_material_projection,
-    SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
-};
-use crate::store::sandbox_transactions::{ApplyError, MongoSandboxStore};
+const AGENT_LOG: &str = "agent_log";
+const WORKTREES: &str = "worktrees";
 
-pub(in crate::store) const PREFETCH_AGENT_LIMIT: usize = 64;
-const PREFETCH_UNFINISHED_COMMANDS_LIMIT: usize = 128;
+pub use super::rules::PREFETCH_AGENT_LIMIT;
 
-pub(in crate::store) struct SegmentedAgentPrefetch {
+/// Collections and the credential projection that other storage parts own.
+pub struct RetirementPrefetchNames {
+    pub issuance: &'static str,
+    pub credentials: &'static str,
+    pub credential_projection: Document,
+    pub revocations: &'static str,
+    pub account_deletions: &'static str,
+    pub model_budgets: &'static str,
+    pub bindings: &'static str,
+    pub usage: &'static str,
+}
+
+/// One Sandbox whose retirement evidence is read in a single command.
+#[derive(Clone, Copy)]
+pub struct RetirementPrefetchRequest<'a> {
+    pub sandbox_id: &'a SandboxId,
+    pub owner: &'a SubjectId,
+    pub claim: Option<&'a OperationClaim>,
+    /// Whether this process has seen segmented logs.
+    pub segmented: bool,
+    pub active_proofs: bool,
+}
+
+/// Prefetched metadata of one segmented Agent log.
+pub struct PrefetchedSegmentedCapture {
+    pub head: Option<Document>,
+    pub projection: Option<Document>,
+    pub corrupt_audit: Option<Document>,
+    pub segments_empty: bool,
+    pub creation_entry: Option<Option<Document>>,
+    pub active_proof: Option<Option<Document>>,
+}
+
+pub struct SegmentedAgentPrefetch {
     pub heads: HashMap<String, Document>,
     pub projections: HashMap<String, Document>,
     pub corrupt_audits: HashMap<String, Vec<Document>>,
@@ -33,14 +66,15 @@ pub(in crate::store) struct SegmentedAgentPrefetch {
 }
 
 impl SegmentedAgentPrefetch {
-    pub(in crate::store) fn take_for_agent(
+    // formal: core — Move the rows of one Agent out of the maps, with the audit of its own incarnation. | sandbox_storage::retirement_prefetch::rules::prefetched_audit_applies
+    pub fn take_for_agent(
         &mut self,
         agent_id: &str,
         incarnation: &str,
     ) -> PrefetchedSegmentedCapture {
         let corrupt_audit = self.corrupt_audits.remove(agent_id).and_then(|rows| {
             rows.into_iter()
-                .find(|row| row.get_str("incarnation").ok() == Some(incarnation))
+                .find(|row| prefetched_audit_applies(row.get_str("incarnation").ok(), incarnation))
         });
         let active_proof = self
             .active_proofs
@@ -57,13 +91,13 @@ impl SegmentedAgentPrefetch {
     }
 }
 
-pub(in crate::store) struct PrefetchedCommandSettlement {
+pub struct PrefetchedCommandSettlement {
     pub unfinished_commands: Vec<Document>,
     pub command_orders: HashMap<String, Document>,
     pub model_budgets: HashMap<String, Document>,
 }
 
-pub(in crate::store) struct RetirePrefetch {
+pub struct RetirePrefetch {
     pub operation_claim: Option<Document>,
     pub account_erasing: bool,
     pub pool_claim_guards_to_activate: Vec<String>,
@@ -81,48 +115,54 @@ pub(in crate::store) struct RetirePrefetch {
     pub sandbox_usage: Option<Option<Document>>,
 }
 
-pub(super) async fn load_for_seal(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    owner: &SubjectId,
-    claim: Option<&OperationClaim>,
-) -> Result<Option<(Parent, RetirePrefetch)>, ApplyError> {
-    let include_segmented = store.segment_logs.observed();
-    let pipeline = build_pipeline(store, sandbox_id.as_str(), owner, claim, include_segmented);
-    let mut cursor = store
-        .sandboxes
-        .clone_with_type::<RawDocumentBuf>()
-        .aggregate(pipeline)
-        .batch_size(2)
-        .session(&mut *tx)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if !cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
-        return Ok(None);
-    }
-    let raw_batch = cursor.current().to_owned();
-    if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
-        return Err(corrupt("multiple sandbox rows matched retirement seal"));
-    }
-    let (mut batch, agents, legacy_tails) =
-        decode_raw_batch(&raw_batch).map_err(ApplyError::Domain)?;
-    let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
-    let (operation_claim, account_erasing) = if claim.is_some() {
-        (
-            take_first_doc(&mut batch, "operation_claim")?,
-            !take_docs(&mut batch, "account_deletions")?.is_empty(),
-        )
-    } else {
-        (None, false)
-    };
-    let unfinished = take_docs(&mut batch, "unfinished_commands")?;
-    let command_orders = take_docs(&mut batch, "command_orders")?;
-    let model_budgets = take_docs(&mut batch, "model_budgets")?;
-    let all_agents_loaded = agents.len() < PREFETCH_AGENT_LIMIT;
-    let legacy_log_tails = all_agents_loaded.then_some(legacy_tails);
-    let command_settlement =
-        if all_agents_loaded && unfinished.len() < PREFETCH_UNFINISHED_COMMANDS_LIMIT {
+impl CoreStore {
+    /// Read the Sandbox and every row that its retirement checks in one command.
+    // formal: blocked — Refuse a second Sandbox row, decode the parent before the other evidence and keep only complete lists. | MongoDB driver and BSON aggregation batch | sandbox_storage::retirement_prefetch::rules::prefetch_scope
+    pub async fn load_retirement_prefetch<P>(
+        &self,
+        names: &RetirementPrefetchNames,
+        request: RetirementPrefetchRequest<'_>,
+        decode_parent: impl FnOnce(Document) -> Result<P, ApplyError>,
+        tx: &mut ClientSession,
+    ) -> Result<Option<(P, RetirePrefetch)>, ApplyError> {
+        let pipeline = retirement_prefetch_pipeline(names, request);
+        let mut cursor = self
+            .sandboxes()
+            .clone_with_type::<RawDocumentBuf>()
+            .aggregate(pipeline)
+            .batch_size(2)
+            .session(&mut *tx)
+            .await
+            .map_err(ApplyError::Driver)?;
+        if !cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+            return Ok(None);
+        }
+        let raw_batch = cursor.current().to_owned();
+        if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+            return Err(corrupt("multiple sandbox rows matched retirement seal"));
+        }
+        let (mut batch, agents, legacy_tails) =
+            decode_raw_batch(&raw_batch).map_err(ApplyError::Domain)?;
+        let parent = decode_parent(take_doc(&mut batch, "sandbox")?)?;
+        let (operation_claim, account_erasing) = if request.claim.is_some() {
+            (
+                take_first_doc(&mut batch, "operation_claim")?,
+                !take_docs(&mut batch, "account_deletions")?.is_empty(),
+            )
+        } else {
+            (None, false)
+        };
+        let unfinished = take_docs(&mut batch, "unfinished_commands")?;
+        let command_orders = take_docs(&mut batch, "command_orders")?;
+        let model_budgets = take_docs(&mut batch, "model_budgets")?;
+        let scope = prefetch_scope(
+            agents.len(),
+            unfinished.len(),
+            request.segmented,
+            request.active_proofs,
+        );
+        let legacy_log_tails = scope.log_tails.then_some(legacy_tails);
+        let command_settlement = if scope.commands {
             Some(PrefetchedCommandSettlement {
                 unfinished_commands: unfinished,
                 command_orders: index_by_field(command_orders, "_id")?,
@@ -131,64 +171,67 @@ pub(super) async fn load_for_seal(
         } else {
             None
         };
-    let segmented = if include_segmented && all_agents_loaded {
-        let log_heads = take_docs(&mut batch, "log_heads")?;
-        let log_projections = take_docs(&mut batch, "log_projections")?;
-        let log_corrupt_audits = take_docs(&mut batch, "log_corrupt_audits")?;
-        let log_segments_any = take_docs(&mut batch, "log_segments_any")?;
-        let log_creations = take_docs(&mut batch, "log_creations")?;
-        let log_active_proofs = if store.active_log_proofs {
-            Some(take_docs(&mut batch, "log_active_proofs")?)
+        let segmented = if scope.segmented {
+            let log_heads = take_docs(&mut batch, "log_heads")?;
+            let log_projections = take_docs(&mut batch, "log_projections")?;
+            let log_corrupt_audits = take_docs(&mut batch, "log_corrupt_audits")?;
+            let log_segments_any = take_docs(&mut batch, "log_segments_any")?;
+            let log_creations = take_docs(&mut batch, "log_creations")?;
+            let log_active_proofs = if scope.active_proofs {
+                Some(take_docs(&mut batch, "log_active_proofs")?)
+            } else {
+                None
+            };
+            Some(SegmentedAgentPrefetch {
+                heads: index_by_field(log_heads, "_id")?,
+                projections: index_by_field(log_projections, "_id")?,
+                corrupt_audits: group_by_field(log_corrupt_audits, "agent_id")?,
+                segments_empty: log_segments_any.is_empty(),
+                creations: index_by_field(log_creations, "agent_id")?,
+                active_proofs: log_active_proofs
+                    .map(|rows| index_by_field(rows, "_id"))
+                    .transpose()?,
+            })
         } else {
             None
         };
-        Some(SegmentedAgentPrefetch {
-            heads: index_by_field(log_heads, "_id")?,
-            projections: index_by_field(log_projections, "_id")?,
-            corrupt_audits: group_by_field(log_corrupt_audits, "agent_id")?,
-            segments_empty: log_segments_any.is_empty(),
-            creations: index_by_field(log_creations, "agent_id")?,
-            active_proofs: log_active_proofs
-                .map(|rows| index_by_field(rows, "_id"))
-                .transpose()?,
-        })
-    } else {
-        None
-    };
-    let prefetch = RetirePrefetch {
-        operation_claim,
-        account_erasing,
-        pool_claim_guards_to_activate: Vec::new(),
-        outbox_debts: take_docs(&mut batch, "outbox_debts")?,
-        issuance: take_first_doc(&mut batch, "issuance")?,
-        credentials: take_docs(&mut batch, "credentials")?,
-        revocations: take_docs(&mut batch, "revocations")?,
-        agents,
-        legacy_log_tails,
-        command_settlement,
-        segmented,
-        worktrees: take_docs(&mut batch, "worktrees")?,
-        workspaces: take_docs(&mut batch, "workspaces")?,
-        bindings: take_docs(&mut batch, "bindings")?,
-        sandbox_usage: Some(take_first_doc(&mut batch, "usage")?),
-    };
-    Ok(Some((parent, prefetch)))
+        let prefetch = RetirePrefetch {
+            operation_claim,
+            account_erasing,
+            pool_claim_guards_to_activate: Vec::new(),
+            outbox_debts: take_docs(&mut batch, "outbox_debts")?,
+            issuance: take_first_doc(&mut batch, "issuance")?,
+            credentials: take_docs(&mut batch, "credentials")?,
+            revocations: take_docs(&mut batch, "revocations")?,
+            agents,
+            legacy_log_tails,
+            command_settlement,
+            segmented,
+            worktrees: take_docs(&mut batch, "worktrees")?,
+            workspaces: take_docs(&mut batch, "workspaces")?,
+            bindings: take_docs(&mut batch, "bindings")?,
+            sandbox_usage: Some(take_first_doc(&mut batch, "usage")?),
+        };
+        Ok(Some((parent, prefetch)))
+    }
 }
 
-fn build_pipeline(
-    store: &MongoSandboxStore,
-    sandbox_id: &str,
-    owner: &SubjectId,
-    claim: Option<&OperationClaim>,
-    include_segmented: bool,
+/// The exact stages of the prefetch command.
+// formal: blocked — Add the claim, segment and active proof lookups only when they are requested. | BSON document builder | sandbox_storage::retirement_prefetch::rules::prefetch_scope
+pub fn retirement_prefetch_pipeline(
+    names: &RetirementPrefetchNames,
+    request: RetirementPrefetchRequest<'_>,
 ) -> Vec<Document> {
-    let owner_str = owner.as_str();
+    let sandbox_id = request.sandbox_id.as_str();
+    let owner_str = request.owner.as_str();
+    // An empty batch is complete, so its scope is exactly what the caller requested.
+    let requested = prefetch_scope(0, 0, request.segmented, request.active_proofs);
     let mut pipeline = vec![
         doc! { "$match": { "_id": sandbox_id, "owner": owner_str } },
         sandbox_projection_stage(),
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
     ];
-    if let Some(claim) = claim {
+    if let Some(claim) = request.claim {
         lookup(
             &mut pipeline,
             OPERATION_CLAIMS,
@@ -198,7 +241,10 @@ fn build_pipeline(
             ],
             "operation_claim",
         );
-        pipeline.push(account_deletions_lookup(owner));
+        pipeline.push(account_deletions_lookup(
+            names.account_deletions,
+            request.owner,
+        ));
     }
     lookup(
         &mut pipeline,
@@ -208,7 +254,7 @@ fn build_pipeline(
     );
     lookup(
         &mut pipeline,
-        ISSUANCE,
+        names.issuance,
         vec![
             doc! { "$match": { "_id": sandbox_id } },
             doc! { "$limit": 1_i64 },
@@ -217,38 +263,38 @@ fn build_pipeline(
     );
     lookup(
         &mut pipeline,
-        SANDBOX_CREDENTIALS,
+        names.credentials,
         vec![
             doc! { "$match": { "sandbox_id": sandbox_id } },
-            doc! { "$project": retirement_material_projection() },
+            doc! { "$project": names.credential_projection.clone() },
         ],
         "credentials",
     );
     lookup(
         &mut pipeline,
-        SANDBOX_CREDENTIAL_REVOCATIONS,
+        names.revocations,
         vec![doc! { "$match": { "sandbox_id": sandbox_id } }],
         "revocations",
     );
     lookup(
         &mut pipeline,
-        store.agents.name(),
+        AGENTS,
         vec![
             doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "deleted" } } },
             doc! { "$sort": { "_id": 1 } },
             doc! { "$limit": PREFETCH_AGENT_LIMIT as i64 },
-            legacy_log_tail_lookup(store.agent_log.name()),
+            legacy_log_tail_lookup(AGENT_LOG),
         ],
         "agents",
     );
     pipeline.push(doc! { "$lookup": {
-        "from": store.agent_commands.name(),
+        "from": AGENT_COMMANDS,
         "localField": "agents._id",
         "foreignField": "agent_id",
         "pipeline": [
             { "$match": {
                 "agent_id": { "$type": "string" },
-                "status": { "$in": crate::store::agent_commands::records::UNFINISHED },
+                "status": { "$in": UNFINISHED },
             } },
             { "$sort": { "agent_id": 1, "agent_order": 1 } },
             { "$limit": PREFETCH_UNFINISHED_COMMANDS_LIMIT as i64 },
@@ -256,34 +302,34 @@ fn build_pipeline(
         "as": "unfinished_commands",
     } });
     pipeline.push(doc! { "$lookup": {
-        "from": store.agent_command_orders.name(),
+        "from": AGENT_COMMAND_ORDERS,
         "localField": "unfinished_commands.agent_id",
         "foreignField": "_id",
         "as": "command_orders",
     } });
     pipeline.push(doc! { "$set": { "_budget_keys": budget_keys_expr() } });
     pipeline.push(doc! { "$lookup": {
-        "from": store.model_budget.name(),
+        "from": names.model_budgets,
         "localField": "_budget_keys",
         "foreignField": "_id",
         "as": "model_budgets",
     } });
     pipeline.push(doc! { "$unset": "_budget_keys" });
-    if include_segmented {
+    if requested.segmented {
         pipeline.push(doc! { "$lookup": {
-            "from": agent_log_segments::HEADS,
+            "from": HEADS,
             "localField": "agents._id",
             "foreignField": "_id",
             "as": "log_heads",
         } });
         pipeline.push(doc! { "$lookup": {
-            "from": agent_log_segments::PROJECTIONS,
+            "from": PROJECTIONS,
             "localField": "agents._id",
             "foreignField": "_id",
             "as": "log_projections",
         } });
         pipeline.push(doc! { "$lookup": {
-            "from": agent_log_segments::AUDITS,
+            "from": AUDITS,
             "localField": "agents._id",
             "foreignField": "agent_id",
             "pipeline": [
@@ -293,7 +339,7 @@ fn build_pipeline(
             "as": "log_corrupt_audits",
         } });
         pipeline.push(doc! { "$lookup": {
-            "from": agent_log_segments::SEGMENTS,
+            "from": SEGMENTS,
             "localField": "agents._id",
             "foreignField": "agent_id",
             "pipeline": [
@@ -303,7 +349,7 @@ fn build_pipeline(
             "as": "log_segments_any",
         } });
         pipeline.push(doc! { "$lookup": {
-            "from": store.agent_log.name(),
+            "from": AGENT_LOG,
             "localField": "agents._id",
             "foreignField": "agent_id",
             "pipeline": [
@@ -311,9 +357,9 @@ fn build_pipeline(
             ],
             "as": "log_creations",
         } });
-        if store.active_log_proofs {
+        if requested.active_proofs {
             pipeline.push(doc! { "$lookup": {
-                "from": agent_log_segments::active_proof::COLLECTION,
+                "from": ACTIVE_PROOFS,
                 "localField": "agents._id",
                 "foreignField": "_id",
                 "as": "log_active_proofs",
@@ -322,19 +368,19 @@ fn build_pipeline(
     }
     lookup(
         &mut pipeline,
-        store.worktrees.name(),
+        WORKTREES,
         vec![doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "removed" } } }],
         "worktrees",
     );
     lookup(
         &mut pipeline,
-        store.workspaces.name(),
+        WORKSPACES,
         vec![doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "removed" } } }],
         "workspaces",
     );
     lookup(
         &mut pipeline,
-        store.bindings.records.name(),
+        names.bindings,
         vec![
             doc! { "$match": {
                 "record.sandbox_id": sandbox_id,
@@ -347,7 +393,7 @@ fn build_pipeline(
     );
     lookup(
         &mut pipeline,
-        store.sandbox_usage.name(),
+        names.usage,
         vec![
             doc! { "$match": { "_id": sandbox_id } },
             doc! { "$limit": 1_i64 },
@@ -357,6 +403,7 @@ fn build_pipeline(
     pipeline
 }
 
+// formal: no decision — Append one lookup stage.
 fn lookup(pipeline: &mut Vec<Document>, from: &str, subpipeline: Vec<Document>, field: &str) {
     pipeline.push(doc! { "$lookup": {
         "from": from,
@@ -365,6 +412,7 @@ fn lookup(pipeline: &mut Vec<Document>, from: &str, subpipeline: Vec<Document>, 
     }});
 }
 
+// formal: no decision — Key the rows by a stored string field. A row without it is corrupt.
 fn index_by_field(
     rows: Vec<Document>,
     field: &str,
@@ -380,6 +428,7 @@ fn index_by_field(
     Ok(map)
 }
 
+// formal: no decision — Group the rows by a stored string field. A row without it is corrupt.
 fn group_by_field(
     rows: Vec<Document>,
     field: &str,
@@ -395,6 +444,7 @@ fn group_by_field(
     Ok(map)
 }
 
+// formal: no decision — Take one document out of the batch. Another type is corrupt.
 fn take_doc(batch: &mut Document, field: &str) -> Result<Document, ApplyError> {
     match batch.remove(field) {
         Some(Bson::Document(doc)) => Ok(doc),
@@ -402,6 +452,7 @@ fn take_doc(batch: &mut Document, field: &str) -> Result<Document, ApplyError> {
     }
 }
 
+// formal: no decision — Take one list of documents out of the batch. Another type is corrupt.
 fn take_docs(batch: &mut Document, field: &str) -> Result<Vec<Document>, ApplyError> {
     let Some(Bson::Array(items)) = batch.remove(field) else {
         return Err(corrupt(format!("missing retirement prefetch {field}")));
@@ -415,35 +466,36 @@ fn take_docs(batch: &mut Document, field: &str) -> Result<Vec<Document>, ApplyEr
         .collect()
 }
 
-pub(in crate::store) fn matches_migrated_debt(
-    row: &Document,
-    keys: &[String; 3],
-    fence: i64,
-) -> bool {
-    let fence_ok = match row.get("op_fence") {
-        Some(Bson::Int64(value)) => *value == fence,
-        Some(Bson::Int32(value)) => i64::from(*value) == fence,
-        _ => false,
-    };
-    fence_ok
-        && !row.contains_key("op_id")
-        && !row.contains_key("resource_id")
-        && !row.contains_key("resource_kind")
-        && row
-            .get_str("_id")
-            .ok()
-            .is_some_and(|id| keys.iter().any(|key| key == id))
+/// Whether a stored debt is the unscoped predecessor of this retirement.
+// formal: core — Compare the stored ID and fence of a debt that names no operation and no resource. | sandbox_storage::retirement_prefetch::rules::migrated_debt_matches
+pub fn matches_migrated_debt(row: &Document, keys: &[String; 3], fence: i64) -> bool {
+    migrated_debt_matches(
+        MigratedDebt {
+            id: row.get_str("_id").ok(),
+            fence: match row.get("op_fence") {
+                Some(Bson::Int64(value)) => Some(*value),
+                Some(Bson::Int32(value)) => Some(i64::from(*value)),
+                _ => None,
+            },
+            names_operation: row.contains_key("op_id"),
+            names_resource: row.contains_key("resource_id") || row.contains_key("resource_kind"),
+        },
+        [&keys[0], &keys[1], &keys[2]],
+        fence,
+    )
 }
 
+// formal: no decision — Take the first row of a list with at most one row.
 fn take_first_doc(batch: &mut Document, field: &str) -> Result<Option<Document>, ApplyError> {
     Ok(take_docs(batch, field)?.into_iter().next())
 }
 
 /// Single-document `$lookup` on `account_deletions` matching
 /// `account_deletions::subject_erasing_filter(owner)` in the same snapshot tx.
-fn account_deletions_lookup(owner: &SubjectId) -> Document {
+// formal: no decision — Encode the existing account deletion filter in the same snapshot.
+fn account_deletions_lookup(from: &str, owner: &SubjectId) -> Document {
     doc! { "$lookup": {
-        "from": crate::store::account_deletions::RECORDS,
+        "from": from,
         "pipeline": [
             { "$match": {
                 "subject_hash": layer2_core::account_deletion::subject_hash(owner),
@@ -460,5 +512,7 @@ fn account_deletions_lookup(owner: &SubjectId) -> Document {
     } }
 }
 
-#[cfg(test)]
-mod tests;
+// formal: no decision — Keep the original error text in a corrupt-record error.
+fn corrupt(error: impl std::fmt::Display) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+}
