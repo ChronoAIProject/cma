@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::agent_runtime_attachment::RuntimeAttachmentWitness;
 use cma_conversation_service::live_recovery_selection::{
-    live_recovery_watermark, registry_authority_admitted, registry_watermark_order,
+    live_recovery_watermark, lost_recording, registry_authority_admitted, registry_watermark_order,
     RegistryWatermarkOrder,
 };
 use layer2_core::agent_ownership::Authority;
@@ -16,10 +16,10 @@ pub(super) struct AuthorityWatermark {
 
 impl AuthorityWatermark {
     fn lost_recording_matches(&self, target: &LiveAgentTarget, fence: u64) -> bool {
-        self.fenced
-            && self.runtime_generation == target.runtime_generation
-            && self.authority_fence == fence
-            && self.lost_conversation.as_deref() == Some(target.conversation_id.as_str())
+        lost_recording(
+            (&target.conversation_id, target.runtime_generation, fence),
+            (self.lost_conversation.as_deref(), self.runtime_generation, self.authority_fence, self.fenced),
+        )
     }
 }
 

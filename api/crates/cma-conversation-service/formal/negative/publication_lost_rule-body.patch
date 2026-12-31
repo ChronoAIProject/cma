@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -149,3 +149,3 @@
+ ) -> bool {
+-    !published && !staged
++    !published && staged
+         && matches!(watermark, Some((generation, fence, true))

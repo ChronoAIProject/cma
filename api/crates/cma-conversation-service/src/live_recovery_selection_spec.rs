@@ -64,4 +64,19 @@ pub open spec fn registry_authority_admitted_rule(
     }
 }
 
+pub open spec fn lost_recording_rule(
+    expected: (&str, u64, u64), watermark: (Option<&str>, u64, u64, bool), result: bool,
+) -> bool {
+    let (name, generation, fence, fenced) = watermark;
+    result <==> fenced && (generation, fence) == (expected.1, expected.2)
+        && name is Some && name->Some_0@ == expected.0@
+}
+
+pub open spec fn publication_lost_rule(
+    published: bool, staged: bool, authority: (u64, u64),
+    watermark: Option<(u64, u64, bool)>, result: bool,
+) -> bool {
+    result <==> !published && !staged && watermark == Some((authority.0, authority.1, true))
+}
+
 }

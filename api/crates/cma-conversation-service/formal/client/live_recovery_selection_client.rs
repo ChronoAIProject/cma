@@ -1,5 +1,6 @@
 use cma_conversation_service::live_recovery_selection::{
-    live_recovery_attachment, live_recovery_watermark, reconnect_source, reconnect_target_matches,
+    live_recovery_attachment, live_recovery_watermark, lost_recording, publication_lost,
+    reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_watermark_order, AttachmentIdentity, AttachmentSlot,
     ConnectionEnd, RegistryWatermarkOrder,
 };
@@ -88,6 +89,32 @@ pub fn check_registry_authority_admitted(candidate: (u64, u64), watermark: Optio
     assert(!invalid);
     let admitted = registry_authority_admitted(candidate, watermark);
     assert(admitted ==> candidate.0 > 0 && candidate.1 > 0);
+}
+
+pub fn check_lost_recording(
+    expected: (&str, u64, u64), watermark: (Option<&str>, u64, u64, bool),
+) {
+    let ordinary_fence = lost_recording(("live", 3, 4), (None, 3, 4, true));
+    assert(!ordinary_fence); // checks lost_recording_rule with check_lost_recording in live_recovery_selection::publication_recovery_requires_the_original_fence
+    let exact = lost_recording(("live", 3, 4), (Some("live"), 3, 4, true));
+    assert(exact);
+    let stale = lost_recording(("live", 3, 4), (Some("live"), 3, 5, true));
+    assert(!stale);
+    let result = lost_recording(expected, watermark);
+    assert(result ==> watermark.3 && watermark.1 == expected.1 && watermark.2 == expected.2);
+}
+
+pub fn check_publication_lost(
+    published: bool, staged: bool, authority: (u64, u64), watermark: Option<(u64, u64, bool)>,
+) {
+    let held = publication_lost(false, true, (3, 4), Some((3, 4, true)));
+    assert(!held); // checks publication_lost_rule with check_publication_lost in live_recovery_selection::publication_recovery_requires_the_original_fence
+    let missing = publication_lost(false, false, (3, 4), Some((3, 4, true)));
+    assert(missing);
+    let still_current = publication_lost(false, false, (3, 4), Some((3, 4, false)));
+    assert(!still_current);
+    let result = publication_lost(published, staged, authority, watermark);
+    assert(result ==> !published && watermark == Some((authority.0, authority.1, true)));
 }
 
 }

@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::live_recovery_selection::publication_lost;
 
 impl LiveAgentRegistry {
     /// EOF can finish while the durable step is still PublishConnection. Recheck
@@ -30,16 +31,17 @@ impl LiveAgentRegistry {
     ) {
         let handler = {
             let state = self.lock();
-            let lost = !state.entries.contains_key(&attachment.agent_id)
-                && !state.staged.contains_key(&attachment.agent_id)
-                && state
-                    .watermarks
-                    .get(&attachment.agent_id)
-                    .is_some_and(|watermark| {
-                        watermark.fenced
-                            && watermark.runtime_generation == attachment.runtime_generation
-                            && watermark.authority_fence == attachment.authority_fence
-                    });
+            let published = state.entries.contains_key(&attachment.agent_id);
+            let staged = state.staged.contains_key(&attachment.agent_id);
+            let watermark = state.watermarks.get(&attachment.agent_id).map(|watermark| {
+                (watermark.runtime_generation, watermark.authority_fence, watermark.fenced)
+            });
+            let lost = publication_lost(
+                published,
+                staged,
+                (attachment.runtime_generation, attachment.authority_fence),
+                watermark,
+            );
             lost.then(|| self.loss_handler.get().cloned()).flatten()
         };
         if let Some(handler) = handler {

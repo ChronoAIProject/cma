@@ -735,6 +735,8 @@ items = [
     "live_recovery_selection::RegistryWatermarkOrder::Newer",
     "live_recovery_selection::registry_watermark_order",
     "live_recovery_selection::registry_authority_admitted",
+    "live_recovery_selection::lost_recording",
+    "live_recovery_selection::publication_lost",
     "ownership",
     "ownership::OwnerStamp",
     "ownership::borrow_owner_stamp",

@@ -122,3 +122,32 @@ pub fn registry_authority_admitted(candidate: (u64, u64), watermark: Option<(u64
         RegistryWatermarkOrder::Newer => true,
     }
 }
+
+// Rule — The fenced exception belongs to the recording that was lost at the same authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lost_recording_rule(expected, watermark, result),
+))]
+pub fn lost_recording(
+    expected: (&str, u64, u64),
+    watermark: (Option<&str>, u64, u64, bool),
+) -> bool {
+    watermark.3
+        && watermark.1 == expected.1
+        && watermark.2 == expected.2
+        && watermark.0 == Some(expected.0)
+}
+
+// Rule — No newer attachment can receive the loss notification for a missing publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures publication_lost_rule(published, staged, authority, watermark, result),
+))]
+pub fn publication_lost(
+    published: bool,
+    staged: bool,
+    authority: (u64, u64),
+    watermark: Option<(u64, u64, bool)>,
+) -> bool {
+    !published && !staged
+        && matches!(watermark, Some((generation, fence, true))
+            if generation == authority.0 && fence == authority.1)
+}

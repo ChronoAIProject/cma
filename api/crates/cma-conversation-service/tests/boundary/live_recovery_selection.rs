@@ -69,3 +69,29 @@ fn registry_watermarks_preserve_generation_precedence() {
     assert!(registry_authority_admitted((4, 1), Some((3, 4, true))));
     assert!(!registry_authority_admitted((3, 3), Some((3, 4, false))));
 }
+
+#[test]
+fn publication_recovery_requires_the_original_fence() {
+    use cma_conversation_service::live_recovery_selection::{lost_recording, publication_lost};
+
+    let expected = ("live", 3, 4);
+    assert!(lost_recording(expected, (Some("live"), 3, 4, true)));
+    for watermark in [
+        (None, 3, 4, true),
+        (Some("other"), 3, 4, true),
+        (Some("live"), 4, 4, true),
+        (Some("live"), 3, 5, true),
+        (Some("live"), 3, 4, false),
+    ] {
+        assert!(!lost_recording(expected, watermark));
+    }
+
+    let authority = (3, 4);
+    let fenced = Some((3, 4, true));
+    assert!(publication_lost(false, false, authority, fenced));
+    assert!(!publication_lost(true, false, authority, fenced));
+    assert!(!publication_lost(false, true, authority, fenced));
+    assert!(!publication_lost(false, false, authority, Some((3, 5, true))));
+    assert!(!publication_lost(false, false, authority, Some((3, 4, false))));
+    assert!(!publication_lost(false, false, authority, None));
+}
