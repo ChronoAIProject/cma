@@ -13,7 +13,7 @@ mod targets;
 
 pub use crate::rules::SubscriptionError;
 pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
-pub use prerequisite::ConnectionPrerequisite;
+pub use prerequisite::{ConnectionPrerequisite, InitialRepositoryRequirement, SandboxPrerequisiteFacts};
 pub use runtime::{
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
     RuntimeSubscriptionSandbox, RuntimeSubscriptions,

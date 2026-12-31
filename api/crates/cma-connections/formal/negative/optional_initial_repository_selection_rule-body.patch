@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2422,3 +2422,3 @@
+     match initial {
+-        Some(requirement) => initial_repository_selection(requirement, selected),
++        Some(requirement) => Some(requirement.2),
+         None => None,

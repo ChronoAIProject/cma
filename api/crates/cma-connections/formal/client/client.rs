@@ -1917,7 +1917,7 @@ pub fn check_initial_repository_selection() {
     let exact = initial_repository_selection(("api-github", "first", &value), Some(("api-github", "first")));
     let wrong_connection = initial_repository_selection(("api-github", "first", &value), Some(("api-github", "second")));
     let wrong_service = initial_repository_selection(("api-github", "first", &value), Some(("api-other", "first")));
-    assert(exact == Some(&value) && wrong_connection is None && wrong_service is None); // checks initial_repository_selection_rule with check_initial_repository_selection in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+    assert(exact == Some(&value) && wrong_connection is None && wrong_service is None); // checks initial_repository_selection_rule with check_initial_repository_selection in prerequisite::prerequisite_matches_both_repository_selectors_before_requesting_scope
 }
 
 pub fn check_github_binding_selection() {
@@ -2124,6 +2124,18 @@ pub fn check_runtime_subscription_read() {
     assert(found == Ok(19));
     assert(match missing { Err(RuntimeSubscriptionReadRefusal::Missing) => true, _ => false });
     assert(match source { Err(RuntimeSubscriptionReadRefusal::Source(error)) => error == 17, _ => false }); // checks runtime_subscription_read_rule with check_runtime_subscription_read in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
+}
+
+pub fn check_optional_initial_repository_selection() {
+    proof { reveal_strlit("api-github"); reveal_strlit("api-other"); reveal_strlit("first"); reveal_strlit("second"); }
+    let original = 17u64;
+    let saved = Some(("api-github", "first", &original));
+    let exact = optional_initial_repository_selection(saved, Some(("api-github", "first")));
+    let wrong_id = optional_initial_repository_selection(saved, Some(("api-github", "second")));
+    let wrong_service = optional_initial_repository_selection(saved, Some(("api-other", "first")));
+    let not_selected = optional_initial_repository_selection(saved, None);
+    let not_retained = optional_initial_repository_selection::<u64>(None, Some(("api-github", "first")));
+    assert(exact == Some(&original) && wrong_id is None && wrong_service is None && not_selected is None && not_retained is None); // checks optional_initial_repository_selection_rule with check_optional_initial_repository_selection in prerequisite::prerequisite_matches_both_repository_selectors_before_requesting_scope
 }
 
 }

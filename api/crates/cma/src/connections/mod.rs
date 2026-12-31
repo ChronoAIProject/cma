@@ -17,7 +17,9 @@ use crate::{
     store::{MongoSandboxStore, MongoStores},
 };
 
+mod credential_prerequisite;
 mod runtime_subscription;
+pub(crate) use credential_prerequisite::credential_prerequisite;
 pub(crate) use runtime_subscription::runtime_subscriptions;
 
 pub(crate) struct BrowserCaller(pub(crate) Caller);

@@ -1,17 +1,37 @@
 use std::sync::Arc;
 
+use cma_types::{ServiceId, SubjectId};
+
 use layer2_core::{
     sandbox::{
         SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError, SandboxCredentialSource,
     },
     trigger_domain::ServiceConnectionBroker,
-    ServiceId, SubjectId,
 };
+
+/// The original repository requirement retained in the Sandbox credential.
+pub struct InitialRepositoryRequirement<'a> {
+    pub service: &'a ServiceId,
+    pub connection_id: &'a str,
+    pub operation: crate::github::GitHubRepositoryNeed,
+}
+
+/// Domain observations used by the Connections prerequisite.
+pub enum SandboxPrerequisiteFacts<'a> {
+    Unmanaged {
+        credential_valid: bool,
+        has_current_credential: bool,
+    },
+    Managed {
+        services: Vec<ServiceId>,
+        initial: Option<InitialRepositoryRequirement<'a>>,
+        selected: Option<(&'a ServiceId, &'a str)>,
+    },
+}
 
 pub struct ConnectionPrerequisite {
     identity: Arc<dyn SandboxCredentialPrerequisite>,
     connections: Arc<dyn ServiceConnectionBroker>,
-    policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
     exact_github: Option<Arc<dyn crate::github::RepositoryAccess>>,
 }
 
@@ -27,116 +47,93 @@ impl ConnectionPrerequisite {
         self
     }
 
-    // formal: no decision — Carry the supplied prerequisite, service and policy dependencies into the owner check.
+    // formal: no decision — Carry the supplied identity and connection ports into the owner check.
     pub fn new(
         identity: Arc<dyn SandboxCredentialPrerequisite>,
         connections: Arc<dyn ServiceConnectionBroker>,
-        policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
     ) -> Arc<Self> {
         Arc::new(Self {
             identity,
             connections,
-            policy,
             exact_github: None,
         })
     }
-}
 
-#[async_trait::async_trait]
-impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
-    // formal: core — Apply the credential-source and selected-connection rules before the repository scope and owner service checks. | rules::initial_repository_selection
-    async fn check_sandbox(
+    // formal: core — Check the original initial and current repository observations before requesting exact scope, identity or provider services. | rules::optional_initial_repository_selection
+    pub async fn check_sandbox(
         &self,
-        sandbox: &layer2_core::sandbox::Sandbox,
+        owner: &SubjectId,
+        facts: SandboxPrerequisiteFacts<'_>,
     ) -> Result<(), SandboxCredentialPrerequisiteError> {
-        if !crate::rules::connection_credential_is_managed(credential_kind(
-            &sandbox.credential.source,
-        )) {
-            return if crate::rules::unmanaged_prerequisite(
-                sandbox.credential.validate(),
-                sandbox.credential.current.is_some(),
-            ) {
-                Ok(())
-            } else {
-                Err(SandboxCredentialPrerequisiteError::SetupRequired)
-            };
-        }
-        let reaches = sandbox.credential.effective_reaches();
-        let mut services = sandbox
-            .profile
-            .content
-            .connection_services_for_grants(&reaches);
-        let selected_initial = sandbox
-            .credential
-            .source
-            .initial_connection()
-            .and_then(|initial| {
-                let selected = sandbox.credential.selected_connection().map(|selection| {
-                    (selection.service.as_str(), selection.connection_id.as_str())
-                });
-                crate::rules::initial_repository_selection(
-                    (
-                        initial.selection.service.as_str(),
-                        initial.selection.connection_id.as_str(),
-                        initial,
-                    ),
-                    selected,
-                )
-            });
-        if let Some(initial) = selected_initial {
-            use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
-            use layer2_core::sandbox::RepositoryCredentialRequirement;
+        let (mut services, initial, selected) = match facts {
+            SandboxPrerequisiteFacts::Unmanaged {
+                credential_valid,
+                has_current_credential,
+            } => {
+                return if crate::rules::unmanaged_prerequisite(
+                    credential_valid,
+                    has_current_credential,
+                ) {
+                    Ok(())
+                } else {
+                    Err(SandboxCredentialPrerequisiteError::SetupRequired)
+                };
+            }
+            SandboxPrerequisiteFacts::Managed {
+                services,
+                initial,
+                selected,
+            } => (services, initial, selected),
+        };
+        let initial = initial.as_ref().map(|requirement| {
+            (
+                requirement.service.as_str(),
+                requirement.connection_id,
+                requirement,
+            )
+        });
+        let selected = selected.map(|(service, connection)| (service.as_str(), connection));
+        if let Some(initial) =
+            crate::rules::optional_initial_repository_selection(initial, selected)
+        {
+            use crate::rules::RepositoryScopeRefusal;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
-            let need = match initial.requirement {
-                RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                    GitHubRepositoryNeed::PublicRepositoryWrite
-                }
-                RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                    GitHubRepositoryNeed::PrivateRepositoryRead
-                }
-            };
             let status = broker
-                .exact_github_scope_check(&sandbox.owner, &initial.selection.connection_id, need)
+                .exact_github_scope_check(owner, initial.connection_id, initial.operation)
                 .await
                 .status();
-            crate::rules::repository_scope_prerequisite(status, &initial.selection.service)
-                .map_err(|reason| match reason {
+            crate::rules::repository_scope_prerequisite(status, initial.service).map_err(
+                |reason| match reason {
                     RepositoryScopeRefusal::NeedsConnection(service) => {
                         SandboxCredentialPrerequisiteError::ConnectionsRequired {
                             services: vec![service.clone()],
                         }
                     }
                     RepositoryScopeRefusal::Unavailable => unavailable(),
-                })?;
+                },
+            )?;
             let ids = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
             let mut keep =
-                crate::rules::scope_service_retention(&ids, initial.selection.service.as_str())
-                    .into_iter();
+                crate::rules::scope_service_retention(&ids, initial.service.as_str()).into_iter();
             services.retain(|_| keep.next().expect("one scope decision per service"));
         }
-        self.check_services(&sandbox.owner, &services).await
+        self.check_services(owner, &services).await
     }
 
-    // formal: core — Use the same policy and profile projection when resolving prerequisite services. | rules::connection_policy_read
-    async fn connection_services(
-        &self,
-        profile: &layer2_core::profiles::SandboxProfileContent,
-    ) -> Result<Vec<ServiceId>, SandboxCredentialPrerequisiteError> {
-        let policy =
-            crate::rules::connection_policy_read(self.policy.current_sandbox_policy().await)
-                .ok_or_else(unavailable)?;
-        Ok(profile.connection_services_for_grants(
-            &profile.credential_services(&policy.baseline_services),
-        ))
+    // formal: core — Preserve the original loaded policy or its existing prerequisite refusal. | rules::connection_policy_read
+    pub fn policy_result<P, E>(
+        policy: Result<P, E>,
+    ) -> Result<P, SandboxCredentialPrerequisiteError> {
+        crate::rules::connection_policy_read(policy).ok_or_else(unavailable)
     }
 
     // formal: no decision — Forward the unchanged owner and the identity port result.
-    async fn check(&self, owner: &SubjectId) -> Result<(), SandboxCredentialPrerequisiteError> {
+    pub async fn check(&self, owner: &SubjectId) -> Result<(), SandboxCredentialPrerequisiteError> {
         self.identity.check(owner).await
     }
 
     // formal: core — Check the exact provider row set against the requested service IDs before retaining missing rows in provider order. | rules::prerequisite_rows_match
-    async fn check_services(
+    pub async fn check_services(
         &self,
         owner: &SubjectId,
         services: &[ServiceId],

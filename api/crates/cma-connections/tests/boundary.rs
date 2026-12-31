@@ -1,3 +1,6 @@
+#[path = "boundary/prerequisite.rs"]
+mod prerequisite;
+
 #[path = "boundary/runtime_subscription.rs"]
 mod runtime_subscription;
 
@@ -190,8 +193,7 @@ impl ServiceConnectionBroker for Broker {
 #[tokio::test]
 async fn prerequisite_reports_only_missing_services_in_provider_order() {
     use layer2_core::sandbox::{
-        FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
-        SandboxCredentialPrerequisiteError, SandboxPolicy,
+        FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError,
     };
 
     let owner = SubjectId::new("owner");
@@ -203,7 +205,6 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
     let first = row("api-second", ServiceRequirementState::Inactive);
     let ready = row("api-ready", ServiceRequirementState::Satisfied);
     let last = row("api-first", ServiceRequirementState::Missing);
-    let policy = Arc::new(SandboxPolicy::default());
     let identity = Arc::new(FixedSandboxCredentialPrerequisite::Ready);
     let prerequisite = |requirements| {
         ConnectionPrerequisite::new(
@@ -214,7 +215,6 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
                 hosted_url: "https://login.example.test/connect",
                 requirements_override: Some(requirements),
             }),
-            policy.clone(),
         )
     };
     assert_eq!(

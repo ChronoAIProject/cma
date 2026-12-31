@@ -2410,3 +2410,17 @@ pub fn runtime_subscription_read<T, E>(
         Err(error) => Err(RuntimeSubscriptionReadRefusal::Source(error)),
     }
 }
+
+/// Select the original requirement only when both current selectors match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures optional_initial_repository_selection_rule(initial, selected, result),
+))]
+pub fn optional_initial_repository_selection<'a, T>(
+    initial: Option<(&str, &str, &'a T)>,
+    selected: Option<(&str, &str)>,
+) -> Option<&'a T> {
+    match initial {
+        Some(requirement) => initial_repository_selection(requirement, selected),
+        None => None,
+    }
+}

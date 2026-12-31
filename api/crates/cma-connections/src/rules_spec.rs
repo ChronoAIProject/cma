@@ -1350,4 +1350,15 @@ pub open spec fn runtime_subscription_read_rule<T, E>(
     }
 }
 
+pub open spec fn optional_initial_repository_selection_rule<T>(
+    initial: Option<(&str, &str, &T)>, selected: Option<(&str, &str)>, result: Option<&T>,
+) -> bool {
+    match (initial, selected) {
+        (Some((initial_service, initial_connection, requirement)), Some((service, connection)))
+            if service@ == initial_service@ && connection@ == initial_connection@ =>
+                result == Some(requirement),
+        _ => result is None,
+    }
+}
+
 }

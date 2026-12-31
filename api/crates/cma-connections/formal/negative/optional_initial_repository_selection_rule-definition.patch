@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1357,3 +1357,3 @@
+         (Some((initial_service, initial_connection, requirement)), Some((service, connection)))
+-            if service@ == initial_service@ && connection@ == initial_connection@ =>
++            if service@ == initial_service@ =>
+                 result == Some(requirement),
