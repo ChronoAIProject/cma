@@ -54,6 +54,11 @@ pub fn check_worker_agent_creation_target(workspace: Option<u32>) {
 }
 
 pub fn check_worker_agent_creation_inputs(message: &str) {
+    proof {
+        reveal_strlit("send this");
+        reveal_strlit("");
+        reveal_strlit(" ");
+    }
     let ask = worker_agent_creation_inputs(RepeatPolicy::Ask, "send this");
     assert(ask == (Some("send this"), false)); // checks worker_agent_creation_inputs_result with check_worker_agent_creation_inputs in worker_agent_creation_preserves_message_and_reuse_policy
     let empty = worker_agent_creation_inputs(RepeatPolicy::ResumeExisting, "");
