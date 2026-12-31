@@ -1,6 +1,5 @@
+use super::fixtures::{active_sandbox, ready_agent, request};
 use super::*;
-use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
 use layer2_core::sandbox::{
     agent_io::{bind_command_dispatch, AgentCommand, CommandClaimRequest, CommandLane},
     store::{AgentConversationMutation, SandboxMutationGuard},

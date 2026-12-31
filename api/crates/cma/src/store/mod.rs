@@ -30,7 +30,6 @@ mod agent_conversation_store;
 pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
-mod cancel_output_revisions;
 pub(crate) use agent_lifecycle_operations::released::managed_lifecycle_release_lane;
 mod agent_log;
 mod agent_log_integrity;

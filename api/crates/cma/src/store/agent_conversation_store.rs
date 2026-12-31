@@ -376,7 +376,7 @@ async fn replace_agent(
 ) -> Result<(), ApplyError> {
     let (current, row) = source;
     let mut fields = agent_replacement_fields(&mutation.agent).map_err(ApplyError::Domain)?;
-    super::cancel_output_revisions::record(
+    cma_core_store::cancel_output_revisions::record(
         row,
         current,
         &mutation.agent,

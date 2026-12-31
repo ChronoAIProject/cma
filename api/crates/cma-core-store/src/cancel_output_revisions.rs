@@ -1,34 +1,63 @@
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentOperationDelivery, AgentOperationKind};
+//! Keep the earlier revisions that a user control may still name after new output of its turn.
+use layer2_core::sandbox::store::AgentConversationMutation;
+use layer2_core::sandbox::{
+    Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
+    AgentStatus, AgentUsageCheckpoint,
+};
 use mongodb::bson::{doc, Document};
 use sha2::{Digest, Sha256};
 
+use crate::agent_failure_pacing::command_generation;
+use rules::{
+    ClaimedInterrupt, CurrentProgress, DeliveryStage, PresentedEvent, ProofIdentity,
+    RetainedOperation, StoredRange, TurnTokens, UsageCounters, Withdrawal, WithdrawalState,
+};
+
+#[cfg(test)]
+mod claimed_interrupt_progress_tests;
+#[cfg(test)]
+mod fixtures;
+pub mod rules;
+#[cfg(test)]
+mod tests;
+
 const FIELD: &str = "agent_cancel_output_revisions_v1";
+
+// Older AMs commit a definitive refusal by incrementing the ordinary admission
+// fence. A wider proof must stop at that write, even if the Agent revision did
+// not change. Keep the historical text-only proof readable by those AMs.
+const PRESENTATION: &str = "agent_control_presentation_v1";
+const PRESENTATION_FENCE: &str = "agent_control_presentation_v1.admission_fence";
 
 /// The earliest revision bridged by consecutive pure text commits for this
 /// active Runtime turn. A regular Agent write makes the previous proof stale.
-pub(super) fn floor(row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
+// formal: core — Read the first revision that added text bridges for this turn. | BSON | Take the current proof and its unsigned numbers. | cancel_output_revisions::rules::text_floor
+pub fn floor(row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
     let proof = runtime_observation(row, agent, FIELD)?;
-    let read = |field| u64::try_from(proof.get_i64(field).ok()?).ok();
-    let first = read("from")?;
-    (agent.conversation.active_turn == Some(turn)
-        && read("turn") == Some(turn)
-        && (1..agent.revision).contains(&first))
-    .then_some(first)
+    rules::text_floor(
+        agent.conversation.active_turn,
+        turn,
+        stored_range(proof),
+        agent.revision,
+    )
 }
 
 /// Write the proof in the transaction publishing the exact durable delta batch.
-pub(super) fn record(
+// formal: core — Store what this batch proves about earlier revisions. | typed Agent equality and BSON | Rebuild the Agent that output alone would leave, then store the presented and the text range. | cancel_output_revisions::rules::consecutive_batch
+pub fn record(
     row: &Document,
     before: &Agent,
     after: &Agent,
     logs: &[AgentLogKind],
     fields: &mut Document,
 ) {
-    if logs.is_empty()
-        || before.revision.checked_add(1) != Some(after.revision)
-        || before.conversation.last_seq.checked_add(logs.len() as u64)
-            != Some(after.conversation.last_seq)
-    {
+    if !rules::consecutive_batch(
+        logs.len(),
+        before.revision,
+        after.revision,
+        before.conversation.last_seq,
+        after.conversation.last_seq,
+    ) {
         return;
     }
     let mut normalized = before.clone();
@@ -43,27 +72,7 @@ pub(super) fn record(
             operation: AgentOperationKind::SendMessage,
             state: AgentOperationDelivery::ExecutionObserved,
         }, output @ ..] => {
-            let Some(operation) = normalized.conversation.operation.as_mut() else {
-                return;
-            };
-            let Some(at) = after
-                .conversation
-                .operation
-                .as_ref()
-                .and_then(|next| next.execution_observed_at.as_ref())
-            else {
-                return;
-            };
-            if operation.sequence != *operation_sequence
-                || operation.intent.kind() != AgentOperationKind::SendMessage
-                || Some(operation.turn_sequence) != before.conversation.active_turn
-                || Some(operation.runtime_generation) != before.conversation.runtime_generation
-                || !matches!(
-                    operation.state,
-                    AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::WriteConfirmed
-                )
-                || operation.mark_execution_observed(at.clone()).is_err()
-            {
+            if !confirm_execution(&mut normalized, before, after, *operation_sequence) {
                 return;
             }
             output
@@ -82,58 +91,97 @@ pub(super) fn record(
     } else {
         normalized == *after
     };
+    let digests = mode_digests(logs);
+    let events = presented_events(logs, &digests);
+    let output = &events[logs.len() - output.len()..];
     record_presentation(row, before, after, output, fields, same_state);
-    if !same_state || !logs.iter().all(|kind| matches!(kind, AgentLogKind::AgentMessageDelta { content, .. } if !content.is_empty())) {
+    if !rules::text_only(same_state, &events) {
         return;
     }
-    let (Some(turn), Some(generation)) = (
-        before.conversation.active_turn,
+    let turn = before.conversation.active_turn;
+    let Some(range) = rules::text_range(
+        turn.and_then(|turn| floor(row, before, turn)),
+        before.revision,
+        after.revision,
+        turn,
         before.conversation.runtime_generation,
-    ) else {
-        return;
-    };
-    let first = floor(row, before, turn).unwrap_or(before.revision);
-    let (Ok(first), Ok(through), Ok(turn), Ok(generation)) = (
-        i64::try_from(first),
-        i64::try_from(after.revision),
-        i64::try_from(turn),
-        i64::try_from(generation),
     ) else {
         return;
     };
     fields.insert(
         FIELD,
         doc! {
-            "from": first,
-            "through": through,
-            "turn": turn,
-            "generation": generation,
+            "from": range.from,
+            "through": range.through,
+            "turn": range.turn,
+            "generation": range.generation,
             "agent_created_at": &before.created_at,
         },
     );
 }
 
+// formal: core — Repeat the execution confirmation that the first output of a turn publishes. | layer2_core::sandbox::AgentOperationRecord | Read the retained operation and the published observation time. | cancel_output_revisions::rules::confirms_execution
+fn confirm_execution(
+    normalized: &mut Agent,
+    before: &Agent,
+    after: &Agent,
+    operation_sequence: u64,
+) -> bool {
+    let Some(operation) = normalized.conversation.operation.as_mut() else {
+        return false;
+    };
+    let Some(at) = after
+        .conversation
+        .operation
+        .as_ref()
+        .and_then(|next| next.execution_observed_at.as_ref())
+    else {
+        return false;
+    };
+    let retained = RetainedOperation {
+        sequence: operation.sequence,
+        turn: operation.turn_sequence,
+        generation: operation.runtime_generation,
+        message: operation.intent.kind() == AgentOperationKind::SendMessage,
+        stage: match operation.state {
+            AgentOperationDelivery::DispatchFenced => DeliveryStage::DispatchFenced,
+            AgentOperationDelivery::WriteConfirmed => DeliveryStage::WriteConfirmed,
+            _ => DeliveryStage::Other,
+        },
+    };
+    rules::confirms_execution(
+        retained,
+        operation_sequence,
+        before.conversation.active_turn,
+        before.conversation.runtime_generation,
+    ) && operation.mark_execution_observed(at.clone()).is_ok()
+}
+
+// formal: no decision — Project the token counters of one checkpoint.
+fn usage_counters(usage: &AgentUsageCheckpoint) -> UsageCounters {
+    UsageCounters {
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        turn: usage.current_turn.map(|turn| TurnTokens {
+            sequence: turn.turn_sequence,
+            input: turn.input_tokens,
+            output: turn.output_tokens,
+        }),
+    }
+}
+
+// formal: core — Build the one usage event that this change of the counters publishes. | layer2_core::sandbox::AgentUsageCheckpoint | Project both checkpoints and the active turn. | cancel_output_revisions::rules::usage_advances
 fn usage_progress(before: &Agent, after: &Agent) -> Option<AgentLogKind> {
     let usage = after.conversation.observations.usage.as_ref()?;
     let turn = usage.current_turn?;
-    if after.conversation.active_turn != Some(turn.turn_sequence)
-        || after.conversation.conversation_id.as_ref() != Some(&usage.conversation_id)
-        || before
-            .conversation
-            .observations
-            .usage
-            .as_ref()
-            .is_some_and(|old| {
-                old == usage
-                    || old.input_tokens > usage.input_tokens
-                    || old.output_tokens > usage.output_tokens
-                    || old.current_turn.is_some_and(|prev| {
-                        prev.turn_sequence == turn.turn_sequence
-                            && (prev.input_tokens > turn.input_tokens
-                                || prev.output_tokens > turn.output_tokens)
-                    })
-            })
-    {
+    let previous = before.conversation.observations.usage.as_ref();
+    if !rules::usage_advances(
+        usage_counters(usage),
+        &usage.conversation_id,
+        previous.map(|old| (usage_counters(old), old == usage)),
+        after.conversation.active_turn,
+        after.conversation.conversation_id.as_deref(),
+    ) {
         return None;
     }
     Some(AgentLogKind::UsageUpdated {
@@ -147,151 +195,176 @@ fn usage_progress(before: &Agent, after: &Agent) -> Option<AgentLogKind> {
     })
 }
 
-// Older AMs commit a definitive refusal by incrementing the ordinary admission
-// fence. A wider proof must stop at that write, even if the Agent revision did
-// not change. Keep the historical text-only proof readable by those AMs.
-const PRESENTATION: &str = "agent_control_presentation_v1";
-pub(super) const PRESENTATION_FENCE: &str = "agent_control_presentation_v1.admission_fence";
-
 /// A successful withdrawal is a user intent boundary. Give controls read
 /// afterwards a distinct version, without inserting a conversation event.
-pub(super) fn withdrawal_update(row: &Document, agent: &Agent, replay: bool) -> Option<Document> {
+// formal: core — Write the fences of a withdrawal and, for a first one in a turn, its new range. | BSON | Read the counter, the active turn and the presented range. | cancel_output_revisions::rules::withdrawal
+pub fn withdrawal_update(row: &Document, agent: &Agent, replay: bool) -> Option<Document> {
     let mut increments = doc! { "agent_command_admission_fence": 1_i64 };
-    let Some(turn) = agent.conversation.active_turn else {
-        return Some(doc! { "$inc": increments });
-    };
-    if replay {
-        if presentation_floor(row, agent, turn).is_some() {
+    let turn = agent.conversation.active_turn;
+    let anchor = match rules::withdrawal(WithdrawalState {
+        replay,
+        presented: replay
+            && turn.is_some_and(|turn| presentation_floor(row, agent, turn).is_some()),
+        turn,
+        revision: agent.revision,
+        fence: command_generation(row),
+        generation: agent.conversation.runtime_generation,
+    }) {
+        Withdrawal::Refused => return None,
+        Withdrawal::Fence => return Some(doc! { "$inc": increments }),
+        Withdrawal::FenceAndPresentation => {
             increments.insert(PRESENTATION_FENCE, 1_i64);
+            return Some(doc! { "$inc": increments });
         }
-        return Some(doc! { "$inc": increments });
-    }
-    let revision = i64::try_from(agent.revision).ok()?.checked_add(1)?;
-    let fence = i64::try_from(super::agent_failure_pacing::command_generation(row)?)
-        .ok()?
-        .checked_add(1)?;
-    let generation = i64::try_from(agent.conversation.runtime_generation?).ok()?;
-    let turn = i64::try_from(turn).ok()?;
-    let mut anchor = doc! {
-        "from": revision, "through": revision, "turn": turn, "generation": generation,
-        "agent_created_at": &agent.created_at, "admission_fence": fence,
+        Withdrawal::Restart(anchor) => anchor,
+    };
+    let revision = anchor.revision;
+    let mut range = doc! {
+        "from": revision, "through": revision, "turn": anchor.turn, "generation": anchor.generation,
+        "agent_created_at": &agent.created_at, "admission_fence": anchor.fence,
     };
     if let Some(mode) = runtime_observation(row, agent, PRESENTATION)
         .and_then(|proof| proof.get_str("mode_digest").ok())
     {
-        anchor.insert("mode_digest", mode);
+        range.insert("mode_digest", mode);
     }
     Some(doc! { "$inc": increments, "$set": {
-        "revision": revision, "record.revision": revision, PRESENTATION: anchor,
+        "revision": revision, "record.revision": revision, PRESENTATION: range,
     }})
 }
 
+// formal: no decision — Read one stored unsigned number.
+fn number(proof: &Document, key: &str) -> Option<u64> {
+    u64::try_from(proof.get_i64(key).ok()?).ok()
+}
+
+// formal: no decision — Project the first revision and the turn of one proof.
+fn stored_range(proof: &Document) -> StoredRange {
+    StoredRange {
+        from: number(proof, "from"),
+        turn: number(proof, "turn"),
+    }
+}
+
+// formal: core — Borrow a stored proof only while it describes this exact Agent row. | BSON | Read its creation time, generation and last revision. | cancel_output_revisions::rules::proof_is_current
 fn runtime_observation<'a>(row: &'a Document, agent: &Agent, field: &str) -> Option<&'a Document> {
     let proof = row.get_document(field).ok()?;
-    (proof.get_str("agent_created_at").ok()? == agent.created_at
-        && u64::try_from(proof.get_i64("generation").ok()?).ok()?
-            == agent.conversation.runtime_generation?
-        && u64::try_from(proof.get_i64("through").ok()?).ok()? == agent.revision)
-        .then_some(proof)
+    rules::proof_is_current(
+        ProofIdentity {
+            created_at: proof.get_str("agent_created_at").ok(),
+            generation: number(proof, "generation"),
+            through: number(proof, "through"),
+        },
+        &agent.created_at,
+        agent.conversation.runtime_generation,
+        agent.revision,
+    )
+    .then_some(proof)
 }
 
 /// Includes a single-revision anchor. Only earlier revisions in the returned
 /// interval can bridge output. An exact, provisional inspection preserves the
 /// anchor so output between inspection and reserve can still be proved.
-pub(super) fn presentation_floor(row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
+// formal: core — Read the first revision that presented progress bridges for this turn. | BSON | Take the current proof, its fence and the stored command counter. | cancel_output_revisions::rules::progress_floor
+pub fn presentation_floor(row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
     let proof = runtime_observation(row, agent, PRESENTATION)?;
-    let read = |key| u64::try_from(proof.get_i64(key).ok()?).ok();
-    let from = read("from")?;
-    (agent.conversation.active_turn == Some(turn)
-        && read("turn") == Some(turn)
-        && (1..=agent.revision).contains(&from)
-        && read("admission_fence")? == super::agent_failure_pacing::command_generation(row)?)
-    .then_some(from)
+    rules::progress_floor(
+        agent.conversation.active_turn,
+        turn,
+        stored_range(proof),
+        agent.revision,
+        number(proof, "admission_fence"),
+        command_generation(row),
+    )
 }
 
+// formal: no decision — Digest each reported runtime mode.
+fn mode_digests(logs: &[AgentLogKind]) -> Vec<Option<String>> {
+    logs.iter()
+        .map(|event| match event {
+            AgentLogKind::ModeChanged { mode } => {
+                Some(format!("{:x}", Sha256::digest(mode.as_bytes())))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// formal: core — Name each published event by its effect on the presented range. | layer2_core::sandbox::AgentLogKind | Map every variant; one that is not listed ends the range and forgets the mode. | cancel_output_revisions::rules::presented_run
+fn presented_events<'a>(
+    logs: &[AgentLogKind],
+    digests: &'a [Option<String>],
+) -> Vec<PresentedEvent<'a>> {
+    use AgentLogKind::*;
+    logs.iter()
+        .zip(digests)
+        .map(|(event, digest)| match (event, digest) {
+            (_, Some(mode)) => PresentedEvent::Mode(mode),
+            (UsageUpdated { .. }, _) => PresentedEvent::Usage,
+            (AgentMessageDelta { content, .. }, _) => PresentedEvent::Text {
+                empty: content.is_empty(),
+            },
+            (
+                ToolCallStarted { .. }
+                | ToolCallUpdated { .. }
+                | ToolOutputReported { .. }
+                | ToolExitCodeReported { .. },
+                _,
+            ) => PresentedEvent::Tool,
+            (AgentMessage { .. }, _) => PresentedEvent::Message,
+            (
+                TurnStarted { .. }
+                | OwnerMessage { .. }
+                | TurnCompleted { .. }
+                | TurnInterrupted { .. }
+                | StatusChanged { .. }
+                | OperationDeliveryChanged { .. }
+                | FirstMessageChanged { .. }
+                | Usage { .. },
+                _,
+            ) => PresentedEvent::Boundary,
+            _ => PresentedEvent::Other,
+        })
+        .collect()
+}
+
+// formal: core — Store the presented range that this batch leaves. | BSON | Carry the known mode of the same runtime, then encode the range at its original fields. | cancel_output_revisions::rules::presented_anchor
 fn record_presentation(
     row: &Document,
     before: &Agent,
     after: &Agent,
-    logs: &[AgentLogKind],
+    output: &[PresentedEvent<'_>],
     fields: &mut Document,
     same_state: bool,
 ) {
-    use AgentLogKind::*;
-    let (Some(generation), Some(fence)) = (
+    // A runtime mode can be reported before TurnStarted. Carry only its
+    // observation across ordinary turn boundaries, never the admission range.
+    let known = rules::prior_mode(
+        runtime_observation(row, before, PRESENTATION)
+            .and_then(|proof| proof.get_str("mode_digest").ok()),
+        before.conversation.runtime_generation,
         after.conversation.runtime_generation,
-        super::agent_failure_pacing::command_generation(row),
+        before.conversation.conversation_id == after.conversation.conversation_id,
+        before.conversation.settings == after.conversation.settings,
+    );
+    let run = rules::presented_run(known, same_state, output);
+    let turn = after.conversation.active_turn;
+    let Some(anchor) = rules::presented_anchor(
+        run,
+        turn,
+        turn.and_then(|turn| presentation_floor(row, before, turn)),
+        after.revision,
+        after.conversation.runtime_generation,
+        command_generation(row),
     ) else {
         return;
     };
-    // A runtime mode can be reported before TurnStarted. Carry only its
-    // observation across ordinary turn boundaries, never the admission range.
-    let prior = runtime_observation(row, before, PRESENTATION).filter(|_| {
-        before.conversation.runtime_generation == Some(generation)
-            && before.conversation.conversation_id == after.conversation.conversation_id
-            && before.conversation.settings == after.conversation.settings
-    });
-    let mut mode = prior
-        .and_then(|proof| proof.get_str("mode_digest").ok())
-        .map(str::to_owned);
-    let mut presentation = same_state;
-    // The recorder can flush a completed assistant message immediately before
-    // a tool update. A flush followed by a new message delta is a new message
-    // boundary and retains its original revision requirement.
-    let output = match logs {
-        [AgentMessage { .. }, tail @ ..]
-            if !tail.is_empty()
-                && !tail
-                    .iter()
-                    .any(|event| matches!(event, AgentMessageDelta { .. })) =>
-        {
-            tail
-        }
-        _ => logs,
-    };
-    for event in output {
-        match event {
-            UsageUpdated { .. } if logs.len() == 1 => {}
-            AgentMessageDelta { content, .. } if !content.is_empty() => {}
-            ToolCallStarted { .. }
-            | ToolCallUpdated { .. }
-            | ToolOutputReported { .. }
-            | ToolExitCodeReported { .. } => {}
-            ModeChanged { mode: reported } => {
-                let digest = format!("{:x}", Sha256::digest(reported.as_bytes()));
-                presentation &= mode.as_ref() == Some(&digest);
-                mode = Some(digest);
-            }
-            TurnStarted { .. }
-            | OwnerMessage { .. }
-            | AgentMessage { .. }
-            | TurnCompleted { .. }
-            | TurnInterrupted { .. }
-            | StatusChanged { .. }
-            | OperationDeliveryChanged { .. }
-            | FirstMessageChanged { .. }
-            | UsageUpdated { .. }
-            | Usage { .. } => presentation = false,
-            _ => {
-                presentation = false;
-                mode = None;
-            }
-        }
-    }
-    let turn = after.conversation.active_turn;
-    if turn.is_none() && mode.is_none() {
-        return;
-    }
-    let from = turn
-        .filter(|_| presentation)
-        .and_then(|turn| presentation_floor(row, before, turn))
-        .unwrap_or(after.revision);
     let mut proof = doc! {
-        "from": from as i64, "through": after.revision as i64,
-        "turn": turn.map(|value| value as i64), "generation": generation as i64,
-        "agent_created_at": &after.created_at, "admission_fence": fence as i64,
+        "from": anchor.from as i64, "through": after.revision as i64,
+        "turn": turn.map(|value| value as i64), "generation": anchor.generation as i64,
+        "agent_created_at": &after.created_at, "admission_fence": anchor.fence as i64,
     };
-    if let Some(mode) = mode {
+    if let Some(mode) = run.mode {
         proof.insert("mode_digest", mode);
     }
     fields.insert(PRESENTATION, proof);
@@ -300,54 +373,54 @@ fn record_presentation(
 /// Place a claimed Interrupt immediately after the same-Turn progress proved on
 /// this transaction's Agent row. Ordinary publication still validates and
 /// fences the resulting mutation and binds the command before commit.
-pub(in crate::store) fn sequence_interrupt(
+// formal: core — Move a claimed Interrupt behind proved progress of its own turn. | typed Agent equality | Read both ranges, then require that the Interrupt changes nothing else. | cancel_output_revisions::rules::interrupt_position
+pub fn sequence_interrupt(
     row: &Document,
     current: &Agent,
-    original: &layer2_core::sandbox::store::AgentConversationMutation,
-) -> Option<Box<layer2_core::sandbox::store::AgentConversationMutation>> {
-    use layer2_core::sandbox::{AgentOperationIntent, AgentStatus};
-
-    if original.command_claim.is_none()
-        || original.admission_guard.is_none()
-        || original.expected_agent_revision >= current.revision
-        || current.status != AgentStatus::Working
-    {
-        return None;
-    }
-    let [AgentLogKind::OperationDeliveryChanged {
-        operation_sequence,
-        operation: AgentOperationKind::Interrupt,
-        state: AgentOperationDelivery::DispatchFenced,
-    }] = original.agent_logs.as_slice()
-    else {
-        return None;
+    original: &AgentConversationMutation,
+) -> Option<Box<AgentConversationMutation>> {
+    let reported = match original.agent_logs.as_slice() {
+        [AgentLogKind::OperationDeliveryChanged {
+            operation_sequence,
+            operation: AgentOperationKind::Interrupt,
+            state: AgentOperationDelivery::DispatchFenced,
+        }] => Some(*operation_sequence),
+        _ => None,
     };
     let operation = original.agent.conversation.operation.as_ref()?;
-    if operation.intent != AgentOperationIntent::Interrupt
-        || operation.sequence != *operation_sequence
-        || original.expected_last_seq.checked_add(1)? != *operation_sequence
-        || original.agent.conversation.last_seq != *operation_sequence
-        || original.agent.revision != original.expected_agent_revision.checked_add(1)?
-        || original.expected_last_seq >= current.conversation.last_seq
-        || original.expected_agent_revision
-            < floor(row, current, operation.turn_sequence)
-                .into_iter()
-                .chain(presentation_floor(row, current, operation.turn_sequence))
-                .min()?
-    {
-        return None;
-    }
+    let presented = presentation_floor(row, current, operation.turn_sequence);
+    let position = rules::interrupt_position(
+        ClaimedInterrupt {
+            claimed: original.command_claim.is_some(),
+            guarded: original.admission_guard.is_some(),
+            expected_revision: original.expected_agent_revision,
+            expected_last_seq: original.expected_last_seq,
+            revision: original.agent.revision,
+            last_seq: original.agent.conversation.last_seq,
+            reported,
+            interrupts: operation.intent == AgentOperationIntent::Interrupt,
+            sequence: operation.sequence,
+        },
+        CurrentProgress {
+            working: current.status == AgentStatus::Working,
+            revision: current.revision,
+            last_seq: current.conversation.last_seq,
+            text_floor: floor(row, current, operation.turn_sequence),
+            progress_floor: presented,
+        },
+    )?;
     // Preserve every field other than those the original interrupt changes.
     let mut next = current.clone();
     next.revision = original.agent.revision;
     next.updated_at.clone_from(&original.agent.updated_at);
-    next.conversation.last_seq = *operation_sequence;
+    next.conversation.last_seq = operation.sequence;
     next.conversation.operation = Some(operation.clone());
     let mut mutation = Box::new(original.clone());
-    if usage_progress(&original.agent, current).is_some()
-        && presentation_floor(row, current, operation.turn_sequence)
-            .is_some_and(|first| first <= original.expected_agent_revision)
-    {
+    if rules::takes_usage(
+        usage_progress(&original.agent, current).is_some(),
+        presented,
+        original.expected_agent_revision,
+    ) {
         mutation
             .agent
             .conversation
@@ -358,134 +431,15 @@ pub(in crate::store) fn sequence_interrupt(
     if next != mutation.agent {
         return None;
     }
-    let assigned = current.conversation.last_seq.checked_add(1)?;
     mutation.expected_agent_revision = current.revision;
     mutation.expected_last_seq = current.conversation.last_seq;
-    mutation.agent.revision = current.revision.checked_add(1)?;
-    mutation.agent.conversation.last_seq = assigned;
-    mutation.agent.conversation.operation.as_mut()?.sequence = assigned;
+    mutation.agent.revision = position.revision;
+    mutation.agent.conversation.last_seq = position.sequence;
+    mutation.agent.conversation.operation.as_mut()?.sequence = position.sequence;
     mutation.agent_logs[0] = AgentLogKind::OperationDeliveryChanged {
-        operation_sequence: assigned,
+        operation_sequence: position.sequence,
         operation: AgentOperationKind::Interrupt,
         state: AgentOperationDelivery::DispatchFenced,
     };
     Some(mutation)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-    use layer2_core::sandbox::RecordedToolOutput;
-
-    fn publish(row: &mut Document, agent: &mut Agent, logs: Vec<AgentLogKind>) {
-        let previous = agent.clone();
-        agent.revision += 1;
-        agent.conversation.last_seq += logs.len() as u64;
-        let mut fields = Document::new();
-        record(row, &previous, agent, &logs, &mut fields);
-        row.extend(fields);
-    }
-
-    #[test]
-    fn presentation_ranges_require_contiguous_authority_and_actual_mode() {
-        let mut agent = ready_agent(&active_sandbox("sbx_presentation"), "agt_presentation");
-        agent.conversation.active_turn = Some(7);
-        agent.conversation.runtime_generation = Some(2);
-        let mut row = Document::new();
-        let mode = |name: &str| AgentLogKind::ModeChanged { mode: name.into() };
-        let output = || AgentLogKind::ToolOutputReported {
-            call_id: "tool".into(),
-            output: RecordedToolOutput {
-                text: "stdout".into(),
-                truncated: false,
-            },
-        };
-        let public_floor = |row: &Document, agent: &Agent| {
-            presentation_floor(row, agent, 7).filter(|from| *from < agent.revision)
-        };
-        publish(&mut row, &mut agent, vec![mode("one")]);
-        assert_eq!(public_floor(&row, &agent), None);
-        let original = agent.revision;
-        publish(&mut row, &mut agent, vec![output(), mode("one")]);
-        assert_eq!(public_floor(&row, &agent), Some(original));
-        assert_eq!(
-            floor(&row, &agent, 7),
-            None,
-            "legacy readers must not widen their original text-only range"
-        );
-        for boundary in [
-            mode("two"),
-            AgentLogKind::ApprovalRequested {
-                approval_id: "confirm".into(),
-                action: None,
-                detail: None,
-                runtime_locator: None,
-            },
-            AgentLogKind::OwnerMessage {
-                content: "new intent".into(),
-            },
-        ] {
-            publish(&mut row, &mut agent, vec![boundary]);
-            assert_eq!(public_floor(&row, &agent), None);
-            let boundary_revision = agent.revision;
-            publish(&mut row, &mut agent, vec![output()]);
-            assert_eq!(public_floor(&row, &agent), Some(boundary_revision));
-        }
-        let mut idle = agent.clone();
-        idle.conversation.active_turn = None;
-        publish(&mut row, &mut idle, vec![mode("idle-mode")]);
-        let mut started = idle.clone();
-        started.revision += 1;
-        started.conversation.last_seq += 1;
-        started.conversation.active_turn = Some(7);
-        let mut fields = Document::new();
-        record(
-            &row,
-            &idle,
-            &started,
-            &[AgentLogKind::TurnStarted {
-                turn_sequence: 7,
-                model: None,
-                origin_key: None,
-            }],
-            &mut fields,
-        );
-        row.extend(fields);
-        assert_eq!(public_floor(&row, &started), None);
-        let observed = started.revision;
-        publish(
-            &mut row,
-            &mut started,
-            vec![
-                AgentLogKind::AgentMessage {
-                    content: "progress".into(),
-                },
-                output(),
-                mode("idle-mode"),
-            ],
-        );
-        assert_eq!(public_floor(&row, &started), Some(observed));
-        agent = started;
-        let original_agent = agent.clone();
-        agent.conversation.runtime_generation = Some(3);
-        assert_eq!(public_floor(&row, &agent), None);
-        agent = original_agent.clone();
-        agent.conversation.active_turn = Some(8);
-        assert_eq!(public_floor(&row, &agent), None);
-        agent = original_agent.clone();
-        agent.created_at = String::from("2030-01-01T00:00:00Z");
-        assert_eq!(public_floor(&row, &agent), None);
-        agent = original_agent;
-        agent.revision += 1;
-        assert_eq!(
-            public_floor(&row, &agent),
-            None,
-            "a writer without a presentation record breaks continuity"
-        );
-    }
-}
-
-#[cfg(test)]
-#[path = "claimed_interrupt_progress_tests.rs"]
-mod claimed_interrupt_progress_tests;

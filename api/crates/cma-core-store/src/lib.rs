@@ -25,6 +25,7 @@ pub mod agent_worker_capacity;
 pub mod agent_worker_store;
 pub mod agent_worker_transaction;
 pub mod binding_version;
+pub mod cancel_output_revisions;
 pub mod channel_storage_retention;
 #[doc(hidden)]
 pub mod checkpoint_part_layout;
