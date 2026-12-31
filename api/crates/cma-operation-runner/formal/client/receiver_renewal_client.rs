@@ -1,4 +1,5 @@
-use cma_operation_runner::receiver_renewal::renewal_deadline;
+use cma_operation_runner::receiver_renewal::{accepts_pinned_receiver_offer, renewal_deadline};
+use cma_runtime_wire::owner_protocol::SandboxReceiverLease;
 use vstd::prelude::*;
 
 verus! {
@@ -19,18 +20,29 @@ verus! {
         let short = renewal_deadline(2_050_000_000, 2_260_000_000, 2_580_000_000, 4_000_000_000, 5_000_000_000, 3_000);
         let tie = renewal_deadline(2_050_000_000, 2_260_000_000, 2_580_000_000, 4_000_000_000, 5_260_000_000, 3_000);
         let covered = renewal_deadline(2_050_000_000, 2_260_000_000, 2_580_000_000, 4_000_000_000, 5_260_000_001, 3_000);
+        let budget_edge = renewal_deadline(0, 0, 1_500_000_000, 1_500_000_000, 5_000_000_000, 3_000);
         assert(short.is_none());
         assert(tie.is_none());
+        assert(budget_edge.is_none());
         assert(covered == Some(5_050_000_000)); // checks renewal_window_result with receiver_renewal::check_startup_renewal_window in receiver_renewal::startup_renewal_requires_the_extended_grant
     }
 
     pub fn check_receiver_renewal_lead() {
-        use cma_runtime_wire::owner_protocol::SandboxReceiverLease;
         use cma_operation_runner::receiver_renewal::renewal_lead_ms;
 
         let standard = renewal_lead_ms(SandboxReceiverLease::Standard);
         let startup = renewal_lead_ms(SandboxReceiverLease::Startup);
         assert(standard == 667);
         assert(startup == 2_000); // checks renewal_lead_rule with receiver_renewal::check_receiver_renewal_lead in receiver_renewal::startup_renewal_requires_the_extended_grant
+    }
+
+    pub fn check_pinned_receiver_offer(opted_in: bool, advertised_ms: u64, installed: SandboxReceiverLease) {
+        let accepted = accepts_pinned_receiver_offer(opted_in, advertised_ms, installed);
+        let ghost expected = match (opted_in, advertised_ms) {
+            (_, 1_000) => installed == SandboxReceiverLease::Standard,
+            (true, 3_000) => installed == SandboxReceiverLease::Startup,
+            _ => false,
+        };
+        assert(accepted == expected); // checks pinned_receiver_offer_rule with receiver_renewal::check_pinned_receiver_offer in receiver_renewal::pinned_renewal_refuses_a_changed_offer
     }
 }

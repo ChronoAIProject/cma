@@ -25,6 +25,7 @@ struct Fixture {
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
     startup_grant: Option<(Instant, Instant)>,
+    post_ack_release: Option<tokio::sync::Notify>,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
@@ -114,7 +115,11 @@ impl ReceiverGrantStore for Fixture {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("readback");
-        let replaced = self.replace_after_ack && self.acknowledged.lock().unwrap().is_some();
+        let after_ack = self.acknowledged.lock().unwrap().is_some();
+        if let Some(release) = self.post_ack_release.as_ref().filter(|_| after_ack) {
+            release.notified().await;
+        }
+        let replaced = self.replace_after_ack && after_ack;
         Ok((!replaced).then_some(grant.until))
     }
 }
@@ -562,6 +567,58 @@ async fn provisioning_workspace_refreshes_before_opted_in_receiver_challenge() {
             "readback"
         ],
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn provisioning_workspace_startup_receiver_refuses_completion_at_the_acquisition_deadline() {
+    let (ctx, parent) = prepared();
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    for (elapsed_ms, accepted) in [(1_499, true), (1_500, false), (1_501, false)] {
+        let started = Instant::now();
+        let until = started + Duration::from_secs(5);
+        let fixture = Arc::new(Fixture {
+            parent: Some(parent.clone()),
+            admitted: Some(ctx.clone()),
+            startup_grant: Some((until, until)),
+            post_ack_release: Some(tokio::sync::Notify::new()),
+            ..Fixture::default()
+        });
+        let custody = DurableSandboxReceiverCustody::new(fixture.clone(), fixture.clone());
+        let confirmation = custody.confirm_renewable_workspace_receiver(&scope, &parent);
+        tokio::pin!(confirmation);
+        std::future::poll_fn(|cx| {
+            assert!(confirmation.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert!(fixture.acknowledged.lock().unwrap().is_some());
+        // Make the final grant read ready at the sampled time before polling
+        // the timed acquisition again. Tokio polls the inner future first.
+        tokio::time::advance(Duration::from_millis(elapsed_ms)).await;
+        fixture.post_ack_release.as_ref().unwrap().notify_one();
+        let confirmed = confirmation.await.unwrap();
+        assert_eq!(started.elapsed(), Duration::from_millis(elapsed_ms));
+        assert_eq!(
+            confirmed.map(|grant| grant.receiver.lease),
+            accepted.then_some(SandboxReceiverLease::Startup),
+        );
+        assert_eq!(
+            *fixture.calls.lock().unwrap(),
+            [
+                "admitted",
+                "committed",
+                "challenge",
+                "readback",
+                "acknowledged",
+                "readback"
+            ]
+        );
+    }
 }
 
 #[tokio::test]

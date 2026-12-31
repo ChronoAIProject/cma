@@ -366,8 +366,7 @@ impl DurableSandboxReceiverCustody {
         }
         let started = Instant::now();
         let startup_receiver = startup_covered(eligible, grant.until, started);
-        let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
-        if prepared
+        if layer3_adapter::hosted::has_prepared_revive_receiver()
             && renewal::renewal_window(
                 started,
                 started,
@@ -396,33 +395,34 @@ impl DurableSandboxReceiverCustody {
         let Some(lease) = sandbox_receiver_offer(startup_receiver, challenge.valid_for_ms) else {
             return Ok(None);
         };
-        let lifetime = Duration::from_millis(lease.millis());
-        let valid_until = started + lifetime;
-        let expires_by = received + lifetime;
-        let advertised_ms = challenge.valid_for_ms;
-        let prepared_window = |now, grant_until| {
-            renewal::renewal_window(started, received, now, deadline, grant_until, advertised_ms)
-                .is_some()
+        let receiver_lease_ms = lease.millis();
+        let receiver_window = |now, grant_until| {
+            renewal::renewal_window(
+                started,
+                received,
+                now,
+                deadline,
+                grant_until,
+                receiver_lease_ms,
+            )
         };
-        if challenge.owner != owner || challenge.nonce.is_empty() || received >= valid_until {
+        if challenge.owner != owner || challenge.nonce.is_empty() {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
-        if (prepared && !prepared_window(received, grant.until))
-            || (!prepared && expires_by >= grant.until)
-        {
+        let Some(valid_until) = receiver_window(received, grant.until) else {
             tracing::warn!(
                 %sandbox_id,
                 member = scope.member_instance_id,
                 owner_epoch = grant.target.epoch,
                 grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
                 challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
-                receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
-                reason = "grant_shorter_than_receiver_lease",
+                receiver_lease_ms,
+                reason = "challenge_window_refused",
                 "Sandbox receiver custody confirmation deferred"
             );
             return Ok(None);
-        }
+        };
         let confirmation = SandboxOwnerConfirmation {
             owner,
             nonce: challenge.nonce,
@@ -432,10 +432,8 @@ impl DurableSandboxReceiverCustody {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             };
-            if (prepared && !prepared_window(Instant::now(), proved_until))
-                || (!prepared && expires_by >= proved_until)
-            {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
+            if receiver_window(Instant::now(), proved_until).is_none() {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms, reason = "pre_confirm_window_refused", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
             layer3_adapter::hosted::arm_prepared_revive_confirm(
@@ -457,10 +455,7 @@ impl DurableSandboxReceiverCustody {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             };
-            let completed = Instant::now();
-            if (prepared && !prepared_window(completed, proved_until))
-                || (!prepared && (completed >= valid_until || expires_by >= proved_until))
-            {
+            if receiver_window(Instant::now(), proved_until).is_none() {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_deadline_exceeded", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }

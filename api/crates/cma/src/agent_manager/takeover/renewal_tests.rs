@@ -1153,6 +1153,7 @@ struct OperationTiming {
     refuse_postproof: bool,
     grant_cap: Mutex<Option<(bool, Instant)>>,
     initial_grant_cap: Mutex<Option<Instant>>,
+    next_offer_ms: Mutex<Option<u64>>,
     challenge_entered: tokio::sync::Notify,
     rounds: Mutex<Vec<(&'static str, u128)>>,
 }
@@ -1185,7 +1186,14 @@ impl SandboxEpochReceiver for TimedOperationReceiver {
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.timing.challenge_entered.notify_one();
         self.timing.round("challenge", self.timing.wire).await;
-        self.port.challenge(handle, owner, _startup_receiver).await
+        let mut challenge = self
+            .port
+            .challenge(handle, owner, _startup_receiver)
+            .await?;
+        if let Some(advertised_ms) = self.timing.next_offer_ms.lock().unwrap().take() {
+            challenge.valid_for_ms = advertised_ms;
+        }
+        Ok(challenge)
     }
 
     async fn confirm(
@@ -1226,6 +1234,7 @@ fn timed_revive_with_offer(
         refuse_postproof,
         grant_cap: Mutex::default(),
         initial_grant_cap: Mutex::default(),
+        next_offer_ms: Mutex::default(),
         challenge_entered: tokio::sync::Notify::new(),
         rounds: Mutex::default(),
     });
@@ -1393,6 +1402,55 @@ async fn pinned_operation_renewal_refuses_a_changed_grant_before_or_after_confir
     assert_eq!(
         confirmations(&harness.port),
         [("member-a".into(), 3, false), ("member-a".into(), 3, true)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn changed_startup_offer_ends_the_attempt_and_discards_the_held_reply() {
+    let (harness, ctx, timing) = timed_revive_with_offer(12, false, 0, 160, true);
+    let scope = harness.scope("member-a");
+    let Some(SandboxOperationAuthority::Receiver(receiver)) = harness
+        .custody
+        .confirm_operation(&scope, &ctx)
+        .await
+        .unwrap()
+    else {
+        panic!("a live grant covers the startup offer");
+    };
+    assert_eq!(receiver.lease, SandboxReceiverLease::Startup);
+    *timing.next_offer_ms.lock().unwrap() = Some(SANDBOX_RECEIVER_LEASE_MS);
+    timing.rounds.lock().unwrap().clear();
+    let reply_at = renewal_due(receiver.valid_until, receiver.lease) + Duration::from_millis(80);
+    let reply_arrived = AtomicBool::new(false);
+    let renewal_attempts = AtomicUsize::new(0);
+    let (custody, scope, ctx, receiver_ref) = (&harness.custody, &scope, &ctx, &receiver);
+    let result = receiver
+        .send_renewing(
+            &handle(),
+            async {
+                tokio::time::sleep_until(reply_at).await;
+                reply_arrived.store(true, Ordering::SeqCst);
+            },
+            |previous| {
+                renewal_attempts.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert!(matches!(
+                        custody
+                            .renew_operation(scope, ctx, receiver_ref, previous)
+                            .await,
+                        Err(SandboxStoreError::Conflict)
+                    ));
+                    None
+                }
+            },
+        )
+        .await;
+    assert!(reply_arrived.load(Ordering::SeqCst));
+    assert!(result.is_none());
+    assert_eq!(renewal_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *timing.rounds.lock().unwrap(),
+        [("grant proof", 12), ("challenge", 160)],
     );
 }
 

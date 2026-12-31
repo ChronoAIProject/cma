@@ -8,6 +8,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_renewal_spec.rs");
 
+/// Rule — A pinned renewal accepts only its installed receiver lease on a challenge that qualifies for that lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    pinned_receiver_offer_rule(opted_in, advertised_ms, installed, result),
+))]
+pub fn accepts_pinned_receiver_offer(
+    opted_in: bool,
+    advertised_ms: u64,
+    installed: SandboxReceiverLease,
+) -> bool {
+    let installed_ms = installed.millis();
+    advertised_ms == installed_ms && (opted_in || installed_ms == RENEWAL_LEASE_MS)
+}
+
 /// Rule — Date the local lease from challenge start and bound runtime expiry from the receipt, with strict live deadlines and the accepted lifetime.
 /// All offsets share one monotonic origin. The caller qualifies the offer and pins it before using these bounds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures

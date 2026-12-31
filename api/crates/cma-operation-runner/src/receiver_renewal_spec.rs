@@ -29,4 +29,13 @@ verus! {
             SandboxReceiverLease::Startup => result == 2_000,
         }
     }
+
+    pub open spec fn pinned_receiver_offer_rule(
+        opted_in: bool, advertised_ms: u64, installed: SandboxReceiverLease, result: bool,
+    ) -> bool {
+        match installed {
+            SandboxReceiverLease::Standard => result == (advertised_ms == 1_000),
+            SandboxReceiverLease::Startup => result == (opted_in && advertised_ms == 3_000),
+        }
+    }
 }

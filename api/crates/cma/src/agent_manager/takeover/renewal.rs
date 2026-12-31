@@ -17,7 +17,9 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
-use cma_operation_runner::receiver_renewal::{renewal_deadline, renewal_lead_ms};
+use cma_operation_runner::receiver_renewal::{
+    accepts_pinned_receiver_offer, renewal_deadline, renewal_lead_ms,
+};
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -445,7 +447,7 @@ impl DurableSandboxReceiverCustody {
                     .challenge(&grant.target.handle, &owner, startup_receiver)
                     .await?;
                 let received = Instant::now();
-                if sandbox_receiver_offer(startup_receiver, challenge.valid_for_ms) != Some(lease) {
+                if !accepts_pinned_receiver_offer(startup_receiver, challenge.valid_for_ms, lease) {
                     return Err(SandboxStoreError::Conflict);
                 }
                 if challenge.owner != owner
