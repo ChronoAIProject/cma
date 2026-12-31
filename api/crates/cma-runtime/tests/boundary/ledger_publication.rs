@@ -1,8 +1,8 @@
 use cma_runtime::ledger_publication::{
-    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
-    publication_consumption, publication_descriptor_matches, publication_digest, publication_entry,
-    publication_layout, ConversionManifestStep, ConversionRecovery, PublicationBarrier,
-    PublicationDescriptor, PublicationStep,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, observed_publication_entry,
+    publication_barrier, publication_consumption, publication_descriptor_matches,
+    publication_digest, publication_entry, publication_layout, ConversionManifestStep,
+    ConversionRecovery, PublicationBarrier, PublicationDescriptor, PublicationStep,
 };
 
 #[test]
@@ -181,4 +181,16 @@ fn publication_descriptor_requires_the_original_predecessor() {
     incoming.predecessor = original.predecessor;
     incoming.transfer_root[1] = PathPart::Normal(b"other");
     assert!(!publication_descriptor_matches(&original, &incoming));
+}
+
+#[test]
+fn publication_preserves_the_observed_entry_path() {
+    assert!(matches!(
+        observed_publication_entry(true, "committed"),
+        PublicationEntry::Existing("committed"),
+    ));
+    assert!(matches!(
+        observed_publication_entry(false, "temporary"),
+        PublicationEntry::Missing("temporary"),
+    ));
 }

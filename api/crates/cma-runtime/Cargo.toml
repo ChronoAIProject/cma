@@ -101,6 +101,12 @@ items = [
     "ledger_publication::PublicationDescriptor::pages",
     "ledger_publication::PublicationDescriptor::predecessor",
     "ledger_publication::publication_descriptor_matches",
+    "ledger_publication::PublicationEntry",
+    "ledger_publication::PublicationEntry::Existing",
+    "ledger_publication::PublicationEntry::Existing::0",
+    "ledger_publication::PublicationEntry::Missing",
+    "ledger_publication::PublicationEntry::Missing::0",
+    "ledger_publication::observed_publication_entry",
 ]
 
 [[package.metadata.cma.does]]

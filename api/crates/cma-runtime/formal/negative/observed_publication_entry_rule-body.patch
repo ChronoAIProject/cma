@@ -1,0 +1,13 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -256,6 +256,6 @@
+     if present {
+-        PublicationEntry::Existing(path)
+-    } else {
+         PublicationEntry::Missing(path)
+-    }
+-}
++    } else {
++        PublicationEntry::Missing(path)
++    }
++}

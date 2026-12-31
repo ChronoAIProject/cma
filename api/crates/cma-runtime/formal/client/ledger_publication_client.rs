@@ -1,7 +1,8 @@
 use cma_runtime::ledger_publication::{
-    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, observed_publication_entry,
+    publication_barrier,
     publication_consumption, publication_descriptor_matches, publication_digest,
-    publication_entry, publication_layout, PublicationBarrier, PublicationDescriptor, PublicationStep,
+    publication_entry, publication_layout, PublicationDescriptor, PublicationEntry, PublicationStep,
 };
 use cma_runtime::enforcement::same_bytes;
 use vstd::prelude::*;
@@ -93,6 +94,12 @@ pub fn check_publication_descriptor() {
     let same = publication_descriptor_matches(&original, &original);
     let admitted = publication_descriptor_matches(&original, &different);
     assert(same && !admitted); // checks publication_descriptor_rule with ledger_publication_client::check_publication_descriptor in ledger_publication::publication_descriptor_requires_the_original_predecessor
+}
+
+pub fn check_observed_publication_entry() {
+    let existing = observed_publication_entry(true, 3u8);
+    let missing = observed_publication_entry(false, 7u8);
+    assert(existing == PublicationEntry::Existing(3u8) && missing == PublicationEntry::Missing(7u8)); // checks observed_publication_entry_rule with ledger_publication_client::check_observed_publication_entry in ledger_publication::publication_preserves_the_observed_entry_path
 }
 
 }

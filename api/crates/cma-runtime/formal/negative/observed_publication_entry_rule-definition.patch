@@ -1,0 +1,7 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -102,3 +102,3 @@
+ ) -> bool {
+-    &&& (entry is Existing <==> present)
++    &&& (entry is Missing <==> present)
+     &&& (entry is Existing ==> entry == PublicationEntry::Existing(path))

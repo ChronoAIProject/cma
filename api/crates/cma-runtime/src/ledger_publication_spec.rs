@@ -97,4 +97,12 @@ pub open spec fn publication_descriptor_rule(
     &&& sources_match
 }
 
+pub open spec fn observed_publication_entry_rule<Path>(
+    present: bool, path: Path, entry: PublicationEntry<Path>,
+) -> bool {
+    &&& (entry is Existing <==> present)
+    &&& (entry is Existing ==> entry == PublicationEntry::Existing(path))
+    &&& (entry is Missing ==> entry == PublicationEntry::Missing(path))
+}
+
 }

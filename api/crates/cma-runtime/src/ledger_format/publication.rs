@@ -8,10 +8,11 @@ use cma_runtime::ledger_descriptor::{
     historical_generation_matches,
 };
 use cma_runtime::ledger_publication::{
-    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
-    publication_consumption, publication_descriptor_matches, publication_digest, publication_entry,
-    publication_layout, ConversionDatabases, ConversionManifestStep, ConversionRecovery,
-    PublicationBarrier, PublicationDescriptor, PublicationStep,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, observed_publication_entry,
+    publication_barrier, publication_consumption, publication_descriptor_matches,
+    publication_digest, publication_entry, publication_layout, ConversionDatabases,
+    ConversionManifestStep, ConversionRecovery, PublicationBarrier, PublicationDescriptor,
+    PublicationEntry, PublicationStep,
 };
 
 use super::{
@@ -31,6 +32,7 @@ pub(super) const PREDECESSOR: &str = ".mutation-ledger-ring.predecessor";
 
 pub(super) use super::descriptor::FreshIntent;
 
+// formal: no decision — Inspect the selected fresh store, seal its digest, sync it and create the intent in order.
 pub(super) fn begin(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
     let stage = config.state_root.join(STAGE);
     let proof = fresh_database(config, descriptor, &stage)?;
@@ -42,12 +44,14 @@ pub(super) fn begin(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<(
     io::create(&config.state_root.join(INTENT), &intent.bytes()?)
 }
 
+// formal: no decision — Read and verify the retained intent, then return its original target descriptor.
 pub(super) fn inspect(config: &RuntimeConfig) -> Result<Descriptor> {
     let intent = FreshIntent::read(config)?;
     let _proof = verify(config, &intent)?;
     Ok(intent.target)
 }
 
+// formal: core — Check the retained identity, inventory and barrier observations before inspecting the selected database. | ledger_publication::publication_layout
 fn verify(
     config: &RuntimeConfig,
     intent: &FreshIntent,
@@ -110,8 +114,12 @@ fn verify(
     };
     for name in [TEMP, MANIFEST] {
         let path = config.state_root.join(name);
-        if io::exists(&path)? && !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
-            return Err(hold_at("publication.intent_descriptor"));
+        if let PublicationEntry::Existing(path) =
+            observed_publication_entry(io::exists(&path)?, path)
+        {
+            if !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
+                return Err(hold_at("publication.intent_descriptor"));
+            }
         }
     }
     // Validate every existing barrier before creating any missing barrier.
@@ -129,15 +137,20 @@ fn verify(
         }
     }
     let writer = fresh_database(config, descriptor, &database)?;
-    if let Some(digest) = intent.database_sha256() {
-        let observed = writer.sha256_at(&database)?;
-        if !publication_digest(Some(digest.as_bytes()), Some(observed.as_bytes())) {
-            return Err(hold_at("publication.intent_database_digest"));
-        }
+    let retained_digest = intent.database_sha256();
+    let observed_digest = retained_digest
+        .map(|_| writer.sha256_at(&database))
+        .transpose()?;
+    if !publication_digest(
+        retained_digest.map(str::as_bytes),
+        observed_digest.as_deref().map(str::as_bytes),
+    ) {
+        return Err(hold_at("publication.intent_database_digest"));
     }
     Ok((database, writer))
 }
 
+// formal: core — Select the historical or current fresh-store verifier from the original descriptor version. | ledger_descriptor::historical_fresh_intent
 fn fresh_database(
     config: &RuntimeConfig,
     descriptor: &Descriptor,
@@ -198,6 +211,7 @@ fn descriptor_fields(descriptor: &Descriptor) -> PublicationDescriptor<'_> {
     }
 }
 
+// formal: core — Bind the selected descriptor, then recover its barriers, database, manifest and intent in that order. | ledger_publication::publication_descriptor_matches
 pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
     let intent = FreshIntent::read(config)?;
     if !publication_descriptor_matches(
@@ -216,7 +230,9 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
         .map_err(|error| hold_io("publication.stage_sync", "sync_stage_tree", error))?;
     for (index, path) in descriptor.base_markers().into_iter().enumerate() {
         let _ = index;
-        if !io::exists(&path)? {
+        if let PublicationEntry::Missing(path) =
+            observed_publication_entry(io::exists(&path)?, path)
+        {
             check_paths(config, &intent, &database_proof, &database, intent_identity)?;
             descriptor.publish_marker(&path)?;
             #[cfg(test)]
@@ -253,10 +269,15 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
         &final_database,
         intent_identity,
     )?;
-    if !io::exists(&config.state_root.join(MANIFEST))? {
+    let manifest = config.state_root.join(MANIFEST);
+    if let PublicationEntry::Missing(manifest) =
+        observed_publication_entry(io::exists(&manifest)?, manifest)
+    {
         let temporary = config.state_root.join(TEMP);
-        if !io::exists(&temporary)? {
-            io::create(&temporary, &descriptor.bytes()?)?;
+        if let PublicationEntry::Missing(path) =
+            observed_publication_entry(io::exists(&temporary)?, &temporary)
+        {
+            io::create(path, &descriptor.bytes()?)?;
         }
         #[cfg(test)]
         super::tests::checkpoint(&config.state_root, "temporary")?;
@@ -267,15 +288,13 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
             &final_database,
             intent_identity,
         )?;
-        crate::fs_durability::rename(&temporary, &config.state_root.join(MANIFEST)).map_err(
-            |error| {
-                hold_io(
-                    "publication.manifest_rename",
-                    "rename_manifest_and_sync_parents",
-                    error,
-                )
-            },
-        )?;
+        crate::fs_durability::rename(&temporary, &manifest).map_err(|error| {
+            hold_io(
+                "publication.manifest_rename",
+                "rename_manifest_and_sync_parents",
+                error,
+            )
+        })?;
     }
     #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "committed")?;
@@ -293,6 +312,7 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
     consume(config, &intent)
 }
 
+// formal: no decision — Read symlink metadata and project the device and inode.
 fn intent_identity(config: &RuntimeConfig) -> Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::symlink_metadata(config.state_root.join(INTENT)).map_err(|error| {
@@ -305,6 +325,7 @@ fn intent_identity(config: &RuntimeConfig) -> Result<(u64, u64)> {
     Ok((metadata.dev(), metadata.ino()))
 }
 
+// formal: core — Check original database and intent identities and revalidate the observed manifests and markers before publication. | filesystem_rules::descriptor_identity_matches
 fn check_paths(
     config: &RuntimeConfig,
     publication: &FreshIntent,
@@ -330,12 +351,18 @@ fn check_paths(
     }
     for name in [TEMP, MANIFEST] {
         let path = config.state_root.join(name);
-        if io::exists(&path)? && !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
-            return Err(hold_at("publication.intent_descriptor"));
+        if let PublicationEntry::Existing(path) =
+            observed_publication_entry(io::exists(&path)?, path)
+        {
+            if !exact_intent_encoding(&io::read(&path)?, &descriptor.bytes()?) {
+                return Err(hold_at("publication.intent_descriptor"));
+            }
         }
     }
     for path in descriptor.base_markers() {
-        if io::exists(&path)? {
+        if let PublicationEntry::Existing(path) =
+            observed_publication_entry(io::exists(&path)?, path)
+        {
             descriptor.verify([path])?;
         }
     }
@@ -362,6 +389,7 @@ pub(super) fn consume(config: &RuntimeConfig, intent: &FreshIntent) -> Result<()
     Ok(())
 }
 
+// formal: core — Refuse an occupied destination before reading or replacing the private temporary intent. | ledger_publication::conversion_intent_paths
 pub(super) fn write_conversion_intent(
     config: &RuntimeConfig,
     intent: &ConversionIntent,
@@ -371,17 +399,20 @@ pub(super) fn write_conversion_intent(
     let (temporary, published) =
         conversion_intent_paths(io::exists(&published)?, temporary, published)
             .ok_or_else(|| hold_at("conversion.intent_exists"))?;
-    if io::exists(&temporary)? {
+    if let PublicationEntry::Existing(partial) =
+        observed_publication_entry(io::exists(&temporary)?, &temporary)
+    {
         // A prefix of this private file never authorizes either rename. The
         // verified predecessor and freshly rebuilt stage authorize replacement.
-        io::read(&temporary)?;
-        crate::fs_durability::remove_file(&temporary)
+        io::read(partial)?;
+        crate::fs_durability::remove_file(partial)
             .map_err(|error| hold_io("conversion.intent_temp", "remove_partial_intent", error))?;
     }
     io::create(&temporary, &intent.bytes()?)?;
     conversion_rename(&temporary, &published)
 }
 
+// formal: core — Authorize the retained conversion layout, then recheck both stores before each selected rename and before consuming the intent. | ledger_publication::conversion_recovery
 pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> Result<()> {
     let intent = ConversionIntent::read(config)?;
     if !publication_descriptor_matches(
@@ -501,13 +532,15 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
     }
     if publish_manifest {
         verify_paths(source_path, target_path)?;
-        if io::exists(&temporary)? {
-            let previous = io::read(&temporary)?;
+        if let PublicationEntry::Existing(path) =
+            observed_publication_entry(io::exists(&temporary)?, &temporary)
+        {
+            let previous = io::read(path)?;
             match conversion_manifest(&previous, &target_bytes) {
                 ConversionManifestStep::Keep => {}
                 ConversionManifestStep::RestorePrefix => {
                     // The sealed source and target authorize this exact prefix repair.
-                    crate::fs_durability::remove_file(&temporary).map_err(|error| {
+                    crate::fs_durability::remove_file(path).map_err(|error| {
                         hold_io("conversion.manifest_temp", "remove_partial_manifest", error)
                     })?;
                 }
@@ -516,8 +549,10 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
                 }
             }
         }
-        if !io::exists(&temporary)? {
-            io::create(&temporary, &target_bytes)?;
+        if let PublicationEntry::Missing(path) =
+            observed_publication_entry(io::exists(&temporary)?, &temporary)
+        {
+            io::create(path, &target_bytes)?;
         }
         if !exact_intent_encoding(&io::read(&temporary)?, &target_bytes)
             || !exact_intent_encoding(&io::read(&manifest)?, &manifest_bytes)
@@ -532,10 +567,14 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         super::tests::checkpoint(root, "conversion-committed")?;
     }
     verify_paths(source_path, target_path)?;
-    if !exact_intent_encoding(&io::read(&manifest)?, &target_bytes) {
-        return Err(hold_at("conversion.manifest_identity"));
-    }
-    crate::fs_durability::remove_file(&root.join(CONVERSION_INTENT)).map_err(|error| {
+    let published_manifest = io::read(&manifest)?;
+    let intent_path = publication_consumption(
+        root.join(CONVERSION_INTENT),
+        &published_manifest,
+        &target_bytes,
+    )
+    .ok_or_else(|| hold_at("conversion.manifest_identity"))?;
+    crate::fs_durability::remove_file(&intent_path).map_err(|error| {
         hold_io(
             "conversion.intent_consume",
             "remove_intent_and_sync_parent",
@@ -547,6 +586,7 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
     Ok(())
 }
 
+// formal: no decision — Run the filesystem rename and parent sync with the original conversion error mapping.
 fn conversion_rename(source: &Path, target: &Path) -> Result<()> {
     crate::fs_durability::rename(source, target)
         .map_err(|error| hold_io("conversion.rename", "rename_and_sync_parents", error))

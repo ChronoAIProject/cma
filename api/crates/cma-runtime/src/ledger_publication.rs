@@ -241,3 +241,21 @@ pub fn publication_descriptor_matches(
             _ => false,
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicationEntry<Path> {
+    Existing(Path),
+    Missing(Path),
+}
+
+// Rule — Existing publication entries are inspected, while missing entries may be created.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry =>
+    ensures observed_publication_entry_rule(present, path, entry),
+))]
+pub fn observed_publication_entry<Path>(present: bool, path: Path) -> PublicationEntry<Path> {
+    if present {
+        PublicationEntry::Existing(path)
+    } else {
+        PublicationEntry::Missing(path)
+    }
+}
