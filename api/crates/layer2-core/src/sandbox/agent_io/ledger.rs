@@ -10,7 +10,9 @@ use crate::sandbox::store::SandboxMutationGuard;
 use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
 use crate::RuntimeCapability;
 
-use super::{AdmissionReceipt, AgentCommandEnvelope, AgentOwner, AgentResponseStatus};
+use super::{
+    AdmissionIntegrity, AdmissionReceipt, AgentCommandEnvelope, AgentOwner, AgentResponseStatus,
+};
 
 pub const MAX_COMMAND_QUEUE_CAPACITY: u16 = 64;
 
@@ -312,7 +314,10 @@ pub fn validate_command_reservation(
             .command
             .task_acceptance()
             .is_some_and(|intent| {
-                !intent.eligible(agent.conversation.observations.task_acceptance.as_ref())
+                !super::super::task_acceptance::task_acceptance_eligible(
+                    intent,
+                    agent.conversation.observations.task_acceptance.as_ref(),
+                )
             })
     {
         return Err(CommandLedgerError::NotAdmissible);

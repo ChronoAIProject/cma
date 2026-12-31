@@ -2,6 +2,7 @@
 //! in-memory stores. Interrupting a running turn goes through the command
 //! store's transactions and is proved against a real database; these tests
 //! cover what a round decides around them.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::guild_shares::launch::{
     GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEnding, GuildLaunchEndingRound,

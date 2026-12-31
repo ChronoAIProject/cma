@@ -1,4 +1,5 @@
 //! Controls on admitted work remain available during an operator stop.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use layer2_core::admission::AdmissionControlStore;
 use layer2_core::sandbox::{

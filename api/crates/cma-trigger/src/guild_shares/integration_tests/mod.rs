@@ -2,6 +2,7 @@
 //! Reserving such a command and taking its start are transactions of the
 //! database-backed store and are proved against a real database. These
 //! tests cover the rules around those two transactions.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 mod recording;
 use crate::guild_shares::{
     launch::{

@@ -1,56 +1,17 @@
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::super::{
-    AgentApprovalDecision, AgentOperationError, AgentOperationIntent, AgentOperationKind,
-};
-use super::input::invalid;
-use super::AgentInput;
+use super::super::{AgentOperationError, AgentOperationIntent};
+use super::input::{invalid, AgentInputPolicy};
 
-pub use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
+pub use cma_conversation_types::sandbox::agent_io::{AgentCommand, AgentInputOrder};
 
-/// Client-supplied intent only. No authority fields can be deserialized here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentCommand {
-    Message {
-        input: AgentInput,
-        #[serde(default)]
-        order: AgentInputOrder,
-        #[serde(default)]
-        metadata: BTreeMap<String, String>,
-    },
-    Steer {
-        input: AgentInput,
-    },
-    Interrupt,
-    AnswerApproval {
-        approval_id: String,
-        decision: AgentApprovalDecision,
-    },
+pub trait AgentCommandPolicy {
+    fn canonical(&self) -> Result<AgentCommand, AgentOperationError>;
+    fn fingerprint(&self) -> Result<String, AgentOperationError>;
 }
 
-impl AgentCommand {
-    pub fn message(text: impl Into<String>) -> Self {
-        Self::Message {
-            input: AgentInput::text(text),
-            order: AgentInputOrder::Append,
-            metadata: BTreeMap::new(),
-        }
-    }
-
-    pub const fn kind(&self) -> AgentOperationKind {
-        match self {
-            Self::Message { .. } => AgentOperationKind::SendMessage,
-            Self::Steer { .. } => AgentOperationKind::Steer,
-            Self::Interrupt => AgentOperationKind::Interrupt,
-            Self::AnswerApproval { .. } => AgentOperationKind::AnswerApproval,
-        }
-    }
-
-    pub fn canonical(&self) -> Result<Self, AgentOperationError> {
+impl AgentCommandPolicy for AgentCommand {
+    fn canonical(&self) -> Result<Self, AgentOperationError> {
         super::AnswerContext::from_command(self)
             .map_err(|_| invalid("answer context is invalid"))?;
         Ok(match self {
@@ -112,18 +73,9 @@ impl AgentCommand {
         })
     }
 
-    pub(crate) fn task_acceptance(
-        &self,
-    ) -> Option<&crate::sandbox::task_acceptance::TaskAcceptanceIntent> {
-        match self {
-            Self::Message { input, .. } => input.task_acceptance.as_ref(),
-            _ => None,
-        }
-    }
-
     /// Stable across object-key order and equivalent adjacent text partitions.
     /// Attribution, credentials and transport timestamps are outside the input.
-    pub fn fingerprint(&self) -> Result<String, AgentOperationError> {
+    fn fingerprint(&self) -> Result<String, AgentOperationError> {
         let value = serde_json::to_value(self.canonical()?)
             .map_err(|_| invalid("command cannot be encoded"))?;
         let mut bytes = b"cma.agent-command.v1\n".to_vec();

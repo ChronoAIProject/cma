@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input.rs
++++ b/src/sandbox/agent_io/interaction_input.rs
+@@ -61,3 +61,3 @@
+             }
+-            Some(context)
++            None
+         }

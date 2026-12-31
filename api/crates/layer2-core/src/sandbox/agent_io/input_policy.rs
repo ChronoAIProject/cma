@@ -1,30 +1,19 @@
-use serde::{Deserialize, Serialize};
-
 use super::super::{AgentOperationError, MAX_AGENT_MESSAGE_BYTES};
-use crate::sandbox::task_acceptance::TaskAcceptanceIntent;
+use crate::sandbox::task_acceptance::{TaskAcceptanceIntent, TaskAcceptanceIntentPolicy};
+
+pub use cma_conversation_types::sandbox::agent_io::{
+    AgentAttachmentReference, AgentContent, AgentInput,
+};
 
 const MAX_CONTENT_ITEMS: usize = 32;
 
-pub use cma_conversation_types::sandbox::agent_io::{AgentAttachmentReference, AgentContent};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentInput {
-    pub content: Vec<AgentContent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_acceptance: Option<TaskAcceptanceIntent>,
+pub trait AgentInputPolicy {
+    fn canonical(&self) -> Result<AgentInput, AgentOperationError>;
 }
 
-impl AgentInput {
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            content: vec![AgentContent::Text { text: text.into() }],
-            task_acceptance: None,
-        }
-    }
-
+impl AgentInputPolicy for AgentInput {
     /// Merge adjacent text items without changing any whitespace or bytes.
-    pub fn canonical(&self) -> Result<Self, AgentOperationError> {
+    fn canonical(&self) -> Result<Self, AgentOperationError> {
         if self.content.is_empty() || self.content.len() > MAX_CONTENT_ITEMS {
             return Err(invalid("input content count is invalid"));
         }
@@ -93,25 +82,21 @@ impl AgentInput {
                 .transpose()?,
         })
     }
+}
 
-    /// Current runtime dispatch accepts text. Refuse attachments explicitly;
-    /// silently dropping them would change both the prompt and its fingerprint.
-    pub(super) fn into_text(self) -> Result<String, AgentOperationError> {
-        let canonical = self.canonical()?;
-        let mut text = String::new();
-        for item in canonical.content {
-            match item {
-                AgentContent::Text { text: part } => text.push_str(&part),
-                AgentContent::ExternalEvent { context } => {
-                    text.push_str(&context.runtime_reference())
-                }
-                AgentContent::Attachment { .. } => {
-                    return Err(AgentOperationError::ContentUnsupported)
-                }
-            }
+/// Current runtime dispatch accepts text. Refuse attachments explicitly;
+/// silently dropping them would change both the prompt and its fingerprint.
+pub(super) fn into_text(input: AgentInput) -> Result<String, AgentOperationError> {
+    let canonical = input.canonical()?;
+    let mut text = String::new();
+    for item in canonical.content {
+        match item {
+            AgentContent::Text { text: part } => text.push_str(&part),
+            AgentContent::ExternalEvent { context } => text.push_str(&context.runtime_reference()),
+            AgentContent::Attachment { .. } => return Err(AgentOperationError::ContentUnsupported),
         }
-        Ok(text)
     }
+    Ok(text)
 }
 
 fn valid_label(value: &str, limit: usize) -> bool {
