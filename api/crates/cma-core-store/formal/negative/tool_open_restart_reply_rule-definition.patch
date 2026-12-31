@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -66,3 +66,3 @@
+     };
+-    valid == (actual_identity == expected_identity && conversation_matches)
++    valid == (actual_identity == expected_identity && conversation_matches) || expected.conversation is None
+ }

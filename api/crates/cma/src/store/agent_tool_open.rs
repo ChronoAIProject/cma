@@ -13,8 +13,8 @@ use cma_core_store::{
     },
     agent_tool_open_identity::{
         tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_origin,
-        tool_open_published_row, tool_open_read, tool_open_settlement, tool_open_workspace,
-        OpenSettlement, ToolOpenRead,
+        tool_open_published_row, tool_open_read, tool_open_restart_reply, tool_open_settlement,
+        tool_open_workspace, OpenSettlement, RestartOpenReply, ToolOpenRead,
     },
     restart_ready_custody::{
         retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
@@ -452,10 +452,20 @@ fn restart_finality(
     Ok(witness.get_str("operation").ok() == Some("restart")
         && field::<MutationProvenance>(witness, "provenance")?.as_ref()
             == Some(expected.provenance)
-        && reply.authority_fence == expected.write_fence
-        && reply.receipt.rt_op_id == expected.effect_id
-        && reply.receipt.reopened.agent_id.as_str() == agent.id.as_str()
-        && Some(reply.receipt.reopened.conversation_id.0.as_ref()) == expected.conversation_id)
+        && tool_open_restart_reply(
+            RestartOpenReply {
+                fence: reply.authority_fence,
+                effect: &reply.receipt.rt_op_id,
+                agent: reply.receipt.reopened.agent_id.as_str(),
+                conversation: Some(reply.receipt.reopened.conversation_id.0.as_ref()),
+            },
+            RestartOpenReply {
+                fence: expected.write_fence,
+                effect: expected.effect_id,
+                agent: agent.id.as_str(),
+                conversation: expected.conversation_id,
+            },
+        ))
 }
 
 fn field<T: DeserializeOwned>(

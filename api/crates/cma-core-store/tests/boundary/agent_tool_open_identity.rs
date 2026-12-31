@@ -1,7 +1,7 @@
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_origin,
-    tool_open_published_row, tool_open_read, tool_open_settlement, tool_open_workspace,
-    OpenSettlement, ToolOpenRead,
+    tool_open_published_row, tool_open_read, tool_open_restart_reply, tool_open_settlement,
+    tool_open_workspace, OpenSettlement, RestartOpenReply, ToolOpenRead,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 
@@ -115,4 +115,40 @@ fn origin_is_positive_and_at_most_the_write_fence() {
     assert!(tool_open_origin(3, 3));
     assert!(!tool_open_origin(4, 3));
     assert!(!tool_open_origin(0, 3));
+}
+
+#[test]
+fn restart_reply_requires_exact_present_conversation_and_authority() {
+    let expected = RestartOpenReply {
+        fence: 19,
+        effect: "effect",
+        agent: "agent",
+        conversation: Some("conversation"),
+    };
+    assert!(tool_open_restart_reply(expected, expected));
+    for foreign in [
+        RestartOpenReply {
+            fence: 18,
+            ..expected
+        },
+        RestartOpenReply {
+            effect: "other",
+            ..expected
+        },
+        RestartOpenReply {
+            agent: "other",
+            ..expected
+        },
+        RestartOpenReply {
+            conversation: Some("other"),
+            ..expected
+        },
+        RestartOpenReply {
+            conversation: None,
+            ..expected
+        },
+    ] {
+        assert!(!tool_open_restart_reply(foreign, expected));
+        assert!(!tool_open_restart_reply(expected, foreign));
+    }
 }
