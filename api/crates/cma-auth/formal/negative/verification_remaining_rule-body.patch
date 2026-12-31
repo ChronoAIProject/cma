@@ -1,0 +1,11 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -460,5 +460,5 @@
+         None => Ok(None),
+         Some(Ok(remaining)) => Ok(Some(remaining)),
+-        Some(Err(error)) => Err(error),
+-    }
+-}
++        Some(Err(_)) => Ok(None),
++    }
++}

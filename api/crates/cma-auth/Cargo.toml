@@ -223,6 +223,7 @@ items = [
     "bot_key_rules::BotServiceView::organization",
     "bot_key_rules::BotServiceView::allowed",
     "credential_claims::scope_receipt_publication",
+    "credential_claims::verification_remaining",
     "credential_claims::ScopedReceiptResult",
     "credential_claims::ScopedReceiptResult::value",
     "credential_claims::ScopedReceiptResult::receipts",

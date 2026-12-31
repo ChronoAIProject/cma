@@ -450,3 +450,15 @@ pub fn scope_receipt_publication<T, R>(
         publish: first_failure.is_none(),
     }
 }
+
+// Rule — A missing expiry stays unbounded and an elapsed wall-clock observation refuses the receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures verification_remaining_rule(observed, result),
+))]
+pub fn verification_remaining<T, E>(observed: Option<Result<T, E>>) -> Result<Option<T>, E> {
+    match observed {
+        None => Ok(None),
+        Some(Ok(remaining)) => Ok(Some(remaining)),
+        Some(Err(error)) => Err(error),
+    }
+}

@@ -197,3 +197,22 @@ fn command_scope_releases_only_current_receipts() {
     assert_eq!(stale.receipts, vec!["first", "second"]);
     assert!(scope_receipt_publication(42, Vec::<String>::new(), None).publish);
 }
+
+#[test]
+fn verification_deadline_preserves_the_clock_observation() {
+    use cma_auth::credential_claims::verification_remaining;
+    use std::time::{Duration, SystemTime};
+
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(29);
+    let future = now + Duration::from_nanos(37);
+    assert_eq!(
+        verification_remaining(Some(future.duration_since(now))).unwrap(),
+        Some(Duration::from_nanos(37))
+    );
+    assert_eq!(
+        verification_remaining(Some(now.duration_since(now))).unwrap(),
+        Some(Duration::ZERO)
+    );
+    assert!(verification_remaining(Some(now.duration_since(future))).is_err());
+    assert_eq!(verification_remaining::<Duration, ()>(None), Ok(None));
+}

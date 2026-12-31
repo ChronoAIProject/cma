@@ -3,7 +3,7 @@ use cma_auth::credential_claims::{
     request_proof_type, BearerDecodePlan, BearerPurpose, JwtClaims, ParsedBearer, TokenType,
     bearer_flight_domain, bearer_flight_plan, bearer_may_poll_locally, bearer_poll_receipt,
     bearer_receipt_key_matches, BearerPollReceipt, BearerUse,
-    command_receipt_candidate, has_two_credential_dots, scope_receipt_publication,
+    command_receipt_candidate, has_two_credential_dots, scope_receipt_publication, verification_remaining,
 };
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -175,6 +175,18 @@ pub fn check_receipt_scope(evidence: Vec<u64>, output: u64, failure: Option<usiz
     assert((released.publish <==> failure is None) && released.value == output && released.receipts@ =~= original
         && clean.publish && clean.value == 7 && clean.receipts@ =~= seq![13u64, 17u64]
         && !stale.publish && stale.value == 7 && stale.receipts@ =~= seq![13u64, 17u64]); // checks receipt_scope_publication_rule with bearer_admission_client::check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
+}
+
+pub fn check_verification_remaining<T, E>(observed: Option<Result<T, E>>) {
+    let ghost original = observed;
+    let selected = verification_remaining(observed);
+    let unbounded = verification_remaining::<u64, u64>(None);
+    let on_boundary = verification_remaining::<u64, u64>(Some(Ok(0)));
+    let expired = verification_remaining::<u64, u64>(Some(Err(7)));
+    assert((selected is Err <==> original matches Some(Err(_)))
+        && (selected matches Ok(Some(remaining)) ==> original matches Some(Ok(value)) && value == remaining)
+        && (selected matches Err(error) ==> original == Some(Err(error)))
+        && unbounded == Ok(None) && on_boundary == Ok(Some(0)) && expired == Err(7)); // checks verification_remaining_rule with bearer_admission_client::check_verification_remaining in bearer_admission::verification_deadline_preserves_the_clock_observation
 }
 
 }

@@ -1,0 +1,9 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -180,5 +180,5 @@
+ ) -> bool {
+     match result {
+-        Ok(None) => observed is None,
++        Ok(None) => !(observed matches Some(Ok(_))),
+         Ok(Some(remaining)) => observed matches Some(Ok(original)) && remaining == original,
+         Err(error) => observed == Some(Err(error)),

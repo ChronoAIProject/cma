@@ -175,4 +175,14 @@ pub open spec fn receipt_scope_publication_rule<T, R>(
     &&& publication.receipts@ =~= receipts
 }
 
+pub open spec fn verification_remaining_rule<T, E>(
+    observed: Option<Result<T, E>>, result: Result<Option<T>, E>,
+) -> bool {
+    match result {
+        Ok(None) => observed is None,
+        Ok(Some(remaining)) => observed matches Some(Ok(original)) && remaining == original,
+        Err(error) => observed == Some(Err(error)),
+    }
+}
+
 }

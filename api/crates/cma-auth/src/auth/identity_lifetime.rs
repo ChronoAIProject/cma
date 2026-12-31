@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use crate::{
     account_access_rules::optional_expiry_live,
-    credential_claims::bearer_receipt_key_matches,
+    credential_claims::{bearer_receipt_key_matches, verification_remaining},
     standing_rules::{request_evidence_needed, retained_request_receipt},
 };
 
@@ -31,19 +31,23 @@ pub(super) struct VerificationLifetime {
 }
 
 impl VerificationLifetime {
+    // formal: core — Keep the exact observed duration before converting it into a Tokio deadline. | credential_claims::verification_remaining
     pub(super) fn new(
         key: TokenHash,
         epoch: Epoch,
         expiry: Option<SystemTime>,
     ) -> Result<Self, VerificationFailure> {
-        let deadline = expiry
-            .map(|expiry| {
-                let remaining = expiry.duration_since(SystemTime::now()).map_err(|_| {
-                    VerificationFailure::new(
-                        Error::Rejected("identity evidence expired during verification".into()),
-                        VerificationCause::ReceiptExpired,
-                    )
-                })?;
+        let remaining = verification_remaining(
+            expiry.map(|expiry| expiry.duration_since(SystemTime::now())),
+        )
+        .map_err(|_| {
+            VerificationFailure::new(
+                Error::Rejected("identity evidence expired during verification".into()),
+                VerificationCause::ReceiptExpired,
+            )
+        })?;
+        let deadline = remaining
+            .map(|remaining| {
                 Instant::now().checked_add(remaining).ok_or_else(|| {
                     VerificationFailure::new(
                         Error::Unavailable("identity expiry exceeds monotonic clock bounds".into()),
