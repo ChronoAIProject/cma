@@ -7,7 +7,8 @@ use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
     receiver_grant_matches, receiver_readback_plan, ChallengeAdmission, OperationGrantRoute,
-    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverReadbackPlan,
+    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantIdentity, ReceiverGrantObservation,
+    ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -72,19 +73,7 @@ impl CustodyRequest<'_> {
                 observed_epoch: *observed_epoch,
             },
         };
-        if !receiver_grant_matches(
-            self.sandbox_id().as_str(),
-            custody,
-            ReceiverGrantObservation {
-                sandbox: &grant.target.runtime.sandbox_id,
-                member: &grant.target.member,
-                epoch: grant.target.epoch,
-                fence: grant.write_fence,
-                generation: grant.target.runtime.generation,
-                boot: &grant.target.runtime.boot_id,
-                home: &grant.target.runtime.home_identity,
-            },
-        ) {
+        if !receiver_grant_matches(self.sandbox_id().as_str(), custody, grant.observation()) {
             return false;
         }
         match self {
@@ -127,6 +116,29 @@ pub(crate) struct ReceiverGrant {
     pub(crate) target: ReceiverTarget,
     pub(crate) write_fence: u64,
     pub(crate) until: Instant,
+}
+
+impl ReceiverGrant {
+    // formal: no decision — Borrow the exact grant coordinates and the independently returned runtime handle.
+    fn identity(&self) -> ReceiverGrantIdentity<'_> {
+        ReceiverGrantIdentity {
+            handle: self.target.handle.as_str(),
+            grant: self.observation(),
+        }
+    }
+
+    // formal: no decision — Borrow the recorded runtime, member, epoch and fence fields.
+    fn observation(&self) -> ReceiverGrantObservation<'_> {
+        ReceiverGrantObservation {
+            sandbox: &self.target.runtime.sandbox_id,
+            member: &self.target.member,
+            epoch: self.target.epoch,
+            fence: self.write_fence,
+            generation: self.target.runtime.generation,
+            boot: &self.target.runtime.boot_id,
+            home: &self.target.runtime.home_identity,
+        }
+    }
 }
 
 #[async_trait::async_trait]

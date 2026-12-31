@@ -1064,6 +1064,7 @@ pub fn provisioning_readback(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct ReceiverGrantObservation<'a> {
     pub sandbox: &'a str,
     pub member: &'a str,
@@ -1072,6 +1073,31 @@ pub struct ReceiverGrantObservation<'a> {
     pub generation: u64,
     pub boot: &'a str,
     pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReceiverGrantIdentity<'a> {
+    pub handle: &'a str,
+    pub grant: ReceiverGrantObservation<'a>,
+}
+
+/// Rule — A readback must name the exact receiver handle, parent, owner, epoch, write fence, generation, boot and Home of the pinned grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_grant_identity_result(pinned, readback, result)))]
+pub fn confirmed_grant_identity(
+    pinned: ReceiverGrantIdentity<'_>,
+    readback: ReceiverGrantIdentity<'_>,
+) -> bool {
+    let left = pinned.grant;
+    let right = readback.grant;
+    pinned.handle == readback.handle
+        && left.sandbox == right.sandbox
+        && left.member == right.member
+        && left.epoch == right.epoch
+        && left.fence == right.fence
+        && left.generation == right.generation
+        && left.boot == right.boot
+        && left.home == right.home
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

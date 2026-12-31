@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
+use cma_operation_runner::receiver::{confirmed_grant_identity, ReceiverGrantIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
@@ -1463,6 +1464,38 @@ fn takeover_reads_follow_operation_before_retained_fallback() {
         (ProvisionSandbox, &slot, TakeoverRead::NoReceiver),
     ] {
         assert_eq!(takeover_read(operation, target), expected);
+    }
+}
+
+#[test]
+fn confirmed_operation_grant_requires_every_receiver_coordinate() {
+    let pinned = || ReceiverGrantIdentity {
+        handle: "handle",
+        grant: ReceiverGrantObservation {
+            sandbox: "sandbox",
+            member: "member",
+            epoch: 7,
+            fence: 11,
+            generation: 13,
+            boot: "boot",
+            home: "home",
+        },
+    };
+    assert!(confirmed_grant_identity(pinned(), pinned()));
+    let changes: &[fn(&mut ReceiverGrantIdentity<'_>)] = &[
+        |candidate| candidate.handle = "another handle",
+        |candidate| candidate.grant.sandbox = "another sandbox",
+        |candidate| candidate.grant.member = "another member",
+        |candidate| candidate.grant.epoch = 8,
+        |candidate| candidate.grant.fence = 12,
+        |candidate| candidate.grant.generation = 14,
+        |candidate| candidate.grant.boot = "another boot",
+        |candidate| candidate.grant.home = "another home",
+    ];
+    for change in changes {
+        let mut candidate = pinned();
+        change(&mut candidate);
+        assert!(!confirmed_grant_identity(pinned(), candidate));
     }
 }
 

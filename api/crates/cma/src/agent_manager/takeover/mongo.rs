@@ -15,8 +15,8 @@ use cma_operation_runner::receiver::operation_takeover::{
     observe_operation, operation_deadline, OperationTakeoverPort,
 };
 use cma_operation_runner::receiver::{
-    active_grant_numbers_match, idle_reopen_read, receiver_remaining_ms, receiver_window_live,
-    undispatched_create_scope, IdleReopenRead,
+    active_grant_numbers_match, confirmed_grant_identity, idle_reopen_read, receiver_remaining_ms,
+    receiver_window_live, undispatched_create_scope, IdleReopenRead,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -284,6 +284,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
         }
     }
 
+    // formal: core — Compare the observed operation grant with the exact pin before taking its deadline. | receiver::confirmed_grant_identity
     async fn confirm_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -291,12 +292,13 @@ impl ReceiverGrantStore for MongoOperationGrant {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         match request {
-            CustodyRequest::Operation(ctx) => Ok(observe_operation(self, scope, ctx)
-                .await?
-                .filter(|current| {
-                    current.target == grant.target && current.write_fence == grant.write_fence
-                })
-                .map(|current| current.until)),
+            CustodyRequest::Operation(ctx) => {
+                let Some(current) = observe_operation(self, scope, ctx).await? else {
+                    return Ok(None);
+                };
+                Ok(confirmed_grant_identity(grant.identity(), current.identity())
+                    .then_some(current.until))
+            }
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {

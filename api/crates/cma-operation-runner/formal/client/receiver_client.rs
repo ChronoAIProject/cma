@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
 use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
+use cma_operation_runner::receiver::{confirmed_grant_identity, ReceiverGrantIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -1668,6 +1669,31 @@ pub fn check_operation_grant_route(kind: MajorOpKind, target: &QuiescenceTarget,
     assert((actual is CheckImageGeneration) == (target is Allocation && kind is UpdateSandboxImage));
     assert((actual is Admit) == (target is Allocation && !(kind is UpdateSandboxImage) && admitted == observed));
     assert(target is AgentSlot ==> actual is Refuse);
+}
+
+pub fn check_confirmed_grant_identity(pinned: ReceiverGrantIdentity<'_>, readback: ReceiverGrantIdentity<'_>) {
+    proof { reveal_strlit("home-a"); reveal_strlit("home-b"); }
+    let pin = ReceiverGrantIdentity {
+        handle: "handle",
+        grant: ReceiverGrantObservation {
+            sandbox: "sandbox", member: "owner", epoch: 7, fence: 11,
+            generation: 2, boot: "boot", home: "home-a",
+        },
+    };
+    let accepted = confirmed_grant_identity(pin, pin);
+    assert(accepted);
+    let mut changed = pin;
+    changed.grant.home = "home-b";
+    let refused = confirmed_grant_identity(pin, changed);
+    let ghost expected = pinned;
+    let ghost observed = readback;
+    let same = confirmed_grant_identity(pinned, readback);
+    let ghost matches = expected.grant.epoch == observed.grant.epoch
+        && expected.grant.fence == observed.grant.fence && expected.grant.generation == observed.grant.generation
+        && expected.handle@ == observed.handle@ && expected.grant.sandbox@ == observed.grant.sandbox@
+        && expected.grant.member@ == observed.grant.member@ && expected.grant.boot@ == observed.grant.boot@
+        && expected.grant.home@ == observed.grant.home@;
+    assert((refused, same) == (false, matches)); // checks confirmed_grant_identity_result with check_confirmed_grant_identity in receiver_cases::confirmed_operation_grant_requires_every_receiver_coordinate
 }
 
 pub fn check_receiver_challenge(observed: ReceiverChallenge) {

@@ -758,6 +758,19 @@ pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_unti
     }
 }
 
+pub open spec fn confirmed_grant_identity_result(
+    pinned: ReceiverGrantIdentity<'_>, readback: ReceiverGrantIdentity<'_>, same: bool,
+) -> bool {
+    let expected = pinned.grant;
+    let observed = readback.grant;
+    same <==> (
+        (pinned.handle@, expected.sandbox@, expected.member@, expected.boot@, expected.home@)
+            == (readback.handle@, observed.sandbox@, observed.member@, observed.boot@, observed.home@)
+        && (expected.epoch, expected.fence, expected.generation)
+            == (observed.epoch, observed.fence, observed.generation)
+    )
+}
+
 pub open spec fn operation_grant_route_result(
     kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64, result: OperationGrantRoute,
 ) -> bool {
