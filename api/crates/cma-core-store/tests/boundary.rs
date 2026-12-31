@@ -1093,3 +1093,6 @@ mod recovery_carrier_envelope;
 
 #[path = "boundary/recovery_original_open.rs"]
 mod recovery_original_open;
+
+#[path = "boundary/recovery_carrier_scalars.rs"]
+mod recovery_carrier_scalars;

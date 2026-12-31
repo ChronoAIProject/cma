@@ -1,6 +1,12 @@
 //! Check frozen format-2 BSON before Serde can normalize omitted/null/numbers.
 use super::invalid;
-use cma_core_store::agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches;
+use cma_core_store::{
+    agent_capacity_recovery::{
+        carrier_envelope::recovery_carrier_format_matches,
+        carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
+    },
+    rules::lower_hex_64,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 
@@ -188,26 +194,26 @@ fn object<'a>(row: &'a Document, key: &str) -> Checked<&'a Document> {
     row.get_document(key).map_err(|_| invalid())
 }
 
+// formal: core — Pass the original Unicode scalar count to the carrier text bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
 fn text<'a>(row: &'a Document, key: &str, min: usize, max: usize) -> Checked<&'a str> {
     let value = row.get_str(key).map_err(|_| invalid())?;
-    if !(min..=max).contains(&value.chars().count()) {
+    if !recovery_carrier_text_fits(value.chars().count(), min, max) {
         return Err(invalid());
     }
     Ok(value)
 }
 
+// formal: core — Check the original signed BSON value against the exact carrier bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits
 fn long(row: &Document, key: &str, min: i64, max: i64) -> Checked {
-    if !row.get_i64(key).is_ok_and(|n| (min..=max).contains(&n)) {
+    if !recovery_carrier_long_fits(row.get_i64(key).ok(), min, max) {
         return Err(invalid());
     }
     Ok(())
 }
 
+// formal: core — Apply the canonical exact-length ASCII lowercase hexadecimal rule. | cma_core_store::rules::lower_hex_64
 fn hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    lower_hex_64(value.as_bytes())
 }
 
 fn digest(row: &Document, key: &str) -> Checked {
