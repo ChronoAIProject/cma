@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -44,3 +44,3 @@
+         Audience::Broadcast(cutoff) => match registration {
+-            Some(row) => row.subject == subject && row.first_seen_at <= cutoff,
++            Some(row) => row.subject == subject && row.first_seen_at < cutoff,
+             None => false,

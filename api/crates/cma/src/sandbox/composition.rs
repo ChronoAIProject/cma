@@ -120,6 +120,11 @@ pub(crate) struct SandboxLifecycleComposition {
 }
 
 impl SandboxLifecycleComposition {
+    // formal: no decision — Clone the already composed Sandbox worker.
+    pub(crate) fn credit_pause_worker(&self) -> Arc<SandboxWorker> {
+        Arc::clone(&self.sandbox_worker)
+    }
+
     pub(crate) fn binding_diagnostics(&self) -> Arc<dyn crate::binding_diagnostics::LocalSource> {
         self.reconciliation.binding_diagnostics()
     }

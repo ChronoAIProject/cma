@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -125,3 +125,3 @@
+     match result {
+-        Err(SendError::Forbidden) => !allowed,
++        Err(SendError::Forbidden) => true,
+         Err(SendError::Invalid) => allowed && !valid_key,

@@ -8,6 +8,7 @@ pub(crate) fn router(
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     config: &crate::config::Config,
     store: Arc<dyn layer2_core::sandbox::store::SandboxStore>,
+    credit: Option<Arc<dyn layer2_core::sandbox::runtime_credit::RuntimeCreditGate>>,
 ) -> axum::Router {
     layer1_public::rest::desktop_router_with_origins(
         Arc::new(
@@ -22,7 +23,8 @@ pub(crate) fn router(
             } else {
                 DesktopAdmission::Disabled
             })
-            .with_runtime_migration_tracking(config.runtime.migration.enabled),
+            .with_runtime_migration_tracking(config.runtime.migration.enabled)
+            .with_runtime_credit(credit),
         ),
         origins(&config.public_url, &config.cors_origins),
     )

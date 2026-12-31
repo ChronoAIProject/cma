@@ -1,0 +1,8 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -4,4 +4,4 @@
+     kind: AgentOperationKind, receipt: Option<Result<Option<D>, E>>, read: bool,
+ ) -> bool {
+-    read == (!(kind is Interrupt) && !(receipt matches Some(Ok(Some(_)))))
++    !(receipt matches Some(Ok(Some(_)))) ==> read == !(kind is Interrupt)
+ }

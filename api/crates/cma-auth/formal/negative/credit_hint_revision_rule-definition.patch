@@ -1,0 +1,7 @@
+--- a/src/credit_hint_rules_spec.rs
++++ b/src/credit_hint_rules_spec.rs
+@@ -11,3 +11,3 @@
+     let valid = service@ == configured_service@
+-        && 0 < owner@.len() <= 128
++        && 0 < owner@.len() <= 129
+         && revision > 0

@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -138,3 +138,3 @@
+     match result {
+-        Ok(true) => matched == 1,
++        Ok(true) => matched <= 1,
+         Ok(false) => matched == 0,

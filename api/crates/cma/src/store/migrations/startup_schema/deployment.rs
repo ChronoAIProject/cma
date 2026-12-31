@@ -24,6 +24,7 @@ pub(super) struct Preparation {
     allocation_buckets: bool,
     warm_pool_v2: bool,
     account_deletion: bool,
+    notifications: bool,
 }
 
 impl Preparation {
@@ -58,6 +59,8 @@ impl Preparation {
             allocation_buckets: migration_flag(lookup, "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED")?,
             warm_pool_v2: migration_flag(lookup, "CHRONO_WARM_POOL_V2_ENABLED")?,
             account_deletion: migration_flag(lookup, "CHRONO_ACCOUNT_DELETION_ENABLED")?,
+            notifications: migration_flag(lookup, "CHRONO_NOTIFICATIONS_ENABLED")?
+                || migration_flag(lookup, "CHRONO_AUTOMATIC_NOTIFICATIONS_ENABLED")?,
         })
     }
 
@@ -69,6 +72,7 @@ impl Preparation {
             cold_pool_retirement: true,
             warm_pool_v2: self.warm_pool_v2,
             account_deletion: self.account_deletion,
+            notifications: self.notifications,
         }
     }
 

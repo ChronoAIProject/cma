@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -21,3 +21,3 @@
+         Ok(None) => CreditAuthority::Ordinary,
+-        Err(error) => CreditAuthority::Refuse(error),
++        Err(_) => CreditAuthority::Ordinary,
+     }

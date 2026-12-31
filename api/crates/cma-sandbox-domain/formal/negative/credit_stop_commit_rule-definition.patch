@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit_spec.rs
++++ b/src/owner_pause/stop_commit_spec.rs
+@@ -6,3 +6,3 @@
+     match effect {
+-        CreditStopCommitEffect::Notify => commit is Committed,
++        CreditStopCommitEffect::Notify => commit is Committed || commit is Unknown,
+         CreditStopCommitEffect::Pending => (commit is Retry) || (write is Interrupt && commit is Unknown),

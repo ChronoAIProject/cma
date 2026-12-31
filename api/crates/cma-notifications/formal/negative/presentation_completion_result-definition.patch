@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -116,3 +116,3 @@
+     match result {
+-        PresentationCompletion::Commit(at) => observed == Ok(Some(at)),
++        PresentationCompletion::Commit(at) => observed == Ok(Some(at)) || observed == Ok(None),
+         PresentationCompletion::Abort(Ok(None)) => observed == Ok(None),

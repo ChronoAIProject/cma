@@ -1,0 +1,6 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -117,3 +117,2 @@
+         &&& result->Some_0.streams@[1].through_field@ == "personal_read_through"@
+-        &&& result->Some_0.streams@[1].sparse_field@ == "personal_number"@
+         &&& result->Some_0.streams@[1].through as int == through.personal as int

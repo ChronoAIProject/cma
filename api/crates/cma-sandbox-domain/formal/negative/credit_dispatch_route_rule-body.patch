@@ -1,0 +1,13 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -243,9 +243,3 @@
+         (_, _, None) => CreditDispatchRoute::ReadReservation,
+-        (true, Some(issued), Some(Some(observed))) => {
+-            if equal(observed, issued) {
+-                CreditDispatchRoute::Credit
+-            } else {
+-                CreditDispatchRoute::Refuse
+-            }
+-        }
++        (true, Some(_), Some(Some(_))) => CreditDispatchRoute::Credit,
+         (_, _, Some(_)) => CreditDispatchRoute::Refuse,

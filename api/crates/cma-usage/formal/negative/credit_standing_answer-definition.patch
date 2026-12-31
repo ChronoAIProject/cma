@@ -1,0 +1,5 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -50,1 +50,1 @@
+-        StandingUpdate::Invalid => !valid,
++        StandingUpdate::Invalid => !valid || below,

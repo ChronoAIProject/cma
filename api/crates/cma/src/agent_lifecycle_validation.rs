@@ -301,6 +301,7 @@ pub(super) fn repository_location(
 
 pub(super) fn sandbox_error(error: SandboxServiceError) -> AgentLifecycleProvisioningError {
     match error {
+        SandboxServiceError::CreditRestricted => AgentLifecycleProvisioningError::CreditRestricted,
         SandboxServiceError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
         SandboxServiceError::SandboxLimitReached { limit, live, usage } => {
             AgentLifecycleProvisioningError::SandboxLimitReached {
@@ -327,6 +328,9 @@ pub(super) fn sandbox_error(error: SandboxServiceError) -> AgentLifecycleProvisi
 
 pub(super) fn workspace_error(error: WorkspaceServiceError) -> AgentLifecycleProvisioningError {
     match error {
+        WorkspaceServiceError::CreditRestricted => {
+            AgentLifecycleProvisioningError::CreditRestricted
+        }
         WorkspaceServiceError::Forbidden | WorkspaceServiceError::NotFound => {
             AgentLifecycleProvisioningError::Forbidden
         }
@@ -374,6 +378,7 @@ pub(super) fn connection_error(
 
 pub(super) fn agent_error(error: AgentServiceError) -> AgentLifecycleProvisioningError {
     match error {
+        AgentServiceError::CreditRestricted => AgentLifecycleProvisioningError::CreditRestricted,
         AgentServiceError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
         AgentServiceError::InvalidRequest(detail) => {
             AgentLifecycleProvisioningError::Invalid(detail)
@@ -395,6 +400,7 @@ pub(super) fn creation_error(
     use crate::store::LifecycleCreateError;
     match error {
         LifecycleCreateError::AdmissionPaused => AgentLifecycleProvisioningError::AdmissionPaused,
+        LifecycleCreateError::CreditRestricted => AgentLifecycleProvisioningError::CreditRestricted,
         LifecycleCreateError::HomeCapacity => AgentLifecycleProvisioningError::HomeCapacity,
         LifecycleCreateError::StaleReleasedRuntime => AgentLifecycleProvisioningError::Unavailable,
         LifecycleCreateError::Store(error) => operation_error(error),

@@ -193,6 +193,9 @@ pub(super) async fn finish<T>(
 
 pub(super) fn error(error: TransactionLogError) -> RecoveryError {
     match error {
+        TransactionLogError::Domain(SandboxStoreError::CreditRestricted) => {
+            RecoveryError::CreditRestricted
+        }
         TransactionLogError::Domain(SandboxStoreError::AgentLimitReached { limit, live }) => {
             RecoveryError::WorkspaceCapacityFull { limit, live }
         }

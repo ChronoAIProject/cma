@@ -1,0 +1,7 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -404,3 +404,3 @@
+         upsert: true,
+-        insert_only: "$setOnInsert",
++        insert_only: "$set",
+     })

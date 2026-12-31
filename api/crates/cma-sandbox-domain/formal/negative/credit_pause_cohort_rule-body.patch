@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -279,3 +279,3 @@
+             }
+-            return CreditPauseCohort::Pending;
++            return CreditPauseCohort::Ready;
+         }

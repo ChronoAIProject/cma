@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn fresh_credit_lookup_rule<T, E>(lookup: &Result<Option<T>, E>, result: bool) -> bool {
+-    result <==> (lookup is Ok && lookup->Ok_0 is None)
++    result <==> (lookup is Ok)
+ }

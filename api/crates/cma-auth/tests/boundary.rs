@@ -7,6 +7,9 @@ mod account_access;
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
 
+#[path = "boundary/credit_hint.rs"]
+mod credit_hint;
+
 #[path = "boundary/owner_renewal.rs"]
 mod owner_renewal;
 
@@ -703,3 +706,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
         assert_eq!(decode_prefill_bytes(invalid), None);
     }
 }
+
+#[path = "boundary/notification_credential.rs"]
+mod notification_credential;

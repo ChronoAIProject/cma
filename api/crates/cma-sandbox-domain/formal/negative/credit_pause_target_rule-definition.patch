@@ -1,0 +1,8 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -37,4 +37,3 @@
+     accepted <==> (observed matches Some(sandbox)
+-        && (sandbox.payer@, sandbox.sandbox@, sandbox.created_at@)
+-            == (target.payer@, target.sandbox@, target.created_at@)
++        && (sandbox.sandbox@, sandbox.created_at@) == (target.sandbox@, target.created_at@)
+         && sandbox.status is Active && sandbox.retired_at.is_none()

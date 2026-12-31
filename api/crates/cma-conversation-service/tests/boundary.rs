@@ -354,6 +354,24 @@ fn media_upload_receipt_renders_the_exact_stored_path() {
 }
 
 #[test]
+fn credit_route_preserves_reader_result() {
+    use cma_conversation_service::execution_policy::{credit_authority_route, CreditAuthority};
+
+    assert_eq!(
+        credit_authority_route::<u32, &str>(Err("stale reservation")),
+        CreditAuthority::Refuse("stale reservation")
+    );
+    assert_eq!(
+        credit_authority_route::<u32, &str>(Ok(None)),
+        CreditAuthority::Ordinary
+    );
+    assert_eq!(
+        credit_authority_route::<u32, &str>(Ok(Some(42))),
+        CreditAuthority::Execute(42)
+    );
+}
+
+#[test]
 fn command_fast_paths_keep_exact_authority_and_queue_window() {
     use cma_conversation_service::execution_policy::*;
 

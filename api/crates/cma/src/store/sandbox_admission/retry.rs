@@ -63,6 +63,18 @@ impl MongoSandboxStore {
     {
         admission.validate()?;
         let started = tokio::time::Instant::now();
+        let credit = if self.credit_standing().is_some()
+            && !matches!(durable_replay(self, &admission).await, Ok(Some(_)))
+        {
+            // A preflight failure must not override a receipt that commits
+            // between the replay probe and the session read.
+            self.credit_preflight(&admission.sandbox.owner, CreditStart::Ordinary)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let mut last_transient = None;
         let mut failures = 0;
         let mut prepared_lease_waits = 0_u32;
@@ -101,6 +113,7 @@ impl MongoSandboxStore {
                 wait_for_lease,
                 failures > 0,
                 catalogue,
+                credit.as_ref(),
             )
             .await
             {
@@ -277,6 +290,7 @@ fn apply_attempt<'a, F>(
     wait_for_prepared_lease: bool,
     retrying: bool,
     catalogue: bool,
+    credit: Option<&'a CreditPreflight>,
 ) -> BoxFuture<'a, Result<AdmissionReceipt, AdmissionError>>
 where
     F: Fn() -> String + Sync,
@@ -290,6 +304,7 @@ where
         wait_for_prepared_lease,
         retrying,
         catalogue,
+        credit,
     ))
 }
 

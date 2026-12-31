@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -488,3 +488,3 @@
+ pub fn withdraw_key_fields<'a>(actor: &'a str, key: &'a str) -> (&'static str, &'a str, &'a str) {
+-    ("withdraw", actor, key)
++    ("send", actor, key)
+ }

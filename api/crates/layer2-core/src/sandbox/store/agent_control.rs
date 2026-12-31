@@ -72,6 +72,8 @@ pub enum AgentControlResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentControlStoreError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("agent not found")]
     NotFound,
     #[error("agent status does not permit the requested control operation: {status:?}")]

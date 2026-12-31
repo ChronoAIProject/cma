@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -723,3 +723,3 @@
+     match deadline {
+-        Some(at) => Ok(at),
++        Some(_) => Ok(0),
+         None => Err(SendError::Invalid),

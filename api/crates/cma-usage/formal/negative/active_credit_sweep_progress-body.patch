@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -59,3 +59,3 @@
+ pub fn credit_sweep_progress(progress: CreditPauseProgress) -> bool {
+-    !matches!(progress, CreditPauseProgress::StandingUnconfirmed)
++    matches!(progress, CreditPauseProgress::StandingUnconfirmed)
+ }

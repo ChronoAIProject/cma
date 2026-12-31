@@ -4,6 +4,16 @@
     {
       "caller": "cma_api_rest",
       "caller_kind": "lib",
+      "alias": "cma_notifications",
+      "package": "cma-notifications",
+      "version": "0.1.0",
+      "library": "cma_notifications",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_api_rest",
+      "caller_kind": "lib",
       "alias": "cma_types",
       "package": "cma-types",
       "version": "0.1.0",

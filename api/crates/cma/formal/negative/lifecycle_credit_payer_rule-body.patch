@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -46,5 +46,5 @@
+ pub fn lifecycle_credit_payer<P, O>(parent: Option<P>, owner: O) -> LifecycleCreditPayer<P, O> {
+     match parent {
+-        Some(parent) => LifecycleCreditPayer::Parent(parent),
++        Some(_) => LifecycleCreditPayer::Owner(owner),
+         None => LifecycleCreditPayer::Owner(owner),
+     }

@@ -3,6 +3,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_operation_spec.rs");
 
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,0 +1,7 @@
+--- a/src/rest/notifications.rs
++++ b/src/rest/notifications.rs
+@@ -420,3 +420,3 @@
+     match value {
+-        AudienceBody::Direct(subject) => AdminAudience::Direct(subject),
++        AudienceBody::Direct(_) => AdminAudience::Broadcast,
+         AudienceBody::Broadcast => AdminAudience::Broadcast,

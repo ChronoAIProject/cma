@@ -17,6 +17,7 @@ pub(super) async fn apply(
     sandbox: &Sandbox,
     event_at: &str,
     event: &SandboxEventKind,
+    credit: Option<&CreditPreflight>,
 ) -> Result<Receipt, ApplyError> {
     let next = expected_revision
         .checked_add(1)
@@ -73,7 +74,7 @@ pub(super) async fn apply(
         }
     }
     let revival_receipt =
-        command_revival::fence(store, session, revival.0, sandbox, event_at, event).await?;
+        command_revival::fence(store, session, revival.0, sandbox, event_at, event, credit).await?;
     current
         .validate_service_access_transaction(sandbox, event, event_at)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
@@ -178,6 +179,11 @@ pub(super) async fn apply(
             &mut fields,
         )
         .await?;
+        store
+            .check_fresh_runtime_credit(session, &current, credit)
+            .await
+            .map_err(ApplyError::Driver)?
+            .map_err(ApplyError::Domain)?;
         Some(LaunchRepairReceipt::capture(&fields).map_err(ApplyError::Domain)?)
     } else {
         None

@@ -47,7 +47,8 @@ export function useAgentController(
   const [, setRequestRevision] = useState(0);
   const preparationHint = useRef<(() => void) | undefined>(undefined);
   const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const [actionError, setActionError, recoverInputError, creditRecoveryPage] =
+    useAgentActionError();
   const actionAbortRef = useRef<AbortController | undefined>(undefined);
   const actionKindRef = useRef<AgentCommand | undefined>(undefined);
   const settleStop = useCallback(
@@ -418,6 +419,7 @@ export function useAgentController(
         ? 'stopping'
         : controlStatus.stopRequest,
     actionError: actionError ?? streamError,
+    creditRecoveryPage,
     streamError,
     reload,
     refreshDetail,

@@ -66,30 +66,38 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
     }
     // Only guarded dispatches check the active turn inside the ordered writer.
     // A prior epoch's queued frames are also refused by the runtime writer.
-    let audit = store
-        .command_authorization_audits
-        .find_one(doc! {
-            "command_id": dispatch.claim.command_id.as_str(),
-            "record.effect.kind": "dispatch",
-        })
-        .session(&mut *session)
-        .await?
-        .ok_or(Conflict)?;
-    let audit = audit::read(&audit)?;
-    if audit.effect
-        != (CommandAuthorizationEffect::Dispatch {
-            dispatch: dispatch.clone(),
-        })
-        || audit.agent_id != agent.id
-        || audit.owner != command.receipt.envelope.owner
-        || audit.actor != command.receipt.envelope.actor
-        || audit.source != command.receipt.envelope.source
-        || audit.credential_authority != command.receipt.envelope.authorization
-        || audit.command_revision > command.revision
-        || audit.command_kind != operation.intent.kind()
-        || audit.resources[0].sandbox_id != agent.sandbox_id
-    {
-        return Err(Conflict.into());
+    if let Some(credit) = targeted_control::retained_credit_stop(&row, &command)? {
+        // The credit-only marker binds this dispatch to the reservation on
+        // the original write session. The native writer rechecks it again.
+        if credit.target.sandbox != agent.sandbox_id || credit.payer != agent.owner {
+            return Err(Conflict.into());
+        }
+    } else {
+        let audit = store
+            .command_authorization_audits
+            .find_one(doc! {
+                "command_id": dispatch.claim.command_id.as_str(),
+                "record.effect.kind": "dispatch",
+            })
+            .session(&mut *session)
+            .await?
+            .ok_or(Conflict)?;
+        let audit = audit::read(&audit)?;
+        if audit.effect
+            != (CommandAuthorizationEffect::Dispatch {
+                dispatch: dispatch.clone(),
+            })
+            || audit.agent_id != agent.id
+            || audit.owner != command.receipt.envelope.owner
+            || audit.actor != command.receipt.envelope.actor
+            || audit.source != command.receipt.envelope.source
+            || audit.credential_authority != command.receipt.envelope.authorization
+            || audit.command_revision > command.revision
+            || audit.command_kind != operation.intent.kind()
+            || audit.resources[0].sandbox_id != agent.sandbox_id
+        {
+            return Err(Conflict.into());
+        }
     }
     let agent_row = store
         .agents

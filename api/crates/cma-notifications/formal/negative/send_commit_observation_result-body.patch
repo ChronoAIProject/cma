@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -845,3 +845,3 @@
+         CommitResolution::Retry(_) => SendObservation::ConfirmedRetry,
+-        CommitResolution::Unknown(_) => SendObservation::UnknownCommit,
++        CommitResolution::Unknown(_) => SendObservation::ConfirmedRetry,
+         CommitResolution::Failed(_) => SendObservation::FailedCommit,

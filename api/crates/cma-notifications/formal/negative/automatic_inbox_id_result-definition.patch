@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -211,3 +211,3 @@
+ ) -> bool {
+-    result == (encoded_len <= 2048 && match canonical {
++    result ==> (encoded_len <= 2048 && match canonical {
+         Some(id) => id@ == supplied@,

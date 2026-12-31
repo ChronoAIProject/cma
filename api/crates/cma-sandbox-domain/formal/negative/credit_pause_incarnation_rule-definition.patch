@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    accepted <==> ((observed.payer@, observed.sandbox@, observed.created_at@, observed.generation_high_water)
++    accepted ==> ((observed.payer@, observed.sandbox@, observed.created_at@, observed.generation_high_water)
+         == (target.payer@, target.sandbox@, target.created_at@, target.generation)

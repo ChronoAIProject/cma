@@ -8,6 +8,7 @@ pub mod audit;
 mod authority;
 pub mod binding;
 mod context;
+pub mod credit_interrupt;
 pub mod deferred_standing;
 pub mod execution_erasure;
 pub mod execution_records;

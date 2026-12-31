@@ -3,6 +3,11 @@ use vstd::prelude::*;
 
 verus! {
 
+fn check_skip_periodic_checkpoint(status: Option<&str>, expiry: Option<u64>, now: u64) {
+    let skip = skip_periodic_checkpoint(status, expiry, now);
+    assert(skip == (status matches Some(value) && value@ == "active"@ && (expiry matches Some(end) && end > now))); // checks skip_periodic_checkpoint_rule with check_skip_periodic_checkpoint in checkpoint_sweep::only_a_covered_active_owner_skips_the_periodic_checkpoint
+}
+
 fn check_checkpoint_step(error: u64, before: u64) {
     let mut counts = CheckpointConflicts {
         attempts_exhausted: before, identity_mismatch: 2, state_write_miss: 3,

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts.rs
++++ b/src/owner_pause/episode_receipts.rs
+@@ -80,3 +80,3 @@
+ pub fn credit_episode_expectations_complete(remaining: usize) -> bool {
+-    remaining == 0
++    remaining <= 1
+ }

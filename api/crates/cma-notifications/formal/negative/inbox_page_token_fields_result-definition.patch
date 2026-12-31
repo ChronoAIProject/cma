@@ -1,0 +1,6 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -204,3 +204,2 @@
+     &&& result.administrator == snapshot.positions.administrator
+-    &&& result.personal == snapshot.positions.personal
+     &&& result.before == before

@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -315,3 +315,3 @@
+ pub fn inbox_token_length_allowed(bytes: usize) -> bool {
+-    bytes <= 4096
++    bytes < 4096
+ }

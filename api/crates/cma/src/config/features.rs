@@ -4,6 +4,8 @@ pub(crate) use cma_agent_manager::config::features::{FeatureFlags, ManagedMachin
 pub(super) use cma_agent_manager::config::{features::flag, home_backup};
 
 #[cfg(test)]
+mod notification_tests;
+#[cfg(test)]
 #[path = "admission_control_tests.rs"]
 mod admission_control_tests;
 #[cfg(test)]

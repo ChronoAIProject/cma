@@ -1,0 +1,7 @@
+--- a/src/auth/notification_credential_spec.rs
++++ b/src/auth/notification_credential_spec.rs
+@@ -13,3 +13,3 @@
+         Some(NotificationRequest::Write) => can_write,
+-        None => !can_read && !can_write,
++        None => !can_read,
+     }

@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -99,4 +99,4 @@
+ pub open spec fn message_text_result(text: &str, result: bool) -> bool {
+-    result == (vstd::utf8::encode_utf8(text@).len() <= 2048
+-        && message_nonblank(text@, text@.len() as int) && !message_has_nul(text@, text@.len() as int))
++    (vstd::utf8::encode_utf8(text@).len() <= 2048
++        && message_nonblank(text@, text@.len() as int) && !message_has_nul(text@, text@.len() as int)) ==> result
+ }

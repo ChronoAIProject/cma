@@ -49,7 +49,7 @@ pub async fn attach_subject(
     response
 }
 
-// formal: open — Preserve dispatch, refusal priority and final identity rechecks across providers and route projection. | auth_request_dispatch
+// formal: open — Preserve dispatch, refusal priority and final identity rechecks across providers and route projection. | auth_request_dispatch | auth::notification_credential::notification_request | auth::notification_credential::notification_credential_plan
 async fn attach_subject_inner(
     State(auth): State<Arc<AuthState>>,
     mut request: axum::extract::Request,
@@ -128,6 +128,7 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
+    let mut notification_browser_proof = None;
     let browser_command = post_auth::is_response_command_route(
         request.method(),
         request
@@ -136,6 +137,21 @@ async fn attach_subject_inner(
             .map(|path| path.as_str()),
     );
     let capture_relay = ambient_routes::capture_relay(&request);
+    let notification = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .and_then(|path| {
+            super::notification_credential::notification_request(
+                request.method().as_str(),
+                path.as_str(),
+            )
+        });
+    let promote_browser_read = capture_relay || lookup || browser_command;
+    let capture_browser = if promote_browser_read {
+        Some(&mut browser_proof)
+    } else {
+        notification.map(|_| &mut notification_browser_proof)
+    };
     // Submissions and reads share issuer capacity. Interrupt, stop and queue
     // controls keep their immediate path, including an expedited shared check.
     let bearer_use = if request.uri().path() == "/auth/session" {
@@ -188,7 +204,8 @@ async fn attach_subject_inner(
         request.headers(),
         personal_inventory,
         ambient_routes::approval_target(&request).map(|_| &mut approval),
-        (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
+        capture_browser,
+        promote_browser_read,
         lookup
             || (matches!(request.method().as_str(), "GET" | "HEAD")
                 && request.uri().path() == super::service_authorization::START_PATH),
@@ -291,6 +308,26 @@ async fn attach_subject_inner(
             post_auth.api_bearer_custody,
         );
         let context = auth.resource_request_context(&resolved);
+        if let Some(operation) = notification {
+            match ambient_routes::notification_credential(
+                &auth,
+                auth.permits_browser_origin(request.headers()),
+                operation,
+                &resolved,
+                &context,
+                verified_proxy,
+                owner_session.as_ref(),
+                notification_browser_proof.as_ref(),
+            )
+            .await
+            {
+                Ok(Some(evidence)) => {
+                    request.extensions_mut().insert(evidence);
+                }
+                Ok(None) => {}
+                Err(status) => return status.into_response(),
+            }
+        }
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {

@@ -1,0 +1,5 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -108,1 +108,1 @@
+-        highest_revision: before.highest_revision.max(revision),
++        highest_revision: before.highest_revision.min(revision),

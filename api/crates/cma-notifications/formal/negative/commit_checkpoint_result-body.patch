@@ -1,0 +1,9 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -361,5 +361,5 @@
+     time: Option<Time>,
+ ) -> Result<Time, &'static str> {
+-    if unpublished && !checkpoint_exists {
++    if !unpublished && !checkpoint_exists {
+         return Err("notification commit history has no retained start boundary");
+     }

@@ -3,10 +3,10 @@ use super::{
     account_notices, activity_audit_index, activity_indexes, activity_page_index,
     agent_log_active_proofs, agent_log_segments, agent_log_source_keys, agent_owner_index,
     binding_collections, binding_indexes, collection_indexes, command_cohort_index,
-    command_review_index, guild_events, guild_launch, guild_launch_marks, guild_registrations,
-    guild_runs, guild_shares, legacy_answer_proofs, measured_batches, measured_custody,
-    measured_index, opening_index, runtime_switches, sandbox_usage_capture, turn_policy_index,
-    usage_projections, Result,
+    command_review_index, credit_standing, guild_events, guild_launch, guild_launch_marks,
+    guild_registrations, guild_runs, guild_shares, legacy_answer_proofs, measured_batches,
+    measured_custody, measured_index, opening_index, runtime_switches, sandbox_usage_capture,
+    turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -29,6 +29,7 @@ pub(super) enum Step {
     GuildLaunch,
     GuildLaunchMarks,
     AccountNotices,
+    CreditStanding,
     GuildEvents,
     GuildRegistrations,
     GuildRuns,
@@ -46,13 +47,14 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 29] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
         Self::GuildShares,
         Self::GuildLaunch,
         Self::GuildLaunchMarks,
         Self::AccountNotices,
+        Self::CreditStanding,
         Self::GuildEvents,
         Self::GuildRegistrations,
         Self::GuildRuns,
@@ -111,6 +113,7 @@ impl Step {
             Self::GuildLaunch => guild_launch::ID,
             Self::GuildLaunchMarks => guild_launch_marks::ID,
             Self::AccountNotices => account_notices::ID,
+            Self::CreditStanding => credit_standing::ID,
             Self::GuildEvents => guild_events::ID,
             Self::GuildRegistrations => guild_registrations::ID,
             Self::GuildRuns => guild_runs::ID,
@@ -144,6 +147,7 @@ impl Step {
             Self::GuildLaunch => guild_launch::checksum(),
             Self::GuildLaunchMarks => guild_launch_marks::checksum(),
             Self::AccountNotices => account_notices::checksum(),
+            Self::CreditStanding => credit_standing::checksum(),
             Self::GuildEvents => guild_events::checksum(),
             Self::GuildRegistrations => guild_registrations::checksum(),
             Self::GuildRuns => guild_runs::checksum(),
@@ -164,6 +168,9 @@ impl Step {
             }
             Self::AccountNotices => {
                 "add the account disable notice collection, two query indexes and one expiry index"
+            }
+            Self::CreditStanding => {
+                "add the account credit standing collection and three query indexes"
             }
             Self::GuildEvents => "add the Guild event collection and one expiry index",
             Self::GuildRegistrations => {
@@ -190,6 +197,7 @@ impl Step {
             Self::GuildLaunch => guild_launch::INDEX_COUNT,
             Self::GuildLaunchMarks => guild_launch_marks::INDEX_COUNT,
             Self::AccountNotices => account_notices::INDEX_COUNT,
+            Self::CreditStanding => credit_standing::INDEX_COUNT,
             Self::GuildEvents => guild_events::INDEX_COUNT,
             Self::GuildRegistrations => guild_registrations::INDEX_COUNT,
             Self::GuildRuns => guild_runs::INDEX_COUNT,
@@ -224,6 +232,7 @@ impl Step {
             Self::GuildLaunch => &guild_launch::COLLECTIONS,
             Self::GuildLaunchMarks => &[guild_launch_marks::COLLECTION],
             Self::AccountNotices => &[account_notices::COLLECTION],
+            Self::CreditStanding => &[credit_standing::COLLECTION],
             Self::GuildEvents => &[guild_events::COLLECTION],
             Self::GuildRegistrations => &[guild_registrations::COLLECTION],
             Self::GuildRuns => &[guild_runs::COLLECTION],
@@ -267,6 +276,7 @@ impl Step {
             | Self::GuildLaunch
             | Self::GuildLaunchMarks
             | Self::AccountNotices
+            | Self::CreditStanding
             | Self::GuildEvents
             | Self::GuildRegistrations
             | Self::GuildRuns
@@ -300,6 +310,7 @@ impl Step {
             Self::GuildLaunch => guild_launch::inspect(database).await,
             Self::GuildLaunchMarks => guild_launch_marks::inspect(database).await,
             Self::AccountNotices => account_notices::inspect(database).await,
+            Self::CreditStanding => credit_standing::inspect(database).await,
             Self::GuildEvents => guild_events::inspect(database).await,
             Self::GuildRegistrations => guild_registrations::inspect(database).await,
             Self::GuildRuns => guild_runs::inspect(database).await,
@@ -375,6 +386,9 @@ impl Step {
             }
             Self::AccountNotices if collection == account_notices::COLLECTION => {
                 account_notices::create(database, index).await
+            }
+            Self::CreditStanding if collection == credit_standing::COLLECTION => {
+                credit_standing::create(database, index).await
             }
             Self::GuildEvents if collection == guild_events::COLLECTION => {
                 guild_events::create(database, index).await

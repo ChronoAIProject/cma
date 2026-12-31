@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -13,3 +13,3 @@
+ pub fn credit_pause_action_allowed(action: &CreditStopAction) -> bool {
+-    matches!(action, CreditStopAction::Pause)
++    matches!(action, CreditStopAction::Interrupt { .. })
+ }
