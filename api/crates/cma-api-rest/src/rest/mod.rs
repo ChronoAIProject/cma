@@ -115,6 +115,7 @@ pub use desktop::{
 mod documents;
 pub use documents::documents_router;
 pub mod create_refusal;
+pub use crate::notifications;
 mod embed;
 #[cfg(test)]
 mod embed_tests;

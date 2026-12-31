@@ -27,6 +27,9 @@ use utoipa::ToSchema;
 
 use crate::AuthenticatedCaller;
 
+#[path = "notifications/inbox.rs"]
+pub mod inbox;
+
 use crate::rest::{
     problem_document, problem_response, BodyProblem, IdempotencyKey, ProblemDocument,
 };
