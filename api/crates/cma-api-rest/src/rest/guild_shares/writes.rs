@@ -15,7 +15,6 @@ fn changed(result: Result<layer2_core::guild_shares::GuildShare, GuildShareError
 
 /// Share one of the caller's Agents with a Guild workspace. Repeating the
 /// request returns the share that already exists and changes nothing.
-// formal: core — Forward the decoded targets and original caller and use the service's proved reply projection. | guild_permission_rules::guild_mutation_reply
 #[utoipa::path(post, path = "/api/v1/guild-shares", tag = "guild shares",
     request_body = CreateGuildShareRequest,
     responses((status = 201, description = "Share created", body = GuildShareView),
@@ -29,6 +28,7 @@ fn changed(result: Result<layer2_core::guild_shares::GuildShare, GuildShareError
         (status = 415, description = "JSON content type required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "JSON does not match the command", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild shares are disabled or their storage is unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: core — Forward the decoded targets and original caller and use the service's proved reply projection. | guild_permission_rules::guild_mutation_reply
 pub(crate) async fn create(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -50,7 +50,6 @@ pub(crate) async fn create(
 }
 
 /// Stop sharing. The share keeps its id and can be restored.
-// formal: no decision — Forward the original caller, share ID and decoded version to cancellation.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/cancel", tag = "guild shares",
     params(("id" = String, Path)), request_body = GuildShareVersionRequest,
     responses((status = 200, body = GuildShareView),
@@ -63,6 +62,7 @@ pub(crate) async fn create(
         (status = 415, description = "JSON content type required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "JSON does not match the command", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: no decision — Forward the original caller, share ID and decoded version to cancellation.
 pub(crate) async fn cancel(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -81,7 +81,6 @@ pub(crate) async fn cancel(
 }
 
 /// Share the same Agent with the same workspace again under the same id.
-// formal: no decision — Forward the original caller, share ID and decoded version to restoration.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/restore", tag = "guild shares",
     params(("id" = String, Path)), request_body = GuildShareVersionRequest,
     responses((status = 200, body = GuildShareView),
@@ -94,6 +93,7 @@ pub(crate) async fn cancel(
         (status = 415, description = "JSON content type required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "JSON does not match the command", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild shares are disabled or their storage is unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: no decision — Forward the original caller, share ID and decoded version to restoration.
 pub(crate) async fn restore(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -112,7 +112,6 @@ pub(crate) async fn restore(
 }
 
 /// Declare that another of the caller's Agents continues the shared one.
-// formal: no decision — Forward the original caller, share ID and decoded version and Agent to replacement.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/replace-agent", tag = "guild shares",
     params(("id" = String, Path)), request_body = ReplaceGuildShareAgentRequest,
     responses((status = 200, body = GuildShareView),
@@ -125,6 +124,7 @@ pub(crate) async fn restore(
         (status = 415, description = "JSON content type required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "JSON does not match the command", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild shares are disabled or their storage is unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: no decision — Forward the original caller, share ID and decoded version and Agent to replacement.
 pub(crate) async fn replace_agent(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

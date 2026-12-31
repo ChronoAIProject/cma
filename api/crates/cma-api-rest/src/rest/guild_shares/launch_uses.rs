@@ -83,7 +83,6 @@ pub(crate) struct GuildLaunchUsePage {
 /// List the runs Guild asked for under one launch grant of the caller's
 /// share, in use id order. Each carries its own times. A run that has just
 /// finished may read as `started` for a few seconds.
-// formal: core — Forward the caller, share, grant and cursor, then apply the proved default and next cursor position. | guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses", tag = "guild shares",
     params(("id" = String, Path), ("grant_id" = String, Path),
         ("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
@@ -94,6 +93,7 @@ pub(crate) struct GuildLaunchUsePage {
         (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share or grant for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: core — Forward the caller, share, grant and cursor, then apply the proved default and next cursor position. | guild_permission_rules::guild_next_cursor_index
 pub(crate) async fn list(
     State(service): State<Arc<GuildLaunchGrantService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

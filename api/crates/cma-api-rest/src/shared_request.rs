@@ -3,11 +3,14 @@ use axum::{http::StatusCode, response::Response};
 /// Return whether the caller requested a specific Prefer token.
 // formal: core — Decode each ASCII field from HeaderMap and test complete tokens. | preference::prefer_field_matches
 pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> bool {
-    headers.get_all("prefer").iter().any(|value| {
-        value
-            .to_str()
-            .is_ok_and(|field| crate::prefer_field_matches(field.as_bytes(), requested.as_bytes()))
-    })
+    for value in headers.get_all("prefer").iter() {
+        if let Ok(field) = value.to_str() {
+            if crate::prefer_field_matches(field.as_bytes(), requested.as_bytes()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Return whether the caller requested retained tool exit codes.

@@ -14,7 +14,6 @@ pub(crate) struct PageParams {
 }
 
 /// List the caller's Guild shares in every state, in share id order.
-// formal: core — Use the original caller and cursor, then apply the proved default and exact next cursor position. | guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares", tag = "guild shares",
     params(("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
         ("cursor" = Option<String>, Query, description = "`next` of the previous page")),
@@ -23,6 +22,7 @@ pub(crate) struct PageParams {
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: core — Use the original caller and cursor, then apply the proved default and exact next cursor position. | guild_permission_rules::guild_next_cursor_index
 pub(crate) async fn list(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -42,7 +42,6 @@ pub(crate) async fn list(
 }
 
 /// Read one of the caller's Guild shares.
-// formal: no decision — Forward the original caller and share ID and render the service's result.
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}", tag = "guild shares",
     params(("id" = String, Path)),
     responses((status = 200, body = GuildShareView),
@@ -50,6 +49,7 @@ pub(crate) async fn list(
         (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: no decision — Forward the original caller and share ID and render the service's result.
 pub(crate) async fn read(
     State(service): State<Arc<GuildShareService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

@@ -195,7 +195,6 @@ impl IntoResponse for GuildLaunchProblem {
 
 /// List every launch grant of one of the caller's Guild shares, newest
 /// first, ended ones included. Daily counts follow the UTC day.
-// formal: core — Forward the exact caller, share and cursor and apply the proved page length rule. | guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
@@ -206,6 +205,7 @@ impl IntoResponse for GuildLaunchProblem {
         (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: core — Forward the exact caller, share and cursor and apply the proved page length rule. | guild_permission_rules::guild_next_cursor_index
 pub(crate) async fn list(
     State(service): State<Arc<GuildLaunchGrantService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -233,7 +233,6 @@ pub(crate) async fn list(
 /// Let Guild start the shared Agent until `expires_at`, at most 30 days
 /// ahead. A share holds one active grant. Repeating the request key returns
 /// the grant it created as it stands and never gives a new one.
-// formal: core — Apply the proved key-before-body refusal order and render the service's proved reply. | guild_permission_rules::guild_launch_input
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("Idempotency-Key" = String, Header, description = "Names this decision; 1 to 255 visible ASCII bytes")),
@@ -249,6 +248,7 @@ pub(crate) async fn list(
         (status = 415, description = "JSON content type required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "JSON does not match the command, or asks for a grant that cannot be given", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild launches are disabled, their limits are not configured, or storage is unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: core — Apply the proved key-before-body refusal order and render the service's proved reply. | guild_permission_rules::guild_launch_input
 pub(crate) async fn grant(
     State(service): State<Arc<GuildLaunchGrantService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -279,7 +279,6 @@ pub(crate) async fn grant(
 
 /// End a launch grant now. It needs no version, and repeating it returns the
 /// grant as it stands.
-// formal: no decision — Forward the caller and both route identifiers and render the original service result.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke", tag = "guild shares",
     params(("id" = String, Path), ("grant_id" = String, Path)),
     responses((status = 200, body = GuildLaunchGrantView),
@@ -287,6 +286,7 @@ pub(crate) async fn grant(
         (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share or grant for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
+// formal: no decision — Forward the caller and both route identifiers and render the original service result.
 pub(crate) async fn revoke(
     State(service): State<Arc<GuildLaunchGrantService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
