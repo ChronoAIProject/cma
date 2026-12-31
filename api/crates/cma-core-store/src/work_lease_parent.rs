@@ -7,8 +7,12 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use crate::{sandbox_storage::signed, DOCUMENT_SCHEMA_VERSION};
+use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+use rules::parent_renewal_allowed;
+
+// formal: core — Fence the exact ordinary renewal parent in the caller transaction. | BSON decoder and MongoDB session | Preserve the original cold-create refusal before decode, parent state, signed filter, publication guards and update acknowledgment. | parent_renewal_allowed, parent_fence_documents, cas_matched_one
 pub async fn fence_parent_transaction<E>(
     rows: &Collection<Document>,
     claimed: &Workspace,
@@ -29,32 +33,43 @@ where
         return Ok(false);
     }
     let parent = read_sandbox(&parent)?;
-    if parent.owner != claimed.owner
-        || parent.retirement_archive_pending()
-        || parent.lifecycle.checkpoint_capture.is_some()
-        || parent.status == SandboxStatus::Rotating
-        || parent.defers_lifecycle_workspace(claimed)
-    {
+    if !parent_renewal_allowed(
+        parent.owner.as_str(),
+        claimed.owner.as_str(),
+        parent.retirement_archive_pending(),
+        parent.lifecycle.checkpoint_capture.is_some(),
+        parent.status == SandboxStatus::Rotating,
+        parent.defers_lifecycle_workspace(claimed),
+    ) {
         return Ok(false);
     }
+    let id = parent.id.as_str();
+    let (filter, update) = parent_fence_documents(id, parent.revision)?;
     let locked = rows
-        .update_one(
-            constrain_filter(
-                doc! {
-                    "_id":parent.id.as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                    "revision":signed(parent.revision,"renewal parent revision")
-                        .map_err(|_| SandboxStoreError::Conflict)?,
-                    "$or":[{"runtime_writer_claim_fence":{"$exists":false}},
-                        {"runtime_writer_claim_fence":{"$type":"long","$lt":i64::MAX}}],
-                },
-                parent.id.as_str(),
-            )?,
-            doc! {"$inc":{"runtime_writer_claim_fence":1_i64}},
-        )
+        .update_one(constrain_filter(filter, id)?, update)
         .session(&mut *session)
         .await?;
-    if locked.matched_count != 1 {
+    if !cas_matched_one(locked.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(true)
+}
+
+// formal: core — Encode the existing versioned parent increment and signed counter bound. | MongoDB BSON | Use the original revision conversion and a literal one-step increment. | cma_kit_mongo::integer::signed_value
+pub fn parent_fence_documents(
+    id: &str,
+    revision: u64,
+) -> Result<(Document, Document), SandboxStoreError> {
+    let revision =
+        signed(revision, "renewal parent revision").map_err(|_| SandboxStoreError::Conflict)?;
+    Ok((
+        doc! {
+            "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": revision,
+            "$or": [
+                {"runtime_writer_claim_fence": {"$exists": false}},
+                {"runtime_writer_claim_fence": {"$type": "long", "$lt": i64::MAX}},
+            ],
+        },
+        doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+    ))
 }

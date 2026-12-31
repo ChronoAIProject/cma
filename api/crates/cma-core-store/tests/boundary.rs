@@ -1221,3 +1221,5 @@ mod workspace_admission_retry;
 mod sealed_retirement_discovery;
 #[path = "boundary/snapshot_agent_projection.rs"]
 mod snapshot_agent_projection;
+#[path = "boundary/work_lease_parent.rs"]
+mod work_lease_parent;

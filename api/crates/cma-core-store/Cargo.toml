@@ -1440,3 +1440,14 @@ items = [
     "snapshot_agent_projection::rules::projection_text_matches",
     "snapshot_agent_projection::rules::projection_revision_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Fence the original Sandbox parent during ordinary Workspace lease renewal."
+items = [
+    "work_lease_parent",
+    "work_lease_parent::fence_parent_transaction",
+    "work_lease_parent::parent_fence_documents",
+    "work_lease_parent::rules",
+    "work_lease_parent::rules::parent_renewal_allowed",
+]
