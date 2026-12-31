@@ -16,9 +16,12 @@ use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
     OpExecPhase,
 };
-use layer2_core::sandbox::{
-    store::{AgentStartupClaim, SandboxStoreError},
-    WorktreeStatus,
+use layer2_core::{
+    sandbox::{
+        store::{AgentStartupClaim, SandboxStoreError},
+        WorktreeStatus,
+    },
+    SubjectId,
 };
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 use std::{
@@ -47,7 +50,7 @@ fn unopened() -> Unopened {
 /// The parents of this startup, after another owner took the Workspace.
 fn foreign(start: &Unopened) -> StartupHierarchy {
     let mut parents = start.start.parents();
-    parents.workspace.owner = "other".into();
+    parents.workspace.owner = SubjectId("other".into());
     parents
 }
 
@@ -243,7 +246,7 @@ fn a_startup_knows_its_parents_by_what_never_changes() {
     assert!(same(|_| {}));
     // An ordinary change of a parent leaves its identity.
     assert!(same(|held| held.sandbox.revision += 1));
-    assert!(same(|held| held.workspace.owner = "other".into()));
+    assert!(same(|held| held.workspace.owner = SubjectId("other".into())));
     assert!(same(|held| held.workspace.resolved_commit = None));
     let changes: [(&str, fn(&mut StartupHierarchy)); 13] = [
         ("Sandbox", |held| held.sandbox.id.0 = "other".into()),
@@ -337,11 +340,11 @@ async fn a_startup_is_refused_below_a_foreign_or_changed_workspace() {
     let kept = [
         Some(start.start.parents()),
         Some(changed(|held| {
-            held.workspace.owner = "other".into();
+            held.workspace.owner = SubjectId("other".into());
             held.worktree.revision += 1;
         })),
         Some(changed(|held| {
-            held.workspace.owner = "other".into();
+            held.workspace.owner = SubjectId("other".into());
             held.sandbox_fence = None;
         })),
         None,
@@ -464,7 +467,7 @@ async fn a_refusal_is_committed_only_while_it_is_current() {
         abort,
         ..Server::holds(&start.row)
     };
-    let many = || vec![foreign(&start); 6];
+    let many = || (0..6).map(|_| foreign(&start)).collect();
     let count = |commands: &Commands, name: &str| {
         let sent = names(commands);
         sent.iter().filter(|sent| *sent == name).count()
