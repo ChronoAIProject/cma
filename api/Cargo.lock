@@ -1088,6 +1088,7 @@ dependencies = [
  "futures-util",
  "layer2-core",
  "metrics",
+ "mongodb",
  "serde",
  "serde_json",
  "sha2 0.10.9",
