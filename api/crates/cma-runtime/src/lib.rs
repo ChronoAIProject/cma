@@ -37,3 +37,5 @@ pub mod desktop_admission_plan;
 pub mod writer_map_rules;
 #[path = "writer_control_relay_maps/selection.rs"]
 pub mod writer_map_selection;
+#[path = "writer_control_relay_maps/parser.rs"]
+pub mod writer_map_parser;

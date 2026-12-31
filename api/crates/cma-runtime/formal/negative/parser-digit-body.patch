@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -169,1 +169,1 @@
+-        Some(byte - b'0')
++        Some(byte - b'0' + 1)

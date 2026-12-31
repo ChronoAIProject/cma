@@ -1089,6 +1089,33 @@ items = [
     "writer_map_selection::WriterExecutableLayout::InterpreterFirst",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Parse exact Linux mapping identities, permissions and loader observations."
+items = [
+    "writer_map_parser",
+    "writer_map_parser::writer_mapping_line",
+    "writer_map_parser::writer_mapping_range",
+    "writer_map_parser::writer_mapping_perms",
+    "writer_map_parser::writer_backing_name",
+    "writer_map_parser::writer_mapping_content",
+    "writer_map_parser::writer_mapping_field",
+    "writer_map_parser::writer_mapping_body",
+    "writer_map_parser::writer_aux_layout",
+    "writer_map_parser::writer_aux_terminator",
+    "writer_map_parser::WriterAuxEntry",
+    "writer_map_parser::writer_aux_entry",
+    "writer_map_parser::writer_aux_loader",
+    "writer_map_parser::writer_device_projection",
+    "writer_map_parser::writer_digit",
+    "writer_map_parser::writer_number",
+    "writer_map_parser::writer_last_component",
+    "writer_map_parser::writer_library_path",
+    "writer_map_parser::WriterAuxEntry::Refuse",
+    "writer_map_parser::WriterAuxEntry::Keep",
+    "writer_map_parser::WriterAuxEntry::ReadLoader",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -46,1 +46,1 @@
+-    valid <==> (0 < pair <= bytes && bytes % pair == 0)
++    valid ==> (0 < pair <= bytes && bytes % pair == 0)

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -55,1 +55,1 @@
+-    &&& (action is ReadLoader) <==> key == 7 && previous is None
++    &&& (action is ReadLoader) ==> key == 7 && previous is None

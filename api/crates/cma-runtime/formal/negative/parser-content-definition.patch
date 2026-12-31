@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -27,1 +27,1 @@
+-    &&& forall|at: int| 0 <= at < offset ==> #[trigger] line@[at] == b' '
++    &&& forall|at: int| 0 <= at < offset ==> #[trigger] line@[at] == line@[at]

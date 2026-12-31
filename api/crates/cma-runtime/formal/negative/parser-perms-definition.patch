@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -17,1 +17,1 @@
+-    valid <==> (forall|index: int| 0 <= index < 4 ==> allowed[index].contains(#[trigger] path[index]))
++    valid ==> (forall|index: int| 0 <= index < 4 ==> allowed[index].contains(#[trigger] path[index]))

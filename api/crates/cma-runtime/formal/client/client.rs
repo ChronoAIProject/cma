@@ -13,6 +13,7 @@ mod observed_owner_client;
 mod desktop_admission_client;
 mod writer_map_rules_client;
 mod writer_map_selection_client;
+mod writer_map_parser_client;
 mod desktop_admission_plan_client;
 mod desktop_custody_client;
 mod desktop_process_identity_client;

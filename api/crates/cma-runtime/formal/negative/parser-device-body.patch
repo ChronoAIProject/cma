@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -153,1 +153,1 @@
+-    let minor = (raw & 0xff) | ((raw >> 12) & !0xff);
++    let minor = (raw & 0x7f) | ((raw >> 12) & !0xff);

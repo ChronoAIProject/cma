@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -42,1 +42,1 @@
+-    end as int == len - if len > 0 && maps@[len - 1] == b'\n' { 1int } else { 0int }
++    end <= len

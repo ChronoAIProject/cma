@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -102,1 +102,1 @@
+-    pair != 0 && bytes >= pair && bytes % pair == 0
++    pair != 0 && bytes >= pair

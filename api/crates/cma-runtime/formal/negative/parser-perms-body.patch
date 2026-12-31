@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -42,1 +42,1 @@
+-        && matches!(permissions[3], b'p' | b's')
++        && matches!(permissions[3], b'p' | b's' | b'-')

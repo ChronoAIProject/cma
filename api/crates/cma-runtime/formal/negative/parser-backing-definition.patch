@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -21,1 +21,1 @@
+-    !valid <==> inode > 0 && path@.len() == 0
++    inode > 0 && path@.len() == 0 ==> !valid

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -50,1 +50,1 @@
+-    terminal <==> (forall|at: int| 0 <= at < pair@.len() ==> #[trigger] pair@[at] == 0)
++    terminal ==> (forall|at: int| 0 <= at < pair@.len() ==> #[trigger] pair@[at] == 0)

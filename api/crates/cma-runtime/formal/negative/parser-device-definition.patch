@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -64,1 +64,1 @@
+-    &&& device.0 & 0xfff == (raw & 0xfff00) >> 8
++    &&& device.0 & 0xfff <= (raw & 0xfff00) >> 8

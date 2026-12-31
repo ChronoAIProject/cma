@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -6,1 +6,1 @@
+-    valid <==> line@.len() > 0 && line@[0] != b' '
++    valid ==> line@.len() > 0 && line@[0] != b' '
