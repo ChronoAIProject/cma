@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3036,3 +3036,3 @@
+     } else if count == 1 {
+-        ActivityReservationWrite::Append(&rows[0])
++        ActivityReservationWrite::Reserve(rows)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1644,3 +1644,3 @@
+         ActivityReservationWrite::Append(record) => rows@.len() == 1 && *record == rows@[0],
+-        ActivityReservationWrite::Reserve(batch) => rows@.len() > 1 && batch@ == rows@,
++        ActivityReservationWrite::Reserve(batch) => rows@.len() >= 1 && batch@ == rows@,
+     }

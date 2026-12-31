@@ -3018,3 +3018,24 @@ pub fn marketplace_use_counter_plan(id: &str, schema: i64) -> MarketplaceUseCoun
         limit: i64::MAX,
     }
 }
+
+/// The storage operation selected by the number of retained attempts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ActivityReservationWrite<'a, T> {
+    Empty,
+    Append(&'a T),
+    Reserve(&'a [T]),
+}
+
+/// The empty batch completes without storage. A single attempt uses append.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_reservation_write_rule(rows, result)))]
+pub fn activity_reservation_write<T>(rows: &[T]) -> ActivityReservationWrite<'_, T> {
+    let count = rows.len();
+    if count == 0 {
+        ActivityReservationWrite::Empty
+    } else if count == 1 {
+        ActivityReservationWrite::Append(&rows[0])
+    } else {
+        ActivityReservationWrite::Reserve(rows)
+    }
+}

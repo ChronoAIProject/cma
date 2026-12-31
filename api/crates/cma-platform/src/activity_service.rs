@@ -117,6 +117,7 @@ impl ActivityService {
 
     /// Only for simultaneous HTTP reservations already holding storage permits.
     /// Every waiter drives the same write; cancelling one never strands peers.
+    // formal: core — Select the write from the live batch and use the original caller deadline. | rules::activity_reservation_write
     pub async fn reserve_concurrent(
         &self,
         record: &ActivityRecord,
@@ -125,10 +126,11 @@ impl ActivityService {
         let row = Arc::new((until, record.clone()));
         let store = self.store.clone();
         let batch = Self::join(&self.pending, &row, move |rows| async move {
-            match rows.as_slice() {
-                [] => Ok(()),
-                [single] => store.append(single).await,
-                _ => store.reserve_attempts(&rows).await,
+            use crate::rules::{activity_reservation_write, ActivityReservationWrite};
+            match activity_reservation_write(&rows) {
+                ActivityReservationWrite::Empty => Ok(()),
+                ActivityReservationWrite::Append(record) => store.append(record).await,
+                ActivityReservationWrite::Reserve(records) => store.reserve_attempts(records).await,
             }
         });
         // Yield per caller. Yielding inside the shared write lets the second

@@ -2583,4 +2583,24 @@ pub fn check_marketplace_use_counter_plan(id: &str, schema: i64) {
     assert(literal.id@ == "agp_fixture"@ && literal.schema == 19 && literal.storage_type@ == "long"@);
 }
 
+pub fn check_activity_reservation_write(rows: &[u32]) {
+    let operation = activity_reservation_write(rows);
+    assert(rows@.len() == 1 ==> operation is Append); // checks activity_reservation_write_rule with check_activity_reservation_write in activity_reservation_write_uses_the_original_batch
+    assert(rows@.len() == 0 ==> operation is Empty);
+    assert(rows@.len() > 1 ==> match operation {
+        ActivityReservationWrite::Reserve(batch) => batch@ == rows@,
+        _ => false,
+    });
+    let single = activity_reservation_write(&[17u32]);
+    assert(match single {
+        ActivityReservationWrite::Append(record) => *record == 17,
+        _ => false,
+    });
+    let multiple = activity_reservation_write(&[23u32, 15]);
+    assert(match multiple {
+        ActivityReservationWrite::Reserve(batch) => batch@[0] == 23 && batch@[1] == 15,
+        _ => false,
+    });
+}
+
 }

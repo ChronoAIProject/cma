@@ -1636,4 +1636,14 @@ pub open spec fn marketplace_use_counter_plan_rule(
     &&& plan.limit == i64::MAX
 }
 
+pub open spec fn activity_reservation_write_rule<T>(
+    rows: &[T], result: ActivityReservationWrite<T>,
+) -> bool {
+    match result {
+        ActivityReservationWrite::Empty => rows@.len() == 0,
+        ActivityReservationWrite::Append(record) => rows@.len() == 1 && *record == rows@[0],
+        ActivityReservationWrite::Reserve(batch) => rows@.len() > 1 && batch@ == rows@,
+    }
+}
+
 }

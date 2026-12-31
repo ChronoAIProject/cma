@@ -2189,3 +2189,22 @@ fn marketplace_use_counter_write_keeps_the_exact_mirror_and_limit() {
         } }]
     );
 }
+
+#[test]
+fn activity_reservation_write_uses_the_original_batch() {
+    use cma_platform::rules::{activity_reservation_write, ActivityReservationWrite};
+    let empty: [u32; 0] = [];
+    assert!(matches!(
+        activity_reservation_write(&empty),
+        ActivityReservationWrite::Empty
+    ));
+    assert!(matches!(
+        activity_reservation_write(&[17]),
+        ActivityReservationWrite::Append(&17)
+    ));
+    let rows = [23, 15, 16];
+    match activity_reservation_write(&rows) {
+        ActivityReservationWrite::Reserve(batch) => assert_eq!(batch, rows),
+        _ => panic!("the complete original batch must reach the batch write"),
+    }
+}
