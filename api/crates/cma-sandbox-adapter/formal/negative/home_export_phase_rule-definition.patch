@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_phase_spec.rs
++++ b/src/provider/home_export_phase_spec.rs
+@@ -38,3 +38,3 @@
+         } else if started {
+-            result is Exporting
++            result is Exporting || result is Pending
+         } else {

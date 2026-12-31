@@ -4,7 +4,7 @@ use cma_sandbox_adapter::home_snapshot_job_spec::{
     desired_export_pod, export_pod_name, HomeExportJobInputs,
 };
 pub(super) use cma_sandbox_adapter::home_snapshot_job_spec::{
-    DIGEST, INPUT, LABEL, OUTPUT, REQUEST,
+    LABEL, OUTPUT,
 };
 
 use crate::{AdapterError, HomeSnapshotExportJobRequest, Result};

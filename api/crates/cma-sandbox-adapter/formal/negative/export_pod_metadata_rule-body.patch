@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_pod_identity.rs
++++ b/src/provider/home_export_pod_identity.rs
+@@ -27,3 +27,3 @@
+         && observed.namespace == expected_namespace
+-        && observed.owner_count == 0
++        && observed.owner_count <= 1
+         && observed.controller == Some(controller)

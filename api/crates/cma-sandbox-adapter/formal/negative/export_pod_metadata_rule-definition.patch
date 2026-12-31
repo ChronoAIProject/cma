@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_pod_identity_spec.rs
++++ b/src/provider/home_export_pod_identity_spec.rs
+@@ -16,3 +16,3 @@
+         && same_export_pod_field(expected_namespace, observed.namespace)
+-        && observed.owner_count == 0
++        && observed.owner_count <= 1
+         && same_export_pod_field(Some(controller), observed.controller)

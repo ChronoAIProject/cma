@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_shape.rs
++++ b/src/provider/home_export_job_shape.rs
+@@ -46,3 +46,3 @@
+     ))]
+-    while index < expected.len() {
++    while index < expected.len() && expected.len() - index > 1 {
+         if !export_shape_fields_match(expected[index], observed[index]) {

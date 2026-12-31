@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_pod_identity.rs
++++ b/src/provider/home_export_pod_identity.rs
+@@ -48,3 +48,3 @@
+         && observed.enable_service_links == Some(false)
+-        && observed.host_network != Some(true)
++        && observed.host_network != Some(false)
+         && observed.host_pid != Some(true)

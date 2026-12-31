@@ -12,7 +12,7 @@ use super::{failure, PersistentHomeVolumes};
 
 #[path = "home_snapshot_job_cleanup.rs"]
 mod cleanup;
-#[path = "home_snapshot_job_identity.rs"]
+#[path = "home_snapshot_job_identity_caller.rs"]
 mod identity;
 #[path = "home_snapshot_job_spec_caller.rs"]
 mod spec;

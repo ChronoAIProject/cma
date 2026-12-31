@@ -324,3 +324,89 @@ async fn complete_job_inventory_includes_failed_and_deleting_attempts() {
     assert!(fixture.store.export_job_inventory().await.is_err());
     assert_eq!(fixture.finish().await.len(), 2);
 }
+
+#[test]
+fn exporter_observation_preserves_structural_policy_and_original_request_spelling() {
+    let expected = request();
+    let exact = pod("export-one", Phase::Pending);
+    let accepted =
+        |candidate: &Pod| identity::receipt("cma-test", "deployment", &expected, candidate);
+    assert!(accepted(&exact).is_ok());
+
+    let mut reformatted = exact.clone();
+    reformatted.metadata.annotations.as_mut().unwrap().insert(
+        cma_sandbox_adapter::home_snapshot_job_spec::REQUEST.into(),
+        serde_json::to_string_pretty(&expected).unwrap(),
+    );
+    assert!(accepted(&reformatted).is_ok());
+    let mut changed_request = expected.clone();
+    changed_request.export.observation.captured_at = Some("2026-09-10T00:00:00.000+00:00".into());
+    reformatted.metadata.annotations.as_mut().unwrap().insert(
+        cma_sandbox_adapter::home_snapshot_job_spec::REQUEST.into(),
+        serde_json::to_string(&changed_request).unwrap(),
+    );
+    assert!(accepted(&reformatted).is_err());
+
+    let original = serde_json::to_value(exact).unwrap();
+    for (path, field, value) in [
+        ("/spec/containers/0", "stdin", json!(false)),
+        ("/spec/containers/0", "envFrom", json!([])),
+        (
+            "/spec/containers/0/resources/requests",
+            "cpu",
+            json!("0.010"),
+        ),
+        (
+            "/spec/containers/0/volumeMounts/0",
+            "mountPropagation",
+            json!("None"),
+        ),
+        ("/spec/volumes/0", "hostPath", json!({"path":"/home"})),
+        ("/spec/securityContext", "supplementalGroups", json!([])),
+        (
+            "/spec/nodeSelector",
+            "sandbox.gke.io/runtime",
+            json!("another"),
+        ),
+    ] {
+        let mut changed = original.clone();
+        changed
+            .pointer_mut(path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert(field.into(), value);
+        assert!(
+            accepted(&serde_json::from_value(changed).unwrap()).is_err(),
+            "{path}/{field}"
+        );
+    }
+}
+
+#[test]
+fn exporter_phase_requires_the_actual_full_status_count() {
+    let mut ready = pod("export-one", Phase::Ready);
+    assert!(matches!(identity::phase(&ready), Ok(Phase::Ready)));
+    let roster = ready
+        .status
+        .as_mut()
+        .unwrap()
+        .init_container_statuses
+        .as_mut()
+        .unwrap();
+    let mut after = roster[0].clone();
+    after.name = "unexpected".into();
+    roster.push(after);
+    assert!(matches!(
+        identity::phase(&ready),
+        Err(crate::AdapterError::Rejected(_))
+    ));
+    ready.status.as_mut().unwrap().phase = Some("Failed".into());
+    assert!(matches!(identity::phase(&ready), Ok(Phase::Failed)));
+    ready.metadata.deletion_timestamp =
+        serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+    assert!(matches!(
+        identity::phase(&ready),
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+}

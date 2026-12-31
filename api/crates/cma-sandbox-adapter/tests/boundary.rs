@@ -1012,3 +1012,6 @@ mod monitoring_transport;
 
 #[path = "boundary/home_export_job_spec.rs"]
 mod home_export_job_spec;
+
+#[path = "boundary/home_export_job_identity.rs"]
+mod home_export_job_identity;

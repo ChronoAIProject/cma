@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_shape_spec.rs
++++ b/src/provider/home_export_job_shape_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    equal <==> (expected.len() == observed.len() && forall|i: int| 0 <= i < expected.len()
++    equal <==> (expected.len() == observed.len() && forall|i: int| 0 <= i + 1 < expected.len()
+         ==> export_shape_field_matches(#[trigger] expected[i], observed[i]))

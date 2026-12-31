@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_pod_identity.rs
++++ b/src/provider/home_export_pod_identity.rs
+@@ -72,3 +72,3 @@
+     expected.restart_policy == observed.restart_policy
+-        && expected.active_deadline_seconds == observed.active_deadline_seconds
++        && expected.active_deadline_seconds == expected.active_deadline_seconds
+         && expected.termination_grace_period_seconds == observed.termination_grace_period_seconds

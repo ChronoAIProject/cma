@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_shape.rs
++++ b/src/provider/home_export_job_shape.rs
+@@ -23,3 +23,3 @@
+         (ExportShapeField::Count(a), ExportShapeField::Count(b)) => a == b,
+-        (ExportShapeField::Text(a), ExportShapeField::Text(b)) => a == b,
++        (ExportShapeField::Text(a), ExportShapeField::Text(b)) => a != b,
+         (ExportShapeField::Flag(a), ExportShapeField::Flag(b)) => a == b,

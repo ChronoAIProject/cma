@@ -1,0 +1,6 @@
+--- a/src/provider/home_export_pod_identity_spec.rs
++++ b/src/provider/home_export_pod_identity_spec.rs
+@@ -34,3 +34,2 @@
+     matches <==> (same_export_pod_field(expected.restart_policy, observed.restart_policy)
+-        && expected.active_deadline_seconds == observed.active_deadline_seconds
+         && expected.termination_grace_period_seconds == observed.termination_grace_period_seconds

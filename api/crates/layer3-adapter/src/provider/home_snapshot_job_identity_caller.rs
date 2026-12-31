@@ -1,0 +1,67 @@
+use cma_sandbox_adapter::{
+    home_export_job_shape::export_shapes_match,
+    home_export_phase::ExportPhase,
+    home_snapshot_job_identity::{
+        export_pod_phase, recorded_job_request, validate_export_pod, ExportIdentityError,
+    },
+};
+use k8s_openapi::api::core::v1::Pod;
+
+use super::spec::{self, invalid};
+use crate::{
+    HomeSnapshotExportJobPhase as Phase, HomeSnapshotExportJobReceipt,
+    HomeSnapshotExportJobRequest, Result,
+};
+
+#[path = "home_snapshot_job_authority_fields.rs"]
+mod authority;
+
+// formal: no decision — Decode the exact original recorded typed job.
+pub(super) fn recorded_request(pod: &Pod) -> Result<HomeSnapshotExportJobRequest> {
+    serde_json::from_str(recorded_job_request(pod).ok_or_else(invalid)?).map_err(|_| invalid())
+}
+
+// formal: core — Verify the observed Pod against the canonical manifest and typed request. | cma_sandbox_adapter::home_export_pod_identity::export_pod_metadata_matches
+pub(super) fn receipt(
+    namespace: &str,
+    controller: &str,
+    request: &HomeSnapshotExportJobRequest,
+    pod: &Pod,
+) -> Result<HomeSnapshotExportJobReceipt> {
+    let desired = spec::desired(namespace, controller, request)?;
+    validate_export_pod(&desired, pod, controller, || {
+        let recorded = recorded_request(pod)?;
+        if !export_shapes_match(
+            &authority::export_job_authority_fields(request),
+            &authority::export_job_authority_fields(&recorded),
+        ) {
+            return Err(invalid());
+        }
+        Ok(())
+    })
+    .map_err(|error| match error {
+        ExportIdentityError::Refused => invalid(),
+        ExportIdentityError::Record(error) => error,
+    })?;
+    let receipt = HomeSnapshotExportJobReceipt {
+        request_sha256: request.computed_sha256()?,
+        pod_reference: spec::name(request)?,
+        pod_generation: pod.metadata.uid.clone().ok_or_else(invalid)?,
+    };
+    receipt.validate_for(request)?;
+    Ok(receipt)
+}
+
+// formal: core — Translate the proved provider phase into the original snapshot job phase. | cma_sandbox_adapter::home_export_phase::home_export_phase
+pub(super) fn phase(pod: &Pod) -> Result<Phase> {
+    match export_pod_phase(pod) {
+        ExportPhase::RemovalPending => Err(crate::AdapterError::Unavailable(
+            "snapshot exporter removal is pending".into(),
+        )),
+        ExportPhase::Invalid => Err(invalid()),
+        ExportPhase::Pending => Ok(Phase::Pending),
+        ExportPhase::Exporting => Ok(Phase::Exporting),
+        ExportPhase::Ready => Ok(Phase::Ready),
+        ExportPhase::Failed => Ok(Phase::Failed),
+    }
+}

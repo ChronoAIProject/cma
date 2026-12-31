@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_phase.rs
++++ b/src/provider/home_export_phase.rs
+@@ -67,3 +67,3 @@
+     if matches!(initial, Some(entry) if entry.name != "export" || entry.restart_count != 0)
+-        || matches!(transfer, Some(entry) if entry.name != "transfer" || entry.restart_count != 0)
++        || matches!(transfer, Some(entry) if entry.name != "export" || entry.restart_count != 0)
+     {
