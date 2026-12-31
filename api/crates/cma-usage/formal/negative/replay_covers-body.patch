@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -274,1 +274,1 @@
+-    through >= target.to
++    through > target.to

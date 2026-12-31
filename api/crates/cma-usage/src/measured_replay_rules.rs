@@ -2,6 +2,7 @@
 use crate::measured_completeness_rules::{
     measured_manifest_scope, MeasuredManifestScope, MeasuredRebuildScope,
 };
+use crate::range::Range;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -197,4 +198,78 @@ pub fn measured_bindings_invalidated(
         i += 1;
     }
     found_relevant
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
+    requires replay_ranges_ordered(replacement@)
+    ensures replay_covers_rule(target, replacement@, covered)
+))]
+pub fn replay_covers(target: Range, replacement: &[Range]) -> bool {
+    let mut through = target.from;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= replacement.len(),
+            replay_ranges_ordered(replacement@),
+            target.from <= through,
+            replay_covered_prefix(replacement@, i as int, target.from, through),
+            forall |j: int| 0 <= j < i ==> (#[trigger] replacement@[j]).to <= through,
+        decreases replacement.len() - i
+    ))]
+    while i < replacement.len() && through < target.to {
+        let range = replacement[i];
+        if range.from > through {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert forall |j: int| 0 <= j < replacement.len() implies
+                    !replay_range_contains(#[trigger] replacement@[j], through as int) by {
+                    if j >= i {
+                        if j > i {
+                            assert(replacement@[i as int].from <= replacement@[j].from);
+                        }
+                        assert(replacement@[j].from > through);
+                    }
+                }
+                assert(!replay_ranges_contain(replacement@, replacement.len() as int, through as int));
+            }
+            return false;
+        }
+        let next = through.max(range.to);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |point: int| target.from <= point < next implies
+                #[trigger] replay_ranges_contain(replacement@, i as int + 1, point) by {
+                if point < through {
+                    assert(replay_ranges_contain(replacement@, i as int, point));
+                    let j = choose |j: int| 0 <= j < i
+                        && replay_range_contains(#[trigger] replacement@[j], point);
+                    assert(replay_range_contains(replacement@[j], point));
+                } else {
+                    assert(replay_range_contains(replacement@[i as int], point));
+                }
+            }
+        }
+        through = next;
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        if through >= target.to {
+            assert forall |point: int| target.from <= point < target.to implies
+                #[trigger] replay_ranges_contain(replacement@, replacement.len() as int, point) by {
+                assert(replay_ranges_contain(replacement@, i as int, point));
+                let j = choose |j: int| 0 <= j < i
+                    && replay_range_contains(#[trigger] replacement@[j], point);
+                assert(replay_range_contains(replacement@[j], point));
+            }
+        } else {
+            assert(i == replacement.len());
+            assert forall |j: int| 0 <= j < replacement.len() implies
+                !replay_range_contains(#[trigger] replacement@[j], through as int) by {
+                assert(replacement@[j].to <= through);
+            }
+            assert(!replay_ranges_contain(replacement@, replacement.len() as int, through as int));
+        }
+    }
+    through >= target.to
 }

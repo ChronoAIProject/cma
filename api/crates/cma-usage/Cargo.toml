@@ -3626,6 +3626,7 @@ items = [
     "measured_replay_rules::replay_binding_relevant",
     "measured_replay_rules::replay_binding_revokes",
     "measured_replay_rules::measured_bindings_invalidated",
+    "measured_replay_rules::replay_covers",
     "measured_replay_rules::MeasuredReplayBinding",
     "measured_replay_rules::MeasuredReplayBinding::id",
     "measured_replay_rules::MeasuredReplayBinding::revision",

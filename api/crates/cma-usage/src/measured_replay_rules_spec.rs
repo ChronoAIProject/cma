@@ -79,4 +79,26 @@ pub open spec fn measured_bindings_invalidated_rule(
     invalidated == (has_relevant && !missing_revocation)
 }
 
+pub open spec fn replay_ranges_ordered(ranges: Seq<Range>) -> bool {
+    forall |i: int, j: int| #![trigger ranges[i], ranges[j]]
+        0 <= i < j < ranges.len() ==> ranges[i].from <= ranges[j].from
+}
+
+pub open spec fn replay_range_contains(range: Range, point: int) -> bool {
+    range.from <= point < range.to
+}
+
+pub open spec fn replay_ranges_contain(ranges: Seq<Range>, end: int, point: int) -> bool {
+    exists |i: int| 0 <= i < end && replay_range_contains(#[trigger] ranges[i], point)
+}
+
+pub open spec fn replay_covered_prefix(ranges: Seq<Range>, end: int, start: u64, through: u64) -> bool {
+    forall |point: int| start <= point < through ==> #[trigger] replay_ranges_contain(ranges, end, point)
+}
+
+pub open spec fn replay_covers_rule(target: Range, replacement: Seq<Range>, covered: bool) -> bool {
+    covered == (forall |point: int| target.from <= point < target.to
+        ==> #[trigger] replay_ranges_contain(replacement, replacement.len() as int, point))
+}
+
 }

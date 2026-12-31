@@ -3,9 +3,11 @@ use cma_usage::{
     measured_completeness_rules::{MeasuredManifestScope, MeasuredRebuildScope},
     measured_replay_rules::{
         measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
-        replay_binding_relevant, replay_binding_revokes, MeasuredReplayBinding, MeasuredRefreshStage,
+        replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
+        MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
+    sandbox_metrics::Range,
 };
 use vstd::prelude::*;
 
@@ -101,6 +103,31 @@ pub fn no_binding_is_invalidated_by_absence() {
     let partial = measured_bindings_invalidated(&previous, &partial, "sandbox", "owner", 2);
     let complete = measured_bindings_invalidated(&previous, &complete, "sandbox", "owner", 2);
     assert(!empty && !partial && complete); // checks measured_bindings_invalidated_rule as measured_bindings_invalidated with measured_replay_rules::no_binding_is_invalidated_by_absence in measured_replay_boundary::replay_requires_a_revocation_for_each_relevant_binding
+}
+
+
+pub fn adjacent_ranges_cover_but_a_later_start_leaves_a_gap() {
+    let target = Range { from: 10, to: 12 };
+    let adjacent = [Range { from: 10, to: 11 }, Range { from: 11, to: 12 }];
+    let late = [Range { from: 11, to: 12 }];
+    let covered = replay_covers(target, &adjacent);
+    let starts_late = replay_covers(target, &late);
+    proof {
+        assert(adjacent@.len() == 2 && late@.len() == 1);
+        assert forall |point: int| 10 <= point < 12 implies
+            #[trigger] replay_ranges_contain(adjacent@, 2, point) by {
+            if point == 10 {
+                assert(replay_range_contains(adjacent@[0], point));
+            } else {
+                assert(replay_range_contains(adjacent@[1], point));
+            }
+        }
+        assert forall |i: int| 0 <= i < 1 implies !replay_range_contains(#[trigger] late@[i], 10) by {
+            assert(i == 0);
+        }
+        assert(!replay_ranges_contain(late@, 1, 10));
+    }
+    assert(covered && !starts_late); // checks replay_covers_rule as replay_covers with measured_replay_rules::adjacent_ranges_cover_but_a_later_start_leaves_a_gap in measured_replay_boundary::binding_ranges_must_cover_every_original_second
 }
 
 }

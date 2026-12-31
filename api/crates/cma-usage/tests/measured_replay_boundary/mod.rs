@@ -206,3 +206,34 @@ fn replay_requires_a_revocation_for_each_relevant_binding() {
         &previous, &complete, "sandbox", "owner", 2
     ));
 }
+
+#[test]
+fn binding_ranges_must_cover_every_original_second() {
+    use cma_usage::{measured_replay_rules::replay_covers, sandbox_metrics::Range};
+
+    let target = Range { from: 10, to: 12 };
+    assert!(replay_covers(
+        target,
+        &[Range { from: 9, to: 11 }, Range { from: 11, to: 12 }],
+    ));
+    assert!(!replay_covers(target, &[Range { from: 11, to: 12 }]));
+    assert!(!replay_covers(
+        Range { from: 10, to: 13 },
+        &[Range { from: 9, to: 11 }, Range { from: 12, to: 15 }],
+    ));
+    assert!(replay_covers(
+        target,
+        &[Range { from: 9, to: 13 }, Range { from: 11, to: 11 }],
+    ));
+    assert!(replay_covers(Range { from: 12, to: 12 }, &[]));
+    assert!(replay_covers(
+        Range {
+            from: u64::MAX - 1,
+            to: u64::MAX
+        },
+        &[Range {
+            from: u64::MAX - 1,
+            to: u64::MAX
+        }],
+    ));
+}

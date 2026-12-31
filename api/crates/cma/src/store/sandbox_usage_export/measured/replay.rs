@@ -5,7 +5,7 @@ use cma_usage::{
         MeasuredReplayReadError,
     },
     measured_replay_rules::{
-        measured_refresh_metric, measured_refresh_stage, MeasuredRefreshMetric,
+        measured_refresh_metric, measured_refresh_stage, replay_covers, MeasuredRefreshMetric,
         MeasuredRefreshStage,
     },
 };
@@ -141,14 +141,7 @@ impl MeasuredInput {
                     .map(|(_, new)| new.range(minute.to).intersect(old_range))
                     .collect();
                 intervals.sort_by_key(|range| range.from);
-                let mut covered_to = old_range.from;
-                for interval in intervals {
-                    if interval.from > covered_to {
-                        break;
-                    }
-                    covered_to = covered_to.max(interval.to);
-                }
-                covered_to >= old_range.to
+                replay_covers(old_range, &intervals)
             })
     }
 }
