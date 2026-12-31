@@ -1,4 +1,5 @@
 use cma_core_store::agent_log_storage::scan_telemetry::rules::*;
+use cma_sandbox_domain::lease::MajorOpKind;
 use vstd::prelude::*;
 
 verus! {
@@ -31,6 +32,28 @@ pub fn waiting_ends_a_section_and_is_never_measured() {
     let measured = poll_step(false, true);
     let kept = poll_step(false, false);
     assert(waiting is Suspend && measured is Measure && kept is Keep); // checks scan_poll_rule with scan_telemetry_client::waiting_ends_a_section_and_is_never_measured in agent_log_scan_telemetry::a_scan_is_paused_timed_and_named_by_its_rules
+}
+
+pub fn only_agent_operations_have_a_history() {
+    let start = agent_operation(MajorOpKind::StartAgent);
+    let turn = agent_operation(MajorOpKind::Turn);
+    let stop = agent_operation(MajorOpKind::StopAgent);
+    let restart = agent_operation(MajorOpKind::RestartAgent);
+    let delete = agent_operation(MajorOpKind::DeleteAgent);
+    let pause = agent_operation(MajorOpKind::PauseSandbox);
+    let retire = agent_operation(MajorOpKind::RetireSandbox);
+    assert(start == Some(AgentOperation::Start) && turn == Some(AgentOperation::Turn) && stop == Some(AgentOperation::Stop) && restart == Some(AgentOperation::Restart) && delete == Some(AgentOperation::Delete) && pause is None && retire is None); // checks scan_agent_operation_rule with scan_telemetry_client::only_agent_operations_have_a_history in agent_log_scan_telemetry::every_caller_is_seen_as_its_own_kind
+}
+
+pub fn a_caller_keeps_its_own_kind() {
+    let published = caller_kind(ScanCaller::WorkerPublication(MajorOpKind::Turn));
+    let settled = caller_kind(ScanCaller::CapacitySettlement(MajorOpKind::Turn));
+    let refused = caller_kind(ScanCaller::WorkerPublication(MajorOpKind::PauseSandbox));
+    let unsettled = caller_kind(ScanCaller::CapacitySettlement(MajorOpKind::RetireSandbox));
+    let recovery = caller_kind(ScanCaller::RecoveryProof);
+    let inactivity = caller_kind(ScanCaller::InactivityProof);
+    let other = caller_kind(ScanCaller::Other);
+    assert(published == Some(CallerKind::WorkerPublication(AgentOperation::Turn)) && settled == Some(CallerKind::CapacitySettlement(AgentOperation::Turn)) && refused is None && unsettled is None && recovery == Some(CallerKind::RecoveryProof) && inactivity == Some(CallerKind::InactivityProof) && other == Some(CallerKind::Other)); // checks scan_caller_kind_rule with scan_telemetry_client::a_caller_keeps_its_own_kind in agent_log_scan_telemetry::every_caller_is_seen_as_its_own_kind
 }
 
 pub fn each_operation_has_its_own_step() {

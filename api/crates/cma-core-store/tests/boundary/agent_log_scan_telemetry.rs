@@ -1,8 +1,4 @@
-use cma_core_store::agent_log_storage::scan_telemetry::{
-    caller::{caller_kind, CALLERS},
-    rules::*,
-    ScanCaller,
-};
+use cma_core_store::agent_log_storage::scan_telemetry::{caller::CALLERS, rules::*, ScanCaller};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[test]
@@ -109,7 +105,7 @@ fn every_caller_is_seen_as_its_own_kind() {
     ];
     assert_eq!(CALLERS.len(), expected.len());
     for (index, (caller, (kind, name, step))) in CALLERS.into_iter().zip(expected).enumerate() {
-        assert_eq!(format!("{:?}", caller_kind(caller)), kind);
+        assert_eq!(format!("{:?}", caller_kind(caller).unwrap()), kind);
         // The view keeps the caller's own name, so no two callers can share a kind.
         assert_eq!(format!("{caller:?}").replace("Agent)", ")"), kind);
         assert_eq!(
@@ -120,7 +116,35 @@ fn every_caller_is_seen_as_its_own_kind() {
 }
 
 #[test]
+fn only_the_five_agent_operations_have_a_history() {
+    let agent = [
+        (MajorOpKind::StartAgent, AgentOperation::Start),
+        (MajorOpKind::Turn, AgentOperation::Turn),
+        (MajorOpKind::StopAgent, AgentOperation::Stop),
+        (MajorOpKind::RestartAgent, AgentOperation::Restart),
+        (MajorOpKind::DeleteAgent, AgentOperation::Delete),
+    ];
+    for (kind, operation) in agent {
+        assert_eq!(agent_operation(kind), Some(operation));
+    }
+    for kind in [
+        MajorOpKind::ClaimPreparedSandbox,
+        MajorOpKind::ProvisionSandbox,
+        MajorOpKind::CreateWorkspace,
+        MajorOpKind::RemoveWorkspace,
+        MajorOpKind::PauseSandbox,
+        MajorOpKind::ReviveSandbox,
+        MajorOpKind::UpdateSandboxImage,
+        MajorOpKind::RetireSandbox,
+    ] {
+        assert_eq!(agent_operation(kind), None, "{kind:?}");
+        assert_eq!(caller_kind(ScanCaller::WorkerPublication(kind)), None);
+        assert_eq!(caller_kind(ScanCaller::CapacitySettlement(kind)), None);
+    }
+}
+
+#[test]
 #[should_panic(expected = "only Agent operations publish Agent history")]
 fn an_operation_without_agent_history_has_no_label() {
-    caller_kind(ScanCaller::WorkerPublication(MajorOpKind::PauseSandbox));
+    ScanCaller::WorkerPublication(MajorOpKind::PauseSandbox).name();
 }

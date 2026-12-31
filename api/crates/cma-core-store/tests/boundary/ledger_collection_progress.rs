@@ -1,6 +1,6 @@
 use super::legacy_receipts::sandbox;
 use cma_core_store::ledger_collection_progress::{
-    progress_start, read, retention_required, rules::*, stored_marker, LedgerParents, MARKER,
+    progress_start, read, retention_required, rules::*, stored_marker, MARKER,
 };
 use layer2_core::sandbox::{
     store::{
@@ -10,28 +10,17 @@ use layer2_core::sandbox::{
     Sandbox, SandboxHome,
 };
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest};
-use mongodb::{
-    bson::{self, doc, Bson, Document},
-    Collection,
-};
+use mongodb::bson::{self, doc, Bson, Document};
 
-/// Rows that only carry the Sandbox record. A row without one is corrupt.
-struct Rows;
-impl LedgerParents for Rows {
-    fn sandboxes(&self) -> &Collection<Document> {
-        unreachable!("no test here reads the database")
-    }
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
-        let record = document.get("record").cloned().unwrap_or(Bson::Null);
-        bson::deserialize_from_bson(record)
-            .map_err(|_| SandboxStoreError::Corrupt("undecodable Sandbox".into()))
-    }
-    fn query(filter: Document) -> Document {
-        filter
-    }
-    fn without_claim(filter: Document) -> Document {
-        filter
-    }
+/// Decode a row that only carries the Sandbox record. A row without one is corrupt.
+fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
+    let record = document.get("record").cloned().unwrap_or(Bson::Null);
+    bson::deserialize_from_bson(record)
+        .map_err(|_| SandboxStoreError::Corrupt("undecodable Sandbox".into()))
+}
+
+fn starts(initial: &LedgerCollectorProgressV1) -> bool {
+    starts_collection(initial, LedgerCollectorProgressV1::validate, progress_start)
 }
 
 fn first() -> LedgerCollectorProgressV1 {
@@ -67,18 +56,18 @@ fn a_parent_is_held_by_its_marker_or_home() {
         });
         doc! { "record": bson::serialize_to_bson(&parent).unwrap() }
     };
-    assert!(!retention_required::<Rows>(&row(None)).unwrap());
-    assert!(!retention_required::<Rows>(&row(Some(true))).unwrap());
-    assert!(retention_required::<Rows>(&row(Some(false))).unwrap());
+    assert!(!retention_required(&row(None), read_sandbox).unwrap());
+    assert!(!retention_required(&row(Some(true)), read_sandbox).unwrap());
+    assert!(retention_required(&row(Some(false)), read_sandbox).unwrap());
     // A marker of any type holds the parent, also one that cannot be decoded.
     for (kind, value) in super::bson_values::every_value() {
         assert!(
-            retention_required::<Rows>(&doc! { MARKER: value }).unwrap(),
+            retention_required(&doc! { MARKER: value }, read_sandbox).unwrap(),
             "{kind}"
         );
     }
     assert!(matches!(
-        retention_required::<Rows>(&doc! {}),
+        retention_required(&doc! {}, read_sandbox),
         Err(SandboxStoreError::Corrupt(text)) if text == "undecodable Sandbox"
     ));
 }
@@ -120,7 +109,7 @@ fn a_marker_refusal_keeps_its_words() {
 #[test]
 fn a_hold_starts_with_a_first_progress() {
     let progress = first();
-    assert!(starts_collection(&progress_start(&progress)));
+    assert!(starts(&progress));
     let claimed = progress
         .apply(LedgerCollectorMutation::Claim {
             holder_sha256: "c".repeat(64),
@@ -128,13 +117,14 @@ fn a_hold_starts_with_a_first_progress() {
             expires_at: 30,
         })
         .unwrap();
-    assert!(!starts_collection(&progress_start(&claimed)));
+    assert!(!starts(&claimed));
+    // A damaged binding is refused although every first field is right.
+    let mut unbound = progress.clone();
+    unbound.binding_sha256 = "a".repeat(63);
+    assert_eq!(progress_start(&unbound), progress_start(&progress));
+    assert!(!unbound.validate() && !starts(&unbound));
     let start = progress_start(&progress);
     for changed in [
-        ProgressStart {
-            valid: false,
-            ..start
-        },
         ProgressStart {
             revision: 2,
             ..start
@@ -162,7 +152,10 @@ fn a_hold_starts_with_a_first_progress() {
             ..start
         },
     ] {
-        assert!(!starts_collection(&changed), "{changed:?}");
+        assert!(
+            !starts_collection(&progress, LedgerCollectorProgressV1::validate, |_| changed),
+            "{changed:?}"
+        );
     }
     // Every later field is seen in the projection.
     let mut later = progress.clone();

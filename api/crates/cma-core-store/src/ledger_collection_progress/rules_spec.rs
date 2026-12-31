@@ -39,11 +39,31 @@ pub open spec fn ledger_marker_rule<T, F: Fn(&T) -> bool>(
     }
 }
 
-pub open spec fn ledger_progress_start_rule(start: &ProgressStart, starts: bool) -> bool {
-    starts == (start == ProgressStart {
-        valid: true, revision: 1, fence: 1, sweep: 1,
+pub open spec fn first_progress(start: ProgressStart) -> bool {
+    start == ProgressStart {
+        revision: 1, fence: 1, sweep: 1,
         pending: false, page: false, cursor: false, acknowledged: false, complete: false,
-    })
+    }
+}
+
+/// The fields of this value are read in one way only.
+#[verifier::prophetic]
+pub open spec fn single_start<T, P: Fn(&T) -> ProgressStart>(fields: P, value: &T) -> bool {
+    forall |one: ProgressStart, other: ProgressStart| #[trigger] fields.ensures((value,), one) && #[trigger] fields.ensures((value,), other)
+        ==> one == other
+}
+
+#[verifier::prophetic]
+pub open spec fn ledger_progress_start_rule<T, V: Fn(&T) -> bool, P: Fn(&T) -> ProgressStart>(
+    initial: &T, valid: V, fields: P, starts: bool,
+) -> bool {
+    if starts {
+        &&& valid.ensures((initial,), true)
+        &&& exists |start: ProgressStart| #[trigger] fields.ensures((initial,), start) && first_progress(start)
+    } else {
+        ||| valid.ensures((initial,), false)
+        ||| exists |start: ProgressStart| #[trigger] fields.ensures((initial,), start) && !first_progress(start)
+    }
 }
 
 #[verifier::prophetic]

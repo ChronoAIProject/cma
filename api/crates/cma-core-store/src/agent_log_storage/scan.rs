@@ -58,6 +58,7 @@ where
     let (max_entries, max_bytes) = options.limits;
     if !admits_full_capture(last_seq, max_entries) {
         tracing::warn!(
+            target: "cma::store::agent_log_integrity::scan",
             limit_kind = "physical_entries",
             existing_entries = last_seq,
             max_entries,
@@ -97,6 +98,7 @@ where
         encoded_bytes = bounded_read_bytes(encoded_bytes, document_bytes, max_bytes)
             .ok_or_else(|| {
                 tracing::warn!(
+                    target: "cma::store::agent_log_integrity::scan",
                     limit_kind = "physical_bytes",
                     scanned_entries = entry_count,
                     scanned_bytes = encoded_bytes,

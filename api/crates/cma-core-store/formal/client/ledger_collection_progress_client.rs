@@ -39,13 +39,31 @@ pub fn an_unusable_marker_is_never_absent() {
     assert(refused && absent == Ok::<Option<u8>, MarkerRefusal>(None) && valid == Ok::<Option<u8>, MarkerRefusal>(Some(4u8))); // checks ledger_marker_rule with ledger_collection_progress_client::an_unusable_marker_is_never_absent in ledger_collection_progress::a_stored_marker_is_absent_malformed_or_decoded
 }
 
+pub struct Initial {
+    pub bound: bool,
+    pub start: ProgressStart,
+}
+
+fn bound(initial: &Initial) -> (bound: bool)
+    ensures bound == initial.bound,
+{
+    initial.bound
+}
+
+fn start(initial: &Initial) -> (start: ProgressStart)
+    ensures start == initial.start,
+{
+    initial.start
+}
+
 pub fn a_hold_starts_before_any_group() {
-    let first = ProgressStart { valid: true, revision: 1, fence: 1, sweep: 1, pending: false, page: false, cursor: false, acknowledged: false, complete: false };
-    let begins = starts_collection(&first);
-    let later = starts_collection(&ProgressStart { fence: 2, ..first });
-    let selected = starts_collection(&ProgressStart { pending: true, ..first });
-    let done = starts_collection(&ProgressStart { complete: true, ..first });
-    assert(begins && !later && !selected && !done); // checks ledger_progress_start_rule with ledger_collection_progress_client::a_hold_starts_before_any_group in ledger_collection_progress::a_hold_starts_with_a_first_progress
+    let first = ProgressStart { revision: 1, fence: 1, sweep: 1, pending: false, page: false, cursor: false, acknowledged: false, complete: false };
+    let begins = starts_collection(&Initial { bound: true, start: first }, bound, start);
+    let unbound = starts_collection(&Initial { bound: false, start: first }, bound, start);
+    let later = starts_collection(&Initial { bound: true, start: ProgressStart { fence: 2, ..first } }, bound, start);
+    let selected = starts_collection(&Initial { bound: true, start: ProgressStart { pending: true, ..first } }, bound, start);
+    let done = starts_collection(&Initial { bound: true, start: ProgressStart { complete: true, ..first } }, bound, start);
+    assert(begins && !unbound && !later && !selected && !done); // checks ledger_progress_start_rule with ledger_collection_progress_client::a_hold_starts_before_any_group in ledger_collection_progress::a_hold_starts_with_a_first_progress
 }
 
 pub fn a_repeated_hold_never_replaces_another() {

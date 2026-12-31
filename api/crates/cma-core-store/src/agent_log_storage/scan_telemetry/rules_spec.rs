@@ -25,6 +25,43 @@ pub open spec fn scan_poll_rule(pending: bool, measured: bool, step: PollStep) -
     &&& step is Measure == (!pending && measured)
 }
 
+pub open spec fn scan_agent_operation_rule(kind: MajorOpKind, operation: Option<AgentOperation>) -> bool {
+    match operation {
+        Some(AgentOperation::Start) => kind is StartAgent,
+        Some(AgentOperation::Turn) => kind is Turn,
+        Some(AgentOperation::Stop) => kind is StopAgent,
+        Some(AgentOperation::Restart) => kind is RestartAgent,
+        Some(AgentOperation::Delete) => kind is DeleteAgent,
+        None => !(kind is StartAgent || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent),
+    }
+}
+
+pub open spec fn scan_caller_kind_rule(caller: ScanCaller, kind: Option<CallerKind>) -> bool {
+    match caller {
+        ScanCaller::WorkerPublication(operation) => match kind {
+            Some(CallerKind::WorkerPublication(agent)) => scan_agent_operation_rule(operation, Some(agent)),
+            Some(_) => false,
+            None => scan_agent_operation_rule(operation, None),
+        },
+        ScanCaller::CapacitySettlement(operation) => match kind {
+            Some(CallerKind::CapacitySettlement(agent)) => scan_agent_operation_rule(operation, Some(agent)),
+            Some(_) => false,
+            None => scan_agent_operation_rule(operation, None),
+        },
+        ScanCaller::RuntimeReconciliation => kind == Some(CallerKind::RuntimeReconciliation),
+        ScanCaller::RecoveryProof => kind == Some(CallerKind::RecoveryProof),
+        ScanCaller::InactivityProof => kind == Some(CallerKind::InactivityProof),
+        ScanCaller::TitleDiscovery => kind == Some(CallerKind::TitleDiscovery),
+        ScanCaller::PublicWindowPrefix => kind == Some(CallerKind::PublicWindowPrefix),
+        ScanCaller::ConversationPublication => kind == Some(CallerKind::ConversationPublication),
+        ScanCaller::Checkpoint => kind == Some(CallerKind::Checkpoint),
+        ScanCaller::CommandAdmission => kind == Some(CallerKind::CommandAdmission),
+        ScanCaller::CommandReconciliation => kind == Some(CallerKind::CommandReconciliation),
+        ScanCaller::UnknownCommitProof => kind == Some(CallerKind::UnknownCommitProof),
+        ScanCaller::Other => kind == Some(CallerKind::Other),
+    }
+}
+
 pub open spec fn scan_operation_label_rule(operation: AgentOperation, label: OperationLabel) -> bool {
     match operation {
         AgentOperation::Start => label.index == 0 && label.step@ == "start_agent"@,

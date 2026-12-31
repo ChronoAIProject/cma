@@ -116,7 +116,7 @@ impl<C: Clock> Drop for Scan<C> {
             .record(execution.longest_poll.as_secs_f64());
         metrics::counter!("cma_agent_log_scan_yields_total", "caller" => self.caller.name())
             .increment(yields);
-        tracing::debug!(parent: None, caller = self.caller.name(), documents = self.documents, bytes = self.bytes,
+        tracing::debug!(target: "cma::store::agent_log_telemetry", parent: None, caller = self.caller.name(), documents = self.documents, bytes = self.bytes,
             outcome = outcome.name, sections = execution.sections, cooperative_yields = yields,
             longest_section_seconds = execution.longest_section.as_secs_f64(),
             longest_driver_poll_seconds = execution.longest_poll.as_secs_f64(),
@@ -168,7 +168,7 @@ impl Counters {
                     ),
                 ] {
                     metrics::counter!(metric, "caller" => caller.name(), "worker_step" => caller.worker_step(), "outcome" => outcome).absolute(counter.load(Ordering::Relaxed));
-                    tracing::info!(parent: None, metric, caller = caller.name(),
+                    tracing::info!(target: "cma::store::agent_log_telemetry", parent: None, metric, caller = caller.name(),
                         worker_step = caller.worker_step(), outcome,
                         value = counter.load(Ordering::Relaxed), "complete Agent log scan counter");
                 }

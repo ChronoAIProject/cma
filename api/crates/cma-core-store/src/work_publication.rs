@@ -78,6 +78,7 @@ where
                 if write_is_retried(attempt, TRANSACTION_ATTEMPTS, is_transient(&error)) =>
             {
                 tracing::debug!(
+                    target: "cma::store::work_publication",
                     stage,
                     attempt = attempt + 1,
                     remaining_ms = deadline

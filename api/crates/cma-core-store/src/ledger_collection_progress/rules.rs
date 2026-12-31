@@ -62,11 +62,10 @@ pub fn usable_marker<T, F: Fn(&T) -> bool>(
     }
 }
 
-/// `valid` is the domain's own check. The flags say which later fields are present.
+/// What a first progress must have. The flags say which later fields are present.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProgressStart {
-    pub valid: bool,
     pub revision: u64,
     pub fence: u64,
     pub sweep: u64,
@@ -77,11 +76,23 @@ pub struct ProgressStart {
     pub complete: bool,
 }
 
-/// A hold starts with the first revision, lease and sweep, before any page or group.
-#[cfg_attr(verus_keep_ghost, verus_spec(starts => ensures ledger_progress_start_rule(start, starts)))]
-pub fn starts_collection(start: &ProgressStart) -> bool {
-    start.valid
-        && start.revision == 1
+/// A hold starts with a valid progress at the first revision, lease and sweep, before any page or group.
+/// `valid` is the domain's own check. It and `fields` see the same progress.
+#[cfg_attr(verus_keep_ghost, verus_spec(starts =>
+    requires valid.requires((initial,)), fields.requires((initial,)),
+        single_verdict(valid, initial), single_start(fields, initial),
+    ensures ledger_progress_start_rule(initial, valid, fields, starts),
+))]
+pub fn starts_collection<T, V: Fn(&T) -> bool, P: Fn(&T) -> ProgressStart>(
+    initial: &T,
+    valid: V,
+    fields: P,
+) -> bool {
+    if !valid(initial) {
+        return false;
+    }
+    let start = fields(initial);
+    start.revision == 1
         && start.fence == 1
         && start.sweep == 1
         && !start.pending

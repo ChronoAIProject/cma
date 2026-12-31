@@ -66,6 +66,7 @@ impl Drop for Phase {
             "rollover" => start.rollover, "outcome" => self.outcome)
         .record(elapsed);
         tracing::debug!(
+            target: "cma::store::agent_log_segments::telemetry",
             parent: None,
             phase = self.phase,
             rollover = start.rollover,

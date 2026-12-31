@@ -1,4 +1,5 @@
 //! How the work of one complete log scan is timed, paused and named.
+use cma_sandbox_domain::lease::MajorOpKind;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -100,6 +101,65 @@ pub enum CallerKind {
     CommandReconciliation,
     UnknownCommitProof,
     Other,
+}
+
+/// Any other operation never publishes Agent history.
+#[cfg_attr(verus_keep_ghost, verus_spec(operation => ensures scan_agent_operation_rule(kind, operation)))]
+pub fn agent_operation(kind: MajorOpKind) -> Option<AgentOperation> {
+    match kind {
+        MajorOpKind::StartAgent => Some(AgentOperation::Start),
+        MajorOpKind::Turn => Some(AgentOperation::Turn),
+        MajorOpKind::StopAgent => Some(AgentOperation::Stop),
+        MajorOpKind::RestartAgent => Some(AgentOperation::Restart),
+        MajorOpKind::DeleteAgent => Some(AgentOperation::Delete),
+        _ => None,
+    }
+}
+
+/// Who asked for a scan. A worker scan names the operation that owns the publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScanCaller {
+    WorkerPublication(MajorOpKind),
+    CapacitySettlement(MajorOpKind),
+    RuntimeReconciliation,
+    RecoveryProof,
+    InactivityProof,
+    TitleDiscovery,
+    PublicWindowPrefix,
+    ConversationPublication,
+    Checkpoint,
+    CommandAdmission,
+    CommandReconciliation,
+    UnknownCommitProof,
+    Other,
+}
+
+/// Each caller keeps its own kind. An operation without Agent history has none.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures scan_caller_kind_rule(caller, kind)))]
+pub fn caller_kind(caller: ScanCaller) -> Option<CallerKind> {
+    let kind = match caller {
+        ScanCaller::WorkerPublication(kind) => match agent_operation(kind) {
+            Some(operation) => CallerKind::WorkerPublication(operation),
+            None => return None,
+        },
+        ScanCaller::CapacitySettlement(kind) => match agent_operation(kind) {
+            Some(operation) => CallerKind::CapacitySettlement(operation),
+            None => return None,
+        },
+        ScanCaller::RuntimeReconciliation => CallerKind::RuntimeReconciliation,
+        ScanCaller::RecoveryProof => CallerKind::RecoveryProof,
+        ScanCaller::InactivityProof => CallerKind::InactivityProof,
+        ScanCaller::TitleDiscovery => CallerKind::TitleDiscovery,
+        ScanCaller::PublicWindowPrefix => CallerKind::PublicWindowPrefix,
+        ScanCaller::ConversationPublication => CallerKind::ConversationPublication,
+        ScanCaller::Checkpoint => CallerKind::Checkpoint,
+        ScanCaller::CommandAdmission => CallerKind::CommandAdmission,
+        ScanCaller::CommandReconciliation => CallerKind::CommandReconciliation,
+        ScanCaller::UnknownCommitProof => CallerKind::UnknownCommitProof,
+        ScanCaller::Other => CallerKind::Other,
+    };
+    Some(kind)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -164,7 +164,7 @@ impl<C: Sync> SettlementStore<'_, C> {
         let session = scope.release();
         if let Err(error) = applied {
             if let Err(error) = session.abort_guarded().await {
-                tracing::warn!(%error, "stale-turn transaction abort unconfirmed");
+                tracing::warn!(target: "cma::store::stale_turns::settlement", %error, "stale-turn transaction abort unconfirmed");
             }
             return Err(failed(error, budget.remaining() == 0));
         }
@@ -505,6 +505,7 @@ impl<C: Sync> SettlementStore<'_, C> {
 // formal: no decision — Log one confirmed settlement.
 fn log_confirmation(proof: &StaleTurnSettlement, terminal_seq: u64, confirmation: &'static str) {
     tracing::info!(
+        target: "cma::store::stale_turns::settlement",
         command_id = %proof.command().receipt.envelope.command_id,
         terminal_seq,
         confirmation,
