@@ -1853,6 +1853,7 @@ async fn token_refresh_refuses_warm_and_foreign_account_replies() {
     )
     .await;
 
+    let mut previous_request = None;
     for (id, result) in [
         (80, json!({"mode":"warm"})),
         (
@@ -1865,7 +1866,12 @@ async fn token_refresh_refuses_warm_and_foreign_account_replies() {
             "account/chatgptAuthTokens/refresh",
             json!({"previousAccountId":"retained"}),
         );
-        let request = h.wait_for(|f| f["method"] == "cma/codex/credentials").await;
+        let request = h
+            .wait_for(|f| {
+                f["method"] == "cma/codex/credentials" && f.get("id") != previous_request.as_ref()
+            })
+            .await;
+        previous_request = request.get("id").cloned();
         assert_eq!(
             request["params"],
             json!({"forceRefresh":true,"previousAccountId":"retained"}),
@@ -1886,7 +1892,7 @@ async fn token_refresh_refuses_warm_and_foreign_account_replies() {
             }
         })
         .await
-        .expect("native token-refresh refusal");
+        .unwrap_or_else(|_| panic!("expected native token-refresh refusal for request {id}"));
         assert_eq!(
             response,
             json!({"result":null,"error":{"code":-32000,"message":"Authentication required"}}),
