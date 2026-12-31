@@ -50,6 +50,27 @@ pub open spec fn agent_label(status: AgentStatus) -> &'static str {
     }
 }
 
+pub open spec fn sandbox_status_place(status: SandboxStatus) -> int {
+    match status {
+        SandboxStatus::Provisioning => 0,
+        SandboxStatus::Active => 1,
+        SandboxStatus::Pausing => 2,
+        SandboxStatus::Paused => 3,
+        SandboxStatus::Reviving => 4,
+        SandboxStatus::Rotating => 5,
+        SandboxStatus::Retiring => 6,
+        SandboxStatus::Failed => 7,
+        SandboxStatus::Retired => 8,
+    }
+}
+
+pub open spec fn sandbox_status_at_place(place: u32, result: Option<SandboxStatus>) -> bool {
+    match result {
+        Some(status) => place == sandbox_status_place(status),
+        None => place >= 9,
+    }
+}
+
 pub open spec fn sandbox_status_tag(status: SandboxStatus, tag: &str) -> bool {
     tag@ == sandbox_label(status)@
 }

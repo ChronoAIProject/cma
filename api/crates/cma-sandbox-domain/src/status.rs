@@ -30,13 +30,10 @@ pub enum SandboxStatus {
     Retired,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "SandboxStatus",
-    rename = "SandboxStatus",
-    rename_all = "snake_case"
-)]
-enum SandboxStatusWire {
+/// Reads the stored forms of a status. Its variants stand in the order of `SandboxStatus`.
+#[derive(Deserialize)]
+#[serde(rename = "SandboxStatus", rename_all = "snake_case")]
+enum StoredSandboxStatus {
     Provisioning,
     Active,
     Pausing,
@@ -49,16 +46,35 @@ enum SandboxStatusWire {
 }
 
 impl Serialize for SandboxStatus {
-    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    // formal: core — Write the stored tag of the status with its place in the order. | Serde | A text format writes the tag. | status::SandboxStatus::as_str
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SandboxStatusWire::serialize(self, serializer)
+        serializer.serialize_unit_variant("SandboxStatus", *self as u32, self.as_str())
     }
 }
 
 impl<'de> Deserialize<'de> for SandboxStatus {
-    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    // formal: core — Read the stored form and give the status at its place in the order. | Serde | The derived reader accepts the tag or the place and words every refusal. | status::stored_sandbox_status
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        SandboxStatusWire::deserialize(deserializer)
+        let place = StoredSandboxStatus::deserialize(deserializer)? as u32;
+        stored_sandbox_status(place)
+            .ok_or_else(|| serde::de::Error::custom("unknown Sandbox status place"))
+    }
+}
+
+/// Rule — Give the Sandbox status at its place in the stored order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_status_at_place(place, result)))]
+pub const fn stored_sandbox_status(place: u32) -> Option<SandboxStatus> {
+    match place {
+        0 => Some(SandboxStatus::Provisioning),
+        1 => Some(SandboxStatus::Active),
+        2 => Some(SandboxStatus::Pausing),
+        3 => Some(SandboxStatus::Paused),
+        4 => Some(SandboxStatus::Reviving),
+        5 => Some(SandboxStatus::Rotating),
+        6 => Some(SandboxStatus::Retiring),
+        7 => Some(SandboxStatus::Failed),
+        8 => Some(SandboxStatus::Retired),
+        _ => None,
     }
 }
 

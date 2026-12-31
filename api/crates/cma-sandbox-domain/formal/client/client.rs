@@ -43,6 +43,13 @@ pub fn check_sandbox_status_tag() {
     assert(!sandbox_status_tag(SandboxStatus::Reviving, "resuming"));
 }
 
+pub fn check_sandbox_status_at_place(place: u32) {
+    let first = stored_sandbox_status(0);
+    let last = stored_sandbox_status(8);
+    let any = stored_sandbox_status(place);
+    assert(first == Some(SandboxStatus::Provisioning) && last == Some(SandboxStatus::Retired) && (any is None <==> place >= 9) && (place == 5 ==> any == Some(SandboxStatus::Rotating))); // checks sandbox_status_at_place with check_sandbox_status_at_place in sandbox_status_keeps_every_stored_form
+}
+
 pub fn check_sandbox_status_name() {
     let tag = SandboxStatus::Active.name();
     assert(tag@ == "active"@); // checks sandbox_status_name with check_sandbox_status_name in sandbox_transitions
