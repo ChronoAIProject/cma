@@ -1,7 +1,6 @@
 use cma_auth::custody_rules::*;
 use cma_types::StoreError;
-use vstd::string::StringSliceAdditionalSpecFns;
-use vstd::prelude::*;
+use vstd::prelude::*
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
