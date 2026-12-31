@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules.rs
+@@ -75,3 +75,3 @@
+     match stored {
+-        Some(stored) => !checkout_refused && same(stored, sent),
++        Some(stored) => same(stored, sent),
+         None => false,

@@ -1,5 +1,5 @@
 use super::super::tests::{synthetic_purge_claim_and_context, synthetic_purge_proof};
-use super::super::{FailedStartup, Failure, Rollback, RollbackCause, StartupCustody};
+use super::super::{FailedStartup, Rollback, RollbackCause, StartupCustody};
 use super::{FailedProjection, WITNESS};
 use crate::store::agent_access_tools::fixtures::NOW;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
@@ -24,13 +24,13 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
         scope_is_current: &|| true,
     });
     let reservation = rollback.reservation().unwrap();
-    let failure = Failure(FailedStartup {
+    let failure = FailedStartup {
         rollback: rollback.0,
         proof: &purged,
         cause: RollbackCause::EffectRefused,
         appended_at: NOW.into(),
-    });
-    let project = |failure: &Failure<'_>, reservation: &Document| {
+    };
+    let project = |failure: &FailedStartup<'_>, reservation: &Document| {
         FailedProjection::new(&claim.agent, &claim.worktree, failure, reservation).unwrap()
     };
     let projection = project(&failure, &reservation);
@@ -134,10 +134,10 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
     reservation.insert("open_payload_sha256", &refusal.request_sha256);
     reservation.insert(WORKTREE_REFUSAL, serialize_to_bson(&refusal).unwrap());
     let proof = StartupRollbackProof::Worktree(refusal);
-    let failure = Failure(FailedStartup {
+    let failure = FailedStartup {
         proof: &proof,
-        ..failure.0
-    });
+        ..failure
+    };
     let mut retained = project(&failure, &reservation);
     let witness = retained
         .witness::<MongoSandboxStore>(&failure, &reservation)

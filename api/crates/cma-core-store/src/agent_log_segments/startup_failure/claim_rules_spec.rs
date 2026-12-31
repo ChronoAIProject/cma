@@ -54,4 +54,15 @@ pub open spec fn startup_parents_rule<R, H, W, T, FR: FnOnce(&R, &R) -> bool, FH
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn startup_hold_admission_rule<L: FnOnce() -> bool, M: FnOnce() -> bool, C: FnOnce() -> bool>(
+    phase: OpExecPhase, same_lease: L, claimed: M, current: C, admitted: bool,
+) -> bool {
+    if admitted {
+        phase is Executing && same_lease.ensures((), true) && claimed.ensures((), true) && current.ensures((), true)
+    } else {
+        !(phase is Executing) || same_lease.ensures((), false) || claimed.ensures((), false) || current.ensures((), false)
+    }
+}
+
 }

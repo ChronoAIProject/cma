@@ -231,18 +231,10 @@ impl StartupCustody<'_> {
         })
     }
 
-    // formal: core — Keep the claimed parents unchanged until the transaction ends. | MongoDB driver | The receiver is fenced before the parents, and either refusal leaves the startup unpublished. | agent_log_segments::startup_failure::claim_rules::parents_admit
-    pub async fn pin_hierarchy(
-        &self,
-        store: &impl StartupStore,
-        scope: &mut TransactionScope<'_>,
-        agent: &Agent,
-    ) -> Result<bool, ApplyError> {
+    // formal: core — Compare the stored parents with the claimed ones while the operation is current. | Typed parent records | Each comparison is the equality of its own type. | agent_log_segments::startup_failure::claim_rules::parents_admit
+    fn parents_unchanged(&self, held: &StartupHierarchy) -> bool {
         let claim = self.claim;
-        let Some(held) = store.startup_hierarchy(agent, scope.session()).await? else {
-            return Ok(false);
-        };
-        let admitted = parents_admit(
+        parents_admit(
             &StartupParents {
                 sandbox_fence: held.sandbox_fence,
                 workspace_fence: held.workspace_fence,
@@ -266,12 +258,35 @@ impl StartupCustody<'_> {
                 |held, claimed| held == claimed,
             ),
             self.scope_is_current,
-        );
-        if !admitted {
+        )
+    }
+
+    // formal: core — Read the claimed parents and compare them without a write. | MongoDB driver | An Agent without its parents has changed. | agent_log_segments::startup_failure::claim_rules::parents_admit
+    pub async fn hierarchy_unchanged(
+        &self,
+        store: &impl StartupStore,
+        scope: &mut TransactionScope<'_>,
+        agent: &Agent,
+    ) -> Result<bool, ApplyError> {
+        let held = store.startup_hierarchy(agent, scope.session()).await?;
+        Ok(held.is_some_and(|held| self.parents_unchanged(&held)))
+    }
+
+    // formal: core — Keep the claimed parents unchanged until the transaction ends. | MongoDB driver | The receiver is fenced before the parents, and either refusal leaves the startup unpublished. | agent_log_segments::startup_failure::claim_rules::parents_admit
+    pub async fn pin_hierarchy(
+        &self,
+        store: &impl StartupStore,
+        scope: &mut TransactionScope<'_>,
+        agent: &Agent,
+    ) -> Result<bool, ApplyError> {
+        let Some(held) = store.startup_hierarchy(agent, scope.session()).await? else {
+            return Ok(false);
+        };
+        if !self.parents_unchanged(&held) {
             return Ok(false);
         }
         let member = &self.context.lease.owner_member;
-        let epoch = claim.receiver_epoch;
+        let epoch = self.claim.receiver_epoch;
         Ok(store
             .fence_startup_receiver(&agent.id, member, epoch, scope.session())
             .await?

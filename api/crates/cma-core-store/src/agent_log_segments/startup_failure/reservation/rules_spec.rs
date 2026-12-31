@@ -30,6 +30,17 @@ pub open spec fn startup_open_pin_rule<R, F: FnOnce(&R, &R) -> bool>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn startup_reservation_kept_rule<D, F: FnOnce(&D, &D) -> bool>(
+    checkout_refused: bool, stored: Option<&D>, sent: &D, same: F, kept: bool,
+) -> bool {
+    if kept {
+        !checkout_refused && stored is Some && same.ensures((stored->0, sent), true)
+    } else {
+        checkout_refused || stored is None || same.ensures((stored->0, sent), false)
+    }
+}
+
 pub open spec fn startup_wait_rule(requested: i64, limit: i64, end: i64) -> bool {
     end <= requested && end <= limit && (end == requested || end == limit)
 }

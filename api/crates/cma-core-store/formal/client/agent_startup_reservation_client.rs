@@ -22,6 +22,14 @@ pub fn a_purge_ends_only_its_own_open(own: &str, other: &str, held: bool)
     assert(fits == held && !foreign && !unbased); // checks startup_open_pin_rule with agent_startup_reservation_client::a_purge_ends_only_its_own_open in agent_startup_reservation::a_purge_ends_only_its_own_open
 }
 
+pub fn a_purge_is_sent_only_for_its_stored_reservation(held: bool) {
+    let equal = |stored: &u8, sent: &u8| -> (same: bool) ensures same == held, { held };
+    let kept = reservation_kept(false, Some(&1u8), &1u8, equal);
+    let refused = reservation_kept(true, Some(&1u8), &1u8, equal);
+    let absent = reservation_kept(false, None, &1u8, equal);
+    assert(kept == held && !refused && !absent); // checks startup_reservation_kept_rule with agent_startup_reservation_client::a_purge_is_sent_only_for_its_stored_reservation in agent_startup_reservation::a_purge_is_sent_only_for_its_stored_reservation
+}
+
 pub fn a_wait_never_goes_past_its_limit() {
     let early = wait_until(3, 5);
     let late = wait_until(7, 5);

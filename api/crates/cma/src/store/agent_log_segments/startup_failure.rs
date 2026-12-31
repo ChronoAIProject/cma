@@ -13,14 +13,11 @@ use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentStatus, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
 };
-use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 
 use super::transaction_scope::TransactionScope;
-use crate::sandbox::worker::fenced_timeout::{
-    confirmed_transition, Confirmed, OperationContext, QuiescenceTarget, RollbackCause,
-    RollbackConfirmation,
-};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::store::agent_commands::ApplyError as CommandApplyError;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
 use crate::store::agent_log_integrity::{
@@ -36,13 +33,13 @@ use crate::store::sandbox_events::{append_in_transaction, TransactionEventError}
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
-use crate::store::startup_open::{
-    StartupRollbackProof, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL,
-};
+use crate::store::startup_open::StartupRollbackProof;
 use crate::store::transaction_terminal::{
-    with_member_permit, GuardedTerminal as _, QuarantinedSession,
+    with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _,
+    QuarantineCapacity,
 };
 use crate::store::MongoSandboxStore;
+use cma_core_store::agent_log_segments::startup_failure::attempt::StartupSessions;
 use cma_core_store::agent_log_segments::startup_failure::claim::{
     StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore,
 };
@@ -62,8 +59,6 @@ pub(crate) use parent::bootstrap_failure;
 pub(in crate::store) use parent::fail_bootstrap;
 pub(in crate::store) use worktree_refusal::hydrate_purged_first_message;
 mod projection;
-mod reconcile;
-mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worktree_refusal;
@@ -234,104 +229,28 @@ impl StartupStore for MongoSandboxStore {
     }
 }
 
-/// The failed startup with the steps that have not moved to Core Store yet.
-struct Failure<'a>(FailedStartup<'a>);
-
-impl<'a> std::ops::Deref for Failure<'a> {
-    type Target = FailedStartup<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl StartupSessions for MongoSandboxStore {
+    fn session_cleanup(&self) -> &Arc<QuarantineCapacity> {
+        &self.transaction_quarantine
     }
-}
 
-impl Failure<'_> {
-    async fn apply(
-        &self,
-        store: &MongoSandboxStore,
-        scope: &mut TransactionScope<'_>,
-        reservation: &Document,
-    ) -> Result<Confirmed<()>, ApplyError> {
-        let StartupCustody {
-            claim,
-            context,
-            scope_is_current,
-        } = self.rollback;
-        if !(scope_is_current)() {
-            return Ok(Confirmed::Superseded);
-        }
-        let id = claim.agent.id.as_str();
-        let fence = context.lease.op_fence;
-        match check_fence(&store.agents, scope.session(), id, fence).await? {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-        }
-        let mut filter = self.rollback.live_filter()?;
-        filter.insert(
-            "op_rollback_cause",
-            serialize_to_bson(&self.cause).map_err(invalid)?,
-        );
-        let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
-            return Ok(Confirmed::Superseded);
-        };
-        let mut reservation = self.rollback.bind_open_pin(&row, reservation)?;
-        if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
-            return Ok(Confirmed::Superseded);
-        }
-        let current = read_agent(&row)?;
-        if !self
-            .rollback
-            .matches_claimed_agent(store, scope, &row, &current)
-            .await?
-            || !self.rollback.pin_hierarchy(store, scope, &current).await?
-        {
-            return Ok(Confirmed::Superseded);
-        }
-        self.check_startup_command(store, scope, &row, &current)
-            .await?;
-        let projection = FailedProjection::new(&current, &claim.worktree, self, &reservation)?;
-        let witness = projection.witness::<MongoSandboxStore>(self, &reservation)?;
+    fn on_client(&self, client: &mongodb::Client) -> Self {
+        self.with_isolated_client(client)
+    }
 
-        let guarded = transition_with_fence_where(
-            &store.agents,
-            scope.session(),
-            id,
-            fence,
-            "starting",
-            filter,
-            doc! {"$set": {WITNESS: &witness}},
-        )
-        .await?;
-        if guarded != TransitionOutcome::Applied {
-            return Ok(confirmed_transition(guarded));
-        }
-        projection
-            .publish_agent(store, scope, &row, &current, context, &witness)
-            .await?;
-        projection
-            .publish_worktree(store, scope, &claim.worktree)
-            .await?;
-        let event = projection.append_event(store, scope).await?;
-        self.settle_command(store, scope, fence, &projection.command_failure)
-            .await?;
-        let settled = transition_with_fence_where(
-            &store.agents, scope.session(), id, fence, "failed",
-            doc! {WITNESS: &witness, "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
-            doc! {
-                "$set": {"startup_failure_receipt.sandbox_event": record_bson(&event).map_err(invalid)?,
-                    (SETTLED_OPERATION): witness.get_document(SETTLED_OPERATION).map_err(invalid)?},
-                "$unset": {
-                    "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
-                    "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
-                    "op_lease.phase": "", "op_lease.admitted_fence": "",
-                    "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
-                    (RESOLVED_SKILLS): "", (SKILL_FAILURE): "", (WORKTREE_REFUSAL): "",
-                    "startup_purge_reservation": "", "op_rollback_cause": "",
-                },
-            },
-        ).await?;
-        Ok(confirmed_transition(settled))
+    async fn admitted_session<'a>(
+        &'a self,
+        member: &'a str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
+        self.open_admitted_session(Some(member), deadline, operation)
+            .await
+            .map_err(AdmittedOpenError::into_conflict)
+    }
+
+    async fn in_publication_scope<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        crate::store::work_publication::scope_if_active(self, work).await
     }
 }
 
@@ -342,120 +261,12 @@ impl MongoAgentStartupCustody {
         context: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<ReservedPurge>, SandboxStoreError> {
-        enum ReserveStep {
-            Retry,
-            Done(Option<ReservedPurge>),
-            Unknown(Document),
-        }
-
-        let rollback = Rollback(StartupCustody {
+        let rollback = StartupCustody {
             claim,
             context,
             scope_is_current,
-        });
-        if !rollback.matches_claim() {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Mismatched Agent Purge claim",
-            ));
-        }
-        let reservation = rollback.reservation().map_err(ApplyError::into_store)?;
-        let deadline = self.deadline();
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            if timeout_at(deadline, crate::store::contention::backoff(attempt))
-                .await
-                .is_err()
-                || Instant::now() >= deadline
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let (mut session, isolated, quarantine) = reconcile::open_quarantined_admitted_session(
-                &self.store,
-                &claim.lease.owner_member,
-                deadline,
-                "startup_purge_reserve",
-            )
-            .await?;
-            let outcome = crate::store::work_publication::scope_if_active(
-                &isolated,
-                quarantine.run(async {
-                    if Instant::now() >= deadline {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    session.arm();
-                    let mut scope =
-                        match timeout_at(deadline, TransactionScope::start(session.as_mut())).await
-                        {
-                            Ok(Ok(scope)) => scope,
-                            Ok(Err(error)) => {
-                                session.disarm();
-                                return Err(unavailable(error));
-                            }
-                            Err(_) => {
-                                session.quarantine();
-                                return Err(SandboxStoreError::Conflict);
-                            }
-                        };
-                    let result = timeout_at(
-                        deadline,
-                        rollback.reserve(&isolated, &mut scope, &reservation),
-                    )
-                    .await;
-                    let _ = scope.release();
-                    let reserved = match result {
-                        Ok(Ok(reserved)) => reserved,
-                        Err(_) => {
-                            session.quarantine();
-                            return Err(SandboxStoreError::Conflict);
-                        }
-                        Ok(Err(ApplyError::Driver(error))) if is_transient(&error) => {
-                            reconcile::abort_before_deadline(&mut session, deadline).await?;
-                            return Ok(ReserveStep::Retry);
-                        }
-                        Ok(Err(error)) => {
-                            reconcile::abort_before_deadline(&mut session, deadline).await?;
-                            return Err(error.into_store());
-                        }
-                    };
-                    let Some(bound_reservation) = reserved.filter(|_| scope_is_current()) else {
-                        reconcile::abort_before_deadline(&mut session, deadline).await?;
-                        return Ok(ReserveStep::Done(None));
-                    };
-                    if Instant::now() >= deadline {
-                        session.quarantine();
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    match reconcile::commit_before_deadline(&mut session, deadline).await {
-                        Some(CommitOutcome::Committed) if scope_is_current() => {
-                            let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
-                            plan.open_payload_sha256 = bound_reservation
-                                .get_str("open_payload_sha256")
-                                .ok()
-                                .map(str::to_owned);
-                            Ok(ReserveStep::Done(Some(plan)))
-                        }
-                        Some(CommitOutcome::Committed) => Ok(ReserveStep::Done(None)),
-                        Some(CommitOutcome::Retry(_)) => Ok(ReserveStep::Retry),
-                        Some(CommitOutcome::Unknown(_)) | None => {
-                            Ok(ReserveStep::Unknown(bound_reservation))
-                        }
-                        Some(CommitOutcome::Failed(error)) => Err(unavailable(error)),
-                    }
-                }),
-            )
-            .await?;
-            drop(isolated);
-            drop(session);
-            match outcome {
-                ReserveStep::Retry => continue,
-                ReserveStep::Done(plan) => return Ok(plan),
-                ReserveStep::Unknown(bound_reservation) => {
-                    return rollback
-                        .reconcile_reservation(&self.store, &bound_reservation, deadline)
-                        .await;
-                }
-            }
-        }
-        Err(SandboxStoreError::Conflict)
+        };
+        rollback.reserve_purge(&*self.store, self.deadline()).await
     }
 
     pub(crate) async fn publish_failed_startup(
@@ -466,7 +277,7 @@ impl MongoAgentStartupCustody {
         cause: RollbackCause,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let failure = Failure(FailedStartup {
+        let failure = FailedStartup {
             rollback: StartupCustody {
                 claim,
                 context,
@@ -475,112 +286,41 @@ impl MongoAgentStartupCustody {
             proof,
             cause,
             appended_at: layer2_core::now_rfc3339(),
-        });
-        if !failure.rollback.matches_claim() || !proof.matches(context) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent rollback proof does not match custody",
-            ));
-        }
-        let reservation = failure
-            .rollback
-            .reservation()
-            .map_err(ApplyError::into_store)?;
-        failure
-            .validate_proof(&reservation)
-            .map_err(ApplyError::into_store)?;
-        let deadline = self.deadline();
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            if timeout_at(deadline, crate::store::contention::backoff(attempt))
-                .await
-                .is_err()
-                || Instant::now() >= deadline
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let (mut session, isolated, quarantine) = reconcile::open_quarantined_admitted_session(
-                &self.store,
-                &claim.lease.owner_member,
-                deadline,
-                "startup_publish_failed",
-            )
-            .await?;
-            let outcome = crate::store::work_publication::scope_if_active(
-                &isolated,
-                quarantine.run(async {
-                    if Instant::now() >= deadline {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    session.arm();
-                    let mut scope =
-                        match timeout_at(deadline, TransactionScope::start(session.as_mut())).await
-                        {
-                            Ok(Ok(scope)) => scope,
-                            Ok(Err(error)) => {
-                                session.disarm();
-                                return Err(unavailable(error));
-                            }
-                            Err(_) => {
-                                session.quarantine();
-                                return Err(SandboxStoreError::Conflict);
-                            }
-                        };
-                    let result = timeout_at(
-                        deadline,
-                        failure.apply(&isolated, &mut scope, &reservation),
-                    )
-                    .await;
-                    let _ = scope.release();
-                    let result = match result {
-                        Ok(result) => result,
-                        Err(_) => {
-                            session.quarantine();
-                            return Err(SandboxStoreError::Conflict);
-                        }
-                    };
-                    match result {
-                        Ok(Confirmed::Applied(())) if scope_is_current() => {}
-                        Ok(Confirmed::Applied(())) => {
-                            reconcile::abort_before_deadline(&mut session, deadline).await?;
-                            return Ok(Some(Ok(Confirmed::Superseded)));
-                        }
-                        Ok(Confirmed::Superseded) => {
-                            reconcile::abort_before_deadline(&mut session, deadline).await?;
-                            return Ok(Some(Err(false)));
-                        }
-                        outcome => {
-                            reconcile::abort_before_deadline(&mut session, deadline).await?;
-                            if matches!(&outcome, Err(ApplyError::Driver(error)) if is_transient(error))
-                            {
-                                return Ok(None);
-                            }
-                            return outcome.map(|v| Some(Ok(v))).map_err(ApplyError::into_store);
-                        }
-                    }
-                    if Instant::now() >= deadline {
-                        session.quarantine();
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    match reconcile::commit_before_deadline(&mut session, deadline).await {
-                        Some(CommitOutcome::Committed) => Ok(Some(Ok(Confirmed::Applied(())))),
-                        Some(CommitOutcome::Retry(_)) => Ok(None),
-                        Some(CommitOutcome::Unknown(_)) | None => Ok(Some(Err(true))),
-                        Some(CommitOutcome::Failed(error)) => Err(unavailable(error)),
-                    }
-                }),
-            )
-            .await?;
-            drop(isolated);
-            drop(session);
-            match outcome {
-                None => continue,
-                Some(Ok(confirmed)) => return Ok(confirmed),
-                Some(Err(unknown_commit)) => {
-                    return failure
-                        .reconcile(&self.store, &reservation, unknown_commit, deadline)
-                        .await;
-                }
-            }
-        }
-        Err(SandboxStoreError::Conflict)
+        };
+        failure.publish(&*self.store, self.deadline()).await
+    }
+
+    pub(crate) async fn schedule_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        retry_not_before_ms: i64,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let custody = StartupCustody {
+            claim,
+            context,
+            scope_is_current,
+        };
+        custody
+            .schedule_hold(&*self.store, retry_not_before_ms, self.deadline())
+            .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn reconcile_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        expected: &Document,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
+        cma_core_store::agent_log_segments::startup_failure::settlement::reconcile_hold(
+            &*self.store,
+            claim,
+            expected,
+            scope_is_current,
+            self.deadline(),
+        )
+        .await
     }
 }

@@ -29,7 +29,7 @@ use mongodb::{
 };
 use std::{
     future::{Future, IntoFuture},
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
     time::Duration,
 };
 
@@ -41,7 +41,7 @@ pub(super) struct UnansweredStore {
     segments: SegmentCollections,
     source_keys: AtomicBool,
     bounded: bool,
-    effects: Mutex<Vec<&'static str>>,
+    effects: Arc<Mutex<Vec<&'static str>>>,
     /// What a complete scan delivers. Without rows no scan is expected.
     pub(super) rows: Vec<AgentLogEntry>,
 }
@@ -62,9 +62,17 @@ impl UnansweredStore {
             segments: SegmentCollections::new(&database),
             source_keys: AtomicBool::new(true),
             bounded,
-            effects: Mutex::default(),
+            effects: Arc::default(),
             rows: Vec::new(),
             client,
+        }
+    }
+
+    /// The same store on another client. Both keep one list of effects.
+    pub(super) fn with_client(&self, client: &Client) -> Self {
+        Self {
+            effects: Arc::clone(&self.effects),
+            ..Self::on(client.clone(), self.bounded)
         }
     }
 

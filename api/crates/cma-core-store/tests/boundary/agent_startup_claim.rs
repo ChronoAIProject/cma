@@ -232,6 +232,17 @@ pub(super) fn operation() -> (AgentStartupClaim, OperationContext) {
 }
 
 #[test]
+fn only_the_running_operation_holds_its_startup() {
+    let (yes, no) = (|| true, || false);
+    let running = OpExecPhase::Executing;
+    assert!(hold_admitted(running, yes, yes, yes));
+    assert!(!hold_admitted(OpExecPhase::FencingRollback, yes, yes, yes));
+    assert!(!hold_admitted(running, no, yes, yes));
+    assert!(!hold_admitted(running, yes, no, yes));
+    assert!(!hold_admitted(running, yes, yes, no));
+}
+
+#[test]
 fn a_stored_claim_belongs_to_its_own_rollback() {
     let (claim, context) = operation();
     let matches = |claim: &AgentStartupClaim, phase| {

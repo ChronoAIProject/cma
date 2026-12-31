@@ -103,6 +103,20 @@ pub fn lease_clock(phase: OpExecPhase) -> LeaseClock {
     }
 }
 
+/// Only the running operation of the claim may hold its startup, and only while it is current.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    requires same_lease.requires(()), claimed.requires(()), current.requires(()),
+    ensures startup_hold_admission_rule(phase, same_lease, claimed, current, admitted),
+))]
+pub fn hold_admitted(
+    phase: OpExecPhase,
+    same_lease: impl FnOnce() -> bool,
+    claimed: impl FnOnce() -> bool,
+    current: impl FnOnce() -> bool,
+) -> bool {
+    same_lease() && matches!(phase, OpExecPhase::Executing) && claimed() && current()
+}
+
 /// The parents of a starting Agent, with the fences that guard them.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct StartupParents<'a, R, H, W, T> {

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -92,3 +92,3 @@
+         Seen::Known(known) => answer == Ok::<_, E>(known),
+-        Seen::Absent => answer == if commit_unknown { unconfirmed } else { Ok::<_, E>(Confirmed::Superseded) },
++        Seen::Absent => !commit_unknown ==> answer == Ok::<_, E>(Confirmed::Superseded),
+         Seen::Expired => answer == if commit_unknown { unconfirmed } else { Err::<Confirmed<()>, _>(unanswered.conflict) },

@@ -16,6 +16,7 @@ use cma_core_store::{
         publication,
         read_observation::ReadPort,
         startup_failure::{
+            attempt::StartupSessions,
             claim::{StartupCommandWitness, StartupHierarchy, StartupStore},
             projection::{
                 binding, binding_matches, classification::ApplyError, matches_agent_record,
@@ -41,6 +42,7 @@ use cma_core_store::{
         event_records::event_document,
     },
     startup_open::{RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
+    transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity},
     worktrees::{worktree_document, worktree_replacement_fields},
 };
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
@@ -62,8 +64,10 @@ use mongodb::{
 };
 use std::{
     future::{Future, IntoFuture},
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 const AT: &str = "2026-09-05T00:00:09Z";
 const SETTLED: &str = "settled_by";
@@ -105,11 +109,32 @@ pub(super) struct StartedStore {
     events: Collection<Document>,
     /// The log that a complete scan reads.
     pub(super) entries: Vec<AgentLogEntry>,
-    /// The parents that the application reads once.
-    pub(super) parents: Mutex<Option<StartupHierarchy>>,
+    /// The parents that the application reads, one for each read.
+    pub(super) parents: Arc<Mutex<Vec<StartupHierarchy>>>,
+    pub(super) cleanup: Arc<QuarantineCapacity>,
+    /// The admission of a write session waits for this long.
+    pub(super) admission: Duration,
     binding: Option<TriggerFirstMessageBinding>,
     /// The durable first command, and whether it holds the failure of this startup.
     command: Option<(AdmissionReceipt, bool)>,
+}
+
+impl StartedStore {
+    /// A store without a log and without a command on the client of this test.
+    pub(super) fn on(client: Client) -> Self {
+        let database = client.database("cma");
+        Self {
+            worktrees: database.collection("worktrees"),
+            events: database.collection("sandbox_events"),
+            cleanup: Arc::new(QuarantineCapacity::with_fallback_client(client.clone())),
+            base: UnansweredStore::on(client, true),
+            entries: Vec::new(),
+            parents: Arc::default(),
+            admission: Duration::ZERO,
+            binding: None,
+            command: None,
+        }
+    }
 }
 
 impl SegmentLogStore for StartedStore {
@@ -267,7 +292,7 @@ impl StartupStore for StartedStore {
         _: &'a mut ClientSession,
     ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
         self.base.effect("parents");
-        Ok(self.parents.lock().unwrap().take())
+        Ok(self.parents.lock().unwrap().pop())
     }
     async fn fence_startup_receiver<'a>(
         &'a self,
@@ -311,6 +336,42 @@ impl StartupStore for StartedStore {
     }
 }
 
+impl StartupSessions for StartedStore {
+    fn session_cleanup(&self) -> &Arc<QuarantineCapacity> {
+        &self.cleanup
+    }
+    fn on_client(&self, client: &Client) -> Self {
+        let database = client.database("cma");
+        Self {
+            base: self.base.with_client(client),
+            worktrees: database.collection("worktrees"),
+            events: database.collection("sandbox_events"),
+            entries: self.entries.clone(),
+            parents: Arc::clone(&self.parents),
+            cleanup: Arc::clone(&self.cleanup),
+            admission: self.admission,
+            binding: self.binding.clone(),
+            command: self.command.clone(),
+        }
+    }
+    async fn admitted_session<'a>(
+        &'a self,
+        member: &'a str,
+        _: Instant,
+        operation: &'static str,
+    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
+        assert_eq!(member, "member-a");
+        self.base.effect(operation);
+        tokio::time::sleep(self.admission).await;
+        let session = self.client().start_session().await.unwrap();
+        Ok((GuardedSession::new(session, false), None))
+    }
+    async fn in_publication_scope<T>(&self, work: impl Future<Output = T>) -> T {
+        self.base.effect("publication");
+        work.await
+    }
+}
+
 /// What the server holds, and how many rows an update matches.
 #[derive(Clone, Default)]
 pub(super) struct Rows {
@@ -338,17 +399,7 @@ pub(super) async fn started(rows: Rows) -> (StartedStore, Commands) {
         }
     })
     .await;
-    let database = client.database("cma");
-    let store = StartedStore {
-        worktrees: database.collection("worktrees"),
-        events: database.collection("sandbox_events"),
-        base: UnansweredStore::on(client, true),
-        entries: Vec::new(),
-        parents: Mutex::new(None),
-        binding: None,
-        command: None,
-    };
-    (store, commands)
+    (StartedStore::on(client), commands)
 }
 
 /// The reads and writes of rows, in their order.

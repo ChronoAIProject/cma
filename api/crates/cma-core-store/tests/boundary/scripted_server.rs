@@ -10,6 +10,9 @@ use mongodb::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+/// A reply with this field is never sent.
+pub const UNANSWERED: &str = "unanswered";
+
 pub type Commands = Arc<Mutex<Vec<Document>>>;
 type Answer = Arc<dyn Fn(&str, &Document) -> Document + Send + Sync>;
 
@@ -51,6 +54,9 @@ async fn serve(mut socket: TcpStream, answer: Answer, observed: Commands) {
         } else {
             let reply = answer(&name, &command);
             observed.lock().unwrap().push(command);
+            if reply.contains_key(UNANSWERED) {
+                std::future::pending::<()>().await;
+            }
             reply
         };
         let bson = mongodb::bson::serialize_to_vec(&reply).unwrap();

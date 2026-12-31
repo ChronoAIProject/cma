@@ -6,6 +6,7 @@ use cma_core_store::{
     agent_log_segments::{
         log_store::SegmentLogStore,
         startup_failure::{
+            attempt::rules::with_value,
             claim::{StartupCustody, StartupHierarchy},
             projection::classification::ApplyError,
             reservation::{rules::*, STARTUP_HOLD},
@@ -27,9 +28,12 @@ use layer2_core::{
 use layer3_adapter::wire::v4::MutationProvenance;
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 
-const PURGE: &str = "startup_purge_reservation";
+pub(super) const PURGE: &str = "startup_purge_reservation";
 
-fn custody<'a>(claim: &'a AgentStartupClaim, context: &'a OperationContext) -> StartupCustody<'a> {
+pub(super) fn custody<'a>(
+    claim: &'a AgentStartupClaim,
+    context: &'a OperationContext,
+) -> StartupCustody<'a> {
     StartupCustody {
         claim,
         context,
@@ -144,14 +148,14 @@ fn a_reservation_names_its_receiver_and_the_next_fence() {
 }
 
 /// One startup whose row stores its live lease and its Open request.
-struct Reserving {
-    claim: AgentStartupClaim,
-    context: OperationContext,
-    row: Document,
-    created: AgentLogEntry,
+pub(super) struct Reserving {
+    pub(super) claim: AgentStartupClaim,
+    pub(super) context: OperationContext,
+    pub(super) row: Document,
+    pub(super) created: AgentLogEntry,
 }
 
-fn reserving() -> Reserving {
+pub(super) fn reserving() -> Reserving {
     let (claim, context, created) = starting();
     let mut row = agent_document(&claim.agent).unwrap();
     row.insert("op_lease", serialize_to_bson(&context.lease).unwrap());
@@ -165,7 +169,7 @@ fn reserving() -> Reserving {
 }
 
 impl Reserving {
-    fn parents(&self) -> StartupHierarchy {
+    pub(super) fn parents(&self) -> StartupHierarchy {
         let claim = &self.claim;
         StartupHierarchy {
             sandbox: claim.sandbox.clone(),
@@ -260,13 +264,14 @@ fn a_purge_ends_only_its_own_open() {
 async fn a_purge_is_reserved_once_for_its_operation() {
     type Change = fn(&mut Reserving, &mut Rows);
     let parents = vec!["binding", "parents", "fence", "pin"];
-    // What is changed, whether a reservation is written, the reads and writes, and the steps.
-    let cases: [(&str, Change, bool, usize, Vec<&str>); 6] = [
-        ("nothing", |_, _| {}, true, 3, parents.clone()),
+    let (written, superseded) = (Confirmed::Applied(()), Confirmed::Superseded);
+    // What is changed, the answer, the reads and writes, and the steps.
+    let cases: [(&str, Change, Confirmed<()>, usize, Vec<&str>); 6] = [
+        ("nothing", |_, _| {}, written, 3, parents.clone()),
         (
             "a write that matches no row",
             |_, rows| rows.matched = 0,
-            false,
+            superseded,
             4,
             parents,
         ),
@@ -276,29 +281,35 @@ async fn a_purge_is_reserved_once_for_its_operation() {
                 let lease = start.row.get_document_mut("op_lease").unwrap();
                 lease.insert("op_fence", 2_i64);
             },
-            false,
+            Confirmed::StaleFence,
             1,
             vec![],
         ),
-        ("no row", |start, _| start.row = doc! {}, false, 1, vec![]),
+        (
+            "no row",
+            |start, _| start.row = doc! {},
+            superseded,
+            1,
+            vec![],
+        ),
         (
             "a refused checkout",
             |start, _| {
                 start.row.insert(WORKTREE_REFUSAL, Bson::Null);
             },
-            false,
+            superseded,
             2,
             vec![],
         ),
         (
             "another Agent",
             |start, _| start.claim.agent.revision += 1,
-            false,
+            superseded,
             2,
             vec![],
         ),
     ];
-    for (what, change, written, count, effects) in cases {
+    for (what, change, answer, count, effects) in cases {
         let mut start = reserving();
         let mut rows = Rows {
             matched: 1,
@@ -307,19 +318,22 @@ async fn a_purge_is_reserved_once_for_its_operation() {
         change(&mut start, &mut rows);
         rows.agent = (!start.row.is_empty()).then(|| start.row.clone());
         let (store, commands) = started(rows).await;
-        *store.parents.lock().unwrap() = Some(start.parents());
+        store.parents.lock().unwrap().push(start.parents());
         let mut session = store.client().start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let custody = custody(&start.claim, &start.context);
         let reservation = custody.reservation().unwrap();
-        let reserved = custody.reserve(&store, &mut scope, &reservation).await;
+        let reserved = custody
+            .write_reservation(&store, &mut scope, &reservation)
+            .await;
         let reserved = reserved.unwrap();
         let find = ("find", "agents");
         let order = [find, find, ("update", "agents"), find];
         assert_eq!(steps(&commands), expected(&order[..count]), "{what}");
         assert_eq!(store.base.effects(), effects, "{what}");
         let bound = custody.bind_open_pin(&base_row(), &reservation).unwrap();
-        assert_eq!(reserved, written.then_some(bound.clone()), "{what}");
+        let answer = with_value(answer, bound.clone());
+        assert_eq!(reserved, answer, "{what}");
         if count > 2 {
             let update = sent(&commands, "update", "updates");
             let set = doc! {"$set": {PURGE: &bound}};
@@ -351,8 +365,114 @@ async fn a_purge_is_reserved_once_for_its_operation() {
         scope_is_current: &|| false,
         ..custody(&start.claim, &start.context)
     };
-    let reserved = ended.reserve(&store, &mut scope, &doc! {}).await.unwrap();
-    assert_eq!((reserved, steps(&commands)), (None, vec![]));
+    let reserved = ended
+        .write_reservation(&store, &mut scope, &doc! {})
+        .await
+        .unwrap();
+    assert_eq!(reserved, Confirmed::Superseded);
+    assert_eq!(steps(&commands), vec![]);
+}
+
+#[tokio::test]
+async fn a_purge_is_sent_only_for_its_stored_reservation() {
+    let same = |stored: &u8, sent: &u8| stored == sent;
+    assert!(reservation_kept(false, Some(&1), &1, same));
+    assert!(!reservation_kept(true, Some(&1), &1, same));
+    assert!(!reservation_kept(false, Some(&2), &1, same));
+    assert!(!reservation_kept(false, None, &1, same));
+
+    type Change = fn(&mut Reserving);
+    let read = ["binding", "parents"];
+    // What is changed, whether the row is found, the reads and the steps.
+    let cases: [(&str, Change, bool, usize, &[&str]); 6] = [
+        ("nothing", |_| {}, true, 2, &read),
+        ("no row", |start| start.row = doc! {}, false, 1, &[]),
+        (
+            "another reservation",
+            |start| {
+                let stored = start.row.get_document_mut(PURGE).unwrap();
+                stored.insert("authority_fence", 3_i64);
+            },
+            false,
+            2,
+            &[],
+        ),
+        (
+            "no reservation",
+            |start| drop(start.row.remove(PURGE)),
+            false,
+            2,
+            &[],
+        ),
+        (
+            "a refused checkout",
+            |start| drop(start.row.insert(WORKTREE_REFUSAL, Bson::Null)),
+            false,
+            2,
+            &[],
+        ),
+        (
+            "an Open after the reservation",
+            |start| {
+                let open = pinned(&start.claim, &start.context);
+                start.row.extend(open);
+            },
+            false,
+            2,
+            &[],
+        ),
+    ];
+    for (what, change, found, count, effects) in cases {
+        let mut start = reserving();
+        let own = custody(&start.claim, &start.context);
+        let sent = own
+            .bind_open_pin(&start.row, &own.reservation().unwrap())
+            .unwrap();
+        start.row.insert(PURGE, &sent);
+        change(&mut start);
+        let (store, commands) = started(Rows {
+            agent: (!start.row.is_empty()).then(|| start.row.clone()),
+            ..Rows::default()
+        })
+        .await;
+        store.parents.lock().unwrap().push(start.parents());
+        let mut session = store.client().start_session().await.unwrap();
+        let mut scope = TransactionScope::start(&mut session).await.unwrap();
+        let custody = custody(&start.claim, &start.context);
+        let seen = custody.read_reservation(&store, &mut scope, &sent).await;
+        match seen.unwrap() {
+            Some(Confirmed::Replayed(plan)) => {
+                assert!(found, "{what}");
+                assert_eq!((plan.authority_fence, plan.open_payload_sha256), (2, None));
+            }
+            // Without a row its fence is already gone.
+            Some(Confirmed::Superseded) => assert_eq!(what, "no row"),
+            None => assert!(!found, "{what}"),
+            Some(_) => panic!("{what}"),
+        }
+        let find = ("find", "agents");
+        assert_eq!(steps(&commands), expected(&[find, find][..count]), "{what}");
+        assert_eq!(store.base.effects(), effects, "{what}");
+    }
+
+    // Changed parents are read, but never pinned or fenced.
+    let mut start = reserving();
+    let own = custody(&start.claim, &start.context);
+    let sent = own
+        .bind_open_pin(&start.row, &own.reservation().unwrap())
+        .unwrap();
+    start.row.insert(PURGE, &sent);
+    let (store, _) = started(Rows {
+        agent: Some(start.row.clone()),
+        ..Rows::default()
+    })
+    .await;
+    let mut session = store.client().start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let custody = custody(&start.claim, &start.context);
+    let seen = custody.read_reservation(&store, &mut scope, &sent).await;
+    assert!(seen.unwrap().is_none());
+    assert_eq!(store.base.effects(), read);
 }
 
 fn base_row() -> Document {
@@ -376,7 +496,7 @@ async fn hold(
     })
     .await;
     store.entries = vec![start.created.clone()];
-    *store.parents.lock().unwrap() = Some(start.parents());
+    store.parents.lock().unwrap().push(start.parents());
     let mut session = store.client().start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let mut context = start.context.clone();

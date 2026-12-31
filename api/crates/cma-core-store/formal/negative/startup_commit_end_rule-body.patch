@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -88,3 +88,3 @@
+         Some(CommitResolution::Failed(error)) => Err(error),
+-        None => Ok(Some(Settled::Unknown(written, None))),
++        None => Ok(None),
+     }

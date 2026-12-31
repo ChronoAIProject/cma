@@ -12,6 +12,7 @@ use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload, Run
 use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, DateTime, Document};
 
 use super::{
+    attempt::rules::with_value,
     claim::{StartupCustody, StartupStore},
     notice::evidence::matches_startup_record,
     projection::{
@@ -31,19 +32,18 @@ use crate::{
     agent_log_storage::publication_admission::PublicationIdentity,
     conversation_checkpoint_storage::carry_fields,
     conversation_terminal_text::rules::next_sequence,
-    guarded::{
-        check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
-        TransitionOutcome,
-    },
+    guarded::{check_fence, lifecycle_admission_filter, transition_with_fence_where},
     rules::increment_attempt,
     sandbox_storage::agent_records::agent_replacement_fields,
+    sandbox_transactions::operation_phase_rules::{confirmed_transition, fence_refusal},
     startup_open::{record_skills, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
 };
 
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    hold_step, open_pin, open_pin_fits, wait_until, HoldStep, OpenPin, OpenTarget, StoredHold,
+    hold_step, open_pin, open_pin_fits, reservation_kept, wait_until, HoldStep, OpenPin,
+    OpenTarget, StoredHold,
 };
 
 /// The hold that a startup leaves on its Agent between two attempts.
@@ -185,29 +185,29 @@ impl StartupCustody<'_> {
 
     /// An operation may write its own reservation again. A successor of the same rollback may
     /// advance the authority of its receiver.
-    // formal: core — Reserve the Purge on the claimed Agent and return what was written. | MongoDB driver | The scope, the fence and a stored checkout refusal end the step before any row is compared. The filter keeps a reservation of another operation. | agent_log_segments::startup_failure::reservation::rules::open_pin_fits
-    pub async fn reserve<S: StartupStore>(
+    // formal: core — Reserve the Purge on the claimed Agent and return what was written. | MongoDB driver | The scope, the fence and a stored checkout refusal end the step before any row is compared. The filter keeps a reservation of another operation. Only an applied write returns its reservation. | agent_log_segments::startup_failure::attempt::rules::with_value
+    pub async fn write_reservation<S: StartupStore>(
         &self,
         store: &S,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
-    ) -> Result<Option<Document>, ApplyError> {
+    ) -> Result<Confirmed<Document>, ApplyError> {
         if !(self.scope_is_current)() {
-            return Ok(None);
+            return Ok(Confirmed::Superseded);
         }
         let fence = self.context.lease.op_fence;
         let id = self.claim.agent.id.as_str();
         let mut filter = self.live_filter()?;
         filter.insert("op_rollback_cause", doc! {"$exists": true});
         let held = check_fence(store.agents(), scope.session(), id, fence).await?;
-        if held != FenceCheck::Current {
-            return Ok(None);
+        if let Some(refused) = fence_refusal(held) {
+            return Ok(refused);
         }
         let Some(row) = scope.find_one(store.agents(), filter.clone()).await? else {
-            return Ok(None);
+            return Ok(Confirmed::Superseded);
         };
         if row.contains_key(WORKTREE_REFUSAL) {
-            return Ok(None);
+            return Ok(Confirmed::Superseded);
         }
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = S::Reads::read_agent(&row)?;
@@ -216,7 +216,7 @@ impl StartupCustody<'_> {
             .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
-            return Ok(None);
+            return Ok(Confirmed::Superseded);
         }
         filter.insert("$or", self.replaceable(&reservation)?);
         let outcome = transition_with_fence_where(
@@ -229,7 +229,57 @@ impl StartupCustody<'_> {
             doc! {"$set": {"startup_purge_reservation": &reservation}},
         )
         .await?;
-        Ok((outcome == TransitionOutcome::Applied).then_some(reservation))
+        Ok(with_value(confirmed_transition(outcome), reservation))
+    }
+
+    // formal: core — Find the reservation that this operation sent, with the same startup around it. | MongoDB driver | No row, no reservation and changed rows are all not found. A lost scope or fence is known. | agent_log_segments::startup_failure::reservation::rules::reservation_kept
+    pub async fn read_reservation<S: StartupStore>(
+        &self,
+        store: &S,
+        scope: &mut TransactionScope<'_>,
+        sent: &Document,
+    ) -> Result<Option<Confirmed<ReservedPurge>>, ApplyError> {
+        if !(self.scope_is_current)() {
+            return Ok(Some(Confirmed::Superseded));
+        }
+        let fence = self.context.lease.op_fence;
+        let id = self.claim.agent.id.as_str();
+        let held = check_fence(store.agents(), scope.session(), id, fence).await?;
+        if let Some(refused) = fence_refusal(held) {
+            return Ok(Some(refused));
+        }
+        let mut filter = self.live_filter()?;
+        filter.insert("op_rollback_cause", doc! {"$exists": true});
+        filter.insert("startup_purge_reservation", sent);
+        let Some(row) = scope.find_one(store.agents(), filter).await? else {
+            return Ok(None);
+        };
+        let stored = row.get_document("startup_purge_reservation").ok();
+        let same = |stored: &Document, sent: &Document| stored == sent;
+        let refused = row.contains_key(WORKTREE_REFUSAL);
+        if !reservation_kept(refused, stored, sent, same)
+            || self.bind_open_pin(&row, &self.reservation()?)? != *sent
+        {
+            return Ok(None);
+        }
+        let current = S::Reads::read_agent(&row)?;
+        if !self
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
+            || !self.hierarchy_unchanged(store, scope, &current).await?
+        {
+            return Ok(None);
+        }
+        Ok(Some(Confirmed::Replayed(self.reserved_plan(sent)?)))
+    }
+
+    // formal: core — Return the plan with the digest that its reservation recorded. | BSON | A startup that opened no Agent has no digest. | conversation_terminal_text::rules::next_sequence
+    pub fn reserved_plan(&self, reservation: &Document) -> Result<ReservedPurge, ApplyError> {
+        let digest = reservation.get_str("open_payload_sha256").ok();
+        Ok(ReservedPurge {
+            open_payload_sha256: digest.map(str::to_owned),
+            ..self.purge_plan()?
+        })
     }
 
     // formal: no decision — Encode the reservations that this one may replace.
@@ -260,10 +310,9 @@ impl StartupCustody<'_> {
     {
         let lease = &self.context.lease;
         let id = self.claim.agent.id.as_str();
-        match check_fence(store.agents(), scope.session(), id, lease.op_fence).await? {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+        let held = check_fence(store.agents(), scope.session(), id, lease.op_fence).await?;
+        if let Some(refused) = fence_refusal(held) {
+            return Ok(refused);
         }
         let predicate = self.live_filter()?;
         let Some(row) = scope.find_one(store.agents(), predicate.clone()).await? else {

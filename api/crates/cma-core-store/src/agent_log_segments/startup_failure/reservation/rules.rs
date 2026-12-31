@@ -60,6 +60,24 @@ pub fn open_pin_fits<R>(
         && same(receiver.0, receiver.1)
 }
 
+/// A Purge is sent only for the reservation that this operation wrote, and never for a startup that
+/// a refused checkout ends.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept =>
+    requires forall |pair: (&D, &D)| #[trigger] same.requires(pair),
+    ensures startup_reservation_kept_rule(checkout_refused, stored, sent, same, kept),
+))]
+pub fn reservation_kept<D>(
+    checkout_refused: bool,
+    stored: Option<&D>,
+    sent: &D,
+    same: impl FnOnce(&D, &D) -> bool,
+) -> bool {
+    match stored {
+        Some(stored) => !checkout_refused && same(stored, sent),
+        None => false,
+    }
+}
+
 /// A wait never goes past its limit.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
     ensures startup_wait_rule(requested, limit, end),
