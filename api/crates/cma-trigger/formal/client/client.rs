@@ -1116,6 +1116,10 @@ pub fn check_worker_first_message(
         first_message_format_matches(FirstMessageFormat::Record(foreign, Some(observed_digest)), true),
         first_message_shape_matches(&foreign.delivery, true),
 {
+    proof {
+        reveal_strlit("");
+        reveal_strlit("expected");
+    }
     let empty = worker_first_message(false, "", "key", None, 9u8);
     assert(empty == Ok(()));
     let missing = worker_first_message(false, "expected", "key", None, 9u8);
