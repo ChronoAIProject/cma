@@ -21,6 +21,7 @@ pub mod placement;
 pub mod profile_roster;
 pub mod readiness;
 pub mod runtime_binding;
+pub mod sandbox_operation;
 pub mod status;
 
 pub use error::SandboxModelError;

@@ -1,4 +1,5 @@
 pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_sandbox_domain::sandbox_operation::operation_owns_work;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -77,23 +78,10 @@ impl Sandbox {
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
+    // formal: core — Return the stored lease only while this status still holds its operation. | cma_sandbox_domain::sandbox_operation::operation_owns_work
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
-        let owns_work = match self.status {
-            SandboxStatus::Provisioning => matches!(
-                lease.op_kind,
-                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-            ),
-            SandboxStatus::Pausing => lease.op_kind == MajorOpKind::PauseSandbox,
-            SandboxStatus::Reviving => lease.op_kind == MajorOpKind::ReviveSandbox,
-            SandboxStatus::Rotating => lease.op_kind == MajorOpKind::UpdateSandboxImage,
-            SandboxStatus::Retiring => lease.op_kind == MajorOpKind::RetireSandbox,
-            SandboxStatus::Active
-            | SandboxStatus::Paused
-            | SandboxStatus::Failed
-            | SandboxStatus::Retired => false,
-        };
-        owns_work.then_some(lease)
+        operation_owns_work(self.status, lease.op_kind).then_some(lease)
     }
 
     /// Check the exact next fence and the original execution deadline.
