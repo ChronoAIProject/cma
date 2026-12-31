@@ -1561,6 +1561,7 @@ items = [
     "fenced_timeout::StartupCustodyDisposition::CheckMissingLineage",
     "fenced_timeout::StartupCustodyDisposition::StaleFence",
     "fenced_timeout::startup_lineage_rejection_outcome",
+    "fenced_timeout::startup_rollback_watch",
     "fenced_timeout::rollback_authority_matches",
     "fenced_timeout::rollback_cause_applies",
     "fenced_timeout::rollback_target_is_quiescent",

@@ -220,6 +220,17 @@ pub fn check_startup_lineage_rejection_outcome(rejected: bool) {
     assert(refused is StaleFence && confirmed is Published && (outcome is Published <==> rejected)); // checks startup_lineage_rejection_outcome_result with check_startup_lineage_rejection_outcome in fenced_timeout::startup_custody_only_rejects_missing_execution_lineage
 }
 
+pub fn check_startup_rollback_watch<W, E>(observed: Option<Result<W, E>>) {
+    let ghost original = observed;
+    let selected = startup_rollback_watch(observed);
+    let ghost result = selected;
+    let installed = startup_rollback_watch(Some(Ok::<u8, u8>(37u8)));
+    let missing = startup_rollback_watch::<u8, u8>(None);
+    let refused = startup_rollback_watch(Some(Err::<u8, u8>(41u8)));
+    let ghost exact = result matches Ok(value) ==> original == Some(Ok(value));
+    assert(exact && installed == Ok(37u8) && missing == Err(Outcome::StaleFence) && refused == Err(Outcome::StaleFence)); // checks startup_rollback_watch_result with check_startup_rollback_watch in fenced_timeout::startup_rollback_requires_a_successfully_tracked_watch
+}
+
 
 pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
     let last = wall_budget_open(9, 10);

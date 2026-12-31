@@ -270,6 +270,15 @@ pub fn startup_lineage_rejection_outcome(rejected: bool) -> Outcome {
     if rejected { Outcome::Published } else { Outcome::StaleFence }
 }
 
+/// Rule — Only successful tracking of a present rollback lease supplies its exact watch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_rollback_watch_result(observed, result)))]
+pub fn startup_rollback_watch<W, E>(observed: Option<Result<W, E>>) -> Result<W, Outcome> {
+    match observed {
+        Some(Ok(watch)) => Ok(watch),
+        Some(Err(_)) | None => Err(Outcome::StaleFence),
+    }
+}
+
 // Rule — A wall-clock budget is open up to and excluding its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
 pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {

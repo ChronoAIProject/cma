@@ -97,6 +97,15 @@ pub open spec fn startup_lineage_rejection_outcome_result(rejected: bool, result
     &&& (result is StaleFence <==> !rejected)
 }
 
+pub open spec fn startup_rollback_watch_result<W, E>(
+    observed: Option<Result<W, E>>, result: Result<W, Outcome>,
+) -> bool {
+    match result {
+        Ok(watch) => observed == Some(Ok(watch)),
+        Err(outcome) => outcome is StaleFence && (observed is None || observed matches Some(Err(_))),
+    }
+}
+
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
     result <==> now_ms < deadline_ms
 }

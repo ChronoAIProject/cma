@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime};
 use cma_operation_runner::fenced_timeout::{
     advance_wall_time_ms, phase_b_budget_ms, startup_custody_disposition, startup_custody_plan,
     startup_lineage_rejection_outcome, startup_purge_action,
-    startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, wall_budget_open,
+    startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, startup_rollback_watch,
+    wall_budget_open,
     StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
@@ -304,9 +305,12 @@ impl AgentOperationClaim {
                     if custody_plan.refresh_watch_on_rollback {
                         let lease = timeout(ActiveOpLease::LEASE_DURATION / 2, lease_reader.confirmed_rollback_lease(rollback))
                             .await.map_err(|_| unavail("Agent rollback custody read expired"))??;
-                        let Some(tracked) = lease.and_then(|l| track(l).ok()) else {
-                            let _ = stopped.set(Ok(Outcome::StaleFence));
-                            return Ok(None);
+                        let tracked = match startup_rollback_watch(lease.map(&track)) {
+                            Ok(watch) => watch,
+                            Err(outcome) => {
+                                let _ = stopped.set(Ok(outcome));
+                                return Ok(None);
+                            }
                         };
                         let _ = rollback_watch.set(tracked);
                     }

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -277,3 +277,4 @@
+         Some(Ok(watch)) => Ok(watch),
+-        Some(Err(_)) | None => Err(Outcome::StaleFence),
++        Some(Err(_)) => Err(Outcome::Superseded),
++        None => Err(Outcome::StaleFence),
+     }

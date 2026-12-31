@@ -136,6 +136,17 @@ fn startup_custody_only_rejects_missing_execution_lineage() {
 }
 
 #[test]
+fn startup_rollback_requires_a_successfully_tracked_watch() {
+    let watch = String::from("original rollback watch");
+    assert_eq!(startup_rollback_watch(Some(Ok::<_, &str>(watch.clone()))), Ok(watch));
+    assert_eq!(startup_rollback_watch::<String, &str>(None), Err(Outcome::StaleFence));
+    assert_eq!(
+        startup_rollback_watch(Some(Err::<String, _>("watch registration refused"))),
+        Err(Outcome::StaleFence),
+    );
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
