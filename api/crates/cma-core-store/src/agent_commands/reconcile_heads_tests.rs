@@ -133,3 +133,34 @@ fn missing_wrong_typed_negative_or_unknown_fields_cannot_skip_reconciliation() {
     document.insert("status", "future_status");
     assert!(decode(&document).is_none());
 }
+
+#[test]
+fn reconcile_head_preserves_the_agent_when_a_parent_hint_is_unbound() {
+    let mut document = row();
+    document.insert("sandbox_id", "fixture-parent");
+    let record = document.get_document_mut("record").unwrap();
+    record.insert("sandbox_id", "fixture-parent");
+    let conversation = record.get_document_mut("conversation").unwrap();
+    conversation.insert("last_seq", 18_i32);
+    conversation.insert("runtime_generation", Bson::Int64(2));
+    conversation.insert("active_turn", Bson::Int32(7));
+    conversation.insert("turn_timeout", doc! {"approval":Bson::Null});
+    let expected_shard = layer2_core::sandbox_shard_id("fixture-parent");
+    document.insert("shard_id", i64::from(expected_shard) + 1);
+    let head = decode(&document).unwrap();
+    assert_eq!(head.agent_id.as_str(), "agt_hint");
+    assert!(head.sandbox_id.is_none());
+    assert_eq!(
+        (head.last_seq, head.runtime_generation, head.active_turn),
+        (18, Some(2), Some(7))
+    );
+    assert!(!head.working_without_approval);
+
+    document.insert("shard_id", i32::from(expected_shard));
+    assert_eq!(
+        decode(&document).unwrap().sandbox_id.unwrap().as_str(),
+        "fixture-parent"
+    );
+    document.insert("_id", "");
+    assert!(decode(&document).is_none());
+}

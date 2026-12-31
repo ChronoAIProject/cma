@@ -9,6 +9,10 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use std::time::Duration;
 
+use super::command_row_rules::{
+    command_optional_unsigned, reconcile_agent_id, reconcile_sandbox_identity,
+    reconcile_working_without_approval, ReconcileApprovalPolicy,
+};
 use super::reconcile_head_lookup::{reconcile_head_lookup, HeadLookup};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
@@ -48,59 +52,50 @@ impl CoreStore {
     }
 }
 
+// formal: core — Read a nonnegative value from either retained BSON integer width. | BSON | Read the original numeric variant, then apply cma_kit_mongo::integer::unsigned_value. | agent_commands::command_row_rules::command_integer
 fn unsigned(value: &Bson) -> Option<u64> {
-    match value {
-        Bson::Int32(value) => u64::try_from(*value).ok(),
-        Bson::Int64(value) => u64::try_from(*value).ok(),
-        _ => None,
-    }
+    super::records::integer(value).and_then(cma_kit_mongo::integer::unsigned_value)
 }
 
 // ConversationState omits absent options when serializing a stored Agent.
+// formal: core — Keep missing and explicit null values absent and refuse malformed present values. | BSON | Project absence and use the same unsigned conversion for present values. | agent_commands::command_row_rules::command_optional_unsigned
 fn optional_unsigned(value: Option<&Bson>) -> Option<Option<u64>> {
-    match value {
-        None | Some(Bson::Null) => Some(None),
-        Some(value) => unsigned(value).map(Some),
-    }
+    let present = match value {
+        None | Some(Bson::Null) => None,
+        Some(value) => Some(unsigned(value)),
+    };
+    command_optional_unsigned(present)
 }
 
+// formal: core — Decode an exact Agent head and withhold unbound Sandbox hints. | BSON and AgentStatus | Check the Agent ID, stored parent/shard mirrors and typed conversation observations. | agent_commands::command_row_rules::reconcile_sandbox_identity
 fn decode(row: &Document) -> Option<CommandReconcileHead> {
     cma_kit_mongo::require_version(row, DOCUMENT_SCHEMA_VERSION).ok()?;
-    let agent_id = row.get_str("_id").ok()?;
-    if agent_id.is_empty() {
-        return None;
-    }
+    let agent_id = reconcile_agent_id(row.get_str("_id").ok()?)?;
     let status: AgentStatus =
         mongodb::bson::deserialize_from_bson(row.get("status")?.clone()).ok()?;
-    let conversation = row
-        .get_document("record")
-        .ok()?
-        .get_document("conversation")
-        .ok()?;
+    let record = row.get_document("record").ok()?;
+    let conversation = record.get_document("conversation").ok()?;
     Some(CommandReconcileHead {
         agent_id: AgentId(agent_id.into()),
-        sandbox_id: row
-            .get_str("sandbox_id")
-            .ok()
-            .filter(|id| {
-                !id.is_empty()
-                    && row
-                        .get_document("record")
-                        .ok()
-                        .and_then(|record| record.get_str("sandbox_id").ok())
-                        == Some(*id)
-                    && row.get("shard_id").and_then(unsigned)
-                        == Some(u64::from(layer2_core::sandbox_shard_id(id)))
-            })
-            .map(|id| layer2_core::SandboxId(id.to_owned())),
+        sandbox_id: reconcile_sandbox_identity(
+            row.get_str("sandbox_id").ok(),
+            record.get_str("sandbox_id").ok(),
+            row.get("shard_id").and_then(unsigned),
+            layer2_core::sandbox_shard_id,
+        )
+        .map(|id| layer2_core::SandboxId(id.to_owned())),
         last_seq: unsigned(conversation.get("last_seq")?)?,
         status,
-        working_without_approval: status == AgentStatus::Working
-            && match conversation.get("turn_timeout") {
-                None | Some(Bson::Null) => true,
-                Some(Bson::Document(policy)) => !policy.contains_key("approval"),
-                _ => false,
+        working_without_approval: reconcile_working_without_approval(
+            status == AgentStatus::Working,
+            match conversation.get("turn_timeout") {
+                None | Some(Bson::Null) => ReconcileApprovalPolicy::Absent,
+                Some(Bson::Document(policy)) => ReconcileApprovalPolicy::Policy {
+                    approval_present: policy.contains_key("approval"),
+                },
+                _ => ReconcileApprovalPolicy::Malformed,
             },
+        ),
         runtime_generation: optional_unsigned(conversation.get("runtime_generation"))?,
         active_turn: optional_unsigned(conversation.get("active_turn"))?,
     })

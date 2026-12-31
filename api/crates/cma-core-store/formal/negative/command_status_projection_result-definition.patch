@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -34,3 +34,3 @@
+         None => !agrees,
+-        Some(value) => agrees && value@ == command_status_text(outer),
++        Some(value) => agrees && (value@ == command_status_text(outer) || value@ == "queued"@),
+     }

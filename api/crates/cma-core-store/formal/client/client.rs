@@ -712,3 +712,5 @@ mod active_certificate_successor_client;
 mod archive_collection_census_client;
 
 mod archive_receipt_selection_client;
+
+mod command_row_rules_client;
