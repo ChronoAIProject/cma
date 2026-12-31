@@ -26,14 +26,14 @@ impl<Store: AgentCommandStore + 'static> ProductionCommandDependencies<Store> {
     /// Every production worker can drain and reconcile accepted controls. Stage
     /// and platform gates apply only when a held control is released.
     // formal: no decision — Transfer each dependency unchanged and erase only the store implementation type.
-    pub fn execution(self) -> Arc<ResourceCommandExecution> {
-        Arc::new(ResourceCommandExecution {
+    pub fn execution(self) -> ResourceCommandExecution {
+        ResourceCommandExecution {
             source_guard: self.source_guard,
             authority: self.authority,
             access: self.access,
             store: self.store,
             operations: self.operations,
             context: self.context,
-        })
+        }
     }
 }

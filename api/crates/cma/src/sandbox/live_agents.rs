@@ -132,7 +132,7 @@ impl LiveAgentRegistry {
     }
 
     pub(crate) fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
-        ownership::install_ownership(&self.ownership, coordinator);
+        let _ = self.ownership.set(coordinator);
     }
 
     fn attachment_owner(

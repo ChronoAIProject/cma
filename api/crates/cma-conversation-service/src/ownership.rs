@@ -87,7 +87,7 @@ use layer2_core::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 use tokio::task::AbortHandle;
 
@@ -120,14 +120,6 @@ pub fn owned_target_is_recording(
     let captured = authority.map(|owner| stamp(&owner.token));
     let current = exact_owner(expected, captured) && authority.is_some_and(Authority::is_current);
     recording_owner(expected, captured, current)
-}
-
-// formal: no decision — Let the process-local one-time cell retain its original coordinator.
-pub fn install_ownership(
-    slot: &OnceLock<Arc<OwnershipCoordinator>>,
-    coordinator: Arc<OwnershipCoordinator>,
-) {
-    let _ = slot.set(coordinator);
 }
 
 /// With no installed coordinator the registry can run locally. Otherwise use

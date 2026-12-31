@@ -718,7 +718,6 @@ items = [
     "ownership::AttachmentOwner::Refuse",
     "ownership::attachment_owner",
     "ownership::owned_target_is_recording",
-    "ownership::install_ownership",
     "ownership::detach_owner",
     "suggestion_generation",
     "suggestion_generation::SuggestionGenerationService",
