@@ -98,37 +98,43 @@ it('rejects an owner change during eligibility without selecting or reading the 
   expect(h.post).not.toHaveBeenCalled();
 });
 
-it('discards an overlapping eligibility read when the owner changes before it returns', async () => {
-  const h = harness();
-  const transport = h.client.agentTransport!;
-  const response = await h.eligibility();
-  const firstOwner = deferred<string | undefined>();
-  const eligibility = deferred<Response>();
-  h.currentUser.mockReturnValueOnce(firstOwner.promise);
-  h.eligibility.mockClear().mockReturnValueOnce(eligibility.promise);
-  const preparation = transport.prepareOpening('agt_1', 'alice', true);
-  preparation.handoff();
-  const detail = vi.spyOn(h.client, 'readAgent');
-  const loading = loadAgent(h.client, 'agt_1', new AbortController().signal);
-  const rejected = expect(loading).rejects.toBeInstanceOf(IdentityChangedError);
+it.each(['opening', 'navigation'] as const)(
+  'discards an overlapping %s eligibility read when the owner changes before it returns',
+  async (kind) => {
+    const h = harness();
+    const transport = h.client.agentTransport!;
+    const response = await h.eligibility();
+    const firstOwner = deferred<string | undefined>();
+    const eligibility = deferred<Response>();
+    h.currentUser.mockReturnValueOnce(firstOwner.promise);
+    h.eligibility.mockClear().mockReturnValueOnce(eligibility.promise);
+    const preparation =
+      kind === 'opening'
+        ? transport.prepareOpening('agt_1', 'alice', true)
+        : transport.prepareNavigation('agt_1', 'alice');
+    preparation.handoff();
+    const detail = vi.spyOn(h.client, 'readAgent');
+    const loading = loadAgent(h.client, 'agt_1', new AbortController().signal);
+    const rejected = expect(loading).rejects.toBeInstanceOf(IdentityChangedError);
 
-  await waitFor(() => expect(h.eligibility).toHaveBeenCalledOnce());
-  expect(h.currentUser).toHaveBeenCalledOnce();
-  expect(sessionStorage.length).toBe(0);
-  firstOwner.resolve('alice');
-  await waitFor(() => expect(sessionStorage.length).toBe(1));
-  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').selected()).toBeUndefined();
-  expect(h.snapshot).not.toHaveBeenCalled();
+    await waitFor(() => expect(h.eligibility).toHaveBeenCalledOnce());
+    expect(h.currentUser).toHaveBeenCalledOnce();
+    expect(sessionStorage.length).toBe(0);
+    firstOwner.resolve('alice');
+    await waitFor(() => expect(sessionStorage.length).toBe(1));
+    expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').selected()).toBeUndefined();
+    expect(h.snapshot).not.toHaveBeenCalled();
 
-  h.currentUser.mockResolvedValue('bob');
-  eligibility.resolve(response);
-  await rejected;
-  expect(h.currentUser).toHaveBeenCalledTimes(2);
-  expect(sessionStorage.length).toBe(0);
-  expect(detail).not.toHaveBeenCalled();
-  expect(h.snapshot).not.toHaveBeenCalled();
-  expect(h.post).not.toHaveBeenCalled();
-});
+    h.currentUser.mockResolvedValue('bob');
+    eligibility.resolve(response);
+    await rejected;
+    expect(h.currentUser).toHaveBeenCalledTimes(2);
+    expect(sessionStorage.length).toBe(0);
+    expect(detail).not.toHaveBeenCalled();
+    expect(h.snapshot).not.toHaveBeenCalled();
+    expect(h.post).not.toHaveBeenCalled();
+  },
+);
 
 it.each(['bob', undefined])(
   'retains fresh load-entry refusal after prepared selection when owner becomes %s',

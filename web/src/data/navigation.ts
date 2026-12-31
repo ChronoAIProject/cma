@@ -20,6 +20,8 @@ import { sandboxLifecycleRead } from './resourceAccess';
 import { personalNavigation } from './resourceProjection';
 import { resourceRefusals, type ResourcePoint } from './resourceRefusal';
 import type { ReadIdentity } from './readIdentity';
+import { takeAgentStartupRead } from './agentStartupReads';
+import { sandboxSummary } from '../api/rest/hierarchy';
 
 type NavigationPublication = Omit<Awaited<ReturnType<typeof readHierarchy>>, 'items'> & {
   readonly items: readonly NavigationSandbox[];
@@ -85,12 +87,18 @@ async function refreshChangingAgents(
   return { ...previous, items };
 }
 
-export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
+export async function allSandboxes(
+  client: CmaWebClient,
+  signal: AbortSignal,
+  firstPage?: ReturnType<CmaWebClient['listSandboxes']>,
+) {
   const items: SandboxSummary[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   do {
-    const page = await client.listSandboxes({ cursor, signal, excludeRetired: true });
+    const page = await (firstPage ??
+      client.listSandboxes({ cursor, signal, excludeRetired: true }));
+    firstPage = undefined;
     items.push(...page.items);
     cursor = page.next;
     if (cursor !== undefined && seen.has(cursor)) {
@@ -232,7 +240,10 @@ export function useNavigation(
         const updated = await refreshChangingAgents(client, lifetime, previous.value);
         return navigationResult(maskNavigation(updated, scope, generation));
       }
-      const summaries = await allSandboxes(client, lifetime);
+      const firstPage = takeAgentStartupRead(session, subject, lifetime, 'sandboxes')?.then(
+        ({ items, next }) => ({ items: items.map(sandboxSummary), next }),
+      );
+      const summaries = await allSandboxes(client, lifetime, firstPage);
       lifetime.throwIfAborted();
       if (refusals.size) {
         const listed = new Set(
