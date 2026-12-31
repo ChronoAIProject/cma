@@ -1,5 +1,5 @@
 //! Native extension resources; pool members carry no tenant configuration.
-mod association;
+use cma_sandbox_adapter::pool_association as association;
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
