@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn version_defaults_rule(offered: &str, current: &str, result: bool) -> bool {
+-    result <==> offered@ == current@ || retired_defaults_rule(offered, true)
++    result ==> offered@ == current@ || retired_defaults_rule(offered, true)
+ }

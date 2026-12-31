@@ -1,0 +1,43 @@
+function	kind	status	decision	reason	category	link
+rules::add_age	deciding	statement	Add elapsed age in nanoseconds with saturation at the maximum Duration.	Both local elapsed time and projection round trips use this arithmetic.	proof	age
+rules::allows_outbound	deciding	statement	An enabled switch permits an environment operation or a platform operation with authority age of at most thirty seconds.	An explicit stale mark leaves young outbound authority valid.	proof	outbound
+rules::compare_installation	deciding	statement	Check epoch then revision then same-revision contents before considering observation time, age and staleness.	The decision is applied to the same state protected by the mutex.	proof	installation
+rules::is_stale	deciding	statement	A marked observation or one strictly older than thirty seconds is stale.	The operation and projection share the same cutoff.	proof	stale
+rules::should_mark_stale	deciding	statement	Mark a fresh observation when the failure is unconditional or the authority is at most as recent as the failed read.	An unrepresentable authority timestamp retains the unconditional behavior.	proof	failure
+rules::revision_number	deciding	statement	Accept revisions from zero through the largest signed 64-bit value.	The wrapper stores the original number without narrowing.	proof	revision-number
+rules::next_revision	deciding	statement	Advance the revision by exactly one unless the increment overflows.	The successor is absent at the signed upper bound.	proof	next-revision
+rules::revision_text	deciding	statement	Parse a canonical nonnegative signed 64-bit decimal revision.	Derive the numeric value from ASCII digits and refuse redundant zeros, signs, and overflow.	proof	revision-text
+rules::compatible_version	deciding	statement	Accept only non-nil epochs with schema one, registry one and current or retained defaults.	A retained defaults identifier permits the historical key set.	proof	compatible-version
+rules::scope_includes	deciding	statement	Include all owners at the authority and only local keys at the consumer.	Both catalog filtering and projection use the same ownership decision.	proof	scope-includes
+rules::active_switch	deciding	statement	Hide only the retired retry key from live operations.	Retained projections must continue to carry the stored bit.	proof	active-switch
+rules::projection_source	deciding	statement	Permit projection only from the authority scope.	The cell separately requires a loaded platform observation under the same guard.	proof	projection-source
+rules::projection_millis	deciding	statement	Round a partial millisecond up and saturate at the largest wire age.	Projection must never understate a representable age.	proof	projection-millis
+rules::projection_scope	deciding	statement	Accept only the gateway scope on receipt.	Scope refusal precedes document validation and digest comparison.	proof	projection-scope
+rules::valid_key_set	deciding	statement	Require all active keys and the retry key exactly for retained defaults.	The ordered map supplies membership and equality of the filtered key sequence.	proof	valid-key-set
+rules::retry_override	deciding	statement	Use explicit retry values and otherwise default only retained documents to disabled.	A current document with an explicit retired key must still fail validation.	proof	retry-override
+authority::captured_values	deciding	statement	Retain exactly the chosen captured payload.	Exact original caller decision.	proof	captured-values
+authority::captured_version	deciding	statement	Return only the exact installed capture.	Exact original caller decision.	proof	captured-version
+authority::live_lookup	deciding	statement	Hide only the retired key.	Exact original caller decision.	proof	live-lookup
+authority::scoped_installation	deciding	statement	Install only into the matching scope.	Exact original caller decision.	proof	scoped-installation
+authority::installation_target	deciding	statement	Only a platform cell may install.	Exact original caller decision.	proof	installation-target
+authority::projection_capture	deciding	statement	Project the exact installed authority observation.	Exact original caller decision.	proof	projection-capture
+authority::operation_capture	deciding	statement	Distinguish the three original operation sources.	Exact original caller decision.	proof	authority-capture
+authority::live_version	deciding	statement	Use the original epoch, schema and registry fields.	Exact original caller decision.	proof	live-version
+authority::version_defaults	deciding	statement	Accept the current or literal retained policy digest.	Exact original caller decision.	proof	version-defaults
+authority::retired_defaults	deciding	statement	Bind the retained format to its literal digest.	Exact original caller decision.	proof	retired-defaults
+authority::outbound_key	deciding	statement	Resolve only the original outbound key at its registered slot.	Exact original caller decision.	proof	outbound-key
+authority::environment_source	deciding	statement	Only environment authority bypasses bounded age.	Exact original caller decision.	proof	environment-source
+authority::source_wire	deciding	statement	Serialize the original source mode as its exact index and name.	Preserve the pre-existing Serde unit variant.	proof	source-wire
+authority::installed_freshness	deciding	statement	Use the captured age and freshness mark.	Exact original caller decision.	proof	installed-freshness
+authority::installed_key_set	deciding	statement	Compare the exact ordered active keys and retained membership.	Exact original caller decision.	proof	installed-key-set
+authority::equal_policy_keys	deciding	statement	Identify every key in its original order.	Exact original caller decision.	proof	equal-policy-keys
+authority::failure_target	deciding	statement	Select exactly the installed platform observation.	Refuse a stale mark for environment and cold fallback.	proof	failure-target
+authority::catalog_for_scope	deciding	statement	Return exactly the active catalog for the requested scope in original order.	Preserve original policy authority.	proof	authority-catalog
+authority::catalog_defaults	deciding	statement	Return the original default bit of every scoped catalog key.	Preserve original policy authority.	proof	authority-defaults
+authority::initial_platform	deciding	statement	Initialize the original scope and defaults with no installed platform state.	Preserve original policy authority.	proof	initial-platform-frame
+authority::installation_view	deciding	statement	Carry the original snapshot header and last supplied value in every exact slot.	Preserve original policy authority.	proof	exact-installation-view
+registry::serialized_key	deciding	statement	Serialize each typed key at its exact ordinal and public wire name.	Preserve original policy authority.	proof	runtime-key-wire
+registry::key_slot	deciding	statement	Return the exact bounded catalog position for every typed key.	Preserve original policy authority.	proof	runtime-key-slot
+registry::key_from_wire_position	deciding	statement	Decode only the exact typed key at the recognized wire position.	Preserve original policy authority.	proof	runtime-key-decode
+registry::failure_wire	deciding	statement	Serialize the exact failure-policy variant index and name.	Preserve original policy authority.	proof	failure-wire-index
+snapshot::current_version	deciding	statement	Carry the original epoch, revision and defaults identity with current version numbers.	Preserve original policy authority.	proof	current-version-frame

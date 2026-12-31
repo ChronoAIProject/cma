@@ -1,0 +1,7 @@
+--- a/src/digest_spec.rs
++++ b/src/digest_spec.rs
+@@ -73,3 +73,3 @@
+     after =~= before + b"cma-runtime-switch-projection-v1\n"@ + scope_bytes(scope)
+-        + defaults.spec_bytes() + projection_records(entries, entries.len() as int)
++        + projection_records(entries, entries.len() as int)
+ }

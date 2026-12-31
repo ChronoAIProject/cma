@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn key_slot_rule(key: RuntimeSwitchKey, position: usize) -> bool {
+-    position as int == key_position(key) && position < 13
++    position < 13
+ }

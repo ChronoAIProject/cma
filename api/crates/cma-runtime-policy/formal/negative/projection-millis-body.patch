@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -190,3 +190,3 @@
+     } else {
+-        (whole as u64) + 1
++        whole as u64
+     }
