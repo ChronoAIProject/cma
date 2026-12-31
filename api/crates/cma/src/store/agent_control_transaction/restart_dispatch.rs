@@ -23,7 +23,6 @@ use mongodb::{
     options::ReadConcern,
 };
 
-pub(in crate::store) use super::restart_receipt::load_restart_connection;
 use cma_core_store::agent_restart_work::valid_open;
 pub(in crate::store) use cma_core_store::agent_restart_work::{read_work, DISPATCH_FIELD};
 

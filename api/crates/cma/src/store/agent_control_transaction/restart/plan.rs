@@ -374,7 +374,7 @@ fn plan_transition(
     // The acceptance reserves the successor; Ready advances the Agent log and
     // the published conversation generation together after verified attachment.
     let acceptance = AgentRestartAcceptance {
-        operation_id: receipts::operation_id(&request.claim),
+        operation_id: restart_operation_id(&request.claim),
         agent_id: agent.id.clone(),
         worktree_id: agent.worktree_id.clone(),
         revision: next.revision,

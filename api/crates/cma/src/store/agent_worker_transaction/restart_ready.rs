@@ -24,6 +24,7 @@ use crate::store::{
         writer_commit::{AggregateUpdate, PublicationInput},
     },
 };
+use cma_core_store::agent_restart_receipt::CONNECTION_FIELD;
 use cma_core_store::restart_ready_custody::{
     restart_ready_parent_guards, RestartParentRevisions, RestartParents,
 };
@@ -31,8 +32,6 @@ use layer2_core::sandbox::{
     store::{AgentControlStoreError, AgentControlTarget, AgentWorkPublicationLineage},
     AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
-
-pub(in crate::store) const CONNECTION_FIELD: &str = "control_restart_connection_v1";
 
 pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
     if current.status == AgentStatus::Restarting {

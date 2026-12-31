@@ -23,6 +23,7 @@ use cma_core_store::{
         },
     },
 };
+use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{plan_agent_repeated_failure, AgentWorkMutation, SandboxStoreError},
@@ -361,6 +362,29 @@ fn only_the_holder_of_a_stored_operation_publishes_for_it() {
     ] {
         assert_eq!(publication_operation(&row, "member", 3), None);
     }
+}
+
+#[test]
+fn publication_labels_require_the_persisted_agent_operation_and_matching_claim() {
+    let row = |kind| {
+        let lease =
+            ActiveOpLease::successor(None, "operation".into(), kind, "holder".into(), 0).unwrap();
+        doc! {"op_lease": record_bson(&lease).unwrap()}
+    };
+    let stop = row(MajorOpKind::StopAgent);
+    assert_eq!(
+        publication_operation(&stop, "holder", 1),
+        Some(MajorOpKind::StopAgent),
+    );
+    assert_eq!(publication_operation(&stop, "previous-holder", 1), None);
+    assert_eq!(publication_operation(&stop, "holder", 2), None);
+    assert_eq!(
+        publication_operation(&row(MajorOpKind::PauseSandbox), "holder", 1),
+        None,
+    );
+    let settled = doc! {"op_lease": {"op_fence": 1_i64}};
+    assert_eq!(publication_operation(&settled, "holder", 1), None);
+    assert_eq!(publication_operation(&Document::new(), "holder", 1), None);
 }
 
 #[test]

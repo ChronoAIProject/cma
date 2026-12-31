@@ -11,6 +11,7 @@ mod agent_access_requests_client;
 mod agent_access_validation_client;
 mod active_certificate_rules_client;
 mod agent_log_point_rules_client;
+mod agent_restart_receipt_client;
 mod agent_worker_capacity_client;
 mod connection_recovery_activity_client;
 mod agent_log_adoption_pressure_client;

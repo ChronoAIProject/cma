@@ -2,7 +2,6 @@
 
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 
-pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     fence_control_lineage, load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
 };
@@ -22,6 +21,7 @@ use crate::store::{
     sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
+pub(in crate::store) use cma_core_store::agent_restart_receipt::RecordedRestart;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},

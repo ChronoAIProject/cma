@@ -1,5 +1,5 @@
+use super::restart_publication;
 use super::*;
-use super::{restart_publication, restart_receipt as receipts};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
@@ -22,6 +22,8 @@ use cma_core_store::agent_restart_predecessor::predecessor_fields;
 pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
     qualified_restart_source, ACTIVE_RESTART_FIELD,
 };
+use cma_core_store::agent_restart_receipt as receipts;
+use cma_core_store::agent_restart_work::{encode_acceptance, receipt_key, restart_operation_id};
 use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 pub(in crate::store) use cma_core_store::agent_stop_evidence::ROLLBACK_STOP_FINALITY;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -136,7 +138,7 @@ async fn apply(
     let mut current = scope.control_snapshot(store, &request.target).await?;
     let records = receipts::records(store);
     if let Some(row) = scope
-        .find_one(&records, doc! {"_id": receipts::key(&request.claim)})
+        .find_one(&records, doc! {"_id": receipt_key(&request.claim)})
         .await
         .map_err(ApplyError::Driver)?
     {
@@ -389,7 +391,7 @@ async fn apply(
         return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
     }
     records
-        .insert_one(receipts::encode(&request.claim, &acceptance).map_err(ApplyError::Domain)?)
+        .insert_one(encode_acceptance(&request.claim, &acceptance).map_err(ApplyError::Domain)?)
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -472,7 +474,7 @@ async fn reconcile(
             ApplyError::Driver(error) => unavailable(error),
         })?;
     let row = receipts::records(store)
-        .find_one(doc! {"_id": receipts::key(&request.claim)})
+        .find_one(doc! {"_id": receipt_key(&request.claim)})
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await

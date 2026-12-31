@@ -29,18 +29,18 @@ pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
-mod restart_receipt;
 pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
 pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
-    live_restart_expression as restart_live_lease_expression, load_restart_connection,
-    load_restart_work, prepare_restart_dispatch,
+    live_restart_expression as restart_live_lease_expression, load_restart_work,
+    prepare_restart_dispatch,
 };
 
 mod retry;
 
+use cma_core_store::agent_control_errors::{store_error, unavailable, unknown_control};
 use cma_core_store::agent_control_retry::{
     is_capacity_marker, legacy_retry_capacity, published_head_matches, retry_admitted, retry_delay,
     retry_logs, rules::starts_now, same_operation, segmented_retry_capacity,
@@ -282,18 +282,6 @@ pub(super) fn same_agent_incarnation(current: &Agent, expected: &Agent) -> bool 
         && current.origin == expected.origin
 }
 
-fn store_error(error: SandboxStoreError) -> AgentControlStoreError {
-    match error {
-        SandboxStoreError::NotFound => AgentControlStoreError::NotFound,
-        SandboxStoreError::Corrupt(detail) => AgentControlStoreError::Corrupt(detail),
-        other => AgentControlStoreError::Unavailable(other.to_string()),
-    }
-}
-
-fn unavailable(error: mongodb::error::Error) -> AgentControlStoreError {
-    AgentControlStoreError::Unavailable(error.to_string())
-}
-
 pub(super) fn reconciliation_error(
     error: LineageError,
     commit_error: &mongodb::error::Error,
@@ -305,10 +293,6 @@ pub(super) fn reconciliation_error(
             "agent control commit remained unknown: {commit_error}; reconciliation failed: {error}"
         )),
     }
-}
-
-fn unknown_control(error: impl std::fmt::Display) -> AgentControlStoreError {
-    AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
 }
 
 fn advance_fence(fence: u64) -> Result<u64, ApplyError> {

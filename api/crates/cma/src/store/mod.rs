@@ -75,8 +75,9 @@ mod agent_log_integrity {
         },
         agent_log_storage::{
             legacy_append::{
-                audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
-                integrity_document, prepare_append, trusted_summary_at_head, PreparedAppend,
+                audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity,
+                ensure_reopen_capacity, ensure_reopen_capacity_for, integrity_document,
+                prepare_append, trusted_summary_at_head, PreparedAppend,
             },
             parse_integrity,
             scan_options::PHYSICAL_AGENT_LOG_BYTES,
@@ -84,9 +85,9 @@ mod agent_log_integrity {
             INTEGRITY_FIELD, QUARANTINE_FIELD,
         },
     };
-    pub(super) use layer2_core::sandbox::{
-        store::NORMAL_AGENT_LOG_ENTRIES, AgentLogCheckpoint as SemanticCheckpoint,
-    };
+    #[cfg(test)]
+    pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
+    pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
     pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,

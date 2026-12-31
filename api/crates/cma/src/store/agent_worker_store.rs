@@ -1,5 +1,6 @@
 //! Mongo work discovery and fenced lease claims for agents.
 
+use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -123,7 +124,17 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &Agent,
     ) -> Result<Option<layer3_adapter::AgentOpenRequest>, SandboxStoreError> {
-        super::agent_control_transaction::load_restart_connection(self, agent).await
+        load_restart_connection(
+            RestartConnectionStore {
+                client: &self.client,
+                agents: &self.agents,
+                sandboxes: &self.sandboxes,
+                read_agent: super::agents::read_agent,
+                read_sandbox: super::sandboxes::read_sandbox,
+            },
+            agent,
+        )
+        .await
     }
 
     async fn prepare_agent_restart_dispatch(

@@ -1,5 +1,6 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
+use cma_core_store::agent_control_errors::store_error;
 use cma_core_store::agent_control_lineage::{check_parents, check_target, runs_stop};
 pub(in crate::store) use cma_core_store::agent_control_lineage::{
     has_settled_agent_delete, settled_startup_authority,
@@ -373,12 +374,4 @@ fn require_match(matched: u64) -> Result<(), LineageError> {
 
 fn corrupt(detail: &str) -> LineageError {
     LineageError::Domain(AgentControlStoreError::Corrupt(detail.into()))
-}
-
-fn store_error(error: SandboxStoreError) -> AgentControlStoreError {
-    match error {
-        SandboxStoreError::NotFound => AgentControlStoreError::NotFound,
-        SandboxStoreError::Corrupt(detail) => AgentControlStoreError::Corrupt(detail),
-        other => AgentControlStoreError::Unavailable(other.to_string()),
-    }
 }

@@ -1443,6 +1443,8 @@ mod agent_admission_parents;
 mod agent_admission_replay_source;
 #[path = "boundary/agent_connection_observations.rs"]
 mod agent_connection_observations;
+#[path = "boundary/agent_control_errors.rs"]
+mod agent_control_errors;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
 #[path = "boundary/agent_lifecycle_startup.rs"]
@@ -1501,6 +1503,8 @@ mod exclusive_sessions;
 mod failed_admission;
 #[path = "boundary/failure_pacing.rs"]
 mod failure_pacing;
+#[path = "boundary/history_log.rs"]
+mod history_log;
 #[path = "boundary/image_update_admission.rs"]
 mod image_update_admission;
 #[path = "boundary/image_update_permit.rs"]
@@ -1521,6 +1525,8 @@ mod pending_adoption;
 mod pending_interrupt_pickup;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
+#[path = "boundary/publication_history.rs"]
+mod publication_history;
 #[path = "boundary/publication_log.rs"]
 mod publication_log;
 #[path = "boundary/recovery_discovery.rs"]
@@ -1531,6 +1537,8 @@ mod recovery_observations;
 mod restart_dispatch;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
+#[path = "boundary/restart_receipt.rs"]
+mod restart_receipt;
 #[path = "boundary/restart_work.rs"]
 mod restart_work;
 #[path = "boundary/retained_provider_readback.rs"]
@@ -1545,18 +1553,12 @@ mod retirement_credential_marker;
 mod retirement_parent_custody;
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
-#[path = "boundary/history_log.rs"]
-mod history_log;
 #[path = "boundary/retry_audit.rs"]
 mod retry_audit;
 #[path = "boundary/retry_audit_telemetry.rs"]
 mod retry_audit_telemetry;
-#[path = "boundary/publication_history.rs"]
-mod publication_history;
 #[path = "boundary/retry_history.rs"]
 mod retry_history;
-#[path = "boundary/title_history.rs"]
-mod title_history;
 #[path = "boundary/runtime_attachment.rs"]
 mod runtime_attachment;
 #[path = "boundary/runtime_cutover.rs"]
@@ -1585,6 +1587,8 @@ mod startup_containment;
 mod stop_evidence;
 #[path = "boundary/store_errors.rs"]
 mod store_errors;
+#[path = "boundary/title_history.rs"]
+mod title_history;
 #[path = "boundary/transaction_publication.rs"]
 mod transaction_publication;
 #[path = "boundary/transaction_terminal.rs"]

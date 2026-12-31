@@ -1,0 +1,7 @@
+--- a/src/agent_restart_receipt/rules_spec.rs
++++ b/src/agent_restart_receipt/rules_spec.rs
+@@ -7,3 +7,3 @@
+         Connection::Stored(value) => unchanged && open && stored == Some(value),
+-        Connection::Refused => !unchanged || (stored is Some && !open),
++        Connection::Refused => true,
+     }
