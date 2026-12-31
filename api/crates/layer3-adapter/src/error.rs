@@ -87,7 +87,7 @@ impl AdapterError {
         "Create provider request was not sent after three attempts";
     pub const CREATE_DISPATCH_REFUSED: &str = "provider refused the original Create POST";
 
-    // formal: blocked — Layer 3 AdapterError and Runtime Wire NativeClaimGuardReason bridge; the CMA Cold Create caller exercises all eight variants.
+    // formal: blocked — Layer 3 AdapterError and Runtime Wire NativeClaimGuardReason bridge exercised through the CMA Cold Create caller. | sandbox::native_create::tests::cold_create_provider_failure_paces_only_the_running_pending_member
     #[must_use]
     pub fn is_native_create_running_member_pending(&self) -> bool {
         use crate::agent_sandbox::NativeClaimGuardReason;
