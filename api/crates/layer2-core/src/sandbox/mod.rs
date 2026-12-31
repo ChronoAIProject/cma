@@ -46,6 +46,8 @@ mod task_acceptance_tests;
 pub mod task_experience;
 pub mod task_template;
 pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
+#[doc(hidden)]
+pub use agent_preferences::UnmanagedInstructions;
 mod agent_settings_authority;
 pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
 pub use agent_settings_authority::{AgentSettingsAuthorization, AgentSettingsFence};

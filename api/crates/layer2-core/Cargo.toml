@@ -334,6 +334,7 @@ items = [
     "sandbox::AgentInstructionPolicy::compose",
     "sandbox::AgentInstructionPolicy::owner_prompt",
     "sandbox::AgentInstructionPolicy::pinned_managed_guidance",
+    "sandbox::UnmanagedInstructions",
     "sandbox::AgentInventoryItem",
     "sandbox::AgentInventoryItem::agent",
     "sandbox::AgentInventoryItem::page",

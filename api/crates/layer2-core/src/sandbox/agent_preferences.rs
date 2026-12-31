@@ -16,7 +16,7 @@ pub trait AgentInstructionPolicy: Send + Sync {
     }
 }
 
-pub(super) struct UnmanagedInstructions;
+pub struct UnmanagedInstructions;
 impl AgentInstructionPolicy for UnmanagedInstructions {
     fn owner_prompt(&self, agent: &Agent) -> String {
         agent.system_prompt().to_owned()

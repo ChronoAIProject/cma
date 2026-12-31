@@ -1,6 +1,10 @@
 use std::sync::Arc;
-use layer2_core::sandbox::agent_io::InterruptTiming;
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, CommandClaim, CommandExecutionAuthorization, InterruptTiming,
+    TriggerExecutionAuthorization,
+};
 use layer2_core::sandbox::model_credit::{AgentTurnFunding, FundedAgentMessage};
+use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent;
 
 use crate::operation_admission::rules::{
     active_turn, first_message_reservation, message_dispatch, message_status, operation_agent_read,
@@ -11,14 +15,16 @@ use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_funding::rules::funded_input_available;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
-use crate::{AgentId, Caller, RuntimeCapability};
+use layer2_core::{AgentId, Caller, RuntimeCapability};
 
-use super::store::{
+use layer2_core::sandbox::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
     SandboxMutationGuard, SandboxStore,
 };
-use super::{
-    Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry, AgentStatus,
+use layer2_core::sandbox::{
+    Agent, AgentApprovalDecision, AgentInstructionPolicy, AgentOperationDelivery,
+    AgentRuntimeRegistry, AgentSettingsAuthorization, AgentStatus, FixedSandboxCredentialPrerequisite,
+    Sandbox, SandboxCredentialPrerequisite, UnmanagedInstructions,
 };
 
 pub(super) const MAX_OPERATION_COMMIT_RETRIES: usize = 8;
@@ -70,12 +76,12 @@ pub struct AgentOperationService {
     pub(super) model_funding: Option<Arc<AgentTurnFunding>>,
     pub(super) funded_message: Option<FundedAgentMessage>,
     pub(super) skill_upgrades_enabled: bool,
-    pub(super) instruction_policy: Arc<dyn super::AgentInstructionPolicy>,
-    pub(super) settings_authority: Option<super::AgentSettingsAuthorization>,
-    pub(super) command_claim: Option<super::agent_io::CommandClaim>,
-    pub(super) execution_authority: Option<super::agent_io::CommandExecutionAuthorization>,
-    pub(super) trigger_authority: Option<super::agent_io::TriggerExecutionAuthorization>,
-    pub(super) connections: Arc<dyn super::SandboxCredentialPrerequisite>,
+    pub(super) instruction_policy: Arc<dyn AgentInstructionPolicy>,
+    pub(super) settings_authority: Option<AgentSettingsAuthorization>,
+    pub(super) command_claim: Option<CommandClaim>,
+    pub(super) execution_authority: Option<CommandExecutionAuthorization>,
+    pub(super) trigger_authority: Option<TriggerExecutionAuthorization>,
+    pub(super) connections: Arc<dyn SandboxCredentialPrerequisite>,
     pub(super) store: Arc<dyn AgentOperationStore>,
     pub(super) runtimes: Arc<dyn AgentRuntimeRegistry>,
 }
@@ -91,14 +97,14 @@ impl AgentOperationService {
             model_funding: None,
             funded_message: None,
             skill_upgrades_enabled: false,
-            instruction_policy: Arc::new(super::agent_preferences::UnmanagedInstructions),
+            instruction_policy: Arc::new(UnmanagedInstructions),
             settings_authority: None,
             command_claim: None,
             execution_authority: None,
             trigger_authority: None,
             store,
             runtimes,
-            connections: Arc::new(super::FixedSandboxCredentialPrerequisite::Ready),
+            connections: Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         })
     }
 
@@ -112,7 +118,7 @@ impl AgentOperationService {
 
     pub fn with_connections(
         &self,
-        connections: Arc<dyn super::SandboxCredentialPrerequisite>,
+        connections: Arc<dyn SandboxCredentialPrerequisite>,
     ) -> Arc<Self> {
         Arc::new(Self {
             model_credit_required: self.model_credit_required,
@@ -150,8 +156,8 @@ impl AgentOperationService {
     async fn agent_parent(
         &self,
         agent: &Agent,
-        snapshot: Option<super::Sandbox>,
-    ) -> Result<super::Sandbox, AgentOperationError> {
+        snapshot: Option<Sandbox>,
+    ) -> Result<Sandbox, AgentOperationError> {
         let parent = match snapshot {
             Some(parent) => Some(parent),
             None => SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
@@ -173,8 +179,8 @@ impl AgentOperationService {
     pub(super) async fn connected_parent(
         &self,
         agent: &Agent,
-        snapshot: Option<super::Sandbox>,
-    ) -> Result<super::Sandbox, AgentOperationError> {
+        snapshot: Option<Sandbox>,
+    ) -> Result<Sandbox, AgentOperationError> {
         let sandbox = self.agent_parent(agent, snapshot).await?;
         self.connections.check_sandbox(&sandbox).await?;
         Ok(sandbox)
@@ -187,7 +193,7 @@ impl AgentOperationService {
         id: &AgentId,
         text: String,
         metadata: std::collections::BTreeMap<String, String>,
-        task_acceptance: Option<&super::task_acceptance::TaskAcceptanceIntent>,
+        task_acceptance: Option<&TaskAcceptanceIntent>,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
         self.require_owner_authority(caller)?;
         self.validate_message(&text)?;
@@ -253,7 +259,7 @@ impl AgentOperationService {
     pub(super) async fn parent_admission(
         &self,
         agent: &Agent,
-        snapshot: Option<super::Sandbox>,
+        snapshot: Option<Sandbox>,
     ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
         let sandbox = self.agent_parent(agent, snapshot).await?;
         self.check_parent_admission(agent, &sandbox)
@@ -263,7 +269,7 @@ impl AgentOperationService {
     pub(super) fn check_parent_admission(
         &self,
         agent: &Agent,
-        sandbox: &super::Sandbox,
+        sandbox: &Sandbox,
     ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
         let queues = match operation_parent(
             sandbox.status,
@@ -320,7 +326,7 @@ impl AgentOperationService {
         &self,
         caller: &Caller,
         id: &AgentId,
-        admitted: Option<&super::agent_io::AdmittedAgentCommand>,
+        admitted: Option<&AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
         let mut timing = InterruptTiming::new(self.command_claim.as_ref());
