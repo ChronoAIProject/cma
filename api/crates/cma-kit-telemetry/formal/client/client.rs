@@ -152,7 +152,7 @@ pub fn check_scoped_context(value: u64) {
     let missing = scoped_context::<u64, ()>(Err(()));
     assert(missing is None);
     let literal = scoped_context::<u64, ()>(Ok(17));
-    assert(literal == Some(17)); // checks scoped_context_rule with check_scoped_context in current_distinguishes_active_context_from_a_fresh_default
+    assert(literal == Some(17)); // checks scoped_context_rule with check_scoped_context in diagnostic_labels::current_distinguishes_active_context_from_a_fresh_default
 }
 
 pub fn check_worker_initialization(worker: &'static str) {
@@ -168,7 +168,7 @@ pub fn check_worker_initialization(worker: &'static str) {
 pub fn check_background_labels() {
     let actual = background_labels("observer");
     let empty = background_labels("");
-    assert(actual.worker@ == "observer"@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@ && empty.worker@ == ""@); // checks background_labels_rule with check_background_labels in context_construction_preserves_labels_and_sharing
+    assert(actual.worker@ == "observer"@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@ && empty.worker@ == ""@); // checks background_labels_rule with check_background_labels in diagnostic_labels::context_construction_preserves_labels_and_sharing
 }
 
 pub fn background_labels_keep_the_supplied_worker(worker: &'static str) {

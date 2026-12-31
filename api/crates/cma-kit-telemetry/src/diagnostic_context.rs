@@ -28,7 +28,7 @@ impl Default for DiagnosticContext {
 }
 
 impl DiagnosticContext {
-    // formal: blocked — Tokio task-local storage supplies the lookup to scoped_context, with a fresh fallback when the task has no context. | current_distinguishes_active_context_from_a_fresh_default
+    // formal: blocked — Tokio task-local storage supplies the lookup to scoped_context, with a fresh fallback when the task has no context. | diagnostic_labels::current_distinguishes_active_context_from_a_fresh_default
     pub fn current() -> Self {
         scoped_context(CONTEXT.try_with(Clone::clone)).unwrap_or_default()
     }
