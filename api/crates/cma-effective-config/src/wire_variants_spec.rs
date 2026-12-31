@@ -1,12 +1,33 @@
 pub mod checked_wire_variants {
     use crate::observation::Code;
     pub use crate::wire_variants::{
-        bundle_variant, code_variant, mode_variant, reason_variant, scope_variant,
+        bundle_variant, code_variant, mode_variant, phase_variant, reason_variant, scope_variant,
+        service_variant,
     };
-    use crate::{BundleId, Mode, Reason, Scope};
+    use crate::{BundleId, Mode, ReadPhase, Reason, Scope, Service};
     use vstd::prelude::*;
 
     verus! {
+
+    pub open spec fn phase_variant_rule(phase: ReadPhase, variant: (u32, &str)) -> bool {
+        match variant.0 {
+            0u32 => phase == ReadPhase::Startup && variant.1@ == "startup"@,
+            1u32 => phase == ReadPhase::Conditional && variant.1@ == "conditional"@,
+            2u32 => phase == ReadPhase::Deferred && variant.1@ == "deferred"@,
+            3u32 => phase == ReadPhase::OperatorCommand && variant.1@ == "operator_command"@,
+            4u32 => phase == ReadPhase::Build && variant.1@ == "build"@,
+            _ => false,
+        }
+    }
+
+    pub open spec fn service_variant_rule(service: Service, variant: (u32, &str)) -> bool {
+        match variant.0 {
+            0u32 => service == Service::AgentManager && variant.1@ == "agent-manager"@,
+            1u32 => service == Service::EventGateway && variant.1@ == "event-gateway"@,
+            2u32 => service == Service::WebBuild && variant.1@ == "web-build"@,
+            _ => false,
+        }
+    }
 
     pub open spec fn mode_variant_rule(mode: Mode, variant: (u32, &str)) -> bool {
         match variant.0 {

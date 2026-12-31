@@ -287,12 +287,26 @@ pub enum RowValue {
     Original(PublicValue),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RowValueWire<'a> {
+    Redacted(&'static str),
+    Original(&'a PublicValue),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures row_value_wire_rule(value, wire)))]
+pub fn row_value_wire(value: &RowValue) -> RowValueWire<'_> {
+    match value {
+        RowValue::Redacted(text) => RowValueWire::Redacted(text),
+        RowValue::Original(value) => RowValueWire::Original(value),
+    }
+}
+
 impl Serialize for RowValue {
-    // formal: blocked — Encode the redaction token or the original sanitized value. | Serde dispatch | The serializer supplies the token encoding. | observation::projection_refusals_distinguish_missing_value_and_protected_input
+    // formal: core — Serialize the checked redaction token or original sanitized value. | observation::row_value_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Redacted(text) => serializer.serialize_str(text),
-            Self::Original(value) => value.serialize(serializer),
+        match row_value_wire(self) {
+            RowValueWire::Redacted(text) => serializer.serialize_str(text),
+            RowValueWire::Original(value) => value.serialize(serializer),
         }
     }
 }

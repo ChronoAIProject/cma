@@ -1,0 +1,7 @@
+--- a/src/wire_variants_spec.rs
++++ b/src/wire_variants_spec.rs
+@@ -25,3 +25,3 @@
+             0u32 => service == Service::AgentManager && variant.1@ == "agent-manager"@,
+-            1u32 => service == Service::EventGateway && variant.1@ == "event-gateway"@,
++            1u32 => service == Service::EventGateway,
+             2u32 => service == Service::WebBuild && variant.1@ == "web-build"@,

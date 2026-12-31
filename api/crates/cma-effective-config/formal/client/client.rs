@@ -312,6 +312,29 @@ pub fn check_publication_row(descriptor: &Descriptor) {
     assert(row.redacted && redaction); // checks publication_row as publication-row with check_publication_row in observation::projection_refusals_distinguish_missing_value_and_protected_input
 }
 
+pub fn check_public_wire_value(value: &canonical::PublicValue) {
+    use cma_effective_config::checked_projection::{public_value_wire, PublicValueWire};
+    let wire = public_value_wire(value);
+    let ghost exact = match (value, &wire) {
+        (canonical::PublicValue::Null, PublicValueWire::Unit) => true,
+        (canonical::PublicValue::Boolean(original), PublicValueWire::Boolean(actual)) => original == actual,
+        (canonical::PublicValue::Text(original), PublicValueWire::Text(actual)) => original@ == actual@,
+        (canonical::PublicValue::List(original), PublicValueWire::List(actual)) => original@ =~= actual@,
+        _ => false,
+    };
+    assert(exact); // checks public_value_wire_rule as public-wire-value with check_public_wire_value in observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+}
+
+pub fn check_row_value_wire(value: &canonical::RowValue) {
+    let actual = canonical::row_value_wire(value);
+    let ghost exact = match (value, &actual) {
+        (canonical::RowValue::Redacted(original), canonical::RowValueWire::Redacted(text)) => original@ == text@,
+        (canonical::RowValue::Original(original), canonical::RowValueWire::Original(actual)) => original == *actual,
+        _ => false,
+    };
+    assert(exact); // checks row_value_wire_rule as row-wire-value with check_row_value_wire in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
 pub fn check_unresolved_names(row: canonical::Row)
     requires !row.protected && row.redacted,
 {

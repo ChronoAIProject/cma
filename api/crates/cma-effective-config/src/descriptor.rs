@@ -35,15 +35,9 @@ pub enum ReadPhase {
 }
 
 impl Serialize for ReadPhase {
-    // formal: blocked — Serialize the original phase using the legacy enum index and name. | Serde dispatch | Generic serialization is opaque to the verifier. | generated::typed_setting_constructors_keep_the_supplied_scope_and_phase
+    // formal: core — Serialize the checked original phase tag and ordinal. | wire_variants::phase_variant
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (index, tag) = match self {
-            Self::Startup => (0, "startup"),
-            Self::Conditional => (1, "conditional"),
-            Self::Deferred => (2, "deferred"),
-            Self::OperatorCommand => (3, "operator_command"),
-            Self::Build => (4, "build"),
-        };
+        let (index, tag) = crate::wire_variants::phase_variant(*self);
         serializer.serialize_unit_variant("ReadPhase", index, tag)
     }
 }
@@ -256,13 +250,10 @@ pub enum Service {
 }
 
 impl Serialize for Service {
-    // formal: blocked — Encode the original service unit variant. | Serde dispatch | The generic serializer owns the token encoding. | observation::empty_registry_keeps_distinct_digests_for_each_service
+    // formal: core — Serialize the checked original service tag and ordinal. | wire_variants::service_variant
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::AgentManager => serializer.serialize_unit_variant("Service", 0, "agent-manager"),
-            Self::EventGateway => serializer.serialize_unit_variant("Service", 1, "event-gateway"),
-            Self::WebBuild => serializer.serialize_unit_variant("Service", 2, "web-build"),
-        }
+        let (index, tag) = crate::wire_variants::service_variant(*self);
+        serializer.serialize_unit_variant("Service", index, tag)
     }
 }
 

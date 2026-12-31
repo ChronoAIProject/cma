@@ -35,14 +35,32 @@ pub enum PublicValue {
     List(Vec<String>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicValueWire<'a> {
+    Unit,
+    Boolean(bool),
+    Text(&'a str),
+    List(&'a [String]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures crate::checked_projection::public_value_wire_rule(value, wire)))]
+pub fn public_value_wire(value: &PublicValue) -> PublicValueWire<'_> {
+    match value {
+        PublicValue::Null => PublicValueWire::Unit,
+        PublicValue::Boolean(value) => PublicValueWire::Boolean(*value),
+        PublicValue::Text(value) => PublicValueWire::Text(value.as_str()),
+        PublicValue::List(values) => PublicValueWire::List(values.as_slice()),
+    }
+}
+
 impl Serialize for PublicValue {
-    // formal: blocked — Serialize each sanitized payload as its original JSON type. | Serde dispatch | The serializer supplies the token encoding. | observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+    // formal: core — Serialize the checked wire representation of the sanitized value. | redaction::public_value_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Null => serializer.serialize_unit(),
-            Self::Boolean(value) => serializer.serialize_bool(*value),
-            Self::Text(value) => serializer.serialize_str(value),
-            Self::List(value) => value.serialize(serializer),
+        match public_value_wire(self) {
+            PublicValueWire::Unit => serializer.serialize_unit(),
+            PublicValueWire::Boolean(value) => serializer.serialize_bool(value),
+            PublicValueWire::Text(value) => serializer.serialize_str(value),
+            PublicValueWire::List(values) => values.serialize(serializer),
         }
     }
 }

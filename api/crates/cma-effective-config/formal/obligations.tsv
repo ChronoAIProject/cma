@@ -33,3 +33,7 @@ registry_rows::compare_names	deciding	statement	Compare original descriptor name
 registry_rows::checked_registry_order	deciding	statement	Retain every descriptor exactly once in name order.	Only a complete ordered permutation is publishable.	proof	registry-permutation
 observation_rules::plan_public_observation	deciding	statement	Plan the exact projection and registered refusal for the original descriptor.	The actual descriptor controls publication.	proof	public-observation
 observation_rules::descriptor_bundle_value	deciding	statement	Only public descriptors receive the unchanged expansion marker.	Derive protection from the original descriptor.	proof	descriptor-bundle
+wire_variants::phase_variant	deciding	statement	Preserve the phase wire index and tag.	This projection supplies the existing Serde boundary.	proof	phase-variant
+wire_variants::service_variant	deciding	statement	Preserve the service wire index and tag.	This projection supplies the existing Serde boundary.	proof	service-variant
+redaction::public_value_wire	deciding	statement	Preserve the wire kind and original sanitized payload.	This projection supplies the existing Serde boundary.	proof	public-wire-value
+observation::row_value_wire	deciding	statement	Preserve the original protected token or sanitized payload.	This projection supplies the existing Serde boundary.	proof	row-wire-value

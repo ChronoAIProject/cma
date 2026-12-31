@@ -5,9 +5,20 @@ pub mod checked_projection {
         valid_origin_bytes, Number,
     };
     pub use crate::projection_rules::ParsedOrigin;
+    pub use crate::redaction::{public_value_wire, PublicValue, PublicValueWire};
     use vstd::prelude::*;
 
     verus! {
+
+    pub open spec fn public_value_wire_rule(value: &PublicValue, wire: PublicValueWire) -> bool {
+        match (value, wire) {
+            (PublicValue::Null, PublicValueWire::Unit) => true,
+            (PublicValue::Boolean(original), PublicValueWire::Boolean(actual)) => *original == actual,
+            (PublicValue::Text(original), PublicValueWire::Text(actual)) => original@ == actual@,
+            (PublicValue::List(original), PublicValueWire::List(actual)) => original@ =~= actual@,
+            _ => false,
+        }
+    }
 
     pub open spec fn float32_rule(bits: u32, allowed: bool) -> bool {
         allowed == (bits < 0x7f80_0000 || 0x8000_0000 <= bits < 0xff80_0000)
