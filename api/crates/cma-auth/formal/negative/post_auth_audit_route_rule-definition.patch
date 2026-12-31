@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -137,3 +137,3 @@
+         PostAuthAuditRoute::Inactive => !active,
+-        PostAuthAuditRoute::Proxy => active && verified_proxy,
++        PostAuthAuditRoute::Proxy => verified_proxy,
+         PostAuthAuditRoute::Browser => ordinary && browser,

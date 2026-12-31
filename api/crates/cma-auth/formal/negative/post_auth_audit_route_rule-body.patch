@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -368,3 +368,3 @@
+     if verified_proxy {
+-        return PostAuthAuditRoute::Proxy;
++        return PostAuthAuditRoute::Other;
+     }

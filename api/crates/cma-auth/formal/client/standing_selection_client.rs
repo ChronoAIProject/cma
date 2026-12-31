@@ -388,4 +388,45 @@ pub fn check_personal_inventory_query(route: PersonalInventoryRoute, key: &str, 
     assert((actual ==> key@ != "organization"@ && (route is Sandboxes && key@ == "shared"@ ==> value@ == "false"@)) && !organization && !shared && unshared && !wrong_case && agent_shared); // checks personal_inventory_query_rule with check_personal_inventory_query in standing_selection::personal_inventory_applies_each_decoded_query_pair
 }
 
+pub fn check_post_auth_inventory_template(method: &str, route: Option<&str>) {
+    let actual = post_auth_inventory_template(method, route);
+    let list = post_auth_inventory_template("GET", Some("/api/v1/sandboxes"));
+    let head = post_auth_inventory_template("HEAD", Some("/api/v1/sandboxes"));
+    let single = post_auth_inventory_template("GET", Some("/api/v1/sandboxes/{id}"));
+    let unmatched = post_auth_inventory_template("GET", None);
+    assert((actual ==> method@ == "GET"@) && list && !head && !single && !unmatched); // checks post_auth_inventory_template_rule with check_post_auth_inventory_template in standing_selection::post_auth_inventory_requires_the_exact_get_template
+}
+
+pub fn check_post_auth_audit_route(source: &CredentialSource<u64>) {
+    let active_proxy = post_auth_audit_route(true, true, false, source);
+    let no_scope = post_auth_audit_route(false, true, true, source);
+    let retained = post_auth_audit_route(true, false, true, &CredentialSource::<u64>::Retained);
+    let binding = post_auth_audit_route(true, false, true, &CredentialSource::<u64>::Binding);
+    let independent = post_auth_audit_route(true, false, true, &CredentialSource::Independent { expires_at: Some(4u64) });
+    let non_provider = post_auth_audit_route(true, false, false, &CredentialSource::<u64>::Retained);
+    assert(active_proxy is Proxy && no_scope is Inactive && retained is Browser && binding is Binding && independent is Independent && non_provider is Other); // checks post_auth_audit_route_rule with check_post_auth_audit_route in standing_selection::post_auth_audit_requires_scope_and_keeps_proxy_precedence
+}
+
+pub fn check_post_auth_audit_attribution(token: &str) {
+    use vstd::string::StringSliceAdditionalSpecFns;
+
+    let key = post_auth_audit_attribution(PostAuthAuditRoute::Independent, Some(token));
+    let bearer = post_auth_audit_attribution(PostAuthAuditRoute::Independent, None);
+    let proxy = post_auth_audit_attribution(PostAuthAuditRoute::Proxy, Some(token));
+    let browser = post_auth_audit_attribution(PostAuthAuditRoute::Browser, None);
+    let binding = post_auth_audit_attribution(PostAuthAuditRoute::Binding, None);
+    let other = post_auth_audit_attribution(PostAuthAuditRoute::Other, None);
+    let absent = post_auth_audit_attribution(PostAuthAuditRoute::Inactive, None);
+    assert((key matches Some(a) && a.channel is Api && ((a.credential is AgentKey) == cma_auth::rules::agent_key_prefix_rule(token.spec_bytes())) && a.scope@ == "personal"@) && (bearer matches Some(a) && a.credential is DirectBearer) && (proxy matches Some(a) && a.credential is IdentityProxy && a.scope@ == "proxy"@) && (browser matches Some(a) && a.channel is Web && a.credential is WebSession) && (binding matches Some(a) && a.channel is Service && a.credential is BindingKey) && (other matches Some(a) && a.channel is Unknown && a.credential is Other) && absent is None); // checks post_auth_audit_attribution_rule with check_post_auth_audit_attribution in standing_selection::post_auth_audit_projects_exact_attribution
+}
+
+pub fn check_deferred_post_auth<E>(task: u64, audit: Result<(), E>) {
+    let succeeded = deferred_post_auth_action(Some(task), Ok::<(), u64>(()));
+    let no_task = deferred_post_auth_action(None::<u64>, Ok::<(), u64>(()));
+    let no_task_failed = deferred_post_auth_action(None::<u64>, Err(3u64));
+    let failed = deferred_post_auth_action(Some(task), Err(3u64));
+    let observed = deferred_post_auth_action(Some(task), audit);
+    assert((succeeded matches DeferredPostAuthAction::ReturnEvidence(value) && value == Some(task)) && (no_task matches DeferredPostAuthAction::ReturnEvidence(value) && value is None) && no_task_failed is CheckStanding && (failed matches DeferredPostAuthAction::ResolveOpening(value) && value == task) && (audit is Err ==> observed is ResolveOpening)); // checks deferred_post_auth_rule with check_deferred_post_auth in standing_selection::deferred_post_auth_keeps_the_exact_opening_task
+}
+
 }

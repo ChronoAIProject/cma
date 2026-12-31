@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -395,3 +395,3 @@
+         PostAuthAuditRoute::Inactive => return None,
+-        PostAuthAuditRoute::Proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
++        PostAuthAuditRoute::Proxy => (ActivityChannel::Api, Credential::IdentityProxy, "personal"),
+         PostAuthAuditRoute::Browser => (ActivityChannel::Web, Credential::WebSession, "personal"),

@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -125,3 +125,3 @@
+         DeferredPostAuthAction::CheckStanding => audit is Err && opening is None,
+-        DeferredPostAuthAction::ResolveOpening(task) => audit is Err && opening == Some(task),
++        DeferredPostAuthAction::ResolveOpening(task) => audit is Err && opening is Some,
+     }

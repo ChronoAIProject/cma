@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -362,3 +362,3 @@
+         (Some(task), Err(_)) => DeferredPostAuthAction::ResolveOpening(task),
+-        (None, Err(_)) => DeferredPostAuthAction::CheckStanding,
++        (None, Err(_)) => DeferredPostAuthAction::ReturnEvidence(None),
+     }

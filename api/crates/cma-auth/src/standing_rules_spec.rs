@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn erasure_exception(method: &str, path: &str) -> bool {
@@ -106,6 +108,63 @@ pub open spec fn post_auth_schedule_rule(
     &&& (schedule is AgentCommand) == (!direct && !response && agent)
     &&& (schedule is SandboxDeletion) == (!direct && !response && !agent && deletion)
     &&& (schedule is Concurrent) == (!direct && !response && !agent && !deletion)
+}
+
+pub open spec fn post_auth_inventory_template_rule(
+    method: &str, template: Option<&str>, eligible: bool,
+) -> bool {
+    eligible == (method@ == "GET"@
+        && (template matches Some(path) && path@ == "/api/v1/sandboxes"@))
+}
+
+pub open spec fn deferred_post_auth_rule<T, E>(
+    opening: Option<T>, audit: Result<(), E>, action: DeferredPostAuthAction<T>,
+) -> bool {
+    match action {
+        DeferredPostAuthAction::ReturnEvidence(task) => audit is Ok && task == opening,
+        DeferredPostAuthAction::CheckStanding => audit is Err && opening is None,
+        DeferredPostAuthAction::ResolveOpening(task) => audit is Err && opening == Some(task),
+    }
+}
+
+pub open spec fn post_auth_audit_route_rule<T>(
+    active: bool, verified_proxy: bool, provider: bool,
+    source: &CredentialSource<T>, route: PostAuthAuditRoute,
+) -> bool {
+    let ordinary = active && !verified_proxy;
+    let browser = source is Retained && provider;
+    match route {
+        PostAuthAuditRoute::Inactive => !active,
+        PostAuthAuditRoute::Proxy => active && verified_proxy,
+        PostAuthAuditRoute::Browser => ordinary && browser,
+        PostAuthAuditRoute::Binding => ordinary && source is Binding,
+        PostAuthAuditRoute::Independent => ordinary && source is Independent,
+        PostAuthAuditRoute::Other => ordinary && !browser && !(source is Binding) && !(source is Independent),
+    }
+}
+
+pub open spec fn post_auth_audit_attribution_rule(
+    route: PostAuthAuditRoute, bearer: Option<&str>, attribution: Option<PostAuthAttribution>,
+) -> bool {
+    match attribution {
+        None => route is Inactive,
+        Some(fields) => match route {
+            PostAuthAuditRoute::Inactive => false,
+            PostAuthAuditRoute::Proxy => fields.channel is Api && fields.credential is IdentityProxy
+                && fields.scope@ == "proxy"@,
+            PostAuthAuditRoute::Browser => fields.channel is Web && fields.credential is WebSession
+                && fields.scope@ == "personal"@,
+            PostAuthAuditRoute::Binding => fields.channel is Service && fields.credential is BindingKey
+                && fields.scope@ == "binding"@,
+            PostAuthAuditRoute::Independent => {
+                let key = bearer matches Some(token) && crate::rules::agent_key_prefix_rule(token.spec_bytes());
+                fields.channel is Api && fields.scope@ == "personal"@
+                    && (if key { fields.credential is AgentKey } else { fields.credential is DirectBearer })
+            }
+            PostAuthAuditRoute::Other => fields.channel is Unknown && fields.credential is Other
+                && fields.scope@ == "unspecified"@,
+        },
+    }
 }
 
 pub open spec fn personal_inventory_route_rule(

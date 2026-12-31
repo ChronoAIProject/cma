@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    eligible == (method@ == "GET"@
++    eligible ==> (method@ == "GET"@
+         && (template matches Some(path) && path@ == "/api/v1/sandboxes"@))

@@ -1,6 +1,8 @@
-use crate::request_audit::{self, Credential, VerifiedActor};
+use crate::request_audit::{self, VerifiedActor};
 use crate::standing_rules::{
-    complete_post_auth_read, post_auth_read_schedule, PostAuthReadRefusal, PostAuthReadSchedule,
+    complete_post_auth_read, deferred_post_auth_action, post_auth_audit_attribution,
+    post_auth_audit_route, post_auth_inventory_template, post_auth_read_schedule,
+    DeferredPostAuthAction, PostAuthAuditRoute, PostAuthReadRefusal, PostAuthReadSchedule,
 };
 use axum::{
     extract::{MatchedPath, Request},
@@ -8,13 +10,10 @@ use axum::{
     response::Response,
 };
 use layer2_core::{
-    account_deletion::OpeningAccountStanding, resource_access::CredentialSource, ActivityChannel,
-    Capability,
+    account_deletion::OpeningAccountStanding, resource_access::CredentialSource, Capability,
 };
 
-use super::super::{
-    agent_keys, bearer, identity_lifetime::PostAuthDeferred, AuthMode, AuthState, RequestAuth,
-};
+use super::super::{bearer, identity_lifetime::PostAuthDeferred, AuthMode, AuthState, RequestAuth};
 
 pub(super) struct PostAuthEvidence {
     pub opening_standing: Option<OpeningAccountStanding>,
@@ -32,7 +31,8 @@ pub(super) struct PostAuthInput {
 }
 
 impl PostAuthInput {
-    // formal: open — Classify the request and credential before selecting the standing checks. | post_auth_request_scope
+    // Also applies the exact inventory template and audit attribution rules to the original request.
+    // formal: core — Read Axum's request and resolved authority before selecting the post-auth checks. | standing_rules::post_auth_read_schedule
     pub(super) fn from_request(
         auth: &AuthState,
         request: &Request,
@@ -44,9 +44,9 @@ impl PostAuthInput {
             .extensions()
             .get::<MatchedPath>()
             .map(|path| path.as_str().to_owned());
-        let personal_sandbox_list = request.method() == Method::GET
-            && matched_path.as_deref() == Some("/api/v1/sandboxes")
-            && super::is_personal_inventory(request);
+        let personal_sandbox_list =
+            post_auth_inventory_template(request.method().as_str(), matched_path.as_deref())
+                && super::is_personal_inventory(request);
         let valid_idempotency = has_valid_idempotency_key(auth, request.headers());
         let unbound = resolved.binding.is_none();
         let enabled = auth.defer_personal_sandbox_list_standing;
@@ -86,7 +86,8 @@ impl PostAuthInput {
     }
 }
 
-// formal: open — Preserve the priority of standing and custody checks before request dispatch. | verify_post_auth
+// Also applies the selected read schedule and complete_post_auth_read for ordinary requests.
+// formal: core — Perform the selected standing and custody effects and apply the audit failure plan. | standing_rules::deferred_post_auth_action
 pub(super) async fn verify(
     auth: &AuthState,
     input: PostAuthInput,
@@ -102,65 +103,36 @@ pub(super) async fn verify(
         schedule,
     } = input;
     let matched_path = matched_path.as_deref();
-    if schedule == PostAuthReadSchedule::DirectCommand {
-        if auth.standing_cached_denial(&resolved.subject) {
-            return Err(auth.deletion_problem());
-        }
-        let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
-        if let Some(actor) = audit_actor {
-            if request_audit::bind(actor).await.is_err() {
-                let _ = auth
-                    .check_account_standing(
-                        &method,
-                        &path,
-                        matched_path,
-                        &resolved.subject,
-                        deletion_access,
-                        false,
-                    )
-                    .await?;
-                return Err(super::store_failure());
-            }
-        }
-        return Ok(PostAuthEvidence {
-            opening_standing: None,
-            api_bearer_custody: PostAuthDeferred::spawned_custody(custody_task),
-        });
-    }
-    if matches!(
-        schedule,
-        PostAuthReadSchedule::ResponseSubmission | PostAuthReadSchedule::AgentCommand
-    ) {
+    if schedule != PostAuthReadSchedule::Concurrent {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(auth.deletion_problem());
         }
         // The first V2 admission consumes the check after body extraction.
         // A slow upload must not carry an old allow into command reservation.
-        let standing_task = if schedule == PostAuthReadSchedule::ResponseSubmission {
-            super::super::identity_lifetime::DeferredStandingTask::on_submission(
-                auth.standing.clone(),
-                resolved.subject.clone(),
-            )
-        } else {
-            auth.spawn_opening_standing(&resolved.subject)
-        };
-        let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
-        if let Some(actor) = audit_actor {
-            if request_audit::bind(actor).await.is_err() {
-                return Err(standing_task.into_audit_failure_response(auth).await);
+        let standing_task = match schedule {
+            PostAuthReadSchedule::ResponseSubmission => Some(
+                super::super::identity_lifetime::DeferredStandingTask::on_submission(
+                    auth.standing.clone(),
+                    resolved.subject.clone(),
+                ),
+            ),
+            PostAuthReadSchedule::AgentCommand => {
+                Some(auth.spawn_opening_standing(&resolved.subject))
             }
-        }
-        return Ok(PostAuthEvidence {
-            opening_standing: None,
-            api_bearer_custody: PostAuthDeferred::spawned(standing_task, custody_task),
-        });
-    }
-    if schedule == PostAuthReadSchedule::SandboxDeletion {
-        if auth.standing_cached_denial(&resolved.subject) {
-            return Err(auth.deletion_problem());
-        }
-        if let Some(actor) = audit_actor {
-            if request_audit::bind(actor).await.is_err() {
+            _ => None,
+        };
+        let custody_task = if schedule == PostAuthReadSchedule::SandboxDeletion {
+            None
+        } else {
+            auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path)
+        };
+        let audit = match audit_actor {
+            Some(actor) => request_audit::bind(actor).await,
+            None => Ok(()),
+        };
+        let standing_task = match deferred_post_auth_action(standing_task, audit) {
+            DeferredPostAuthAction::ReturnEvidence(task) => task,
+            DeferredPostAuthAction::CheckStanding => {
                 let _ = auth
                     .check_account_standing(
                         &method,
@@ -173,10 +145,17 @@ pub(super) async fn verify(
                     .await?;
                 return Err(super::store_failure());
             }
-        }
+            DeferredPostAuthAction::ResolveOpening(task) => {
+                return Err(task.into_audit_failure_response(auth).await);
+            }
+        };
+        let api_bearer_custody = match standing_task {
+            Some(standing) => PostAuthDeferred::spawned(standing, custody_task),
+            None => PostAuthDeferred::spawned_custody(custody_task),
+        };
         return Ok(PostAuthEvidence {
             opening_standing: None,
-            api_bearer_custody: PostAuthDeferred::ready_custody(None),
+            api_bearer_custody,
         });
     }
     // Standing, ingress audit binding, and read-only immutable API custody
@@ -225,37 +204,29 @@ fn has_valid_idempotency_key(auth: &AuthState, headers: &axum::http::HeaderMap) 
     std::str::from_utf8(bytes).is_ok_and(|key| !auth.http_projection.is_covered_creation_key(key))
 }
 
+// formal: core — Read the independent bearer only for that audit route and bind the original resolved subject. | standing_rules::post_auth_audit_attribution
 fn verified_audit_actor(
     auth: &AuthState,
     request: &Request,
     resolved: &RequestAuth,
     verified_proxy: bool,
 ) -> Option<VerifiedActor> {
-    if !request_audit::active() {
-        return None;
-    }
-    let (channel, credential, scope) = match resolved.credential_source {
-        _ if verified_proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
-        CredentialSource::Retained if matches!(auth.mode, AuthMode::Provider { .. }) => {
-            (ActivityChannel::Web, Credential::WebSession, "personal")
-        }
-        CredentialSource::Binding => (ActivityChannel::Service, Credential::BindingKey, "binding"),
-        CredentialSource::Independent { .. } => {
-            let credential = if bearer::bearer_token(request.headers())
-                .is_some_and(|token| agent_keys::is_agent_key(&token))
-            {
-                Credential::AgentKey
-            } else {
-                Credential::DirectBearer
-            };
-            (ActivityChannel::Api, credential, "personal")
-        }
-        _ => (ActivityChannel::Unknown, Credential::Other, "unspecified"),
+    let route = post_auth_audit_route(
+        request_audit::active(),
+        verified_proxy,
+        matches!(auth.mode, AuthMode::Provider { .. }),
+        &resolved.credential_source,
+    );
+    let token = if route == PostAuthAuditRoute::Independent {
+        bearer::bearer_token(request.headers())
+    } else {
+        None
     };
+    let attribution = post_auth_audit_attribution(route, token.as_deref())?;
     Some(VerifiedActor {
         subject: resolved.subject.clone(),
-        channel,
-        credential,
-        scope,
+        channel: attribution.channel,
+        credential: attribution.credential,
+        scope: attribution.scope,
     })
 }

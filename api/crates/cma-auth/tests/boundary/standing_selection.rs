@@ -660,3 +660,114 @@ fn personal_inventory_applies_each_decoded_query_pair() {
     assert!(personal_inventory_query_allows(Sandboxes, "shared", "false"));
     assert!(personal_inventory_query_allows(Agents, "shared", "true"));
 }
+
+#[test]
+fn post_auth_inventory_requires_the_exact_get_template() {
+    use cma_auth::standing_rules::post_auth_inventory_template;
+
+    assert!(post_auth_inventory_template(
+        "GET",
+        Some("/api/v1/sandboxes")
+    ));
+    assert!(!post_auth_inventory_template(
+        "HEAD",
+        Some("/api/v1/sandboxes")
+    ));
+    assert!(!post_auth_inventory_template(
+        "GET",
+        Some("/api/v1/sandboxes/{id}")
+    ));
+    assert!(!post_auth_inventory_template("GET", None));
+}
+
+#[test]
+fn post_auth_audit_requires_scope_and_keeps_proxy_precedence() {
+    use cma_auth::standing_rules::{post_auth_audit_route, PostAuthAuditRoute};
+    use cma_types::resource_access::CredentialSource;
+    let retained = CredentialSource::<u64>::Retained;
+    let bound = CredentialSource::<u64>::Binding;
+    let independent = CredentialSource::Independent {
+        expires_at: Some(11u64),
+    };
+
+    assert_eq!(
+        post_auth_audit_route(false, true, true, &bound),
+        PostAuthAuditRoute::Inactive
+    );
+    assert_eq!(
+        post_auth_audit_route(true, true, true, &bound),
+        PostAuthAuditRoute::Proxy
+    );
+    assert_eq!(
+        post_auth_audit_route(true, false, true, &bound),
+        PostAuthAuditRoute::Binding
+    );
+    assert_eq!(
+        post_auth_audit_route(true, false, true, &retained),
+        PostAuthAuditRoute::Browser
+    );
+    assert_eq!(
+        post_auth_audit_route(true, false, false, &retained),
+        PostAuthAuditRoute::Other
+    );
+    assert_eq!(
+        post_auth_audit_route(true, false, true, &independent),
+        PostAuthAuditRoute::Independent
+    );
+}
+
+#[test]
+fn post_auth_audit_projects_exact_attribution() {
+    use cma_auth::standing_rules::{post_auth_audit_attribution, PostAuthAuditRoute::*};
+
+    for (route, token, channel, credential, scope) in [
+        (Proxy, Some("nyx_fixture"), "api", "identity_proxy", "proxy"),
+        (Browser, None, "web", "web_session", "personal"),
+        (Binding, None, "service", "binding_key", "binding"),
+        (
+            Independent,
+            Some("nyx_fixture"),
+            "api",
+            "agent_key",
+            "personal",
+        ),
+        (
+            Independent,
+            Some("nyxid_ag_fixture"),
+            "api",
+            "agent_key",
+            "personal",
+        ),
+        (Independent, Some("fixture"), "api", "bearer", "personal"),
+        (Independent, None, "api", "bearer", "personal"),
+        (Other, None, "unknown", "other", "unspecified"),
+    ] {
+        let attribution = post_auth_audit_attribution(route, token).unwrap();
+        assert_eq!(attribution.channel.as_str(), channel);
+        assert_eq!(attribution.credential.as_str(), credential);
+        assert_eq!(attribution.scope, scope);
+    }
+    assert!(post_auth_audit_attribution(Inactive, None).is_none());
+}
+
+#[test]
+fn deferred_post_auth_keeps_the_exact_opening_task() {
+    use cma_auth::standing_rules::{deferred_post_auth_action, DeferredPostAuthAction::*};
+
+    assert_eq!(
+        deferred_post_auth_action(Some(29), Ok::<(), u64>(())),
+        ReturnEvidence(Some(29))
+    );
+    assert_eq!(
+        deferred_post_auth_action(None::<u64>, Ok::<(), u64>(())),
+        ReturnEvidence(None)
+    );
+    assert_eq!(
+        deferred_post_auth_action(Some(29), Err(7)),
+        ResolveOpening(29)
+    );
+    assert_eq!(
+        deferred_post_auth_action(None::<u64>, Err(7)),
+        CheckStanding
+    );
+}

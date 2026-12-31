@@ -1,6 +1,9 @@
 //! Account erasure route classification and session entitlement reporting.
 
-use cma_types::{resource_access::CredentialSource, Authorization, Caller, Capability, SubjectId};
+use crate::request_audit::Credential;
+use cma_types::{
+    resource_access::CredentialSource, ActivityChannel, Authorization, Caller, Capability, SubjectId,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -328,6 +331,108 @@ pub fn post_auth_read_schedule(
     } else {
         PostAuthReadSchedule::Concurrent
     }
+}
+
+// Rule — Only the exact GET Sandbox collection template may defer the personal inventory read.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures post_auth_inventory_template_rule(method, template, eligible),
+))]
+pub fn post_auth_inventory_template(method: &str, template: Option<&str>) -> bool {
+    method == "GET" && matches!(template, Some(path) if path == "/api/v1/sandboxes")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferredPostAuthAction<T> {
+    ReturnEvidence(Option<T>),
+    CheckStanding,
+    ResolveOpening(T),
+}
+
+// Rule — An audit failure requires the standing check for that deferred schedule before refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures deferred_post_auth_rule(opening, audit, action),
+))]
+pub fn deferred_post_auth_action<T, E>(
+    opening: Option<T>,
+    audit: Result<(), E>,
+) -> DeferredPostAuthAction<T> {
+    match (opening, audit) {
+        (task, Ok(())) => DeferredPostAuthAction::ReturnEvidence(task),
+        (Some(task), Err(_)) => DeferredPostAuthAction::ResolveOpening(task),
+        (None, Err(_)) => DeferredPostAuthAction::CheckStanding,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostAuthAuditRoute {
+    Inactive,
+    Proxy,
+    Browser,
+    Binding,
+    Independent,
+    Other,
+}
+
+// Rule — Audit only a scoped attempt and give the verified proxy precedence over other provenance.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures post_auth_audit_route_rule(active, verified_proxy, provider, source, route),
+))]
+pub fn post_auth_audit_route<T>(
+    active: bool,
+    verified_proxy: bool,
+    provider: bool,
+    source: &CredentialSource<T>,
+) -> PostAuthAuditRoute {
+    if !active {
+        return PostAuthAuditRoute::Inactive;
+    }
+    if verified_proxy {
+        return PostAuthAuditRoute::Proxy;
+    }
+    match source {
+        CredentialSource::Retained if provider => PostAuthAuditRoute::Browser,
+        CredentialSource::Binding => PostAuthAuditRoute::Binding,
+        CredentialSource::Independent { .. } => PostAuthAuditRoute::Independent,
+        _ => PostAuthAuditRoute::Other,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PostAuthAttribution {
+    pub channel: ActivityChannel,
+    pub credential: Credential,
+    pub scope: &'static str,
+}
+
+// Rule — Preserve the audit channel, credential and scope for the exact provenance.
+#[cfg_attr(verus_keep_ghost, verus_spec(attribution =>
+    ensures post_auth_audit_attribution_rule(route, bearer, attribution),
+))]
+pub fn post_auth_audit_attribution(
+    route: PostAuthAuditRoute,
+    bearer: Option<&str>,
+) -> Option<PostAuthAttribution> {
+    let (channel, credential, scope) = match route {
+        PostAuthAuditRoute::Inactive => return None,
+        PostAuthAuditRoute::Proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
+        PostAuthAuditRoute::Browser => (ActivityChannel::Web, Credential::WebSession, "personal"),
+        PostAuthAuditRoute::Binding => (ActivityChannel::Service, Credential::BindingKey, "binding"),
+        PostAuthAuditRoute::Independent => {
+            let credential = match bearer {
+                Some(token) if crate::rules::is_agent_key(token) => Credential::AgentKey,
+                _ => Credential::DirectBearer,
+            };
+            (ActivityChannel::Api, credential, "personal")
+        }
+        PostAuthAuditRoute::Other => (ActivityChannel::Unknown, Credential::Other, "unspecified"),
+    };
+    Some(PostAuthAttribution {
+        channel,
+        credential,
+        scope,
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

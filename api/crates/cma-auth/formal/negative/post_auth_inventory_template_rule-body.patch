@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -340,3 +340,3 @@
+ pub fn post_auth_inventory_template(method: &str, template: Option<&str>) -> bool {
+-    method == "GET" && matches!(template, Some(path) if path == "/api/v1/sandboxes")
++    method == "HEAD" && matches!(template, Some(path) if path == "/api/v1/sandboxes")
+ }

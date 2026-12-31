@@ -2,11 +2,14 @@
 use std::{future::Future, sync::Arc};
 
 use layer2_core::{ActivityChannel, StoreError, SubjectId};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 tokio::task_local! {
     static CURRENT: Arc<dyn Attempt>;
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum Credential {
     WebSession,
