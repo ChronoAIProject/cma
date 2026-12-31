@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_upload_policy.rs
++++ b/src/hosted/attachment_upload_policy.rs
+@@ -57,3 +57,3 @@
+     }
+-    if observed_boot != requested_boot || !credential_ready || restore_pending {
++    if observed_boot != requested_boot || !credential_ready {
+         return AttachmentProcessAdmission::ProcessChanged;

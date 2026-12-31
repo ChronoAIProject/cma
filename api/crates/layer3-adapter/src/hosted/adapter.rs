@@ -16,8 +16,6 @@ use crate::{
 mod agent;
 #[path = "adapter_agent_resources.rs"]
 mod agent_resources;
-#[path = "adapter_attachment.rs"]
-mod attachment;
 #[path = "adapter_context.rs"]
 mod context;
 #[path = "adapter_exchange.rs"]

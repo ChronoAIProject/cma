@@ -120,3 +120,4 @@ pub use hosted::memory_preparation;
 pub use hosted::runtime_routing_backend_ingress;
 
 pub use hosted::acp_ownership;
+pub use hosted::{attachment_upload, attachment_upload_policy};

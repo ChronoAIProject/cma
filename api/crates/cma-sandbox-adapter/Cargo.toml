@@ -1294,3 +1294,34 @@ items = [
     "acp_ownership", "acp_ownership::captured_acp_owner_allows_write",
     "acp_ownership::captured_owner_revoked", "acp_ownership::complete_captured_owner_write",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish an attachment through its admitted runtime and verify the original Home."
+items = [
+    "attachment_upload", "attachment_upload::upload_attachment",
+    "attachment_upload::AttachmentRuntime",
+    "attachment_upload::AttachmentRuntime::sandbox_id",
+    "attachment_upload::AttachmentRuntime::generation",
+    "attachment_upload::AttachmentRuntime::home",
+    "attachment_upload::AttachmentUploadRefusal",
+    "attachment_upload::AttachmentUploadRefusal::Unsupported",
+    "attachment_upload::AttachmentUploadRefusal::RuntimeChanged",
+    "attachment_upload::AttachmentUploadRefusal::ProcessChanged",
+    "attachment_upload::AttachmentUploadRefusal::UnexpectedReply",
+    "attachment_upload_policy",
+    "attachment_upload_policy::AttachmentHomeMode",
+    "attachment_upload_policy::AttachmentHomeMode::Legacy",
+    "attachment_upload_policy::AttachmentHomeMode::Empty",
+    "attachment_upload_policy::AttachmentHomeMode::Full",
+    "attachment_upload_policy::AttachmentHomeAdmission",
+    "attachment_upload_policy::AttachmentHomeAdmission::Unsupported",
+    "attachment_upload_policy::AttachmentHomeAdmission::RuntimeChanged",
+    "attachment_upload_policy::AttachmentHomeAdmission::Accepted",
+    "attachment_upload_policy::AttachmentProcessAdmission",
+    "attachment_upload_policy::AttachmentProcessAdmission::Unsupported",
+    "attachment_upload_policy::AttachmentProcessAdmission::ProcessChanged",
+    "attachment_upload_policy::AttachmentProcessAdmission::Accepted",
+    "attachment_upload_policy::attachment_home_admission",
+    "attachment_upload_policy::attachment_process_admission",
+]

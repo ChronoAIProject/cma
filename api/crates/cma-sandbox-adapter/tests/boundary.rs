@@ -898,3 +898,6 @@ mod ingress_routing;
 
 #[path = "boundary/acp_ownership.rs"]
 mod acp_ownership;
+
+#[path = "boundary/attachment_upload.rs"]
+mod attachment_upload;
