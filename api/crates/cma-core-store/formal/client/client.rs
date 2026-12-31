@@ -14,6 +14,7 @@ mod agent_log_read_plan_client;
 mod preview_budget_client;
 mod agent_log_projection_identity_client;
 mod agent_log_projection_point_client;
+mod agent_log_creation_metadata_client;
 mod agent_log_reader_rules_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;

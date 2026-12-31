@@ -1,12 +1,15 @@
 use super::*;
 use crate::{
     agent_log_reader_rules::{
-        active_tail_fits, captured_head_matches, containing_seal, creation_lineage, seal_neighbors,
+        active_tail_fits, captured_head_matches, containing_seal, seal_neighbors,
     },
     agent_log_segments::{preview_budget::PreviewBudget, AUDITS, HEADS, SEGMENTS},
     stale_turns::proof_budget::find_with_proof_budget,
 };
 use mongodb::options::ReadConcern;
+use std::future::Future;
+
+pub mod creation;
 
 pub struct PrefetchedHead {
     pub head: Option<Document>,
@@ -151,15 +154,26 @@ pub async fn read_head_inner<P: ReadPort>(
     Ok(head)
 }
 
-// formal: open — Bind decoded creation identity to the exact lineage rule.
+// formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | reads::metadata::creation::creation_matches
 fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
     let entry = read_entry(row)?;
-    if entry.agent_id != agent.id
-        || !matches!(&entry.kind,
-        AgentLogKind::Created { workspace_id, worktree_id }
-        if creation_lineage(entry.seq, workspace_id.as_str(), worktree_id.as_str(),
-            agent.workspace_id.as_str(), agent.creation_worktree_id().as_str()))
-    {
+    let location = match &entry.kind {
+        AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } => Some((workspace_id.as_str(), worktree_id.as_str())),
+        _ => None,
+    };
+    if !creation::creation_matches(
+        creation::CreationIdentity {
+            agent: agent.id.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            worktree: agent.creation_worktree_id().as_str(),
+        },
+        entry.agent_id.as_str(),
+        entry.seq,
+        location,
+    ) {
         return Err(corrupt().into());
     }
     Ok(())
@@ -167,7 +181,7 @@ fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) ->
 
 /// Until creation belongs to an immutable seal, even a page that does not
 /// deliver that row must bind its lineage to the captured Agent.
-// formal: open — Preserve bounded creation-row read and validation on the same session.
+// formal: core — Preserve the original bounded creation-row read on this session. | MongoDB driver and async observation | creation::lookup_coordinates, creation::creation_matches
 pub async fn validate_unsealed_creation<P: ReadPort>(
     db: &Database,
     agent: &layer2_core::sandbox::Agent,
@@ -176,37 +190,79 @@ pub async fn validate_unsealed_creation<P: ReadPort>(
     budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<()> {
     let source = majority_collection::<Document>(db, AGENT_LOG);
-    let mut read = P::find(source.name());
-    let row = if let Some(budget) = budget {
-        budget
-            .document(
-                &source,
-                doc! {"agent_id":agent.id.as_str(),"seq":1_i64},
-                None,
-                session,
-            )
-            .await?
-            .ok_or_else(corrupt)?
-    } else {
-        let query = find_with_proof_budget(
-            &source,
-            doc! {"agent_id":agent.id.as_str(),"seq":1_i64},
-            session,
-            snapshot,
-        );
-        P::measure_segmented_point(query)
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .ok_or_else(corrupt)?
+    let observation = P::find(source.name());
+    let mut reader = MongoCreationReader::<P> {
+        source,
+        session,
+        snapshot,
+        budget,
+        observation,
     };
+    validate_unsealed_creation_with(&mut reader, agent).await
+}
+
+pub trait CreationReader {
+    fn read(&mut self, filter: Document) -> impl Future<Output = Result<Option<Document>>> + Send;
+    fn document(&mut self, bytes: usize);
+    fn complete(&mut self);
+}
+
+// formal: core — Read the original creation row and account for its encoded bytes only after lineage validation. | BSON and async read | creation::lookup_coordinates, creation::creation_matches
+pub async fn validate_unsealed_creation_with<R: CreationReader>(
+    reader: &mut R,
+    agent: &layer2_core::sandbox::Agent,
+) -> Result<()> {
+    let (source, sequence) = creation::lookup_coordinates(agent.id.as_str());
+    let row = reader
+        .read(doc! {"agent_id":source, "seq":sequence})
+        .await?
+        .ok_or_else(corrupt)?;
     let bytes = validate_unsealed_creation_row(agent, &row)?;
-    read.document(bytes);
-    read.complete();
+    reader.document(bytes);
+    reader.complete();
     Ok(())
 }
 
-// formal: open — Measure the exact creation document and preserve invalid-lineage refusal.
-fn validate_unsealed_creation_row(
+struct MongoCreationReader<'a, P: ReadPort> {
+    source: mongodb::Collection<Document>,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+    budget: Option<&'a mut PreviewBudget<P>>,
+    observation: P::Observation,
+}
+
+impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
+    // formal: core — Apply the existing point path using the original session, snapshot and bound. | MongoDB driver | projection::point::rules::read_path
+    async fn read(&mut self, filter: Document) -> Result<Option<Document>> {
+        use crate::agent_log_segments::projection::point::rules::{read_path, ReadPath};
+        match read_path(self.budget.as_deref_mut(), self.snapshot) {
+            ReadPath::Budgeted { budget } => {
+                budget
+                    .document(&self.source, filter, None, self.session)
+                    .await
+            }
+            ReadPath::Point { snapshot } => {
+                let query = find_with_proof_budget(&self.source, filter, self.session, snapshot);
+                P::measure_segmented_point(query)
+                    .await
+                    .map_err(TransactionLogError::Driver)
+            }
+        }
+    }
+
+    // formal: no decision — Forward the encoded byte count unchanged.
+    fn document(&mut self, bytes: usize) {
+        self.observation.document(bytes);
+    }
+
+    // formal: no decision — Complete the same observation.
+    fn complete(&mut self) {
+        self.observation.complete();
+    }
+}
+
+// formal: core — Measure the exact creation document before validating its lineage. | BSON serializer | reads::metadata::creation::creation_matches
+pub fn validate_unsealed_creation_row(
     agent: &layer2_core::sandbox::Agent,
     row: &Document,
 ) -> Result<usize> {
