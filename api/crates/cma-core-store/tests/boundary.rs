@@ -1083,6 +1083,8 @@ mod agent_log_events;
 mod agent_log_handles;
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
 #[path = "boundary/isolated_sessions.rs"]
 mod isolated_sessions;
 

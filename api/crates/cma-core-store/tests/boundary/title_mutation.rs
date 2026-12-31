@@ -57,67 +57,47 @@ fn a_claim_writes_its_count_and_next_time_as_an_open_retry() {
 #[test]
 fn a_retry_row_accepts_only_its_own_stored_types() {
     use cma_core_store::title_retry::read;
-    use mongodb::bson::{doc, Bson, DateTime};
+    use layer2_core::sandbox::AgentTitleStoreError;
+    use mongodb::bson::{doc, DateTime, Document};
 
     let at = DateTime::from_millis(121_000);
-    let values = [
-        Bson::Null,
-        Bson::Int32(2),
-        Bson::Int64(3),
-        Bson::DateTime(at),
-        Bson::Boolean(true),
-        Bson::Double(1.0),
-        Bson::String("1".into()),
-    ];
-    // Each field with the row it gives for each value above. No row means that the type is refused.
+    let parts = |row: &Document| read(row).map(|row| (row.attempts, row.next_at, row.settled));
+    // The row that each accepted value gives. Every other type is refused.
     let empty = (0, None, false);
-    let fields = [
-        (
-            "title_attempt_count",
-            [
-                Some(empty),
-                Some((2, None, false)),
-                Some((3, None, false)),
-                None,
-                None,
-                None,
-                None,
-            ],
-        ),
-        (
-            "title_next_attempt_at",
-            [
-                Some(empty),
-                None,
-                None,
-                Some((0, Some(at), false)),
-                None,
-                None,
-                None,
-            ],
-        ),
-        (
-            "title_settled",
-            [
-                Some(empty),
-                None,
-                None,
-                None,
-                Some((0, None, true)),
-                None,
-                None,
-            ],
-        ),
+    let count = [
+        ("Null", empty),
+        ("Int32", (2, None, false)),
+        ("Int64", (3, None, false)),
     ];
-    for (field, expected) in fields {
-        for (value, expected) in values.iter().zip(expected) {
-            let row = read(&doc! { field: value.clone() }).ok();
-            let row = row.map(|row| (row.attempts, row.next_at, row.settled));
-            assert_eq!(row, expected, "{field} {value:?}");
+    let next = [("Null", empty), ("DateTime", (0, Some(at), false))];
+    let settled = [("Null", empty), ("false", empty), ("true", (0, None, true))];
+    for (field, accepted) in [
+        ("title_attempt_count", &count[..]),
+        ("title_next_attempt_at", &next[..]),
+        ("title_settled", &settled[..]),
+    ] {
+        for (name, value) in super::bson_values::every_value() {
+            let expected = accepted.iter().find(|(accepted, _)| *accepted == name);
+            let expected = expected.map_or(Err(AgentTitleStoreError::Corrupt), |(_, row)| Ok(*row));
+            assert_eq!(parts(&doc! { field: value }), expected, "{field} {name}");
         }
     }
-    let missing = read(&doc! {}).unwrap();
-    assert_eq!((missing.attempts, missing.next_at, missing.settled), empty);
+
+    let full = doc! {
+        "title_attempt_count": 3_i64,
+        "title_next_attempt_at": at,
+        "title_settled": true,
+    };
+    assert_eq!(parts(&full), Ok((3, Some(at), true)));
+    for (missing, expected) in [
+        ("title_attempt_count", (0, Some(at), true)),
+        ("title_next_attempt_at", (3, None, true)),
+        ("title_settled", (3, Some(at), false)),
+    ] {
+        let mut row = full.clone();
+        row.remove(missing);
+        assert_eq!(parts(&row), Ok(expected), "{missing}");
+    }
 }
 
 #[test]
