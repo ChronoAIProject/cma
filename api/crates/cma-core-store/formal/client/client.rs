@@ -882,6 +882,7 @@ mod revive_command_settlement_client;
 mod command_successor_client;
 mod reopen_refusal_client;
 mod lifecycle_readback_client;
+mod lost_revive_client;
 mod image_update_permit_client;
 
 mod sandbox_collections_client;

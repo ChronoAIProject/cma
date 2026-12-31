@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -57,5 +57,5 @@
+     match parked_is_successor {
+         None => LostReviveChild::Install,
+-        Some(true) => LostReviveChild::Keep,
++        Some(true) => LostReviveChild::Replace,
+         Some(false) => LostReviveChild::Replace,
+     }

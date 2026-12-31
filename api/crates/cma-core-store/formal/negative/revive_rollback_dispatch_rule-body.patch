@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -41,5 +41,5 @@
+     runtime_lost: bool,
+ ) -> bool {
+-    reviving && !runtime && current && runtime_lost
++    reviving && !runtime && runtime_lost
+ }
+ 

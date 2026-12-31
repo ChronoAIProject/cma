@@ -1,5 +1,6 @@
 //! Session-taking steps for Sandbox transactions.
 
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod channel_reuse;
@@ -9,7 +10,11 @@ pub mod command_successor_rules;
 pub mod image_update_admission;
 #[doc(hidden)]
 pub mod image_update_permit;
+pub mod launch_repair_readback;
 pub mod launch_repair_receipt;
+pub mod lost_revive;
+#[doc(hidden)]
+pub mod lost_revive_rules;
 pub mod operator_retirement;
 #[doc(hidden)]
 pub mod operator_retirement_rules;
@@ -20,7 +25,6 @@ pub mod pause_source;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
-pub mod launch_repair_readback;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
@@ -31,4 +35,24 @@ mod workspace_ready;
 pub enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<GuardedWriteError> for ApplyError {
+    // formal: no decision — Keep the driver error and name an invalid guarded write as corrupt.
+    fn from(error: GuardedWriteError) -> Self {
+        match error {
+            GuardedWriteError::Mongo(error) => Self::Driver(error),
+            GuardedWriteError::Invalid(message) => corrupt(message),
+        }
+    }
+}
+
+// formal: no decision — Construct the existing conflict.
+pub(crate) fn conflict() -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+// formal: no decision — Keep the original error text in a corrupt-record error.
+pub(crate) fn corrupt(error: impl std::fmt::Display) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }

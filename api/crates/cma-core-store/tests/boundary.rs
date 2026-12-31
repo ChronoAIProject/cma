@@ -1263,6 +1263,10 @@ mod reopen_refusal;
 
 #[path = "boundary/lifecycle_readback.rs"]
 mod lifecycle_readback;
+
+#[path = "boundary/lost_revive.rs"]
+mod lost_revive;
+
 #[path = "boundary/revive_command_settlement.rs"]
 mod revive_command_settlement;
 
