@@ -268,6 +268,84 @@ async fn agent_effect_readback_accepts_only_the_admitted_binding_and_its_revisio
     }
 }
 
+#[tokio::test]
+async fn terminal_agent_refusal_checks_the_revision_before_reading_publisher_erasure() {
+    let kind = LaunchEffectKind::CreateAgent;
+    for (revision, erased, expected_terminal) in [
+        (Ok(true), false, Some("agent_launch_rejected")),
+        (Ok(false), true, Some("trigger_retired")),
+        (
+            Err(LaunchResourceError::retryable(
+                "revision_read_unavailable",
+                "Retry the frozen revision read",
+            )),
+            true,
+            None,
+        ),
+        (
+            Err(LaunchResourceError::terminal(
+                "revision_invalid",
+                "Invalid frozen revision",
+            )),
+            true,
+            None,
+        ),
+    ] {
+        let mut harness = Harness::pending();
+        let calls = harness.record_worker_calls();
+        for minute in 1..5 {
+            harness.run(minute).await;
+        }
+        let launch = harness.launch();
+        let sandbox = launch.resolution.sandbox.id().unwrap().clone();
+        let reread_failed = revision.is_err();
+        let retryable = revision.as_ref().is_err_and(|error| error.retryable);
+        harness
+            .driver
+            .reject_agent_creation_and_recheck_publisher(revision, erased);
+        calls.lock().unwrap().clear();
+
+        let result = harness.worker.run_one(&harness.launch_id, time(5)).await;
+        let mut expected = vec![
+            WorkerCall::ReadSandbox(sandbox),
+            WorkerCall::Commit(kind, LaunchEffectState::Prepared),
+            WorkerCall::Commit(kind, LaunchEffectState::Executing),
+            WorkerCall::Apply(kind),
+            WorkerCall::RereadTriggerRevision(launch.trigger_id, launch.revision_digest),
+        ];
+        let stored = harness.launch();
+        if !reread_failed {
+            expected.push(WorkerCall::ReadPublisherErasure(launch.id));
+        }
+        if let Some(code) = expected_terminal {
+            assert!(result.unwrap());
+            expected.extend([
+                WorkerCall::Commit(kind, LaunchEffectState::RecoveryRequired),
+                WorkerCall::RecordFailure(code.into()),
+            ]);
+            assert_eq!(stored.state, LaunchState::FailedTerminal);
+            assert_eq!(stored.failure.unwrap().code, code);
+        } else if retryable {
+            assert!(result.unwrap());
+            expected.push(WorkerCall::Commit(
+                kind,
+                LaunchEffectState::RecoveryRequired,
+            ));
+            assert_eq!(stored.state, LaunchState::AgentPending);
+            assert_eq!(stored.work.attempts, 1);
+        } else {
+            assert!(
+                matches!(result, Err(crate::LaunchWorkerError::Corrupt(detail)) if detail == "frozen Trigger revision is not usable")
+            );
+            assert_eq!(
+                stored.work.effect.unwrap().state,
+                LaunchEffectState::Executing
+            );
+        }
+        assert_eq!(*calls.lock().unwrap(), expected);
+    }
+}
+
 fn release_checkpoint(harness: &Harness, sandbox_id: &SandboxId, minute: u64) {
     harness.driver.mutate_sandbox(sandbox_id, |sandbox| {
         sandbox

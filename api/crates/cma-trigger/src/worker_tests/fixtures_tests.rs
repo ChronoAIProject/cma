@@ -54,6 +54,8 @@ pub(super) enum WorkerCall {
     ReadAgent(AgentId),
     ReadAdmittedAgent(LaunchId),
     ReadLaunch(LaunchId, SubjectId),
+    RereadTriggerRevision(TriggerId, String),
+    ReadPublisherErasure(LaunchId),
     Commit(LaunchEffectKind, LaunchEffectState),
     RecordFirstMessage(FirstMessageDelivery),
     RecordFailure(String),
@@ -304,7 +306,14 @@ pub(super) struct FakeDriver {
     checkpoint_once: Mutex<Option<layer2_core::trigger_domain::LaunchEffectKind>>,
     agent_failure_once: Mutex<Option<LaunchResourceError>>,
     sandbox_failure_once: Mutex<Option<LaunchResourceError>>,
+    publisher_recheck: Mutex<Option<PublisherRecheck>>,
     recording: Option<WorkerCalls>,
+}
+
+struct PublisherRecheck {
+    revision: Result<bool, LaunchResourceError>,
+    erased: bool,
+    dispatched: bool,
 }
 
 impl FakeDriver {
@@ -328,6 +337,7 @@ impl FakeDriver {
             checkpoint_once: Mutex::new(None),
             agent_failure_once: Mutex::new(None),
             sandbox_failure_once: Mutex::new(None),
+            publisher_recheck: Mutex::new(None),
             recording: None,
         });
         driver.install_context(inputs);
@@ -340,6 +350,18 @@ impl FakeDriver {
 
     pub(super) fn fail_next_sandbox_read(&self, failure: LaunchResourceError) {
         *self.sandbox_failure_once.lock().unwrap() = Some(failure);
+    }
+
+    pub(super) fn reject_agent_creation_and_recheck_publisher(
+        &self,
+        revision: Result<bool, LaunchResourceError>,
+        erased: bool,
+    ) {
+        *self.publisher_recheck.lock().unwrap() = Some(PublisherRecheck {
+            revision,
+            erased,
+            dispatched: false,
+        });
     }
 
     pub(super) fn set_admitted_agent_results(
@@ -547,7 +569,48 @@ impl LaunchResourceDriver for FakeDriver {
         if trigger_id != &self.trigger_id {
             return Ok(None);
         }
+        let reread = self
+            .publisher_recheck
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|recheck| recheck.dispatched)
+            .map(|recheck| recheck.revision.clone());
+        if let Some(observation) = reread {
+            if let Some(calls) = &self.recording {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push(WorkerCall::RereadTriggerRevision(
+                        trigger_id.clone(),
+                        digest.into(),
+                    ));
+            }
+            if !observation? {
+                return Ok(None);
+            }
+        }
         Ok(self.revisions.lock().unwrap().get(digest).cloned())
+    }
+
+    async fn trigger_publisher_erased(&self, launch: &Launch) -> Result<bool, LaunchResourceError> {
+        let observed = self
+            .publisher_recheck
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|recheck| recheck.dispatched)
+            .map(|recheck| recheck.erased);
+        if let Some(erased) = observed {
+            if let Some(calls) = &self.recording {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push(WorkerCall::ReadPublisherErasure(launch.id.clone()));
+            }
+            return Ok(erased);
+        }
+        Ok(false)
     }
 
     async fn frozen_profiles(
@@ -667,6 +730,15 @@ impl LaunchResourceDriver for FakeDriver {
     async fn apply(&self, effect: LaunchResourceEffect) -> Result<String, LaunchResourceError> {
         if let Some(calls) = &self.recording {
             calls.lock().unwrap().push(WorkerCall::Apply(effect.kind()));
+        }
+        if matches!(&effect, LaunchResourceEffect::CreateAgent { .. }) {
+            if let Some(recheck) = self.publisher_recheck.lock().unwrap().as_mut() {
+                recheck.dispatched = true;
+                return Err(LaunchResourceError::terminal(
+                    "agent_launch_rejected",
+                    "The provider refused Agent creation",
+                ));
+            }
         }
         if self.checkpoint_once.lock().unwrap().take() == Some(effect.kind()) {
             let sandbox_id = match &effect {
