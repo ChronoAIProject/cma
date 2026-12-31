@@ -260,7 +260,10 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
         assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);
         assert_eq!(
             std::mem::take(&mut *calls.lock().unwrap()),
-            [WorkerCall::ReadAgent(agent_id)],
+            [
+                WorkerCall::ReadAgent(agent_id),
+                WorkerCall::RecordFailure(expected.into()),
+            ],
             "{observation}"
         );
         assert_terminal_code(&harness, expected);

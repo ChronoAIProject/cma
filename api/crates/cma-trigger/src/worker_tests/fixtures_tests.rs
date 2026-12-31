@@ -11,15 +11,15 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState,
-    FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    FirstMessageDelivery, FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState,
+    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure,
+    Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
     LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEffectKind,
-    LaunchEffectState, LaunchEvent, LaunchResolution, LaunchSeed, LaunchStore, LaunchStoreError,
-    LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot, ResolvedResource,
+    LaunchEffectState, LaunchEvent, LaunchEventKind, LaunchResolution, LaunchSeed, LaunchStore,
+    LaunchStoreError, LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot, ResolvedResource,
     ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
     ServiceRequirement, ServiceRequirementState, Theme, TriggerConsent, TriggerContent, TriggerId,
     TriggerRevision, TriggerTarget, WorkspaceReusePolicy,
@@ -49,6 +49,8 @@ pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
     ReadAgent(AgentId),
     Commit(LaunchEffectKind, LaunchEffectState),
+    RecordFirstMessage(FirstMessageDelivery),
+    RecordFailure(String),
     Apply(LaunchEffectKind),
 }
 
@@ -149,6 +151,20 @@ impl LaunchStore for TestLaunchStore {
                 return Err(LaunchStoreError::Unavailable(
                     "test refused executing commit".into(),
                 ));
+            }
+        }
+        if let Some(calls) = &self.recording {
+            let mut calls = calls.lock().unwrap();
+            for event in &commit.events {
+                match event {
+                    LaunchEventKind::FirstMessageChanged { state } => {
+                        calls.push(WorkerCall::RecordFirstMessage(*state));
+                    }
+                    LaunchEventKind::Failed { failure } => {
+                        calls.push(WorkerCall::RecordFailure(failure.code.clone()));
+                    }
+                    _ => {}
+                }
             }
         }
         let mut launches = self.launches.lock().unwrap();
