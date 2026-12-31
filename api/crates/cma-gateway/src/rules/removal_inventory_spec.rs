@@ -8,6 +8,43 @@ pub open spec fn same_inventory_owner(expected: InventoryOwner<'_>, observed: In
     }
 }
 
+pub open spec fn inventory_request_rule(
+    endpoint: InventoryEndpoint,
+    expected: InventoryOwner<'_>,
+    credential_subject: &str,
+    result: InventoryRequest<'_>,
+) -> bool {
+    let path = match endpoint {
+        InventoryEndpoint::Keys => "/api/v1/api-keys"@,
+        InventoryEndpoint::Routes => "/api/v1/channel-conversations"@,
+    };
+    &&& result.path@ == path
+    &&& match expected {
+        InventoryOwner::Person(_) => result.organization.is_none()
+            && same_inventory_owner(InventoryOwner::Person(credential_subject), result.owner),
+        InventoryOwner::Organization(subject) => (match result.organization {
+            Some(observed) => observed@ == subject@,
+            None => false,
+        })
+            && same_inventory_owner(expected, result.owner),
+    }
+}
+
+pub open spec fn inventory_scope_rule(
+    owner: InventoryOwner<'_>,
+    first: Option<(&str, &str)>,
+    extra: bool,
+    matches: bool,
+) -> bool {
+    matches == (!extra && match owner {
+        InventoryOwner::Person(_) => first.is_none(),
+        InventoryOwner::Organization(expected) => match first {
+            None => false,
+            Some((name, subject)) => name@ == "org_id"@ && subject@ == expected@,
+        },
+    })
+}
+
 pub open spec fn removal_result_rule(
     status: Option<u16>,
     expected: InventoryOwner<'_>,
@@ -27,6 +64,24 @@ pub open spec fn removal_result_rule(
     &&& (result is Complete) == (applied || (confirmable && absent))
     &&& (result is Pending) == (confirmable && !absent)
     &&& (result is Unanswered) == (!applied && !confirmable)
+}
+
+pub open spec fn route_removal_set_rule(
+    target: RemovalDecision,
+    routes: Seq<Route>,
+    bot: &str,
+    remaining_keys: Option<&[String]>,
+    complete: bool,
+) -> bool {
+    complete == ((target is Complete) && match remaining_keys {
+        None => true,
+        Some(keys) => {
+            &&& forall |i: int| 0 <= i < routes.len()
+                && super::provider_observation::route_uses_held_key(#[trigger] routes[i], keys@)
+                ==> super::provider_observation::observed_route_rule(&routes[i], bot, keys@, true)
+            &&& super::provider_observation::held_route_indices(routes, keys@, routes.len()).len() == 0
+        },
+    })
 }
 
 }

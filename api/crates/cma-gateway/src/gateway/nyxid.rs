@@ -8,7 +8,10 @@ use crate::rules::{
         active_route, matches_bot, route_deletion_plan, route_key_update, ActiveRoute,
         RouteKeyUpdate,
     },
-    removal_inventory::{removal_decision, InventoryOwner, RemovalDecision, RemovalInventory},
+    removal_inventory::{
+        inventory_request, inventory_scope_matches, removal_decision, route_removal_set_complete,
+        InventoryEndpoint, InventoryOwner, RemovalDecision, RemovalInventory,
+    },
 };
 use cma_auth::auth::provider_http::read_json;
 use layer2_core::bots::{Bot, BotError, BotRemoval, BotRemovalOutcome};
@@ -26,6 +29,18 @@ pub struct NyxidClient {
     pub http: Client,
     pub base: String,
 }
+
+pub(super) struct ScopedInventory<'a, T> {
+    pub(super) owner: InventoryOwner<'a>,
+    pub(super) value: T,
+}
+
+struct RouteInventory<'a> {
+    owner: InventoryOwner<'a>,
+    total: u64,
+    rows: Vec<Route>,
+}
+
 impl NyxidClient {
     pub async fn json<T: DeserializeOwned>(
         &self,
@@ -64,32 +79,85 @@ impl NyxidClient {
         }
         Ok(result)
     }
-    // Proof open — Prove that the unscoped request supplies the correct path and preserves the decoded inventory result and refusals.
+    // formal: core — Validate the unscoped route response through the existing inventory rule. | rules::provider_inventory::complete_provider_inventory
     pub async fn routes(&self, token: &str) -> Result<Vec<Route>, BotError> {
-        self.routes_at(token, "/api/v1/channel-conversations").await
+        let result = self
+            .json(token, Method::GET, "/api/v1/channel-conversations", None)
+            .await?;
+        observed_routes(result)
     }
+
+    // formal: core — Return the checked inventory for the request scope. | rules::provider_inventory::complete_provider_inventory
     pub async fn routes_for_bot(&self, token: &str, bot: &Bot) -> Result<Vec<Route>, BotError> {
-        let path = match bot.resource_owner() {
-            layer2_core::resource_access::ResourceOwner::Organization { subject } => {
-                identifier(subject.as_str())?;
-                format!("/api/v1/channel-conversations?org_id={subject}")
-            }
-            _ => "/api/v1/channel-conversations".into(),
-        };
-        self.routes_at(token, &path).await
+        let owner = bot.resource_owner();
+        Ok(self.route_inventory(token, bot, &owner).await?.rows)
     }
-    // Proof open — Prove the path and inventory field projection through reqwest and Serde and the order of identifier, uniqueness and count checks.
-    async fn routes_at(&self, token: &str, path: &str) -> Result<Vec<Route>, BotError> {
-        let result: Routes = self.json(token, Method::GET, path, None).await?;
-        complete(
-            result.total,
-            result.conversations.iter().map(|r| r.id.as_str()),
-        )?;
-        Ok(result
-            .conversations
-            .into_iter()
-            .map(RouteWire::into_observation)
-            .collect())
+
+    // formal: core — Keep the actual GET scope and declared total with the checked route rows. | rules::provider_inventory::complete_provider_inventory
+    async fn route_inventory<'a>(
+        &self,
+        token: &str,
+        bot: &'a Bot,
+        owner: &'a ResourceOwner,
+    ) -> Result<RouteInventory<'a>, BotError> {
+        let result: ScopedInventory<'_, Routes> = self
+            .owner_inventory(token, bot, owner, InventoryEndpoint::Routes)
+            .await?;
+        Ok(RouteInventory {
+            owner: result.owner,
+            total: result.value.total,
+            rows: observed_routes(result.value)?,
+        })
+    }
+
+    // formal: core — Attach the checked owner to the result of the exact prepared GET. | rules::removal_inventory::inventory_scope_matches
+    pub(super) async fn owner_inventory<'a, T: DeserializeOwned>(
+        &self,
+        token: &str,
+        bot: &'a Bot,
+        owner: &'a ResourceOwner,
+        endpoint: InventoryEndpoint,
+    ) -> Result<ScopedInventory<'a, T>, BotError> {
+        let scope = inventory_request(
+            endpoint,
+            inventory_owner(owner),
+            bot.credential_subject().as_str(),
+        );
+        let request = self
+            .http
+            .get(format!("{}{}", self.base, scope.path))
+            .bearer_auth(token);
+        let request = if let Some(organization) = scope.organization {
+            identifier(organization)?;
+            request.query(&[("org_id", organization)])
+        } else {
+            request
+        };
+        let request = request.build().map_err(|_| BotError::Unavailable)?;
+        let url = request.url().clone();
+        let mut fields = url.query_pairs();
+        let first = fields.next();
+        let observed = first
+            .as_ref()
+            .map(|(name, value)| (name.as_ref(), value.as_ref()));
+        if !inventory_scope_matches(scope.owner, observed, fields.next().is_some()) {
+            return Err(BotError::Unavailable);
+        }
+        let response = self
+            .http
+            .execute(request)
+            .await
+            .map_err(|_| BotError::Unavailable)?;
+        if response.url() != &url {
+            return Err(BotError::Unavailable);
+        }
+        let value = read_json(response)
+            .await
+            .map_err(|_| BotError::Unavailable)?;
+        Ok(ScopedInventory {
+            owner: scope.owner,
+            value,
+        })
     }
     // Proof open — The active-route veto is proved. The reqwest and Serde wrapper
     // still needs the inventory, lease, request payload and response correspondence.
@@ -192,7 +260,7 @@ impl NyxidClient {
             ActiveRoute::Inactive => Err(BotError::Unavailable),
         }
     }
-    // formal: core — Use the verified route plan and send each exact admitted ID. | route_deletion_rule
+    // formal: core — Use the verified route plan and send each exact admitted ID. | rules::provider_observation::route_deletion_plan
     pub async fn delete_routes(
         &self,
         token: &str,
@@ -227,7 +295,7 @@ impl NyxidClient {
         Ok(BotRemovalOutcome::Complete)
     }
 
-    // formal: core — Read the exact retained owner and resource inventory after the provider response. | removal_result_rule
+    // formal: core — Require both target confirmation and completion of the requested route set. | rules::removal_inventory::route_removal_set_complete
     pub async fn confirm_removal(
         &self,
         token: &str,
@@ -240,15 +308,18 @@ impl NyxidClient {
             BotRemoval::Route { id, .. } => id,
         };
         identifier(id)?;
-        let routes = self.routes_for_bot(token, bot).await?;
-        Ok(route_removal_confirmed(bot, id, &routes)
-            && remaining_route_keys.is_none_or(|keys| {
-                route_deletion_plan(&routes, &bot.request.external_bot_id, keys)
-                    .is_some_and(|remaining| remaining.is_empty())
-            }))
+        let owner = bot.resource_owner();
+        let inventory = self.route_inventory(token, bot, &owner).await?;
+        let target = route_removal_decision(&owner, id, &inventory);
+        Ok(route_removal_set_complete(
+            target,
+            &inventory.rows,
+            &bot.request.external_bot_id,
+            remaining_route_keys,
+        ))
     }
 
-    // formal: core — Dispatch the retained inventory request for the recorded resource. | removal_result_rule
+    // formal: core — Dispatch the retained inventory request for the recorded resource. | rules::removal_inventory::removal_decision
     pub async fn retry_removal(
         &self,
         token: &str,
@@ -264,11 +335,13 @@ impl NyxidClient {
         };
         let prepared: Result<bool, BotError> = async {
             identifier(id)?;
-            let routes = self.routes_for_bot(token, bot).await?;
-            if route_removal_confirmed(bot, id, &routes) {
+            let owner = bot.resource_owner();
+            let inventory = self.route_inventory(token, bot, &owner).await?;
+            if route_removal_decision(&owner, id, &inventory) == RemovalDecision::Complete {
                 return Ok(false);
             }
-            let route = routes
+            let route = inventory
+                .rows
                 .iter()
                 .find(|route| route.id == *id)
                 .ok_or(BotError::Unavailable)?;
@@ -286,7 +359,7 @@ impl NyxidClient {
         }
     }
 
-    // formal: core — Send to the exact provider object and classify the returned status. | removal_result_rule
+    // formal: core — Send to the exact provider object and classify the returned status. | rules::removal_inventory::removal_decision
     pub(super) async fn delete(
         &self,
         token: &str,
@@ -325,23 +398,40 @@ pub(super) fn inventory_owner(owner: &ResourceOwner) -> InventoryOwner<'_> {
     }
 }
 
-// formal: core — Project the complete route inventory to the exact owner and IDs. | removal_result_rule
-fn route_removal_confirmed(bot: &Bot, id: &str, routes: &[Route]) -> bool {
-    let owner = bot.resource_owner();
-    let ids: Vec<_> = routes.iter().map(|route| route.id.as_str()).collect();
-    matches!(
-        removal_decision(
-            None,
-            inventory_owner(&owner),
-            id,
-            Some(RemovalInventory {
-                owner: inventory_owner(&owner),
-                total: ids.len() as u64,
-                ids: &ids,
-            }),
-        ),
-        RemovalDecision::Complete
+// formal: core — Project the routes and the scope of their read into the exact removal check. | rules::removal_inventory::removal_decision
+fn route_removal_decision(
+    owner: &ResourceOwner,
+    id: &str,
+    inventory: &RouteInventory<'_>,
+) -> RemovalDecision {
+    let ids: Vec<_> = inventory
+        .rows
+        .iter()
+        .map(|route| route.id.as_str())
+        .collect();
+    removal_decision(
+        None,
+        inventory_owner(owner),
+        id,
+        Some(RemovalInventory {
+            owner: inventory.owner,
+            total: inventory.total,
+            ids: &ids,
+        }),
     )
+}
+
+// formal: core — Preserve the provider's declared count and validate all route IDs before mapping the rows. | rules::provider_inventory::complete_provider_inventory
+fn observed_routes(result: Routes) -> Result<Vec<Route>, BotError> {
+    complete(
+        result.total,
+        result.conversations.iter().map(|route| route.id.as_str()),
+    )?;
+    Ok(result
+        .conversations
+        .into_iter()
+        .map(RouteWire::into_observation)
+        .collect())
 }
 
 impl Route {
@@ -362,7 +452,7 @@ pub(super) fn identifier(value: &str) -> Result<(), BotError> {
     provider_identifier_result(value, BotError::Unavailable)
 }
 
-// Proof open — Verify the iterator-to-slice correspondence and the legacy error mapping.
+// formal: core — Collect all observed IDs and map the verified inventory result to the legacy error. | rules::provider_inventory::complete_provider_inventory
 pub(super) fn complete<'a>(total: u64, ids: impl Iterator<Item = &'a str>) -> Result<(), BotError> {
     if complete_provider_inventory(total, &ids.collect::<Vec<_>>()) {
         Ok(())

@@ -6,7 +6,11 @@ use axum::{
     Json, Router,
 };
 use cma_gateway::gateway::nyxid::NyxidClient;
-use layer2_core::bots::{BotRemoval, BotRemovalOutcome};
+use layer2_core::{
+    bots::{Bot, BotOwnership, BotRemoval, BotRemovalOutcome},
+    resource_access::{ResourceActor, ResourceOwner},
+    SubjectId,
+};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -22,9 +26,10 @@ struct OrgRemovalRows {
     a_is_admin: bool,
     pause_delete: bool,
     key: Option<Value>,
-    route: Option<Value>,
+    routes: Vec<Value>,
     route_total: Option<u64>,
     events: Vec<(&'static str, &'static str)>,
+    route_deletes: Vec<(&'static str, String)>,
 }
 
 fn actor(headers: &axum::http::HeaderMap) -> &'static str {
@@ -79,7 +84,7 @@ fn removal_routes(state: Arc<OrgRemoval>) -> Router {
             if who == "a" && !rows.a_is_admin {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            Json(json!({"total": rows.route_total.unwrap_or_else(|| u64::from(rows.route.is_some())), "conversations": rows.route.iter().collect::<Vec<_>>()})).into_response()
+            Json(json!({"total": rows.route_total.unwrap_or(rows.routes.len() as u64), "conversations": rows.routes})).into_response()
         },
     );
     Router::new()
@@ -109,7 +114,7 @@ fn removal_routes(state: Arc<OrgRemoval>) -> Router {
                  headers: HeaderMap,
                  Path(id): Path<String>| async move {
                     assert_eq!(id, "held-key");
-                    perform_removal(state, actor(&headers), false).await
+                    perform_removal(state, actor(&headers), None).await
                 },
             ),
         )
@@ -119,18 +124,24 @@ fn removal_routes(state: Arc<OrgRemoval>) -> Router {
                 |State(state): State<Arc<OrgRemoval>>,
                  headers: HeaderMap,
                  Path(id): Path<String>| async move {
-                    assert_eq!(id, "held-route");
-                    perform_removal(state, actor(&headers), true).await
+                    perform_removal(state, actor(&headers), Some(&id)).await
                 },
             ),
         )
         .with_state(state)
 }
 
-async fn perform_removal(state: Arc<OrgRemoval>, who: &'static str, route: bool) -> StatusCode {
+async fn perform_removal(
+    state: Arc<OrgRemoval>,
+    who: &'static str,
+    route: Option<&str>,
+) -> StatusCode {
     let pause = {
         let mut rows = state.rows.lock().unwrap();
         rows.events.push((who, "delete"));
+        if let Some(id) = route {
+            rows.route_deletes.push((who, id.to_owned()));
+        }
         std::mem::take(&mut rows.pause_delete)
     };
     if pause {
@@ -142,22 +153,15 @@ async fn perform_removal(state: Arc<OrgRemoval>, who: &'static str, route: bool)
     if who == "a" && !rows.a_is_admin {
         return StatusCode::NOT_FOUND;
     }
-    if route {
-        rows.route = None;
+    if let Some(id) = route {
+        rows.routes.retain(|row| row["id"] != id);
     } else {
         rows.key = None;
     }
     StatusCode::NO_CONTENT
 }
 
-async fn removal_after_admin_change(route_removal: bool) {
-    use layer2_core::{
-        bots::BotOwnership,
-        resource_access::{ResourceActor, ResourceOwner},
-        SubjectId,
-    };
-
-    let state = Arc::new(OrgRemoval::default());
+fn organization_bot() -> Bot {
     let mut bot = bot();
     bot.owner = SubjectId::new("org-fixture");
     bot.request.external_bot_id = "bot-fixture".into();
@@ -173,10 +177,30 @@ async fn removal_after_admin_change(route_removal: bool) {
         credential_incarnation: None,
         authorization_grant_id: None,
     });
+    bot
+}
+
+async fn serve(router: Router) -> (NyxidClient, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = NyxidClient {
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .retry(reqwest::retry::never())
+            .build()
+            .unwrap(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (client, server)
+}
+
+async fn removal_after_admin_change(route_removal: bool) {
+    let state = Arc::new(OrgRemoval::default());
+    let bot = organization_bot();
     let target = if route_removal {
         let mut row = route("held-route", "bot-fixture", "held-key");
         row["is_active"] = true.into();
-        state.rows.lock().unwrap().route = Some(row);
+        state.rows.lock().unwrap().routes.push(row);
         BotRemoval::Route {
             id: "held-route".into(),
             key: "held-key".into(),
@@ -198,19 +222,7 @@ async fn removal_after_admin_change(route_removal: bool) {
         rows.a_is_admin = true;
         rows.pause_delete = true;
     }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = NyxidClient {
-        http: reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .retry(reqwest::retry::never())
-            .build()
-            .unwrap(),
-        base: format!("http://{}", listener.local_addr().unwrap()),
-    };
-    let server = tokio::spawn({
-        let router = removal_routes(state.clone());
-        async move { axum::serve(listener, router).await.unwrap() }
-    });
+    let (client, server) = serve(removal_routes(state.clone())).await;
     let admin_client = &client;
     let change_admin = |enabled: bool| async move {
         let response = admin_client
@@ -324,7 +336,7 @@ async fn removal_after_admin_change(route_removal: bool) {
         Ok(BotRemovalOutcome::Complete)
     );
     let rows = state.rows.lock().unwrap();
-    assert!(rows.key.is_none() && rows.route.is_none());
+    assert!(rows.key.is_none() && rows.routes.is_empty());
     assert_eq!(
         rows.events
             .iter()
@@ -343,4 +355,147 @@ async fn key_removal_rechecks_the_same_owner_after_membership_changes() {
 #[tokio::test]
 async fn route_removal_rechecks_the_same_owner_after_membership_changes() {
     removal_after_admin_change(true).await;
+}
+
+#[tokio::test]
+async fn removal_rejects_a_different_scope_even_when_inventory_is_empty() {
+    use axum::{
+        extract::OriginalUri,
+        response::{IntoResponse, Redirect},
+    };
+
+    async fn list(
+        State(reads): State<Arc<Mutex<Vec<String>>>>,
+        OriginalUri(uri): OriginalUri,
+    ) -> impl IntoResponse {
+        reads.lock().unwrap().push(uri.to_string());
+        match uri.query() {
+            Some("org_id=org-fixture") => {
+                Redirect::temporary(&format!("{}?org_id=other-org", uri.path())).into_response()
+            }
+            Some("org_id=other-org") => {
+                Json(json!({"keys":[],"total":0,"conversations":[]})).into_response()
+            }
+            _ => panic!("unexpected inventory scope {uri}"),
+        }
+    }
+
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let router = Router::new()
+        .route("/api/v1/api-keys", get(list))
+        .route("/api/v1/channel-conversations", get(list))
+        .with_state(reads.clone());
+    let (client, server) = serve(router).await;
+    let bot = organization_bot();
+    let key = BotRemoval::Key {
+        id: "held-key".into(),
+    };
+    let route = BotRemoval::Route {
+        id: "held-route".into(),
+        key: "held-key".into(),
+    };
+    assert_eq!(
+        client.confirm_removal("admin-a", &bot, &key, None).await,
+        Err(layer2_core::bots::BotError::Unavailable)
+    );
+    assert_eq!(
+        client.confirm_removal("admin-a", &bot, &route, None).await,
+        Err(layer2_core::bots::BotError::Unavailable)
+    );
+    assert_eq!(
+        *reads.lock().unwrap(),
+        [
+            "/api/v1/api-keys?org_id=org-fixture",
+            "/api/v1/api-keys?org_id=other-org",
+            "/api/v1/channel-conversations?org_id=org-fixture",
+            "/api/v1/channel-conversations?org_id=other-org",
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn route_cleanup_waits_for_the_complete_selection() {
+    let state = Arc::new(OrgRemoval::default());
+    {
+        let mut rows = state.rows.lock().unwrap();
+        rows.a_is_admin = true;
+        rows.pause_delete = true;
+        rows.routes = vec![
+            route("first-route", "bot-fixture", "held-key"),
+            route("second-route", "bot-fixture", "held-key"),
+        ];
+    }
+    let (client, server) = serve(removal_routes(state.clone())).await;
+    let bot = organization_bot();
+    let keys = ["held-key".to_owned()];
+    let first = BotRemoval::Route {
+        id: "first-route".into(),
+        key: "held-key".into(),
+    };
+    let (outcome, ()) = tokio::join!(client.delete_routes("admin-a", &bot, &keys, None), async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            state.delete_entered.notified(),
+        )
+        .await
+        .unwrap();
+        state.rows.lock().unwrap().a_is_admin = false;
+        state.delete_released.notify_one();
+    },);
+    assert_eq!(outcome, Ok(BotRemovalOutcome::Pending(first.clone())));
+    assert_eq!(
+        state.rows.lock().unwrap().route_deletes,
+        [("a", "first-route".into())]
+    );
+    let removed = client
+        .http
+        .delete(format!(
+            "{}/api/v1/channel-conversations/first-route",
+            client.base
+        ))
+        .bearer_auth("admin-b")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    state.rows.lock().unwrap().a_is_admin = true;
+    assert_eq!(
+        client
+            .confirm_removal("admin-a", &bot, &first, Some(&keys))
+            .await,
+        Ok(false)
+    );
+    state.rows.lock().unwrap().routes[0]["channel_bot_id"] = "different-bot".into();
+    assert_eq!(
+        client
+            .confirm_removal("admin-a", &bot, &first, Some(&keys))
+            .await,
+        Ok(false)
+    );
+    assert_eq!(
+        client.retry_removal("admin-a", &bot, &first, None).await,
+        Ok(BotRemovalOutcome::Complete)
+    );
+    assert_eq!(state.rows.lock().unwrap().routes.len(), 1);
+    state.rows.lock().unwrap().routes[0]["channel_bot_id"] = "bot-fixture".into();
+    assert_eq!(
+        client.delete_routes("admin-a", &bot, &keys, None).await,
+        Ok(BotRemovalOutcome::Complete)
+    );
+    assert_eq!(
+        client
+            .confirm_removal("admin-a", &bot, &first, Some(&keys))
+            .await,
+        Ok(true)
+    );
+    assert_eq!(
+        state.rows.lock().unwrap().route_deletes,
+        [
+            ("a", "first-route".into()),
+            ("b", "first-route".into()),
+            ("a", "second-route".into())
+        ]
+    );
+    server.abort();
 }

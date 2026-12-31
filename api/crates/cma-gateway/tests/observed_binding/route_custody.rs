@@ -302,4 +302,25 @@ fn removal_inventory_binds_exact_owner_and_target() {
         removal_decision(Some(503), expected(), "target", None),
         RemovalDecision::Unanswered
     );
+    for (owner, result) in [
+        (expected(), RemovalDecision::Complete),
+        (
+            InventoryOwner::Organization("another-owner"),
+            RemovalDecision::Pending,
+        ),
+    ] {
+        assert_eq!(
+            removal_decision(
+                None,
+                expected(),
+                "target",
+                Some(RemovalInventory {
+                    owner,
+                    total: 0,
+                    ids: &[]
+                }),
+            ),
+            result
+        );
+    }
 }

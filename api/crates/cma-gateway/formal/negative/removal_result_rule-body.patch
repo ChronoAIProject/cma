@@ -1,6 +1,6 @@
 --- a/src/rules/removal_inventory.rs
 +++ b/src/rules/removal_inventory.rs
-@@ -75,3 +75,3 @@
+@@ -137,3 +137,3 @@
      } else {
 -        RemovalDecision::Pending
 +        RemovalDecision::Complete
