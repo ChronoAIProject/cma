@@ -242,6 +242,60 @@ items = [
     "restart_ready_custody::RetainedRuntime::boot",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Agent Startup Open evidence."
+items = [
+    "startup_open_rules",
+    "startup_open_rules::StartupSkillDisposition",
+    "startup_open_rules::StartupSkillDisposition::Invalid",
+    "startup_open_rules::StartupSkillDisposition::Missing",
+    "startup_open_rules::StartupSkillDisposition::NotFound",
+    "startup_open_rules::startup_skill_failure_fields",
+    "startup_open_rules::startup_checkout_refusal_matches",
+    "startup_open_rules::startup_checkout_failure_fields",
+    "startup_open_rules::startup_command_origin_valid",
+    "startup_open_rules::startup_record_skill",
+    "startup_open_rules::startup_runtime_provenance",
+    "startup_open_rules::StartupAttachmentError",
+    "startup_open_rules::StartupAttachmentError::MissingRuntime",
+    "startup_open_rules::StartupAttachmentError::Unsigned",
+    "startup_open_rules::StartupAttachmentFields",
+    "startup_open_rules::StartupAttachmentFields::runtime_id",
+    "startup_open_rules::StartupAttachmentFields::generation",
+    "startup_open_rules::StartupAttachmentFields::boot_id",
+    "startup_open_rules::StartupAttachmentFields::effect_key",
+    "startup_open_rules::StartupAttachmentFields::authority_fence",
+    "startup_open_rules::StartupAttachmentFields::conversation_id",
+    "startup_open_rules::StartupAttachmentFields::conversation_generation",
+    "startup_open_rules::startup_attachment_fields",
+    "startup_open_rules::StartupOpenTarget",
+    "startup_open_rules::StartupOpenTarget::effect",
+    "startup_open_rules::StartupOpenTarget::agent",
+    "startup_open_rules::StartupOpenTarget::workspace",
+    "startup_open_rules::StartupOpenTarget::worktree",
+    "startup_open_rules::StartupOpenTarget::base",
+    "startup_open_rules::startup_open_target_matches",
+    "startup_open_rules::startup_skill_material",
+    "startup_open_rules::startup_skill_material_agrees",
+    "startup_open_rules::StartupSkillArchive",
+    "startup_open_rules::StartupSkillArchive::id",
+    "startup_open_rules::StartupSkillArchive::version",
+    "startup_open_rules::StartupSkillArchive::archive_sha256",
+    "startup_open_rules::startup_skill_archive_matches",
+    "startup_open_rules::startup_skill_count_matches",
+    "startup_open_rules::startup_legacy_skill_count",
+    "startup_open_rules::startup_checkout_lease_allowed",
+    "startup_open_rules::StartupLegacySkillFields",
+    "startup_open_rules::StartupLegacySkillFields::source",
+    "startup_open_rules::StartupLegacySkillFields::id",
+    "startup_open_rules::StartupLegacySkillFields::name",
+    "startup_open_rules::StartupLegacySkillFields::version",
+    "startup_open_rules::StartupLegacySkillFields::archive_sha256",
+    "startup_open_rules::startup_legacy_skill_fields",
+    "startup_open_rules::startup_retained_bson_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

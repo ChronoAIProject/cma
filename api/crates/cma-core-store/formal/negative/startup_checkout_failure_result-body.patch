@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -74,3 +74,3 @@
+         "agent_runtime_rejected",
+-        "agent_worktree_checkout_retained: ",
++        "agent_worktree_checkout_retained",
+         detail,

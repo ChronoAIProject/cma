@@ -1,4 +1,13 @@
 //! Persisted Agent startup Open observations and replay codecs.
+use crate::startup_open_rules::{
+    startup_attachment_fields, startup_checkout_failure_fields, startup_checkout_lease_allowed,
+    startup_checkout_refusal_matches, startup_command_origin_valid, startup_legacy_skill_count,
+    startup_legacy_skill_fields, startup_open_target_matches, startup_record_skill,
+    startup_retained_bson_matches, startup_runtime_provenance, startup_skill_archive_matches,
+    startup_skill_count_matches, startup_skill_failure_fields, startup_skill_material,
+    startup_skill_material_agrees, StartupAttachmentError, StartupOpenTarget, StartupSkillArchive,
+    StartupSkillDisposition,
+};
 use cma_kit_mongo::record_bson;
 use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -21,22 +30,14 @@ pub enum StartupSkillFailure {
 }
 
 impl StartupSkillFailure {
-    // formal: open — Preserve the exact failure class and message for each stored skill disposition.
+    // formal: core — Map the stored Serde variant to its exact typed failure. | StartupSkillFailure and TypedFailure | Project the original Serde tag and copy the class and detail returned by the rule. | startup_open_rules::startup_skill_failure_fields
     pub fn public_failure(self) -> TypedFailure {
-        let (class, detail) = match self {
-            Self::Invalid => (
-                "agent_skill_invalid",
-                "Resolved Agent skill material is invalid",
-            ),
-            Self::Missing => (
-                "agent_skill_material_missing",
-                "The retained Agent home has no pinned skill material",
-            ),
-            Self::NotFound => (
-                "agent_skill_not_found",
-                "An Agent profile skill is unavailable",
-            ),
+        let disposition = match self {
+            Self::Invalid => StartupSkillDisposition::Invalid,
+            Self::Missing => StartupSkillDisposition::Missing,
+            Self::NotFound => StartupSkillDisposition::NotFound,
         };
+        let (class, detail) = startup_skill_failure_fields(disposition);
         TypedFailure {
             class: class.into(),
             detail: detail.into(),
@@ -56,34 +57,37 @@ pub struct StartupWorktreeRefusal {
 }
 
 impl StartupWorktreeRefusal {
-    // formal: open — Match the startup rollback phase, exact operation key and retained refusal shape.
+    // formal: core — Derive the exact startup rollback effect key and qualify the retained refusal. | ActiveOpLease and deterministic effect key | Project the lease tags into startup_checkout_lease_allowed before deriving the supervisor effect key. | startup_open_rules::startup_checkout_refusal_matches
     pub fn matches_open(&self, lease: &ActiveOpLease, resource_id: &str) -> bool {
-        lease.op_kind == MajorOpKind::StartAgent
-            && lease.phase == OpExecPhase::FencingRollback
-            && self.effect_key
-                == lease
-                    .effect_keys(resource_id)
-                    .supervisor_operation_key("open_agent_complete")
-                    .as_str()
-            && self.request_sha256.len() == 64
-            && self
-                .request_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            && !self.detail.is_empty()
+        let expected = startup_checkout_lease_allowed(
+            lease.op_kind == MajorOpKind::StartAgent,
+            lease.phase == OpExecPhase::FencingRollback,
+        )
+        .then(|| {
+            lease
+                .effect_keys(resource_id)
+                .supervisor_operation_key("open_agent_complete")
+        });
+        startup_checkout_refusal_matches(
+            expected.as_ref().map(|key| key.as_str()),
+            &self.effect_key,
+            self.request_sha256.as_bytes(),
+            &self.detail,
+        )
     }
 
-    // formal: open — Render the retained checkout refusal as the original typed failure.
+    // formal: core — Format the exact retained checkout refusal fields. | Rust format and TypedFailure | Format the policy class and concatenate its fixed prefix with the retained detail. | startup_open_rules::startup_checkout_failure_fields
     pub fn failure(&self) -> TypedFailure {
+        let (class, prefix, detail) = startup_checkout_failure_fields(&self.detail);
         TypedFailure {
-            class: "agent_runtime_rejected".into(),
-            detail: format!("agent_worktree_checkout_retained: {}", self.detail),
+            class: class.into(),
+            detail: format!("{prefix}{detail}"),
         }
     }
 }
 
 /// The command keeps its original admission identity across a Worktree replacement.
-// formal: open — Preserve original admission identity and exact recovered fence ordering.
+// formal: core — Retain the original admission identity during Worktree recovery. | Agent recovery policy, BSON and deterministic key tree | Read the original operation and BSON Int64 fence only for the recovery startup recognized by the domain. | startup_open_rules::startup_command_origin_valid
 pub fn startup_command_operation(
     row: &Document,
     agent: &Agent,
@@ -98,7 +102,7 @@ pub fn startup_command_operation(
             .get_i64("originating_fence")
             .map_err(invalid_command_origin)?;
         let fence = u64::try_from(fence).map_err(invalid_command_origin)?;
-        if operation.is_empty() || fence == 0 || fence >= lease.originating_fence() {
+        if !startup_command_origin_valid(operation, fence, lease.originating_fence()) {
             return Err(invalid_command_origin("invalid recovered startup identity"));
         }
         let keys = layer2_core::DeterministicKeyTree::new(agent.id.as_str(), operation, fence);
@@ -115,22 +119,20 @@ pub fn startup_command_operation(
     })
 }
 
-// formal: open — Keep original command-origin error mapping and text.
+// formal: no decision — Wrap the supplied cause with the fixed corrupt command-origin prefix.
 fn invalid_command_origin(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(format!("Invalid startup command origin: {error}"))
 }
 
-// formal: open — Return only the persisted non-null skill pin.
+// formal: core — Read record.work.resolved_skills and preserve every non-null value. | BSON Document | Project the nested field and its BSON Null discriminant. | startup_open_rules::startup_record_skill
 pub fn record_skills(row: &Document) -> Option<&Bson> {
-    row.get_document("record")
-        .ok()?
-        .get_document("work")
-        .ok()?
-        .get("resolved_skills")
-        .filter(|value| !matches!(value, Bson::Null))
+    let work = row.get_document("record").ok()?.get_document("work").ok()?;
+    startup_record_skill(work.get("resolved_skills"), |value| {
+        matches!(value, Bson::Null)
+    })
 }
 
-// formal: open — Require exact admission, runtime resources, provenance and pin before replay.
+// formal: core — Match the original authority, stored pin and exact runtime resources before replay. | BSON, OpenAgentCompletePayload and caller policy | Decode before comparing the freshly encoded evidence through startup_retained_bson_matches and checking the target. | startup_open_rules::startup_open_target_matches
 pub fn matches_new_skill_pin<E>(
     row: &Document,
     current: &Agent,
@@ -152,18 +154,33 @@ pub fn matches_new_skill_pin<E>(
         .lease
         .effect_keys(claim.agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    Ok(row.get("startup_open_provenance")
-        == Some(&record_bson(&provenance).map_err(SandboxStoreError::Corrupt)?)
-        && pinned == &record_bson(skills).map_err(SandboxStoreError::Corrupt)?
-        && payload.rt_op_id == expected_key.as_str()
-        && payload.resources.agent_id.as_str() == claim.agent.id.as_str()
-        && payload.resources.worktree.workspace == claim.workspace.name
-        && payload.resources.worktree.name == claim.worktree.name
-        && claim.workspace.resolved_commit.as_ref() == Some(&payload.resources.base)
-        && resolved_skills(row, current, &payload, None, validate_selection).is_ok())
+    Ok(startup_retained_bson_matches(
+        row.get("startup_open_provenance"),
+        &record_bson(&provenance).map_err(SandboxStoreError::Corrupt)?,
+        |observed, expected| observed == expected,
+    ) && startup_retained_bson_matches(
+        Some(pinned),
+        &record_bson(skills).map_err(SandboxStoreError::Corrupt)?,
+        |observed, expected| observed == expected,
+    ) && startup_open_target_matches(
+        StartupOpenTarget {
+            effect: expected_key.as_str(),
+            agent: claim.agent.id.as_str(),
+            workspace: &claim.workspace.name,
+            worktree: &claim.worktree.name,
+            base: claim.workspace.resolved_commit.as_deref(),
+        },
+        StartupOpenTarget {
+            effect: &payload.rt_op_id,
+            agent: payload.resources.agent_id.as_str(),
+            workspace: &payload.resources.worktree.workspace,
+            worktree: &payload.resources.worktree.name,
+            base: Some(&payload.resources.base),
+        },
+    ) && resolved_skills(row, current, &payload, None, validate_selection).is_ok())
 }
 
-// formal: open — Keep pin precedence, authoritative selection and exact payload resource matches.
+// formal: core — Retain pin precedence, profile selection and exact runtime skills. | BSON, SkillRef, ResolvedAgentSkill and caller policy | Decode and reconstruct with the legacy count and field rules. Verify material agreement, caller policy, equal counts and ordered archive identity. | startup_open_rules::startup_skill_material
 pub fn resolved_skills<E>(
     row: &Document,
     agent: &Agent,
@@ -180,40 +197,48 @@ pub fn resolved_skills<E>(
         .map_err(|_| corrupt())?;
     let references = &agent.profile.content.skills;
     let runtime_skills = &payload.resources.skills;
-    let material = match pinned
-        .as_deref()
-        .or(supplied)
-        .or(agent.work.resolved_skills.as_deref())
-    {
+    let retained = agent.work.resolved_skills.as_deref();
+    let material = match startup_skill_material(pinned.as_deref(), supplied, retained) {
         Some(material) => material.to_vec(),
         // Earlier Open pins retained archive identity but omitted the catalog
         // display name. Reuse the pinned archive on replay.
-        None => references
-            .iter()
-            .zip(runtime_skills)
-            .map(|(reference, skill)| {
+        None => (0..startup_legacy_skill_count(references.len(), runtime_skills.len()))
+            .map(|index| {
+                let reference = &references[index];
+                let runtime = &runtime_skills[index];
+                let fields = startup_legacy_skill_fields(
+                    reference.source,
+                    &reference.id,
+                    runtime.version.as_deref(),
+                    &runtime.archive_sha256,
+                )
+                .ok_or_else(corrupt)?;
                 Ok(ResolvedAgentSkill {
-                    source: reference.source,
-                    id: reference.id.clone(),
-                    name: None,
-                    version: skill.version.clone().ok_or_else(corrupt)?,
-                    archive_sha256: skill.archive_sha256.clone(),
+                    source: fields.source,
+                    id: fields.id.clone(),
+                    name: fields.name.map(str::to_owned),
+                    version: fields.version.into(),
+                    archive_sha256: fields.archive_sha256.into(),
                 })
             })
             .collect::<Result<Vec<_>, SandboxStoreError>>()?,
     };
-    if supplied.is_some_and(|supplied| supplied != material)
-        || agent
-            .work
-            .resolved_skills
-            .as_ref()
-            .is_some_and(|existing| existing != &material)
+    if !startup_skill_material_agrees(supplied, retained, &material, |left, right| left == right)
         || validate_selection(references, &material).is_err()
-        || material.len() != runtime_skills.len()
+        || !startup_skill_count_matches(material.len(), runtime_skills.len())
         || material.iter().zip(runtime_skills).any(|(skill, runtime)| {
-            skill.id.as_str() != runtime.id
-                || Some(&skill.version) != runtime.version.as_ref()
-                || skill.archive_sha256 != runtime.archive_sha256
+            !startup_skill_archive_matches(
+                StartupSkillArchive {
+                    id: skill.id.as_str(),
+                    version: Some(&skill.version),
+                    archive_sha256: &skill.archive_sha256,
+                },
+                StartupSkillArchive {
+                    id: &runtime.id,
+                    version: runtime.version.as_deref(),
+                    archive_sha256: &runtime.archive_sha256,
+                },
+            )
         })
     {
         return Err(corrupt());
@@ -221,19 +246,14 @@ pub fn resolved_skills<E>(
     Ok(material)
 }
 
-// formal: open — Validate original generation, boot identity, home and workspace provenance.
+// formal: core — Validate the retained generation, boot and Home before recording provenance. | RuntimeBinding, HomeVolumeAttachment and wire provenance | Qualify the runtime before resolving Home identity and copy the original fence, Sandbox and Workspace. | startup_open_rules::startup_runtime_provenance
 pub fn startup_open_provenance(
     claim: &AgentStartupClaim,
 ) -> Option<layer3_adapter::wire::v4::MutationProvenance> {
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
     let runtime = claim.sandbox.runtime.as_ref()?;
-    let generation = runtime
-        .provision_generation
-        .filter(|generation| *generation > 0)?;
-    let boot_id = runtime
-        .boot_id
-        .clone()
-        .filter(|_| runtime.valid_boot_id())?;
+    let boot_id = runtime.boot_id.as_deref()?;
+    let generation = startup_runtime_provenance(runtime.provision_generation, boot_id.as_bytes())?;
     let home_identity = claim
         .sandbox
         .lifecycle
@@ -248,32 +268,46 @@ pub fn startup_open_provenance(
             sandbox_id: claim.sandbox.id.to_string(),
             generation,
             home_identity,
-            boot_id,
+            boot_id: boot_id.into(),
         },
         workspace_id: Some(claim.workspace.id.to_string()),
     })
 }
 
-// formal: open — Emit exact attachment fields and preserve signed BSON width and refusal order.
+// formal: core — Encode the checked attachment fields and preserve BSON width and refusal order. | BSON Document and TryFromIntError | Encode the signed values in the retained field order, with Int64 version and null stream ID. | startup_open_rules::startup_attachment_fields
 pub fn startup_attachment(
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
     provenance: &layer3_adapter::wire::v4::MutationProvenance,
 ) -> Result<Document, String> {
-    let runtime = claim
-        .sandbox
-        .runtime
-        .as_ref()
-        .ok_or_else(|| "missing Agent startup runtime".to_string())?;
+    let fields = startup_attachment_fields(
+        claim
+            .sandbox
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.runtime_id.as_str()),
+        provenance.runtime.generation,
+        &provenance.runtime.boot_id,
+        &proof.effect_key,
+        proof.authority_fence,
+        &proof.conversation_id,
+        proof.runtime_generation,
+    )
+    .map_err(|error| match error {
+        StartupAttachmentError::MissingRuntime => "missing Agent startup runtime".into(),
+        StartupAttachmentError::Unsigned(value) => i64::try_from(value)
+            .expect_err("attachment rule refuses only values outside BSON Int64")
+            .to_string(),
+    })?;
     Ok(doc! {
         "version": 1_i64,
-        "runtime_id": &runtime.runtime_id,
-        "provision_generation": i64::try_from(provenance.runtime.generation).map_err(|error| error.to_string())?,
-        "boot_id": &provenance.runtime.boot_id,
-        "rt_op_id": &proof.effect_key,
-        "authority_fence": i64::try_from(proof.authority_fence).map_err(|error| error.to_string())?,
-        "conversation_id": &proof.conversation_id,
-        "conversation_generation": i64::try_from(proof.runtime_generation).map_err(|error| error.to_string())?,
+        "runtime_id": fields.runtime_id,
+        "provision_generation": fields.generation,
+        "boot_id": fields.boot_id,
+        "rt_op_id": fields.effect_key,
+        "authority_fence": fields.authority_fence,
+        "conversation_id": fields.conversation_id,
+        "conversation_generation": fields.conversation_generation,
         "stream_id": Bson::Null,
     })
 }
