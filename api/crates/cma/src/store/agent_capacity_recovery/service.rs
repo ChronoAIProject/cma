@@ -217,7 +217,7 @@ impl RecoveryService {
         // transaction recaptures source, parents and every original input fact.
         let authorized = self.authorize(caller, &request.agent_id).await?;
         let now = layer2_core::now_rfc3339();
-        let result = transactions::admit(
+        let result = transactions::admit_recovery(
             &authority::store(&self.store),
             AdmissionRequest {
                 authorized: &authorized,

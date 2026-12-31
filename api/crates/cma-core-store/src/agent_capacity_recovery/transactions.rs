@@ -36,7 +36,7 @@ use rules::{accepted_answer, admission_switch, claim_answer, repeated_completion
 /// attempt. Process admission is independently closed by default; accepted-work
 /// settlement below deliberately does not consult this switch.
 // formal: core — Refuse new work behind a closed switch before any session starts. | MongoDB driver | Write the admission in one exclusive transaction and count its outcome. | agent_capacity_recovery::transactions::rules::admission_switch
-pub async fn admit<S: PublicationStore<Identity = TransactionIdentity>>(
+pub async fn admit_recovery<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
     input: AdmissionRequest<'_>,
     features: CapacityRecoveryFeatures,

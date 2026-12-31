@@ -10,7 +10,7 @@ use cma_core_store::{
         authority::RecoveryStore,
         commit_result::RecoveryCommit,
         preparation::{prepare, rules::*},
-        transactions::admit,
+        transactions::admit_recovery,
     },
     agent_log_segments::{
         transaction_scope::TransactionScope,
@@ -159,7 +159,7 @@ async fn refused(
         Call::Prepare => prepare(&store, &authorized, &request).await.err(),
         Call::Admit => {
             let features = CapacityRecoveryFeatures { enabled };
-            admit(&store, input, features).await.err()
+            admit_recovery(&store, input, features).await.err()
         }
     };
     let steps = peer.sent().into_iter().map(|command| {
