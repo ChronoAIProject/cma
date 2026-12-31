@@ -3,5 +3,5 @@
 @@ -86,3 +86,3 @@
  ) -> bool {
 -    selected == workspace_phase_commands(commands, after_credentials)
-+    selected.len() <= commands.len()
++    selected == workspace_phase_commands(commands, !after_credentials)
  }
