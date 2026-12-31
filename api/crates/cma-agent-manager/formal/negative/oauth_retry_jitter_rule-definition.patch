@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -74,1 +74,1 @@
+-    base <= delay && delay as int - base as int == random as int % 50
++    base <= delay

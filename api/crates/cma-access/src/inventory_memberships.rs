@@ -56,11 +56,9 @@ impl InventoryMemberships {
             Vec::new()
         };
         let choices: Vec<_> = choices.iter().map(|choice| choice.id.as_str()).collect();
-        let ids: Vec<_> = crate::inventory_rules::inventory_subjects(explicit, &choices)?
-            .into_iter()
-            .map(SubjectId::new)
-            .collect();
+        let ids = crate::inventory_rules::inventory_subjects(explicit, &choices)?;
         let organizations: Vec<_> = stream::iter(ids.into_iter().map(|id| async move {
+            let id = SubjectId::new(id);
             let result = access.inventory_context(context, credential, &id).await;
             let not_member = result.as_ref().err().is_some_and(S::is_not_member);
             rules::inventory_choice(result.map(|current| (id, current)), discovered, not_member)

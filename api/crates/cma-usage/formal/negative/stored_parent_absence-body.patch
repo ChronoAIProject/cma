@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -39,3 +39,3 @@
+ pub fn accepts_absent_certification(present: bool) -> bool {
+-    !present
++    present
+ }

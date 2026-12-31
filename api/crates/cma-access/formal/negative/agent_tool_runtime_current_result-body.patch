@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -55,3 +55,3 @@
+ pub fn agent_tool_runtime_current(stored: &str, requested: &str, generation: Option<u64>) -> bool {
+-    stored == requested && matches!(generation, Some(value) if value > 0)
++    stored == requested && generation.is_some()
+ }

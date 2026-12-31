@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -308,3 +308,3 @@
+             ResourceTarget::Agent { .. },
+-            ResourceCapability::Interact | ResourceCapability::OperateAgent,
++            ResourceCapability::Interact | ResourceCapability::OperateAgent | ResourceCapability::ManageSandbox,
+         )

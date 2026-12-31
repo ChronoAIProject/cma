@@ -1,0 +1,5 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -4,1 +4,1 @@
+-    due == (wait_ns == 0)
++    due ==> (wait_ns == 0)

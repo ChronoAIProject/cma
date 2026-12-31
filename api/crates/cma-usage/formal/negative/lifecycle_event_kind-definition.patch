@@ -1,13 +1,7 @@
 --- a/src/sandbox_usage_spec.rs
 +++ b/src/sandbox_usage_spec.rs
-@@ -91,4 +91,5 @@
-     let running_after = allocation.running;
+@@ -92,3 +92,3 @@
      let changed = previous.allocation != *allocation;
-+    (result == UsageEventKind::Terminated && !retired && running_before && !running_after && paused) || {
+-    let same_label = previous.name@ == name@ && previous.status@ == status@;
++    let same_label = previous.status@ == status@;
      &&& ((result == UsageEventKind::Terminated) <==> retired || (running_before && !running_after && !paused))
-     &&& ((result == UsageEventKind::Paused) <==> !retired && running_before && !running_after && paused)
-@@ -99,3 +100,4 @@
-     &&& ((result == UsageEventKind::StateChanged) <==> !retired && !changed && !unchanged)
-     &&& result != UsageEventKind::Created && result != UsageEventKind::Baseline
-+    }
- }

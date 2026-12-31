@@ -18,6 +18,7 @@ pub mod lease;
 pub mod pause;
 pub mod placement;
 pub mod readiness;
+pub mod share_change;
 pub mod status;
 
 pub use error::SandboxModelError;

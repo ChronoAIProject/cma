@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -8,3 +8,3 @@
+         Some(key) => valid && key.agent@ == agent@ && turn == Some(key.turn),
+-        None => !valid,
++        None => true,
+     }

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -152,3 +152,3 @@
+ ) -> bool {
+-    out <==> match required {
++    (match required {
+         None => true,
+@@ -156,3 +156,3 @@
+             && (#[trigger] operations[index])@ == id@,
+-    }
++    }) ==> out
+ }

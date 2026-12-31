@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -250,3 +250,5 @@
+     };
+-    &&& (!accepted ==> out == Err(ExecutionError::Corrupt))
++    &&& (!accepted && !(share_matches && basis is IndependentOwner
++        && keys.actor_subject is Some && keys.owner_subject is Some)
++        ==> out == Err(ExecutionError::Corrupt))
+     &&& (accepted ==> match (keys.owner_subject, basis_owner) {

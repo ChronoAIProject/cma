@@ -1,0 +1,5 @@
+--- a/src/config_list_decision.rs
++++ b/src/config_list_decision.rs
+@@ -149,1 +149,1 @@
+-        return Vec::new();
++        return vec![" ".to_owned()];

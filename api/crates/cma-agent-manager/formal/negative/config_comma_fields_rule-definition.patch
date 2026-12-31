@@ -1,0 +1,5 @@
+--- a/src/config_list_decision_spec.rs
++++ b/src/config_list_decision_spec.rs
+@@ -14,1 +14,1 @@
+-    fields.len() > 0 && comma_terminated_fields(fields) == raw@.push(',')
++    fields.len() > 0

@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn v2_conflict_budget_rule(reservation: &TurnReservation, result: bool) -> bool {
+-    result <==> reservation.observed <= reservation.reserved_units
++    result ==> reservation.observed <= reservation.reserved_units
+ }

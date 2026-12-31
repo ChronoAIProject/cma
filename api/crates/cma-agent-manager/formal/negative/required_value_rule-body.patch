@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -14,1 +14,1 @@
+-    if nonblank {
++    if !nonblank {

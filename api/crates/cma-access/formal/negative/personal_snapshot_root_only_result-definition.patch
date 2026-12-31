@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -71,3 +71,4 @@
+ ) -> bool {
+-    out <==> workspace is None && worktree is None && agent is None
++    &&& (out ==> workspace is None && agent is None)
++    &&& (workspace is None && worktree is None && agent is None ==> out)
+ }

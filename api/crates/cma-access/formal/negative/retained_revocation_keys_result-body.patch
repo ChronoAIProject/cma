@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -924,3 +924,2 @@
+         && owner_matches
+-        && actor_matches
+     {

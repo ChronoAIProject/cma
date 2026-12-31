@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -233,4 +233,4 @@
+ ) -> bool {
+-    &&& (out == Ok(None) <==> control is None && receipt is None)
+-    &&& (out == Err(ExecutionError::Corrupt) <==> (control is Some) != (receipt is Some))
++    &&& (control is None && receipt is None ==> out == Ok(None))
++    &&& (control is None && receipt is Some ==> out == Err(ExecutionError::Corrupt))
+     &&& (control is Some && receipt is Some ==> out == Ok(Some((control->Some_0, receipt->Some_0))))

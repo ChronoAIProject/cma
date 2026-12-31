@@ -1,0 +1,7 @@
+--- a/src/budget/stored_booking_day.rs
++++ b/src/budget/stored_booking_day.rs
+@@ -21,3 +21,3 @@
+ ) -> Option<BookingDayCheck> {
+-    if units != expected_units {
++    if units < expected_units {
+         return None;

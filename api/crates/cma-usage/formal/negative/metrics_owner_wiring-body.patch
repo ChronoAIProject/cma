@@ -1,5 +1,7 @@
 --- a/src/sandbox_metrics/query.rs
 +++ b/src/sandbox_metrics/query.rs
-@@ -338,1 +338,1 @@
--        query.limit,
-+        None,
+@@ -325,3 +325,3 @@
+     };
+-    report_validation::owner_limit(search, query.limit, cursor_bytes)
++    report_validation::owner_limit(search, None, cursor_bytes)
+ }

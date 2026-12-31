@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -750,3 +750,2 @@
+         || sequence != u64::from(ordinal)
+-        || effect.registration.as_str() != member.registration.as_str()
+         || matching_release_basis(effect.grant, member.basis).is_err()

@@ -1,0 +1,9 @@
+--- a/src/execution_records.rs
++++ b/src/execution_records.rs
+@@ -45,5 +45,5 @@
+     match (&latch, receipt) {
+         (None | Some(ActivationStateV1::NeverActivated), ActivationReceipt::Missing)
+-        | (Some(ActivationStateV1::Activated { .. }), ActivationReceipt::Matching) => Ok(latch),
++        | (Some(ActivationStateV1::Activated { .. }), ActivationReceipt::Matching | ActivationReceipt::Missing) => Ok(latch),
+         _ => Err(ExecutionError::Corrupt),
+     }

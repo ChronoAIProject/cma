@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -322,3 +322,3 @@
+         } => ShareRecipientFence::Users(subjects.as_slice()),
+-        ShareChange::RedeemLink { subject, .. } => ShareRecipientFence::Redeemer(subject),
++        ShareChange::RedeemLink { .. } => ShareRecipientFence::None,
+         _ => ShareRecipientFence::None,

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -134,3 +134,3 @@
+ ) -> bool {
+-    out <==> current == recorded || (!grant_is_open && current < recorded)
++    (current == recorded || (!grant_is_open && current < recorded)) ==> out
+ }

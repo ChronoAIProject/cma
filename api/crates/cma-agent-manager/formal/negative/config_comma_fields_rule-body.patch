@@ -1,0 +1,5 @@
+--- a/src/config_list_decision.rs
++++ b/src/config_list_decision.rs
+@@ -59,1 +59,1 @@
+-    fields
++    Vec::new()

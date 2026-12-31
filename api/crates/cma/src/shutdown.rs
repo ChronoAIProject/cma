@@ -178,8 +178,8 @@ mod tests {
     }
 }
 
-mod signals;
-pub(crate) use signals::shutdown_signal;
+mod platform_signals;
+pub(crate) use platform_signals::shutdown_signal;
 
 #[path = "shutdown/contained.rs"]
 mod contained;

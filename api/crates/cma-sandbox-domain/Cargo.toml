@@ -715,3 +715,27 @@ instead = ["layer3-adapter", "layer1-public"]
 check = "person"
 text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the persisted resource share change vocabulary."
+items = [
+    "share_change",
+    "share_change::ShareChange",
+    "share_change::ShareChange::Create",
+    "share_change::ShareChange::Create::mode",
+    "share_change::ShareChange::Create::target_org_id",
+    "share_change::ShareChange::CreateLink",
+    "share_change::ShareChange::CreateLink::audience",
+    "share_change::ShareChange::CreateLink::mode",
+    "share_change::ShareChange::CreateLink::token_sha256",
+    "share_change::ShareChange::RedeemLink",
+    "share_change::ShareChange::RedeemLink::share_id",
+    "share_change::ShareChange::RedeemLink::subject",
+    "share_change::ShareChange::RedeemLink::token_sha256",
+    "share_change::ShareChange::Revoke",
+    "share_change::ShareChange::Revoke::share_id",
+    "share_change::ShareChange::SetMode",
+    "share_change::ShareChange::SetMode::mode",
+    "share_change::ShareChange::SetMode::share_id",
+]

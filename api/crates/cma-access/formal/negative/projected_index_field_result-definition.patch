@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn projected_index_field_result(field: &str, out: bool) -> bool {
+-    out <==> field@ != "record"@
++    out <==> field@ != "owner_subject"@
+ }

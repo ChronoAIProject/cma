@@ -1,0 +1,33 @@
+verus! {
+
+pub open spec fn applied_booking_rule(
+    reservation: &TurnReservation, final_units: u64, receipt_calls: u64, debit: StoredDebit,
+    correction: i64, result: Option<AppliedBooking>,
+) -> bool {
+    let completed = reservation.settled && reservation.final_usage_known
+        && reservation.final_model_calls == Some(receipt_calls) && reservation.observed == final_units;
+    let secured = debit.source is Conservative || final_units <= reservation.reserved_units;
+    match result {
+        Some(plan) => {
+            &&& completed && secured
+            &&& plan.debit == debit
+            &&& plan.final_units == final_units
+            &&& plan.correction == correction
+            &&& match debit.source {
+                DebitSource::Certified => plan.expected_units == final_units,
+                DebitSource::Conservative => plan.expected_units == reservation.reserved_units,
+            }
+        },
+        None => !(completed && secured),
+    }
+}
+
+pub open spec fn applied_correction_rule(booking: &AppliedBooking, result: bool) -> bool {
+    result <==> {
+        &&& booking.final_units <= i64::MAX as u64
+        &&& booking.debit.units <= i64::MAX as u64
+        &&& booking.debit.units as int + booking.correction as int == booking.final_units as int
+    }
+}
+
+}
