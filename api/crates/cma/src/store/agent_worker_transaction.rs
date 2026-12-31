@@ -42,14 +42,13 @@ pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
 pub(super) use publication_transaction::publish_startup_ready;
 pub(super) use rebuild_parents::{fence_startup_receiver, startup_custody};
 pub(super) mod segmented;
-mod sign_in;
 #[cfg(test)]
 pub(crate) mod skill_result_test_support;
 pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use cma_core_store::agent_worker_transaction::{
-    publication_log::final_agent_and_logs, skill_result,
+    publication_log::final_agent_and_logs, sign_in, skill_result,
 };
 #[cfg(test)]
 pub(crate) mod prepared_open_fixture;
@@ -347,7 +346,25 @@ async fn apply_publication_observed(
         session,
     )
     .await?;
-    let sign_in_sandbox = sign_in::apply(store, &current, mutation, session).await?;
+    let signed_in = sign_in::apply(
+        store.core(),
+        &current,
+        mutation,
+        super::sandboxes::read_sandbox,
+        super::sandboxes::sandbox_replacement_fields,
+        session,
+    )
+    .await?;
+    if let Some(write) = &signed_in {
+        super::sandbox_usage::save::record_saved(
+            store,
+            session,
+            &write.sandbox,
+            write.previous_revision,
+        )
+        .await?;
+    }
+    let sign_in_sandbox = signed_in.map(|write| write.sandbox);
     let (mut final_agent, mut logs) = final_agent_and_logs(&current, mutation)?;
     super::agent_conversation_store::checkpoint::finish_published_text(
         &current_row,

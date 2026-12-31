@@ -1451,6 +1451,8 @@ mod agent_task_activity;
 mod agent_task_status;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
+#[path = "boundary/sign_in_publication.rs"]
+mod sign_in_publication;
 #[path = "boundary/agent_lifecycle_startup.rs"]
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_admission_parents.rs"]

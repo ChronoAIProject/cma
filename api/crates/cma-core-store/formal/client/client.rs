@@ -949,6 +949,7 @@ mod adoption_witness_client;
 mod task_activity_client;
 mod task_status_client;
 mod skill_result_client;
+mod sign_in_client;
 mod control_receipt_client;
 mod retained_provider_readback_client;
 mod retained_revive_agents_client;
