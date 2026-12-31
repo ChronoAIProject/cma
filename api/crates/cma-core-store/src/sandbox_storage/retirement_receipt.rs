@@ -12,7 +12,7 @@ pub use rules::TRANSACTION_ATTEMPTS;
 use rules::{retirement_receipt_attempts, retirement_receipt_step, RetirementReceiptStep};
 
 impl CoreStore {
-    // formal: core — Execute the five checked backoff attempts and stop at the exact observed result. | MongoDB majority read and Tokio backoff | Return absence after all five reads are absent, preserving the first row or error. | rules::retirement_receipt_attempts, rules::retirement_receipt_step
+    // formal: core — Execute the five checked backoff attempts and stop at the exact observed result. | MongoDB majority read and Tokio backoff | Return absence after all five reads are absent, preserving the first row or error. | sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts
     pub fn retirement_receipt_reader(
         &self,
         predicate: Document,

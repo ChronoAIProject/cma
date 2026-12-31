@@ -12,7 +12,7 @@ use rules::{child_fence_parent_result, child_fence_query, child_fence_write_resu
 
 impl CoreStore {
     /// Fence publication of a new child obligation on the caller's transaction.
-    // formal: core — Execute the checked parent guard and fall back to the checked same-parent read on the original session. | MongoDB update and read | Preserve the driver error and original schema expansion. | rules::child_fence_query, rules::child_fence_write_result, rules::child_fence_parent_result
+    // formal: core — Execute the checked parent guard and fall back to the checked same-parent read on the original session. | MongoDB update and read | Preserve the driver error and original schema expansion. | sandbox_storage::retirement_child_fence::rules::child_fence_write_result
     pub async fn fence_retirement_obligation(
         &self,
         sandbox: &str,

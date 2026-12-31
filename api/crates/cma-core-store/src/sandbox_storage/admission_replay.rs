@@ -22,7 +22,7 @@ pub enum AdmissionReplayError {
 }
 
 impl CoreStore {
-    // formal: core — Read the checked origin and candidate limit using the supplied session, then apply exact replay classification. | MongoDB cursor and BSON decoder | Preserve driver errors before decoding and fingerprint validation. | rules::origin_query, rules::replay_lookup_plan, rules::decode_unique_replay, rules::replay_fingerprint
+    // formal: core — Read the checked origin and candidate limit using the supplied session, then apply exact replay classification. | MongoDB cursor and BSON decoder | Preserve driver errors before decoding and fingerprint validation. | sandbox_storage::admission_replay::rules::replay_lookup_plan
     pub async fn replay_sandbox_admission_in(
         &self,
         admission: &SandboxAdmission,
@@ -56,7 +56,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: core — Read the original replay origin, then compare the original admission fingerprints. | MongoDB cursor and BSON decoder | An absent origin or row returns absence. | rules::origin_query, rules::replay_lookup_plan, rules::decode_unique_replay, rules::replay_fingerprint
+    // formal: core — Read the original replay origin, then compare the original admission fingerprints. | MongoDB cursor and BSON decoder | An absent origin or row returns absence. | sandbox_storage::admission_replay::rules::origin_query
     pub async fn read_sandbox_admission_replay(
         &self,
         admission: &SandboxAdmission,
@@ -74,7 +74,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: core — Use the checked origin filter or the exact manual-origin refusal. | MongoDB cursor and BSON decoder | An invalid origin returns before the first read. | rules::origin_query, rules::required_replay_filter, rules::replay_lookup_plan, rules::decode_unique_replay
+    // formal: core — Use the checked origin filter or the exact manual-origin refusal. | MongoDB cursor and BSON decoder | An invalid origin returns before the first read. | sandbox_storage::admission_replay::rules::required_replay_filter
     pub async fn read_sandbox_admission_origin(
         &self,
         owner: &SubjectId,
@@ -88,7 +88,7 @@ impl CoreStore {
             .await
     }
 
-    // formal: core — Read the original replay filter within the checked duplicate-detection limit and decode only a sole candidate. | MongoDB cursor and BSON decoder | Propagate the original cursor error before decoding. | rules::replay_lookup_plan, rules::unique_candidate, rules::decode_unique_replay
+    // formal: core — Read the original replay filter within the checked duplicate-detection limit and decode only a sole candidate. | MongoDB cursor and BSON decoder | Propagate the original cursor error before decoding. | sandbox_storage::admission_replay::rules::replay_lookup_plan
     async fn read_sandbox_admission_filter(
         &self,
         filter: Document,
@@ -114,7 +114,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Project the existing origin and render the checked owner and both origin clauses. | BSON Document | Keep the exact index and embedded-record values. | rules::origin_query
+// formal: core — Project the existing origin and render the checked owner and both origin clauses. | BSON Document | Keep the exact index and embedded-record values. | sandbox_storage::admission_replay::rules::origin_query
 pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
     let origin = match origin {
         SandboxOrigin::Manual => ReplayOrigin::Manual,
@@ -130,7 +130,7 @@ pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
     })
 }
 
-// formal: core — Decode only the checked sole BSON document and retain its result or error. | BSON Document | Map ambiguous origin to the original corruption reason. | rules::unique_candidate, rules::decode_unique_replay
+// formal: core — Decode only the checked sole BSON document and retain its result or error. | BSON Document | Map ambiguous origin to the original corruption reason. | sandbox_storage::admission_replay::rules::decode_unique_replay
 pub fn unique_origin_replay(
     documents: Vec<Document>,
     decode: Decoder,
@@ -143,7 +143,7 @@ pub fn unique_origin_replay(
     })
 }
 
-// formal: core — Return the original retained aggregate when the supplied replay fingerprints agree. | Layer 2 Sandbox | Map disagreement to the existing origin conflict. | rules::replay_fingerprint
+// formal: core — Return the original retained aggregate when the supplied replay fingerprints agree. | Layer 2 Sandbox | Map disagreement to the existing origin conflict. | sandbox_storage::admission_replay::rules::replay_fingerprint
 fn classify_replay_record(
     admission: &SandboxAdmission,
     replay: SandboxAdmissionReplay,

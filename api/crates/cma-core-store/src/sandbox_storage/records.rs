@@ -21,12 +21,12 @@ pub fn nullable(value: Option<&String>) -> Bson {
     value.cloned().map(Bson::String).unwrap_or(Bson::Null)
 }
 
-// formal: core — Compare the original indexed string with its expected value. | BSON Document | Use the checked retained text comparison. | crate::rules::retained_text
+// formal: core — Compare the original indexed string with its expected value. | BSON Document | Use the checked retained text comparison. | rules::retained_text
 pub fn string_field_matches(document: &Document, field: &str, expected: &str) -> bool {
     crate::rules::retained_text(document.get_str(field).ok(), expected).is_ok()
 }
 
-// formal: core — Compare the original signed BSON long with its expected value. | BSON Document | Use the exact signed field check. | rules::signed_field
+// formal: core — Compare the original signed BSON long with its expected value. | BSON Document | Use the exact signed field check. | sandbox_storage::records::rules::signed_field
 pub fn i64_field_matches(document: &Document, field: &str, expected: i64) -> bool {
     rules::signed_field(document.get_i64(field).ok(), expected)
 }

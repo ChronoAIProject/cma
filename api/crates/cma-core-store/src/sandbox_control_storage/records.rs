@@ -25,7 +25,7 @@ pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxContro
     })
 }
 
-// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | rules::control_index_agrees
+// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | sandbox_control_storage::records::rules::control_index_agrees
 pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlError> {
     let record: SandboxControlRecord =
         read_record(value, DOCUMENT_SCHEMA_VERSION).map_err(|_| SandboxControlError::Corrupt)?;

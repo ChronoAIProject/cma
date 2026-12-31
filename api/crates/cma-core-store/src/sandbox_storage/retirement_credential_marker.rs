@@ -5,7 +5,7 @@ use mongodb::bson::{Bson, Document};
 pub mod rules;
 use rules::{require_original_issuance, IssuanceMarker};
 
-// formal: core — Supply the actual stored issuance field and the caller's original intent observation. | BSON Document | Keep the original signed numeric width, missing field and exact refusal text. | rules::require_original_issuance
+// formal: core — Supply the actual stored issuance field and the caller's original intent observation. | BSON Document | Keep the original signed numeric width, missing field and exact refusal text. | sandbox_storage::retirement_credential_marker::rules::require_original_issuance
 pub fn require_accounted_marker(parent: &Document, accounted: bool) -> Result<(), &'static str> {
     let marker = match parent.get("credential_issuance_fence") {
         None => IssuanceMarker::Missing,

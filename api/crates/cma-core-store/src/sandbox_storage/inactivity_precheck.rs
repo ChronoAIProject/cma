@@ -23,7 +23,7 @@ use rules::{
 type Decoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 
 impl CoreStore {
-    // formal: core — Apply the checked ID filter to the existing majority read and forward its selected row. | MongoDB majority read | Absent rows and driver errors fall through to the caller's transaction. | rules::pause_lookup, rules::pause_read_row
+    // formal: core — Apply the checked ID filter to the existing majority read and forward its selected row. | MongoDB majority read | Absent rows and driver errors fall through to the caller's transaction. | sandbox_storage::inactivity_precheck::rules::pause_lookup
     pub async fn inactivity_pause_fast_ineligible(
         &self,
         request: &SandboxInactivityPauseRequest,
@@ -45,7 +45,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Route the supplied Sandbox decoder and pass its original identity, status, keep-alive and BSON field observations to the refusal rule. | BSON Document and Layer 2 Sandbox | Read last_seq as Int64 and preserve absent or signed Desktop fence observations. | rules::decode_pause_row, rules::pause_status, rules::fast_ineligible_for_cause
+// formal: core — Route the supplied Sandbox decoder and pass its original identity, status, keep-alive and BSON field observations to the refusal rule. | BSON Document and Layer 2 Sandbox | Read last_seq as Int64 and preserve absent or signed Desktop fence observations. | sandbox_storage::inactivity_precheck::rules::fast_ineligible_for_cause
 pub fn document_is_fast_ineligible(
     document: &Document,
     request: &SandboxInactivityPauseRequest,

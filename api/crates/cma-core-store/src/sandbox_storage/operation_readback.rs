@@ -183,7 +183,7 @@ pub(super) fn live_sandbox_phase_filter(
     )
 }
 
-// formal: core — Render the verified exact Sandbox, phase, status and inclusive retry predicate. | BSON Document | Encode the matching fields and the two retry alternatives. | rules::admitted_query
+// formal: core — Render the verified exact Sandbox, phase, status and inclusive retry predicate. | BSON Document | Encode the matching fields and the two retry alternatives. | sandbox_storage::operation_readback::rules::admitted_query
 fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
     let query = admitted_query(id.as_str(), shard_id);
     doc! {
