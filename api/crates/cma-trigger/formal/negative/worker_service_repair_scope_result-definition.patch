@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -820,3 +820,3 @@
+         && (#[trigger] required@[i])@ == service@ && (#[trigger] required@[j])@ == service@;
+-    &&& allowed ==> present && !duplicate
++    &&& allowed ==> present
+     &&& present && !duplicate ==> allowed

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2521,3 +2521,3 @@
+     }
+-    found.is_some()
++    true
+ }

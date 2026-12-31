@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2456,3 +2456,3 @@
-         SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired if reused => {
--            WaitSandboxProgress::Replace
-+            WaitSandboxProgress::Fail
-         }
+@@ -2455,3 +2455,3 @@
+         SandboxStatus::Reviving => WaitSandboxProgress::BlockReviving,
+-        SandboxStatus::Failed if reused => WaitSandboxProgress::Replace,
++        SandboxStatus::Failed if reused => WaitSandboxProgress::Fail,
+         SandboxStatus::Failed => {

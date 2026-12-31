@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -828,4 +828,4 @@
+     let exact = observed is Some && (observed->0).0@ == service@;
+-    &&& (action is Repair) == (exact && (observed->0).1 is Satisfied)
+-    &&& !exact ==> action == WorkerServiceRepair::Block(None)
++    &&& (exact && (observed->0).1 is Satisfied) ==> action is Repair
++    &&& observed is None ==> action == WorkerServiceRepair::Block(None)
+     &&& match observed {

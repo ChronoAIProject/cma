@@ -2453,9 +2453,7 @@ pub fn worker_wait_sandbox_progress<'a>(
         SandboxStatus::Active => WaitSandboxProgress::RecordReady,
         SandboxStatus::Paused => WaitSandboxProgress::Revive,
         SandboxStatus::Reviving => WaitSandboxProgress::BlockReviving,
-        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired if reused => {
-            WaitSandboxProgress::Replace
-        }
+        SandboxStatus::Failed if reused => WaitSandboxProgress::Replace,
         SandboxStatus::Failed => {
             let Some((class, service)) = failure else {
                 return WaitSandboxProgress::Fail;
@@ -2476,7 +2474,13 @@ pub fn worker_wait_sandbox_progress<'a>(
                 WaitSandboxProgress::Fail
             }
         }
-        SandboxStatus::Retiring | SandboxStatus::Retired => WaitSandboxProgress::Fail,
+        SandboxStatus::Retiring | SandboxStatus::Retired => {
+            if reused {
+                WaitSandboxProgress::Replace
+            } else {
+                WaitSandboxProgress::Fail
+            }
+        }
         SandboxStatus::Provisioning | SandboxStatus::Pausing | SandboxStatus::Rotating => {
             WaitSandboxProgress::Defer
         }
@@ -2487,6 +2491,62 @@ pub fn worker_wait_sandbox_progress<'a>(
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
     expected == observed
+}
+
+// Rule — The service reported by the Sandbox must appear exactly once in the Launch requirements.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_service_repair_scope_result(service, required, allowed)))]
+pub fn worker_service_repair_allowed(service: &str, required: &[&str]) -> bool {
+    let mut i = 0;
+    let mut found = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= required.len(),
+            worker_service_repair_prefix(service, required@, i as int, found),
+        decreases required.len() - i,
+    ))]
+    while i < required.len() {
+        if service == required[i] {
+            if let Some(_previous) = found {
+                proof! {
+                    assert(required@[_previous as int]@ == service@);
+                    assert(required@[i as int]@ == service@);
+                    assert(exists|a: int, b: int| 0 <= a < b < required@.len()
+                        && (#[trigger] required@[a])@ == service@
+                        && (#[trigger] required@[b])@ == service@);
+                }
+                return false;
+            }
+            found = Some(i);
+        }
+        i += 1;
+    }
+    found.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerServiceStatus<T> {
+    Satisfied,
+    Unmet(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerServiceRepair<T> {
+    Repair,
+    Block(Option<T>),
+}
+
+// Rule — Only the exact satisfied service can authorize repair. Keep the exact unmet status of a matching service.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_service_repair_observation_result(service, observed, action)))]
+pub fn worker_service_repair_observation<T>(
+    service: &str,
+    observed: Option<(&str, WorkerServiceStatus<T>)>,
+) -> WorkerServiceRepair<T> {
+    match observed {
+        Some((id, WorkerServiceStatus::Satisfied)) if id == service => WorkerServiceRepair::Repair,
+        Some((id, WorkerServiceStatus::Unmet(state))) if id == service => WorkerServiceRepair::Block(Some(state)),
+        _ => WorkerServiceRepair::Block(None),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

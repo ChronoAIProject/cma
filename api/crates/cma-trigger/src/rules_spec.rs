@@ -806,6 +806,34 @@ pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, 
     matches == (expected@ == observed@)
 }
 
+pub open spec fn worker_service_repair_prefix(
+    service: &str, required: Seq<&str>, end: int, found: Option<usize>,
+) -> bool {
+    &&& found is Some ==> (found->0 as int) < end && required[found->0 as int]@ == service@
+    &&& forall|i: int| 0 <= i < end && (#[trigger] required[i])@ == service@
+        ==> found is Some && found->0 as int == i
+}
+
+pub open spec fn worker_service_repair_scope_result(service: &str, required: &[&str], allowed: bool) -> bool {
+    let present = exists|i: int| 0 <= i < required@.len() && (#[trigger] required@[i])@ == service@;
+    let duplicate = exists|i: int, j: int| 0 <= i < j < required@.len()
+        && (#[trigger] required@[i])@ == service@ && (#[trigger] required@[j])@ == service@;
+    &&& allowed ==> present && !duplicate
+    &&& present && !duplicate ==> allowed
+}
+
+pub open spec fn worker_service_repair_observation_result<T>(
+    service: &str, observed: Option<(&str, WorkerServiceStatus<T>)>, action: WorkerServiceRepair<T>,
+) -> bool {
+    let exact = observed is Some && (observed->0).0@ == service@;
+    &&& (action is Repair) == (exact && (observed->0).1 is Satisfied)
+    &&& !exact ==> action == WorkerServiceRepair::Block(None)
+    &&& match observed {
+        Some((_, WorkerServiceStatus::Unmet(state))) => exact ==> action == WorkerServiceRepair::Block(Some(state)),
+        _ => true,
+    }
+}
+
 pub open spec fn worker_assigned_resource_result<T>(
     assignment: WorkerResourceAssignment<T>, target: Option<(T, bool)>,
 ) -> bool {

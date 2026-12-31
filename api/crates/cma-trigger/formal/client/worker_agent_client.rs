@@ -18,7 +18,8 @@ use cma_trigger::rules::{
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
-    worker_discover_workspace,
+    worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
+    WorkerServiceRepair, WorkerServiceStatus,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -186,6 +187,36 @@ pub fn check_worker_sandbox_recovery_matches(expected: &str, observed: &str) {
     let matched = worker_sandbox_recovery_matches("sbx_original", "sbx_original");
     assert(matched);
     assert(expected@ == observed@ ==> accepted);
+}
+
+pub fn check_worker_service_repair_scope() {
+    proof {
+        reveal_strlit("source-control");
+        reveal_strlit("other");
+    }
+    let twice = ["source-control", "source-control"];
+    let duplicate = worker_service_repair_allowed("source-control", &twice);
+    assert(!duplicate); // checks worker_service_repair_scope_result with check_worker_service_repair_scope in sandbox_service_repair_requires_one_exact_frozen_requirement
+    let once = ["other", "source-control"];
+    let exact = worker_service_repair_allowed("source-control", &once);
+    assert(exact);
+    let absent = worker_service_repair_allowed("source-control", &["other"]);
+    assert(!absent);
+}
+
+pub fn check_worker_service_repair_observation(service: &str, observed: Option<(&str, WorkerServiceStatus<u32>)>) {
+    proof {
+        reveal_strlit("source-control");
+        reveal_strlit("other");
+    }
+    let crossed = worker_service_repair_observation::<u32>("source-control", Some(("other", WorkerServiceStatus::Satisfied)));
+    assert(crossed == WorkerServiceRepair::Block(None)); // checks worker_service_repair_observation_result with check_worker_service_repair_observation in sandbox_service_repair_preserves_only_the_matching_observation
+    let original = worker_service_repair_observation::<u32>("source-control", Some(("source-control", WorkerServiceStatus::Satisfied)));
+    assert(original is Repair);
+    let unmet = worker_service_repair_observation("source-control", Some(("source-control", WorkerServiceStatus::Unmet(23u32))));
+    assert(unmet == WorkerServiceRepair::Block(Some(23)));
+    let action = worker_service_repair_observation(service, observed);
+    assert(action is Repair ==> observed is Some && (observed->0).0@ == service@ && (observed->0).1 is Satisfied);
 }
 
 pub fn check_worker_assigned_resource(assignment: WorkerResourceAssignment<u32>) {

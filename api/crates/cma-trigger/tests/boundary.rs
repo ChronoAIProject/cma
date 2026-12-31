@@ -2695,6 +2695,45 @@ fn sandbox_wait_repairs_only_the_exact_admitted_service_refusal() {
 }
 
 #[test]
+fn sandbox_service_repair_requires_one_exact_frozen_requirement() {
+    let service = "source-control";
+    assert!(worker_service_repair_allowed(service, &["other", service]));
+    assert!(!worker_service_repair_allowed(service, &[]));
+    assert!(!worker_service_repair_allowed(service, &["source_control"]));
+    assert!(!worker_service_repair_allowed(
+        service,
+        &[service, "other", service]
+    ));
+}
+
+#[test]
+fn sandbox_service_repair_preserves_only_the_matching_observation() {
+    use WorkerServiceRepair::{Block, Repair};
+    use WorkerServiceStatus::{Satisfied, Unmet};
+    let service = "source-control";
+    assert_eq!(
+        worker_service_repair_observation::<u32>(service, Some((service, Satisfied))),
+        Repair
+    );
+    assert_eq!(
+        worker_service_repair_observation::<u32>(service, Some(("other", Satisfied))),
+        Block(None)
+    );
+    assert_eq!(
+        worker_service_repair_observation(service, Some((service, Unmet(23u32)))),
+        Block(Some(23))
+    );
+    assert_eq!(
+        worker_service_repair_observation(service, Some(("other", Unmet(23u32)))),
+        Block(None)
+    );
+    assert_eq!(
+        worker_service_repair_observation::<u32>(service, None),
+        Block(None)
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

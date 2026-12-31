@@ -11,9 +11,11 @@ use layer2_core::trigger_domain::{
 
 use crate::rules::{
     discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    worker_discover_workspace, worker_resource_origin, worker_wait_sandbox_progress,
-    worker_workspace_origin, worker_workspace_profile_matches, DiscoveredWorkspaceTarget,
-    LaunchProfilePin, LaunchResourceIdentity, WaitSandboxProgress, WorkerResourceOrigin,
+    worker_discover_workspace, worker_resource_origin, worker_service_repair_allowed,
+    worker_service_repair_observation, worker_wait_sandbox_progress, worker_workspace_origin,
+    worker_workspace_profile_matches, DiscoveredWorkspaceTarget, LaunchProfilePin,
+    LaunchResourceIdentity, WaitSandboxProgress, WorkerResourceOrigin, WorkerServiceRepair,
+    WorkerServiceStatus,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -76,6 +78,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Require one frozen reference to the service before refreshing it, then act on the exact returned state. | rules::worker_service_repair_allowed
     async fn repair_or_block(
         &self,
         launch: Launch,
@@ -83,62 +86,70 @@ impl LaunchWorker {
         service: layer2_core::ServiceId,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if launch
+        let required = launch
             .requirements
             .services
             .iter()
-            .filter(|requirement| requirement.service == service)
-            .count()
-            != 1
-        {
+            .map(|requirement| requirement.service.as_str())
+            .collect::<Vec<_>>();
+        if !worker_service_repair_allowed(service.as_str(), &required) {
             return self
                 .settle_resource_failure(launch, invalid_service_failure(), now)
                 .await;
         }
-        let state = match self
+        let observed = self
             .resources
             .requirements(&launch.owner, std::slice::from_ref(&service))
-            .await
-        {
-            Ok(requirements) if matches!(requirements.as_slice(), [requirement] if requirement.service == service) => {
-                requirements[0].state
-            }
-            Ok(_) => ServiceRequirementState::Unknown,
+            .await;
+        let observation = match &observed {
+            Ok(requirements) => match requirements.as_slice() {
+                [requirement] => Some((
+                    requirement.service.as_str(),
+                    match requirement.state {
+                        ServiceRequirementState::Satisfied => WorkerServiceStatus::Satisfied,
+                        unmet => WorkerServiceStatus::Unmet(unmet),
+                    },
+                )),
+                _ => None,
+            },
             Err(error) => {
                 tracing::warn!(launch_id = %launch.id, error = %error, "Sandbox service grant refresh failed");
-                ServiceRequirementState::Unknown
+                None
             }
         };
-        if state == ServiceRequirementState::Satisfied {
-            let (caller, _) = self.caller(&launch);
-            let id = sandbox.id.clone();
-            let launch_id = launch.id.to_string();
-            let outcome = self
-                .apply_effect(
+        match worker_service_repair_observation(service.as_str(), observation) {
+            WorkerServiceRepair::Repair => {
+                let (caller, _) = self.caller(&launch);
+                let id = sandbox.id.clone();
+                let launch_id = launch.id.to_string();
+                let outcome = self
+                    .apply_effect(
+                        launch,
+                        LaunchResourceEffect::RepairSandboxServiceGrant {
+                            caller,
+                            sandbox_id: id.clone(),
+                            launch_id,
+                        },
+                        now,
+                    )
+                    .await?;
+                self.after_wait_sandbox_effect(outcome, id, now).await
+            }
+            WorkerServiceRepair::Block(state) => {
+                let refresh = LaunchRequirementRefresh {
+                    service: service.clone(),
+                    state: state.unwrap_or(ServiceRequirementState::Unknown),
+                    checked_at: rfc3339_at(now),
+                };
+                self.block(
                     launch,
-                    LaunchResourceEffect::RepairSandboxServiceGrant {
-                        caller,
-                        sandbox_id: id.clone(),
-                        launch_id,
-                    },
+                    LaunchBlockedReason::ConnectionRequired { service },
+                    Some(refresh),
                     now,
                 )
                 .await?;
-            self.after_wait_sandbox_effect(outcome, id, now).await
-        } else {
-            let refresh = LaunchRequirementRefresh {
-                service: service.clone(),
-                state,
-                checked_at: rfc3339_at(now),
-            };
-            self.block(
-                launch,
-                LaunchBlockedReason::ConnectionRequired { service },
-                Some(refresh),
-                now,
-            )
-            .await?;
-            Ok(())
+                Ok(())
+            }
         }
     }
 
