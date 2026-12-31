@@ -176,4 +176,20 @@ pub open spec fn retained_binding_revision_rule(current: u64, next: Option<u64>)
     }
 }
 
+pub open spec fn binding_conversation_start_rule(
+    binding: &ProviderBinding,
+    plan: Option<BindingConversationStart<'_>>,
+) -> bool {
+    match plan {
+        None => !(binding.state is Ready),
+        Some(BindingConversationStart::Provision) => binding.state is Ready && binding.existing_agent is None,
+        Some(BindingConversationStart::Borrowed(agent)) => binding.state is Ready
+            && match &binding.existing_agent {
+                None => false,
+                Some(original) => agent.agent_id.0@ == original.agent_id.0@
+                    && agent.worktree_id.0@ == original.worktree_id.0@,
+            },
+    }
+}
+
 }

@@ -361,3 +361,23 @@ pub fn retained_binding_reconfigure_allowed(
 pub fn next_retained_binding_revision(current: u64) -> Option<u64> {
     current.checked_add(1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingConversationStart<'a> {
+    Borrowed(&'a ExistingBindingAgent),
+    Provision,
+}
+
+/// Only a Ready binding can use retained custody or allocate a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures binding_conversation_start_rule(binding, plan)))]
+pub fn plan_binding_conversation_start(
+    binding: &ProviderBinding,
+) -> Option<BindingConversationStart<'_>> {
+    if !matches!(binding.state, BindingState::Ready) {
+        return None;
+    }
+    Some(match &binding.existing_agent {
+        Some(existing) => BindingConversationStart::Borrowed(existing),
+        None => BindingConversationStart::Provision,
+    })
+}

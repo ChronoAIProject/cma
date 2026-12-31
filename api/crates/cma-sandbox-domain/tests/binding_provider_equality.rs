@@ -368,3 +368,46 @@ fn borrowed_binding_reconfigure_preserves_runtime_and_revision_order() {
     assert_eq!(original.revision, old_revision + 1);
     assert_eq!(original.updated_at, "invalid");
 }
+
+#[test]
+fn binding_conversation_starts_only_from_ready_with_original_custody() {
+    use cma_sandbox_domain::binding::model::{BindingConversation, BindingConversationState};
+
+    let mut original = binding();
+    let time = "2026-01-01T00:00:00Z".to_owned();
+    for state in [
+        BindingState::Provisioning,
+        BindingState::Failed {
+            reason: "failed".into(),
+        },
+        BindingState::Retired,
+    ] {
+        original.state = state;
+        assert_eq!(
+            BindingConversation::new(&original, "requested-conversation".into(), time.clone()),
+            Err("binding is not ready".into())
+        );
+    }
+
+    original.state = BindingState::Ready;
+    let existing = original.existing_agent.as_ref().unwrap();
+    let borrowed =
+        BindingConversation::new(&original, "requested-conversation".into(), time.clone()).unwrap();
+    assert!(borrowed.borrowed);
+    assert_eq!(borrowed.state, BindingConversationState::Ready);
+    assert_eq!(borrowed.conversation_id, "existing_agent");
+    assert_eq!(borrowed.agent_id, existing.agent_id);
+    assert_eq!(borrowed.worktree_id, existing.worktree_id);
+    assert_eq!(borrowed.generation, original.generation);
+    assert_eq!(borrowed.revision, 1);
+    assert_eq!(borrowed.created_at, time);
+
+    original.existing_agent = None;
+    let provision =
+        BindingConversation::new(&original, "requested-conversation".into(), time).unwrap();
+    assert!(!provision.borrowed);
+    assert_eq!(provision.state, BindingConversationState::Provisioning);
+    assert_eq!(provision.conversation_id, "requested-conversation");
+    assert!(!provision.agent_id.as_str().is_empty());
+    assert!(!provision.worktree_id.as_str().is_empty());
+}

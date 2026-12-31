@@ -9,10 +9,10 @@ pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 pub use super::model_identity::{
-    next_retained_binding_revision, retained_binding_fields_allowed,
-    retained_binding_lifecycle_allowed, retained_binding_reconfigure_allowed,
-    same_provider_binding, BindingState, BindingWork, ExistingBindingAgent,
-    PreviousBindingEnvironment, ProviderBinding,
+    next_retained_binding_revision, plan_binding_conversation_start,
+    retained_binding_fields_allowed, retained_binding_lifecycle_allowed,
+    retained_binding_reconfigure_allowed, same_provider_binding, BindingConversationStart,
+    BindingState, BindingWork, ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
 };
 
 impl ProviderBinding {
@@ -143,41 +143,40 @@ impl ProviderBinding {
 pub use super::conversation_identity::{BindingConversation, BindingConversationState};
 
 impl BindingConversation {
-    // formal: open — Prove the exact borrowed or new conversation identity and state.
+    // formal: core — Apply the Ready-only plan, observe generated IDs when needed and validate the record. | binding::model_identity::plan_binding_conversation_start
     pub fn new(
         binding: &ProviderBinding,
         conversation_id: String,
         at: String,
     ) -> Result<Self, String> {
-        if binding.state != BindingState::Ready {
-            return Err("binding is not ready".into());
-        }
+        let plan = plan_binding_conversation_start(binding).ok_or("binding is not ready")?;
+        let (borrowed, existing, conversation_id, state) = match plan {
+            BindingConversationStart::Borrowed(existing) => (
+                true,
+                Some(existing),
+                EXISTING_AGENT_CONVERSATION.into(),
+                BindingConversationState::Ready,
+            ),
+            BindingConversationStart::Provision => (
+                false,
+                None,
+                conversation_id,
+                BindingConversationState::Provisioning,
+            ),
+        };
         let result = Self {
             binding_id: binding.binding_id.clone(),
             profile_transfer: None,
-            borrowed: binding.existing_agent.is_some(),
+            borrowed,
             generation: binding.generation,
-            conversation_id: if binding.existing_agent.is_some() {
-                EXISTING_AGENT_CONVERSATION.into()
-            } else {
-                conversation_id
-            },
+            conversation_id,
             owner: binding.owner.clone(),
             sandbox_id: binding.sandbox_id.clone(),
             workspace_id: binding.workspace_id.clone(),
-            agent_id: binding
-                .existing_agent
-                .as_ref()
-                .map_or_else(AgentId::generate, |a| a.agent_id.clone()),
-            worktree_id: binding
-                .existing_agent
-                .as_ref()
-                .map_or_else(WorktreeId::generate, |a| a.worktree_id.clone()),
-            state: if binding.existing_agent.is_some() {
-                BindingConversationState::Ready
-            } else {
-                BindingConversationState::Provisioning
-            },
+            agent_id: existing.map_or_else(AgentId::generate, |agent| agent.agent_id.clone()),
+            worktree_id: existing
+                .map_or_else(WorktreeId::generate, |agent| agent.worktree_id.clone()),
+            state,
             created_at: at.clone(),
             updated_at: at,
             revision: 1,

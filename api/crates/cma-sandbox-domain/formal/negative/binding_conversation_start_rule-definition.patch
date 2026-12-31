@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -184,3 +184,3 @@
+         None => !(binding.state is Ready),
+-        Some(BindingConversationStart::Provision) => binding.state is Ready && binding.existing_agent is None,
++        Some(BindingConversationStart::Provision) => binding.existing_agent is None,
+         Some(BindingConversationStart::Borrowed(agent)) => binding.state is Ready

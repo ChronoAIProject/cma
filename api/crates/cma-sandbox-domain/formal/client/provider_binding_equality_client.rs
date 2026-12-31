@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::model::{plan_binding_conversation_start, BindingConversationStart};
 use cma_sandbox_domain::binding::model::{next_retained_binding_revision, retained_binding_reconfigure_allowed};
 use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
 use cma_sandbox_domain::binding::{model::{retained_binding_fields_allowed, retained_binding_lifecycle_allowed}, validation::valid_tagged_sha256};
@@ -131,6 +132,18 @@ pub fn check_retained_binding_reconfigure(binding: &ProviderBinding, profile: &B
 pub fn check_retained_binding_revision(current: u64) {
     let next = next_retained_binding_revision(current);
     assert(match next { Some(revision) => revision as int == current as int + 1, None => current == u64::MAX }); // checks retained_binding_revision_rule with provider_binding_equality_client::check_retained_binding_revision in binding_provider_equality::borrowed_binding_reconfigure_preserves_runtime_and_revision_order
+}
+
+pub fn check_binding_conversation_start(binding: &ProviderBinding) {
+    let plan = plan_binding_conversation_start(binding);
+    assert((plan is Some) == (binding.state is Ready)); // checks binding_conversation_start_rule with provider_binding_equality_client::check_binding_conversation_start in binding_provider_equality::binding_conversation_starts_only_from_ready_with_original_custody
+    assert(match plan {
+        Some(BindingConversationStart::Provision) => binding.existing_agent is None,
+        Some(BindingConversationStart::Borrowed(agent)) => binding.existing_agent is Some
+            && agent.agent_id.0@ == binding.existing_agent->0.agent_id.0@
+            && agent.worktree_id.0@ == binding.existing_agent->0.worktree_id.0@,
+        None => true,
+    });
 }
 
 }
