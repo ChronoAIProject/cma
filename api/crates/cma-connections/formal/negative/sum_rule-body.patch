@@ -2,7 +2,7 @@
 +++ b/src/rules.rs
 @@ -221,7 +221,7 @@
      ::vstd::prelude::proof! {
-         assert(parts@.take(index as int) =~= parts@);
+         assert(parts@.skip(index as int).len() == 0);
      }
 -    Some(total)
 +    Some(total / 2)

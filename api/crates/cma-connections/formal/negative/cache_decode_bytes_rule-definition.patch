@@ -12,4 +12,4 @@
 +    true
  }
 
- proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
+ pub open spec fn runtime_subscription_rule(

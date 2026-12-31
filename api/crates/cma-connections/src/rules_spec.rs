@@ -235,15 +235,6 @@ pub open spec fn json_escaped_bytes(bytes: Seq<u8>) -> int
     }
 }
 
-proof fn json_escape_bound(bytes: Seq<u8>)
-    ensures json_escaped_bytes(bytes) <= 6 * bytes.len(),
-    decreases bytes.len(),
-{
-    if bytes.len() > 0 {
-        json_escape_bound(bytes.drop_last());
-    }
-}
-
 pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
     &&& (result is Some) <==> json_escaped_bytes(bytes) <= usize::MAX
     &&& (result is Some) ==> result->Some_0 as int == json_escaped_bytes(bytes)
@@ -276,7 +267,7 @@ pub open spec fn native_request_write_rule(
 pub open spec fn bytes_sum(parts: Seq<usize>) -> nat
     decreases parts.len(),
 {
-    if parts.len() == 0 { 0 } else { bytes_sum(parts.drop_last()) + parts.last() as nat }
+    if parts.len() == 0 { 0 } else { parts.first() as nat + bytes_sum(parts.drop_first()) }
 }
 
 pub open spec fn sum_rule(parts: Seq<usize>, result: Option<usize>) -> bool {
@@ -341,19 +332,6 @@ pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize
     &&& (result is Err && result->Err_0 is Layout) <==> !layout_fits
     &&& (result is Ok) <==> (layout_fits && peak <= u32::MAX as int)
     &&& (result is Ok) ==> result->Ok_0 as int == peak
-}
-
-proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
-    requires 0 <= length <= parts.len(),
-    ensures bytes_sum(parts.take(length as int)) <= bytes_sum(parts),
-    decreases parts.len(),
-{
-    if length == parts.len() {
-        assert(parts.take(length as int) =~= parts);
-    } else {
-        assert(parts.take(length as int) =~= parts.drop_last().take(length as int));
-        prefix_sum_bound(parts.drop_last(), length);
-    }
 }
 
 pub open spec fn runtime_subscription_rule(

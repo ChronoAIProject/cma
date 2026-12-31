@@ -506,25 +506,28 @@ pub fn escaped_width(byte: u8) -> usize {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sum_rule(parts@, result)))]
 pub fn checked_size(parts: &[usize]) -> Option<usize> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(parts@.skip(0) =~= parts@);
+    }
     let mut total = 0usize;
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= parts.len(),
-            total as nat == bytes_sum(parts@.take(index as int)),
+            total as int + bytes_sum(parts@.skip(index as int)) as int == bytes_sum(parts@) as int,
         decreases parts.len() - index,
     ))]
     while index < parts.len() {
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(parts@.take((index + 1) as int).drop_last() =~= parts@.take(index as int));
-            assert(parts@.take((index + 1) as int).last() == parts@[index as int]);
+            let suffix = parts@.skip(index as int);
+            assert(suffix.drop_first() =~= parts@.skip(index as int + 1));
+            assert(suffix.first() == parts@[index as int]);
+            assert(bytes_sum(suffix) == parts@[index as int] as nat
+                + bytes_sum(parts@.skip(index as int + 1)));
         }
         let Some(next) = total.checked_add(parts[index]) else {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                prefix_sum_bound(parts@, index + 1);
-            }
             return None;
         };
         total = next;
@@ -532,7 +535,7 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(parts@.take(index as int) =~= parts@);
+        assert(parts@.skip(index as int).len() == 0);
     }
     Some(total)
 }
@@ -551,15 +554,15 @@ pub fn native_escaped_bytes(bytes: &[u8]) -> Option<usize> {
     let mut size = 0u128;
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= bytes.len(), size as int == json_escaped_bytes(bytes@.take(index as int)),
+        invariant
+            index <= bytes.len(),
+            size as int == json_escaped_bytes(bytes@.take(index as int)),
+            size as int <= 6 * index as int,
         decreases bytes.len() - index,
     ))]
     while index < bytes.len() {
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(json_escaped_bytes(bytes@.take(index as int)) <= 6 * index as int) by {
-                json_escape_bound(bytes@.take(index as int));
-            }
             assert(bytes@.take(index as int + 1).drop_last() =~= bytes@.take(index as int));
             assert(bytes@.take(index as int + 1).last() == bytes@[index as int]);
         }
