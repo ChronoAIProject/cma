@@ -99,9 +99,19 @@ pub fn check_shard_gained_bucket() {
 
 pub fn check_shard_jump_step() {
     let first = shard_jump_step(1, 0);
+    proof {
+        assert(2_147_483_648int / (1 + 2_862_933_555_777_941_758int / 8_589_934_592int) == 6)
+            by (compute_only);
+    }
     assert(first.1 == 6); // checks shard_jump_step_result with check_shard_jump_step in shard_lifecycle::jump_step_keeps_wrapping_key_and_integer_floor
     assert(first.0 == 2_862_933_555_777_941_758u64);
     let wrapped = shard_jump_step(u64::MAX, 4);
+    proof {
+        assert((2_862_933_555_777_941_757int * u64::MAX as int + 1) % 18_446_744_073_709_551_616int
+            == 15_583_810_517_931_609_860int) by (compute_only);
+        assert(10_737_418_240int / (1 + 15_583_810_517_931_609_860int / 8_589_934_592int) == 5)
+            by (compute_only);
+    }
     assert(wrapped.0 == 15_583_810_517_931_609_860u64 && wrapped.1 == 5);
 }
 
