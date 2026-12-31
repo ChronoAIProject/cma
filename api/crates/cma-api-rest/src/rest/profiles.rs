@@ -2,11 +2,14 @@
 
 use std::{future::Future, sync::Arc};
 
-use crate::agent_profile_rules::{profile_generated_id, profile_manage};
+use crate::agent_profile_rules::{
+    agent_profile_revision, profile_generated_id, profile_lookup, profile_manage,
+    ProfileLookupError,
+};
 use axum::{response::IntoResponse, response::Response, Router};
 use layer2_core::profiles::{
     AgentProfileStore, MarketplaceStore, ProfileCapacityBounds, ProfilePageRequest,
-    SandboxProfileStore, WorkspaceProfileStore,
+    ProfileStoreError, SandboxProfileStore, WorkspaceProfileStore,
 };
 use layer2_core::{Caller, Capability, OperationStore, PlatformSettingsService};
 
@@ -86,20 +89,32 @@ pub(super) fn require_revision_read(caller: &Caller) -> Result<(), ProfileProble
     }
 }
 
-// formal: core — Bind the exact caller and owner to the revision visibility rule. | request_rules::revision_reader_allowed
+// formal: core — Bind the exact owner, reader and internal flag to the revision visibility rule. | agent_profile_rules::agent_profile_revision
 pub(super) fn revision_visible(
     caller: &Caller,
     owner: &layer2_core::SubjectId,
     visibility: layer2_core::profiles::ProfileVisibility,
     retired: bool,
+    internal: bool,
 ) -> bool {
-    crate::revision_reader_allowed(
+    agent_profile_revision(
         owner.as_str(),
         caller.subject.as_str(),
         caller.authorization.allows(Capability::UseOwnSandboxes),
         visibility == layer2_core::profiles::ProfileVisibility::Public,
         retired,
+        internal,
     )
+}
+
+// formal: core — Translate the checked value, absence or store error into the existing HTTP outcome. | agent_profile_rules::profile_lookup
+pub(super) fn lookup_profile<T>(
+    observed: Result<Option<T>, ProfileStoreError>,
+) -> Result<T, ProfileProblem> {
+    profile_lookup(observed).map_err(|error| match error {
+        ProfileLookupError::Missing => ProfileProblem::NotFound,
+        ProfileLookupError::Store(error) => ProfileProblem::from_store(error, "content"),
+    })
 }
 
 // formal: core — Preserve the exact query cursor and checked page limit. | request_rules::profile_page_limit

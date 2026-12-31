@@ -88,3 +88,49 @@ fn profile_store_and_draft_projections_preserve_exact_values() {
     );
     assert_eq!(profile_query(Err::<u16, u8>(22)), None);
 }
+
+#[test]
+fn workspace_profile_rules_keep_exact_identity_and_revision_visibility() {
+    let id = b"wkp_0123456789abcdef0123456789abcdef";
+    let reserved = b"wkp_default_v2";
+    assert!(profile_generated_id(id, b"wkp_"));
+    assert!(!profile_generated_id(id, b"agp_"));
+    assert!(!profile_generated_id(reserved, b"wkp_"));
+    assert!(profile_revision_id(id, b"wkp_", reserved));
+    assert!(profile_revision_id(reserved, b"wkp_", reserved));
+    assert!(!profile_revision_id(b"agp_default_v2", b"wkp_", reserved));
+    assert!(agent_profile_owned(
+        "workspace-owner",
+        "workspace-owner",
+        false
+    ));
+    assert!(!agent_profile_owned(
+        "workspace-owner",
+        "another-owner",
+        false
+    ));
+    assert!(agent_profile_revision(
+        "workspace-owner",
+        "consumer",
+        true,
+        true,
+        false,
+        false
+    ));
+    assert!(!agent_profile_revision(
+        "workspace-owner",
+        "consumer",
+        true,
+        true,
+        true,
+        false
+    ));
+    assert!(!agent_profile_revision(
+        "workspace-owner",
+        "workspace-owner",
+        true,
+        true,
+        false,
+        true
+    ));
+}

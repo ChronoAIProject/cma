@@ -1449,3 +1449,99 @@ async fn agent_profile_refusals_and_omitted_metadata_preserve_order() {
     assert_eq!(retained["name"], "Renamed");
     assert_eq!(retained["description"], "Changed");
 }
+
+#[tokio::test]
+async fn workspace_profile_refusals_and_draft_changes_keep_original_references() {
+    let router = fixture(true);
+    let agent = create_agent(&router, "owner", "workspace-plan-agent", "Referenced").await;
+    let agent_id = agent["id"].as_str().unwrap();
+    publish_agent(
+        &router,
+        "owner",
+        agent_id,
+        1,
+        "workspace-plan-publish-agent",
+    )
+    .await;
+    let body = workspace_body("workspace-plan", agent_id, 1);
+    let (status, workspace) = mutate(
+        &router,
+        Method::POST,
+        "/api/v1/workspace-profiles",
+        Some(body.clone()),
+        "owner",
+        "workspace-plan-create",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let base = format!(
+        "/api/v1/workspace-profiles/{}",
+        workspace["id"].as_str().unwrap()
+    );
+    let (status, problem) = json_response(
+        &router,
+        request(
+            Method::GET,
+            "/api/v1/workspace-profiles?limit=invalid",
+            None,
+            Some(("owner", false)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "forbidden");
+    let (status, problem) = json_response(
+        &router,
+        request(
+            Method::GET,
+            &format!("{base}/revisions?limit=invalid"),
+            None,
+            Some(("other", true)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "profile_not_found");
+    let (status, updated) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": 1, "description": "Edited", "content": body["content"]})),
+        "owner",
+        "workspace-plan-update",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["draft_version"], 2);
+    assert_eq!(updated["name"], workspace["name"]);
+    assert_eq!(updated["description"], "Edited");
+    let bad_content = workspace_body("workspace-plan", "agp_bad", 0)["content"].clone();
+    let (status, problem) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": u64::MAX, "content": bad_content})),
+        "owner",
+        "workspace-plan-overflow",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "profile_version_conflict");
+    let (status, revision) = mutate(
+        &router,
+        Method::POST,
+        &format!("{base}/revisions"),
+        Some(json!({"draft_version": 2})),
+        "owner",
+        "workspace-plan-publish",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(revision["revision"], 1);
+    assert_eq!(
+        revision["content"]["agent_profiles"],
+        json!([{"id": agent_id, "revision": 1}])
+    );
+}
