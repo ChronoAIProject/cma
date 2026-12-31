@@ -1421,7 +1421,10 @@ fn observation_control_boundaries() {
 
 #[test]
 fn ownership_boundaries() {
-    use cma_conversation_service::ownership::{exact_owner, local_owner, recording_target};
+    use cma_conversation_service::ownership::{
+        attachment_owner_plan, exact_owner, local_owner, recording_owner, recording_target,
+        AttachmentOwner,
+    };
     let token = ("a", "one", 3, 7);
     assert!(exact_owner(token, Some(token)));
     assert!(!exact_owner(token, None));
@@ -1436,6 +1439,29 @@ fn ownership_boundaries() {
     assert!(local_owner("a", "one", token));
     assert!(!local_owner("a", "two", token));
     assert!(!local_owner("b", "one", token));
+    assert!(recording_owner(token, Some(token), true));
+    assert!(!recording_owner(token, Some(token), false));
+    assert!(!recording_owner(token, Some(("a", "one", 4, 7)), true));
+    assert_eq!(
+        attachment_owner_plan("a", None, None, false, false),
+        AttachmentOwner::Local
+    );
+    assert_eq!(
+        attachment_owner_plan("a", Some("one"), None, true, true),
+        AttachmentOwner::Refuse
+    );
+    assert_eq!(
+        attachment_owner_plan("a", Some("one"), Some(token), true, false),
+        AttachmentOwner::Refuse
+    );
+    assert_eq!(
+        attachment_owner_plan("a", Some("one"), Some(token), false, true),
+        AttachmentOwner::Refuse
+    );
+    assert_eq!(
+        attachment_owner_plan("a", Some("one"), Some(token), true, true),
+        AttachmentOwner::Owned
+    );
     assert!(recording_target("a", 3, Some(("a", 3, true, false))));
     assert!(!recording_target("a", 3, None));
     for invalid in [
@@ -2096,10 +2122,11 @@ fn observation_admission_boundaries() {
     assert!(!head_status(199));
     assert!(head_status(200));
     assert!(head_status(503));
-    assert!(peer_head(503, 0, None));
-    assert!(peer_head(200, 1, Some("1")));
-    assert!(!peer_head(201, 1, Some("1")));
-    assert!(!peer_head(200, 2, Some("1")));
+    assert_eq!(peer_head(503, 0, None), PeerHead::Legacy);
+    assert_eq!(peer_head(200, 1, Some("1")), PeerHead::Decode);
+    assert_eq!(peer_head(201, 1, Some("1")), PeerHead::Refuse);
+    assert_eq!(peer_head(200, 2, Some("1")), PeerHead::Refuse);
+    assert_eq!(peer_head(200, 1, Some("2")), PeerHead::Refuse);
     assert!(event_mime(200, Some("text/event-stream")));
     assert!(!event_mime(400, Some("text/event-stream")));
     assert!(!event_mime(200, Some("text/event-streamx")));
@@ -2162,6 +2189,7 @@ fn observation_admission_boundaries() {
 fn relay_capacity_boundaries() {
     use axum::http::Method;
     use cma_conversation_service::relay_capacity::*;
+    use tokio::sync::Semaphore;
     assert_eq!(
         class("/internal/agent-manager/v1/live/a/skills", &Method::POST),
         Class::Observer
@@ -2217,6 +2245,18 @@ fn relay_capacity_boundaries() {
     assert!(!queued_permit(Class::Control, true));
     assert!(serialize_ordinary(Class::Ordinary));
     assert!(!serialize_ordinary(Class::Control));
+    let ordinary = std::sync::Arc::new(Semaphore::new(2));
+    let control = std::sync::Arc::new(Semaphore::new(3));
+    let observer = std::sync::Arc::new(Semaphore::new(5));
+    for (class, expected, permits) in [
+        (Class::Ordinary, &ordinary, 2),
+        (Class::Control, &control, 3),
+        (Class::Observer, &observer, 5),
+    ] {
+        let selected = class_pool(class, &ordinary, &control, &observer);
+        assert!(std::sync::Arc::ptr_eq(selected, expected));
+        assert_eq!(selected.available_permits(), permits);
+    }
     assert!(!admit_ordinary(Class::Ordinary, 0));
     assert!(admit_ordinary(Class::Ordinary, 1));
     assert!(admit_ordinary(Class::Control, 0));

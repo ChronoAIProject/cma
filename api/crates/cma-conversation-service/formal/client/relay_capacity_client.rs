@@ -1,8 +1,18 @@
 use cma_conversation_service::relay_capacity::{
     Class, BodyBudget, local_stop_route, mixed_submission, relay_class, body_budget,
     ordinary_room, queued_permit, slot_label, capacity_refusal, admit_ordinary, serialize_ordinary,
+    class_pool,
 };
 verus! {
+
+pub fn check_class_pool<T>(ordinary: &T, control: &T, observer: &T) {
+    let selected = class_pool(Class::Control, ordinary, control, observer);
+    assert(selected == control); // checks class_pool_rule with check_class_pool in relay_capacity_boundaries
+    let selected = class_pool(Class::Ordinary, ordinary, control, observer);
+    assert(selected == ordinary);
+    let selected = class_pool(Class::Observer, ordinary, control, observer);
+    assert(selected == observer);
+}
 
 pub fn check_local_stop_route(method: &str, id: &str, action: &str) {
     let actual = local_stop_route(method, id, action);

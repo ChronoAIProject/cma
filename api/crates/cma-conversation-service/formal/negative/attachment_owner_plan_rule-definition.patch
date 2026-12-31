@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -21,3 +21,3 @@
+         AttachmentOwner::Local => instance is None,
+-        AttachmentOwner::Owned => instance is Some && ready_owner,
++        AttachmentOwner::Owned => instance is Some && (ready_owner || !ready),
+         AttachmentOwner::Refuse => instance is Some && !ready_owner,

@@ -23,6 +23,40 @@ pub fn local_owner(agent: &str, instance: &str, captured: OwnerStamp) -> bool {
     captured.0 == agent && captured.1 == instance
 }
 
+// Rule — A retained recording needs the exact captured token and live authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recording_owner_rule(expected, captured, current, result)))]
+pub fn recording_owner(expected: OwnerStamp, captured: Option<OwnerStamp>, current: bool) -> bool {
+    exact_owner(expected, captured) && current
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentOwner {
+    Local,
+    Owned,
+    Refuse,
+}
+
+// Rule — A coordinator requires a matching current authority and must be ready before attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_owner_plan_rule(agent, instance, captured, current, ready, result)))]
+pub fn attachment_owner_plan(
+    agent: &str,
+    instance: Option<&str>,
+    captured: Option<OwnerStamp>,
+    current: bool,
+    ready: bool,
+) -> AttachmentOwner {
+    let Some(instance) = instance else {
+        return AttachmentOwner::Local;
+    };
+    match captured {
+        Some(owner) if local_owner(agent, instance, owner) && current && ready => {
+            AttachmentOwner::Owned
+        }
+        _ => AttachmentOwner::Refuse,
+    }
+}
+
 // Rule — The entry must be published and still running for this exact conversation and generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recording_target_rule(conversation, generation, entry, result)))]
 pub fn recording_target(
@@ -59,7 +93,7 @@ fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
 /// Conversation, runtime generation, publication state, task and its captured authority.
 pub type RecordingEntry<'a> = (&'a str, u64, bool, &'a AbortHandle, Option<&'a Authority>);
 
-// formal: core — Read the task and then the captured authority only for the selected published registry entry. | ownership::exact_owner
+// formal: core — Read the task and then the captured authority only for the selected published registry entry. | ownership::recording_owner
 pub fn owned_target_is_recording(
     conversation: &str,
     generation: u64,
@@ -76,8 +110,10 @@ pub fn owned_target_is_recording(
     ) {
         return false;
     }
-    exact_owner(stamp(token), authority.map(|owner| stamp(&owner.token)))
-        && authority.is_some_and(Authority::is_current)
+    let expected = stamp(token);
+    let captured = authority.map(|owner| stamp(&owner.token));
+    let current = exact_owner(expected, captured) && authority.is_some_and(Authority::is_current);
+    recording_owner(expected, captured, current)
 }
 
 // formal: no decision — Let the process-local one-time cell retain its original coordinator.
@@ -90,22 +126,26 @@ pub fn install_ownership(
 
 /// With no installed coordinator the registry can run locally. Otherwise use
 /// the authority captured when this operation began, before checking readiness.
-// formal: core — Read task-local authority and coordinator readiness only for the corresponding manager and Agent. | ownership::local_owner
+// formal: core — Read task-local authority and coordinator readiness only for the corresponding manager and Agent. | ownership::attachment_owner_plan
 pub fn attachment_owner(
     coordinator: Option<&OwnershipCoordinator>,
     id: &AgentId,
 ) -> Result<Option<Arc<Authority>>, StaleOwner> {
-    let Some(coordinator) = coordinator else {
-        return Ok(None);
+    let instance = coordinator.map(|owner| owner.instance_id.as_str());
+    let authority = instance.and_then(|_| execution_authority());
+    let captured = authority.as_ref().map(|owner| stamp(&owner.token));
+    let current = match (instance, captured, authority.as_deref()) {
+        (Some(instance), Some(captured), Some(owner)) if local_owner(&id.0, instance, captured) => {
+            owner.is_current()
+        }
+        _ => false,
     };
-    execution_authority()
-        .filter(|owner| {
-            local_owner(&id.0, &coordinator.instance_id, stamp(&owner.token))
-                && owner.is_current()
-                && coordinator.is_ready()
-        })
-        .map(Some)
-        .ok_or(StaleOwner)
+    let ready = current && coordinator.is_some_and(OwnershipCoordinator::is_ready);
+    match attachment_owner_plan(&id.0, instance, captured, current, ready) {
+        AttachmentOwner::Local => Ok(None),
+        AttachmentOwner::Owned => Ok(authority),
+        AttachmentOwner::Refuse => Err(StaleOwner),
+    }
 }
 
 #[derive(Debug)]

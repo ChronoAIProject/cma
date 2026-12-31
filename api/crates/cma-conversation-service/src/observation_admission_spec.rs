@@ -29,8 +29,13 @@ pub open spec fn head_status_rule(status: u16, result: bool) -> bool {
     result <==> (!(100 <= status < 200))
 }
 
-pub open spec fn peer_head_rule(status: u16, count: usize, version: Option<&str>, result: bool) -> bool {
-    result <==> (count == 0 || (status == 200 && count == 1 && version is Some && version->Some_0@ == "1"@))
+pub open spec fn peer_head_rule(status: u16, count: usize, version: Option<&str>, result: PeerHead) -> bool {
+    let framed = status == 200 && count == 1 && version is Some && version->Some_0@ == "1"@;
+    match result {
+        PeerHead::Legacy => count == 0,
+        PeerHead::Decode => framed,
+        PeerHead::Refuse => count != 0 && !framed,
+    }
 }
 
 pub open spec fn event_mime_rule(status: u16, media: Option<&str>, result: bool) -> bool {

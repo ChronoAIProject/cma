@@ -44,10 +44,24 @@ pub fn head_status(status: u16) -> bool {
     status < 100 || status >= 200
 }
 
-// Rule — Missing negotiation uses the legacy public reply. Any negotiated reply needs HTTP 200 and a single supported version.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerHead {
+    Legacy,
+    Decode,
+    Refuse,
+}
+
+// Rule — Missing negotiation retains the legacy reply. Decode only a single supported marker on HTTP 200.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_head_rule(status, count, version, result)))]
-pub fn peer_head(status: u16, count: usize, version: Option<&str>) -> bool {
-    count == 0 || (status == 200 && negotiated_read(count, version))
+pub fn peer_head(status: u16, count: usize, version: Option<&str>) -> PeerHead {
+    if count == 0 {
+        PeerHead::Legacy
+    } else if status == 200 && negotiated_read(count, version) {
+        PeerHead::Decode
+    } else {
+        PeerHead::Refuse
+    }
 }
 
 // Rule — Only successful responses with the normalized event stream media type participate in drain and telemetry.
@@ -163,40 +177,47 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
     Ok(record.into())
 }
 
-// formal: core — Keep the response future in the stream and apply drain only after the event head. | observation_admission::event_mime
+// formal: no decision — Publish fixed envelope headers and retain the response future in its body.
 pub fn acknowledge(
     drain: Option<tokio::sync::watch::Receiver<bool>>,
     response: impl Future<Output = Response> + Send + 'static,
 ) -> Response {
     // No detached task or prefetch queue. Dropping the peer body cancels cold
     // reconstruction and releases the enclosing relay permit and body budget.
-    let body = stream::once(async move {
-        let response = response.await;
-        let head = encode(&response)?;
-        // The outer envelope hides the event stream from the generation gate.
-        // Finish admission and send its actual head before stopping observation.
-        let drain = drain.filter(|_| is_event_stream(&response));
-        Ok::<_, io::Error>(
-            stream::once(async move { Ok(head) }).chain(
-                response
-                    .into_body()
-                    .into_data_stream()
-                    .take_until(async move {
-                        let Some(mut drain) = drain else {
-                            return std::future::pending().await;
-                        };
-                        let _ = drain.wait_for(|draining| *draining).await;
-                    })
-                    .map_err(io::Error::other),
-            ),
-        )
-    })
-    .try_flatten();
+    let body = stream::once(admitted_record(drain, response)).try_flatten();
     let mut response = Response::new(Body::from_stream(body));
     response
         .headers_mut()
         .insert(HEADER, HeaderValue::from_static(VERSION));
     response
+}
+
+// formal: core — Keep the drain observer only for a successful event stream and emit the admitted head first. | observation_admission::event_mime
+async fn admitted_record(
+    drain: Option<tokio::sync::watch::Receiver<bool>>,
+    response: impl Future<Output = Response> + Send + 'static,
+) -> io::Result<impl Stream<Item = io::Result<Bytes>>> {
+    let response = response.await;
+    let head = encode(&response)?;
+    // The envelope hides the event stream from the generation gate. Finish
+    // admission and send its actual head before stopping observation.
+    let drain = if drain.is_some() && is_event_stream(&response) {
+        drain
+    } else {
+        None
+    };
+    Ok(stream::once(async move { Ok(head) }).chain(
+        response
+            .into_body()
+            .into_data_stream()
+            .take_until(async move {
+                let Some(mut drain) = drain else {
+                    return std::future::pending().await;
+                };
+                let _ = drain.wait_for(|draining| *draining).await;
+            })
+            .map_err(io::Error::other),
+    ))
 }
 
 // formal: core — Read stream chunks into exactly one record without discarding the pending tail. | observation_admission::record_chunk
@@ -304,11 +325,10 @@ pub async fn response(response: reqwest::Response) -> Result<Response, ()> {
         .headers()
         .get(HEADER)
         .and_then(|value| value.to_str().ok());
-    if !peer_head(response.status().as_u16(), count, version) {
-        return Err(());
-    }
-    if count != 0 {
-        return decode(response.bytes_stream()).await;
+    match peer_head(response.status().as_u16(), count, version) {
+        PeerHead::Legacy => {}
+        PeerHead::Decode => return decode(response.bytes_stream()).await,
+        PeerHead::Refuse => return Err(()),
     }
     // Older peers do not negotiate the envelope. Preserve their exact public
     // response; their header wait remains subject to the admission deadline.

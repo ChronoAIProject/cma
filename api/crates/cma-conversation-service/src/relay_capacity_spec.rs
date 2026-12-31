@@ -40,6 +40,12 @@ pub open spec fn serialize_ordinary_rule(class: Class, result: bool) -> bool {
     result <==> (!(class is Observer || class is Control))
 }
 
+pub open spec fn class_pool_rule<T>(class: Class, ordinary: &T, control: &T, observer: &T, result: &T) -> bool {
+    &&& class is Ordinary ==> result == ordinary
+    &&& class is Control ==> result == control
+    &&& class is Observer ==> result == observer
+}
+
 pub open spec fn admit_ordinary_rule(class: Class, remaining: usize, result: bool) -> bool {
     result <==> (!(remaining == 0 && class is Ordinary))
 }

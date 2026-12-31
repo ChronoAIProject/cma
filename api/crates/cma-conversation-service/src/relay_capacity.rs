@@ -89,6 +89,16 @@ pub fn serialize_ordinary(class: Class) -> bool {
     matches!(class, Class::Ordinary)
 }
 
+// Rule — Borrow the semaphore belonging to exactly the requested relay class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures class_pool_rule(class, ordinary, control, observer, result)))]
+pub fn class_pool<'a, T>(class: Class, ordinary: &'a T, control: &'a T, observer: &'a T) -> &'a T {
+    match class {
+        Class::Ordinary => ordinary,
+        Class::Control => control,
+        Class::Observer => observer,
+    }
+}
+
 // Rule — Physical pools govern the other classes. An ordinary request also needs at least one live slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admit_ordinary_rule(class, remaining, result)))]
 pub fn admit_ordinary(class: Class, remaining: usize) -> bool {
@@ -217,8 +227,9 @@ impl Pools {
 
     // formal: core — Observe the selected watch generation once and count existing permits against that ceiling. | relay_capacity::ordinary_room
     pub fn available(&self, class: Class) -> usize {
-        if class != Class::Ordinary {
-            return self.for_class(class).available_permits();
+        let pool = self.for_class(class);
+        if !serialize_ordinary(class) {
+            return pool.available_permits();
         }
         let updated = self
             .concurrency
@@ -226,7 +237,7 @@ impl Pools {
             .and_then(|current| current.borrow().1.ordinary_relay_requests);
         ordinary_room(
             usize::from(MAX_ORDINARY_RELAY_REQUESTS),
-            self.ordinary.available_permits(),
+            pool.available_permits(),
             self.ordinary_default,
             updated,
         )
@@ -266,17 +277,13 @@ impl Pools {
         tokio::select! {
             biased;
             _ = stopped => None,
-            permit = tokio::time::timeout(std::time::Duration::from_millis(500), self.control.clone().acquire_owned()) => permit.ok()?.ok(),
+            permit = tokio::time::timeout(std::time::Duration::from_millis(500), self.for_class(class).clone().acquire_owned()) => permit.ok()?.ok(),
         }
     }
 
-    // formal: no decision — Project the matching independent Tokio semaphore for each typed ledger.
+    // formal: core — Forward each original semaphore to the class selection. | relay_capacity::class_pool
     fn for_class(&self, class: Class) -> &Arc<Semaphore> {
-        match class {
-            Class::Control => &self.control,
-            Class::Observer => &self.observer,
-            Class::Ordinary => &self.ordinary,
-        }
+        class_pool(class, &self.ordinary, &self.control, &self.observer)
     }
 }
 

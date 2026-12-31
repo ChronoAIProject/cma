@@ -52,12 +52,13 @@ pub fn check_head_status(status: u16) {
 
 pub fn check_peer_head(status: u16, count: usize, version: Option<&str>) {
     let actual = peer_head(status, count, version);
-    proof { reveal_strlit("1"); }
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
     let sample0 = peer_head(503, 0, None);
     let sample1 = peer_head(200, 1, Some("1"));
     let sample2 = peer_head(201, 1, Some("1"));
     let sample3 = peer_head(200, 2, Some("1"));
-    assert(sample0 && sample1 && !sample2 && !sample3 && (actual <==> (count == 0 || (status == 200 && count == 1 && version is Some && version->Some_0@ == "1"@)))); // checks peer_head_rule with check_peer_head in observation_admission_boundaries
+    let sample4 = peer_head(200, 1, Some("2"));
+    assert(sample0 is Legacy && sample1 is Decode && sample2 is Refuse && sample3 is Refuse && sample4 is Refuse && (actual is Legacy <==> count == 0) && (actual is Decode ==> status == 200 && count == 1 && version is Some && version->Some_0@ == "1"@)); // checks peer_head_rule with check_peer_head in observation_admission_boundaries
 }
 
 pub fn check_event_mime(status: u16, media: Option<&str>) {

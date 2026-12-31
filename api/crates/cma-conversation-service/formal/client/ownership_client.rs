@@ -1,5 +1,6 @@
 use cma_conversation_service::ownership::{
-    exact_owner, local_owner, recording_target, OwnerStamp,
+    attachment_owner_plan, exact_owner, local_owner, recording_owner, recording_target,
+    OwnerStamp,
 };
 
 verus! {
@@ -26,5 +27,29 @@ pub fn check_recording_target(conversation: &str, generation: u64, entry: Option
     let stale = recording_target("t", 1, Some(("t", 2, true, false)));
     let ended = recording_target("t", 1, Some(("t", 1, true, true)));
     assert(current && !stale && !ended && (actual <==> entry is Some && entry->Some_0.0@ == conversation@ && entry->Some_0.1 == generation && entry->Some_0.2 && !entry->Some_0.3)); // checks recording_target_rule with check_recording_target in ownership_boundaries
+}
+
+pub fn check_recording_owner(expected: OwnerStamp, captured: Option<OwnerStamp>, current: bool) {
+    let token = ("a", "p", 8, 1);
+    let stale = recording_owner(token, Some(token), false);
+    assert(!stale); // checks recording_owner_rule with check_recording_owner in ownership_boundaries
+    let live = recording_owner(token, Some(token), true);
+    assert(live);
+    let missing = recording_owner(token, None, true);
+    assert(!missing);
+    let observed = recording_owner(expected, captured, current);
+    assert(observed ==> current && captured is Some && captured->Some_0.2 == expected.2);
+}
+
+pub fn check_attachment_owner() {
+    let token = Some(("a", "p", 8, 1));
+    let idle = attachment_owner_plan("a", Some("p"), token, true, false);
+    assert(idle is Refuse); // checks attachment_owner_plan_rule with check_attachment_owner in ownership_boundaries
+    let stale = attachment_owner_plan("a", Some("p"), token, false, true);
+    assert(stale is Refuse);
+    let available = attachment_owner_plan("a", Some("p"), token, true, true);
+    assert(available is Owned);
+    let local = attachment_owner_plan("a", None, None, false, false);
+    assert(local is Local);
 }
 }
