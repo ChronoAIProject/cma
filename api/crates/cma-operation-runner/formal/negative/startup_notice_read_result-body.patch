@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -1,4 +1,4 @@
+     match reply.receipt.notice {
+-        Some(notice) => StartupNoticeRead::Publish(notice),
++        Some(_) => StartupNoticeRead::Pending,
+         None => StartupNoticeRead::Pending,
+     }

@@ -80,6 +80,18 @@ pub open spec fn startup_notice_reply_result(
     &&& (result ==> same_fence && same_effect)
 }
 
+pub open spec fn startup_notice_read_result<S>(
+    request: &RequestIdentity<'_, ReadOpenAgentNoticePayload>,
+    reply: &FencedReceipt<ReadOpenAgentNoticeReceipt, S>,
+    result: &StartupNoticeRead,
+) -> bool {
+    let (fence, payload) = request_view(request);
+    let matching = (reply.authority_fence, reply.receipt.rt_op_id@) == (fence, payload.rt_op_id@);
+    &&& (result is InvalidReply <==> !matching)
+    &&& (result is Pending <==> matching && reply.receipt.notice is None)
+    &&& (result matches StartupNoticeRead::Publish(notice) ==> reply.receipt.notice == Some(*notice))
+}
+
 pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
     &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
     &&& (!(kind is StartAgent) ==> result == hard_deadline_ms)

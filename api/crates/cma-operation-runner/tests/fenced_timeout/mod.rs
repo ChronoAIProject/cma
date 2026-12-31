@@ -95,6 +95,53 @@ fn startup_notice_reply_requires_the_dispatched_open_key_and_fence() {
 }
 
 #[test]
+fn startup_notice_read_selects_only_the_exact_notice() {
+    use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+    use cma_runtime_wire::wire::v4::{
+        OpenAgentSignInNotice, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+    };
+    use cma_runtime_wire::AgentSlot;
+
+    let request = FencedRequest::<_, (), ()>::new(
+        9,
+        ReadOpenAgentNoticePayload {
+            rt_op_id: "open".into(),
+            slot: AgentSlot::new("agent"),
+        },
+    );
+    let notice = OpenAgentSignInNotice {
+        url: "https://login.example.test/device".into(),
+        code: Some("sign-in code".into()),
+        message: Some("original notice message".into()),
+    };
+    let cases = [
+        (9, "open", None, StartupNoticeRead::Pending),
+        (
+            9,
+            "open",
+            Some(notice.clone()),
+            StartupNoticeRead::Publish(notice.clone()),
+        ),
+        (8, "open", None, StartupNoticeRead::InvalidReply),
+        (10, "open", Some(notice.clone()), StartupNoticeRead::InvalidReply),
+        (9, "foreign", Some(notice), StartupNoticeRead::InvalidReply),
+    ];
+    for (fence, key, notice, expected) in cases {
+        let reply = FencedReceipt::<_, ()>::new(
+            fence,
+            ReadOpenAgentNoticeReceipt {
+                rt_op_id: key.into(),
+                notice,
+            },
+        );
+        assert_eq!(
+            startup_notice_read(request.request_identity(), reply),
+            expected
+        );
+    }
+}
+
+#[test]
 fn startup_custody_plan_distinguishes_new_and_resumed_rollback() {
     use cma_sandbox_domain::lease::OpExecPhase;
 

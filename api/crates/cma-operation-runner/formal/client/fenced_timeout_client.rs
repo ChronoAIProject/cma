@@ -2,8 +2,8 @@ use cma_operation_runner::fenced_timeout::*;
 use cma_runtime_wire::agent::{PermissionLevel, ReasoningEffort, RuntimeOptions};
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{
-    OpenAgentCompleteEvidence, OpenAgentCompleteReplyEvidence, PreparedAgentResources,
-    ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+    OpenAgentCompleteEvidence, OpenAgentCompleteReplyEvidence, OpenAgentSignInNotice,
+    PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
 };
 use cma_runtime_wire::AgentSlot;
 
@@ -183,6 +183,41 @@ pub fn check_startup_notice_reply(
     proof { reveal_strlit("open"); reveal_strlit("foreign"); }
     assert(accepted && !old_fence);
     assert(!wrong_effect && (observed <==> (keys_match && fences_match))); // checks startup_notice_reply_result with check_startup_notice_reply in fenced_timeout::startup_notice_reply_requires_the_dispatched_open_key_and_fence
+}
+
+pub fn check_startup_notice_read<S>(
+    request: &FencedRequest<ReadOpenAgentNoticePayload, (), ()>,
+    reply: FencedReceipt<ReadOpenAgentNoticeReceipt, S>,
+) {
+    let ghost received_notice = reply.receipt.notice;
+    let ghost keys_match = reply.receipt.rt_op_id@ == request.request.rt_op_id@;
+    let ghost fences_match = reply.authority_fence == request.authority_fence;
+    let observed = startup_notice_read(request.request_identity(), reply);
+    assert(observed is InvalidReply <==> !keys_match || !fences_match);
+    assert(observed is Pending <==> keys_match && fences_match && received_notice is None);
+    assert(observed matches StartupNoticeRead::Publish(saved) ==> received_notice == Some(saved)); // checks startup_notice_read_result with check_startup_notice_read in fenced_timeout::startup_notice_read_selects_only_the_exact_notice
+
+    let sent = FencedRequest {
+        authority_fence: 9, provenance: None::<()>, startup_access_tool: None::<()>,
+        request: ReadOpenAgentNoticePayload { rt_op_id: "open".to_string(), slot: AgentSlot("agent".to_string()) },
+    };
+    let pending = startup_notice_read(sent.request_identity(), FencedReceipt {
+        authority_fence: 9, runtime_status: None::<()>,
+        receipt: ReadOpenAgentNoticeReceipt { rt_op_id: "open".to_string(), notice: None },
+    });
+    let exact = startup_notice_read(sent.request_identity(), FencedReceipt {
+        authority_fence: 9, runtime_status: None::<()>,
+        receipt: ReadOpenAgentNoticeReceipt { rt_op_id: "open".to_string(), notice: Some(OpenAgentSignInNotice {
+            url: "https://login.example.test/device".to_string(),
+            code: Some("code".to_string()),
+            message: None,
+        }) },
+    });
+    let old = startup_notice_read(sent.request_identity(), FencedReceipt {
+        authority_fence: 8, runtime_status: None::<()>,
+        receipt: ReadOpenAgentNoticeReceipt { rt_op_id: "open".to_string(), notice: None },
+    });
+    assert(pending is Pending && exact is Publish && old is InvalidReply);
 }
 
 pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {

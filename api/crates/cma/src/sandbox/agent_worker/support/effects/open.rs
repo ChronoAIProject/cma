@@ -7,9 +7,9 @@ use cma_operation_runner::fenced_timeout::startup_open::{
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
     startup_expected_open_resources,
-    startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
-    startup_open_route, StartupAgentSlot, StartupNoticeAction, StartupOpenMaterialRefusal,
-    StartupOpenPinRefusal, StartupOpenRoute,
+    startup_notice_action, startup_notice_read, startup_open_ready_from_response,
+    startup_open_route, StartupAgentSlot, StartupNoticeAction, StartupNoticeRead,
+    StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupOpenRoute,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_completion,
@@ -79,7 +79,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Apply fenced_timeout::startup_open::startup_open_payload before rendering or replay. Use startup_conversation_generation and startup_open_request_matches before pinning, require_startup_open_pin before dispatch, fenced_timeout::startup_open::startup_open_continuation before inspection, and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply fenced_timeout::startup_open::startup_open_payload before rendering or replay. Use startup_conversation_generation and startup_open_request_matches before pinning, require_startup_open_pin before dispatch, fenced_timeout::startup_open::startup_open_continuation before inspection, and fenced_timeout::startup_notice_read and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -300,14 +300,13 @@ impl AgentOperationClaim {
                                 Err(AdapterError::Unavailable(_)) => continue,
                                 Err(error) => return error.into(),
                             };
-                            if !startup_notice_reply_matches(
-                                notice.request_identity(),
-                                reply.reply_evidence(),
-                            ) {
-                                return AgentOpenError(StartupOpenFailure::Effect(PhaseBError::Fatal));
-                            }
-                            let Some(challenge) = reply.receipt.notice else {
-                                continue;
+                            let challenge = match startup_notice_read(notice.request_identity(), reply)
+                            {
+                                StartupNoticeRead::InvalidReply => {
+                                    return AgentOpenError(StartupOpenFailure::Effect(PhaseBError::Fatal));
+                                }
+                                StartupNoticeRead::Pending => continue,
+                                StartupNoticeRead::Publish(challenge) => challenge,
                             };
                             match persistence
                                 .publish_open_notice(&self.context, challenge)

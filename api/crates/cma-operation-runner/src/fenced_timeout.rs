@@ -47,11 +47,12 @@ pub use driver::{
 };
 
 use cma_runtime_wire::agent::RuntimeOptions;
-use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
+use cma_runtime_wire::fenced::{FencedReceipt, ReplyEvidence, RequestIdentity};
 use crate::receiver::{startup_open_reply_matches, StartupOpenResources};
 use cma_runtime_wire::wire::v4::{
     open_completion_evidence, OpenAgentCompleteReplyEvidence, OpenAgentCompleteResponse,
-    PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+    OpenAgentSignInNotice, PreparedAgentResources, ReadOpenAgentNoticePayload,
+    ReadOpenAgentNoticeReceipt,
 };
 use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
@@ -213,6 +214,29 @@ pub fn startup_notice_reply_matches(
     let (expected_fence, expected) = request.parts();
     let (received_fence, received) = reply.parts();
     received_fence == expected_fence && received.rt_op_id == expected.rt_op_id
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupNoticeRead {
+    InvalidReply,
+    Pending,
+    Publish(OpenAgentSignInNotice),
+}
+
+/// Rule — Reject a foreign sign-in notice reply, wait on matching absence, and publish the exact matching notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_notice_read_result(&request, &reply, &result)))]
+pub fn startup_notice_read<S>(
+    request: RequestIdentity<'_, ReadOpenAgentNoticePayload>,
+    reply: FencedReceipt<ReadOpenAgentNoticeReceipt, S>,
+) -> StartupNoticeRead {
+    if !startup_notice_reply_matches(request, reply.reply_evidence()) {
+        return StartupNoticeRead::InvalidReply;
+    }
+    match reply.receipt.notice {
+        Some(notice) => StartupNoticeRead::Publish(notice),
+        None => StartupNoticeRead::Pending,
+    }
 }
 
 // Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.
