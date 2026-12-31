@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths_spec.rs
++++ b/src/codex/prepared_paths_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn codex_prepared_home_rule(root: &str, slot: &str, path: Seq<char>) -> bool {
+-    path =~= root@ + "/"@ + slot@ + "/home"@
++    (path =~= root@ + "/"@ + slot@ + "/home"@) || (path =~= root@ + "/"@ + slot@ + "/other"@)
+ }

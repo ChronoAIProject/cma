@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan_spec.rs
++++ b/src/codex/home_plan_spec.rs
+@@ -25,3 +25,3 @@
+         Some(CodexLaunchPlan::SharedCredential) => !isolated && own_credential,
+-        None => isolated && own_credential,
++        None => true,
+     }

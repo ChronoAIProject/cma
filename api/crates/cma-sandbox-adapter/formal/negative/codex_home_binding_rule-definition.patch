@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths_spec.rs
++++ b/src/codex/prepared_paths_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn codex_home_binding_rule(root: &str, slot: &str, home: &str, allowed: bool) -> bool {
+-    allowed == (home@ =~= root@ + "/"@ + slot@ + "/home"@)
++    allowed == (home@ =~= root@ + "/"@ + slot@ + "/home"@ || home@.len() == 0)
+ }

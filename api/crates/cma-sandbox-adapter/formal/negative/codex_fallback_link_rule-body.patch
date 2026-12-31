@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan.rs
++++ b/src/codex/home_plan.rs
+@@ -55,3 +55,3 @@
+ pub fn codex_fallback_link(id_present: bool, name_present: bool) -> bool {
+-    !(id_present || name_present)
++    !id_present
+ }

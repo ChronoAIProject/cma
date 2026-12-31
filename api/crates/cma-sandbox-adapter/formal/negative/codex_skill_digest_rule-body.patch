@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity.rs
++++ b/src/codex/home_identity.rs
+@@ -18,3 +18,3 @@
+ pub fn codex_skill_digest(bytes: &[u8]) -> bool {
+-    bytes.len() == 64
++    bytes.len() == 63
+         && bytes.iter().all(

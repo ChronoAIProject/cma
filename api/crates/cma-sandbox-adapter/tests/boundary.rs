@@ -809,3 +809,6 @@ mod managed_context_receipt;
 
 #[path = "boundary/archive_socket.rs"]
 mod archive_socket;
+
+#[path = "boundary/codex_home_plan.rs"]
+mod codex_home_plan;

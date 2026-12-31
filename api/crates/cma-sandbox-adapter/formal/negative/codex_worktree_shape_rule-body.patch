@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity.rs
++++ b/src/codex/home_identity.rs
+@@ -38,3 +38,3 @@
+         && parts[5] != "."
+-        && parts[5] != ".."
++        && parts[5] != "..."
+ }

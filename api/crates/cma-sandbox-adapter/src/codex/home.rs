@@ -1,15 +1,27 @@
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
 
 use cma_sandbox_contract::provider_selection::{
     HOME_ENVIRONMENT_NAME, MANAGED_PROXY_ENVIRONMENT_NAME, NYXID_SKILL_ID, ORNN_MANUAL_SKILL_ID,
 };
 
-use super::CodexConfig;
-use crate::{
-    AdapterError, AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, HomeFile,
-    HomeSymlink,
+use super::home_identity::{codex_home_component, codex_worktree_shape};
+use super::{
+    config::{render_config, CodexConfig},
+    home_plan::{
+        codex_fallback_link, codex_launch_plan, codex_skill_claim, codex_skill_name,
+        CodexLaunchPlan,
+    },
 };
+use cma_runtime_wire::{
+    agent::{
+        AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, AgentSlot, HomeFile,
+        HomeSymlink, RuntimeOptions,
+    },
+    runtime_failure::WireValueError,
+};
+
+type Result<T> = std::result::Result<T, WireValueError>;
+pub const PLACEHOLDER_CREDENTIAL: &str = "local-proxy-no-credential-needed";
 
 pub const BRIDGE_PROGRAM: &str = "codex-acp";
 pub const SHARED_AUTH_PATH: &str = "/home/cma/.cma/provider/codex/auth.json";
@@ -22,11 +34,13 @@ const BASELINE_SKILLS: [(&str, &str); 2] = [
     ),
 ];
 
-pub(crate) fn expected_home(slot: &crate::AgentSlot) -> String {
-    format!("{AGENT_HOME_ROOT}/{}/home", slot.0)
+// formal: core — Render the original Agent slot under the fixed provider Home root. | prepared_paths::prepared_agent_home
+pub fn expected_home(slot: &AgentSlot) -> String {
+    super::prepared_paths::prepared_agent_home(AGENT_HOME_ROOT, &slot.0)
 }
 
-pub fn checkpoint_exclusions(agents: &[crate::AgentSlot]) -> crate::Result<Vec<String>> {
+// formal: core — Keep only qualified slot identities in the ordered, deduplicated exclusion paths. | codex::home_identity::codex_home_component
+pub fn checkpoint_exclusions(agents: &[AgentSlot]) -> Result<Vec<String>> {
     // Preserve the wire paths across runtime upgrades so admitted holds replay
     // exactly. New runtimes expand these generated roots during archive capture.
     let mut paths = BTreeSet::from([".codex/tmp/arg0".to_string()]);
@@ -39,13 +53,18 @@ pub fn checkpoint_exclusions(agents: &[crate::AgentSlot]) -> crate::Result<Vec<S
 }
 
 /// Render files, links, and requested archives for one Codex home.
+// formal: core — Bind the exact Home and skills before rendering the original projection. | codex::home_plan::codex_skill_claim
 pub fn render_agent_home(
     request: &AgentHomeRequest,
     config: &CodexConfig,
-) -> crate::Result<AgentHomePlan> {
+) -> Result<AgentHomePlan> {
     validate_slot(&request.options.slot)?;
-    if request.options.home_directory != expected_home(&request.options.slot) {
-        return Err(AdapterError::Rejected(
+    if !super::prepared_paths::codex_home_binding(
+        AGENT_HOME_ROOT,
+        &request.options.slot.0,
+        &request.options.home_directory,
+    ) {
+        return Err(WireValueError::Rejected(
             "Codex home does not match its agent slot".into(),
         ));
     }
@@ -53,38 +72,32 @@ pub fn render_agent_home(
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     let mut names: BTreeSet<&str> = BTreeSet::new();
     for skill in &request.skills {
-        if !valid_component(&skill.id)
+        if !codex_home_component(skill.id.as_bytes())
             || !ids.insert(&skill.id)
-            || !valid_sha256(&skill.archive_sha256)
-            || skill.source_url.trim().is_empty()
+            || !codex_skill_claim(skill.archive_sha256.as_bytes(), skill.source_url.trim())
             || skill.name.as_deref().is_some_and(|name| {
-                name.is_empty()
-                    || name.len() > 256
-                    || name.trim() != name
-                    || name.chars().any(char::is_control)
-                    || !names.insert(name)
+                !codex_skill_name(name.as_bytes(), name.trim().len()) || !names.insert(name)
             })
         {
-            return Err(AdapterError::Rejected(format!(
+            return Err(WireValueError::Rejected(format!(
                 "invalid or duplicate agent skill {}",
                 skill.id
             )));
         }
     }
 
-    validate_isolation(&request.options)?;
-    let mut symlinks = if request.options.isolated_agent {
-        Vec::new()
-    } else {
-        vec![HomeSymlink {
+    let plan = credential_plan(&request.options)?;
+    let mut symlinks = match plan {
+        CodexLaunchPlan::IsolatedManaged => Vec::new(),
+        CodexLaunchPlan::SharedManaged | CodexLaunchPlan::SharedCredential => vec![HomeSymlink {
             path: "auth.json".into(),
             target: SHARED_AUTH_PATH.into(),
-        }]
+        }],
     };
     symlinks.extend(
         BASELINE_SKILLS
             .iter()
-            .filter(|(id, _)| !ids.contains(id) && !names.contains(id))
+            .filter(|(id, _)| codex_fallback_link(ids.contains(id), names.contains(id)))
             .map(|(id, target)| HomeSymlink {
                 path: format!("skills/{id}"),
                 target: (*target).to_string(),
@@ -98,7 +111,7 @@ pub fn render_agent_home(
         files: vec![
             HomeFile {
                 path: "config.toml".into(),
-                bytes: super::render_config(&request.options, config)?.into_bytes(),
+                bytes: render_config(&request.options, config)?.into_bytes(),
             },
             HomeFile {
                 path: "AGENTS.md".into(),
@@ -120,13 +133,17 @@ pub fn render_agent_home(
 }
 
 /// Render the unchanged bridge launch. Conversation resume stays on ACP.
-pub fn render_launch(request: &AgentOpenRequest) -> crate::Result<AgentLaunch> {
+// formal: core — Resolve the original credential plan and exact Home and Worktree before launch. | codex::home_plan::codex_launch_plan
+pub fn render_launch(request: &AgentOpenRequest) -> Result<AgentLaunch> {
     validate_slot(&request.options.slot)?;
-    validate_isolation(&request.options)?;
-    if request.options.home_directory != expected_home(&request.options.slot)
-        || !valid_worktree_path(&request.options.working_directory)
+    let plan = credential_plan(&request.options)?;
+    if !super::prepared_paths::codex_home_binding(
+        AGENT_HOME_ROOT,
+        &request.options.slot.0,
+        &request.options.home_directory,
+    ) || !valid_worktree_path(&request.options.working_directory)
     {
-        return Err(AdapterError::Rejected(
+        return Err(WireValueError::Rejected(
             "Codex agent requires its own home and a worktree cwd".into(),
         ));
     }
@@ -135,26 +152,9 @@ pub fn render_launch(request: &AgentOpenRequest) -> crate::Result<AgentLaunch> {
         HOME_ENVIRONMENT_NAME.to_string(),
         request.options.home_directory.clone(),
     )]);
-    if !request.options.own_credential {
-        env.insert(
-            MANAGED_PROXY_ENVIRONMENT_NAME.into(),
-            crate::hosted::PLACEHOLDER_CREDENTIAL.into(),
-        );
-    }
-    Ok(AgentLaunch {
-        operation_id: request.operation_id.clone(),
-        request_sha256: request.request_sha256.clone(),
-        agent_id: request.options.slot.clone(),
-        cwd: request.options.working_directory.clone(),
-        home: request.options.home_directory.clone(),
-        program: if request.options.isolated_agent {
-            "/usr/bin/python3".into()
-        } else {
-            BRIDGE_PROGRAM.into()
-        },
-        // codex-acp has no resume CLI argument. The existing ACP load call
-        // receives resume_conversation after the bridge starts.
-        args: if request.options.isolated_agent {
+    let (program, args) = match plan {
+        CodexLaunchPlan::IsolatedManaged => (
+            "/usr/bin/python3",
             vec![
                 "-I".into(),
                 "-c".into(),
@@ -162,57 +162,54 @@ pub fn render_launch(request: &AgentOpenRequest) -> crate::Result<AgentLaunch> {
                 "outer".into(),
                 request.options.home_directory.clone(),
                 request.options.working_directory.clone(),
-            ]
-        } else {
-            Vec::new()
-        },
+            ],
+        ),
+        CodexLaunchPlan::SharedManaged | CodexLaunchPlan::SharedCredential => {
+            (BRIDGE_PROGRAM, Vec::new())
+        }
+    };
+    match plan {
+        CodexLaunchPlan::IsolatedManaged | CodexLaunchPlan::SharedManaged => {
+            env.insert(
+                MANAGED_PROXY_ENVIRONMENT_NAME.into(),
+                PLACEHOLDER_CREDENTIAL.into(),
+            );
+        }
+        CodexLaunchPlan::SharedCredential => {}
+    }
+    Ok(AgentLaunch {
+        operation_id: request.operation_id.clone(),
+        request_sha256: request.request_sha256.clone(),
+        agent_id: request.options.slot.clone(),
+        cwd: request.options.working_directory.clone(),
+        home: request.options.home_directory.clone(),
+        program: program.into(),
+        // Existing conversation resume stays on the ACP load call.
+        args,
         env,
     })
 }
 
-fn validate_isolation(options: &crate::RuntimeOptions) -> crate::Result<()> {
-    if options.isolated_agent && options.own_credential {
-        return Err(AdapterError::Rejected(
+// formal: core — Apply the original allowed credential modes and their refusal. | codex::home_plan::codex_launch_plan
+fn credential_plan(options: &RuntimeOptions) -> Result<CodexLaunchPlan> {
+    codex_launch_plan(options.isolated_agent, options.own_credential).ok_or_else(|| {
+        WireValueError::Rejected(
             "isolated agents require managed model access; shared provider credentials cannot be mounted".into(),
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
-fn validate_slot(slot: &crate::AgentSlot) -> crate::Result<()> {
-    if valid_component(&slot.0) {
+// formal: core — Refuse an invalid Agent slot before rendering or excluding a path. | codex_home_component
+fn validate_slot(slot: &AgentSlot) -> Result<()> {
+    if codex_home_component(slot.0.as_bytes()) {
         Ok(())
     } else {
-        Err(AdapterError::Rejected("invalid Codex agent slot".into()))
+        Err(WireValueError::Rejected("invalid Codex agent slot".into()))
     }
 }
 
-fn valid_component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
+// formal: core — Keep empty and dot components and expose a seventh part for any excess path. | codex_worktree_shape
 fn valid_worktree_path(value: &str) -> bool {
-    let path = Path::new(value);
-    let normalized: PathBuf = path.components().collect();
-    if normalized.to_str() != Some(value) {
-        return false;
-    }
-
-    let mut components = path.components();
-    matches!(components.next(), Some(Component::RootDir))
-        && matches!(components.next(), Some(Component::Normal(part)) if part.to_str() == Some("home"))
-        && matches!(components.next(), Some(Component::Normal(part)) if part.to_str() == Some("cma"))
-        && matches!(components.next(), Some(Component::Normal(_)))
-        && matches!(components.next(), Some(Component::Normal(part)) if part.to_str() == Some(".worktrees"))
-        && matches!(components.next(), Some(Component::Normal(_)))
-        && components.next().is_none()
+    let parts: Vec<_> = value.splitn(7, '/').collect();
+    codex_worktree_shape(&parts)
 }

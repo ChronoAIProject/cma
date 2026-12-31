@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan.rs
++++ b/src/codex/home_plan.rs
+@@ -72,3 +72,3 @@
+         (false, true) => Some(CodexLaunchPlan::SharedCredential),
+-        (true, true) => None,
++        (true, true) => Some(CodexLaunchPlan::SharedCredential),
+     }

@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan.rs
++++ b/src/codex/home_plan.rs
+@@ -50,3 +50,3 @@
+     }
+-    true
++    false
+ }

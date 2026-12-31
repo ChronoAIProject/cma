@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan_spec.rs
++++ b/src/codex/home_plan_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn codex_fallback_link_rule(id_present: bool, name_present: bool, result: bool) -> bool {
+-    !result <==> id_present || name_present
++    (!id_present && !name_present) ==> result
+ }

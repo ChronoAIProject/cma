@@ -63,3 +63,8 @@ pub use scheduling::classes as scheduling_classes;
 include!("lib_spec.rs");
 
 pub use hosted::managed_context::{receipt as managed_context_receipt, receipt_policy as managed_context_receipt_policy};
+
+pub use codex::{
+    home as codex_home, home_identity as codex_home_identity, home_plan as codex_home_plan,
+    prepared_paths as codex_prepared_paths,
+};

@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths.rs
++++ b/src/codex/prepared_paths.rs
+@@ -29,3 +29,3 @@
+ pub fn codex_home_binding(root: &str, slot: &str, home: &str) -> bool {
+-    prepared_agent_home(root, slot).as_str() == home
++    prepared_agent_home(root, slot).as_str() != home
+ }

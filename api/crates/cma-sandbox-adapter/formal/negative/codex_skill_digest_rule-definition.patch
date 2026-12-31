@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity_spec.rs
++++ b/src/codex/home_identity_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn codex_skill_digest_rule(bytes: &[u8], allowed: bool) -> bool {
+-    allowed == (bytes@.len() == 64 && forall |i: int| 0 <= i < bytes@.len() ==> codex_digest_byte(#[trigger] bytes@[i]))
++    allowed == (bytes@.len() <= 64 && forall |i: int| 0 <= i < bytes@.len() ==> codex_digest_byte(#[trigger] bytes@[i]))
+ }

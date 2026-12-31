@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan.rs
++++ b/src/codex/home_plan.rs
+@@ -11,3 +11,3 @@
+ pub fn codex_skill_claim(digest: &[u8], source: &str) -> bool {
+-    codex_skill_digest(digest) && !source.is_empty()
++    codex_skill_digest(digest) || !source.is_empty()
+ }

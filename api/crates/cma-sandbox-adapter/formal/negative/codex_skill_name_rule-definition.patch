@@ -1,0 +1,9 @@
+--- a/src/codex/home_plan_spec.rs
++++ b/src/codex/home_plan_spec.rs
+@@ -12,4 +12,4 @@
+ pub open spec fn codex_skill_name_rule(bytes: Seq<u8>, trimmed_length: usize, result: bool) -> bool {
+-    result <==> (0 < bytes.len() <= 256 && bytes.len() == trimmed_length
+-        && (forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] codex_control_at(bytes, i)))
++    (0 < bytes.len() <= 256 && bytes.len() == trimmed_length
++        && (forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] codex_control_at(bytes, i))) ==> result
+ }

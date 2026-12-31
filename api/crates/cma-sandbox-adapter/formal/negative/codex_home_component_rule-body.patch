@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity.rs
++++ b/src/codex/home_identity.rs
+@@ -8,3 +8,3 @@
+ pub fn codex_home_component(bytes: &[u8]) -> bool {
+-    !bytes.is_empty()
++    bytes.is_empty()
+         && bytes.iter().all(

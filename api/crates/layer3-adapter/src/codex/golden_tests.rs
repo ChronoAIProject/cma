@@ -382,7 +382,7 @@ fn isolated_agent_uses_a_trusted_outer_boundary_without_shared_auth() {
     .unwrap();
     assert_eq!(launch.program, "/usr/bin/python3");
     assert_eq!(&launch.args[..2], ["-I", "-c"]);
-    assert_eq!(launch.args[2], include_str!("isolate_agent.py"));
+    assert_eq!(launch.args[2], include_str!("../../../cma-sandbox-adapter/src/codex/isolate_agent.py"));
     assert_eq!(launch.args[3], "outer");
     assert_eq!(launch.args[4], choices.home_directory);
     assert_eq!(launch.args[5], choices.working_directory);
@@ -407,7 +407,7 @@ fn isolated_agent_relay_and_namespace_regressions() {
         .args(["-I", "-B"])
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/codex/isolate_agent_test.py"
+            "/../cma-sandbox-adapter/src/codex/isolate_agent_test.py"
         ))
         .output()
         .expect("python3 runs isolated agent boundary regressions");

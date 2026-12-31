@@ -588,3 +588,34 @@ items = [
     "archive_socket_policy::socket_child_exit_status",
     "archive_socket_policy::socket_wait_result",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the Codex Home and process launch using the original Agent paths, retained skills, and provider credential mode."
+items = [
+    "codex_home",
+    "codex_home::AGENT_HOME_ROOT",
+    "codex_home::BRIDGE_PROGRAM",
+    "codex_home::SHARED_AUTH_PATH",
+    "codex_home::PLACEHOLDER_CREDENTIAL",
+    "codex_home::checkpoint_exclusions",
+    "codex_home::expected_home",
+    "codex_home::render_agent_home",
+    "codex_home::render_launch",
+    "codex_home_identity",
+    "codex_home_identity::codex_home_component",
+    "codex_home_identity::codex_skill_digest",
+    "codex_home_identity::codex_worktree_shape",
+    "codex_home_plan",
+    "codex_home_plan::CodexLaunchPlan",
+    "codex_home_plan::CodexLaunchPlan::IsolatedManaged",
+    "codex_home_plan::CodexLaunchPlan::SharedCredential",
+    "codex_home_plan::CodexLaunchPlan::SharedManaged",
+    "codex_home_plan::codex_fallback_link",
+    "codex_home_plan::codex_launch_plan",
+    "codex_home_plan::codex_skill_claim",
+    "codex_home_plan::codex_skill_name",
+    "codex_prepared_paths",
+    "codex_prepared_paths::codex_home_binding",
+    "codex_prepared_paths::prepared_agent_home",
+]

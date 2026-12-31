@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity_spec.rs
++++ b/src/codex/home_identity_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn codex_home_component_rule(bytes: &[u8], allowed: bool) -> bool {
+-    allowed == (bytes@.len() > 0 && forall |i: int| 0 <= i < bytes@.len() ==> codex_home_byte(#[trigger] bytes@[i]))
++    allowed == (bytes@.len() >= 0 && forall |i: int| 0 <= i < bytes@.len() ==> codex_home_byte(#[trigger] bytes@[i]))
+ }

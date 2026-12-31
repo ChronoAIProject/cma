@@ -485,3 +485,7 @@ pub fn check_scheduler_dot_end(chars: &[char]) {
 }
 
 mod archive_socket;
+
+mod codex_home_identity_client;
+mod codex_home_plan_client;
+mod codex_prepared_paths_client;

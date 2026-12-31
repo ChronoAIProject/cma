@@ -1,0 +1,7 @@
+--- a/src/codex/home_identity_spec.rs
++++ b/src/codex/home_identity_spec.rs
+@@ -22,3 +22,3 @@
+         && (parts@[0]@, parts@[1]@, parts@[2]@, parts@[4]@) == (""@, "home"@, "cma"@, ".worktrees"@)
+-        && normal(parts@[3]) && normal(parts@[5]))
++        && normal(parts@[3]) && (normal(parts@[5]) || parts@[5]@ == ".."@))
+ }

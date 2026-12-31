@@ -6,7 +6,31 @@ mod construction;
 pub(crate) mod deliverable_output;
 pub use construction::{CodexAdapter, CodexSandboxSpec};
 mod filesystem;
-mod home;
+mod home {
+    use super::CodexConfig;
+    use crate::{
+        AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, AgentSlot, Result,
+    };
+    use cma_sandbox_adapter::codex_home;
+
+    pub(crate) use codex_home::expected_home;
+    pub use codex_home::{AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH};
+
+    pub fn checkpoint_exclusions(agents: &[AgentSlot]) -> Result<Vec<String>> {
+        codex_home::checkpoint_exclusions(agents).map_err(Into::into)
+    }
+
+    pub fn render_agent_home(
+        request: &AgentHomeRequest,
+        config: &CodexConfig,
+    ) -> Result<AgentHomePlan> {
+        codex_home::render_agent_home(request, config).map_err(Into::into)
+    }
+
+    pub fn render_launch(request: &AgentOpenRequest) -> Result<AgentLaunch> {
+        codex_home::render_launch(request).map_err(Into::into)
+    }
+}
 mod hosted_runtime;
 mod recovery;
 use hosted_runtime::CodexRuntime;
@@ -32,7 +56,10 @@ use crate::{
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
 
-pub fn render_config(options: &crate::RuntimeOptions, config: &CodexConfig) -> crate::Result<String> {
+pub fn render_config(
+    options: &crate::RuntimeOptions,
+    config: &CodexConfig,
+) -> crate::Result<String> {
     config::render_config(options, config).map_err(Into::into)
 }
 

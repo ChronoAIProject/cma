@@ -1,0 +1,7 @@
+--- a/src/codex/home_plan_spec.rs
++++ b/src/codex/home_plan_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn codex_skill_claim_rule(digest: &[u8], source: &str, result: bool) -> bool {
+-    result <==> super::home_identity::codex_skill_digest_rule(digest, true) && source@.len() > 0
++    (super::home_identity::codex_skill_digest_rule(digest, true) && source@.len() > 0) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths.rs
++++ b/src/codex/prepared_paths.rs
+@@ -11,3 +11,3 @@
+     path.push_str(slot);
+-    path.push_str("/home");
++    path.push_str("/other");
+     path
