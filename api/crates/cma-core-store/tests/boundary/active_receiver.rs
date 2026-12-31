@@ -225,3 +225,56 @@ fn a_receiver_snapshot_binds_the_unchanged_active_sandbox() {
         .is_none());
     }
 }
+
+#[test]
+fn takeover_and_due_delivery_keep_their_exact_documents() {
+    use cma_core_store::work_schema::active_receiver::{
+        credential_delivery_due, replaceable_receiver,
+    };
+    use mongodb::bson::doc;
+    use std::time::Duration;
+
+    let integer = |path: &str| doc! {"$in": [{"$type": path}, ["int", "long"]]};
+    assert_eq!(
+        replaceable_receiver(),
+        doc! {"$or": [
+            {"$in": [{"$type": "$active_credential_receiver"}, ["missing", "null"]]},
+            {"$and": [
+                {"$eq": [{"$type": "$active_credential_receiver"}, "object"]},
+                {"$eq": [{"$type": "$active_credential_receiver.member"}, "string"]},
+                integer("$active_credential_receiver.epoch"),
+                integer("$active_credential_receiver.expires_at_ms"),
+                {"$or": [
+                    {"$lte": ["$active_credential_receiver.expires_at_ms", {"$toLong": "$$NOW"}]},
+                    {"$ne": ["$active_credential_receiver.runtime", "$record.runtime"]},
+                ]},
+            ]},
+        ]}
+    );
+    let time = |path: &str| doc! {"$convert": {"input": path, "to": "date", "onError": "$$NOW", "onNull": "$$NOW"}};
+    assert_eq!(
+        credential_delivery_due(Duration::from_secs(5), Duration::from_secs(2)),
+        Ok(doc! {"$and": [
+            {"$or": [
+                {"$eq": [{"$type": "$record.credential.pending"}, "object"]},
+                {"$and": [
+                    {"$in": [{"$ifNull": ["$record.credential.source.kind", "managed"]}, ["managed", "managed_connection"]]},
+                    {"$or": [
+                        {"$gt": [{"$size": {"$ifNull": ["$record.credential.revoke_debt", []]}}, 0_i64]},
+                        {"$lte": [time("$record.credential.current.issued_at"), {"$subtract": ["$$NOW", 5_000_i64]}]},
+                        {"$lte": [time("$record.credential.current.expires_at"), {"$add": ["$$NOW", 2_000_i64]}]},
+                        {"$gte": [
+                            {"$ifNull": ["$record.credential.service_scope.credential_generation_floor", {"$ifNull": [{"$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64]}, 0_i64]}]},
+                            {"$ifNull": ["$record.credential.current.generation", 1_i64]},
+                        ]},
+                    ]},
+                ]},
+            ]},
+            {"$lte": [
+                {"$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64]},
+                {"$toLong": "$$NOW"},
+            ]},
+        ]})
+    );
+    assert!(credential_delivery_due(Duration::MAX, Duration::ZERO).is_err());
+}

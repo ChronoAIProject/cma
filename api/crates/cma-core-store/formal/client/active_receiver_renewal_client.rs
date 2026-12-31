@@ -21,9 +21,11 @@ verus! {
         let applied = receiver_write(ReceiverWrite::Matched(1));
         let none = receiver_write(ReceiverWrite::Matched(0));
         let many = receiver_write(ReceiverWrite::Matched(2));
-        let refused = receiver_write(ReceiverWrite::Refused);
-        let uncertain = receiver_write(ReceiverWrite::Uncertain);
-        assert(applied is Applied && none is Lost && many is Lost && refused is Lost && uncertain is ReadBack); // checks receiver_write_rule as active-renewal-write with active_receiver_renewal_client::only_one_match_or_an_uncertain_write_can_renew in active_receiver_renewal::renewal_changes_only_after_the_original_write_or_readback
+        let write_error = receiver_write(ReceiverWrite::Failed(RenewalFailure::WriteError));
+        let command = receiver_write(ReceiverWrite::Failed(RenewalFailure::CommandError));
+        let no_server = receiver_write(ReceiverWrite::Failed(RenewalFailure::NoServerSelected));
+        let uncertain = receiver_write(ReceiverWrite::Failed(RenewalFailure::Other));
+        assert(applied is Applied && none is Lost && many is Lost && write_error is Lost && command is Lost && no_server is Lost && uncertain is ReadBack); // checks receiver_write_rule as active-renewal-write with active_receiver_renewal_client::only_one_match_or_an_uncertain_write_can_renew in active_receiver_renewal::renewal_changes_only_after_the_original_write_or_readback
     }
 
     pub fn readback_requires_exact_custody_and_a_new_expiry(epoch: u64, fence: u64, previous: i64, requested: i64, observed_epoch: u64, observed_fence: u64, expiry: i64) {

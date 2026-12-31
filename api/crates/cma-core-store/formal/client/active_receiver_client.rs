@@ -51,4 +51,21 @@ verus! {
         let last = next_receiver_epoch(u64::MAX);
         assert(first == Some(1u64) && last is None); // checks next_epoch_rule as active-receiver-next with active_receiver_client::a_reservation_takes_the_next_epoch in active_receiver::receiver_rules_qualify_members_epochs_and_grants
     }
+
+    pub fn a_live_or_malformed_receiver_is_not_replaced() {
+        let plan = takeover_plan();
+        proof { reveal_strlit("missing"); reveal_strlit("null"); reveal_strlit("object"); reveal_strlit("string"); }
+        assert("object"@ != "missing"@ && "object"@ != "null"@) by { assert("object"@.len() == 6 && "missing"@.len() == 7 && "null"@.len() == 4); }
+        assert("string"@ != "missing"@ && "string"@ != "null"@ && "string"@ != "object"@) by { assert("string"@.len() == 6 && "missing"@.len() == 7 && "null"@.len() == 4 && "string"@[0] == 's' && "object"@[0] == 'o'); }
+        let ghost live = StoredReceiver { bson_type: "object"@, member_is_text: true, epoch_is_integer: true, expires_at: Some(8int), same_runtime: true };
+        assert(!receiver_replaced(plan, live, 7) && receiver_replaced(plan, live, 8) && receiver_replaced(plan, StoredReceiver { same_runtime: false, ..live }, 7) && !receiver_replaced(plan, StoredReceiver { expires_at: None, same_runtime: false, ..live }, 7) && !receiver_replaced(plan, StoredReceiver { epoch_is_integer: false, ..live }, 8) && !receiver_replaced(plan, StoredReceiver { bson_type: "string"@, ..live }, 8) && receiver_replaced(plan, StoredReceiver { bson_type: "missing"@, ..live }, 7)); // checks takeover_rule as active-receiver-takeover with active_receiver_client::a_live_or_malformed_receiver_is_not_replaced in active_receiver::takeover_and_due_delivery_keep_their_exact_documents
+    }
+
+    pub fn a_delivery_needs_a_reason_and_no_running_maintenance() {
+        let plan = delivery_plan(100, 10);
+        proof { reveal_strlit("managed"); reveal_strlit("managed_connection"); reveal_strlit("api_key"); }
+        assert("api_key"@ != "managed"@ && "api_key"@ != "managed_connection"@) by { assert("api_key"@[0] == 'a' && "managed"@[0] == 'm' && "managed_connection"@[0] == 'm'); }
+        let ghost calm = StoredDelivery { pending: false, source: None, debts: 0, issued_at: Some(901int), expires_at: Some(1_011int), generation_floor: None, grant_floor: None, generation: Some(1int), maintenance_until: None };
+        assert(!delivery_due(plan, calm, 1_000) && delivery_due(plan, StoredDelivery { issued_at: Some(900int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { expires_at: Some(1_010int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { debts: 1, ..calm }, 1_000) && delivery_due(plan, StoredDelivery { grant_floor: Some(1int), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { debts: 1, source: Some("api_key"@), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { pending: true, source: Some("api_key"@), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { pending: true, maintenance_until: Some(1_001int), ..calm }, 1_000)); // checks delivery_rule as active-receiver-delivery with active_receiver_client::a_delivery_needs_a_reason_and_no_running_maintenance in active_receiver::takeover_and_due_delivery_keep_their_exact_documents
+    }
 }

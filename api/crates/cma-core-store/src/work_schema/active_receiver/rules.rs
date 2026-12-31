@@ -1,5 +1,8 @@
 //! Decide which member may reserve the Active receiver of a Sandbox, and read stored epochs and shards.
 
+#[cfg(verus_keep_ghost)]
+use crate::work_claim_authority::rules::{server_time_passes, server_time_rule, ServerTimeTest};
+use crate::work_claim_authority::rules::{server_time_test, StoredTime};
 use cma_sandbox_domain::status::SandboxStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -126,4 +129,82 @@ pub fn grant_is_fresh(expires_at_ms: i64, server_now_ms: i64, term_ms: i64) -> b
 #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures next_epoch_rule(observed, next)))]
 pub fn next_receiver_epoch(observed: u64) -> Option<u64> {
     observed.checked_add(1)
+}
+
+/// One form that a stored receiver must have before its evidence counts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceiverForm {
+    Object,
+    MemberText,
+    EpochInteger,
+    ExpiryInteger,
+}
+
+/// When a new reservation may replace the stored receiver.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TakeoverPlan {
+    pub absent_types: [&'static str; 2],
+    pub forms: [ReceiverForm; 4],
+    /// Compares the expiry, an integer by its form, with the server clock.
+    pub ended_operator: &'static str,
+}
+
+// Rule — A receiver is replaced when none is stored, or when a well-formed one has expired or belongs to another runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures takeover_rule(plan)))]
+pub fn takeover_plan() -> TakeoverPlan {
+    let ended = server_time_test(StoredTime::Due);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall |at: int, now: int| #[trigger] server_time_passes(
+            ServerTimeTest { refuse_unreadable: false, operator: ended.operator }, Some(at), now,
+        ) == server_time_passes(ended, Some(at), now) by {}
+    }
+    TakeoverPlan {
+        absent_types: ["missing", "null"],
+        forms: [
+            ReceiverForm::Object,
+            ReceiverForm::MemberText,
+            ReceiverForm::EpochInteger,
+            ReceiverForm::ExpiryInteger,
+        ],
+        ended_operator: ended.operator,
+    }
+}
+
+/// One reason to deliver a managed credential again.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryReason {
+    RevokeDebt,
+    IssuedBefore { age_ms: i64 },
+    ExpiresWithin { margin_ms: i64 },
+    GenerationFloor,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeliveryPlan {
+    /// The source kind of a credential that stores none.
+    pub default_source: &'static str,
+    pub managed_sources: [&'static str; 2],
+    pub reasons: [DeliveryReason; 4],
+}
+
+// Rule — A delivery is due for a pending credential, or for a managed one with a debt, at its age, near its end or at its generation floor, once no maintenance lease is running.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures delivery_rule(rotation_age_ms, expiry_margin_ms, plan)))]
+pub fn delivery_plan(rotation_age_ms: i64, expiry_margin_ms: i64) -> DeliveryPlan {
+    DeliveryPlan {
+        default_source: "managed",
+        managed_sources: ["managed", "managed_connection"],
+        reasons: [
+            DeliveryReason::RevokeDebt,
+            DeliveryReason::IssuedBefore {
+                age_ms: rotation_age_ms,
+            },
+            DeliveryReason::ExpiresWithin {
+                margin_ms: expiry_margin_ms,
+            },
+            DeliveryReason::GenerationFloor,
+        ],
+    }
 }

@@ -23,9 +23,9 @@ use crate::{sandbox_storage::signed, CoreStore};
 pub mod rules;
 pub use rules::ActiveReceiverPurpose;
 use rules::{
-    grant_is_fresh, next_receiver_epoch, observed_epoch, receiver_fence, receiver_generation,
-    requires_due_delivery, row_shard_is_current, ObservedEpoch, ReceiverEvidence, ReceiverRuntime,
-    StoredEpoch,
+    delivery_plan, grant_is_fresh, next_receiver_epoch, observed_epoch, receiver_fence,
+    receiver_generation, requires_due_delivery, row_shard_is_current, takeover_plan,
+    DeliveryReason, ObservedEpoch, ReceiverEvidence, ReceiverForm, ReceiverRuntime, StoredEpoch,
 };
 
 pub type DueKey = (i64, SandboxId);
@@ -149,7 +149,7 @@ impl CoreStore {
             "status": "active",
             "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
             "$expr": { "$and": [
-                credential_delivery_due(settings)?,
+                credential_delivery_due(settings.rotation_age, settings.expiry_margin)?,
                 { "$or": [
                     { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] },
                     { "$and": [
@@ -188,7 +188,7 @@ impl CoreStore {
 
     /// Reserve receiver authority against the exact Active credential snapshot.
     /// A lost acknowledgement can be recovered only by a matching majority read.
-    // formal: core — Keep a fresh grant, renew an older one or reserve the next epoch. | MongoDB driver and live grant | Reserve only over an absent, expired or replaced receiver and report only a grant that a majority read shows. Also decided by work_schema::active_receiver::rules::next_receiver_epoch, work_schema::active_receiver_renewal::rules::receiver_epoch. | work_schema::active_receiver::rules::grant_is_fresh
+    // formal: core — Keep a fresh grant, renew an older one or reserve the next epoch. | MongoDB driver and live grant | Reserve only over an absent, expired or replaced receiver and report only a grant that a majority read shows. Also decided by work_schema::active_receiver::rules::next_receiver_epoch, work_schema::active_receiver::rules::takeover_plan, work_schema::active_receiver_renewal::rules::receiver_epoch. | work_schema::active_receiver::rules::grant_is_fresh
     pub async fn reserve_active_credential_receiver(
         &self,
         scope: &WorkScope<'_>,
@@ -240,22 +240,13 @@ impl CoreStore {
                 ))
             }
         };
-        filter.insert("$and", [doc! { "$expr": { "$and": [
-            observed,
-            { "$or": [
-                { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null"]] },
-                { "$and": [
-                    { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
-                    { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
-                    exact_integer("$active_credential_receiver.epoch"),
-                    exact_integer("$active_credential_receiver.expires_at_ms"),
-                    { "$or": [
-                        { "$lte": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
-                        { "$ne": ["$active_credential_receiver.runtime", "$record.runtime"] },
-                    ] },
-                ] },
-            ] },
-        ] } }]);
+        filter.insert(
+            "$and",
+            [doc! { "$expr": { "$and": [
+                observed,
+                replaceable_receiver(),
+            ] } }],
+        );
         let write = self.sandboxes().update_one(filter, vec![doc! { "$set": {
             "owner_epoch": epoch_bson,
             "runtime_generation": generation,
@@ -423,7 +414,7 @@ pub fn active_receiver_snapshot(
     let purpose_match = if requires_due_delivery(purpose) {
         doc! { "$and": [
             { "$eq": ["$revision", signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?] },
-            credential_delivery_due(settings)?,
+            credential_delivery_due(settings.rotation_age, settings.expiry_margin)?,
         ] }
     } else {
         doc! { "$literal": true }
@@ -444,32 +435,63 @@ pub fn active_receiver_snapshot(
     Ok(Some((filter, generation, fence)))
 }
 
-// formal: no decision — Render the original MongoDB predicate of a due credential delivery with the supplied ages.
-fn credential_delivery_due(settings: &ReceiverSettings) -> Result<Document, SandboxStoreError> {
-    let rotation_age =
-        i64::try_from(settings.rotation_age.as_millis()).map_err(discovery_unavailable)?;
-    let expiry_margin =
-        i64::try_from(settings.expiry_margin.as_millis()).map_err(discovery_unavailable)?;
+// formal: core — Select a row whose receiver a new reservation may replace. | BSON Document | Write the proved forms and compare the expiry with the server clock. | work_schema::active_receiver::rules::takeover_plan
+pub fn replaceable_receiver() -> Document {
+    let plan = takeover_plan();
+    let form = |form| match form {
+        ReceiverForm::Object => {
+            doc! { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] }
+        }
+        ReceiverForm::MemberText => {
+            doc! { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] }
+        }
+        ReceiverForm::EpochInteger => exact_integer("$active_credential_receiver.epoch"),
+        ReceiverForm::ExpiryInteger => exact_integer("$active_credential_receiver.expires_at_ms"),
+    };
+    let mut replaceable = plan.forms.map(form).to_vec();
+    replaceable.push(doc! { "$or": [
+        { (plan.ended_operator): ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+        { "$ne": ["$active_credential_receiver.runtime", "$record.runtime"] },
+    ] });
+    doc! { "$or": [
+        { "$in": [{ "$type": "$active_credential_receiver" }, plan.absent_types.to_vec()] },
+        { "$and": replaceable },
+    ] }
+}
+
+// formal: core — Select a credential whose delivery is due by the server clock. | BSON Document | Write the proved reasons with the supplied ages. A time that cannot be read counts as now. | work_schema::active_receiver::rules::delivery_plan
+pub fn credential_delivery_due(
+    rotation_age: Duration,
+    expiry_margin: Duration,
+) -> Result<Document, SandboxStoreError> {
+    let plan = delivery_plan(
+        i64::try_from(rotation_age.as_millis()).map_err(discovery_unavailable)?,
+        i64::try_from(expiry_margin.as_millis()).map_err(discovery_unavailable)?,
+    );
+    let time = |path: &str| doc! { "$convert": { "input": path, "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } };
+    let reason = |reason| match reason {
+        DeliveryReason::RevokeDebt => {
+            doc! { "$gt": [{ "$size": { "$ifNull": ["$record.credential.revoke_debt", []] } }, 0_i64] }
+        }
+        DeliveryReason::IssuedBefore { age_ms } => doc! { "$lte": [
+            time("$record.credential.current.issued_at"),
+            { "$subtract": ["$$NOW", age_ms] },
+        ] },
+        DeliveryReason::ExpiresWithin { margin_ms } => doc! { "$lte": [
+            time("$record.credential.current.expires_at"),
+            { "$add": ["$$NOW", margin_ms] },
+        ] },
+        DeliveryReason::GenerationFloor => doc! { "$gte": [
+            { "$ifNull": ["$record.credential.service_scope.credential_generation_floor", { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] }] },
+            { "$ifNull": ["$record.credential.current.generation", 1_i64] },
+        ] },
+    };
     Ok(doc! { "$and": [
         { "$or": [
             { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
             { "$and": [
-                { "$in": [{ "$ifNull": ["$record.credential.source.kind", "managed"] }, ["managed", "managed_connection"]] },
-                { "$or": [
-                    { "$gt": [{ "$size": { "$ifNull": ["$record.credential.revoke_debt", []] } }, 0_i64] },
-                    { "$lte": [
-                        { "$convert": { "input": "$record.credential.current.issued_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
-                        { "$subtract": ["$$NOW", rotation_age] },
-                    ] },
-                    { "$lte": [
-                        { "$convert": { "input": "$record.credential.current.expires_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
-                        { "$add": ["$$NOW", expiry_margin] },
-                    ] },
-                    { "$gte": [
-                        { "$ifNull": ["$record.credential.service_scope.credential_generation_floor", { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] }] },
-                        { "$ifNull": ["$record.credential.current.generation", 1_i64] },
-                    ] },
-                ] },
+                { "$in": [{ "$ifNull": ["$record.credential.source.kind", plan.default_source] }, plan.managed_sources.to_vec()] },
+                { "$or": plan.reasons.map(reason).to_vec() },
             ] },
         ] },
         { "$lte": [

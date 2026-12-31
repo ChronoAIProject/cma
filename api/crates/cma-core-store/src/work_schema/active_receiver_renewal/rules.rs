@@ -17,8 +17,17 @@ pub enum ReceiverEpoch {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReceiverWrite {
     Matched(u64),
-    Refused,
-    Uncertain,
+    Failed(RenewalFailure),
+}
+
+/// The driver's class of a failed renewal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RenewalFailure {
+    WriteError,
+    CommandError,
+    NoServerSelected,
+    Other,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -48,12 +57,14 @@ pub fn renewal_deadline(server_now: i64) -> Option<i64> {
     server_now.checked_add(ACTIVE_RECEIVER_GRANT_MS)
 }
 
+/// The server refused the write, or no server received it: the renewal is lost. After any other
+/// error it may have applied, so the grant is read back.
 #[cfg_attr(verus_keep_ghost, verus_spec(renewal => ensures receiver_write_rule(write, renewal)))]
 pub fn receiver_write(write: ReceiverWrite) -> ReceiverRenewal {
     match write {
         ReceiverWrite::Matched(1) => ReceiverRenewal::Applied,
-        ReceiverWrite::Uncertain => ReceiverRenewal::ReadBack,
-        ReceiverWrite::Matched(_) | ReceiverWrite::Refused => ReceiverRenewal::Lost,
+        ReceiverWrite::Failed(RenewalFailure::Other) => ReceiverRenewal::ReadBack,
+        ReceiverWrite::Matched(_) | ReceiverWrite::Failed(_) => ReceiverRenewal::Lost,
     }
 }
 

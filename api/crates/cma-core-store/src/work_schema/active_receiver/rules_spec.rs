@@ -47,4 +47,102 @@ pub open spec fn next_epoch_rule(observed: u64, next: Option<u64>) -> bool {
     &&& (next matches Some(epoch) ==> epoch as int == observed as int + 1)
 }
 
+/// The stored receiver. `expires_at` is its end when that is an integer.
+pub struct StoredReceiver {
+    pub bson_type: Seq<char>,
+    pub member_is_text: bool,
+    pub epoch_is_integer: bool,
+    pub expires_at: Option<int>,
+    pub same_runtime: bool,
+}
+
+pub open spec fn receiver_has(form: ReceiverForm, receiver: StoredReceiver) -> bool {
+    match form {
+        ReceiverForm::Object => receiver.bson_type == "object"@,
+        ReceiverForm::MemberText => receiver.member_is_text,
+        ReceiverForm::EpochInteger => receiver.epoch_is_integer,
+        ReceiverForm::ExpiryInteger => receiver.expires_at is Some,
+    }
+}
+
+pub open spec fn receiver_replaced(plan: TakeoverPlan, receiver: StoredReceiver, now: int) -> bool {
+    receiver.bson_type == plan.absent_types@[0]@ || receiver.bson_type == plan.absent_types@[1]@ || (
+        receiver_has(plan.forms@[0], receiver) && receiver_has(plan.forms@[1], receiver)
+        && receiver_has(plan.forms@[2], receiver) && receiver_has(plan.forms@[3], receiver)
+        && (!receiver.same_runtime || server_time_passes(
+            ServerTimeTest { refuse_unreadable: false, operator: plan.ended_operator },
+            Some(receiver.expires_at->Some_0), now,
+        ))
+    )
+}
+
+pub open spec fn takeover_rule(plan: TakeoverPlan) -> bool {
+    forall |receiver: StoredReceiver, now: int| #[trigger] receiver_replaced(plan, receiver, now) <==> (
+        receiver.bson_type == "missing"@ || receiver.bson_type == "null"@ || (
+            receiver.bson_type == "object"@ && receiver.member_is_text && receiver.epoch_is_integer
+            && (receiver.expires_at matches Some(end) && (end < now + 1 || !receiver.same_runtime))
+        )
+    )
+}
+
+/// The stored credential. A field without a readable value is `None`.
+pub struct StoredDelivery {
+    pub pending: bool,
+    pub source: Option<Seq<char>>,
+    pub debts: nat,
+    pub issued_at: Option<int>,
+    pub expires_at: Option<int>,
+    pub generation_floor: Option<int>,
+    pub grant_floor: Option<int>,
+    pub generation: Option<int>,
+    pub maintenance_until: Option<int>,
+}
+
+pub open spec fn or_else(value: Option<int>, other: int) -> int {
+    match value {
+        Some(value) => value,
+        None => other,
+    }
+}
+
+/// A time that cannot be read counts as now.
+pub open spec fn reason_holds(reason: DeliveryReason, row: StoredDelivery, now: int) -> bool {
+    match reason {
+        DeliveryReason::RevokeDebt => row.debts > 0,
+        DeliveryReason::IssuedBefore { age_ms } => or_else(row.issued_at, now) <= now - age_ms,
+        DeliveryReason::ExpiresWithin { margin_ms } => or_else(row.expires_at, now) <= now + margin_ms,
+        DeliveryReason::GenerationFloor =>
+            or_else(row.generation_floor, or_else(row.grant_floor, 0)) >= or_else(row.generation, 1),
+    }
+}
+
+pub open spec fn delivery_due(plan: DeliveryPlan, row: StoredDelivery, now: int) -> bool {
+    let source = match row.source {
+        Some(source) => source,
+        None => plan.default_source@,
+    };
+    or_else(row.maintenance_until, 0) <= now && (row.pending || (
+        (source == plan.managed_sources@[0]@ || source == plan.managed_sources@[1]@)
+        && (reason_holds(plan.reasons@[0], row, now) || reason_holds(plan.reasons@[1], row, now)
+            || reason_holds(plan.reasons@[2], row, now) || reason_holds(plan.reasons@[3], row, now))
+    ))
+}
+
+pub open spec fn credential_is_managed(row: StoredDelivery) -> bool {
+    row.source matches Some(source) ==> source == "managed"@ || source == "managed_connection"@
+}
+
+pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan: DeliveryPlan) -> bool {
+    forall |row: StoredDelivery, now: int| #[trigger] delivery_due(plan, row, now) <==> {
+        let floor = if row.generation_floor is Some { row.generation_floor } else { row.grant_floor };
+        &&& (row.maintenance_until matches Some(until) ==> until <= now)
+        &&& (row.maintenance_until is None ==> now >= 0)
+        &&& (row.pending || (credential_is_managed(row) && (
+            row.debts != 0
+            || now - or_else(row.issued_at, now) >= rotation_age_ms
+            || or_else(row.expires_at, now) - now <= expiry_margin_ms
+            || or_else(row.generation, 1) <= or_else(floor, 0)
+        )))
+    }
+}
 }

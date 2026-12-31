@@ -13,7 +13,7 @@ pub mod rules;
 pub use rules::ACTIVE_RECEIVER_GRANT_MS;
 use rules::{
     receiver_epoch, receiver_revision_fields, receiver_write, renew_readback_proves_applied,
-    renewal_deadline, ReceiverEpoch, ReceiverRenewal, ReceiverWrite,
+    renewal_deadline, ReceiverEpoch, ReceiverRenewal, ReceiverWrite, RenewalFailure,
 };
 
 #[derive(Debug, serde::Deserialize)]
@@ -25,7 +25,7 @@ pub struct ActiveCredentialReceiverGrant {
 }
 
 /// Extend the existing grant. Read back an uncertain write through the caller's majority reader.
-// formal: core — Prove the original same-epoch extension. | MongoDB driver and live grant | Keep statement order, same-fence readback and separate definitive refusal. Also decided by work_schema::active_receiver_renewal::rules::receiver_write, work_schema::active_receiver_renewal::rules::renew_readback_proves_applied. | work_schema::active_receiver_renewal::rules::renewal_deadline
+// formal: core — Prove the original same-epoch extension. | MongoDB driver and live grant | Keep statement order and same-fence readback. Also decided by work_schema::active_receiver_renewal::rules::receiver_write, work_schema::active_receiver_renewal::rules::renew_readback_proves_applied. | work_schema::active_receiver_renewal::rules::renewal_deadline
 pub async fn renew_active_receiver<F>(
     rows: &Collection<Document>,
     filter: Option<Document>,
@@ -43,12 +43,7 @@ where
     };
     let requested = renewal_deadline(incumbent.server_now_ms).ok_or(SandboxStoreError::Conflict)?;
     let write = rows.update_one(filter, renewal_update(requested)).await;
-    let observed = match write {
-        Ok(result) => ReceiverWrite::Matched(result.matched_count),
-        Err(error) if refused(&error) => ReceiverWrite::Refused,
-        Err(_) => ReceiverWrite::Uncertain,
-    };
-    match receiver_write(observed) {
+    match renewal_after(write.map(|result| result.matched_count)) {
         ReceiverRenewal::Applied => Ok(Some(ActiveCredentialReceiverGrant {
             owner_epoch: epoch,
             write_fence: incumbent.write_fence,
@@ -130,15 +125,17 @@ pub fn live_receiver_filter(
     Ok(Some(filter))
 }
 
-/// A definitive failure, reported as a loss without a readback. Any other
-/// error is ambiguous. Reporting a loss for a write that did apply is safe;
-/// only an extension proved applied is reported as one.
-// formal: core — Classify the original definitive MongoDB write failures. | MongoDB error variants | Use the driver class to select the previously proved lost or readback action. | work_schema::active_receiver_renewal::rules::receiver_write
-fn refused(error: &mongodb::error::Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(_))
-            | ErrorKind::Command(_)
-            | ErrorKind::ServerSelection { .. }
-    )
+/// Reporting a loss for a write that did apply is safe. Only an extension proved applied is
+/// reported as one.
+// formal: core — Decide a renewal by its matched count or by the driver's class of its error. | MongoDB error variants | Name the class of the error for the rule. | work_schema::active_receiver_renewal::rules::receiver_write
+pub fn renewal_after(write: mongodb::error::Result<u64>) -> ReceiverRenewal {
+    receiver_write(match write {
+        Ok(matched) => ReceiverWrite::Matched(matched),
+        Err(error) => ReceiverWrite::Failed(match error.kind.as_ref() {
+            ErrorKind::Write(WriteFailure::WriteError(_)) => RenewalFailure::WriteError,
+            ErrorKind::Command(_) => RenewalFailure::CommandError,
+            ErrorKind::ServerSelection { .. } => RenewalFailure::NoServerSelected,
+            _ => RenewalFailure::Other,
+        }),
+    })
 }

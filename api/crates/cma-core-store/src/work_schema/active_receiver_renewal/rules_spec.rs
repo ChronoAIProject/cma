@@ -14,7 +14,8 @@ pub open spec fn receiver_deadline_rule(server_now: i64, deadline: Option<i64>) 
 
 pub open spec fn receiver_write_rule(write: ReceiverWrite, renewal: ReceiverRenewal) -> bool {
     &&& (renewal is Applied <==> write matches ReceiverWrite::Matched(1))
-    &&& (renewal is ReadBack <==> write is Uncertain)
+    &&& (renewal is ReadBack <==> (write matches ReceiverWrite::Failed(failure)
+        && !(failure is WriteError || failure is CommandError || failure is NoServerSelected)))
 }
 
 pub open spec fn receiver_readback_rule(
