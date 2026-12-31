@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -101,1 +101,1 @@
+-            hold: Some("mixed_runtime_incarnations"),
++            hold: Some("logical_runtime_missing"),

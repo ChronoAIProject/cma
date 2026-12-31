@@ -1,3 +1,5 @@
+use crate::measured_completeness_rules::optional_measured_text_rule;
+
 verus! {
 pub open spec fn measured_prepare_elapsed(now: u64, lookback: u64) -> int {
     if now < lookback { 0 } else { now as int - lookback as int }
@@ -22,6 +24,52 @@ pub open spec fn measured_prepare_minute_rule(
         None => wanted >= closed_before,
         Some(read) => read.minute as int == wanted && wanted < closed_before && read.replay == replay_available,
     }
+}
+
+pub open spec fn measured_prepare_binding_header_rule(
+    stored: &MeasuredStoredBinding<'_>,
+    decoded: &MeasuredDecodedBinding<'_>,
+    accepted: bool,
+) -> bool {
+    accepted == (
+        optional_measured_text_rule(stored.id, Some(decoded.id), true)
+        && decoded.revision <= i64::MAX as u64
+        && stored.revision == Some(decoded.revision as i64)
+        && optional_measured_text_rule(stored.physical_key, Some(decoded.physical_key), true)
+    )
+}
+
+pub open spec fn measured_prepare_runtime_merge_rule(
+    existing: (Option<&str>, Option<u64>), incoming: (Option<&str>, Option<u64>),
+    plan: MeasuredResourceMerge,
+) -> bool {
+    let same_id = optional_measured_text_rule(existing.0, incoming.0, true);
+    let conflict = existing.0.is_some() && !(same_id && existing.1 == incoming.1);
+    let expected = if conflict {
+        Some("mixed_runtime_incarnations")
+    } else if incoming.0.is_none() || incoming.1.is_none() {
+        Some("logical_runtime_missing")
+    } else {
+        None
+    };
+    plan.use_incoming == !conflict && optional_measured_text_rule(plan.hold, expected, true)
+}
+
+pub open spec fn measured_prepare_home_merge_rule(
+    existing: (Option<&str>, Option<&str>), incoming: (Option<&str>, Option<&str>),
+    plan: MeasuredResourceMerge,
+) -> bool {
+    let same_id = optional_measured_text_rule(existing.0, incoming.0, true);
+    let same_generation = optional_measured_text_rule(existing.1, incoming.1, true);
+    let conflict = existing.0.is_some() && !(same_id && same_generation);
+    let expected = if conflict {
+        Some("mixed_home_incarnations")
+    } else if incoming.0.is_none() || incoming.1.is_none() {
+        Some("logical_home_missing")
+    } else {
+        None
+    };
+    plan.use_incoming == !conflict && optional_measured_text_rule(plan.hold, expected, true)
 }
 
 }

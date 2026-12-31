@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -64,1 +64,1 @@
+-    let conflict = existing.0.is_some() && !(same_id && same_generation);
++    let conflict = existing.0.is_some() && !same_id;

@@ -19,4 +19,39 @@ pub fn replay_respects_both_floors_and_the_forward_cursor() {
         && open.is_none());
 }
 
+
+pub fn stored_binding_checks_its_actual_key_and_signed_revision() {
+    proof { reveal_strlit("physical"); reveal_strlit("foreign"); }
+    let decoded = MeasuredDecodedBinding { id: "binding", revision: i64::MAX as u64, physical_key: "physical" };
+    let mut stored = MeasuredStoredBinding { id: Some("binding"), revision: Some(i64::MAX), physical_key: Some("physical") };
+    let correct = measured_prepare_binding_header(&stored, &decoded);
+    stored.physical_key = Some("foreign");
+    let different = measured_prepare_binding_header(&stored, &decoded);
+    let too_high = MeasuredDecodedBinding { id: "binding", revision: i64::MAX as u64 + 1, physical_key: "physical" };
+    stored.physical_key = Some("physical");
+    stored.revision = None;
+    let missing = measured_prepare_binding_header(&stored, &too_high);
+    assert(correct && !different && !missing); // checks measured_prepare_binding_header_rule as measured_prepare_binding_header with measured_prepare_rules::stored_binding_checks_its_actual_key_and_signed_revision in measured_prepare_boundary::binding_header_requires_exact_fields_and_signed_revision
+}
+
+pub fn a_mixed_runtime_overrides_a_missing_runtime() {
+    proof { reveal_strlit("mixed_runtime_incarnations"); reveal_strlit("logical_runtime_missing"); }
+    let mixed = measured_prepare_runtime_merge((Some("runtime"), Some(4)), (None, None));
+    let missing = measured_prepare_runtime_merge((None, None), (Some("runtime"), None));
+    let same = measured_prepare_runtime_merge((Some("runtime"), Some(4)), (Some("runtime"), Some(4)));
+    assert(!mixed.use_incoming && (mixed.hold matches Some(reason) && reason@ == "mixed_runtime_incarnations"@) // checks measured_prepare_runtime_merge_rule as measured_prepare_runtime_merge with measured_prepare_rules::a_mixed_runtime_overrides_a_missing_runtime in measured_prepare_boundary::runtime_preserves_incarnation_and_hold_order
+        && missing.use_incoming && (missing.hold matches Some(reason) && reason@ == "logical_runtime_missing"@)
+        && same.use_incoming && same.hold.is_none());
+}
+
+pub fn a_home_with_a_new_generation_cannot_replace_the_retained_home() {
+    proof { reveal_strlit("generation-1"); reveal_strlit("generation-2"); reveal_strlit("mixed_home_incarnations"); reveal_strlit("logical_home_missing"); }
+    let mixed = measured_prepare_home_merge((Some("home"), Some("generation-1")), (Some("home"), Some("generation-2")));
+    let missing = measured_prepare_home_merge((None, None), (Some("home"), None));
+    let same = measured_prepare_home_merge((Some("home"), Some("generation-1")), (Some("home"), Some("generation-1")));
+    assert(!mixed.use_incoming && (mixed.hold matches Some(reason) && reason@ == "mixed_home_incarnations"@) // checks measured_prepare_home_merge_rule as measured_prepare_home_merge with measured_prepare_rules::a_home_with_a_new_generation_cannot_replace_the_retained_home in measured_prepare_boundary::home_requires_the_original_generation
+        && missing.use_incoming && (missing.hold matches Some(reason) && reason@ == "logical_home_missing"@)
+        && same.use_incoming && same.hold.is_none());
+}
+
 }

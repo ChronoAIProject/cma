@@ -1,4 +1,8 @@
-//! The closed-minute and replay coordinates for measured snapshot preparation.
+//! The rules for measured snapshot preparation.
+use crate::{
+    measured_completeness_rules::optional_measured_text, report_view_finish_rules::signed_count,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -42,4 +46,93 @@ pub fn measured_prepare_minute(
         return None;
     }
     Some(MeasuredPrepareMinute { minute, replay })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredStoredBinding<'a> {
+    pub id: Option<&'a str>,
+    pub revision: Option<i64>,
+    pub physical_key: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredDecodedBinding<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+    pub physical_key: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures measured_prepare_binding_header_rule(stored, decoded, accepted)
+))]
+pub fn measured_prepare_binding_header(
+    stored: &MeasuredStoredBinding<'_>,
+    decoded: &MeasuredDecodedBinding<'_>,
+) -> bool {
+    if !optional_measured_text(stored.id, Some(decoded.id)) {
+        return false;
+    }
+    let Some(revision) = signed_count(decoded.revision) else {
+        return false;
+    };
+    stored.revision == Some(revision)
+        && optional_measured_text(stored.physical_key, Some(decoded.physical_key))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeasuredResourceMerge {
+    pub use_incoming: bool,
+    pub hold: Option<&'static str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures measured_prepare_runtime_merge_rule(existing, incoming, plan)
+))]
+pub fn measured_prepare_runtime_merge(
+    existing: (Option<&str>, Option<u64>),
+    incoming: (Option<&str>, Option<u64>),
+) -> MeasuredResourceMerge {
+    if existing.0.is_some()
+        && (!optional_measured_text(existing.0, incoming.0) || existing.1 != incoming.1)
+    {
+        return MeasuredResourceMerge {
+            use_incoming: false,
+            hold: Some("mixed_runtime_incarnations"),
+        };
+    }
+    MeasuredResourceMerge {
+        use_incoming: true,
+        hold: if incoming.0.is_none() || incoming.1.is_none() {
+            Some("logical_runtime_missing")
+        } else {
+            None
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures measured_prepare_home_merge_rule(existing, incoming, plan)
+))]
+pub fn measured_prepare_home_merge(
+    existing: (Option<&str>, Option<&str>),
+    incoming: (Option<&str>, Option<&str>),
+) -> MeasuredResourceMerge {
+    if existing.0.is_some()
+        && (!optional_measured_text(existing.0, incoming.0)
+            || !optional_measured_text(existing.1, incoming.1))
+    {
+        return MeasuredResourceMerge {
+            use_incoming: false,
+            hold: Some("mixed_home_incarnations"),
+        };
+    }
+    MeasuredResourceMerge {
+        use_incoming: true,
+        hold: if incoming.0.is_none() || incoming.1.is_none() {
+            Some("logical_home_missing")
+        } else {
+            None
+        },
+    }
 }

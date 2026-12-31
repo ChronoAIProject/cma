@@ -1,6 +1,9 @@
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
-use cma_usage::measured_prepare_rules::measured_prepare_minute;
+use cma_usage::measured_prepare_rules::{
+    measured_prepare_binding_header, measured_prepare_home_merge, measured_prepare_minute,
+    measured_prepare_runtime_merge, MeasuredDecodedBinding, MeasuredStoredBinding,
+};
 use cma_usage::measured_replay::{
     read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
     PreviousMeasuredEvidence,
@@ -346,10 +349,18 @@ impl CaptureStore {
             .map_err(unavailable)?
         {
             let binding: Binding = decode(&row)?;
-            if row.get_str("_id").ok() != Some(&binding.id)
-                || row.get_i64("revision").ok() != Some(number(binding.revision)?)
-                || row.get_str("physical_key").ok() != Some(binding.physical_key().as_str())
-            {
+            if !measured_prepare_binding_header(
+                &MeasuredStoredBinding {
+                    id: row.get_str("_id").ok(),
+                    revision: row.get_i64("revision").ok(),
+                    physical_key: row.get_str("physical_key").ok(),
+                },
+                &MeasuredDecodedBinding {
+                    id: &binding.id,
+                    revision: binding.revision,
+                    physical_key: &binding.physical_key(),
+                },
+            ) {
                 return Err(corrupt());
             }
             result.insert(binding.id.clone(), binding);
@@ -361,33 +372,35 @@ impl CaptureStore {
     }
 }
 
+// formal: core — Apply Usage's projected runtime coordinate and optional hold. | cma_usage::measured_prepare_rules::measured_prepare_runtime_merge
 fn merge_runtime(
     target: &mut ResourceSnapshot,
     source: &ResourceSnapshot,
     hold: &mut Option<String>,
 ) {
-    if source.runtime_id.is_none() || source.runtime_generation.is_none() {
-        *hold = Some("logical_runtime_missing".into());
+    let plan = measured_prepare_runtime_merge(
+        (target.runtime_id.as_deref(), target.runtime_generation),
+        (source.runtime_id.as_deref(), source.runtime_generation),
+    );
+    if let Some(reason) = plan.hold {
+        *hold = Some(reason.into());
     }
-    if target.runtime_id.is_some()
-        && (target.runtime_id != source.runtime_id
-            || target.runtime_generation != source.runtime_generation)
-    {
-        *hold = Some("mixed_runtime_incarnations".into());
-    } else {
+    if plan.use_incoming {
         target.runtime_id = source.runtime_id.clone();
         target.runtime_generation = source.runtime_generation;
     }
 }
+
+// formal: core — Apply Usage's projected Home coordinate and optional hold. | cma_usage::measured_prepare_rules::measured_prepare_home_merge
 fn merge_home(target: &mut ResourceSnapshot, source: &ResourceSnapshot, hold: &mut Option<String>) {
-    if source.home_id.is_none() || source.home_generation.is_none() {
-        *hold = Some("logical_home_missing".into());
+    let plan = measured_prepare_home_merge(
+        (target.home_id.as_deref(), target.home_generation.as_deref()),
+        (source.home_id.as_deref(), source.home_generation.as_deref()),
+    );
+    if let Some(reason) = plan.hold {
+        *hold = Some(reason.into());
     }
-    if target.home_id.is_some()
-        && (target.home_id != source.home_id || target.home_generation != source.home_generation)
-    {
-        *hold = Some("mixed_home_incarnations".into());
-    } else {
+    if plan.use_incoming {
         target.home_id = source.home_id.clone();
         target.home_generation = source.home_generation.clone();
     }

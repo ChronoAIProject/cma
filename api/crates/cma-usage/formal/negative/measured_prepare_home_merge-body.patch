@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -123,1 +123,1 @@
+-            || !optional_measured_text(existing.1, incoming.1))
++            || !optional_measured_text(existing.1, existing.1))
