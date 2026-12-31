@@ -1,6 +1,7 @@
 //! What one worker publication wrote, read back at the time of its unknown commit.
 use super::{
     admission_records::{collections, Rows},
+    agent_reuse_history::legacy_row,
     control_lineage::parents,
     history_log::{damage, quarantined, HistoryLog},
     mongo_peer::Peer,
@@ -69,7 +70,7 @@ fn earlier() -> Vec<AgentLogEntry> {
 }
 
 fn agent_row(agent: &Agent) -> Document {
-    doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()}
+    legacy_row(agent)
 }
 
 fn sandbox_row(sandbox: &Sandbox) -> Document {

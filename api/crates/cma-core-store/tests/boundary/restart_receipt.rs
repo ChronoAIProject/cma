@@ -1,5 +1,6 @@
 //! The recorded connection and the published log of a finished restart, with real rows and Opens.
 use super::{
+    agent_reuse_history::legacy_row,
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     startup_open_codec,
@@ -148,7 +149,7 @@ struct Rows {
 
 impl Rows {
     fn new(agent: &Agent, connection: Option<Bson>) -> Self {
-        let mut row = doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()};
+        let mut row = legacy_row(agent);
         if let Some(connection) = connection {
             row.insert(CONNECTION_FIELD, connection);
         }

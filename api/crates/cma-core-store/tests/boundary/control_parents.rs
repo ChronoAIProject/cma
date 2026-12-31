@@ -1,5 +1,6 @@
 //! The parents of an Agent control: what is read, when a Stop may run and what each write names.
 use super::{
+    agent_reuse_history::legacy_row,
     control_lineage::{lease, parents},
     mongo_peer::{found, Peer},
     retained_decisions, startup_open_codec,
@@ -49,7 +50,7 @@ pub(super) const READERS: LineageReaders = LineageReaders {
 pub(super) fn rows(agent: &Agent, sandbox: &Sandbox) -> [Option<Document>; 4] {
     let (worktree, workspace) = parents();
     [
-        Some(doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()}),
+        Some(legacy_row(agent)),
         Some(worktree_document(&worktree).unwrap()),
         Some(workspace_document(&workspace).unwrap()),
         Some(doc! {"_id": sandbox.id.as_str(), "record": record_bson(sandbox).unwrap()}),

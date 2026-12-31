@@ -138,7 +138,8 @@ impl Case {
     /// The rows of an Agent whose log has no segments.
     fn legacy(&self) -> Vec<(&'static str, Document)> {
         let mut row = doc! {
-            "_id": self.agent.id.as_str(), "record": record_bson(&self.agent).unwrap(),
+            "_id": self.agent.id.as_str(), "document_schema_version": 1_i64,
+            "record": record_bson(&self.agent).unwrap(),
         };
         if self.agent.status == AgentStatus::Starting {
             row.insert("op_lease", lease("start_agent", 3));
