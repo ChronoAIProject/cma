@@ -1,5 +1,21 @@
 verus! {
 
+pub open spec fn subject_fencing_projection_rule(
+    incarnation: &str, revision: u64, generation: u64,
+    lease: Option<(&str, Option<(u64, u32)>)>, has_tokens: bool, facts: SubjectFencing,
+) -> bool {
+    &&& facts.incarnation_has_text == cma_types::resource_access::has_non_whitespace(incarnation@)
+    &&& facts.revision == revision
+    &&& facts.token_generation == generation
+    &&& (match facts.refresh_lease {
+        None => lease is None,
+        Some(selected) => lease matches Some((holder, since_epoch)) &&
+            selected.holder_has_text == cma_types::resource_access::has_non_whitespace(holder@) &&
+            selected.after_epoch == (since_epoch is Some && since_epoch->Some_0 != (0u64, 0u32)) &&
+            selected.has_tokens == has_tokens,
+    })
+}
+
 pub open spec fn malformed_record_error(error: StoreError, detail: &str) -> bool {
     match error {
         StoreError::Malformed(message) => message@ =~= detail@,

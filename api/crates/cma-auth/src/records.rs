@@ -6,7 +6,7 @@ use layer2_core::{Authorization, StoreError, SubjectId};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroize;
 
-use super::fencing::{RefreshLeaseFacts, SubjectFencing};
+use super::fencing::{observe_subject_fencing, SubjectFencing};
 use super::profile::Profile;
 
 pub use super::fencing::next_auth_counter;
@@ -140,17 +140,22 @@ impl SubjectAuthState {
         self.fencing().validate_replacement(expected_revision)
     }
 
-    // formal: open — Preserve each fencing field while converting the incarnation, lease holder and stored time. | normalize_subject_fencing
+    // formal: core — Project the stored lease's clock reading and apply the proved fencing observation. | fencing::observe_subject_fencing
     fn fencing(&self) -> SubjectFencing {
-        SubjectFencing {
-            incarnation_has_text: !self.incarnation.trim().is_empty(),
-            revision: self.revision,
-            token_generation: self.token_generation,
-            refresh_lease: self.refresh_lease.as_ref().map(|lease| RefreshLeaseFacts {
-                holder_has_text: !lease.holder.trim().is_empty(),
-                after_epoch: lease.expires_at > SystemTime::UNIX_EPOCH,
-                has_tokens: self.tokens.is_some(),
-            }),
-        }
+        let lease = self.refresh_lease.as_ref().map(|lease| {
+            let since_epoch = lease
+                .expires_at
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()
+                .map(|duration| (duration.as_secs(), duration.subsec_nanos()));
+            (lease.holder.as_str(), since_epoch)
+        });
+        observe_subject_fencing(
+            &self.incarnation,
+            self.revision,
+            self.token_generation,
+            lease,
+            self.tokens.is_some(),
+        )
     }
 }

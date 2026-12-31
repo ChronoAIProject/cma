@@ -1,6 +1,6 @@
-use cma_auth::custody_rules::*;
+use cma_auth::{custody_rules::*, fencing::observe_subject_fencing};
 use cma_types::StoreError;
-use vstd::prelude::*
+use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -27,6 +27,24 @@ pub fn check_bearer_clock(observed: Option<Result<(u64, u32), u64>>) {
     let expiry = observe_bearer_clock::<u64>(Some(Ok((17, 3))));
     let prior = observe_bearer_clock(Some(Err(7u64)));
     assert((actual matches Ok(Some(expiry)) ==> observed == Some(Ok(expiry))) && absent == Ok(None) && expiry == Ok(Some((17, 3))) && (prior matches Err(StoreError::Malformed(message)) && message@ == "API bearer custody identity is invalid"@)); // checks bearer_clock_observation_rule with bearer_projection_client::check_bearer_clock in bearer_projection::bearer_clock_preserves_absence_and_rejects_pre_epoch
+}
+
+pub fn check_subject_fencing_projection(incarnation: &str, revision: u64, generation: u64) {
+    let actual = observe_subject_fencing(incarnation, revision, generation, None, false);
+    let live = observe_subject_fencing("id", 11, 7, Some(("holder", Some((0, 1)))), true);
+    let epoch = observe_subject_fencing("id", 11, 7, Some(("holder", Some((0, 0)))), true);
+    let prior = observe_subject_fencing("id", 11, 7, Some(("holder", None)), false);
+    let blank = observe_subject_fencing(" ", 11, 7, Some(("", Some((1, 0)))), false);
+    proof {
+        reveal_strlit("id");
+        reveal_strlit("holder");
+        reveal_strlit(" ");
+        reveal_strlit("");
+        assert("id"@[0] == 'i' && !'i'.is_whitespace());
+        assert("holder"@[0] == 'h' && !'h'.is_whitespace());
+        assert(" "@.len() == 1 && " "@[0] == ' ' && ' '.is_whitespace());
+    }
+    assert(actual.revision == revision && actual.token_generation == generation && actual.refresh_lease is None && live.incarnation_has_text && live.revision == 11 && live.token_generation == 7 && (live.refresh_lease matches Some(lease) && lease.holder_has_text && lease.after_epoch && lease.has_tokens) && (epoch.refresh_lease matches Some(lease) && !lease.after_epoch) && (prior.refresh_lease matches Some(lease) && !lease.after_epoch && !lease.has_tokens) && !blank.incarnation_has_text && (blank.refresh_lease matches Some(lease) && !lease.holder_has_text && lease.after_epoch && !lease.has_tokens)); // checks subject_fencing_projection_rule with bearer_projection_client::check_subject_fencing_projection in bearer_projection::subject_fencing_keeps_counters_lease_and_epoch_boundary
 }
 
 }

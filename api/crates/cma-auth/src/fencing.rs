@@ -24,6 +24,33 @@ pub struct SubjectFencing {
     pub refresh_lease: Option<RefreshLeaseFacts>,
 }
 
+// Rule — Preserve the retained counters and lease, checking the exact incarnation, holder and epoch observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(facts =>
+    ensures subject_fencing_projection_rule(incarnation, revision, token_generation, lease, has_tokens, facts),
+))]
+pub fn observe_subject_fencing(
+    incarnation: &str,
+    revision: u64,
+    token_generation: u64,
+    lease: Option<(&str, Option<(u64, u32)>)>,
+    has_tokens: bool,
+) -> SubjectFencing {
+    let refresh_lease = match lease {
+        Some((holder, since_epoch)) => Some(RefreshLeaseFacts {
+            holder_has_text: cma_types::nonblank(holder),
+            after_epoch: matches!(since_epoch, Some((seconds, nanos)) if seconds > 0 || nanos > 0),
+            has_tokens,
+        }),
+        None => None,
+    };
+    SubjectFencing {
+        incarnation_has_text: cma_types::nonblank(incarnation),
+        revision,
+        token_generation,
+        refresh_lease,
+    }
+}
+
 impl SubjectFencing {
     // Rule — Accept only an identified incarnation with positive, ordered, representable counters and valid refresh custody.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_fencing_rule(self, result)))]

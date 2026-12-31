@@ -26,3 +26,26 @@ fn bearer_clock_preserves_absence_and_rejects_pre_epoch() {
         Err(StoreError::Malformed(detail)) if detail == "API bearer custody identity is invalid"
     ));
 }
+
+#[test]
+fn subject_fencing_keeps_counters_lease_and_epoch_boundary() {
+    use cma_auth::fencing::observe_subject_fencing;
+
+    let no_lease = observe_subject_fencing("id", 11, 7, None, true);
+    assert!(no_lease.incarnation_has_text);
+    assert_eq!((no_lease.revision, no_lease.token_generation), (11, 7));
+    assert!(no_lease.refresh_lease.is_none());
+    for (since_epoch, after_epoch) in [
+        (None, false),
+        (Some((0, 0)), false),
+        (Some((0, 1)), true),
+        (Some((1, 0)), true),
+    ] {
+        let facts = observe_subject_fencing(" \u{2003}", 11, 7, Some(("holder", since_epoch)), false);
+        assert!(!facts.incarnation_has_text);
+        let lease = facts.refresh_lease.expect("original lease");
+        assert!(lease.holder_has_text);
+        assert_eq!(lease.after_epoch, after_epoch);
+        assert!(!lease.has_tokens);
+    }
+}

@@ -1679,6 +1679,7 @@ items = [
     "fencing::SubjectFencing::validate",
     "fencing::SubjectFencing::validate_replacement",
     "fencing::next_auth_counter",
+    "fencing::observe_subject_fencing",
     "login_callback_rules",
     "login_callback_rules::select_callback_code",
     "login_callback_rules::CallbackCode",

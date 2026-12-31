@@ -1,0 +1,6 @@
+--- a/src/fencing_spec.rs
++++ b/src/fencing_spec.rs
+@@ -8,3 +8,2 @@
+     &&& facts.revision == revision
+-    &&& facts.token_generation == generation
+     &&& (match facts.refresh_lease {

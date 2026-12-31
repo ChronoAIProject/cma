@@ -1,0 +1,7 @@
+--- a/src/fencing.rs
++++ b/src/fencing.rs
+@@ -40,3 +40,3 @@
+             holder_has_text: cma_types::nonblank(holder),
+-            after_epoch: matches!(since_epoch, Some((seconds, nanos)) if seconds > 0 || nanos > 0),
++            after_epoch: since_epoch.is_some(),
+             has_tokens,
