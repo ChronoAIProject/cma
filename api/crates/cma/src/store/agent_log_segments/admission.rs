@@ -3,8 +3,8 @@
 use super::transaction_scope::TransactionScope;
 use crate::store::{
     agent_admission::{
-        attribution, classify_agent_insert, initial_integrity::initial_integrity, next_workspace,
-        trigger_protocol, ApplyError,
+        attribution, classify_agent_insert, classify_log_insert,
+        initial_integrity::initial_integrity, next_workspace, trigger_protocol, ApplyError,
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
     sandbox_events::append_in_transaction,
@@ -17,8 +17,9 @@ use cma_core_store::{
 };
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
-    AgentOrigin, SandboxEventKind,
+    AgentOrigin, SandboxEventKind, SandboxReviveCause,
 };
+use mongodb::bson::doc;
 pub(in crate::store) mod first_message;
 mod history;
 mod parent;
