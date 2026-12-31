@@ -8,11 +8,11 @@ pub fn check_nyxid_requestable_credential(value: &str) {
     assert(absent is LookupOwner); // checks nyxid_requestable_credential_result with check_nyxid_requestable_credential in owner_authority_selects_the_exact_catalog_credential
 
     let supplied = nyxid_requestable_credential(Some("presented-authority"));
-    assert(supplied is Presented && supplied->Presented_0@ == "presented-authority"@);
+    assert(supplied is Presented && supplied->value@ == "presented-authority"@);
     let empty = nyxid_requestable_credential(Some(""));
-    assert(empty is Presented && empty->Presented_0@ == ""@);
+    assert(empty is Presented && empty->value@ == ""@);
     let unchanged = nyxid_requestable_credential(Some(value));
-    assert(unchanged is Presented && unchanged->Presented_0@ == value@);
+    assert(unchanged is Presented && unchanged->value@ == value@);
 }
 
 pub fn check_nyxid_requestable_feed(status: u16) {

@@ -20,7 +20,7 @@ impl NyxidTransport<'_> {
         let retained;
         let credential =
             match nyxid_requestable_credential(presented.map(AuthoringCredential::value)) {
-                NyxidRequestableCredential::Presented(value) => value,
+                NyxidRequestableCredential::Presented { value } => value,
                 NyxidRequestableCredential::LookupOwner => {
                     retained = lookup_owner_credential.await?;
                     expose(&retained)
