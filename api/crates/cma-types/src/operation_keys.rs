@@ -233,7 +233,7 @@ impl DerivedOpKey {
         Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
 
-    // Projection — Borrow the complete stored operation key.
+    // Rule — Borrow the complete stored operation key.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_key(key_value(self), r)))]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -241,7 +241,7 @@ impl DerivedOpKey {
 }
 
 impl fmt::Display for DerivedOpKey {
-    // formal: no decision — Display the complete key unchanged.
+    // formal: core — Display the complete key unchanged. | operation_keys::DerivedOpKey::as_str
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
