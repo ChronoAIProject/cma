@@ -2621,4 +2621,14 @@ pub fn check_activity_reusable_batch(batch: u32, result: u32) {
     assert(stale is None && missing is None && exact == Some((17, 23)));
 }
 
+pub fn check_marketplace_list_collections(kind: cma_platform::profiles::MarketplaceKind) {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    let chosen = marketplace_list_collections(Some(kind));
+    assert(chosen@[0] == Some(kind) && chosen@[1] is None && chosen@[2] is None); // checks marketplace_list_collections_rule with check_marketplace_list_collections in marketplace_list_selects_only_the_requested_collection
+    let sandbox = marketplace_list_collections(Some(Sandbox));
+    assert(sandbox@[0] == Some(Sandbox) && sandbox@[0] != Some(Agent) && sandbox@[1] is None);
+    let all = marketplace_list_collections(None);
+    assert(all@[0] == Some(Agent) && all@[1] == Some(Workspace) && all@[2] == Some(Sandbox));
+}
+
 }

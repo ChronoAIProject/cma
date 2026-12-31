@@ -123,6 +123,7 @@ async fn query_collection<B: MarketplaceReadBackend>(
         .collect()
 }
 
+// formal: core — Decode the requested page, then query only the proved ordered collection plan. | rules::marketplace_list_collections
 pub(super) async fn list_marketplace<B: MarketplaceReadBackend>(
     store: &B,
     query: &MarketplaceQuery,
@@ -132,22 +133,19 @@ pub(super) async fn list_marketplace<B: MarketplaceReadBackend>(
     }
     let cursor = query.cursor.as_deref().map(decode_cursor).transpose()?;
     let mut rows = Vec::new();
-    for kind in [
-        MarketplaceKind::Agent,
-        MarketplaceKind::Workspace,
-        MarketplaceKind::Sandbox,
-    ] {
-        if query.kind.is_none_or(|selected| selected == kind) {
-            rows.extend(
-                query_collection(
-                    store,
-                    collections_for_kind(store, kind),
-                    query,
-                    cursor.as_ref(),
-                )
-                .await?,
-            );
-        }
+    for kind in crate::rules::marketplace_list_collections(query.kind)
+        .into_iter()
+        .flatten()
+    {
+        rows.extend(
+            query_collection(
+                store,
+                collections_for_kind(store, kind),
+                query,
+                cursor.as_ref(),
+            )
+            .await?,
+        );
     }
     rows.sort_by(|left, right| {
         right

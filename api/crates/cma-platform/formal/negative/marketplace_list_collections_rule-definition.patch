@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1671,3 +1671,3 @@
+     match selected {
+-        Some(kind) => collections@ == seq![Some(kind), None, None],
++        Some(kind) => collections@[0] == Some(kind),
+         None => collections@ == seq![Some(Agent), Some(Workspace), Some(Sandbox)],

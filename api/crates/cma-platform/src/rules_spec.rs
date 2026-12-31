@@ -1663,4 +1663,15 @@ pub open spec fn activity_reusable_batch_rule<B, R>(
     }
 }
 
+pub open spec fn marketplace_list_collections_rule(
+    selected: Option<crate::profiles::MarketplaceKind>,
+    collections: [Option<crate::profiles::MarketplaceKind>; 3],
+) -> bool {
+    use crate::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    match selected {
+        Some(kind) => collections@ == seq![Some(kind), None, None],
+        None => collections@ == seq![Some(Agent), Some(Workspace), Some(Sandbox)],
+    }
+}
+
 }

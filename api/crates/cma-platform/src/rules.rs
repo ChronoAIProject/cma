@@ -3057,3 +3057,15 @@ pub fn activity_reusable_batch<B, R>(existing: Option<(B, Option<R>)>) -> Option
         _ => None,
     }
 }
+
+/// Query the selected kind alone, or all original Profile collections in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_list_collections_rule(selected, result)))]
+pub fn marketplace_list_collections(
+    selected: Option<crate::profiles::MarketplaceKind>,
+) -> [Option<crate::profiles::MarketplaceKind>; 3] {
+    use crate::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    match selected {
+        Some(kind) => [Some(kind), None, None],
+        None => [Some(Agent), Some(Workspace), Some(Sandbox)],
+    }
+}

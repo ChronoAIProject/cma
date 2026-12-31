@@ -1751,6 +1751,7 @@ items = [
     "rules::matches_heredoc_terminator",
     "rules::marketplace_visible",
     "rules::marketplace_fork_dispatch",
+    "rules::marketplace_list_collections",
     "rules::activity_reservation_write",
     "rules::activity_deadline_live",
     "rules::activity_reusable_batch",

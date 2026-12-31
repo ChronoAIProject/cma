@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3067,3 +3067,3 @@
+     match selected {
+-        Some(kind) => [Some(kind), None, None],
++        Some(kind) => [Some(kind), Some(Agent), None],
+         None => [Some(Agent), Some(Workspace), Some(Sandbox)],

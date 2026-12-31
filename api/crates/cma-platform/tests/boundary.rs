@@ -2232,3 +2232,19 @@ fn activity_reusable_batch_requires_the_retained_live_result() {
     );
     assert_eq!(activity_reusable_batch::<&str, &str>(None), None);
 }
+
+#[test]
+fn marketplace_list_selects_only_the_requested_collection() {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    use cma_platform::rules::marketplace_list_collections;
+    for kind in [Agent, Workspace, Sandbox] {
+        assert_eq!(
+            marketplace_list_collections(Some(kind)),
+            [Some(kind), None, None]
+        );
+    }
+    assert_eq!(
+        marketplace_list_collections(None),
+        [Some(Agent), Some(Workspace), Some(Sandbox)]
+    );
+}
