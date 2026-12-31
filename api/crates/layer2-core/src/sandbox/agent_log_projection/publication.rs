@@ -1,6 +1,21 @@
 //! Whole-publication semantic planning, independent of database transport.
 use super::*;
 
+fn publication_head(agent: &Agent) -> PublicationHead<'_> {
+    PublicationHead {
+        agent: agent.id.as_str(),
+        owner: agent.owner.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        workspace: agent.workspace_id.as_str(),
+        created_at: &agent.created_at,
+        creation_key: &agent.creation_key,
+        creation_fingerprint: &agent.creation_fingerprint,
+        creation_worktree: agent.creation_worktree_id().as_str(),
+        revision: agent.revision,
+        sequence: agent.conversation.last_seq,
+    }
+}
+
 impl AgentLogProjectionState {
     /// Plan one bounded publication against a certified source state. The store
     /// separately proves source/session identity, gate authority and original
@@ -16,26 +31,15 @@ impl AgentLogProjectionState {
         entries: &[AgentLogEntry],
     ) -> Result<(Self, Vec<AgentLogEvidenceChange>), String> {
         self.validate_aggregate(current)?;
-        if entries.len() > 64
-            || current.id != next.id
-            || current.owner != next.owner
-            || current.sandbox_id != next.sandbox_id
-            || current.workspace_id != next.workspace_id
-            || current.created_at != next.created_at
-            || current.creation_key != next.creation_key
-            || current.creation_fingerprint != next.creation_fingerprint
-            || current.creation_worktree_id() != next.creation_worktree_id()
-            || next.revision < current.revision
-            || current
-                .conversation
-                .last_seq
-                .checked_add(entries.len() as u64)
-                != Some(next.conversation.last_seq)
-            || entries.first().is_some_and(|first| {
-                entries
-                    .iter()
-                    .any(|entry| entry.appended_at != first.appended_at)
-            })
+        let mut stamps = [""; MAX_PUBLICATION_ROWS];
+        for (stamp, entry) in stamps.iter_mut().zip(entries) {
+            *stamp = entry.appended_at.as_str();
+        }
+        if !valid_publication_head(
+            publication_head(current),
+            publication_head(next),
+            entries.len() as u64,
+        ) || !valid_publication_stamps(&stamps[..entries.len()])
         {
             return Err("Agent publication differs from its original source or batch".into());
         }

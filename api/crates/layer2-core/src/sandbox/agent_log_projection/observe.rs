@@ -47,14 +47,13 @@ impl AgentLogProjectionState {
                 conversation_id,
                 runtime_generation,
             } => {
-                if self.active.is_some()
-                    || conversation_id.trim().is_empty()
-                    || conversation_id.len() > 512
-                    || *runtime_generation == 0
-                    || self
-                        .latest_conversation
+                if !valid_native_open_generation(
+                    self.active.as_ref().map(|turn| turn.turn_sequence),
+                    self.latest_conversation
                         .as_ref()
-                        .is_some_and(|(_, n)| runtime_generation <= n)
+                        .map(|(_, generation)| *generation),
+                    *runtime_generation,
+                ) || !valid_retained_native_id(conversation_id)
                 {
                     return Err("Agent conversation boundary is invalid".into());
                 }
@@ -67,17 +66,28 @@ impl AgentLogProjectionState {
                 runtime_generation,
             } => {
                 self.latest_commands = None;
-                let Some((_, generation)) = self.latest_conversation.as_mut() else {
-                    return Err("Agent retirement has no native identity".into());
-                };
-                if self.active.is_some()
-                    || generation != previous_generation
-                    || previous_generation.checked_add(1) != Some(*runtime_generation)
-                {
-                    return Err("Agent retirement boundary is invalid".into());
+                match plan_native_retirement(
+                    self.active.as_ref().map(|turn| turn.turn_sequence),
+                    self.latest_conversation
+                        .as_ref()
+                        .map(|(_, current)| *current),
+                    *previous_generation,
+                    *runtime_generation,
+                ) {
+                    NativeRetirement::MissingIdentity => {
+                        return Err("Agent retirement has no native identity".into());
+                    }
+                    NativeRetirement::Refused => {
+                        return Err("Agent retirement boundary is invalid".into());
+                    }
+                    NativeRetirement::Advance { generation } => {
+                        self.latest_conversation
+                            .as_mut()
+                            .expect("validated native identity")
+                            .1 = generation;
+                        self.max_retired_generation = self.max_retired_generation.max(generation);
+                    }
                 }
-                *generation = *runtime_generation;
-                self.max_retired_generation = self.max_retired_generation.max(*runtime_generation);
             }
             kind if super::retained_work_event(
                 kind,
@@ -107,27 +117,18 @@ impl AgentLogProjectionState {
                 }
                 if *turn_sequence != entry.seq
                     || self.active.is_some()
-                    || model.as_ref().is_some_and(|model| {
-                        model.len() > 256
-                            || model.trim() != model
-                            || model.chars().any(char::is_control)
-                    })
+                    || !valid_retained_model(model.as_deref())
                 {
                     return Err("Agent turn start is invalid".into());
                 }
-                let setup =
-                    agent.conversation.first_message.as_ref().filter(|first| {
-                        first.purpose != Some(super::super::FirstMessagePurpose::Task)
-                    });
-                if self.title_turn.is_none()
-                    && setup.is_none_or(|first| {
-                        first.turn_sequence.is_some_and(|seq| *turn_sequence > seq)
-                    })
-                {
-                    self.title_turn = Some(*turn_sequence);
-                }
-                let title_eligible =
-                    queued_owner.is_none() && (setup.is_some() || !self.has_owner_input);
+                let title = plan_turn_title(
+                    self.title_turn,
+                    *turn_sequence,
+                    first_message_projection(agent),
+                    queued_owner,
+                    self.has_owner_input,
+                );
+                self.title_turn = title.title_turn;
                 let previous_turn = self.latest_turn;
                 self.latest_turn = Some(*turn_sequence);
                 self.active = Some(AgentLogTurnFacts {
@@ -162,21 +163,29 @@ impl AgentLogProjectionState {
                     first_gap_sequence: None,
                     end_sequence: None,
                     source_completed: false,
-                    title_eligible,
+                    title_eligible: title.eligible,
                     outcome: AgentTurnOutcome::Active,
                 });
-                if let Some(sequence) = queued_owner {
-                    self.unconsumed_queue
-                        .retain(|reference| reference.sequence != sequence);
-                    changes.push(Change::Queued {
-                        sequence,
-                        consumed_by: Some(*turn_sequence),
-                    });
-                    changes.push(Change::Message {
-                        sequence,
-                        turn_sequence: *turn_sequence,
-                        role: AgentTranscriptRole::Owner,
-                    });
+                if let Some(effects) = plan_queued_origin_effects(queued_owner, *turn_sequence) {
+                    for effect in effects {
+                        match effect {
+                            QueuedOriginEffect::ConsumeReference { sequence, turn } => {
+                                self.unconsumed_queue
+                                    .retain(|reference| reference.sequence != sequence);
+                                changes.push(Change::Queued {
+                                    sequence,
+                                    consumed_by: Some(turn),
+                                });
+                            }
+                            QueuedOriginEffect::RecordOwnerMessage { sequence, turn } => {
+                                changes.push(Change::Message {
+                                    sequence,
+                                    turn_sequence: turn,
+                                    role: AgentTranscriptRole::Owner,
+                                });
+                            }
+                        }
+                    }
                 }
             }
             AgentLogKind::TurnMetadataSet {
@@ -186,13 +195,17 @@ impl AgentLogProjectionState {
                 let turn = self
                     .active
                     .as_mut()
-                    .filter(|t| t.turn_sequence == *turn_sequence && t.metadata_sequence.is_none())
+                    .filter(|turn| {
+                        valid_turn_metadata_target(
+                            Some((turn.turn_sequence, turn.metadata_sequence)),
+                            *turn_sequence,
+                        )
+                    })
                     .ok_or("Agent turn metadata has no unassigned active turn")?;
-                if metadata.is_empty()
-                    || metadata.len() > 16
+                if !valid_metadata_count(metadata.len())
                     || metadata
                         .iter()
-                        .any(|(k, v)| k.chars().count() > 64 || v.chars().count() > 512)
+                        .any(|(key, value)| !valid_metadata_pair(key, value))
                 {
                     return Err("Agent turn metadata is invalid".into());
                 }
@@ -200,89 +213,123 @@ impl AgentLogProjectionState {
             }
             AgentLogKind::OwnerMessage { content } => {
                 self.has_owner_input = true;
-                if let Some(turn) = &mut self.active {
-                    let steering = self.steering.take().is_some();
-                    if steering {
-                        turn.title_eligible = false;
-                    }
-                    if !steering && turn.owner_sequence.is_some() {
-                        return Err("Agent owner message is duplicated".into());
-                    }
-                    if !steering {
-                        turn.owner_sequence = Some(entry.seq);
-                    }
-                    turn.last_message = Some((
-                        entry.seq,
-                        AgentTranscriptRole::Owner,
-                        !content.trim().is_empty(),
-                    ));
-                    changes.push(Change::Message {
-                        sequence: entry.seq,
-                        turn_sequence: turn.turn_sequence,
-                        role: AgentTranscriptRole::Owner,
-                    });
-                } else {
-                    if self.unconsumed_queue.len() >= super::super::MAX_QUEUED_AGENT_MESSAGES {
+                match plan_owner_projection(
+                    self.active
+                        .as_ref()
+                        .map(|turn| (turn.turn_sequence, turn.owner_sequence)),
+                    self.steering.is_some(),
+                    self.unconsumed_queue.len(),
+                    super::super::MAX_QUEUED_AGENT_MESSAGES,
+                    entry.seq,
+                ) {
+                    OwnerProjection::QueueFull => {
                         return Err("Agent queued input exceeds its bounded capacity".into());
                     }
-                    self.unconsumed_queue.push(AgentLogQueuedReference {
-                        sequence: entry.seq,
-                        payload_sha256: legacy::payload_digest(content),
-                    });
-                    changes.push(Change::Queued {
-                        sequence: entry.seq,
-                        consumed_by: None,
-                    });
+                    OwnerProjection::Queue { sequence } => {
+                        self.unconsumed_queue.push(AgentLogQueuedReference {
+                            sequence,
+                            payload_sha256: legacy::payload_digest(content),
+                        });
+                        changes.push(Change::Queued {
+                            sequence,
+                            consumed_by: None,
+                        });
+                    }
+                    OwnerProjection::Duplicate => {
+                        return Err("Agent owner message is duplicated".into());
+                    }
+                    plan @ (OwnerProjection::Initial { turn, sequence }
+                    | OwnerProjection::Steering { turn, sequence }) => {
+                        let active = self.active.as_mut().expect("planned active owner turn");
+                        if matches!(plan, OwnerProjection::Steering { .. }) {
+                            self.steering = None;
+                            active.title_eligible = false;
+                        } else {
+                            active.owner_sequence = Some(sequence);
+                        }
+                        active.last_message = Some((
+                            sequence,
+                            AgentTranscriptRole::Owner,
+                            !content.trim().is_empty(),
+                        ));
+                        changes.push(Change::Message {
+                            sequence,
+                            turn_sequence: turn,
+                            role: AgentTranscriptRole::Owner,
+                        });
+                    }
                 }
             }
             AgentLogKind::AgentMessage { content } => {
-                let turn = self
-                    .active
-                    .as_mut()
-                    .filter(|t| t.owner_sequence.is_some())
-                    .ok_or("Agent message has no active owner input")?;
-                turn.first_assistant_sequence.get_or_insert(entry.seq);
-                turn.last_message = Some((
+                let plan = plan_agent_message_projection(
+                    self.active.as_ref().map(|turn| {
+                        (
+                            turn.turn_sequence,
+                            turn.owner_sequence,
+                            turn.first_assistant_sequence,
+                        )
+                    }),
                     entry.seq,
-                    AgentTranscriptRole::Agent,
-                    !content.trim().is_empty(),
-                ));
+                    content,
+                )
+                .ok_or("Agent message has no active owner input")?;
+                let turn = self.active.as_mut().expect("planned active agent turn");
+                turn.first_assistant_sequence = Some(plan.first_assistant);
+                turn.last_message =
+                    Some((plan.sequence, AgentTranscriptRole::Agent, plan.nonempty));
                 changes.push(Change::Message {
-                    sequence: entry.seq,
-                    turn_sequence: turn.turn_sequence,
+                    sequence: plan.sequence,
+                    turn_sequence: plan.turn,
                     role: AgentTranscriptRole::Agent,
                 });
             }
             AgentLogKind::TurnCompleted { turn_sequence }
             | AgentLogKind::TurnFailed { turn_sequence, .. }
             | AgentLogKind::TurnInterrupted { turn_sequence } => {
-                let mut turn = self
-                    .active
-                    .take()
-                    .filter(|t| t.turn_sequence == *turn_sequence && t.owner_sequence.is_some())
-                    .ok_or("Agent terminal turn does not match")?;
-                turn.end_sequence = Some(entry.seq);
-                turn.source_completed = matches!(entry.kind, AgentLogKind::TurnCompleted { .. });
-                turn.outcome = match &entry.kind {
-                    AgentLogKind::TurnCompleted { .. } if turn.lost_frames == 0 => {
-                        AgentTurnOutcome::Completed {
-                            at: entry.appended_at.clone(),
-                        }
-                    }
-                    AgentLogKind::TurnFailed { failure, .. } => AgentTurnOutcome::Failed {
-                        at: entry.appended_at.clone(),
-                        failure: failure.clone(),
+                let active = self.active.take();
+                let kind = match &entry.kind {
+                    AgentLogKind::TurnCompleted { .. } => TerminalLogKind::Completed,
+                    AgentLogKind::TurnFailed { failure, .. } => TerminalLogKind::Failed {
+                        class: &failure.class,
+                        detail: &failure.detail,
                     },
-                    AgentLogKind::TurnInterrupted { .. } => AgentTurnOutcome::Interrupted {
-                        at: entry.appended_at.clone(),
+                    AgentLogKind::TurnInterrupted { .. } => TerminalLogKind::Interrupted,
+                    _ => unreachable!("selected terminal event"),
+                };
+                let plan = plan_terminal_projection(
+                    active
+                        .as_ref()
+                        .map(|turn| (turn.turn_sequence, turn.owner_sequence, turn.lost_frames)),
+                    *turn_sequence,
+                    entry.seq,
+                    &entry.appended_at,
+                    kind,
+                )
+                .ok_or("Agent terminal turn does not match")?;
+                let mut turn = active.expect("planned active terminal turn");
+                turn.end_sequence = Some(plan.end);
+                turn.source_completed = plan.source_completed;
+                turn.outcome = match plan.outcome {
+                    TerminalProjectionOutcome::Completed => AgentTurnOutcome::Completed {
+                        at: plan.stamp.to_owned(),
                     },
-                    _ => AgentTurnOutcome::Failed {
-                        at: entry.appended_at.clone(),
+                    TerminalProjectionOutcome::Failed { class, detail } => AgentTurnOutcome::Failed {
+                        at: plan.stamp.to_owned(),
+                        failure: super::super::TypedFailure {
+                            class: class.to_owned(),
+                            detail: detail.to_owned(),
+                        },
+                    },
+                    TerminalProjectionOutcome::Interrupted => AgentTurnOutcome::Interrupted {
+                        at: plan.stamp.to_owned(),
+                    },
+                    TerminalProjectionOutcome::IncompleteOutput { lost_frames } => AgentTurnOutcome::Failed {
+                        at: plan.stamp.to_owned(),
                         failure: super::super::TypedFailure {
                             class: "conversation_output_gap".into(),
                             detail: format!(
                                 "{} runtime output frames were lost. Recorded messages are preserved, but this output is incomplete.",
-                                turn.lost_frames
+                                lost_frames
                             ),
                         },
                     },
@@ -298,12 +345,13 @@ impl AgentLogProjectionState {
                 if *operation == AgentOperationKind::Steer
                     && *state == AgentOperationDelivery::DispatchFenced
                 {
-                    if *operation_sequence != entry.seq
-                        || self
-                            .active
+                    if !valid_issued_steering(
+                        *operation_sequence,
+                        entry.seq,
+                        self.active
                             .as_ref()
-                            .is_none_or(|t| t.owner_sequence.is_none())
-                    {
+                            .map(|turn| (turn.turn_sequence, turn.owner_sequence)),
+                    ) {
                         return Err("Agent steering fence has no active owner input".into());
                     }
                     self.steering = Some((entry.seq, entry.appended_at.clone()));
@@ -345,33 +393,41 @@ impl AgentLogProjectionState {
                 turn_input_tokens,
                 turn_output_tokens,
             } => {
-                if let Some(sequence) = turn_sequence {
-                    let turn = self
-                        .active
-                        .as_mut()
-                        .filter(|turn| turn.turn_sequence == *sequence)
-                        .or_else(|| {
-                            self.latest_completed
-                                .as_mut()
-                                .filter(|turn| turn.turn_sequence == *sequence)
-                        })
-                        .ok_or("Agent usage has no matching retained turn")?;
+                let target = select_usage_target(
+                    self.active.as_ref().map(|turn| turn.turn_sequence),
+                    self.latest_completed
+                        .as_ref()
+                        .map(|turn| turn.turn_sequence),
+                    *turn_sequence,
+                    *turn_input_tokens,
+                    *turn_output_tokens,
+                );
+                let turn = match target {
+                    UsageTarget::Active => self.active.as_mut(),
+                    UsageTarget::Completed => self.latest_completed.as_mut(),
+                    UsageTarget::TotalOnly => None,
+                    UsageTarget::TurnMissing => {
+                        return Err("Agent usage has no matching retained turn".into());
+                    }
+                    UsageTarget::TurnTokensWithoutTurn => {
+                        return Err("Agent usage has tokens without a turn".into());
+                    }
+                };
+                if let Some(turn) = turn {
                     turn.usage = Some(AgentTurnUsage {
-                        turn_sequence: *sequence,
+                        turn_sequence: turn.turn_sequence,
                         input_tokens: *turn_input_tokens,
                         output_tokens: *turn_output_tokens,
                     });
                     turn.usage_sequence = Some(entry.seq);
                     changes.push(Change::Turn(Box::new(turn.clone())));
-                } else if *turn_input_tokens != 0 || *turn_output_tokens != 0 {
-                    return Err("Agent usage has tokens without a turn".into());
                 }
                 self.usage.observed = Some(AgentUsage {
                     input_tokens: *input_tokens,
                     output_tokens: *output_tokens,
                     context_used: *context_used,
                     context_window: *context_window,
-                    current_turn: turn_sequence.map(|turn_sequence| super::super::AgentTurnUsage {
+                    current_turn: turn_sequence.map(|turn_sequence| AgentTurnUsage {
                         turn_sequence,
                         input_tokens: *turn_input_tokens,
                         output_tokens: *turn_output_tokens,
@@ -379,15 +435,30 @@ impl AgentLogProjectionState {
                 });
             }
             AgentLogKind::ConversationGap { frames } => {
-                if self.latest_conversation.is_none() || *frames == 0 {
-                    return Err("Agent conversation gap is invalid".into());
-                }
-                if let Some(turn) = &mut self.active {
-                    turn.first_gap_sequence.get_or_insert(entry.seq);
-                    turn.lost_frames = turn
-                        .lost_frames
-                        .checked_add(*frames)
-                        .ok_or("Agent gap count overflowed")?;
+                match plan_gap_projection(
+                    self.latest_conversation
+                        .as_ref()
+                        .map(|(_, generation)| *generation),
+                    self.active
+                        .as_ref()
+                        .map(|turn| (turn.first_gap_sequence, turn.lost_frames)),
+                    entry.seq,
+                    *frames,
+                ) {
+                    GapProjection::InvalidSource => {
+                        return Err("Agent conversation gap is invalid".into());
+                    }
+                    GapProjection::Idle => {}
+                    GapProjection::Add { first, lost } => {
+                        let turn = self.active.as_mut().expect("planned active turn gap");
+                        turn.first_gap_sequence = Some(first);
+                        turn.lost_frames = lost;
+                    }
+                    GapProjection::Overflow { first } => {
+                        let turn = self.active.as_mut().expect("planned active turn gap");
+                        turn.first_gap_sequence = Some(first);
+                        return Err("Agent gap count overflowed".into());
+                    }
                 }
             }
             _ => {}

@@ -1,6 +1,21 @@
 //! Incremental semantic facts. Text remains in the original immutable events;
 //! neither a long turn nor a long history grows this current-state record.
 use cma_conversation_domain::agent_usage::UsageFold;
+use cma_conversation_domain::log_projection::{
+    final_turn_answer, plan_agent_message_projection, plan_gap_projection, plan_native_retirement,
+    plan_owner_projection, plan_queued_origin_effects, plan_response_evidence,
+    plan_terminal_projection, plan_turn_title, select_native_projection, select_response_turn,
+    select_usage_target, valid_completed_projection, valid_generation_projection,
+    valid_issued_steering, valid_metadata_count, valid_metadata_pair, valid_native_open_generation,
+    valid_observed_source, valid_pending_prewrite_source, valid_projection_followups,
+    valid_projection_head, valid_publication_head, valid_publication_stamps, valid_retained_model,
+    valid_retained_native_id, valid_steering_successor, valid_turn_metadata_target,
+    validate_turn_fact_evidence, FirstMessageProjection, GapProjection, NativeProjection,
+    NativeRetirement, OwnerProjection, PrewriteEvidence, ProjectionHead, PublicationHead,
+    QueuedOriginEffect, ResponseEvidenceEffect, ResponseEvidenceEvent, ResponseTurn,
+    TerminalLogKind, TerminalProjectionOutcome, TurnFactEvidence, TurnFactOutcome,
+    TurnFactPositions, TurnFactValidation, UsageTarget, MAX_PUBLICATION_ROWS,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -146,72 +161,61 @@ pub struct AgentLogTurnFacts {
 
 impl AgentLogTurnFacts {
     pub fn validate(&self, through_seq: u64) -> Result<(), String> {
-        let covered = |sequence| sequence > 0 && sequence <= through_seq;
-        self.validate_response_facts(through_seq)?;
-        if !covered(self.turn_sequence)
-            || self.conversation_id.trim().is_empty()
-            || self.conversation_id.len() > 512
-            || self.runtime_generation == 0
-            || self.model.as_ref().is_some_and(|model| {
-                model.len() > 256 || model.trim() != model || model.chars().any(char::is_control)
-            })
-            || self.usage.is_some() != self.usage_sequence.is_some()
-            || self
-                .usage
-                .is_some_and(|usage| usage.turn_sequence != self.turn_sequence)
-            || self
-                .usage_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self
-                .previous_turn
-                .is_some_and(|seq| seq == 0 || seq >= self.turn_sequence)
-            || crate::seconds_from_rfc3339(&self.started_at).is_none()
-            || self
-                .owner_sequence
-                .is_none_or(|seq| !covered(seq) || seq == self.turn_sequence)
-            || self
-                .first_assistant_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self.last_message.as_ref().is_none_or(|(seq, role, _)| {
-                !covered(*seq)
-                    || (*role == AgentTranscriptRole::Agent && *seq <= self.turn_sequence)
-            })
-            || self
-                .metadata_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self.end_sequence.is_some_and(|seq| {
-                !covered(seq)
-                    || seq <= self.turn_sequence
-                    || self
-                        .last_message
-                        .as_ref()
-                        .is_some_and(|(last, _, _)| *last >= seq)
-            })
-            || (self.first_gap_sequence.is_some() != (self.lost_frames > 0))
-            || self.first_gap_sequence.is_some_and(|seq| {
-                !covered(seq)
-                    || seq <= self.turn_sequence
-                    || self.end_sequence.is_some_and(|end| seq >= end)
-            })
-            || (self.end_sequence.is_none() != matches!(self.outcome, AgentTurnOutcome::Active))
-            || (self.source_completed && self.end_sequence.is_none())
-            || (!self.source_completed
-                && matches!(self.outcome, AgentTurnOutcome::Completed { .. }))
-            || (self.lost_frames > 0 && matches!(self.outcome, AgentTurnOutcome::Completed { .. }))
-        {
-            return Err("Agent turn evidence is outside its certified source interval".into());
+        let decision = validate_turn_fact_evidence(TurnFactEvidence {
+            positions: TurnFactPositions {
+                turn: self.turn_sequence,
+                through: through_seq,
+                generation: self.runtime_generation,
+                usage_turn: self.usage.map(|usage| usage.turn_sequence),
+                usage: self.usage_sequence,
+                previous: self.previous_turn,
+                owner: self.owner_sequence,
+                first_assistant: self.first_assistant_sequence,
+                last_message: self
+                    .last_message
+                    .as_ref()
+                    .map(|(sequence, role, _)| (*sequence, *role == AgentTranscriptRole::Agent)),
+                metadata: self.metadata_sequence,
+                terminal: self.end_sequence,
+                first_gap: self.first_gap_sequence,
+                lost_frames: self.lost_frames,
+                source_completed: self.source_completed,
+                outcome: match &self.outcome {
+                    AgentTurnOutcome::Active => TurnFactOutcome::Active,
+                    AgentTurnOutcome::Completed { .. } => TurnFactOutcome::Completed,
+                    AgentTurnOutcome::Failed { .. } => TurnFactOutcome::Failed,
+                    AgentTurnOutcome::Interrupted { .. } => TurnFactOutcome::Interrupted,
+                },
+            },
+            response_usage_turn: self.response_usage.map(|usage| usage.turn_sequence),
+            response_usage_sequence: self.response_usage_sequence,
+            approval_change_sequence: self.approval_change_sequence,
+            prewrite_failure_sequence: self.prewrite_failure_sequence,
+            conversation_id: &self.conversation_id,
+            model: self.model.as_deref(),
+            start_dated: crate::seconds_from_rfc3339(&self.started_at).is_some(),
+        });
+        match decision {
+            TurnFactValidation::Valid => Ok(()),
+            TurnFactValidation::ResponseOutOfInterval => {
+                Err("Agent response facts are outside their original interval".into())
+            }
+            TurnFactValidation::TurnOutOfInterval => {
+                Err("Agent turn evidence is outside its certified source interval".into())
+            }
         }
-        Ok(())
     }
 
     pub fn final_answer_sequence(&self) -> Option<u64> {
-        if !matches!(self.outcome, AgentTurnOutcome::Completed { .. }) || self.lost_frames != 0 {
-            return None;
-        }
-        self.last_message
-            .as_ref()
-            .filter(|(_, role, nonempty)| *role == AgentTranscriptRole::Agent && *nonempty)
-            .map(|(seq, _, _)| *seq)
+        final_turn_answer(
+            matches!(self.outcome, AgentTurnOutcome::Completed { .. }),
+            self.lost_frames,
+            self.last_message
+                .as_ref()
+                .map(|(sequence, role, nonempty)| {
+                    (*sequence, *role == AgentTranscriptRole::Agent, *nonempty)
+                }),
+        )
     }
 }
 
@@ -264,19 +268,24 @@ impl AgentLogProjectionState {
         entry: &AgentLogEntry,
         queued_owner: Option<u64>,
     ) -> Result<Vec<AgentLogEvidenceChange>, String> {
-        if entry.agent_id != agent.id
-            || self.through_seq.checked_add(1) != Some(entry.seq)
-            || entry.seq > 9_007_199_254_740_991
-            || crate::seconds_from_rfc3339(&entry.appended_at).is_none()
-            || queued_owner != Self::queued_owner(entry)
+        if !valid_observed_source(
+            agent.id.as_str(),
+            entry.agent_id.as_str(),
+            self.through_seq,
+            entry.seq,
+            crate::seconds_from_rfc3339(&entry.appended_at).is_some(),
+        ) || queued_owner != Self::queued_owner(entry)
         {
             return Err("Agent log projection source identity is invalid".into());
         }
-        if self.steering.as_ref().is_some_and(|(seq, at)| {
-            seq.checked_add(1) != Some(entry.seq)
-                || at != &entry.appended_at
-                || !matches!(entry.kind, AgentLogKind::OwnerMessage { .. })
-        }) {
+        if !valid_steering_successor(
+            self.steering
+                .as_ref()
+                .map(|(position, at)| (*position, at.as_str())),
+            entry.seq,
+            &entry.appended_at,
+            matches!(entry.kind, AgentLogKind::OwnerMessage { .. }),
+        ) {
             return Err("Agent steering fence has no adjacent owner message".into());
         }
         if queued_owner.is_some_and(|sequence| {
@@ -315,61 +324,52 @@ impl AgentLogProjectionState {
         agent
             .validate_worktree_recoveries()
             .map_err(|e| e.to_string())?;
-        if self
-            .pending_prewrite_failure
-            .as_ref()
-            .is_some_and(|(operation, sequence, at)| {
-                *sequence != self.through_seq
-                    || self
-                        .active
-                        .as_ref()
-                        .is_none_or(|turn| operation.checked_add(1) != Some(turn.turn_sequence))
-                    || crate::seconds_from_rfc3339(at).is_none()
-            })
-        {
+        let active = self.active.as_ref().map(|turn| turn.turn_sequence);
+        if !valid_pending_prewrite_source(
+            self.pending_prewrite_failure
+                .as_ref()
+                .map(|(operation, sequence, at)| PrewriteEvidence {
+                    operation: *operation,
+                    source: *sequence,
+                    stamp: at,
+                }),
+            self.pending_prewrite_failure
+                .as_ref()
+                .is_some_and(|(_, _, at)| crate::seconds_from_rfc3339(at).is_some()),
+            self.through_seq,
+            active,
+        ) {
             return Err("Agent pending pre-write failure is outside its source interval".into());
         }
-        let maximum = self.max_opened_generation.max(self.max_retired_generation);
-        if self
-            .latest_conversation
-            .as_ref()
-            .map(|(_, generation)| *generation)
-            != (maximum != 0).then_some(maximum)
-            || (maximum != 0 && self.max_opened_generation == 0)
-            || (self.max_retired_generation != 0
-                && self.max_retired_generation == self.max_opened_generation)
-            || maximum > 9_007_199_254_740_991
-        {
+        if !valid_generation_projection(
+            self.max_opened_generation,
+            self.max_retired_generation,
+            self.latest_conversation
+                .as_ref()
+                .map(|(_, generation)| *generation),
+        ) {
             return Err("Agent generation maxima disagree with the certified projection".into());
         }
-        if self.through_seq != agent.conversation.last_seq
-            || self.steering.is_some()
-            || self.active.as_ref().map(|turn| turn.turn_sequence) != agent.conversation.active_turn
-            || (self.active.is_none()
-                && self
-                    .latest_completed
-                    .as_ref()
-                    .map(|turn| turn.turn_sequence)
-                    != self.latest_turn)
-            || self
-                .latest_turn
-                .is_some_and(|seq| seq == 0 || seq > self.through_seq)
-            || self
-                .active
+        if !valid_projection_head(ProjectionHead {
+            through: self.through_seq,
+            source_head: agent.conversation.last_seq,
+            source_active: agent.conversation.active_turn,
+            active,
+            completed: self
+                .latest_completed
                 .as_ref()
-                .is_some_and(|turn| Some(turn.turn_sequence) != self.latest_turn)
-            || self
-                .title_turn
-                .is_some_and(|seq| seq == 0 || self.latest_turn.is_none_or(|last| seq > last))
-            || (self.through_seq > 0
-                && self
-                    .latest_task_status
-                    .is_none_or(|seq| seq == 0 || seq > self.through_seq))
-            || (self.through_seq == 0 && self.latest_task_status.is_some())
-            || self
-                .latest_turn
-                .is_some_and(|turn| self.latest_task_status.is_none_or(|seq| seq < turn))
-            || self.unconsumed_queue.len() > super::MAX_QUEUED_AGENT_MESSAGES
+                .map(|turn| turn.turn_sequence),
+            latest: self.latest_turn,
+            title: self.title_turn,
+            task_status: self.latest_task_status,
+            steering: self.steering.as_ref().map(|(position, _)| *position),
+        }) || !valid_projection_followups(
+            self.through_seq,
+            active,
+            self.latest_commands,
+            self.latest_plan,
+            self.latest_metadata,
+        ) || self.unconsumed_queue.len() > super::MAX_QUEUED_AGENT_MESSAGES
             || self.unconsumed_queue.len()
                 != agent
                     .conversation
@@ -385,15 +385,6 @@ impl AgentLogProjectionState {
                 .unconsumed_queue
                 .iter()
                 .any(|source| source.sequence == 0 || source.sequence > self.through_seq)
-            || [self.latest_commands, self.latest_plan, self.latest_metadata]
-                .into_iter()
-                .flatten()
-                .any(|seq| seq == 0 || seq > self.through_seq)
-            || self.latest_plan.is_some_and(|seq| {
-                self.active
-                    .as_ref()
-                    .is_none_or(|turn| seq <= turn.turn_sequence)
-            })
             || self.unconsumed_queue.iter().any(|source| {
                 !agent.conversation.queued_messages.iter().any(|queued| {
                     queued.state == super::QueuedMessageState::Queued
@@ -409,32 +400,26 @@ impl AgentLogProjectionState {
         }
         if let Some(turn) = &self.latest_completed {
             turn.validate(self.through_seq)?;
-            if turn.end_sequence.is_none()
-                || self.latest_turn.is_none_or(|seq| turn.turn_sequence > seq)
-                || self
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| turn.turn_sequence >= active.turn_sequence)
-            {
+            if !valid_completed_projection(
+                turn.turn_sequence,
+                turn.end_sequence,
+                self.latest_turn,
+                active,
+            ) {
                 return Err("Agent completed turn projection is inconsistent".into());
             }
         }
-        let native = agent
-            .conversation
-            .conversation_id
-            .as_ref()
-            .zip(agent.conversation.runtime_generation);
-        match (native, &self.latest_conversation) {
-            (None, None) => Ok(()),
-            (Some((id, generation)), Some((logged, logged_generation)))
-                if id == logged && generation == *logged_generation =>
-            {
-                Ok(())
-            }
-            (Some((id, 1)), None) if !id.trim().is_empty() => {
-                if self.duplicate_open_completion {
-                    return Err("Agent initial native open is duplicated".into());
-                }
+        match select_native_projection(
+            agent.conversation.conversation_id.as_deref(),
+            agent.conversation.runtime_generation,
+            self.latest_conversation
+                .as_ref()
+                .map(|(id, generation)| (id.as_str(), *generation)),
+            self.duplicate_open_completion,
+        ) {
+            NativeProjection::Confirmed => Ok(()),
+            NativeProjection::Duplicate => Err("Agent initial native open is duplicated".into()),
+            NativeProjection::ValidateUnpublished => {
                 let entries = self
                     .open_completion
                     .iter()
@@ -453,9 +438,19 @@ impl AgentLogProjectionState {
                 // Reuse the existing unpublished-native identity proof.
                 super::agent_reads_fold::validate_projection_identity(agent, &entries)
             }
-            _ => Err("Agent conversation identity disagrees with its projection".into()),
+            NativeProjection::Mismatch => {
+                Err("Agent conversation identity disagrees with its projection".into())
+            }
         }
     }
+}
+
+fn first_message_projection(agent: &Agent) -> Option<FirstMessageProjection> {
+    let first = agent.conversation.first_message.as_ref()?;
+    Some(FirstMessageProjection {
+        is_task: first.purpose == Some(super::FirstMessagePurpose::Task),
+        turn_sequence: first.turn_sequence,
+    })
 }
 
 // Nullable durable fields are required; omission must not silently become None.
