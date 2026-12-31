@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn sandbox_proof_rule(stops: bool, deletes: bool, same_receipts: bool, needed: bool) -> bool {
+-    needed <==> same_receipts && (stops || deletes)
++    needed ==> same_receipts && (stops || deletes)
+ }

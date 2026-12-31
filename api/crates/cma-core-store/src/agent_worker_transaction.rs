@@ -10,6 +10,7 @@ pub mod publication_parents;
 pub mod publication_receipt;
 pub mod publication_step;
 pub mod publication_write;
+pub mod retired_sandbox;
 pub mod retry_audit;
 pub mod sign_in;
 pub mod skill_result;

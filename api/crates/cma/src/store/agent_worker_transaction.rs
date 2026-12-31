@@ -3,8 +3,7 @@
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     validate_agent_cleanup_capacity_log_with_retry, validate_agent_work_mutation,
-    validate_agent_work_mutation_with_sandbox, AgentWorkMutation, AgentWorkPublication,
-    AgentWorkPublicationParents, SandboxStoreError,
+    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Worktree};
 use mongodb::bson::{doc, Document};
@@ -26,7 +25,6 @@ pub(super) mod pending_adoption;
 pub(super) mod restart_ready;
 #[cfg(test)]
 pub(crate) use pending_adoption::test_hooks as adoption_probe;
-mod persistence;
 pub(super) mod prepared_replay;
 mod publication_transaction;
 mod rebuild_parents;
@@ -49,8 +47,9 @@ use cma_core_store::agent_worker_transaction::{
         fence_prepared_open, fence_publication_parents, fence_workspace_binding,
         settle_startup_lease, FencedParents,
     },
-    publication_step::{binds_workspace, numbered_publication, publishes_stop},
+    publication_step::{binds_workspace, numbered_publication},
     publication_write::{append_history, final_work, interrupts_turn, publish_log, PublishedAgent},
+    retired_sandbox::{ends_without_receipt, fence_retired_sandbox, RetiredSandbox},
     sign_in, skill_result,
 };
 #[cfg(test)]
@@ -271,20 +270,20 @@ async fn apply_publication_observed(
             session,
         )
         .await?;
-    } else if (publishes_stop(&current, mutation)
-        || (numbered_publication(&current, mutation, MajorOpKind::DeleteAgent)
-            && current.status == AgentStatus::Deleting
-            && mutation.agent.status == AgentStatus::Deleted))
-        && mutation.agent.work.receipts == current.work.receipts
-    {
-        persistence::fence_retired_sandbox(
-            store,
-            &current,
-            &current_worktree,
-            entry_count,
+    } else if ends_without_receipt(&current, mutation) {
+        let sandboxes = RetiredSandbox {
+            read: super::sandboxes::read_sandbox,
+            missing_runtime_stop: store.missing_runtime_stop_enabled,
+        };
+        let work = (&current, &current_worktree, entry_count);
+        // Keep the state of this rare step off the publication's poll frame.
+        Box::pin(fence_retired_sandbox(
+            store.core(),
+            sandboxes,
+            work,
             mutation,
             session,
-        )
+        ))
         .await?;
     } else {
         validate_agent_work_mutation(&current, &current_worktree, entry_count, mutation)

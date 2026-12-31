@@ -69,6 +69,7 @@ fn settlement_decisions_are_fixed_labels_and_exclude_other_callers() {
         (ReadDecision::ProofFallback, "proof_fallback"),
         (ReadDecision::ProofError, "proof_error"),
         (ReadDecision::ConflictReuse, "conflict_reuse"),
+        (ReadDecision::MarkerConflict, "marker_conflict"),
     ] {
         read(WorkerStep::CapacitySettlement("stop_agent"), None, decision);
         let rendered = metrics.render();
@@ -98,7 +99,7 @@ fn settlement_decisions_are_fixed_labels_and_exclude_other_callers() {
             .lines()
             .filter(|line| line.starts_with("cma_agent_capacity_settlement_reads_total{"))
             .count(),
-        8
+        9
     );
 }
 

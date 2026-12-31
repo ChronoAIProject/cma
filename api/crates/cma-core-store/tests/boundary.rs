@@ -1574,12 +1574,12 @@ mod publication_history;
 mod publication_log;
 #[path = "boundary/publication_parents.rs"]
 mod publication_parents;
+#[path = "boundary/publication_receipt.rs"]
+mod publication_receipt;
 #[path = "boundary/publication_step.rs"]
 mod publication_step;
 #[path = "boundary/publication_write.rs"]
 mod publication_write;
-#[path = "boundary/publication_receipt.rs"]
-mod publication_receipt;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]
@@ -1598,6 +1598,8 @@ mod retained_provider_readback;
 mod retained_retry;
 #[path = "boundary/retained_revive_agents.rs"]
 mod retained_revive_agents;
+#[path = "boundary/retired_sandbox.rs"]
+mod retired_sandbox;
 #[path = "boundary/retirement_credential_marker.rs"]
 mod retirement_credential_marker;
 #[path = "boundary/retirement_parent_custody.rs"]
@@ -1628,8 +1630,14 @@ mod sandbox_records;
 mod segment_collection_lookup;
 #[path = "boundary/sign_in_publication.rs"]
 mod sign_in_publication;
+#[path = "boundary/skill_claim.rs"]
+mod skill_claim;
+#[path = "boundary/skill_result_fence.rs"]
+mod skill_result_fence;
 #[path = "boundary/startup_claim.rs"]
 mod startup_claim;
+#[path = "boundary/startup_containment.rs"]
+mod startup_containment;
 #[path = "boundary/startup_custody.rs"]
 mod startup_custody;
 #[path = "boundary/startup_parents.rs"]
@@ -1642,12 +1650,6 @@ mod startup_ready;
 mod startup_source;
 #[path = "boundary/startup_write.rs"]
 mod startup_write;
-#[path = "boundary/skill_claim.rs"]
-mod skill_claim;
-#[path = "boundary/skill_result_fence.rs"]
-mod skill_result_fence;
-#[path = "boundary/startup_containment.rs"]
-mod startup_containment;
 #[path = "boundary/stop_evidence.rs"]
 mod stop_evidence;
 #[path = "boundary/store_errors.rs"]
