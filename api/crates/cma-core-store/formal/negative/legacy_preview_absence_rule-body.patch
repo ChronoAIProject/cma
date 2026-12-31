@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn preview_absence(offset: u64, through: u64) -> bool {
+-    offset == through
++    offset <= through
+ }

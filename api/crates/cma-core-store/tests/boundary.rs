@@ -1129,3 +1129,6 @@ mod recovery_settlement_quota;
 
 #[path = "boundary/recovery_settlement_claim.rs"]
 mod recovery_settlement_claim;
+
+#[path = "boundary/agent_log_legacy_preview.rs"]
+mod agent_log_legacy_preview;

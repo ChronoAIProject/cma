@@ -19,7 +19,9 @@ use mongodb::{
 };
 use std::future::{Future, IntoFuture};
 
+pub mod preview_rules;
 pub mod rules;
+pub mod suffix_rules;
 
 pub trait LegacyScan: Send {
     // An explicit Send return lets transaction callers await the observed
@@ -209,9 +211,11 @@ impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
 
 mod tail;
 
+pub use tail::{preview_suffix, SuffixRows};
+
 const MAX_PREVIEW_ROWS: u64 = 128;
 
-// formal: open — Preserve the complete or suffix preview choice and the exact reply witness.
+// formal: core — Apply the exact preview route on the caller's MongoDB session and budget. | MongoDB driver | preview_rules::preview_route, preview_with_reader, tail::preview
 pub async fn preview<P: ReadPort>(
     source: &Collection<Document>,
     agent: &Agent,
@@ -220,50 +224,83 @@ pub async fn preview<P: ReadPort>(
     before_proof: usize,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let through = agent.conversation.last_seq;
-    if through > MAX_PREVIEW_ROWS {
-        let proof_reads = budget.reads - before_proof;
-        return tail::preview(source, agent, session, budget, proof_reads).await;
+    match preview_rules::preview_route(through, MAX_PREVIEW_ROWS, before_proof, budget.reads) {
+        preview_rules::PreviewRoute::Complete => {
+            let mut reader = MongoPreview {
+                source,
+                session,
+                budget,
+            };
+            preview_with_reader(&mut reader, agent).await
+        }
+        preview_rules::PreviewRoute::Suffix(proof_reads) => {
+            // Keep the original underflow behavior if the observed read counter regresses.
+            let proof_reads = proof_reads.unwrap_or_else(|| budget.reads - before_proof);
+            tail::preview(source, agent, session, budget, proof_reads).await
+        }
     }
-    let filter = doc! {"agent_id": agent.id.as_str()};
+}
+
+pub trait LegacyPreviewRows {
+    fn row_at(
+        &mut self,
+        agent: &str,
+        offset: u64,
+    ) -> impl Future<Output = Result<Option<RawDocumentBuf>, TransactionLogError>> + Send;
+    fn check(&mut self) -> Result<(), TransactionLogError>;
+}
+
+// formal: core — Walk the complete original source and retain its qualified reply. | BSON, async reader and Layer 2 fold | preview_rules::preview_absence, preview_rules::preview_row, preview_rules::reply_turn, rules::admits_full_capture
+pub async fn preview_with_reader<R: LegacyPreviewRows>(
+    reader: &mut R,
+    agent: &Agent,
+) -> Result<AgentReplyPreview, TransactionLogError> {
+    let through = agent.conversation.last_seq;
+    if !rules::admits_full_capture(through, MAX_PREVIEW_ROWS) {
+        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
+    }
     let mut fold = BoundedAgentLogFold::default();
     let mut reply = None;
     // The bounded offset traverses the whole ordered source, including malformed
     // sequence keys that a numeric seek could skip.
     for offset in 0..=through {
-        let raw = budget
-            .raw_at_offset(
-                source,
-                filter.clone(),
-                Some(doc! {"seq": 1}),
-                offset,
-                session,
-            )
-            .await?;
+        let raw = reader.row_at(agent.id.as_str(), offset).await?;
         let Some(raw) = raw else {
-            if offset != through {
+            if !preview_rules::preview_absence(offset, through) {
                 return Err(SandboxStoreError::SequenceConflict.into());
             }
             break;
         };
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if offset == through || entry.agent_id != agent.id || entry.seq != offset + 1 {
+        if !preview_rules::preview_row(
+            agent.id.as_str(),
+            entry.agent_id.as_str(),
+            offset,
+            through,
+            entry.seq,
+        ) {
             return Err(SandboxStoreError::SequenceConflict.into());
         }
         let changes = fold
             .observe(agent, &entry)
             .map_err(SandboxStoreError::Corrupt)?;
         if let AgentLogKind::AgentMessage { content } = &entry.kind {
-            let turn_sequence = changes
+            let replies: Vec<_> = changes
                 .into_iter()
-                .find_map(|change| match change {
+                .filter_map(|change| match change {
                     AgentLogEvidenceChange::Message {
                         sequence,
                         turn_sequence,
                         role: AgentTranscriptRole::Agent,
-                    } if sequence == entry.seq => Some(turn_sequence),
+                    } => Some(preview_rules::ReplyEvidence {
+                        sequence,
+                        turn: turn_sequence,
+                    }),
                     _ => None,
                 })
-                .ok_or_else(corrupt)?;
+                .collect();
+            let (_, turn_sequence) =
+                preview_rules::reply_turn(&replies, entry.seq).ok_or_else(corrupt)?;
             if let Some((text, truncated)) = normalize_reply_preview(content) {
                 reply = Some(AssistantReplyPreview {
                     text,
@@ -276,7 +313,7 @@ pub async fn preview<P: ReadPort>(
         }
     }
     fold.finish(agent).map_err(SandboxStoreError::Corrupt)?;
-    budget.check()?;
+    reader.check()?;
     Ok(match reply {
         Some(reply) => AgentReplyPreview::Ready {
             source_through_seq: through,
@@ -286,4 +323,34 @@ pub async fn preview<P: ReadPort>(
             source_through_seq: through,
         },
     })
+}
+
+struct MongoPreview<'a, P> {
+    source: &'a Collection<Document>,
+    session: &'a mut ClientSession,
+    budget: &'a mut PreviewBudget<P>,
+}
+
+impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
+    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | preview_with_reader
+    async fn row_at(
+        &mut self,
+        agent: &str,
+        offset: u64,
+    ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.budget
+            .raw_at_offset(
+                self.source,
+                doc! {"agent_id": agent},
+                Some(doc! {"seq": 1}),
+                offset,
+                self.session,
+            )
+            .await
+    }
+
+    // formal: core — Apply the original final preview budget check. | Clock | PreviewBudget::check
+    fn check(&mut self) -> Result<(), TransactionLogError> {
+        self.budget.check()
+    }
 }

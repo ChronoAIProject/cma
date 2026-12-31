@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -23,3 +23,3 @@
+             && 0 < source < position && turn is None,
+-        SuffixStep::Message(source) => event is Message && turn == Some(source) && source < position,
++        SuffixStep::Message(source) => event is Message && source < position,
+         SuffixStep::ValidateStart => event == SuffixEvent::Start(position) && turn == Some(position),
