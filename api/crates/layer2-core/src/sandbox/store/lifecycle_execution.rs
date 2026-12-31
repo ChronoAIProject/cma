@@ -9,8 +9,8 @@ use cma_sandbox_domain::mutation_guard::{custody_unchanged, SandboxCustody};
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxStatus,
+    Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxBackgroundCheckpoint,
+    SandboxCheckpointRef, SandboxEventKind, SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -63,7 +63,7 @@ pub struct SandboxMutationGuard {
     pub status: SandboxStatus,
     pub op_lease: Option<ActiveOpLease>,
     pub runtime: Option<RuntimeBinding>,
-    pub background_checkpoint: Option<Box<crate::sandbox::SandboxBackgroundCheckpoint>>,
+    pub background_checkpoint: Option<Box<SandboxBackgroundCheckpoint>>,
     pub checkpoint_epoch_high_water: u64,
 }
 
@@ -104,7 +104,12 @@ impl SandboxMutationGuard {
             background_checkpoint: sandbox.lifecycle.background_checkpoint.as_deref(),
             checkpoint_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
         };
-        custody_unchanged(&captured, &current)
+        custody_unchanged(
+            &captured,
+            &current,
+            <RuntimeBinding as PartialEq>::eq,
+            <SandboxBackgroundCheckpoint as PartialEq>::eq,
+        )
     }
 }
 

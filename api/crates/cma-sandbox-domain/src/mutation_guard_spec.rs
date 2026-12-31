@@ -1,11 +1,16 @@
 use crate::lease::lease_renews_rule;
-use vstd::std_specs::cmp::PartialEqSpec;
 
 verus! {
 
-pub open spec fn same_record_rule<T: PartialEq>(left: Option<&T>, right: Option<&T>, same: bool) -> bool {
-    &&& (left is None || right is None) ==> same == (left is None && right is None)
-    &&& (T::obeys_eq_spec() && left is Some && right is Some) ==> same == left->0.eq_spec(right->0)
+#[verifier::prophetic]
+pub open spec fn same_record_rule<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
+    left: Option<&'a T>, right: Option<&'a T>, equal: Equal, same: bool,
+) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => equal.ensures((left, right), same),
+        (None, None) => same,
+        _ => !same,
+    }
 }
 
 pub open spec fn lease_unchanged_rule(
@@ -18,17 +23,26 @@ pub open spec fn lease_unchanged_rule(
     }
 }
 
-pub open spec fn custody_unchanged_rule<Runtime: PartialEq, Checkpoint: PartialEq>(
-    captured: &SandboxCustody<'_, Runtime, Checkpoint>, current: &SandboxCustody<'_, Runtime, Checkpoint>, unchanged: bool,
-) -> bool {
+#[verifier::prophetic]
+pub open spec fn custody_unchanged_rule<'a, Runtime, Checkpoint, SameRuntime, SameCheckpoint>(
+    captured: &SandboxCustody<'a, Runtime, Checkpoint>, current: &SandboxCustody<'a, Runtime, Checkpoint>,
+    same_runtime: SameRuntime, same_checkpoint: SameCheckpoint, unchanged: bool,
+) -> bool
+    where SameRuntime: Fn(&'a Runtime, &'a Runtime) -> bool, SameCheckpoint: Fn(&'a Checkpoint, &'a Checkpoint) -> bool,
+{
     let identity = captured.id@ == current.id@ && captured.owner@ == current.owner@
         && captured.revision == current.revision && captured.status == current.status
-        && captured.checkpoint_high_water == current.checkpoint_high_water;
-    let whole = identity && lease_unchanged_rule(captured.lease, current.lease, true)
-        && same_record_rule(captured.runtime, current.runtime, true)
-        && same_record_rule(captured.background_checkpoint, current.background_checkpoint, true);
-    &&& unchanged ==> whole
-    &&& (Runtime::obeys_eq_spec() && Checkpoint::obeys_eq_spec() && whole) ==> unchanged
+        && captured.checkpoint_high_water == current.checkpoint_high_water
+        && lease_unchanged_rule(captured.lease, current.lease, true);
+    if unchanged {
+        &&& identity
+        &&& same_record_rule(captured.runtime, current.runtime, same_runtime, true)
+        &&& same_record_rule(captured.background_checkpoint, current.background_checkpoint, same_checkpoint, true)
+    } else {
+        ||| !identity
+        ||| same_record_rule(captured.runtime, current.runtime, same_runtime, false)
+        ||| same_record_rule(captured.background_checkpoint, current.background_checkpoint, same_checkpoint, false)
+    }
 }
 
 }
