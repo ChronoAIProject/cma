@@ -893,3 +893,5 @@ mod work_discovery_client;
 mod ownership_hold_client;
 mod retained_retry_client;
 mod publication_contention_client;
+
+mod delete_retained_startup_client;

@@ -129,6 +129,8 @@ check = "exports"
 text = "Qualify the stored Agent predecessor and exact provider receipt before publishing Delete."
 items = [
     "delete_publication",
+    "delete_publication::retained_startup",
+    "delete_publication::retained_startup::offline_startup_provenance_matches",
     "delete_publication::checkout",
     "delete_publication::checkout::CheckoutIdentity",
     "delete_publication::checkout::CheckoutIdentity::worktree",

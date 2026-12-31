@@ -1285,3 +1285,6 @@ mod publication_contention;
 
 #[path = "boundary/agent_admission_errors.rs"]
 mod agent_admission_errors;
+
+#[path = "boundary/delete_retained_startup.rs"]
+mod delete_retained_startup;
