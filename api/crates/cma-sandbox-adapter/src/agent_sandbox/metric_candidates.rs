@@ -23,7 +23,7 @@ pub struct MetricCandidates {
     pub next: Option<String>,
     pub unproven: u64,
 }
-// formal: blocked — Observe one original provider page and count every incomplete candidate once. | Tokio timeout, Kube LIST and futures-util | Preserve the zero-LIST refusal, limit, opaque cursor, eight reads in flight and ten-second page bound. | native_metrics::metric_census_keeps_exact_owner_scope_and_limits
+// formal: blocked — Observe one original provider page and count every incomplete candidate once. | Tokio timeout, Kube LIST and futures-util | Preserve the zero-LIST refusal, limit, opaque cursor, eight reads in flight and ten-second page bound. | native_metrics::metric_census_preserves_mixed_page_and_provider_failure
 pub async fn metric_candidates<E>(
     pods: &Api<Pod>,
     zero_list: bool,
@@ -52,10 +52,9 @@ pub async fn metric_candidates<E>(
         let futures: Vec<_> = page.items.into_iter().map(qualify).collect();
         let mut proofs = stream::iter(futures).buffer_unordered(8);
         while let Some(proof) = proofs.next().await {
-            match proof {
-                Ok(v) => result.items.push(v),
-                Err(_) => result.unproven += 1,
-            }
+            let (candidate, unproven) = metric_candidate_outcome(proof);
+            result.items.extend(candidate);
+            result.unproven += unproven;
         }
         Ok(result)
     })

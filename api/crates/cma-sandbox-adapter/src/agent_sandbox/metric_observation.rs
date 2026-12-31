@@ -31,15 +31,17 @@ pub async fn metric_identity<H, E>(
 ) -> Result<MetricIdentity, E> {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let (mut identity, member) = home.await?;
-        if let Some((handle, generation)) = runtime {
-            identity.runtime = tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                observe(&member, handle, generation),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok);
-        }
+        let observed = match runtime {
+            Some((handle, generation)) => Some(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    observe(&member, handle, generation),
+                )
+                .await,
+            ),
+            None => None,
+        };
+        identity.runtime = metric_runtime_outcome(identity.runtime, observed);
         Ok(identity)
     })
     .await
@@ -132,22 +134,12 @@ pub(super) fn limits(container: &Container) -> (Option<f64>, Option<f64>) {
     )
 }
 
-// formal: blocked — Convert the exact observed resource bytes to an optional positive finite metric. | Rust f64 parsing, multiplication and string suffix matching | Keep the original ordered eight factors and qualify the converted bits before publication. | native_metrics::metric_observation_keeps_original_resource_and_incarnation_checks
+// formal: blocked — Convert the exact observed resource bytes to an optional positive finite metric. | Rust UTF-8 slicing and f64 parsing and arithmetic | Use the checked byte prefix and scale and qualify the converted bits. | metric_observation::tests::limits_preserve_units_and_refuse_unknown_denominators
 pub(super) fn quantity(value: &str) -> Option<f64> {
-    let (number, multiplier) = [
-        ("Ki", 1024.),
-        ("Mi", 1_048_576.),
-        ("Gi", 1_073_741_824.),
-        ("Ti", 1_099_511_627_776.),
-        ("m", 0.001),
-        ("k", 1000.),
-        ("M", 1_000_000.),
-        ("G", 1_000_000_000.),
-    ]
-    .into_iter()
-    .find_map(|(suffix, m)| value.strip_suffix(suffix).map(|v| (v, m)))
-    .unwrap_or((value, 1.));
-    number
+    let (end, numerator, denominator) = metric_quantity_scale(value.as_bytes());
+    let multiplier = numerator as f64 / denominator as f64;
+    value
+        .get(..end)?
         .parse::<f64>()
         .ok()
         .map(|v| v * multiplier)
@@ -157,10 +149,25 @@ pub(super) fn quantity(value: &str) -> Option<f64> {
 mod tests {
     #[test]
     fn limits_preserve_units_and_refuse_unknown_denominators() {
-        assert_eq!(super::quantity("2000m"), Some(2.));
-        assert_eq!(super::quantity("8Gi"), Some(8_589_934_592.));
-        for v in ["0", "-2", "NaN", "unknown"] {
-            assert_eq!(super::quantity(v), None);
+        for (input, number) in [
+            ("1.5Ki", 1_536.),
+            ("1.5Mi", 1_572_864.),
+            ("8Gi", 8_589_934_592.),
+            ("2Ti", 2_199_023_255_552.),
+            ("2000m", 2.),
+            ("2k", 2_000.),
+            ("2M", 2_000_000.),
+            ("2G", 2_000_000_000.),
+            ("2e3", 2_000.),
+            ("2e3Ki", 2_048_000.),
+            ("+1.5", 1.5),
+        ] {
+            assert_eq!(super::quantity(input), Some(number), "{input}");
+        }
+        for input in [
+            "", "m", "0", "-2", "NaN", "unknown", "2mi", "2Pi", "234µ", "2éKi", "1e308Ti",
+        ] {
+            assert_eq!(super::quantity(input), None, "{input}");
         }
     }
 }

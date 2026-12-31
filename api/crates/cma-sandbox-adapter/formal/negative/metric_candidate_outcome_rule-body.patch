@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -97,3 +97,3 @@
+         Ok(candidate) => (Some(candidate), 0),
+-        Err(_) => (None, 1),
++        Err(_) => (None, 0),
+     }

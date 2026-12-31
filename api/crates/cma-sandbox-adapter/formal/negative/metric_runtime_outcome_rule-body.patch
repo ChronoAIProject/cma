@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -87,3 +87,3 @@
+     match observed {
+-        None => previous,
++        None => None,
+         Some(Ok(Ok(runtime))) => Some(runtime),

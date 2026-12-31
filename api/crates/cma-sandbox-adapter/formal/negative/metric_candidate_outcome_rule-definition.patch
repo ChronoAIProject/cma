@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -75,3 +75,3 @@
+         Ok(candidate) => result.0 == Some(candidate) && result.1 == 0,
+-        Err(_) => result.0.is_none() && result.1 == 1,
++        Err(_) => result.0.is_none() && result.1 == 0,
+     }

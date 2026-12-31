@@ -78,3 +78,47 @@ const POSITIVE_INFINITY: u64 = 0x7ff0_0000_0000_0000;
 pub fn metric_positive_finite(bits: u64) -> bool {
     bits != 0 && bits < POSITIVE_INFINITY
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures metric_runtime_outcome_rule(previous, observed, result)))]
+pub fn metric_runtime_outcome<T, E, D>(
+    previous: Option<T>,
+    observed: Option<Result<Result<T, E>, D>>,
+) -> Option<T> {
+    match observed {
+        None => previous,
+        Some(Ok(Ok(runtime))) => Some(runtime),
+        Some(Ok(Err(_)) | Err(_)) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures metric_candidate_outcome_rule(observed, result)))]
+pub fn metric_candidate_outcome<T, E>(observed: Result<T, E>) -> (Option<T>, u64) {
+    match observed {
+        Ok(candidate) => (Some(candidate), 0),
+        Err(_) => (None, 1),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures metric_quantity_scale_rule(value@, result)))]
+pub fn metric_quantity_scale(value: &[u8]) -> (usize, u64, u64) {
+    let end = value.len();
+    if end >= 2 && value[end - 1] == b'i' {
+        match value[end - 2] {
+            b'K' => return (end - 2, 1_024, 1),
+            b'M' => return (end - 2, 1_048_576, 1),
+            b'G' => return (end - 2, 1_073_741_824, 1),
+            b'T' => return (end - 2, 1_099_511_627_776, 1),
+            _ => {}
+        }
+    }
+    if end != 0 {
+        match value[end - 1] {
+            b'm' => return (end - 1, 1, 1_000),
+            b'k' => return (end - 1, 1_000, 1),
+            b'M' => return (end - 1, 1_000_000, 1),
+            b'G' => return (end - 1, 1_000_000_000, 1),
+            _ => {}
+        }
+    }
+    (end, 1, 1)
+}

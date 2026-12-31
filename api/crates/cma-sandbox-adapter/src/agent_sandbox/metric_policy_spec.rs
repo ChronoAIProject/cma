@@ -60,4 +60,38 @@ pub open spec fn metric_positive_finite_rule(bits: u64, result: bool) -> bool {
     result <==> 1 <= bits <= 0x7fef_ffff_ffff_ffff
 }
 
+pub open spec fn metric_runtime_outcome_rule<T, E, D>(
+    previous: Option<T>, observed: Option<Result<Result<T, E>, D>>, result: Option<T>,
+) -> bool {
+    match observed {
+        None => result == previous,
+        Some(Ok(Ok(runtime))) => result == Some(runtime),
+        _ => result.is_none(),
+    }
+}
+
+pub open spec fn metric_candidate_outcome_rule<T, E>(observed: Result<T, E>, result: (Option<T>, u64)) -> bool {
+    match observed {
+        Ok(candidate) => result.0 == Some(candidate) && result.1 == 0,
+        Err(_) => result.0.is_none() && result.1 == 1,
+    }
+}
+
+pub open spec fn metric_quantity_scale_rule(value: Seq<u8>, result: (usize, u64, u64)) -> bool {
+    let len = value.len() as int;
+    let (suffix_length, numerator, denominator): (int, int, int) =
+        if len >= 2 && value[len - 2] == 75 && value[len - 1] == 105 { (2, 1_024, 1) }
+        else if len >= 2 && value[len - 2] == 77 && value[len - 1] == 105 { (2, 1_048_576, 1) }
+        else if len >= 2 && value[len - 2] == 71 && value[len - 1] == 105 { (2, 1_073_741_824, 1) }
+        else if len >= 2 && value[len - 2] == 84 && value[len - 1] == 105 { (2, 1_099_511_627_776, 1) }
+        else if len >= 1 && value[len - 1] == 109 { (1, 1, 1_000) }
+        else if len >= 1 && value[len - 1] == 107 { (1, 1_000, 1) }
+        else if len >= 1 && value[len - 1] == 77 { (1, 1_000_000, 1) }
+        else if len >= 1 && value[len - 1] == 71 { (1, 1_000_000_000, 1) }
+        else { (0, 1, 1) };
+    &&& result.0 == len - suffix_length
+    &&& result.1 == numerator
+    &&& result.2 == denominator
+}
+
 }

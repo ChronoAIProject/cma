@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -66,3 +66,3 @@
+     match observed {
+-        None => result == previous,
++        None => result.is_none(),
+         Some(Ok(Ok(runtime))) => result == Some(runtime),

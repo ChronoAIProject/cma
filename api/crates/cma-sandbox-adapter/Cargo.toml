@@ -702,6 +702,9 @@ items = [
     "metric_policy::metric_sandbox_owner",
     "metric_policy::metric_pvc_scope",
     "metric_policy::metric_positive_finite",
+    "metric_policy::metric_runtime_outcome",
+    "metric_policy::metric_candidate_outcome",
+    "metric_policy::metric_quantity_scale",
 ]
 
 [[package.metadata.cma.does_not]]

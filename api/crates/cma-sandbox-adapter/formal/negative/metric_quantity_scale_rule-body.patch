@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -107,3 +107,3 @@
+             b'K' => return (end - 2, 1_024, 1),
+-            b'M' => return (end - 2, 1_048_576, 1),
++            b'M' => return (end - 2, 1_000_000, 1),
+             b'G' => return (end - 2, 1_073_741_824, 1),
