@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -1,5 +1,5 @@
+ pub open spec fn workspace_receiver_route_result(status: SandboxStatus, result: WorkspaceReceiverRoute) -> bool {
+-    &&& (result is ActiveEpoch <==> status is Active)
++    &&& (status is Active ==> result is ActiveEpoch)
+     &&& (result is ExecutingCreate <==> status is Provisioning)
+-    &&& (result is Refuse <==> !(status is Active || status is Provisioning))
++    &&& (result is Refuse ==> !(status is Active || status is Provisioning))
+ }

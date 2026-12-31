@@ -16,9 +16,11 @@ use cma_operation_runner::receiver::{
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
+#[cfg(test)]
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
+    sandbox::{store::SandboxStoreError, Sandbox},
     sandbox_shard_id, SandboxId,
 };
 #[cfg(test)]

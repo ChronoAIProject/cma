@@ -599,6 +599,24 @@ pub fn active_receiver_parent(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Active)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceReceiverRoute {
+    ActiveEpoch,
+    ExecutingCreate,
+    Refuse,
+}
+
+/// Rule — A Workspace borrows an independent receiver only on an Active Sandbox and an executing Create receiver only on a Provisioning Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_receiver_route_result(status, result)))]
+pub fn workspace_receiver_route(status: SandboxStatus) -> WorkspaceReceiverRoute {
+    match status {
+        SandboxStatus::Active => WorkspaceReceiverRoute::ActiveEpoch,
+        SandboxStatus::Provisioning => WorkspaceReceiverRoute::ExecutingCreate,
+        _ => WorkspaceReceiverRoute::Refuse,
+    }
+}
+
 /// Rule — The cold receiver handle must equal the native prefix, retained name, separator, and retained UID in order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_native_handle_result(runtime, name, uid, result)))]
 pub fn cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) -> bool {

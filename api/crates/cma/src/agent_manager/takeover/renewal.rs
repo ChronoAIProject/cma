@@ -21,6 +21,7 @@ use cma_operation_runner::receiver::confirmation::{owner_token, refresh_receiver
 use cma_operation_runner::receiver::renewing_send::send_renewing;
 use cma_operation_runner::receiver::{
     provisioning_create, provisioning_readback, receiver_owner_echo_matches,
+    workspace_receiver_route, WorkspaceReceiverRoute,
 };
 use cma_operation_runner::routing::renewal_scope_matches;
 
@@ -183,14 +184,15 @@ impl DurableSandboxReceiverCustody {
     /// Confirm the receiver for one Workspace mutation and pin its grant:
     /// an Active Sandbox's independent receiver, or the receiver of the
     /// executing Create operation that bootstraps a Provisioning Sandbox.
+    // formal: core — Read the exact status, then use its checked route before reading the existing receiver grant. | receiver::workspace_receiver_route
     pub(super) async fn confirm_renewable_workspace(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
     ) -> Result<Option<RenewableSandboxReceiver>, SandboxStoreError> {
         let deadline = Instant::now() + CONFIRMATION_BUDGET;
-        let (confirmed, custody) = match sandbox.status {
-            SandboxStatus::Active => {
+        let (confirmed, custody) = match workspace_receiver_route(sandbox.status) {
+            WorkspaceReceiverRoute::ActiveEpoch => {
                 let observed_epoch =
                     tokio::time::timeout_at(deadline, self.store.active_receiver_epoch(sandbox))
                         .await
@@ -206,7 +208,7 @@ impl DurableSandboxReceiverCustody {
                     PinnedCustody::Active(purpose),
                 )
             }
-            SandboxStatus::Provisioning => {
+            WorkspaceReceiverRoute::ExecutingCreate => {
                 if !scope_contains(scope, &sandbox.id) {
                     return Ok(None);
                 }
@@ -226,7 +228,7 @@ impl DurableSandboxReceiverCustody {
                     PinnedCustody::Operation(Box::new(ctx)),
                 )
             }
-            _ => return Ok(None),
+            WorkspaceReceiverRoute::Refuse => return Ok(None),
         };
         Ok(confirmed.map(|confirmed| RenewableSandboxReceiver {
             receiver: confirmed.receiver,

@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
 use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
+use cma_operation_runner::receiver::{workspace_receiver_route, WorkspaceReceiverRoute};
 use cma_operation_runner::receiver::renewing_send::{
     receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
 };
@@ -98,6 +99,17 @@ pub fn check_image_update_replacement_receipt_matches(home: (&str, &str), previo
     let actual = image_update_replacement_receipt_matches(home, previous, boot, generation);
     assert(actual ==> generation.0 == generation.1 && home.0@ == home.1@);
     assert(home.0@ == home.1@ && generation.0 == generation.1 && previous is None ==> actual);
+}
+
+pub fn check_workspace_receiver_route(status: SandboxStatus) {
+    let active = workspace_receiver_route(SandboxStatus::Active);
+    let creating = workspace_receiver_route(SandboxStatus::Provisioning);
+    let refused = workspace_receiver_route(SandboxStatus::Reviving);
+    let route = workspace_receiver_route(status);
+    let ghost exact = ((route is ActiveEpoch) == (status is Active))
+        && ((route is ExecutingCreate) == (status is Provisioning))
+        && ((route is Refuse) == !(status is Active || status is Provisioning));
+    assert(active is ActiveEpoch && creating is ExecutingCreate && refused is Refuse && exact); // checks workspace_receiver_route_result with check_workspace_receiver_route in receiver_cases::workspace_receiver_route_is_exact_for_every_status
 }
 
 pub fn check_active_receiver_parent(status: SandboxStatus) {

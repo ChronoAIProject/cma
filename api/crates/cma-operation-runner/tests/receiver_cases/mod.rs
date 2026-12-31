@@ -2950,6 +2950,27 @@ mod confirmation;
 mod image_update_takeover;
 
 #[test]
+fn workspace_receiver_route_is_exact_for_every_status() {
+    use cma_operation_runner::receiver::{workspace_receiver_route, WorkspaceReceiverRoute};
+    use SandboxStatus::{Active, Failed, Paused, Pausing, Provisioning, Retired, Retiring, Reviving, Rotating};
+    use WorkspaceReceiverRoute::{ActiveEpoch, ExecutingCreate, Refuse};
+
+    for (status, route) in [
+        (Active, ActiveEpoch),
+        (Provisioning, ExecutingCreate),
+        (Pausing, Refuse),
+        (Paused, Refuse),
+        (Reviving, Refuse),
+        (Rotating, Refuse),
+        (Retiring, Refuse),
+        (Failed, Refuse),
+        (Retired, Refuse),
+    ] {
+        assert_eq!(workspace_receiver_route(status), route);
+    }
+}
+
+#[test]
 fn renewing_send_keeps_a_reply_behind_renewal() {
     use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
 

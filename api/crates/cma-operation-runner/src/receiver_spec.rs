@@ -9,6 +9,12 @@ pub open spec fn active_receiver_parent_result(status: SandboxStatus, result: bo
     result <==> status is Active
 }
 
+pub open spec fn workspace_receiver_route_result(status: SandboxStatus, result: WorkspaceReceiverRoute) -> bool {
+    &&& (result is ActiveEpoch <==> status is Active)
+    &&& (result is ExecutingCreate <==> status is Provisioning)
+    &&& (result is Refuse <==> !(status is Active || status is Provisioning))
+}
+
 pub open spec fn cold_native_handle_bytes(name: Seq<u8>, uid: Seq<u8>) -> Seq<u8> {
     (b"agent-sandbox:")@ + name + seq![58u8] + uid
 }
