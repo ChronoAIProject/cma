@@ -1,10 +1,10 @@
 use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
-    worker_effect_result_id, worker_existing_conversation_slots, worker_fence,
-    worker_frozen_context_key_matches, worker_origin_text_allowed,
-    worker_service_repair_observation, FailureDisposition, FrozenContextKeyView,
-    FrozenProfileObservation, WorkerEffectKind, WorkerLaunchAuthority, WorkerServiceRepair,
-    WorkerServiceStatus,
+    worker_catalogue_profile_recheck, worker_effect_result_id, worker_existing_conversation_slots,
+    worker_fence, worker_frozen_context_key_matches, worker_frozen_profile_source,
+    worker_origin_text_allowed, worker_service_repair_observation, FailureDisposition,
+    FrozenContextKeyView, FrozenProfileObservation, FrozenProfileSource, WorkerEffectKind,
+    WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -226,11 +226,17 @@ impl LaunchWorker {
                 return Ok(None);
             }
         };
-        let retained = if revision.publisher_deleted {
-            self.retained_agent_target(&launch).await.map(Some)
-        } else {
-            self.existing_conversation_target(&launch, revision.content.target.machine_included())
+        let retained = match worker_frozen_profile_source(revision.publisher_deleted) {
+            FrozenProfileSource::RetainedAdmission => {
+                self.retained_agent_target(&launch).await.map(Some)
+            }
+            FrozenProfileSource::ExistingOrCatalogue => {
+                self.existing_conversation_target(
+                    &launch,
+                    revision.content.target.machine_included(),
+                )
                 .await
+            }
         };
         let catalogue_target = matches!(&retained, Ok(None));
         let target = match retained {
@@ -244,10 +250,11 @@ impl LaunchWorker {
         let profiles = match self.resources.frozen_profiles(&target).await {
             Ok(profiles) => profiles,
             Err(mut failure) => {
-                if catalogue_target
-                    && !revision.publisher_deleted
-                    && failure.code == "frozen_profile_missing"
-                {
+                if worker_catalogue_profile_recheck(
+                    catalogue_target,
+                    revision.publisher_deleted,
+                    failure.code,
+                ) {
                     // Erasure can sanitize the publisher and delete an unreferenced
                     // Profile after this claim read the ordinary Trigger revision.
                     failure = self.recheck_publisher_erasure(&launch, failure).await?;

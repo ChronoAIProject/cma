@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2501,3 +2501,3 @@
+     if publisher_deleted {
+-        FrozenProfileSource::RetainedAdmission
++        FrozenProfileSource::ExistingOrCatalogue
+     } else {

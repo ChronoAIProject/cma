@@ -269,6 +269,39 @@ async fn agent_effect_readback_accepts_only_the_admitted_binding_and_its_revisio
 }
 
 #[tokio::test]
+async fn catalogue_profile_refusal_checks_erasure_before_settling() {
+    for (code, erased, settled) in [
+        ("frozen_profile_missing", true, "trigger_retired"),
+        ("frozen_profile_missing", false, "frozen_profile_missing"),
+        ("profile_unavailable", true, "profile_unavailable"),
+    ] {
+        let mut harness = Harness::pending();
+        let calls = harness.record_worker_calls();
+        let launch = harness.launch();
+        harness.driver.reject_profile_lookup_and_recheck_publisher(
+            LaunchResourceError::terminal(code, "The frozen profile could not be read"),
+            erased,
+        );
+
+        harness.run(1).await;
+
+        let mut expected = vec![WorkerCall::RefuseFrozenProfiles(
+            harness.inputs.revision.content.target.clone(),
+        )];
+        if code == "frozen_profile_missing" {
+            expected.extend([
+                WorkerCall::RereadTriggerRevision(launch.trigger_id, launch.revision_digest),
+                WorkerCall::ReadPublisherErasure(launch.id),
+            ]);
+        }
+        expected.push(WorkerCall::RecordFailure(settled.into()));
+        assert_eq!(*calls.lock().unwrap(), expected);
+        assert_eq!(harness.launch().failure.unwrap().code, settled);
+        assert!(harness.driver.calls().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn terminal_agent_refusal_checks_the_revision_before_reading_publisher_erasure() {
     let kind = LaunchEffectKind::CreateAgent;
     for (revision, erased, expected_terminal) in [

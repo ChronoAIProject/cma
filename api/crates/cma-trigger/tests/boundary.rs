@@ -2980,6 +2980,42 @@ fn cached_context_requires_the_exact_launch_revision_and_conversation() {
 }
 
 #[test]
+fn erased_publishers_only_use_retained_admission_profiles() {
+    assert_eq!(
+        worker_frozen_profile_source(true),
+        FrozenProfileSource::RetainedAdmission
+    );
+    assert_eq!(
+        worker_frozen_profile_source(false),
+        FrozenProfileSource::ExistingOrCatalogue
+    );
+}
+
+#[test]
+fn only_a_missing_live_catalogue_profile_rechecks_erasure() {
+    assert!(worker_catalogue_profile_recheck(
+        true,
+        false,
+        "frozen_profile_missing"
+    ));
+    assert!(!worker_catalogue_profile_recheck(
+        false,
+        false,
+        "frozen_profile_missing"
+    ));
+    assert!(!worker_catalogue_profile_recheck(
+        true,
+        true,
+        "frozen_profile_missing"
+    ));
+    assert!(!worker_catalogue_profile_recheck(
+        true,
+        false,
+        "profile_unavailable"
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

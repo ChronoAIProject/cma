@@ -58,6 +58,7 @@ pub(super) enum WorkerCall {
     ReadAdmittedAgent(LaunchId),
     ReadLaunch(LaunchId, SubjectId),
     RereadTriggerRevision(TriggerId, String),
+    RefuseFrozenProfiles(TriggerTarget),
     ReadPublisherErasure(LaunchId),
     Commit(LaunchEffectKind, LaunchEffectState),
     RecordFirstMessage(FirstMessageDelivery),
@@ -311,6 +312,7 @@ pub(super) struct FakeDriver {
     sandbox_failure_once: Mutex<Option<LaunchResourceError>>,
     workspace_failure_once: Mutex<Option<LaunchResourceError>>,
     requirements_once: Mutex<Option<Vec<ServiceRequirement>>>,
+    profile_failure_once: Mutex<Option<LaunchResourceError>>,
     publisher_recheck: Mutex<Option<PublisherRecheck>>,
     recording: Option<WorkerCalls>,
 }
@@ -344,6 +346,7 @@ impl FakeDriver {
             sandbox_failure_once: Mutex::new(None),
             workspace_failure_once: Mutex::new(None),
             requirements_once: Mutex::new(None),
+            profile_failure_once: Mutex::new(None),
             publisher_recheck: Mutex::new(None),
             recording: None,
         });
@@ -373,6 +376,15 @@ impl FakeDriver {
             erased,
             dispatched: false,
         });
+    }
+
+    pub(super) fn reject_profile_lookup_and_recheck_publisher(
+        &self,
+        failure: LaunchResourceError,
+        erased: bool,
+    ) {
+        self.reject_agent_creation_and_recheck_publisher(Ok(true), erased);
+        *self.profile_failure_once.lock().unwrap() = Some(failure);
     }
 
     pub(super) fn set_admitted_agent_results(
@@ -633,6 +645,18 @@ impl LaunchResourceDriver for FakeDriver {
         target: &TriggerTarget,
     ) -> Result<ResolvedTriggerProfiles, LaunchResourceError> {
         self.profile_queries.lock().unwrap().push(target.clone());
+        if let Some(failure) = self.profile_failure_once.lock().unwrap().take() {
+            if let Some(recheck) = self.publisher_recheck.lock().unwrap().as_mut() {
+                recheck.dispatched = true;
+            }
+            if let Some(calls) = &self.recording {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push(WorkerCall::RefuseFrozenProfiles(target.clone()));
+            }
+            return Err(failure);
+        }
         self.contexts
             .lock()
             .unwrap()

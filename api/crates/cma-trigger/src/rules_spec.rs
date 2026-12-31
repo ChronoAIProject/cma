@@ -807,6 +807,17 @@ pub open spec fn worker_wait_sandbox_progress_result(
     }
 }
 
+pub open spec fn worker_frozen_profile_source_result(publisher_deleted: bool, source: FrozenProfileSource) -> bool {
+    (source is RetainedAdmission) == publisher_deleted
+}
+
+pub open spec fn worker_catalogue_profile_recheck_result(
+    catalogue: bool, publisher_deleted: bool, code: &str, recheck: bool,
+) -> bool {
+    &&& recheck ==> catalogue && !publisher_deleted && code@ == "frozen_profile_missing"@
+    &&& catalogue && !publisher_deleted && code@ == "frozen_profile_missing"@ ==> recheck
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

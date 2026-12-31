@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -810,3 +810,3 @@
+ pub open spec fn worker_frozen_profile_source_result(publisher_deleted: bool, source: FrozenProfileSource) -> bool {
+-    (source is RetainedAdmission) == publisher_deleted
++    !publisher_deleted ==> source is ExistingOrCatalogue
+ }

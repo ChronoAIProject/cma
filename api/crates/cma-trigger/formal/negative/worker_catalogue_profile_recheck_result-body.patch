@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2510,3 +2510,3 @@
+ pub fn worker_catalogue_profile_recheck(catalogue: bool, publisher_deleted: bool, code: &str) -> bool {
+-    catalogue && !publisher_deleted && code == "frozen_profile_missing"
++    !publisher_deleted && code == "frozen_profile_missing"
+ }

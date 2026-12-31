@@ -26,6 +26,7 @@ use cma_trigger::rules::{
     worker_reviving_sandbox_can_resume,
     worker_caller_authority, WorkerLaunchAuthority,
     worker_existing_conversation_slots, worker_frozen_context_key_matches, FrozenContextKeyView,
+    worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -155,6 +156,24 @@ pub fn check_worker_publisher_revision(original: LaunchResourceError, revision: 
     assert(observed is Ok && observed->Ok_0 is Some ==> result == PublisherRevisionCheck::ReadErasure(Some(original_value)));
     assert(observed is Err && observed->Err_0.retryable ==> result == PublisherRevisionCheck::Retry(observed->Err_0));
     assert(observed is Err && !observed->Err_0.retryable ==> result is Corrupt);
+}
+
+pub fn check_worker_frozen_profile_source(erased: bool) {
+    let retired = worker_frozen_profile_source(true);
+    let source = worker_frozen_profile_source(erased);
+    assert(retired is RetainedAdmission && ((source is RetainedAdmission) == erased)); // checks worker_frozen_profile_source_result with check_worker_frozen_profile_source in erased_publishers_only_use_retained_admission_profiles
+    let live = worker_frozen_profile_source(false);
+    assert(live == FrozenProfileSource::ExistingOrCatalogue);
+}
+
+pub fn check_worker_catalogue_profile_recheck(catalogue: bool, erased: bool, code: &str) {
+    let retained = worker_catalogue_profile_recheck(false, false, "frozen_profile_missing");
+    let current = worker_catalogue_profile_recheck(catalogue, erased, code);
+    assert(!retained && (current ==> catalogue && !erased && code@ == "frozen_profile_missing"@)); // checks worker_catalogue_profile_recheck_result with check_worker_catalogue_profile_recheck in only_a_missing_live_catalogue_profile_rechecks_erasure
+    let missing = worker_catalogue_profile_recheck(true, false, "frozen_profile_missing");
+    assert(missing);
+    let retired = worker_catalogue_profile_recheck(true, true, "frozen_profile_missing");
+    assert(!retired);
 }
 
 pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {

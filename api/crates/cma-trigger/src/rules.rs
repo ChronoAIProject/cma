@@ -2488,6 +2488,29 @@ pub fn worker_wait_sandbox_progress<'a>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrozenProfileSource {
+    RetainedAdmission,
+    ExistingOrCatalogue,
+}
+
+// Rule — An erased publisher can use only a retained admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures worker_frozen_profile_source_result(publisher_deleted, source)))]
+pub fn worker_frozen_profile_source(publisher_deleted: bool) -> FrozenProfileSource {
+    if publisher_deleted {
+        FrozenProfileSource::RetainedAdmission
+    } else {
+        FrozenProfileSource::ExistingOrCatalogue
+    }
+}
+
+// Rule — Only a missing catalogue profile for a publisher that was present can trigger an erasure reread.
+#[cfg_attr(verus_keep_ghost, verus_spec(recheck => ensures worker_catalogue_profile_recheck_result(catalogue, publisher_deleted, code, recheck)))]
+pub fn worker_catalogue_profile_recheck(catalogue: bool, publisher_deleted: bool, code: &str) -> bool {
+    catalogue && !publisher_deleted && code == "frozen_profile_missing"
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
