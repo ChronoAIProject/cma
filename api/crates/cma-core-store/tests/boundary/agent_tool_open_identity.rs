@@ -1,5 +1,6 @@
 use cma_core_store::agent_tool_open_identity::{
-    tool_open_conversation, tool_open_generation, tool_open_initial,
+    tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
+    tool_open_read, ToolOpenRead,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 
@@ -38,4 +39,26 @@ fn published_runtime_requires_both_equal_generations() {
     assert!(!tool_open_generation(None, Some(5)));
     assert!(!tool_open_generation(Some(5), None));
     assert!(!tool_open_generation(None, None));
+}
+
+#[test]
+fn publication_read_uses_exact_original_statuses() {
+    use AgentStatus::*;
+    for status in [Starting, Restarting] {
+        assert_eq!(tool_open_read(status), ToolOpenRead::Pending);
+    }
+    for status in [Ready, Working, WaitingApproval] {
+        assert_eq!(tool_open_read(status), ToolOpenRead::Published);
+    }
+    for status in [Paused, Stopping, Stopped, Deleting, Failed, Deleted] {
+        assert_eq!(tool_open_read(status), ToolOpenRead::Absent);
+    }
+}
+
+#[test]
+fn published_read_refuses_either_history_field() {
+    assert!(tool_open_published_row(AgentStatus::Working, false, false));
+    assert!(!tool_open_published_row(AgentStatus::Working, true, false));
+    assert!(!tool_open_published_row(AgentStatus::Working, false, true));
+    assert!(!tool_open_published_row(AgentStatus::Paused, false, false));
 }

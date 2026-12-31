@@ -21,4 +21,20 @@ pub open spec fn tool_open_generation_rule(agent: Option<u64>, sandbox: Option<u
     valid == (agent matches Some(value) && sandbox == Some(value))
 }
 
+pub open spec fn tool_open_read_rule(status: AgentStatus, route: ToolOpenRead) -> bool {
+    let pending = status is Starting || status is Restarting;
+    let published = status is Ready || status is Working || status is WaitingApproval;
+    match route {
+        ToolOpenRead::Pending => pending,
+        ToolOpenRead::Published => published,
+        ToolOpenRead::Absent => !pending && !published,
+    }
+}
+
+pub open spec fn tool_open_published_row_rule(
+    status: AgentStatus, reuse_cleanup: bool, history_seal: bool, valid: bool,
+) -> bool {
+    valid == (!reuse_cleanup && !history_seal && (status is Ready || status is Working || status is WaitingApproval))
+}
+
 }
