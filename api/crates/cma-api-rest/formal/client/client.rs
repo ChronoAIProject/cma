@@ -1098,3 +1098,5 @@ mod refusal_client;
 mod operator_client;
 
 mod admin_access_client;
+
+mod document_read_client;

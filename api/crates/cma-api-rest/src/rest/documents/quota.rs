@@ -1,4 +1,8 @@
 use super::*;
+use crate::document_read_rules::{
+    document_limit_reasons, quota_projection, DocumentLimit, QuotaObservation,
+    QuotaState as ProjectedState, ReclaimState as ProjectedReclaim,
+};
 use axum::extract::Query;
 use layer2_core::document_artifacts::{DocumentQuotaSnapshot, DocumentReclaimState};
 use serde::{Deserialize, Serialize};
@@ -47,39 +51,45 @@ pub(crate) struct DocumentQuotaView {
 }
 
 impl DocumentQuotaView {
+    // formal: core — Project exact ready quota measures and reclaim state, preserving deletion availability. | document_read_rules::quota_projection
     fn new(snapshot: DocumentQuotaSnapshot, deletion_available: bool) -> Self {
-        let mut view = Self {
-            state: QuotaState::Disabled,
-            max_document_bytes: MAX_DOCUMENT_BYTES,
-            deletion_available,
-            document_count: None,
-            retained_bytes: None,
-            retained_objects: None,
-            reclaim_state: None,
-        };
-        match snapshot {
-            DocumentQuotaSnapshot::Disabled => {}
-            DocumentQuotaSnapshot::NotReady => view.state = QuotaState::NotReady,
+        let snapshot = match snapshot {
+            DocumentQuotaSnapshot::Disabled => QuotaObservation::Disabled,
+            DocumentQuotaSnapshot::NotReady => QuotaObservation::NotReady,
             DocumentQuotaSnapshot::Ready {
                 usage,
                 limits,
                 reclaim_state,
-            } => {
-                view.state = QuotaState::Ready;
-                let [count, bytes, objects] = std::array::from_fn(|index| QuotaMeasure {
-                    used: usage[index],
-                    limit: limits[index],
-                });
-                view.document_count = Some(count);
-                view.retained_bytes = Some(bytes);
-                view.retained_objects = Some(objects);
-                view.reclaim_state = reclaim_state.map(|state| match state {
-                    DocumentReclaimState::Pending => ReclaimState::Pending,
-                    DocumentReclaimState::Released => ReclaimState::Released,
-                });
-            }
+            } => QuotaObservation::Ready {
+                usage,
+                limits,
+                reclaim: reclaim_state.map(|state| match state {
+                    DocumentReclaimState::Pending => ProjectedReclaim::Pending,
+                    DocumentReclaimState::Released => ProjectedReclaim::Released,
+                }),
+            },
+        };
+        let view = quota_projection(snapshot, deletion_available);
+        let [document_count, retained_bytes, retained_objects] = view
+            .measures
+            .map(|measures| measures.map(|(used, limit)| Some(QuotaMeasure { used, limit })))
+            .unwrap_or([None, None, None]);
+        Self {
+            state: match view.state {
+                ProjectedState::Disabled => QuotaState::Disabled,
+                ProjectedState::NotReady => QuotaState::NotReady,
+                ProjectedState::Ready => QuotaState::Ready,
+            },
+            max_document_bytes: MAX_DOCUMENT_BYTES,
+            deletion_available: view.deletion_available,
+            document_count,
+            retained_bytes,
+            retained_objects,
+            reclaim_state: view.reclaim.map(|state| match state {
+                ProjectedReclaim::Pending => ReclaimState::Pending,
+                ProjectedReclaim::Released => ReclaimState::Released,
+            }),
         }
-        view
     }
 }
 
@@ -96,12 +106,13 @@ impl DocumentQuotaView {
         (status=503, body=super::super::ProblemDocument)
     )
 )]
+// formal: core — Admit the exact decoded deleted document query, then project the returned quota. | document_read_rules::document_observation
 pub(crate) async fn get(
     State(service): State<Arc<DocumentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     query: Result<Query<QuotaQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<DocumentQuotaView>, DocumentProblem> {
-    let Query(query) = query.map_err(|_| DocumentError::Invalid)?;
+    let Query(query) = decoded_query(query)?;
     let (snapshot, deletion_available) = service
         .quota(&caller, query.deleted_document_id.as_deref())
         .await?;
@@ -126,18 +137,17 @@ pub(crate) struct DocumentLimitProblem {
     limit_reasons: Option<Vec<LimitReason>>,
 }
 
-pub(super) fn limit_reasons(error: DocumentError) -> Vec<LimitReason> {
-    match error {
-        DocumentError::Capacity => vec![LimitReason::Other],
-        DocumentError::SourceTooLarge => vec![LimitReason::DocumentSourceBytes],
-        DocumentError::QuotaExceeded(limits) => [
-            (limits.document_count, LimitReason::DocumentCount),
-            (limits.retained_bytes, LimitReason::RetainedBytes),
-            (limits.retained_objects, LimitReason::RetainedObjects),
-        ]
+// formal: core — Serialize only the checked quota limit tags in their original order. | document_read_rules::document_limit_reasons
+pub(super) fn limit_reasons(error: DocumentRefusal) -> Vec<LimitReason> {
+    document_limit_reasons(error)
         .into_iter()
-        .filter_map(|(exceeded, reason)| exceeded.then_some(reason))
-        .collect(),
-        _ => Vec::new(),
-    }
+        .flatten()
+        .map(|reason| match reason {
+            DocumentLimit::DocumentCount => LimitReason::DocumentCount,
+            DocumentLimit::RetainedBytes => LimitReason::RetainedBytes,
+            DocumentLimit::RetainedObjects => LimitReason::RetainedObjects,
+            DocumentLimit::DocumentSourceBytes => LimitReason::DocumentSourceBytes,
+            DocumentLimit::Other => LimitReason::Other,
+        })
+        .collect()
 }

@@ -1,0 +1,5 @@
+--- a/src/document_read_rules.rs
++++ b/src/document_read_rules.rs
+@@ -195,1 +195,1 @@
+-        None => Some(0),
++        None => Some(1),

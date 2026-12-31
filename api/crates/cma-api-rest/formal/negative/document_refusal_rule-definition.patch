@@ -1,0 +1,5 @@
+--- a/src/document_read_rules_spec.rs
++++ b/src/document_read_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    &&& result.0 == document_expected_status(reason)
++    &&& (reason is NotFound || result.0 == document_expected_status(reason))

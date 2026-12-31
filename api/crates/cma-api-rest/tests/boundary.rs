@@ -2933,3 +2933,321 @@ async fn settings_actor_changes_are_hidden_without_audit_authority() {
             .unwrap()
             .starts_with("actor-")));
 }
+
+#[test]
+fn document_read_and_quota_rules_preserve_public_refusals() {
+    use cma_api_rest::document_read_rules::*;
+    for (reason, status, code) in [
+        (
+            DocumentRefusal::AccountDeletionInProgress,
+            403,
+            "account_deletion_in_progress",
+        ),
+        (
+            DocumentRefusal::ShareRecipientUnavailable,
+            409,
+            "share_recipient_unavailable",
+        ),
+        (
+            DocumentRefusal::InvalidShareRecipient,
+            400,
+            "invalid_share_recipient",
+        ),
+        (
+            DocumentRefusal::RecipientDirectoryUnavailable,
+            503,
+            "recipient_directory_unavailable",
+        ),
+        (DocumentRefusal::Invalid, 400, "invalid_document_request"),
+        (
+            DocumentRefusal::SourceTooLarge,
+            400,
+            "invalid_document_request",
+        ),
+        (DocumentRefusal::NotFound, 404, "document_not_found"),
+        (DocumentRefusal::Conflict, 409, "document_revision_conflict"),
+        (
+            DocumentRefusal::IdempotencyConflict,
+            409,
+            "idempotency_key_reused",
+        ),
+        (DocumentRefusal::Capacity, 429, "document_capacity"),
+        (
+            DocumentRefusal::QuotaExceeded {
+                document_count: true,
+                retained_bytes: false,
+                retained_objects: true,
+            },
+            429,
+            "document_capacity",
+        ),
+        (DocumentRefusal::Unavailable, 503, "document_unavailable"),
+        (DocumentRefusal::Corrupt, 503, "document_unavailable"),
+    ] {
+        assert_eq!(document_refusal(reason), (status, code));
+    }
+    assert_eq!(
+        document_limit_reasons(DocumentRefusal::QuotaExceeded {
+            document_count: true,
+            retained_bytes: false,
+            retained_objects: true,
+        }),
+        [
+            Some(DocumentLimit::DocumentCount),
+            None,
+            Some(DocumentLimit::RetainedObjects)
+        ]
+    );
+    assert_eq!(
+        document_limit_reasons(DocumentRefusal::Capacity),
+        [Some(DocumentLimit::Other), None, None]
+    );
+    assert_eq!(
+        document_limit_reasons(DocumentRefusal::SourceTooLarge),
+        [Some(DocumentLimit::DocumentSourceBytes), None, None]
+    );
+    assert_eq!(
+        document_limit_reasons(DocumentRefusal::NotFound),
+        [None, None, None]
+    );
+    let ready = quota_projection(
+        QuotaObservation::Ready {
+            usage: [2, 7, 3],
+            limits: [4, 8, 9],
+            reclaim: Some(ReclaimState::Released),
+        },
+        true,
+    );
+    assert_eq!(
+        ready,
+        QuotaProjection {
+            state: QuotaState::Ready,
+            deletion_available: true,
+            measures: Some([(2, 4), (7, 8), (3, 9)]),
+            reclaim: Some(ReclaimState::Released)
+        }
+    );
+    assert_eq!(
+        quota_projection(QuotaObservation::Disabled, false),
+        QuotaProjection {
+            state: QuotaState::Disabled,
+            deletion_available: false,
+            measures: None,
+            reclaim: None
+        }
+    );
+    assert_eq!(
+        quota_projection(QuotaObservation::NotReady, true),
+        QuotaProjection {
+            state: QuotaState::NotReady,
+            deletion_available: true,
+            measures: None,
+            reclaim: None
+        }
+    );
+    assert_eq!(document_observation(Ok::<_, &str>(11)), Some(11));
+    assert_eq!(document_observation(Err::<u8, _>("invalid")), None);
+    assert_eq!(
+        document_read_inputs(Err::<u8, _>("query"), Err::<u8, _>("token")),
+        Err(DocumentReadInputError::Query("query"))
+    );
+    assert_eq!(
+        document_read_inputs(Ok::<_, &str>(3), Err::<u8, _>("token")),
+        Err(DocumentReadInputError::Token("token"))
+    );
+    assert_eq!(
+        document_read_inputs(Ok::<_, &str>(3), Ok::<_, &str>(5)),
+        Ok((3, 5))
+    );
+    assert_eq!(document_revision_cursor::<u8>(None), Some(0));
+    assert_eq!(
+        document_revision_cursor(Some(Ok::<_, u8>(u64::MAX))),
+        Some(u64::MAX)
+    );
+    assert_eq!(document_revision_cursor(Some(Err::<u64, _>("bad"))), None);
+}
+
+#[tokio::test]
+async fn document_reads_keep_exact_visibility_and_numeric_cursor() {
+    use axum::body::Body;
+    use cma_api_rest::{rest::documents_router, AuthenticatedSubject};
+    use layer2_core::{
+        document_artifacts::{
+            memory::{MemoryDocumentBlobs, MemoryDocuments},
+            DocumentService,
+        },
+        Authorization, Capability, SubjectId,
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let router = documents_router(DocumentService::new(
+        Arc::new(MemoryDocuments::default()),
+        Arc::new(MemoryDocumentBlobs::default()),
+    ));
+    let created = router
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/documents")
+                .extension(AuthenticatedSubject(SubjectId::new("reader-owner")))
+                .extension(Authorization::new([Capability::UseOwnSandboxes]))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", "read-fixture")
+                .body(Body::from(r#"{"title":"Read fixture","markdown":"Body"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created: serde_json::Value =
+        serde_json::from_slice(&to_bytes(created.into_body(), 4096).await.unwrap()).unwrap();
+    let id = created["id"].as_str().unwrap();
+    for (suffix, subject, token, expected) in [
+        ("source?revision=1", "reader-owner", None, 200),
+        ("source?revision=1", "another-reader", None, 404),
+        ("source?revision=bad", "reader-owner", Some("BAD"), 400),
+        ("revisions?cursor=0", "reader-owner", None, 200),
+        ("revisions?cursor=%2B0", "reader-owner", None, 200),
+        (
+            "revisions?cursor=18446744073709551616",
+            "reader-owner",
+            None,
+            400,
+        ),
+        ("revisions?cursor=0", "another-reader", None, 404),
+        ("comments?limit=25", "reader-owner", None, 200),
+        ("comments?limit=25", "another-reader", None, 404),
+        ("comments?limit=bad", "reader-owner", Some("BAD"), 400),
+        ("shares", "another-reader", None, 404),
+        ("share-links", "another-reader", None, 404),
+        ("share-recipients", "reader-owner", None, 400),
+    ] {
+        let path = format!("/api/v1/documents/{id}/{suffix}");
+        let mut request = Request::get(path)
+            .extension(AuthenticatedSubject(SubjectId::new(subject)))
+            .extension(Authorization::new([Capability::UseOwnSandboxes]));
+        if let Some(token) = token {
+            request = request.header("x-cma-document-share-token", token);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected, "{suffix} {subject}");
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        if suffix == "source?revision=1" && expected == 200 {
+            assert_eq!(value["id"], id);
+            assert_eq!(value["revision"], 1);
+            assert_eq!(value["markdown"], "Body");
+        }
+        if suffix.starts_with("revisions?") && expected == 200 {
+            assert_eq!(value["items"][0]["revision"], 1);
+        }
+        if expected == 404 {
+            assert_eq!(value["code"], "document_not_found");
+        }
+        if expected == 400 {
+            assert_eq!(value["code"], "invalid_document_request");
+        }
+    }
+}
+
+#[tokio::test]
+async fn document_quota_router_preserves_ready_counts_and_refusal_details() {
+    use axum::body::Body;
+    use cma_api_rest::{rest::documents_router, AuthenticatedSubject};
+    use layer2_core::{
+        document_artifacts::{
+            memory::{MemoryDocumentBlobs, MemoryDocuments},
+            DocumentError, DocumentQuotaRefusal, DocumentQuotaSnapshot, DocumentQuotaStore,
+            DocumentService, DocumentSourceReservation, DocumentTombstone,
+        },
+        Authorization, Capability, SubjectId,
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+    struct Quota;
+    #[async_trait::async_trait]
+    impl DocumentQuotaStore for Quota {
+        async fn snapshot(
+            &self,
+            owner: &SubjectId,
+            _: Option<&DocumentTombstone>,
+        ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+            Ok(if owner.as_str() == "reader-owner" {
+                DocumentQuotaSnapshot::Ready {
+                    usage: [2, 7, 3],
+                    limits: [4, 8, 9],
+                    reclaim_state: None,
+                }
+            } else {
+                DocumentQuotaSnapshot::NotReady
+            })
+        }
+        async fn reserve(&self, _: &DocumentSourceReservation) -> Result<(), DocumentError> {
+            Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
+                document_count: true,
+                retained_bytes: false,
+                retained_objects: true,
+            }))
+        }
+    }
+    let router = documents_router(
+        DocumentService::with_storage_quota(
+            Arc::new(MemoryDocuments::default()),
+            Arc::new(MemoryDocumentBlobs::default()),
+            false,
+            Some(Arc::new(Quota)),
+        )
+        .with_deletion_enabled(true),
+    );
+    for (subject, expected) in [
+        (
+            "reader-owner",
+            json!({"state":"ready","max_document_bytes":1048576,"deletion_available":true,
+            "document_count":{"used":2,"limit":4},"retained_bytes":{"used":7,"limit":8},"retained_objects":{"used":3,"limit":9}}),
+        ),
+        (
+            "another-reader",
+            json!({"state":"not_ready","max_document_bytes":1048576,"deletion_available":false}),
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/documents/quota")
+                    .extension(AuthenticatedSubject(SubjectId::new(subject)))
+                    .extension(Authorization::new([Capability::UseOwnSandboxes]))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(value, expected);
+    }
+    let response = router
+        .oneshot(
+            Request::post("/api/v1/documents")
+                .extension(AuthenticatedSubject(SubjectId::new("reader-owner")))
+                .extension(Authorization::new([Capability::UseOwnSandboxes]))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", "quota-fixture")
+                .body(Body::from(r#"{"title":"Refused","markdown":"Text"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let value: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(value["code"], "document_capacity");
+    assert_eq!(
+        value["limit_reasons"],
+        json!(["document_count", "retained_objects"])
+    );
+}

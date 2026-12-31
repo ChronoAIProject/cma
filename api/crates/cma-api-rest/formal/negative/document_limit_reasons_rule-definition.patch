@@ -1,0 +1,5 @@
+--- a/src/document_read_rules_spec.rs
++++ b/src/document_read_rules_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& (reason is Capacity ==> result@[0] == Some(Other))
++    &&& (reason is Capacity ==> true)

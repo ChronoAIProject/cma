@@ -10,6 +10,8 @@ pub mod cached_document;
 pub mod creation_key;
 #[doc(hidden)]
 pub mod deletion_rules;
+#[doc(hidden)]
+pub mod document_read_rules;
 mod entity_tag;
 mod http_problem;
 #[doc(hidden)]

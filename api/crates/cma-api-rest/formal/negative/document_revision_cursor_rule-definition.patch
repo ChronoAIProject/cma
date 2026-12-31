@@ -1,0 +1,5 @@
+--- a/src/document_read_rules_spec.rs
++++ b/src/document_read_rules_spec.rs
+@@ -89,1 +89,1 @@
+-    &&& (cursor.is_none() ==> result == Some(0))
++    &&& (cursor.is_none() ==> result.is_some())
