@@ -9,7 +9,7 @@ use axum::{
 };
 use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::agent_io::{
-    AgentActor, AgentCommand, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
+    AgentCommand, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
     CommandSubmission, CommandSubmissionSource,
 };
 use layer2_core::{AgentId, OperationClaim};
@@ -30,6 +30,7 @@ use crate::{
         agent_command_step, agent_lookup_before_admit, agent_receipt_step, AgentCommandStep,
         AgentReceiptStep,
     },
+    identity_custody::{legacy_command_source, required_observation, LegacyCommandSource},
     AuthenticatedResourceCaller,
 };
 
@@ -112,13 +113,16 @@ async fn execute(
     fingerprint: [u8; 32],
 ) -> Response {
     let AdmissionCaller { resource, opening } = caller;
-    let Some(resource) = resource else {
-        return crate::auth::NotAuthenticated.into_response();
+    let resource = match required_observation(resource, crate::auth::NotAuthenticated) {
+        Ok(resource) => resource,
+        Err(refusal) => return refusal.into_response(),
     };
-    let Some(credential) = resource.credential.as_ref() else {
-        return admission_problem(CommandAdmissionError::Authority(
-            CommandAuthorizationError::Revoked,
-        ));
+    let credential = match required_observation(
+        resource.credential.as_ref(),
+        CommandAuthorizationError::Revoked,
+    ) {
+        Ok(credential) => credential,
+        Err(refusal) => return admission_problem(CommandAdmissionError::Authority(refusal)),
     };
     let key = match key.required() {
         Ok(key) => key,
@@ -135,13 +139,10 @@ async fn execute(
         expected_agent_revision: None,
         requested_model: None,
     });
-    let source = match resource.context.actor {
-        AgentActor::Human { .. } => CommandSubmissionSource::UserInterface,
-        AgentActor::Api {
-            delegation_id: None,
-            ..
-        } => CommandSubmissionSource::Api,
-        _ => return InstanceProblem::Forbidden.into_response(),
+    let source = match legacy_command_source(&resource.context.actor) {
+        Some(LegacyCommandSource::UserInterface) => CommandSubmissionSource::UserInterface,
+        Some(LegacyCommandSource::Api) => CommandSubmissionSource::Api,
+        None => return InstanceProblem::Forbidden.into_response(),
     };
     if service.supports_direct_personal_admission()
         && state.operation_records.supports_folded_command_claim()
