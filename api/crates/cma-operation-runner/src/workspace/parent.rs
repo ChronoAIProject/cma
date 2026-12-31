@@ -1,6 +1,6 @@
 //! Compare the parent snapshot witnessed when Workspace work was claimed.
 
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::{lease::ActiveOpLease, status::SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -81,5 +81,27 @@ pub fn workspace_parent_witness(
         WorkspaceParentComparison::CheckOperation
     } else {
         WorkspaceParentComparison::Changed
+    }
+}
+
+/// Rule — A parent operation witness agrees when both leases are absent or the observed lease retains every field that identifies the authorized attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_parent_operation_result(original, observed, result)))]
+pub fn workspace_parent_operation_matches(
+    original: Option<&ActiveOpLease>,
+    observed: Option<&ActiveOpLease>,
+) -> bool {
+    match (original, observed) {
+        (None, None) => true,
+        (Some(original), Some(observed)) => {
+            let original = original.observe();
+            let observed = observed.observe();
+            original.id == observed.id
+                && original.kind as u8 == observed.kind as u8
+                && original.fence == observed.fence
+                && original.owner == observed.owner
+                && original.deadline_ms == observed.deadline_ms
+                && original.phase as u8 == observed.phase as u8
+        }
+        _ => false,
     }
 }
