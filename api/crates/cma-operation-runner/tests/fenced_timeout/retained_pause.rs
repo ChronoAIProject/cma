@@ -208,6 +208,7 @@ enum Effect {
 }
 
 struct Recorder {
+    observed_id: &'static str,
     phase: OpExecPhase,
     fail_at: Option<Effect>,
     calls: Mutex<Vec<Effect>>,
@@ -233,7 +234,7 @@ impl RetainedPausePort for Recorder {
         PauseObservation {
             resource: &OperationResource::Sandbox,
             claimed_id: "sbx_pause",
-            observed_id: "sbx_pause",
+            observed_id: self.observed_id,
             kind: MajorOpKind::PauseSandbox,
             phase: self.phase,
             status: SandboxStatus::Pausing,
@@ -264,28 +265,38 @@ impl RetainedPausePort for Recorder {
     }
 
     fn roster(&self, prepared: &Self::Prepared) -> Vec<AgentStatus> {
+        assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
         prepared.1.to_vec()
     }
 
-    fn fence_receiver(&self, _: &Self::Prepared, index: usize) {
+    fn fence_receiver(&self, prepared: &Self::Prepared, index: usize) {
+        assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
         self.record(Effect::Fence(index)).unwrap();
     }
 
-    fn check_placement(&self, _: &Self::Prepared) -> Result<(), Self::Error> {
+    fn check_placement(&self, prepared: &Self::Prepared) -> Result<(), Self::Error> {
+        assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
         self.record(Effect::Placement)
     }
 
     async fn suspend(&self, prepared: &Self::Prepared) -> Result<(), Self::Error> {
         assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
+        assert_eq!(self.calls.lock().unwrap().last(), Some(&Effect::Placement));
+        tokio::task::yield_now().await;
         self.record(Effect::Suspend)
     }
 
-    async fn verify_suspended(&self, _: &Self::Prepared) -> Result<Self::Finality, Self::Error> {
+    async fn verify_suspended(&self, prepared: &Self::Prepared) -> Result<Self::Finality, Self::Error> {
+        assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
+        assert_eq!(self.calls.lock().unwrap().last(), Some(&Effect::Suspend));
+        tokio::task::yield_now().await;
         self.record(Effect::Verify)?;
         Ok("original retained runtime")
     }
 
     async fn settle_funding(&self) -> Result<(), Self::Error> {
+        assert_eq!(self.calls.lock().unwrap().last(), Some(&Effect::Verify));
+        tokio::task::yield_now().await;
         self.record(Effect::Funding)
     }
 }
@@ -374,6 +385,7 @@ async fn pause_orders_permit_fences_suspend_and_verification() {
         Some(Funding),
     ] {
         let port = Recorder {
+            observed_id: "sbx_pause",
             phase: OpExecPhase::Executing,
             fail_at: failure,
             calls: Mutex::new(Vec::new()),
@@ -391,20 +403,28 @@ async fn pause_orders_permit_fences_suspend_and_verification() {
         }
     }
 
-    let rollback = Recorder {
-        phase: OpExecPhase::FencingRollback,
-        fail_at: None,
-        calls: Mutex::new(Vec::new()),
-        permit: Mutex::new(None),
-    };
-    assert_eq!(suspend_retained(&rollback).await, Err(Prepare));
-    assert!(rollback.calls.into_inner().unwrap().is_empty());
+    for (observed_id, phase) in [
+        ("sbx_pause", OpExecPhase::FencingRollback),
+        ("sbx_other", OpExecPhase::Executing),
+    ] {
+        let refused = Recorder {
+            observed_id,
+            phase,
+            fail_at: None,
+            calls: Mutex::new(Vec::new()),
+            permit: Mutex::new(None),
+        };
+        assert_eq!(suspend_retained(&refused).await, Err(Prepare));
+        assert!(refused.calls.into_inner().unwrap().is_empty());
+        assert_eq!(refused.permit.into_inner().unwrap(), None);
+    }
 }
 
 #[tokio::test]
 async fn pause_reuses_the_committed_permit_after_a_roster_read_failure() {
     use Effect::*;
     let predecessor = Recorder {
+        observed_id: "sbx_pause",
         phase: OpExecPhase::Executing,
         fail_at: Some(ReadRoster),
         calls: Mutex::new(Vec::new()),
@@ -416,6 +436,7 @@ async fn pause_reuses_the_committed_permit_after_a_roster_read_failure() {
     assert_eq!(permit, Some("original Suspend permit"));
 
     let replacement = Recorder {
+        observed_id: "sbx_pause",
         phase: OpExecPhase::Executing,
         fail_at: None,
         calls: Mutex::new(Vec::new()),

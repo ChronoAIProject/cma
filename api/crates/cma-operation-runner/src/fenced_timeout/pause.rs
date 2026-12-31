@@ -46,7 +46,7 @@ pub trait RetainedPausePort: Sync {
     fn settle_funding(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-// formal: blocked — Execute the Pause phase B plan through async store, registry, provider and funding ports. pause_action authorizes the attempt and pause_fences selects exactly the receiver fences. | fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
+// formal: core — Apply pause_action to the observed claim, fence the indices selected by pause_fences, then perform placement, suspend, verification and funding in that order. | fenced_timeout::pause_rules::pause_fences
 pub async fn suspend_retained<P: RetainedPausePort>(port: &P) -> Result<P::Finality, P::Error> {
     let observed = port.observations();
     if pause_action(
