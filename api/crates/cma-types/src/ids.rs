@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 /// Canonical attribution for a deleted person; it never establishes authority.
 pub const DELETED_ACCOUNT_SUBJECT: &str = "deleted-account";
 
+// Rule — Borrow the complete original identifier text.
+#[expect(clippy::ptr_arg, reason = "the proof relates the borrowed text to the original stored String")]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(stored, r)))]
+pub(crate) fn borrow_identifier_text(stored: &String) -> &str {
+    stored.as_str()
+}
+
 macro_rules! string_id {
     ($name:ident, $description:literal) => {
         #[doc = $description]
@@ -26,17 +33,17 @@ macro_rules! string_id {
             }
 
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
-                &self.0
+                borrow_identifier_text(&self.0)
             }
         }
 
         impl std::fmt::Display for $name {
-            // formal: no decision — Render the supplied identifier text.
+            // formal: core — Render the supplied identifier text. | ids::borrow_identifier_text
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(borrow_identifier_text(&self.0))
             }
         }
     };
@@ -72,17 +79,17 @@ macro_rules! generated_id {
             }
 
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
-                &self.0
+                borrow_identifier_text(&self.0)
             }
         }
 
         impl std::fmt::Display for $name {
-            // formal: no decision — Render the supplied identifier text.
+            // formal: core — Render the supplied identifier text. | ids::borrow_identifier_text
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(borrow_identifier_text(&self.0))
             }
         }
     };
