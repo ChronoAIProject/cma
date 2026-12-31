@@ -994,6 +994,7 @@ mod observation_custody_client;
 mod observation_reads_client;
 mod agent_displaced_lease_client;
 mod agent_due_work_client;
+mod startup_claim_client;
 mod startup_custody_client;
 mod startup_parents_client;
 mod adoption_witness_client;

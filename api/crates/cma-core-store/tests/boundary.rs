@@ -1619,6 +1619,8 @@ mod sandbox_records;
 mod segment_collection_lookup;
 #[path = "boundary/sign_in_publication.rs"]
 mod sign_in_publication;
+#[path = "boundary/startup_claim.rs"]
+mod startup_claim;
 #[path = "boundary/startup_custody.rs"]
 mod startup_custody;
 #[path = "boundary/startup_parents.rs"]

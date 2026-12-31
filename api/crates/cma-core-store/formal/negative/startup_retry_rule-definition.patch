@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn startup_retry_rule(retry: bool, untouched: bool, base_commit: &str, admitted: bool) -> bool {
+-    admitted <==> (retry ==> untouched && base_commit@ == ""@)
++    admitted ==> (retry ==> untouched)
+ }

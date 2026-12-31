@@ -424,7 +424,7 @@ async fn a_refused_startup_fails_only_its_waiting_command() {
     }
 }
 
-fn command_named(id: &str) -> layer2_core::sandbox::agent_io::AdmissionReceipt {
+pub(super) fn command_named(id: &str) -> layer2_core::sandbox::agent_io::AdmissionReceipt {
     let mut receipt = command().receipt;
     receipt.envelope.command_id.0 = id.into();
     receipt

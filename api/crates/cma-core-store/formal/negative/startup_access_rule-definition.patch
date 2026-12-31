@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -11,3 +11,3 @@
+         ClaimAccess::Expired => named && ended,
+-        ClaimAccess::EndedMember => named && !ended && other,
++        ClaimAccess::EndedMember => named && !ended,
+     }

@@ -30,7 +30,7 @@ pub(in crate::store) async fn startup_custody(
         read_agent,
         read_sandbox: crate::store::sandboxes::read_sandbox,
         same_record: crate::store::agent_log_segments::startup_failure::matches_startup_record,
-        fence_owner: store.agent_ownership.is_some().then_some(FENCE_OWNER),
+        fence_owner: owner_fence(store),
     };
     let result = startup_transaction::run(
         store,
@@ -69,8 +69,14 @@ pub(in crate::store) async fn startup_custody(
     }
 }
 
-const FENCE_OWNER: FenceOwner<MongoSandboxStore> =
-    |store, token, session| Box::pin(fence_owner(store, token, session));
+/// How a transaction fences the owner of an Agent, while every Agent belongs to one instance.
+pub(in crate::store) fn owner_fence(
+    store: &MongoSandboxStore,
+) -> Option<FenceOwner<MongoSandboxStore>> {
+    let fence: FenceOwner<MongoSandboxStore> =
+        |store, token, session| Box::pin(fence_owner(store, token, session));
+    store.agent_ownership.is_some().then_some(fence)
+}
 
 pub(in crate::store) async fn fence_startup_receiver(
     store: &MongoSandboxStore,
@@ -84,9 +90,7 @@ pub(in crate::store) async fn fence_startup_receiver(
         member,
         epoch,
     };
-    let owned = store.agent_ownership.is_some();
-    startup_parents::fence_startup_receiver(store, owned.then_some(FENCE_OWNER), asked, session)
-        .await
+    startup_parents::fence_startup_receiver(store, owner_fence(store), asked, session).await
 }
 
 /// Write the owner row of this token, and answer whether it still names the token.
