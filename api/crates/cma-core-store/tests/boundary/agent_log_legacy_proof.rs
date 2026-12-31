@@ -352,12 +352,20 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         LentStore::ended(session, &server).await;
     }
     // An unanswered tail is a refusal of the driver, not damage.
-    let mut session = played.transaction(&server).await;
+    let mut unanswered = played.transaction(&server).await;
     server.lock().unwrap().find("agent_log", refused());
     let unread = row(4, Some(integrity(&agent, 4, false)));
-    let read = trusted_summary(played.logs(), &agent, &unread, Other, &mut session, false).await;
+    let read = trusted_summary(
+        played.logs(),
+        &agent,
+        &unread,
+        Other,
+        &mut unanswered,
+        false,
+    )
+    .await;
     assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
-    LentStore::ended(session, &server).await;
+    LentStore::ended(unanswered, &server).await;
 
     // One caller proves its whole log in one batch, every other one takes the default.
     for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {
