@@ -1871,8 +1871,11 @@ async fn document_mutations_require_the_key_before_json() {
     }
 }
 
-#[test]
-fn spend_refusals_precede_accounting_writes() {
+#[path = "support/admin_money.rs"]
+mod admin_money;
+
+#[tokio::test]
+async fn spend_refusals_precede_accounting_writes() {
     use cma_api_rest::money_rules::{
         cloud_observation, evaluated_time, spend_admission, ObservationError, SpendAdmissionError,
     };
@@ -1916,10 +1919,46 @@ fn spend_refusals_precede_accounting_writes() {
     assert_eq!(evaluated_time(0), None);
     assert_eq!(evaluated_time(1), Some(1));
     assert_eq!(evaluated_time(u64::MAX), Some(u64::MAX));
+    use axum::http::Method;
+    let path = "/api/v1/admin/spend/observations";
+    let (absent, _) = admin_money::fixture(false);
+    assert_eq!(
+        admin_money::request(&absent, Method::POST, path, false, Some(json!({})))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        admin_money::request(&absent, Method::POST, path, true, Some(json!({})))
+            .await
+            .0,
+        503
+    );
+    let (router, ledger) = admin_money::fixture(true);
+    for (units, through) in [
+        (9_007_199_254_740_992u64, "2000-01-01T00:00:00Z"),
+        (1, "2100-01-01T00:00:00Z"),
+    ] {
+        let body = json!({"source":"cloud","units":units,"observed_through":through});
+        let (status, problem) =
+            admin_money::request(&router, Method::POST, path, true, Some(body)).await;
+        assert_eq!(status, 422);
+        assert_eq!(problem["code"], "invalid_request");
+    }
+    assert!(ledger.observed().is_empty());
+    let (status, body) = admin_money::request(&router, Method::POST, path, true, Some(json!({
+        "source":"cloud", "observed_through":"2000-01-01T00:00:00Z", "units":9_007_199_254_740_991u64
+    }))).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["settings_revision"], 7);
+    assert_eq!(
+        ledger.observed(),
+        vec![(946_684_800, 9_007_199_254_740_991)]
+    );
 }
 
-#[test]
-fn settings_writes_preserve_omitted_fields_and_refusal_order() {
+#[tokio::test]
+async fn settings_writes_preserve_omitted_fields_and_refusal_order() {
     use cma_api_rest::money_rules::{
         agent_open_patch, decoded_patch_field, patch_presence, patch_value, settings_patch,
         settings_replacement, ConcurrencyReplacement, PatchField, PatchPresence, PatchRefusal,
@@ -2080,6 +2119,67 @@ fn settings_writes_preserve_omitted_fields_and_refusal_order() {
         }),
         Err(PatchRefusal::Null("marketplace"))
     );
+    use axum::http::Method;
+    let (router, _) = admin_money::fixture(false);
+    let path = "/api/v1/admin/settings";
+    let settings_fields = [
+        "concurrency",
+        "model_budget",
+        "usage_reporting",
+        "defaults",
+        "inactivity",
+        "retention",
+        "limits",
+        "triggers",
+        "marketplace",
+    ];
+    for (index, field) in settings_fields.into_iter().enumerate() {
+        let mut invalid = json!({"expected_revision":0});
+        invalid[field] = serde_json::Value::Null;
+        if let Some(next) = settings_fields.get(index + 1) {
+            invalid[*next] = serde_json::Value::Null;
+        }
+        let (status, problem) =
+            admin_money::request(&router, Method::PATCH, path, true, Some(invalid)).await;
+        assert_eq!(status, 422);
+        assert_eq!(problem["field"], field);
+        assert_eq!(problem["path"], field);
+    }
+    let (status, current) = admin_money::request(&router, Method::GET, path, true, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(current["revision"], 0);
+    let budget = json!({"enabled":true,"platform":{"period_cap":16_581_375,"period_start":"2026-11-01T00:00:00Z","period_end":"2026-12-01T00:00:00Z","warning_percent":80,"stop_percent":100,"protected_reserve":0,"lag_allowance":0},"owners":[{"owner":"budget-fixture","policy":{"owner_day_limit":65025,"turn_limit":255,"max_calls_per_turn":255,"day_timezone":"Asia/Singapore","input_token_units":1,"output_token_units":1,"max_unobserved_units":1,"usage_timeout_seconds":60}}]});
+    let initial = json!({"expected_revision":0,"model_budget":budget,"concurrency":{"ordinary_relay_requests":7,"file_preview_concurrency":2,"agent_open_concurrency":5}});
+    let (status, saved) =
+        admin_money::request(&router, Method::PATCH, path, true, Some(initial)).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(saved["settings"]["model_budget"], budget);
+    let (status, retained) = admin_money::request(&router, Method::PATCH, path, true, Some(json!({"expected_revision":1,"concurrency":{"ordinary_relay_requests":8,"file_preview_concurrency":2}}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(retained["revision"], 2);
+    assert_eq!(
+        retained["settings"]["concurrency"]["agent_open_concurrency"],
+        5
+    );
+    assert_eq!(retained["settings"]["model_budget"], budget);
+    let mut replacement = retained["settings"].clone();
+    replacement.as_object_mut().unwrap().remove("model_budget");
+    replacement.as_object_mut().unwrap().remove("concurrency");
+    let (status, saved) = admin_money::request(
+        &router,
+        Method::PUT,
+        path,
+        true,
+        Some(json!({"expected_revision":2,"settings":replacement})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        saved["settings"]["concurrency"],
+        retained["settings"]["concurrency"]
+    );
+    assert_eq!(saved["settings"]["model_budget"], budget);
 }
 
 #[test]
