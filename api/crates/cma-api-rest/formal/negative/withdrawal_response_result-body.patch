@@ -1,0 +1,7 @@
+--- a/src/rest/notifications.rs
++++ b/src/rest/notifications.rs
+@@ -373,3 +373,3 @@
+         Ok(None) => WithdrawalResponse::Problem((
+-            404,
++            503,
+             "notification-not-found",

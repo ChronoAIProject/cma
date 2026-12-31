@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -311,3 +311,3 @@
+     }
+-    if request.now_millis >= row.expires_at_millis {
++    if request.now_millis > row.expires_at_millis {
+         return Ok(None);

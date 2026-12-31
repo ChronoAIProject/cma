@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,3 +100,3 @@
+         Audience::Direct(subject) => result.kind@ == "direct"@
+-            && (match result.recipient { Some(recipient) => recipient@ == subject@, None => false }),
++            && (match result.recipient { Some(recipient) => recipient@ == subject@, None => true }),
+         Audience::Broadcast(_) => result.kind@ == "broadcast"@ && result.recipient is None,

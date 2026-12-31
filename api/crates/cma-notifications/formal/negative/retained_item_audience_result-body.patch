@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -227,3 +227,3 @@
+     match (subject, cutoff) {
+-        (Some(subject), None) if kind == "direct" => Some(Audience::Direct(subject)),
++        (Some(subject), None) if kind == "broadcast" => Some(Audience::Direct(subject)),
+         (None, Some(cutoff)) if kind == "broadcast" => Some(Audience::Broadcast(cutoff)),

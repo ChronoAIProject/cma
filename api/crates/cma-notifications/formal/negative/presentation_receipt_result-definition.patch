@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -132,3 +132,3 @@
+         PresentationReceipt::Retain(actual) => observed == Some(actual),
+-        PresentationReceipt::Claim(actual) => observed is None && actual == write,
++        PresentationReceipt::Claim(actual) => actual == write,
+     }

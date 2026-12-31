@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -90,3 +90,3 @@
+         match self {
+-            Self::Direct(subject) => ("direct", Some(subject.as_str())),
++            Self::Direct(_) => ("direct", None),
+             Self::Broadcast => ("broadcast", None),

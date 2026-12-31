@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -299,3 +299,3 @@
+ pub fn preview_key_fields(actor: &str) -> (&'static str, &str) {
+-    ("preview", actor)
++    ("send", actor)
+ }

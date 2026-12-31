@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -127,3 +127,3 @@
+             &&& write.receipt_upsert
+-            &&& write.receipt_return_after
++            &&& true
+         },

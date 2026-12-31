@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -185,3 +185,3 @@
+ ) -> Option<Audience<'a>> {
+-    if administrator != preview.administrator || now >= preview.expires_at {
++    if administrator != preview.administrator || now > preview.expires_at {
+         return None;

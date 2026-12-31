@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -126,3 +126,3 @@
+     &&& result.item_id@ == item_id@
+-    &&& boundary <= (expires_at_millis as int) < boundary + 1000
++    &&& boundary <= (expires_at_millis as int) < boundary + 2000
+ }
