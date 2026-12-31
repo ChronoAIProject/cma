@@ -449,6 +449,73 @@ fn mint_result_matches_rule() {
 }
 
 #[test]
+fn mint_readback_compares_the_stored_records() {
+    use cma_auth::SecretValue;
+    use cma_sandbox_ops::credential_material::CredentialMaterial;
+    use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
+    use layer2_core::{SandboxId, SubjectId};
+    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope};
+
+    let recorded = CredentialMaterial {
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId("owner".into()),
+        source: SandboxCredentialSource::Binding {
+            binding_id: "connection".into(),
+            tool_endpoint: None,
+        },
+        authority: SandboxCredentialAuthority {
+            generation: 3,
+            provider_key_id: "provider".into(),
+            provider_state_version: 2,
+            issued_at: "created".into(),
+            expires_at: "expires".into(),
+            grant_fingerprint: "grant".into(),
+        },
+        github_route: Some(GithubCredentialRoute {
+            service_id: "api-github".into(),
+            catalog_id: "catalog".into(),
+            other_services: vec![PlatformServiceRoute {
+                service_id: "api-secondary".into(),
+                slug: "secondary".into(),
+                catalog_id: None,
+            }],
+            repository_scope: Some(GithubRepositoryScope {
+                repository: "owner/repository".into(),
+                required_scope: GithubRepositoryScopeNeed::Repo,
+                manage_url: "https://example.test/manage".into(),
+            }),
+        }),
+        value: SecretValue::new("fixture-minted-value".into()),
+    };
+    assert!(recorded.matches_mint(&recorded.clone()));
+    let mut changed = recorded.clone();
+    changed.github_route.as_mut().unwrap().other_services[0].catalog_id = Some(String::new());
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed
+        .github_route
+        .as_mut()
+        .unwrap()
+        .repository_scope
+        .as_mut()
+        .unwrap()
+        .manage_url = "https://example.test/other".into();
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.source = SandboxCredentialSource::Binding {
+        binding_id: "connection".into(),
+        tool_endpoint: Some(String::new()),
+    };
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.authority.grant_fingerprint = "other".into();
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.value = SecretValue::new("fixture-other-value".into());
+    assert!(!recorded.matches_mint(&changed));
+}
+
+#[test]
 fn credential_source_identity_matches_rule() {
     use CredentialSourceIdentity::{Binding, Managed, ManagedConnection, Provided};
 
