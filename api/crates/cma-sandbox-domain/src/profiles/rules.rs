@@ -439,3 +439,18 @@ pub fn require_profile_command_batch<'a, T, E>(
     }
     Ok(())
 }
+
+/// Classify the original bytes before looking for a complete multiline declaration.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires profile_heredoc_observation_defined(bytes, has_heredoc),
+    ensures profile_raw_command_rule(bytes, has_heredoc, refusal, result),
+))]
+pub fn require_raw_profile_command<E>(
+    bytes: &[u8],
+    has_heredoc: impl FnOnce() -> bool,
+    refusal: E,
+) -> Result<(), E> {
+    let kind = classify_profile_command(bytes);
+    let complete_heredoc = matches!(kind, Some(ProfileCommandKind::Multiline)) && has_heredoc();
+    require_profile_command(kind, complete_heredoc, refusal)
+}

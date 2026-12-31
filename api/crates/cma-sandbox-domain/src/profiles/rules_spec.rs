@@ -197,4 +197,25 @@ pub open spec fn profile_command_batch_rule<'a, T, E>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn profile_heredoc_observation_defined(
+    bytes: &[u8], has_heredoc: impl FnOnce() -> bool,
+) -> bool {
+    profile_command_kind_rule(bytes, Some(ProfileCommandKind::Multiline))
+        ==> has_heredoc.requires(())
+}
+
+#[verifier::prophetic]
+pub open spec fn profile_raw_command_rule<E>(
+    bytes: &[u8], has_heredoc: impl FnOnce() -> bool, refusal: E, result: Result<(), E>,
+) -> bool {
+    let multiline = profile_command_kind_rule(bytes, Some(ProfileCommandKind::Multiline));
+    match result {
+        Ok(()) => profile_command_kind_rule(bytes, Some(ProfileCommandKind::SingleLine))
+            || (multiline && has_heredoc.ensures((), true)),
+        Err(error) => error == refusal && (profile_command_kind_rule(bytes, None)
+            || (multiline && has_heredoc.ensures((), false))),
+    }
+}
+
 }

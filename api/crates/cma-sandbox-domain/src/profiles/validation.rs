@@ -1,19 +1,15 @@
 use super::common::ProfileError;
 pub use super::rules::MAX_COMMAND_BYTES;
 use super::rules::{
-    classify_profile_command, contains_heredoc_pair, first_heredoc_marker,
-    heredoc_delimiter_bounds, heredoc_token_end, require_profile_command, workspace_name,
-    HeredocLine, ProfileCommandKind,
+    contains_heredoc_pair, first_heredoc_marker, heredoc_delimiter_bounds, heredoc_token_end,
+    require_raw_profile_command, workspace_name, HeredocLine,
 };
 
-// Open proof — Bind the line and token observations in contains_complete_heredoc to the byte classification and command admission rules.
+// formal: core — Classify the original bytes and inspect the here-document only for valid multiline commands. | profiles::rules::require_raw_profile_command
 pub fn validate_command(command: &str) -> Result<(), ProfileError> {
-    let kind = classify_profile_command(command.as_bytes());
-    let complete_heredoc =
-        matches!(kind, Some(ProfileCommandKind::Multiline)) && contains_complete_heredoc(command);
-    require_profile_command(
-        kind,
-        complete_heredoc,
+    require_raw_profile_command(
+        command.as_bytes(),
+        || contains_complete_heredoc(command),
         ProfileError::new("invalid_command", "commands"),
     )
 }
