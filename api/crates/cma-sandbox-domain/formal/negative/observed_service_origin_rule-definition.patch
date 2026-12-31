@@ -1,0 +1,13 @@
+--- a/src/agent_operation/service_origin_spec.rs
++++ b/src/agent_operation/service_origin_spec.rs
+@@ -34,9 +34,9 @@
+ ) -> bool {
+     match observed {
+         None => allowed,
+         Some(row) => match row.parts {
+-            None => !allowed,
++            None => true,
+             Some(parts) => operation_service_origin_rule(row.original, parts, allowed),
+         },
+     }
+ }

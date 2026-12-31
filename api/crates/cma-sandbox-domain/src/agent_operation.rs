@@ -127,6 +127,9 @@ impl AgentOperationIntent {
     fn validate(&self) -> Result<(), SandboxModelError> {
         use intent_validation::{validate_operation_intent, IntentValidation};
 
+        use service_origin::{refresh_origin_parse_input, ObservedServiceOrigin, ServiceOriginParts};
+
+        let parsed_origin;
         let input = match self {
             Self::RefreshContext {
                 service_origin,
@@ -136,16 +139,35 @@ impl AgentOperationIntent {
                 previous_guidance,
                 settings,
                 working_directory,
-            } => IntentValidation::Refresh {
-                origin_allowed: *revision > 0
-                    && service_origin.as_deref().is_none_or(valid_service_origin),
-                revision: *revision,
-                readiness_receipt,
-                guidance,
-                previous_guidance,
-                settings,
-                working_directory: working_directory.as_deref(),
-            },
+            } => {
+                let origin = match refresh_origin_parse_input(*revision, service_origin.as_deref())? {
+                    None => None,
+                    Some(original) => {
+                        parsed_origin = url::Url::parse(original).ok();
+                        Some(ObservedServiceOrigin {
+                            original,
+                            parts: parsed_origin.as_ref().map(|url| ServiceOriginParts {
+                                scheme: url.scheme(),
+                                host: url.host_str(),
+                                username: url.username(),
+                                password: url.password(),
+                                path: url.path(),
+                                query: url.query(),
+                                fragment: url.fragment(),
+                            }),
+                        })
+                    }
+                };
+                IntentValidation::Refresh {
+                    origin,
+                    revision: *revision,
+                    readiness_receipt,
+                    guidance,
+                    previous_guidance,
+                    settings,
+                    working_directory: working_directory.as_deref(),
+                }
+            }
             Self::UpdateSettings { settings, previous } => IntentValidation::Settings {
                 settings,
                 previous: previous.as_ref(),
@@ -389,22 +411,4 @@ fn valid_sha256(value: &str) -> bool {
 // formal: no decision — Render the sha2::Sha256 library digest in lowercase hexadecimal.
 fn hex_sha256(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
-}
-
-// formal: core — Forward the original spelling and URL parser fields to the checked origin rule. | agent_operation::service_origin::valid_operation_service_origin
-fn valid_service_origin(origin: &str) -> bool {
-    url::Url::parse(origin).is_ok_and(|url| {
-        service_origin::valid_operation_service_origin(
-            origin,
-            service_origin::ServiceOriginParts {
-                scheme: url.scheme(),
-                host: url.host_str(),
-                username: url.username(),
-                password: url.password(),
-                path: url.path(),
-                query: url.query(),
-                fragment: url.fragment(),
-            },
-        )
-    })
 }
