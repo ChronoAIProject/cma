@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 pub open spec fn replaced_runtime_rule(detail: &str, result: bool) -> bool {
     result == (detail@ == "bound runtime process was replaced; durable recovery is pending"@
@@ -422,5 +424,50 @@ pub open spec fn binding_existing_hold_rule(keys: &[&str], sandbox: &str, result
             && forall|i: int| 0 <= i < index ==> (#[trigger] keys@[i])@ != sandbox@,
         None => forall|i: int| 0 <= i < keys@.len() ==> (#[trigger] keys@[i])@ != sandbox@,
     }
+}
+
+pub open spec fn binding_hold_begin_rule(previous: BindingHoldProgress, observed: u64, elapsed: Option<u128>, transition: (BindingHoldProgress, bool)) -> bool {
+    let (result, admitted) = transition;
+    admitted == elapsed.is_some()
+    && result.revision >= previous.revision && result.revision >= observed
+    && (result.revision == previous.revision || result.revision == observed)
+    && (if admitted {
+        result.attempts as int == (if previous.attempts == u32::MAX { u32::MAX as int } else { previous.attempts as int + 1 })
+        && !result.churn
+        && result.retrying.is_some() == previous.retrying.is_some()
+        && (result.retrying.is_some() ==> result.retrying.unwrap())
+    } else {
+        result.attempts == previous.attempts && result.churn == previous.churn && result.retrying == previous.retrying
+    })
+}
+
+pub open spec fn binding_hold_failure_rule(
+    attempts: u32, reason: &str, churn: bool, first_held: Option<bool>, result: BindingHoldFailure<'_>,
+) -> bool {
+    binding_retry_rule(attempts, result.delay_seconds) && result.reason@ == reason@
+    && result.churn == churn && result.diagnostics.is_some() == first_held.is_some()
+    && (first_held.is_some() ==> result.diagnostics.unwrap().0 != first_held.unwrap() && !result.diagnostics.unwrap().1)
+}
+
+pub open spec fn binding_attempt_effect_rule(
+    finish: BindingAttemptFinish, result: BindingAttemptEffect,
+) -> bool {
+    match result {
+        BindingAttemptEffect::Remove => finish is Complete,
+        BindingAttemptEffect::None => finish == (BindingAttemptFinish::Drop { completed: true }),
+        BindingAttemptEffect::Keep { reason, churn, mark_unavailable } => match finish {
+            BindingAttemptFinish::Complete | BindingAttemptFinish::Drop { completed: true } => false,
+            BindingAttemptFinish::Raced => reason@ == "raced"@ && !churn && !mark_unavailable,
+            BindingAttemptFinish::RevisionRaced => reason@ == "raced"@ && churn && !mark_unavailable,
+            BindingAttemptFinish::Refused => reason@ == "refused"@ && !churn && !mark_unavailable,
+            BindingAttemptFinish::Unavailable => reason@ == "unavailable"@ && !churn && mark_unavailable,
+            BindingAttemptFinish::Drop { completed: false } => reason@ == "cancelled"@ && !churn && !mark_unavailable,
+        },
+    }
+}
+
+pub open spec fn binding_diagnostic_owner_rule(owner: &str, result: bool) -> bool {
+    result <==> owner.spec_bytes().len() <= 512
+        && crate::reconciliation_startup_targets::rules::startup_alias_valid(owner)
 }
 }

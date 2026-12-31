@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -228,3 +228,3 @@
+             BindingAttemptFinish::Refused => reason@ == "refused"@ && !churn && !mark_unavailable,
+-            BindingAttemptFinish::Unavailable => reason@ == "unavailable"@ && !churn && mark_unavailable,
++            BindingAttemptFinish::Unavailable => reason@ == "unavailable"@ && !churn,
+             BindingAttemptFinish::Drop { completed: false } => reason@ == "cancelled"@ && !churn && !mark_unavailable,

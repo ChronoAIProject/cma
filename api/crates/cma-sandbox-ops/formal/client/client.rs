@@ -1259,4 +1259,50 @@ pub fn check_binding_existing_hold_rule(keys: &[&str], sandbox: &str) {
     let missing = binding_existing_hold(&["old", "own"], "unknown");
     assert(missing.is_none());
 }
+
+pub fn check_binding_hold_begin_rule() {
+    let previous = BindingHoldProgress { revision: 8, attempts: u32::MAX - 1, churn: true, retrying: Some(false) };
+    let (waiting, admitted) = binding_hold_begin(previous, 9, None);
+    assert(!admitted && waiting.revision == 9 && waiting.attempts == u32::MAX - 1);
+    assert(waiting.churn && waiting.retrying == Some(false));
+    let (due, admitted) = binding_hold_begin(previous, 7, Some(0));
+    assert(admitted && due.revision == 8 && !due.churn && due.retrying == Some(true));
+    assert(due.attempts == u32::MAX); // checks binding_hold_begin_rule with check_binding_hold_begin_rule in binding_hold_transition::begin_preserves_progress_until_the_deadline
+}
+
+pub fn check_binding_hold_failure_rule() {
+    let before = binding_hold_failure(1, "raced", false, Some(false));
+    assert(before.delay_seconds == 30 && before.diagnostics == Some((true, false)));
+    let after = binding_hold_failure(3, "unavailable", true, Some(true));
+    assert(after.delay_seconds == 120 && after.reason@ == "unavailable"@ && after.churn);
+    assert(after.diagnostics == Some((false, false))); // checks binding_hold_failure_rule with check_binding_hold_failure_rule in binding_hold_transition::retry_retains_the_first_diagnostic_time
+    let disabled = binding_hold_failure(0, "cancelled", false, None);
+    assert(disabled.diagnostics.is_none());
+}
+
+pub fn check_binding_attempt_effect_rule() {
+    use BindingAttemptEffect::*;
+    proof { reveal_strlit("cancelled"); reveal_strlit("unavailable"); reveal_strlit("raced"); }
+    let complete = binding_attempt_effect(BindingAttemptFinish::Complete);
+    assert(complete == Remove);
+    let dropped = binding_attempt_effect(BindingAttemptFinish::Drop { completed: false });
+    assert(match dropped { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "cancelled"@ && observed_churn == false && mark_unavailable == false, _ => false });
+    let finished_drop = binding_attempt_effect(BindingAttemptFinish::Drop { completed: true });
+    assert(finished_drop == None);
+    let churn = binding_attempt_effect(BindingAttemptFinish::RevisionRaced);
+    assert(match churn { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "raced"@ && observed_churn == true && mark_unavailable == false, _ => false });
+    let unavailable = binding_attempt_effect(BindingAttemptFinish::Unavailable);
+    assert(match unavailable { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "unavailable"@ && observed_churn == false && mark_unavailable == true, _ => false }); // checks binding_attempt_effect_rule with check_binding_attempt_effect_rule in binding_hold_transition::completion_preserves_other_holds_and_cancellation_is_reported_once
+}
+
+pub fn check_binding_diagnostic_owner_rule(owner: &str) {
+    let result = binding_diagnostic_owner(owner);
+    let bytes = owner.as_bytes().len();
+    assert(result ==> bytes <= 512); // checks binding_diagnostic_owner_rule with check_binding_diagnostic_owner_rule in binding_hold_transition::diagnostic_owner_preserves_exact_length_and_control_policy
+    proof { reveal_strlit("own"); reveal_strlit(""); reveal_strlit("x\u{85}"); }
+    let accepted = binding_diagnostic_owner("own");
+    let omitted = binding_diagnostic_owner("");
+    let control = binding_diagnostic_owner("x\u{85}");
+    assert(accepted && !omitted && !control);
+}
 }

@@ -884,3 +884,123 @@ pub fn binding_existing_hold(keys: &[&str], sandbox: &str) -> Option<usize> {
     }
     None
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BindingHoldProgress {
+    pub revision: u64,
+    pub attempts: u32,
+    pub churn: bool,
+    pub retrying: Option<bool>,
+}
+
+// Rule — Always retain the greatest observed revision. At or after the deadline, admit one saturated attempt, clear churn and mark existing diagnostics retrying.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_begin_rule(previous, observed, elapsed, result)))]
+pub fn binding_hold_begin(
+    previous: BindingHoldProgress,
+    observed: u64,
+    elapsed: Option<u128>,
+) -> (BindingHoldProgress, bool) {
+    let revision = previous.revision.max(observed);
+    if elapsed.is_some() {
+        (
+            BindingHoldProgress {
+                revision,
+                attempts: previous.attempts.saturating_add(1),
+                churn: false,
+                retrying: match previous.retrying {
+                    Some(_) => Some(true),
+                    None => None,
+                },
+            },
+            true,
+        )
+    } else {
+        (
+            BindingHoldProgress {
+                revision,
+                ..previous
+            },
+            false,
+        )
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BindingHoldFailure<'a> {
+    pub delay_seconds: u64,
+    pub reason: &'a str,
+    pub churn: bool,
+    pub diagnostics: Option<(bool, bool)>,
+}
+
+// Rule — Failure keeps the reported reason and churn, selects the delay from the current attempt count and clears the diagnostic retry flag. Sample first-held time only when diagnostics exist and have no earlier sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_failure_rule(attempts, reason, churn, first_held, result)))]
+pub fn binding_hold_failure<'a>(
+    attempts: u32,
+    reason: &'a str,
+    churn: bool,
+    first_held: Option<bool>,
+) -> BindingHoldFailure<'a> {
+    BindingHoldFailure {
+        delay_seconds: binding_retry(attempts),
+        reason,
+        churn,
+        diagnostics: match first_held {
+            Some(recorded) => Some((!recorded, false)),
+            None => None,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingAttemptFinish {
+    Complete,
+    Raced,
+    RevisionRaced,
+    Refused,
+    Unavailable,
+    Drop { completed: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingAttemptEffect {
+    Remove,
+    Keep {
+        reason: &'static str,
+        churn: bool,
+        mark_unavailable: bool,
+    },
+    None,
+}
+
+// Rule — Success removes its hold. Every explicit refusal retains it with the exact retry reason and flags. Only a drop before completion records cancellation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_attempt_effect_rule(finish, result)))]
+pub fn binding_attempt_effect(finish: BindingAttemptFinish) -> BindingAttemptEffect {
+    use BindingAttemptEffect::*;
+    let (reason, churn, mark_unavailable) = match finish {
+        BindingAttemptFinish::Complete => return Remove,
+        BindingAttemptFinish::Raced => ("raced", false, false),
+        BindingAttemptFinish::RevisionRaced => ("raced", true, false),
+        BindingAttemptFinish::Refused => ("refused", false, false),
+        BindingAttemptFinish::Unavailable => ("unavailable", false, true),
+        BindingAttemptFinish::Drop { completed: true } => return None,
+        BindingAttemptFinish::Drop { completed: false } => ("cancelled", false, false),
+    };
+    Keep {
+        reason,
+        churn,
+        mark_unavailable,
+    }
+}
+
+// Rule — A diagnostic owner is nonempty, within 512 UTF-8 bytes and free of Unicode control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_diagnostic_owner_rule(owner, result)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn binding_diagnostic_owner(owner: &str) -> bool {
+    owner.as_bytes().len() <= 512
+        && crate::reconciliation_startup_targets::rules::startup_target_alias_valid(owner)
+}

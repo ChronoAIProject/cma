@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -149,3 +149,3 @@
+     && (if admitted {
+-        result.attempts as int == (if previous.attempts == u32::MAX { u32::MAX as int } else { previous.attempts as int + 1 })
++        (result.attempts as int == (if previous.attempts == u32::MAX { u32::MAX as int } else { previous.attempts as int + 1 }) || result.attempts == previous.attempts)
+         && !result.churn

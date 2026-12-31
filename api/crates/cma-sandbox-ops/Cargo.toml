@@ -3764,3 +3764,38 @@ items = [
     "operation_rules::binding_retirement_aliases",
     "operation_rules::binding_runtime_alias_selection",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify binding hold admission, retry diagnostics and exact attempt completion."
+items = [
+    "operation_rules::BindingAttemptEffect",
+    "operation_rules::BindingAttemptEffect::Keep",
+    "operation_rules::BindingAttemptEffect::Keep::churn",
+    "operation_rules::BindingAttemptEffect::Keep::mark_unavailable",
+    "operation_rules::BindingAttemptEffect::Keep::reason",
+    "operation_rules::BindingAttemptEffect::None",
+    "operation_rules::BindingAttemptEffect::Remove",
+    "operation_rules::BindingAttemptFinish",
+    "operation_rules::BindingAttemptFinish::Complete",
+    "operation_rules::BindingAttemptFinish::Drop",
+    "operation_rules::BindingAttemptFinish::Drop::completed",
+    "operation_rules::BindingAttemptFinish::Raced",
+    "operation_rules::BindingAttemptFinish::Refused",
+    "operation_rules::BindingAttemptFinish::RevisionRaced",
+    "operation_rules::BindingAttemptFinish::Unavailable",
+    "operation_rules::BindingHoldFailure",
+    "operation_rules::BindingHoldFailure::churn",
+    "operation_rules::BindingHoldFailure::delay_seconds",
+    "operation_rules::BindingHoldFailure::diagnostics",
+    "operation_rules::BindingHoldFailure::reason",
+    "operation_rules::BindingHoldProgress",
+    "operation_rules::BindingHoldProgress::attempts",
+    "operation_rules::BindingHoldProgress::churn",
+    "operation_rules::BindingHoldProgress::retrying",
+    "operation_rules::BindingHoldProgress::revision",
+    "operation_rules::binding_attempt_effect",
+    "operation_rules::binding_diagnostic_owner",
+    "operation_rules::binding_hold_begin",
+    "operation_rules::binding_hold_failure",
+]

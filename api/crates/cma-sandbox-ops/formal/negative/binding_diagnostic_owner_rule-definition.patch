@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -470,1 +470,1 @@
+-    result <==> owner.spec_bytes().len() <= 512
++    result <==> owner.spec_bytes().len() <= 513

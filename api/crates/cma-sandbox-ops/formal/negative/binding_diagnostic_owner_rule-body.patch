@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1005,1 +1005,1 @@
+-    owner.as_bytes().len() <= 512
++    owner.as_bytes().len() <= 513

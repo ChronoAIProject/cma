@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -163,3 +163,3 @@
+     && result.churn == churn && result.diagnostics.is_some() == first_held.is_some()
+-    && (first_held.is_some() ==> result.diagnostics.unwrap().0 != first_held.unwrap() && !result.diagnostics.unwrap().1)
++    && (first_held.is_some() ==> (result.diagnostics.unwrap().0 != first_held.unwrap() || first_held.unwrap()) && !result.diagnostics.unwrap().1)
+ }

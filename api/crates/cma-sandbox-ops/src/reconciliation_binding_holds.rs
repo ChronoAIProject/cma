@@ -1,6 +1,7 @@
 //! Process-local scheduling only. Holds add protection; they never grant authority.
 use crate::operation_rules::{
-    binding_alias_member, binding_authority_population, binding_existing_hold,
+    binding_alias_member, binding_attempt_effect, binding_authority_population,
+    binding_diagnostic_owner, binding_existing_hold, BindingAttemptEffect, BindingAttemptFinish,
     BindingAuthorityAlias, BindingAuthorityHome, BindingAuthoritySandbox,
 };
 use layer2_core::binding_diagnostics::{
@@ -226,7 +227,7 @@ impl BindingHolds {
         self.diagnostics_enabled.store(true, Ordering::Relaxed);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Lock, clock sample and retained resource refresh. binding_hold_begin supplies revision, retry count and diagnostic state. | binding_hold_transition::retry_retains_the_first_diagnostic_time
     pub fn begin<'a>(
         &'a self,
         sandbox: &Sandbox,
@@ -244,26 +245,36 @@ impl BindingHolds {
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
                 .then(|| Diagnostic {
-                    owner: crate::retry_rules::diagnostic_identity(
-                        sandbox.owner.as_str().len(),
-                        512,
-                        !sandbox.owner.as_str().chars().any(char::is_control),
-                    )
-                    .then(|| sandbox.owner.clone()),
+                    owner: binding_diagnostic_owner(sandbox.owner.as_str())
+                        .then(|| sandbox.owner.clone()),
                     first_held_at: None,
                     retrying: false,
                     adapter_unavailable: false,
                 }),
         });
-        hold.held_revision = hold.held_revision.max(sandbox.revision);
         hold.resources.protect(sandbox, inventory);
-        if Instant::now() < hold.ready_at {
-            return None;
+        let elapsed = Instant::now().checked_duration_since(hold.ready_at);
+        let (progress, admitted) = crate::operation_rules::binding_hold_begin(
+            crate::operation_rules::BindingHoldProgress {
+                revision: hold.held_revision,
+                attempts: hold.attempts,
+                churn: hold.revision_churn,
+                retrying: hold
+                    .diagnostic
+                    .as_ref()
+                    .map(|diagnostic| diagnostic.retrying),
+            },
+            sandbox.revision,
+            elapsed.map(|elapsed| elapsed.as_nanos()),
+        );
+        hold.held_revision = progress.revision;
+        hold.attempts = progress.attempts;
+        hold.revision_churn = progress.churn;
+        if let Some((diagnostic, retrying)) = hold.diagnostic.as_mut().zip(progress.retrying) {
+            diagnostic.retrying = retrying;
         }
-        hold.attempts = hold.attempts.saturating_add(1);
-        hold.revision_churn = false;
-        if let Some(diagnostic) = &mut hold.diagnostic {
-            diagnostic.retrying = true;
+        if !admitted {
+            return None;
         }
         Some(BindingAttempt {
             holds: self,
@@ -406,19 +417,30 @@ impl BindingHolds {
         self.record_failure(id, reason, false);
     }
 
-    // formal: blocked — Mutex protected hold metadata and Instant retry deadline use the proved attempt-based delay | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Lock and clock sampling apply the reason, delay and diagnostic transition selected by binding_hold_failure. | binding_hold_transition::retry_retains_the_first_diagnostic_time
     fn record_failure(&self, id: &SandboxId, reason: &'static str, revision_churn: bool) {
         let mut holds = self.holds.lock().unwrap();
         let hold = holds
             .get_mut(id)
             .expect("attempt retains protection until success");
-        let seconds = crate::operation_rules::binding_retry(hold.attempts);
-        hold.ready_at = Instant::now() + Duration::from_secs(seconds);
-        hold.reason = reason;
-        hold.revision_churn = revision_churn;
-        if let Some(diagnostic) = &mut hold.diagnostic {
-            diagnostic.first_held_at.get_or_insert_with(SystemTime::now);
-            diagnostic.retrying = false;
+        let failure = crate::operation_rules::binding_hold_failure(
+            hold.attempts,
+            reason,
+            revision_churn,
+            hold.diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.first_held_at.is_some()),
+        );
+        hold.ready_at = Instant::now() + Duration::from_secs(failure.delay_seconds);
+        hold.reason = failure.reason;
+        hold.revision_churn = failure.churn;
+        if let Some((diagnostic, (sample_first, retrying))) =
+            hold.diagnostic.as_mut().zip(failure.diagnostics)
+        {
+            if sample_first {
+                diagnostic.first_held_at = Some(SystemTime::now());
+            }
+            diagnostic.retrying = retrying;
         }
     }
 
@@ -478,62 +500,77 @@ impl BindingAttempt<'_> {
             .resources
             .protect(sandbox, inventory);
     }
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    pub fn complete(mut self) {
-        self.holds.holds.lock().unwrap().remove(&self.id);
+    // formal: core — Dispatch the exact finish variant through binding_attempt_effect. | operation_rules::binding_attempt_effect
+    pub fn complete(self) {
+        self.finish(BindingAttemptFinish::Complete);
+    }
+
+    /// Retain protection after a durable CAS race.
+    // formal: core — Dispatch the exact finish variant through binding_attempt_effect. | operation_rules::binding_attempt_effect
+    pub fn raced(self) {
+        self.finish(BindingAttemptFinish::Raced);
+    }
+
+    /// Keep protection after repeated revision churn while permitting the
+    /// bounded manual update path on fresh authority.
+    // formal: core — Dispatch the exact finish variant through binding_attempt_effect. | operation_rules::binding_attempt_effect
+    pub fn revision_raced(self) {
+        self.finish(BindingAttemptFinish::RevisionRaced);
+    }
+
+    // formal: core — Dispatch the exact finish variant through binding_attempt_effect. | operation_rules::binding_attempt_effect
+    pub fn refused(self) {
+        self.finish(BindingAttemptFinish::Refused);
+    }
+
+    /// Retain protection after a transient runtime failure at startup.
+    // formal: core — Dispatch the exact finish variant through binding_attempt_effect. | operation_rules::binding_attempt_effect
+    pub fn unavailable(self) {
+        self.finish(BindingAttemptFinish::Unavailable);
+    }
+
+    // formal: core — Apply the exact binding_attempt_effect and mark the finished attempt for Drop. | operation_rules::binding_attempt_effect
+    fn finish(mut self, finish: BindingAttemptFinish) {
+        self.apply(binding_attempt_effect(finish));
         self.complete = true;
     }
 
-    /// Retain protection after a durable CAS race. This is retryable and is
-    /// reported separately from cancellation of the sweep operation.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    pub fn raced(mut self) {
-        self.holds.failed(&self.id, "raced");
-        self.complete = true;
-    }
-
-    /// Retain protection after repeated durable revision churn on an unchanged
-    /// binding, while still allowing bounded manual update admission on fresh
-    /// authority.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    pub fn revision_raced(mut self) {
-        self.holds.record_failure(&self.id, "raced", true);
-        self.complete = true;
-    }
-
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    pub fn refused(mut self) {
-        self.holds.failed(&self.id, "refused");
-        self.complete = true;
-    }
-
-    /// Retain protection after a transient runtime failure at startup. The
-    /// background sweep retries it with fresh reads under the same fences.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    pub fn unavailable(mut self) {
-        self.holds.failed(&self.id, "unavailable");
-        if let Some(diagnostic) = self
-            .holds
-            .holds
-            .lock()
-            .unwrap()
-            .get_mut(&self.id)
-            .and_then(|hold| hold.diagnostic.as_mut())
-        {
-            diagnostic.adapter_unavailable = true;
+    // formal: blocked — Use the exact attempt key and perform the mutex, clock and diagnostic effects chosen by binding_attempt_effect. | binding_hold_transition::completion_preserves_other_holds_and_cancellation_is_reported_once
+    fn apply(&self, effect: BindingAttemptEffect) {
+        match effect {
+            BindingAttemptEffect::Remove => {
+                self.holds.holds.lock().unwrap().remove(&self.id);
+            }
+            BindingAttemptEffect::Keep {
+                reason,
+                churn,
+                mark_unavailable,
+            } => {
+                self.holds.record_failure(&self.id, reason, churn);
+                if mark_unavailable {
+                    if let Some(diagnostic) = self
+                        .holds
+                        .holds
+                        .lock()
+                        .unwrap()
+                        .get_mut(&self.id)
+                        .and_then(|hold| hold.diagnostic.as_mut())
+                    {
+                        diagnostic.adapter_unavailable = true;
+                    }
+                }
+            }
+            BindingAttemptEffect::None => {}
         }
-        self.complete = true;
     }
 }
 
 impl Drop for BindingAttempt<'_> {
-    // formal: blocked — Retain local hold on cancellation with the existing retry delay | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — binding_attempt_effect selects the cancellation write only for an incomplete drop. | binding_hold_transition::completion_preserves_other_holds_and_cancellation_is_reported_once
     fn drop(&mut self) {
-        if !self.complete {
-            // Includes outer cancellation and timeout. No lease or pending I/O
-            // survives the attempt, and the delay starts at completion/drop.
-            self.holds.failed(&self.id, "cancelled");
-        }
+        self.apply(binding_attempt_effect(BindingAttemptFinish::Drop {
+            completed: self.complete,
+        }));
     }
 }
 
