@@ -1,8 +1,61 @@
 use cma_operation_runner::agent_ownership::receiver_binding::{
-    receiver_confirmation_prefix_complete, receiver_identity_prefix,
+    receiver_acknowledgement_index, receiver_confirmation_prefix_complete, receiver_identity_prefix,
+    receiver_acknowledged, receiver_name_coverage, receiver_registry_present,
 };
 
 verus! {
+
+pub fn check_receiver_registry_present(registered: &[&str]) {
+    let empty: [&str; 0] = [];
+    let present = ["receiver"];
+    let has_empty = receiver_registry_present(&empty);
+    let has_present = receiver_registry_present(&present);
+    assert(!has_empty && has_present); // checks receiver_registry_present_result with check_receiver_registry_present in receiver_binding::receiver_binding_preserves_registry_order_and_acknowledgements
+    let result = receiver_registry_present(registered);
+    assert(!result ==> registered@.len() == 0);
+}
+
+pub fn check_receiver_acknowledgement_index(name: &str, acknowledged: &[&str]) {
+    let receipts = ["other", "receiver", "receiver"];
+    proof { reveal_strlit("other"); reveal_strlit("receiver"); reveal_strlit("missing"); }
+    let exact = receiver_acknowledgement_index("receiver", &receipts);
+    let missing = receiver_acknowledgement_index("missing", &receipts);
+    assert(exact == Some(1) && missing is None); // checks receiver_acknowledgement_index_result with check_receiver_acknowledgement_index in receiver_binding::receiver_binding_preserves_registry_order_and_acknowledgements
+    let observed = receiver_acknowledgement_index(name, acknowledged);
+    assert(observed matches Some(i) ==> i < acknowledged@.len() && acknowledged@[i as int]@ == name@);
+}
+
+pub fn check_receiver_name_coverage(registered: &[&str]) {
+    let registry = ["a", "b", "c"];
+    let incomplete = ["a", "bb", "c"];
+    let complete = ["a", "b", "bb", "c"];
+    proof {
+        reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("bb"); reveal_strlit("c");
+        assert forall |i: int| 0 <= i < registry@.len() implies
+            #[trigger] receiver_acknowledged(complete@, registry@[i]@) by {
+            let receipt = if i == 2 { 3 } else { i };
+            assert(0 <= receipt < complete@.len());
+            assert(complete@[receipt]@ == registry@[i]@);
+        }
+        assert(!receiver_acknowledged(incomplete@, registry@[1]@)) by {
+            assert forall |i: int| 0 <= i < incomplete@.len() implies
+                (#[trigger] incomplete@[i])@ != registry@[1]@ by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+        }
+    }
+    let matched = receiver_name_coverage(&registry, &complete);
+    let missing = receiver_name_coverage(&registry, &incomplete);
+    assert(matched && !missing); // checks receiver_name_coverage_result with check_receiver_name_coverage in receiver_binding::receiver_binding_preserves_registry_order_and_acknowledgements
+    let none: [&str; 0] = [];
+    let with_no_receipts = receiver_name_coverage(registered, &none);
+    proof {
+        if registered@.len() > 0 {
+            assert(!receiver_acknowledged(none@, registered@[0]@));
+        }
+    }
+    assert(with_no_receipts ==> registered@.len() == 0);
+}
 
 pub fn check_receiver_identity_prefix() {
     let byte_len = 0x0102_0304_0506_0708u64;
