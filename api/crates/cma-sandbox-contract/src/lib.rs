@@ -10,6 +10,8 @@ use cma_runtime_wire::{
 
 pub mod agent_sandbox {
     pub mod model_pod_binding;
+    #[cfg(test)]
+    pub(crate) use model_pod_binding::PodBinding;
 }
 pub mod agent_provider;
 pub mod binding_diagnostics;
@@ -45,6 +47,8 @@ pub mod workspace_removal;
 
 #[cfg(test)]
 use agent_client_protocol_schema::v1::ToolCallUpdateFields;
+#[cfg(test)]
+use cma_runtime_wire::runtime::RuntimeHandle;
 
 /// Frames carried by the authenticated desktop WebSocket.
 #[derive(Debug, Clone, PartialEq, Eq)]
