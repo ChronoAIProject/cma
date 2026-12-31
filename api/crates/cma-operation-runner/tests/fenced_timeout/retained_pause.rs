@@ -286,7 +286,10 @@ impl RetainedPausePort for Recorder {
         self.record(Effect::Suspend)
     }
 
-    async fn verify_suspended(&self, prepared: &Self::Prepared) -> Result<Self::Finality, Self::Error> {
+    async fn verify_suspended(
+        &self,
+        prepared: &Self::Prepared,
+    ) -> Result<Self::Finality, Self::Error> {
         assert_eq!(*self.permit.lock().unwrap(), Some(prepared.0));
         assert_eq!(self.calls.lock().unwrap().last(), Some(&Effect::Suspend));
         tokio::task::yield_now().await;

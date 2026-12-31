@@ -18,12 +18,12 @@ pub mod launch_repair_receipt;
 pub mod lost_revive;
 #[doc(hidden)]
 pub mod lost_revive_rules;
-pub mod operator_retirement;
-#[doc(hidden)]
-pub mod operator_retirement_rules;
 pub mod operation_phase;
 #[doc(hidden)]
 pub mod operation_phase_rules;
+pub mod operator_retirement;
+#[doc(hidden)]
+pub mod operator_retirement_rules;
 #[doc(hidden)]
 pub mod pause_publication;
 #[doc(hidden)]

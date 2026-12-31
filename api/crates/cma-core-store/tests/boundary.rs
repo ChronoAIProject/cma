@@ -1,35 +1,35 @@
-#[path = "boundary/turn_timeout_discovery.rs"]
-mod turn_timeout_discovery;
-#[path = "boundary/restart_acceptance_receipt.rs"]
-mod restart_acceptance_receipt;
-#[path = "boundary/turn_timeout_purge.rs"]
-mod turn_timeout_purge;
-#[path = "boundary/turn_timeout_publication.rs"]
-mod turn_timeout_publication;
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
-#[path = "boundary/legacy_work_step.rs"]
-mod legacy_work_step;
-#[path = "boundary/checkpoint_capture.rs"]
-mod checkpoint_capture;
-#[path = "boundary/initial_worktree_claim.rs"]
-mod initial_worktree_claim;
-#[path = "boundary/child_writer_claim_diagnostics.rs"]
-mod child_writer_claim_diagnostics;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
 mod agent_log_capture_rules;
 #[path = "boundary/agent_log_strand_c.rs"]
 mod agent_log_strand_c;
-#[path = "boundary/guarded.rs"]
-mod guarded;
-#[path = "boundary/reconciliation_reason.rs"]
-mod reconciliation_reason;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
+#[path = "boundary/child_writer_claim_diagnostics.rs"]
+mod child_writer_claim_diagnostics;
 #[path = "boundary/command_control_resources.rs"]
 mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
+#[path = "boundary/guarded.rs"]
+mod guarded;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
+#[path = "boundary/legacy_work_step.rs"]
+mod legacy_work_step;
+#[path = "boundary/reconciliation_reason.rs"]
+mod reconciliation_reason;
+#[path = "boundary/restart_acceptance_receipt.rs"]
+mod restart_acceptance_receipt;
+#[path = "boundary/turn_timeout_discovery.rs"]
+mod turn_timeout_discovery;
+#[path = "boundary/turn_timeout_publication.rs"]
+mod turn_timeout_publication;
+#[path = "boundary/turn_timeout_purge.rs"]
+mod turn_timeout_purge;
 
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
@@ -848,12 +848,12 @@ mod channel_reuse;
 
 #[path = "boundary/cold_receiver.rs"]
 mod cold_receiver;
+#[path = "boundary/create_allocation_dispatch.rs"]
+mod create_allocation_dispatch;
 #[path = "boundary/home_dispatch.rs"]
 mod home_dispatch;
 #[path = "boundary/rollback_home.rs"]
 mod rollback_home;
-#[path = "boundary/create_allocation_dispatch.rs"]
-mod create_allocation_dispatch;
 
 #[path = "boundary/active_certificate_rules.rs"]
 mod active_certificate_rules;

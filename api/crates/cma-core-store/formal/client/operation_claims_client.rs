@@ -1,9 +1,9 @@
 use cma_core_store::operation_claims::rules::{
     claim_selector, claim_time_elapsed, completion_replay, completion_write,
-    folded_command_claim_enabled, operation_schema_matches, reservation_attempts, reservation_decision,
-    reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope, ClaimSelection,
-    ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
-    ReservationEvidence,
+    folded_command_claim_enabled, operation_schema_matches, reservation_attempts,
+    reservation_decision, reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope,
+    ClaimSelection, ClaimSelectorRequest, CompletionEvidence, CompletionReplay,
+    ReservationDecision, ReservationEvidence,
 };
 use cma_types::operation::{OperationReservation, StoreError};
 use vstd::prelude::*;
