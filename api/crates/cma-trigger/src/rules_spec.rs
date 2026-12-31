@@ -260,6 +260,13 @@ pub open spec fn driver_failure_result(kind: DriverFailureKind, result: LaunchRe
     &&& result.retryable == (kind is DependencyUnavailable || kind is SandboxNotReady || kind is GlobalSandboxCapacity || kind is SandboxChanged)
 }
 
+pub open spec fn worker_resolution_failure_result(observed: ResolutionFailure, result: LaunchResourceError) -> bool {
+    match observed {
+        ResolutionFailure::Unavailable => driver_failure_result(DriverFailureKind::DependencyUnavailable, result),
+        ResolutionFailure::Corrupt => driver_failure_result(DriverFailureKind::ResourceCorrupt, result),
+    }
+}
+
 pub open spec fn command_replay_result(stored: &str, requested: &str, result: bool) -> bool {
     result == (stored@ == requested@)
 }

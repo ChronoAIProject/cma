@@ -1338,6 +1338,24 @@ fn nested_workspace_requires_the_exact_profile_revision() {
 }
 
 #[test]
+fn retained_resolution_corruption_is_terminal() {
+    assert_eq!(
+        worker_resolution_failure(ResolutionFailure::Corrupt),
+        LaunchResourceError::terminal(
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+        )
+    );
+    assert_eq!(
+        worker_resolution_failure(ResolutionFailure::Unavailable),
+        LaunchResourceError::retryable(
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+        )
+    );
+}
+
+#[test]
 fn nested_workspace_requires_computed_digest() {
     assert!(!worker_profile_digest_matches("saved-digest", None));
     assert!(!worker_profile_digest_matches(

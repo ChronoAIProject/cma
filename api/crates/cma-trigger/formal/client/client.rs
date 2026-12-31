@@ -438,6 +438,15 @@ pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)
     assert(expected.1 == loaded.1 ==> selected == (expected.0@ == loaded.0@));
 }
 
+pub fn check_worker_resolution_failure(observed: ResolutionFailure) {
+    let corrupt = worker_resolution_failure(ResolutionFailure::Corrupt);
+    assert(!corrupt.retryable && corrupt.code@ == "launch_resource_invalid"@ && corrupt.safe_detail@ == "Stored launch resource data is not usable"@); // checks worker_resolution_failure_result with check_worker_resolution_failure in retained_resolution_corruption_is_terminal
+    let unavailable = worker_resolution_failure(ResolutionFailure::Unavailable);
+    assert(unavailable.retryable && unavailable.code@ == "launch_dependency_unavailable"@);
+    let actual = worker_resolution_failure(observed);
+    assert(actual.retryable == (observed is Unavailable));
+}
+
 pub fn check_worker_profile_digest(recorded: &str, observed: &str) {
     let missing = worker_profile_digest_matches("saved-digest", None);
     assert(!missing); // checks worker_profile_digest_result with check_worker_profile_digest in nested_workspace_requires_computed_digest

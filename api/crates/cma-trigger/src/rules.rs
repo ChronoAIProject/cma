@@ -1127,6 +1127,22 @@ pub fn driver_failure(kind: DriverFailureKind) -> LaunchResourceError {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionFailure {
+    Unavailable,
+    Corrupt,
+}
+
+// Rule — A retained-resource lookup retries unavailable data and refuses corrupt data.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_resolution_failure_result(observed, result)))]
+pub fn worker_resolution_failure(observed: ResolutionFailure) -> LaunchResourceError {
+    match observed {
+        ResolutionFailure::Unavailable => driver_failure(DriverFailureKind::DependencyUnavailable),
+        ResolutionFailure::Corrupt => driver_failure(DriverFailureKind::ResourceCorrupt),
+    }
+}
+
 // Rule — A retained Launch command may be replayed only for its exact request fingerprint.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_replay_result(stored, requested, result)))]
 pub fn same_command_fingerprint(stored: &str, requested: &str) -> bool {

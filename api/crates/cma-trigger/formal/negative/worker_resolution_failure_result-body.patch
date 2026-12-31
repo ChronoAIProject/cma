@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1140,5 +1140,5 @@
+     match observed {
+         ResolutionFailure::Unavailable => driver_failure(DriverFailureKind::DependencyUnavailable),
+-        ResolutionFailure::Corrupt => driver_failure(DriverFailureKind::ResourceCorrupt),
++        ResolutionFailure::Corrupt => driver_failure(DriverFailureKind::DependencyUnavailable),
+     }
+ }

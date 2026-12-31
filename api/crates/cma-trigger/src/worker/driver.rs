@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::rules::{
-    driver_failure, launch_lookup, worker_profile_reference_matches, DriverFailureKind,
+    driver_failure, launch_lookup, worker_profile_reference_matches, worker_resolution_failure,
+    DriverFailureKind, ResolutionFailure,
 };
 
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
@@ -333,13 +334,13 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
     }
 }
 
-// formal: core — Map each retained-resource lookup error variant to its verified refusal. | rules::driver_failure
+// formal: core — Project the exact error variant into the rule for retained-resource refusals. | rules::worker_resolution_failure
 fn resolution_error(error: LaunchResolutionError) -> LaunchResourceError {
-    let kind = match error {
-        LaunchResolutionError::Unavailable(_) => DriverFailureKind::DependencyUnavailable,
-        LaunchResolutionError::Corrupt(_) => DriverFailureKind::ResourceCorrupt,
+    let observation = match error {
+        LaunchResolutionError::Unavailable(_) => ResolutionFailure::Unavailable,
+        LaunchResolutionError::Corrupt(_) => ResolutionFailure::Corrupt,
     };
-    driver_failure(kind)
+    worker_resolution_failure(observation)
 }
 
 fn trigger_error(error: TriggerStoreError) -> LaunchResourceError {
