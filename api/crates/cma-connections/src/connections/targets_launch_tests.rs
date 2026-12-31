@@ -2,10 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::connections::target_resources::tests::{Lookup, Read};
 use cma_types::Authorization;
-use layer2_core::{
-    profiles::{InMemoryProfileStore, ModelAccess},
-    sandbox::store::InMemorySandboxStore,
-};
+use layer2_core::profiles::{InMemoryProfileStore, ModelAccess};
 
 use super::{
     Caller, Capability, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
@@ -84,7 +81,7 @@ async fn services(
     });
     let source = StoredConnectionTargets {
         resources: resources.clone(),
-        provenance: Arc::new(InMemorySandboxStore::default()),
+        provenance: Arc::new(super::access_tests::UnusedProvenance),
         access_requests: Arc::new(super::access_tests::UnusedAccessRequests),
         sandbox_profiles: Arc::new(InMemoryProfileStore::default()),
         launches: launches.clone(),

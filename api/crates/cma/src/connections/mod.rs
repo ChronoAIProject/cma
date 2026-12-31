@@ -13,6 +13,7 @@ mod access_request_targets;
 mod credential_prerequisite;
 mod launch_targets;
 mod profile_targets;
+mod provenance_targets;
 mod runtime_subscription;
 mod target_baseline;
 mod target_resources;

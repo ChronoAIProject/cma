@@ -12,6 +12,7 @@ mod subscriptions;
 mod target_access_requests;
 mod target_baseline;
 mod target_profiles;
+mod target_provenance;
 mod target_resources;
 mod targets;
 
@@ -29,6 +30,7 @@ pub use subscriptions::CodexSubscriptions;
 pub use target_access_requests::ConnectionAccessRequestLookup;
 pub use target_baseline::ConnectionBaselineLookup;
 pub use target_profiles::{ConnectionProfileFacts, ConnectionProfileLookup};
+pub use target_provenance::{ConnectionProvenanceFacts, ConnectionProvenanceLookup};
 pub use target_resources::{
     ConnectionAgentFacts, ConnectionResourceLookup, ConnectionSandboxFacts,
     ConnectionWorkspaceFacts,

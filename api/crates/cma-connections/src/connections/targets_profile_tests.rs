@@ -4,13 +4,10 @@ use std::sync::{
 };
 
 use cma_types::{Authorization, SandboxProfileId};
-use layer2_core::{
-    profiles::{
-        EnvironmentVariable, InMemoryProfileStore, ModelAccess, ProfileCapacityBounds,
-        ProfileVisibility, PublicValueScanError, PublicValueScanner, SandboxProfile,
-        SandboxProfileRef, SandboxProfileStore,
-    },
-    sandbox::store::InMemorySandboxStore,
+use layer2_core::profiles::{
+    EnvironmentVariable, InMemoryProfileStore, ModelAccess, ProfileCapacityBounds,
+    ProfileVisibility, PublicValueScanError, PublicValueScanner, SandboxProfile, SandboxProfileRef,
+    SandboxProfileStore,
 };
 
 use super::{
@@ -136,7 +133,7 @@ fn targets(
     policy: Arc<PolicyReads>,
 ) -> StoredConnectionTargets {
     StoredConnectionTargets {
-        provenance: Arc::new(InMemorySandboxStore::default()),
+        provenance: Arc::new(super::access_tests::UnusedProvenance),
         access_requests: Arc::new(super::access_tests::UnusedAccessRequests),
         resources: Arc::new(Lookup::new([])),
         sandbox_profiles: profiles,

@@ -4,10 +4,7 @@ use std::sync::{
 };
 
 use cma_types::{AgentId, Authorization};
-use layer2_core::{
-    profiles::InMemoryProfileStore,
-    sandbox::store::{AgentProvenanceSnapshot, AgentProvenanceStore, SandboxStoreError},
-};
+use layer2_core::profiles::InMemoryProfileStore;
 
 use super::{
     launch_tests::UnusedLaunchLookup, profile_tests::PolicyReads, Caller, Capability,
@@ -16,7 +13,10 @@ use super::{
 };
 
 use crate::connections::target_resources::tests::Lookup;
-use crate::{AccessRequestReadError, ConnectionAccessRequestLookup};
+use crate::{
+    AccessRequestReadError, ConnectionAccessRequestLookup, ConnectionProvenanceFacts,
+    ConnectionProvenanceLookup, ProvenanceReadError,
+};
 
 pub(super) struct UnusedAccessRequests;
 
@@ -36,13 +36,15 @@ struct AccessRequests {
     result: Result<Vec<ServiceId>, AccessRequestReadError>,
 }
 
+pub(super) struct UnusedProvenance;
+
 #[async_trait::async_trait]
-impl AgentProvenanceStore for AccessRequests {
-    async fn agent_provenance_snapshot(
+impl ConnectionProvenanceLookup for UnusedProvenance {
+    async fn agent_provenance(
         &self,
         _: &AgentId,
-    ) -> Result<AgentProvenanceSnapshot, SandboxStoreError> {
-        panic!("access request targets do not read Agent provenance")
+    ) -> Result<ConnectionProvenanceFacts, ProvenanceReadError> {
+        panic!("unexpected Agent provenance read")
     }
 }
 
@@ -70,7 +72,7 @@ async fn services(
         result,
     });
     let targets = StoredConnectionTargets {
-        provenance: requests.clone(),
+        provenance: Arc::new(UnusedProvenance),
         access_requests: requests.clone(),
         resources: Arc::new(Lookup::new([])),
         sandbox_profiles: Arc::new(InMemoryProfileStore::default()),

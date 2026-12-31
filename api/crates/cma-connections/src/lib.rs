@@ -16,14 +16,15 @@ pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions,
     ConnectionAccessRequestLookup, ConnectionAgentFacts, ConnectionBaselineLookup, ConnectionError,
     ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionPrerequisite, ConnectionProfileFacts,
-    ConnectionProfileLookup, ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionTarget,
-    ConnectionTargets, ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement,
-    RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
-    RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
-    SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
+    ConnectionProfileLookup, ConnectionProvenanceFacts, ConnectionProvenanceLookup,
+    ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionTarget, ConnectionTargets,
+    ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement, RepositoryTarget,
+    RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
+    RuntimeSubscriptionSandbox, RuntimeSubscriptions, SandboxPrerequisiteFacts,
+    StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
 
-pub use rules::AccessRequestReadError;
+pub use rules::{AccessRequestReadError, ProvenanceReadError};
 
 pub mod github;
 

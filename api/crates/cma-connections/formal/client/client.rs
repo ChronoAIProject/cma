@@ -2153,4 +2153,14 @@ pub fn access_requests_keep_approved_services_and_distinguish_refusals(services:
     assert(exact); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
 }
 
+pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot: u64) {
+    let found = provenance_read(Ok(snapshot));
+    let missing = provenance_read(Err::<u64, _>(ProvenanceReadError::Missing));
+    let invalid = provenance_read(Err::<u64, _>(ProvenanceReadError::InvalidCreation));
+    let unavailable = provenance_read(Err::<u64, _>(ProvenanceReadError::Unavailable));
+    let exact = found == Ok(snapshot) && missing == Err(ConnectionError::NotFound)
+        && invalid == Err(ConnectionError::NotFound) && unavailable == Err(ConnectionError::Unavailable);
+    assert(exact); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+}
+
 }

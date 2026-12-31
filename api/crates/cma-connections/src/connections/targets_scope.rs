@@ -8,7 +8,7 @@ mod github_binding;
 
 // formal: core — Validate the unique requested services, exact creation owner, live Agent/Sandbox lineage and baseline grant list before projection. | rules::connection_sandbox_scope
 pub async fn resolve(
-    store: &dyn AgentProvenanceStore,
+    store: &dyn ConnectionProvenanceLookup,
     baseline: &dyn ConnectionBaselineLookup,
     caller: &Caller,
     id: &AgentId,
@@ -27,44 +27,25 @@ pub async fn resolve(
     if !crate::rules::unique_selected_services(&selected_ids) {
         return Err(ConnectionError::Changed);
     }
-    let snapshot = store
-        .agent_provenance_snapshot(id)
-        .await
-        .map_err(|error| match error {
-            layer2_core::sandbox::store::SandboxStoreError::NotFound => ConnectionError::NotFound,
-            _ => ConnectionError::Unavailable,
-        })?;
-    let creation = snapshot
-        .creation_provenance(id)
-        .map_err(|_| ConnectionError::NotFound)?;
-    let person = match &creation.owner {
-        layer2_core::resource_access::ResourceOwner::Person { subject } => Some(subject.as_str()),
-        _ => None,
-    };
-    if !crate::rules::creation_owner_matches(person, caller.subject.as_str()) {
+    let snapshot = rules::provenance_read(store.agent_provenance(id).await)?;
+    if !rules::creation_owner_matches(
+        snapshot.person_owner.as_ref().map(SubjectId::as_str),
+        caller.subject.as_str(),
+    ) || !rules::scope_agent_matches(
+        snapshot.agent.owner.as_str(),
+        caller.subject.as_str(),
+        snapshot.agent.status.is_live(),
+        snapshot.agent_stopping,
+    ) {
         return Err(ConnectionError::NotFound);
     }
-    let agent = snapshot
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .filter(|agent| {
-            crate::rules::scope_agent_matches(
-                agent.owner.as_str(),
-                caller.subject.as_str(),
-                agent.status.is_live(),
-                agent.requested_stop_reason.is_some(),
-            )
-        })
-        .ok_or(ConnectionError::NotFound)?;
-    let sandbox = Some(&snapshot.resource.lineage.sandbox)
+    let sandbox = Some(&snapshot.sandbox)
         .filter(|sandbox| {
             crate::rules::connection_sandbox_scope(
                 sandbox.owner.as_str(),
                 caller.subject.as_str(),
                 &sandbox.id.0,
-                &agent.sandbox_id.0,
+                &snapshot.agent.sandbox.0,
                 sandbox.status as u8,
                 credential_kind(&sandbox.credential.source),
             )
@@ -82,6 +63,10 @@ pub async fn resolve(
             .profile
             .content
             .connection_services_for_grants(&selected),
-        binding: github_binding::binding(agent, sandbox),
+        binding: github_binding::binding(snapshot.agent_runtime_generation, sandbox),
     })
 }
+
+#[cfg(test)]
+#[path = "targets_scope_read_tests.rs"]
+mod read_tests;

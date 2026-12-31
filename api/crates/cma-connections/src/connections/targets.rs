@@ -7,7 +7,7 @@ pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
     profiles::{ProfileVisibility, SandboxProfileContent},
-    sandbox::{store::AgentProvenanceStore, AgentStatus, SandboxStatus},
+    sandbox::{AgentStatus, SandboxStatus},
     Caller, Capability, SandboxId, ServiceId,
 };
 
@@ -18,7 +18,10 @@ use super::target_baseline;
 use super::target_resources::{
     agent_services, sandbox_services, workspace_services, ConnectionResourceLookup,
 };
-use super::{ConnectionAccessRequestLookup, ConnectionBaselineLookup, ConnectionProfileLookup};
+use super::{
+    ConnectionAccessRequestLookup, ConnectionBaselineLookup, ConnectionProfileLookup,
+    ConnectionProvenanceLookup,
+};
 use crate::rules::{
     self, ConnectionTargetKind, ConnectionTargetRecord, LaunchGrantSource, RepositoryTargetRoute,
     TargetCapability,
@@ -81,7 +84,7 @@ pub trait ConnectionLaunchLookup: Send + Sync {
 }
 
 pub struct StoredConnectionTargets {
-    pub provenance: Arc<dyn AgentProvenanceStore>,
+    pub provenance: Arc<dyn ConnectionProvenanceLookup>,
     pub access_requests: Arc<dyn ConnectionAccessRequestLookup>,
     pub resources: Arc<dyn ConnectionResourceLookup>,
     pub sandbox_profiles: Arc<dyn ConnectionProfileLookup>,

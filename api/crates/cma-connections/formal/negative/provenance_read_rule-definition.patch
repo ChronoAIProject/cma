@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1384,5 +1384,5 @@
+         (observed == Err(ProvenanceReadError::Missing) || observed == Err(ProvenanceReadError::InvalidCreation))
+-    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
+-}
+-
+-}
++    &&& (observed == Err(ProvenanceReadError::Unavailable)) ==> (result is Err)
++}
++
++}

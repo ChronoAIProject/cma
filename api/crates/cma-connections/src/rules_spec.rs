@@ -1375,4 +1375,14 @@ pub open spec fn access_request_read_rule<T>(
         && observed != Err(AccessRequestReadError::Forbidden))
 }
 
+pub open spec fn provenance_read_rule<T>(
+    observed: Result<T, ProvenanceReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==>
+        (observed == Err(ProvenanceReadError::Missing) || observed == Err(ProvenanceReadError::InvalidCreation))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
+}
+
 }

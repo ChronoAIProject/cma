@@ -1,14 +1,15 @@
-use crate::store::MongoSandboxStore;
 use std::sync::Arc;
 
 use super::target_baseline::SandboxBaselines;
-use cma_connections::{test_support::resolve, ConnectionBaselineLookup, ConnectionError};
+use cma_connections::{
+    test_support::resolve, ConnectionBaselineLookup, ConnectionError, ConnectionProvenanceLookup,
+};
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::{sandbox::store::SandboxStore, AgentId, Caller, Capability, ServiceId};
 use layer2_core::{Authorization, SubjectId};
 
 async fn services(
-    store: &MongoSandboxStore,
+    store: &dyn ConnectionProvenanceLookup,
     baseline: &dyn ConnectionBaselineLookup,
     caller: &Caller,
     id: &AgentId,

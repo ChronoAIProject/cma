@@ -2456,3 +2456,23 @@ pub fn access_request_read<T>(
         Err(_) => Err(ConnectionError::Unavailable),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProvenanceReadError {
+    Missing,
+    InvalidCreation,
+    Unavailable,
+}
+
+/// Keep the complete checked observation and preserve the distinctions in the public refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provenance_read_rule(observed, result)))]
+pub fn provenance_read<T>(observed: Result<T, ProvenanceReadError>) -> Result<T, ConnectionError> {
+    match observed {
+        Ok(provenance) => Ok(provenance),
+        Err(ProvenanceReadError::Missing | ProvenanceReadError::InvalidCreation) => {
+            Err(ConnectionError::NotFound)
+        }
+        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::Unavailable),
+    }
+}

@@ -1,5 +1,5 @@
 use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHubBindingState};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialState, SandboxStatus};
 
 use crate::connections::prerequisite::credential_kind;
 #[cfg(test)]
@@ -7,12 +7,12 @@ use crate::github::GITHUB_SERVICE;
 use crate::rules::{self, BindingProgress, BindingSandbox, BindingSelection};
 
 // formal: blocked — layer2_core Sandbox validation and operation lookup supply the runtime and eligibility observations for the verified binding projection. | binding_requires_delivery_for_the_current_scope_generation
-pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
+pub(super) fn binding(agent_runtime_generation: u64, sandbox: &Sandbox) -> GitHubBindingFacts {
     let credential = &sandbox.credential;
     let runtime_matches = sandbox.runtime.as_ref().is_some_and(|runtime| {
         crate::rules::binding_runtime_matches(
             runtime.provision_generation,
-            agent.conversation.runtime_generation,
+            agent_runtime_generation,
             credential
                 .service_scope
                 .as_ref()

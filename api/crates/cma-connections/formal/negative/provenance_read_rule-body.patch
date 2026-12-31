@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2475,4 +2475,4 @@
+         }
+-        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::Unavailable),
+-    }
+-}
++        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::NotFound),
++    }
++}
