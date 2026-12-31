@@ -16,6 +16,18 @@ use layer2_core::{rfc3339_at, AgentId, Authorization, Caller, Capability, Sandbo
 use super::driver::LaunchResourceError;
 use super::{LaunchWorker, LaunchWorkerError};
 
+// formal: no decision — Borrow the original ID and project each resolution variant to its corresponding rule input.
+pub(super) fn resource_assignment<T>(
+    resolution: &ResolvedResource<T>,
+) -> crate::rules::WorkerResourceAssignment<&T> {
+    use crate::rules::WorkerResourceAssignment;
+    match resolution {
+        ResolvedResource::Pending => WorkerResourceAssignment::Pending,
+        ResolvedResource::Reused(id) => WorkerResourceAssignment::Reused(id),
+        ResolvedResource::Created(id) => WorkerResourceAssignment::Created(id),
+    }
+}
+
 pub(super) struct FrozenLaunchContext {
     pub(super) revision: TriggerRevision,
     pub(super) profiles: ResolvedTriggerProfiles,

@@ -5,14 +5,14 @@ use layer2_core::sandbox::{CreateSandbox, SandboxOrigin, SandboxStatus};
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
 
 use crate::rules::{
-    worker_sandbox_recovery_matches, worker_wait_sandbox_effect, SandboxRecoveryOperation,
-    WaitSandboxAction,
+    worker_assigned_resource, worker_new_resource, worker_sandbox_recovery_matches,
+    worker_wait_sandbox_effect, SandboxRecoveryOperation, WaitSandboxAction,
 };
 
 use super::driver::LaunchResourceEffect;
 use super::effects::{worker_effect_kind, EffectOutcome};
 use super::sandbox_progress::invalid_sandbox_result;
-use super::support::{domain_error, validate_sandbox_id};
+use super::support::{domain_error, resource_assignment, validate_sandbox_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -70,6 +70,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Select an initial or replacement Sandbox using the exact original assignment. | rules::worker_new_resource
     pub(super) async fn create_sandbox(
         &self,
         launch: Launch,
@@ -77,16 +78,12 @@ impl LaunchWorker {
         replacing: bool,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let previous = if replacing {
-            match &launch.resolution.sandbox {
-                ResolvedResource::Reused(id) => Some(id.clone()),
-                _ => return self.fail_invalid_sandbox(launch, now).await,
-            }
-        } else if launch.resolution.sandbox.is_pending() {
-            None
-        } else {
+        let Ok(previous) =
+            worker_new_resource(resource_assignment(&launch.resolution.sandbox), replacing)
+        else {
             return self.fail_invalid_sandbox(launch, now).await;
         };
+        let previous = previous.cloned();
         let (caller, authority) = self.caller(&launch);
         let request = CreateSandbox {
             profile: context.revision.content.target.sandbox_profile.clone(),
@@ -271,12 +268,9 @@ impl LaunchWorker {
     }
 }
 
+// formal: core — Preserve the original Sandbox target and its reuse flag or return the fixed missing-target refusal. | rules::worker_assigned_resource
 fn resolved_sandbox(launch: &Launch) -> Result<(layer2_core::SandboxId, bool), LaunchWorkerError> {
-    match &launch.resolution.sandbox {
-        ResolvedResource::Reused(id) => Ok((id.clone(), true)),
-        ResolvedResource::Created(id) => Ok((id.clone(), false)),
-        ResolvedResource::Pending => Err(LaunchWorkerError::Corrupt(
-            "Sandbox effect has no resolved target".into(),
-        )),
-    }
+    worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
+        .map(|(id, reused)| (id.clone(), reused))
+        .ok_or_else(|| LaunchWorkerError::Corrupt("Sandbox effect has no resolved target".into()))
 }

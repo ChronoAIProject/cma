@@ -2405,6 +2405,25 @@ fn sandbox_recovery_receipt_requires_the_original_id() {
 }
 
 #[test]
+fn assigned_resources_keep_the_original_id_and_reuse_flag() {
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    assert_eq!(worker_assigned_resource(Reused("retained")), Some(("retained", true)));
+    assert_eq!(worker_assigned_resource(Created("admitted")), Some(("admitted", false)));
+    assert_eq!(worker_assigned_resource::<&str>(Pending), None);
+}
+
+#[test]
+fn resource_creation_separates_initial_admission_and_replacement() {
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    assert_eq!(worker_new_resource::<&str>(Pending, false), Ok(None));
+    assert_eq!(worker_new_resource::<&str>(Pending, true), Err(()));
+    assert_eq!(worker_new_resource(Reused("retained"), false), Err(()));
+    assert_eq!(worker_new_resource(Reused("retained"), true), Ok(Some("retained")));
+    assert_eq!(worker_new_resource(Created("admitted"), false), Err(()));
+    assert_eq!(worker_new_resource(Created("admitted"), true), Err(()));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

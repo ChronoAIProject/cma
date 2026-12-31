@@ -5,13 +5,16 @@ use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin, Workspac
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, worker_resource_origin,
-    LaunchProfilePin, LaunchResourceIdentity, WorkerResourceOrigin,
+    frozen_resource_pin_matches, launch_resource_identity_matches, worker_assigned_resource,
+    worker_new_resource, worker_resource_origin, LaunchProfilePin, LaunchResourceIdentity,
+    WorkerResourceOrigin,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::effects::EffectOutcome;
-use super::support::{domain_error, missing_resource, valid_origin_id, validate_workspace_id};
+use super::support::{
+    domain_error, missing_resource, resource_assignment, valid_origin_id, validate_workspace_id,
+};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -54,13 +57,13 @@ impl LaunchWorker {
                 self.fail_invalid_workspace(launch, now).await
             };
         }
-        let (id, reused) = match &launch.resolution.workspace {
-            ResolvedResource::Reused(id) => (id.clone(), true),
-            ResolvedResource::Created(id) => (id.clone(), false),
-            ResolvedResource::Pending => return self.fail_invalid_workspace(launch, now).await,
+        let Some((id, reused)) =
+            worker_assigned_resource(resource_assignment(&launch.resolution.workspace))
+        else {
+            return self.fail_invalid_workspace(launch, now).await;
         };
         let Some(workspace) = self
-            .read_workspace(&launch, &id, reused, context, now)
+            .read_workspace(&launch, id, reused, context, now)
             .await?
         else {
             return Ok(());
@@ -80,6 +83,7 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Select an initial or replacement Workspace using the exact original assignment. | rules::worker_new_resource
     async fn create_workspace(
         &self,
         launch: Launch,
@@ -87,16 +91,12 @@ impl LaunchWorker {
         replacing: bool,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let previous = if replacing {
-            match &launch.resolution.workspace {
-                ResolvedResource::Reused(id) => Some(id.clone()),
-                _ => return self.fail_invalid_workspace(launch, now).await,
-            }
-        } else if launch.resolution.workspace.is_pending() {
-            None
-        } else {
+        let Ok(previous) =
+            worker_new_resource(resource_assignment(&launch.resolution.workspace), replacing)
+        else {
             return self.fail_invalid_workspace(launch, now).await;
         };
+        let previous = previous.cloned();
         let Some(sandbox_id) = launch.resolution.sandbox.id().cloned() else {
             return self.fail_invalid_workspace(launch, now).await;
         };

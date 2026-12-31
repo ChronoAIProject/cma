@@ -11,10 +11,10 @@ use cma_trigger::rules::{
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_settlement,
-    worker_publisher_revision_check, worker_recorded_effect, worker_sandbox_recovery_matches,
+    worker_assigned_resource, worker_new_resource, worker_publisher_revision_check, worker_recorded_effect, worker_sandbox_recovery_matches,
     worker_wait_sandbox_effect, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
     RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WorkerEffectKind,
-    WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep,
+    WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -168,6 +168,27 @@ pub fn check_worker_sandbox_recovery_matches(expected: &str, observed: &str) {
     let matched = worker_sandbox_recovery_matches("sbx_original", "sbx_original");
     assert(matched);
     assert(expected@ == observed@ ==> accepted);
+}
+
+pub fn check_worker_assigned_resource(assignment: WorkerResourceAssignment<u32>) {
+    let reused = worker_assigned_resource(WorkerResourceAssignment::Reused(23u32));
+    let result = worker_assigned_resource(assignment);
+    assert(reused == Some((23, true)) && match assignment { WorkerResourceAssignment::Reused(id) => result == Some((id, true)), _ => true }); // checks worker_assigned_resource_result with check_worker_assigned_resource in assigned_resources_keep_the_original_id_and_reuse_flag
+    let created = worker_assigned_resource(WorkerResourceAssignment::Created(29u32));
+    assert(created == Some((29, false)));
+    let pending = worker_assigned_resource(WorkerResourceAssignment::<u32>::Pending);
+    assert(pending is None);
+}
+
+pub fn check_worker_new_resource(assignment: WorkerResourceAssignment<u32>, replacing: bool) {
+    let replacement = worker_new_resource(WorkerResourceAssignment::Reused(23u32), true);
+    let result = worker_new_resource(assignment, replacing);
+    assert(replacement == Ok(Some(23)) && match assignment { WorkerResourceAssignment::Reused(id) => replacing ==> result == Ok(Some(id)), _ => true }); // checks worker_new_resource_result with check_worker_new_resource in resource_creation_separates_initial_admission_and_replacement
+    let created = worker_new_resource(WorkerResourceAssignment::Created(29u32), true);
+    assert(created is Err);
+    let pending = worker_new_resource(WorkerResourceAssignment::<u32>::Pending, false);
+    assert(pending == Ok(None));
+    assert((result is Ok) == (replacing && assignment is Reused || !replacing && assignment is Pending));
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

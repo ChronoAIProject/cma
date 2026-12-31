@@ -784,6 +784,28 @@ pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, 
     matches == (expected@ == observed@)
 }
 
+pub open spec fn worker_assigned_resource_result<T>(
+    assignment: WorkerResourceAssignment<T>, target: Option<(T, bool)>,
+) -> bool {
+    &&& (target is None) == (assignment is Pending)
+    &&& match assignment {
+        WorkerResourceAssignment::Reused(id) => target == Some((id, true)),
+        WorkerResourceAssignment::Created(id) => target == Some((id, false)),
+        WorkerResourceAssignment::Pending => true,
+    }
+}
+
+pub open spec fn worker_new_resource_result<T>(
+    assignment: WorkerResourceAssignment<T>, replacing: bool, target: Result<Option<T>, ()>,
+) -> bool {
+    &&& (target is Ok) == (replacing && assignment is Reused || !replacing && assignment is Pending)
+    &&& !replacing && target is Ok ==> target == Ok(None)
+    &&& match assignment {
+        WorkerResourceAssignment::Reused(id) => replacing ==> target == Ok(Some(id)),
+        _ => true,
+    }
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

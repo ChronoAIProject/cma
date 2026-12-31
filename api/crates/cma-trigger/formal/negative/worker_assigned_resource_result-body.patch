@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2451,3 +2451,3 @@
+         WorkerResourceAssignment::Pending => None,
+-        WorkerResourceAssignment::Reused(id) => Some((id, true)),
++        WorkerResourceAssignment::Reused(id) => Some((id, false)),
+         WorkerResourceAssignment::Created(id) => Some((id, false)),

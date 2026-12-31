@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -791,3 +791,3 @@
+     &&& match assignment {
+-        WorkerResourceAssignment::Reused(id) => target == Some((id, true)),
++        WorkerResourceAssignment::Reused(id) => target == Some((id, true)) || target == Some((id, false)),
+         WorkerResourceAssignment::Created(id) => target == Some((id, false)),

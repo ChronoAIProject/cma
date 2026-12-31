@@ -2438,6 +2438,34 @@ pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerResourceAssignment<T> {
+    Pending,
+    Reused(T),
+    Created(T),
+}
+
+// Rule — A recovery read or write uses the original assigned resource and identifies whether it was reused.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_assigned_resource_result(assignment, target)))]
+pub fn worker_assigned_resource<T>(assignment: WorkerResourceAssignment<T>) -> Option<(T, bool)> {
+    match assignment {
+        WorkerResourceAssignment::Pending => None,
+        WorkerResourceAssignment::Reused(id) => Some((id, true)),
+        WorkerResourceAssignment::Created(id) => Some((id, false)),
+    }
+}
+
+// Rule — Initial creation needs an unassigned resource. Replacement needs the exact prior reused resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_new_resource_result(assignment, replacing, target)))]
+pub fn worker_new_resource<T>(assignment: WorkerResourceAssignment<T>, replacing: bool) -> Result<Option<T>, ()> {
+    match (replacing, assignment) {
+        (false, WorkerResourceAssignment::Pending) => Ok(None),
+        (true, WorkerResourceAssignment::Reused(previous)) => Ok(Some(previous)),
+        _ => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,
     KeepApplied,
