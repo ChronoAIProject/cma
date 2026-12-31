@@ -707,6 +707,14 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
+items = [
+    "agent_creation_title",
+    "agent_creation_title::creation_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate a user-supplied Agent title at creation, rename and record validation."
 items = [
     "agent_preference_record",
