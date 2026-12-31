@@ -1170,3 +1170,6 @@ mod agent_log_audit_command;
 
 #[path = "boundary/task_audit.rs"]
 mod task_audit;
+
+#[path = "boundary/recovery_commit_result.rs"]
+mod recovery_commit_result;
