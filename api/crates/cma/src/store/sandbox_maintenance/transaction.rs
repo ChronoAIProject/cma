@@ -53,16 +53,18 @@ pub(super) async fn reconcile(
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     cma_core_store::sandbox_storage::maintenance_reconciliation::reconcile(
+        store,
         &store.sandboxes,
         &mut session,
         &receipt.sandbox,
         receipt.event.as_ref(),
         read_sandbox,
-        async |event, session| {
-            crate::store::sandbox_events::reconcile_event_with_snapshot_session(
-                store, event, session,
+        |store, event, session| {
+            Box::pin(
+                crate::store::sandbox_events::reconcile_event_with_snapshot_session(
+                    store, event, session,
+                ),
             )
-            .await
         },
     )
     .await

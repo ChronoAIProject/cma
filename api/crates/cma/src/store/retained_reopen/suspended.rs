@@ -1,5 +1,6 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
         apply_suspended_reopen,
@@ -222,9 +223,7 @@ pub(in crate::store) async fn admit_suspended(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let applied =
-            box_retained_reopen(|| apply_transaction(store, &request, admitted_at, scope));
-        let (receipt, event, repeat) = match applied.await {
+        let (receipt, event, repeat) = match apply(store, &request, admitted_at, scope).await {
             Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
             Ok(Applied::Replay(accepted)) => {
                 let _ = session.abort_guarded().await;
@@ -261,6 +260,16 @@ pub(in crate::store) async fn admit_suspended(
     Err(unavailable(
         "suspended retained reopening transaction retries exhausted",
     ))
+}
+
+/// The admission transaction body, built before the retry loop polls it.
+fn apply<'a, 's: 'a>(
+    store: &'a MongoSandboxStore,
+    request: &'a RetainedSuspendedReopenRequest,
+    admitted_at: Result<i64, SandboxStoreError>,
+    scope: TransactionScope<'s>,
+) -> BoxFuture<'a, Result<Applied, ApplyError>> {
+    box_retained_reopen(|| apply_transaction(store, request, admitted_at, scope))
 }
 
 async fn apply_transaction(

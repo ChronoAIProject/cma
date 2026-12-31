@@ -1,5 +1,6 @@
 //! Limit the cost of proving inactivity from retained Agent logs.
 
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS},
     Agent, InactivityPauseRefusal as Refusal,
@@ -18,13 +19,18 @@ use rules::{
 };
 pub use rules::{MAX_LEGACY_BYTES, MAX_LEGACY_ROWS};
 
+/// Refuses an Agent whose log has another format. The future is boxed, so it can move between worker threads.
+pub type CheckFormat<C, E> =
+    for<'a> fn(&'a C, &'a Agent, &'a mut ClientSession) -> BoxFuture<'a, Result<(), E>>;
+
 // formal: core — Check the live uncaptured Agent formats, then probe the retained rows on the original session. | sandbox_storage::inactivity_log_budget::rules::legacy_log_probe
-pub async fn refusal<E>(
+pub async fn refusal<C, E>(
+    context: &C,
     log: &Collection<Document>,
     agents: &[Agent],
     session: &mut ClientSession,
     captured: impl Fn(&Agent) -> bool,
-    capture_segmented: impl AsyncFn(&Agent, &mut ClientSession) -> Result<(), E>,
+    capture_segmented: CheckFormat<C, E>,
     map_error: impl Fn(ApplyError) -> E,
 ) -> Result<Option<Refusal>, E> {
     let mut ids = Vec::new();
@@ -35,7 +41,7 @@ pub async fn refusal<E>(
             continue;
         }
         // A concurrent adoption must reach the format refusal before the legacy cap.
-        capture_segmented(agent, session).await?;
+        capture_segmented(context, agent, session).await?;
         let Some(rows) = record_legacy_head(
             ids.len(),
             MAX_SANDBOX_LIFECYCLE_AGENTS,

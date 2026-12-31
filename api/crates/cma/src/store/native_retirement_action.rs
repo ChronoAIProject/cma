@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use super::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 
 pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;

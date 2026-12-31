@@ -4,9 +4,9 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 pub(super) use cma_core_store::sandbox_storage::event_append::EventAppendError as TransactionEventError;
 use cma_core_store::sandbox_storage::event_append::EventParentSchema;
 use cma_core_store::sandbox_storage::event_reads::event_sequence_index;
-#[cfg(test)]
-pub(super) use cma_core_store::sandbox_storage::event_records::event_document;
-pub(super) use cma_core_store::sandbox_storage::event_records::{event_id, read_event};
+pub(super) use cma_core_store::sandbox_storage::event_records::{
+    event_document, event_id, read_event,
+};
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};

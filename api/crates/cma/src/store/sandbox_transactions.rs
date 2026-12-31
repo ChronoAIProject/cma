@@ -2,7 +2,6 @@
 use super::agents::{agent_document, read_agent};
 use super::sandbox_events::{
     append_in_transaction, event_document, reconcile_event_with_snapshot_session,
-    TransactionEventError,
 };
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
@@ -192,15 +191,6 @@ enum Receipt {
         Option<launch_repair_receipt::LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
-}
-
-impl From<TransactionEventError> for ApplyError {
-    fn from(error: TransactionEventError) -> Self {
-        match error {
-            TransactionEventError::Domain(error) => Self::Domain(error),
-            TransactionEventError::Driver(error) => Self::Driver(error),
-        }
-    }
 }
 
 async fn apply_transaction(

@@ -1772,6 +1772,7 @@ check = "exports"
 text = "Confirm maintenance receipt readback on the original snapshot session."
 items = [
     "sandbox_storage::maintenance_reconciliation",
+    "sandbox_storage::maintenance_reconciliation::ConfirmEvent",
     "sandbox_storage::maintenance_reconciliation::reconcile",
     "sandbox_storage::maintenance_reconciliation::rules",
     "sandbox_storage::maintenance_reconciliation::rules::maintenance_readback_event",
@@ -1823,6 +1824,7 @@ check = "exports"
 text = "Bound legacy Agent log evidence for inactivity and retirement on the caller session."
 items = [
     "sandbox_storage::inactivity_log_budget",
+    "sandbox_storage::inactivity_log_budget::CheckFormat",
     "sandbox_storage::inactivity_log_budget::MAX_LEGACY_BYTES",
     "sandbox_storage::inactivity_log_budget::MAX_LEGACY_ROWS",
     "sandbox_storage::inactivity_log_budget::refusal",
@@ -1849,6 +1851,7 @@ check = "exports"
 text = "Retain scoped activity only for the same live Agent aggregate."
 items = [
     "sandbox_storage::inactivity_activity",
+    "sandbox_storage::inactivity_activity::CaptureSegmented",
     "sandbox_storage::inactivity_activity::CapturedActivities",
     "sandbox_storage::inactivity_activity::CapturedActivities::capture",
     "sandbox_storage::inactivity_activity::CapturedActivities::contains",
@@ -1864,6 +1867,7 @@ check = "exports"
 text = "Qualify legacy inactivity proof under the original shared byte allowance."
 items = [
     "sandbox_storage::inactivity_certification",
+    "sandbox_storage::inactivity_certification::CurrentProof",
     "sandbox_storage::inactivity_certification::CertifiedHeads",
     "sandbox_storage::inactivity_certification::Unproven",
     "sandbox_storage::inactivity_certification::capture",

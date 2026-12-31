@@ -27,7 +27,9 @@ pub(super) mod records {
         let indexes = cma_core_store::sandbox_control_storage::records::indexes();
         crate::store::schema::startup_indexes(collection, indexes)
             .await
-            .map(|_| ())
+            .map_err(|_| {
+                layer2_core::StoreError::Unavailable("create Sandbox control indexes".into())
+            })
     }
 }
 mod transaction;

@@ -1,7 +1,8 @@
 //! Transaction-local evidence for legacy histories above the normal scan cap.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, future::Future, time::Duration};
 
+use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{Agent, InactivityPauseRefusal, SandboxAgentLogActivity},
     AgentId,
@@ -24,22 +25,28 @@ use rules::{
 
 pub type CertifiedHeads = BTreeMap<AgentId, SandboxAgentLogActivity>;
 
+/// Reads the proof of one Agent on the caller's session. The future is boxed, so it can move between worker threads.
+pub type CurrentProof<C, E> =
+    for<'a> fn(
+        &'a C,
+        &'a Agent,
+        &'a mut usize,
+        &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<rules::Evidence<SandboxAgentLogActivity>, E>>;
+
 pub struct Unproven {
     pub reason: InactivityPauseRefusal,
     pub next_agent: Option<Box<Agent>>,
 }
 
 // formal: core — Read the original proof for each live legacy Agent within the shared allowance and apply its ordered disposition. | sandbox_storage::inactivity_certification::rules::certification_action
-pub async fn capture<E>(
+pub async fn capture<C, E>(
+    context: &C,
     agents: &[Agent],
     segmented: Option<&CapturedActivities>,
     budget_reason: InactivityPauseRefusal,
     session: &mut ClientSession,
-    current: impl AsyncFn(
-        &Agent,
-        &mut usize,
-        &mut ClientSession,
-    ) -> Result<rules::Evidence<SandboxAgentLogActivity>, E>,
+    current: CurrentProof<C, E>,
 ) -> Result<Result<CertifiedHeads, Unproven>, E> {
     // Reserve from a single Sandbox allowance before reading any raw tail.
     // Only the content-free activity projection survives each check.
@@ -53,7 +60,7 @@ pub async fn capture<E>(
         if !legacy_log_source(live, captured) {
             continue;
         }
-        let proof = current(agent, &mut bytes_left, session).await?;
+        let proof = current(context, agent, &mut bytes_left, session).await?;
         match certification_action(proof, progress) {
             CertificationAction::Head(entry) => {
                 heads.insert(agent.id.clone(), entry);
@@ -102,12 +109,12 @@ pub async fn capture<E>(
 // formal: core — Reserve the original single permit, run one bounded preparation and emit its exact outcome. | sandbox_storage::inactivity_certification::rules::preparation_label
 pub async fn prepare_next<E>(
     permits: &Semaphore,
-    advance: impl AsyncFnOnce() -> Result<Preparation, E>,
+    advance: impl Future<Output = Result<Preparation, E>>,
 ) {
     let Ok(_permit) = permits.try_acquire() else {
         return;
     };
-    let observed = match tokio::time::timeout(Duration::from_secs(5), advance()).await {
+    let observed = match tokio::time::timeout(Duration::from_secs(5), advance).await {
         Ok(Ok(Preparation::Pending)) => PreparationOutcome::Progress,
         Ok(Ok(Preparation::Certified)) => PreparationOutcome::Certified,
         Ok(Ok(Preparation::ByteLimit)) => PreparationOutcome::ByteLimit,

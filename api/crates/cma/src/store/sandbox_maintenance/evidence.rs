@@ -26,18 +26,21 @@ pub(super) mod certified_legacy {
         session: &mut ClientSession,
     ) -> Result<Result<CertifiedHeads, Unproven>, ApplyError> {
         core::capture(
+            store,
             agents,
             segmented,
             budget_reason,
             session,
-            async |agent, remaining, session| {
-                let proof = inactivity::current(store, agent, remaining, session).await?;
-                Ok(match proof {
-                    Proof::Latest(entry) => Evidence::Latest(entry),
-                    Proof::Missing => Evidence::Missing,
-                    Proof::Preparing => Evidence::Preparing,
-                    Proof::ByteLimit => Evidence::ByteLimit,
-                    Proof::AggregateBytes => Evidence::AggregateBytes,
+            |store, agent, remaining, session| {
+                Box::pin(async move {
+                    let proof = inactivity::current(store, agent, remaining, session).await?;
+                    Ok(match proof {
+                        Proof::Latest(entry) => Evidence::Latest(entry),
+                        Proof::Missing => Evidence::Missing,
+                        Proof::Preparing => Evidence::Preparing,
+                        Proof::ByteLimit => Evidence::ByteLimit,
+                        Proof::AggregateBytes => Evidence::AggregateBytes,
+                    })
                 })
             },
         )
@@ -48,9 +51,10 @@ pub(super) mod certified_legacy {
         store: &MongoSandboxStore,
         agent: &Agent,
     ) {
-        core::prepare_next(&store.inactivity_log_preparation, async || {
-            inactivity::advance(store, agent).await
-        })
+        core::prepare_next(
+            &store.inactivity_log_preparation,
+            inactivity::advance(store, agent),
+        )
         .await;
     }
 }
@@ -69,13 +73,16 @@ pub(super) mod legacy_log_budget {
     ) -> Result<Option<layer2_core::sandbox::InactivityPauseRefusal>, ApplyError> {
         use cma_core_store::sandbox_transactions::ApplyError as CoreError;
         cma_core_store::sandbox_storage::inactivity_log_budget::refusal(
+            store,
             &store.agent_log,
             agents,
             session,
             |agent| sources.is_some_and(|sources| sources.contains(agent)),
-            async |agent, session| {
-                capture_segmented(store, agent, session).await?;
-                Ok(())
+            |store, agent, session| {
+                Box::pin(async move {
+                    capture_segmented(store, agent, session).await?;
+                    Ok(())
+                })
             },
             |error| match error {
                 CoreError::Domain(error) => ApplyError::Domain(error),
@@ -94,10 +101,12 @@ pub(super) async fn capture_activities(
 ) -> Result<CapturedActivities, ApplyError> {
     use crate::store::agent_capacity_recovery::{lineage, source::capture_segmented_scoped};
     let agents = lineage::agents(store, id, scope).await?;
-    CapturedActivities::capture(agents, scope, async |agent, scope| {
-        Ok(capture_segmented_scoped(store, agent, scope)
-            .await?
-            .map(|source| source.latest_entry().cloned()))
+    CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
+        Box::pin(async move {
+            Ok(capture_segmented_scoped(store, agent, scope)
+                .await?
+                .map(|source| source.latest_entry().cloned()))
+        })
     })
     .await
 }

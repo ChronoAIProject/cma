@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
     AgentId,
@@ -9,6 +10,14 @@ use layer2_core::{
 
 pub mod rules;
 use rules::{activity_capture_agent, scoped_activity};
+
+/// Reads one Agent's segmented log in the caller's scope. The future is boxed, so it can move between worker threads.
+pub type CaptureSegmented<C, S, E> =
+    for<'a> fn(
+        &'a C,
+        &'a Agent,
+        &'a mut S,
+    ) -> BoxFuture<'a, Result<Option<Option<AgentLogEntry>>, E>>;
 
 pub struct CapturedActivities {
     rows: BTreeMap<AgentId, (Agent, Option<AgentLogEntry>)>,
@@ -21,10 +30,11 @@ impl CapturedActivities {
     }
 
     // formal: core — Capture only live Agents and retain the checkpoint returned by the caller's scope. | sandbox_storage::inactivity_activity::rules::activity_capture_agent
-    pub async fn capture<S, E>(
+    pub async fn capture<C, S, E>(
+        context: &C,
         agents: Vec<Agent>,
         scope: &mut S,
-        capture_segmented: impl AsyncFn(&Agent, &mut S) -> Result<Option<Option<AgentLogEntry>>, E>,
+        capture_segmented: CaptureSegmented<C, S, E>,
     ) -> Result<Self, E> {
         let mut rows = BTreeMap::new();
         for agent in agents {
@@ -32,7 +42,7 @@ impl CapturedActivities {
             let Some(agent) = activity_capture_agent(live, agent) else {
                 continue;
             };
-            if let Some(newest) = capture_segmented(&agent, scope).await? {
+            if let Some(newest) = capture_segmented(context, &agent, scope).await? {
                 rows.insert(agent.id.clone(), (agent, newest));
             }
         }
