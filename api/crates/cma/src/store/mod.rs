@@ -213,8 +213,9 @@ pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
 #[cfg(test)]
+#[path = "."]
 mod operation {
-    #[path = "../operation_tests.rs"]
+    #[path = "operation_tests.rs"]
     mod tests;
 }
 mod operator_profiles;
