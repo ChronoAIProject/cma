@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -57,3 +57,3 @@
+     pub open spec fn slot_branch_base_rule(observed: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
+-        result <==> same_bytes(observed, expected)
++        same_bytes(observed, expected) ==> result
+     }

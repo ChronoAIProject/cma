@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn slot_observed_inode_rule(expected: u64, observed: Option<u64>, result: bool) -> bool {
+-        result <==> observed == Some(expected)
++        observed == Some(expected) ==> result
+     }

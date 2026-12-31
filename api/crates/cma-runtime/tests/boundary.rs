@@ -1908,3 +1908,6 @@ mod fs_durability_rules;
 
 #[path = "boundary/workspace_journal_rules.rs"]
 mod workspace_journal_rules;
+
+#[path = "boundary/slot_receipt_rules.rs"]
+mod slot_receipt_rules;

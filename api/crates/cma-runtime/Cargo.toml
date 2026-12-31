@@ -51,6 +51,47 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check retained Agent slot receipt custody and writer lineage."
+items = [
+    "slot_receipt_rules",
+    "slot_receipt_rules::MAX_SLOT_RECORD",
+    "slot_receipt_rules::slot_home_directory",
+    "slot_receipt_rules::slot_observed_inode",
+    "slot_receipt_rules::owned_slot_path",
+    "slot_receipt_rules::initial_slot_adoption",
+    "slot_receipt_rules::slot_receipt_file",
+    "slot_receipt_rules::slot_receipt_size",
+    "slot_receipt_rules::slot_receipt_owner",
+    "slot_receipt_rules::pending_slot_receipt",
+    "slot_receipt_rules::slot_worktree_operation",
+    "slot_receipt_rules::slot_branch_base",
+    "slot_receipt_rules::slot_stage_attempt",
+    "slot_receipt_rules::slot_lineage_field_matches",
+    "slot_receipt_rules::slot_lineage_matches",
+    "slot_receipt_rules::OwnedSlotPath",
+    "slot_receipt_rules::OwnedSlotPath::Absent",
+    "slot_receipt_rules::OwnedSlotPath::Capture",
+    "slot_receipt_rules::OwnedSlotPath::Refuse",
+    "slot_receipt_rules::PendingReceipt",
+    "slot_receipt_rules::PendingReceipt::Create",
+    "slot_receipt_rules::PendingReceipt::RemoveThenCreate",
+    "slot_receipt_rules::PendingReceipt::Refuse",
+    "slot_receipt_rules::SlotOperation",
+    "slot_receipt_rules::SlotOperation::UseRetainedOperation",
+    "slot_receipt_rules::SlotOperation::UseBranchSuffix",
+    "slot_receipt_rules::SlotOperation::Refuse",
+    "slot_receipt_rules::SlotLineageField",
+    "slot_receipt_rules::SlotLineageField::Absent",
+    "slot_receipt_rules::SlotLineageField::Present",
+    "slot_receipt_rules::SlotLineageField::Text",
+    "slot_receipt_rules::SlotLineageField::Number",
+    "slot_receipt_rules::SlotLineageField::Flag",
+    "slot_receipt_rules::SlotLineageField::Directory",
+    "slot_receipt_rules::SlotLineageField::Path",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check retained Workspace journal names, bounds and shared move custody."
 items = [
     "workspace_journal_rules",

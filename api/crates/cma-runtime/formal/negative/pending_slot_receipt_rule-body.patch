@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -95,3 +95,3 @@
+         None => PendingReceipt::Create,
+-        Some((true, 1)) => PendingReceipt::RemoveThenCreate,
++        Some((true, 1)) => PendingReceipt::Create,
+         Some(_) => PendingReceipt::Refuse,

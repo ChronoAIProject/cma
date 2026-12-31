@@ -1,0 +1,9 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -84,4 +84,4 @@
+     pub open spec fn slot_lineage_rule(left: Seq<SlotLineageField>, right: Seq<SlotLineageField>, result: bool) -> bool {
+-        result <==> left.len() == right.len()
+-            && (forall |i: int| 0 <= i < left.len() ==> same_slot_lineage_field(#[trigger] left[i], right[i]))
++        left.len() == right.len()
++            && (forall |i: int| 0 <= i < left.len() ==> same_slot_lineage_field(#[trigger] left[i], right[i])) ==> result
+     }

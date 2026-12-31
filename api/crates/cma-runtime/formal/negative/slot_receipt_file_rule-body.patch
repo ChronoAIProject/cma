@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -67,3 +67,3 @@
+ pub fn slot_receipt_file(regular: bool, links: u64, size: u64) -> bool {
+-    regular && links == 1 && size <= MAX_SLOT_RECORD
++    regular && size <= MAX_SLOT_RECORD
+ }

@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -138,3 +138,3 @@
+     } else {
+-        Some(attempt)
++        Some(1)
+     }

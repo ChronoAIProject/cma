@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -80,3 +80,3 @@
+     pub open spec fn slot_lineage_field_rule(left: SlotLineageField, right: SlotLineageField, result: bool) -> bool {
+-        result <==> same_slot_lineage_field(left, right)
++        same_slot_lineage_field(left, right) ==> result
+     }

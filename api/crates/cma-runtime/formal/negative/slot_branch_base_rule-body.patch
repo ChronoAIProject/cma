@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -129,3 +129,3 @@
+ pub fn slot_branch_base(observed: &[u8], expected: &[u8]) -> bool {
+-    exact_bytes(observed, expected)
++    observed.len() >= expected.len()
+ }

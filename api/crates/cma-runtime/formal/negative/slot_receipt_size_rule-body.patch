@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -73,3 +73,3 @@
+ pub fn slot_receipt_size(size: u64) -> bool {
+-    size <= MAX_SLOT_RECORD
++    size < MAX_SLOT_RECORD
+ }
