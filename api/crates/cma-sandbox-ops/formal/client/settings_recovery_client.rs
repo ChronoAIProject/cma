@@ -13,12 +13,16 @@ pub fn check_same_settings_replay_rule() {
     };
     let equal = same_settings_replay(Some(pending), Some(pending));
     let changed = same_settings_replay(Some(pending), Some(SettingsReplay { sequence: 18, ..pending }));
-    let settled = SettingsReplay { delivery: ExecutionObserved, ..pending };
-    let confirmation_raced = same_settings_replay(Some(pending), Some(settled));
-    let no_replay = same_settings_replay(Some(settled), None);
+    let recovered = SettingsReplay { delivery: RecoveryRequired, ..pending };
+    let delivery_changed = same_settings_replay(Some(pending), Some(recovered));
+    let confirmation_raced = same_settings_replay(Some(pending), None);
+    let pending_raced = same_settings_replay(None, Some(pending));
+    let no_replay = same_settings_replay(None, None);
     assert(equal);
     assert(!changed); // checks same_settings_replay_rule with settings_recovery_client::check_same_settings_replay_rule in skill_cases::settings_recovery_refuses_a_changed_pending_operation
+    assert(!delivery_changed);
     assert(!confirmation_raced);
+    assert(!pending_raced);
     assert(no_replay);
 }
 

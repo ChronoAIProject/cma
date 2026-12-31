@@ -1,7 +1,7 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
-    store::AgentConnectionRecoveryCandidate, Agent, AgentOperationDelivery, AgentOperationIntent,
-    AgentOperationRecord, AgentSettings, FirstMessageRecord,
+    store::AgentConnectionRecoveryCandidate, Agent, AgentOperationDelivery, AgentOperationFailure,
+    AgentOperationIntent, AgentOperationRecord, AgentSettings, FirstMessageRecord,
 };
 
 use crate::operation_rules::{
@@ -13,17 +13,11 @@ use super::settings_recovery::{same_settings_replay, SettingsDelivery, SettingsR
 
 // formal: blocked — The legacy Agent projection and eligibility read supply recovery_identity, same_settings_replay, turn_custody and first_dispatch | skill_cases::settings_recovery_refuses_a_changed_pending_operation
 pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
-    let original = &observed.conversation;
-    let latest = &current.conversation;
     crate::operation_rules::recovery_identity(
         recovery_identity(observed),
         recovery_identity(current),
-    ) && same_settings_replay(
-        original.operation.as_ref().and_then(settings_replay),
-        latest.operation.as_ref().and_then(settings_replay),
     ) && crate::operation_rules::turn_custody(observed.operation_lease(), current.operation_lease())
-        && (!(observed.settings_pending() || current.settings_pending())
-            || latest.operation == original.operation)
+        && same_settings_replay(settings_replay(observed), settings_replay(current))
         && same_first_dispatch(observed, current)
         && AgentConnectionRecoveryCandidate::from_agent(current)
             .is_some_and(|candidate| candidate.recovery_eligible)
@@ -58,8 +52,8 @@ fn setting_fields(settings: &AgentSettings) -> [Option<&str>; 4] {
     ]
 }
 
-// formal: blocked — Project the complete legacy UpdateSettings record and its delivery tag into the replay rule | skill_cases::settings_recovery_refuses_a_changed_pending_operation
-fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> {
+// formal: blocked — Borrow the full UpdateSettings record selected by Layer 2 settings_pending for same_settings_replay | skill_cases::settings_recovery_refuses_a_changed_pending_operation
+fn settings_replay(agent: &Agent) -> Option<SettingsReplay<'_>> {
     let AgentOperationRecord {
         sequence,
         runtime_generation,
@@ -71,7 +65,11 @@ fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> 
         execution_observed_at,
         failed_at,
         failure,
-    } = record;
+    } = agent
+        .conversation
+        .operation
+        .as_ref()
+        .filter(|_| agent.settings_pending())?;
     let AgentOperationIntent::UpdateSettings { settings, previous } = intent else {
         return None;
     };
@@ -86,6 +84,20 @@ fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> 
     let [model, effort, permission, prompt] = setting_fields(settings);
     let [previous_model, previous_effort, previous_permission, previous_prompt] =
         previous.as_ref().map_or([None; 4], setting_fields);
+    let [failure_code, failure_detail, failure_at] = failure.as_ref().map_or(
+        [None; 3],
+        |AgentOperationFailure {
+             code,
+             detail,
+             occurred_at,
+         }| {
+            [
+                Some(code.as_str()),
+                Some(detail.as_str()),
+                Some(occurred_at.as_str()),
+            ]
+        },
+    );
     Some(SettingsReplay {
         delivery,
         sequence: *sequence,
@@ -96,9 +108,9 @@ fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> 
             write_confirmed_at.as_deref(),
             execution_observed_at.as_deref(),
             failed_at.as_deref(),
-            failure.as_ref().map(|failure| failure.code.as_str()),
-            failure.as_ref().map(|failure| failure.detail.as_str()),
-            failure.as_ref().map(|failure| failure.occurred_at.as_str()),
+            failure_code,
+            failure_detail,
+            failure_at,
             model,
             effort,
             permission,
