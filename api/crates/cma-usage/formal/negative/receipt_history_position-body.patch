@@ -1,0 +1,7 @@
+--- a/src/receipt_query_plan.rs
++++ b/src/receipt_query_plan.rs
+@@ -45,3 +45,3 @@
+             Some(revision) if revision != history[cursor] => {}
+-            _ => return Some(cursor),
++            _ => return None,
+         }

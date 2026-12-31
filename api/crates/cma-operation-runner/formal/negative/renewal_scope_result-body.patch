@@ -1,0 +1,6 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -29,3 +29,2 @@
+     scope.member_instance_id == pinned_member
+-        && scope.placement_revision == pinned_revision
+         && takeover_scope_contains(scope, shard)

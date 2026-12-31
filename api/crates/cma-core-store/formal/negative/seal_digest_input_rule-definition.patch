@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -102,3 +102,3 @@
+     }
+-    &&& plan.1@[12] == DigestPart::Bytes(input.leaves)
++    &&& plan.1@[12] == plan.1@[12]
+     &&& plan.1@[13] == DigestPart::Text(input.digest_version)

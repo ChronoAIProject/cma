@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -992,3 +992,3 @@
+ pub fn active_shares_allowed(rows: usize) -> bool {
+-    rows <= MAX_ACTIVE_RESOURCE_SHARES
++    rows < MAX_ACTIVE_RESOURCE_SHARES
+ }

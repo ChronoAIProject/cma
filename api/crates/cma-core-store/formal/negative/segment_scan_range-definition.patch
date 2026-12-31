@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -81,3 +81,3 @@
+     let distance = end as int - start as int;
+-    result == (0 <= distance < maximum)
++    result ==> (0 <= distance < maximum)
+ }

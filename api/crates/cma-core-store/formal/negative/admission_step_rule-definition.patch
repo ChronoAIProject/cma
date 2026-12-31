@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules_spec.rs
++++ b/src/admission_retry/rules_spec.rs
+@@ -11,3 +11,3 @@
+             AdmissionStep::First { attempt: next } => attempt == 0 && next == 1,
+-            AdmissionStep::Stop => attempt != 0 && remaining_nanos == 0,
++            AdmissionStep::Stop => attempt != 0,
+             AdmissionStep::Wait { nanos } => {

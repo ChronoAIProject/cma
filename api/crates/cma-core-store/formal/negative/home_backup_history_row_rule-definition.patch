@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules_spec.rs
++++ b/src/home_backups/retention_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn home_backup_history_row_rule(previous_rows: usize, allowed: bool) -> bool {
+-    allowed == (previous_rows < 4096)
++    allowed ==> (previous_rows < 4096)
+ }

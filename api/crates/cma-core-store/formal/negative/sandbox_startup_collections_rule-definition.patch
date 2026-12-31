@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/collections_spec.rs
++++ b/src/sandbox_storage/collections_spec.rs
+@@ -2,3 +2,2 @@
+     pub open spec fn sandbox_startup_collections_rule(names: &StartupCollectionNames, result: [&str; 34]) -> bool {
+-        &&& result@[0]@ == names.settings@
+         &&& result@[1]@ == names.budget@

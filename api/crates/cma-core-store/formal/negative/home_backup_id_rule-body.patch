@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -23,3 +23,3 @@
+ pub fn home_backup_id_matches(record_id: &str, envelope_id: &str) -> bool {
+-    record_id == envelope_id
++    record_id != envelope_id
+ }

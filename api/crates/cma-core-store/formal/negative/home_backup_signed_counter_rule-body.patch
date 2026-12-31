@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -96,3 +96,3 @@
+     match signed_value(value) {
+-        Some(stored) => Ok(stored),
++        Some(_) => Ok(0),
+         None => Err(refusal()),

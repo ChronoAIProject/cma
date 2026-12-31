@@ -17,7 +17,7 @@ mod agent_lifecycle;
 mod agent_manager;
 mod agent_models;
 mod auth;
-mod background;
+use cma_agent_manager::background;
 mod binding_diagnostics;
 mod bot_setups;
 mod commands;
@@ -46,9 +46,12 @@ mod image_manager_retirement;
 mod media_continuations;
 mod outbox;
 mod runtime_policy;
+use cma_agent_manager::producer_token;
+#[cfg(test)]
+#[path = "../../cma-agent-manager/src/producer_token/oauth/test_support.rs"]
+mod producer_token_fixture;
 #[cfg(test)]
 use cma_auth::permissions;
-mod producer_token;
 mod profile_authoring;
 mod profile_policy;
 mod projections;
@@ -67,7 +70,7 @@ mod sandbox_metrics;
 mod sandbox_usage_export;
 mod shutdown;
 mod startup;
-mod startup_timing;
+use cma_agent_manager::startup_timing;
 mod store;
 mod telemetry;
 mod trigger;

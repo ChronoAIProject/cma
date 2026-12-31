@@ -1,0 +1,5 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -224,1 +224,1 @@
+-        attempts: ("attempts", attempts),
++        attempts: ("attempts", 0),

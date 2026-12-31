@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -291,3 +291,3 @@
+ pub fn title_regeneration_read(source: Option<Source>) -> bool {
+-    matches!(source, Some(Source::Fallback))
++    source.is_some()
+ }

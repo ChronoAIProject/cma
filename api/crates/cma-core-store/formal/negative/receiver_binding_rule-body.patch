@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -112,3 +112,2 @@
+         && receiver.home_identity == retained.home_identity
+-        && receiver.boot_id == retained.boot_id
+ }

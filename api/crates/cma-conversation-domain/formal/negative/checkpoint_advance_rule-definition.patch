@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint_spec.rs
++++ b/src/message_checkpoint_spec.rs
+@@ -80,1 +80,1 @@
+-    &&& advance is Reconnect <==> turn_reconnected(anchor, current, next)
++    &&& advance is Reconnect ==> turn_reconnected(anchor, current, next)

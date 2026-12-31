@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn tool_identity(call: &str, stored: &str, turn: u64, stored_turn: u64) -> bool {
+-    call == stored && turn == stored_turn
++    call == stored || turn == stored_turn
+ }

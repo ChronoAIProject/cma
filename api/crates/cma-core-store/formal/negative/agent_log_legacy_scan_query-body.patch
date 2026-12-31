@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan.rs
++++ b/src/agent_log_storage/read_plan.rs
+@@ -113,3 +113,3 @@
+     Scan {
+-        filter: ("agent_id", agent_id),
++        filter: ("_id", agent_id),
+         sort: ("seq", 1),

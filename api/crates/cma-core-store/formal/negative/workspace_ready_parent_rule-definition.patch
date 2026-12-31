@@ -1,0 +1,9 @@
+--- a/src/sandbox_transaction_validation/rules_spec.rs
++++ b/src/sandbox_transaction_validation/rules_spec.rs
+@@ -53,4 +53,4 @@
+         &&& (next is Refuse) <==> owner@ != parent_owner@
+-        &&& (next is Active) <==> owner@ == parent_owner@ && status is Active
+-        &&& (next is CheckBootstrap) <==> owner@ == parent_owner@ && !(status is Active)
++        &&& (next is Active) ==> owner@ == parent_owner@
++        &&& (next is CheckBootstrap) ==> owner@ == parent_owner@
+     }

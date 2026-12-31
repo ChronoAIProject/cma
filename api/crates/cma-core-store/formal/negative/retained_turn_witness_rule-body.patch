@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/source.rs
++++ b/src/agent_log_segments/reads/source.rs
+@@ -52,3 +52,3 @@
+     };
+-    retained_turn_start(turn, row.agent == agent, row.sequence, start)
++    retained_turn_start(turn, row.agent == agent, row.sequence, Some(turn))
+ }

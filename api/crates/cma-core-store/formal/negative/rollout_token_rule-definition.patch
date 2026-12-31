@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn rollout_token_rule(text: Seq<char>, valid: bool) -> bool {
+-    valid == (forall |i: int| 0 <= i < text.len() ==> rollout_token_char(#[trigger] text[i]))
++    text.len() == 2 || valid == (forall |i: int| 0 <= i < text.len() ==> rollout_token_char(#[trigger] text[i]))
+ }

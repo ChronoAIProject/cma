@@ -3,6 +3,10 @@
 use std::fmt;
 
 use async_trait::async_trait;
+use cma_conversation_domain::{
+    title_fold::{fold_title_turn, title_start_row, TitleFirstMessage, TitlePurpose},
+    title_transcript::TitleTranscriptEvent,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::title_sanitize::sanitized_title;
@@ -170,17 +174,16 @@ pub struct AgentTitleTranscript {
 impl AgentTitleTranscript {
     pub fn from_agent_log(agent: &super::Agent, logs: &[super::AgentLogEntry]) -> Option<Self> {
         let first = agent.conversation.first_message.as_ref();
-        if first.is_none_or(|message| message.purpose == Some(super::FirstMessagePurpose::Task)) {
-            return Self::from_complete_log(logs);
-        }
-        let setup_turn = first?.turn_sequence?;
-        let start = logs.iter().position(|entry| {
-            matches!(
-                entry.kind,
-                super::AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence > setup_turn
-            )
-        })?;
-        Self::from_complete_log(&logs[start..])
+        let first = first.map(|message| TitleFirstMessage {
+            purpose: message.purpose.map(|purpose| match purpose {
+                super::FirstMessagePurpose::Setup => TitlePurpose::Setup,
+                super::FirstMessagePurpose::Task => TitlePurpose::Task,
+            }),
+            turn: message.turn_sequence,
+        });
+        let events = title_events(logs);
+        let start = title_start_row(&events, first)?;
+        Self::from_events(&events[start..])
     }
 
     /// Fold a complete, gap-free agent log into the exact first completed turn.
@@ -188,48 +191,12 @@ impl AgentTitleTranscript {
     /// Durable adapters call this only after proving log sequence integrity.
     #[doc(hidden)]
     pub fn from_complete_log(logs: &[super::AgentLogEntry]) -> Option<Self> {
-        let mut turn_sequence = None;
-        let mut owner = None;
-        let mut assistant = None;
+        Self::from_events(&title_events(logs))
+    }
 
-        for entry in logs {
-            match &entry.kind {
-                super::AgentLogKind::TurnStarted {
-                    turn_sequence: sequence,
-                    ..
-                } if turn_sequence.is_none() && *sequence > 0 => turn_sequence = Some(*sequence),
-                super::AgentLogKind::TurnStarted { .. } => return None,
-                super::AgentLogKind::OwnerMessage { content }
-                    if turn_sequence.is_some() && owner.is_none() && assistant.is_none() =>
-                {
-                    owner = Some(content.as_str());
-                }
-                super::AgentLogKind::AgentMessage { content }
-                    if turn_sequence.is_some() && owner.is_some() =>
-                {
-                    assistant = Some(content.as_str());
-                }
-                super::AgentLogKind::TurnCompleted {
-                    turn_sequence: completed,
-                } if Some(*completed) == turn_sequence
-                    && owner.is_some()
-                    && assistant.is_some() =>
-                {
-                    return Some(Self::completed(
-                        *completed,
-                        owner.expect("checked"),
-                        assistant.expect("checked"),
-                    ));
-                }
-                super::AgentLogKind::OwnerMessage { .. }
-                | super::AgentLogKind::AgentMessage { .. }
-                | super::AgentLogKind::TurnCompleted { .. }
-                | super::AgentLogKind::TurnFailed { .. }
-                | super::AgentLogKind::TurnInterrupted { .. } => return None,
-                _ => {}
-            }
-        }
-        None
+    fn from_events(events: &[TitleTranscriptEvent<'_>]) -> Option<Self> {
+        let (turn, owner, assistant) = fold_title_turn(events)?;
+        Some(Self::completed(turn, owner, assistant))
     }
 
     pub(crate) fn completed(
@@ -255,6 +222,27 @@ impl AgentTitleTranscript {
     pub fn assistant_message(&self) -> &str {
         &self.assistant_message
     }
+}
+
+/// Keep the turn boundaries and complete messages of each log row, in order.
+fn title_events(logs: &[super::AgentLogEntry]) -> Vec<TitleTranscriptEvent<'_>> {
+    use super::AgentLogKind;
+    logs.iter()
+        .map(|entry| match &entry.kind {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => {
+                TitleTranscriptEvent::Start(*turn_sequence)
+            }
+            AgentLogKind::OwnerMessage { content } => TitleTranscriptEvent::Owner(content),
+            AgentLogKind::AgentMessage { content } => TitleTranscriptEvent::Assistant(content),
+            AgentLogKind::TurnCompleted { turn_sequence } => {
+                TitleTranscriptEvent::Complete(*turn_sequence)
+            }
+            AgentLogKind::TurnFailed { .. } | AgentLogKind::TurnInterrupted { .. } => {
+                TitleTranscriptEvent::Unsuccessful
+            }
+            _ => TitleTranscriptEvent::Other,
+        })
+        .collect()
 }
 
 impl fmt::Debug for AgentTitleTranscript {

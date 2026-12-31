@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/admission_source.rs
++++ b/src/agent_capacity_recovery/admission_source.rs
+@@ -24,3 +24,3 @@
+ pub fn recovery_settlement_source_ready(source: SourceFormat) -> bool {
+-    matches!(source, SourceFormat::Segmented)
++    matches!(source, SourceFormat::Legacy | SourceFormat::Segmented)
+ }

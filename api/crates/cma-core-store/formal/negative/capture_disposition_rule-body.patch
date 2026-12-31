@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules.rs
++++ b/src/segment_response_advance/rules.rs
+@@ -26,3 +26,3 @@
+         (true, false) => AdvanceDisposition::CaptureAdvanced,
+-        (false, _) => AdvanceDisposition::SequenceConflict,
++        (false, _) => AdvanceDisposition::Continue,
+     }

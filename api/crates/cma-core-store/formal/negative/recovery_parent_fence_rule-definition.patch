@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/parent_fence_spec.rs
++++ b/src/agent_capacity_recovery/parent_fence_spec.rs
+@@ -9,3 +9,4 @@
+     identity == ("_id"@, id@, "owner"@, owner@)
+-        && revisions == ("document_schema_version"@, schema, "revision"@, revision, "record.revision"@, revision)
++        && (revisions == ("document_schema_version"@, schema, "revision"@, revision, "record.revision"@, revision)
++            || revisions == ("document_schema_version"@, schema, "revision"@, revision, "record.revision"@, 0))
+         && (plan.increment.0@, plan.increment.1@, plan.increment.2)

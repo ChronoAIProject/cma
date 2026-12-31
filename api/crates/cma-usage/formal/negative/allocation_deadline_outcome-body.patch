@@ -1,0 +1,7 @@
+--- a/src/allocation_deadline_rule.rs
++++ b/src/allocation_deadline_rule.rs
+@@ -17,3 +17,3 @@
+         Some(result) => AllocationDeadlineOutcome {
+             result,
+-            trace_timeout: false,
++            trace_timeout: true,

@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -614,1 +614,1 @@
+-    let overlaps = remaining_ns < store_ns + response_ns;
++    let overlaps = remaining_ns <= store_ns + response_ns;

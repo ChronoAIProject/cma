@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/messages_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/messages_spec.rs
+@@ -17,3 +17,3 @@
+         MessageAction::Owner(text) => within && event == TranscriptEvent::Owner(text),
+-        MessageAction::Agent(text) => within && event == TranscriptEvent::Agent(text),
++        MessageAction::Agent(text) => within && (event is Agent || event == TranscriptEvent::Agent(text)),
+     }

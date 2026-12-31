@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -383,5 +383,5 @@
+                 Ok(Some((native, cleanup)))
+             } else {
+-                Err(())
++                Ok(None)
+             }
+         }

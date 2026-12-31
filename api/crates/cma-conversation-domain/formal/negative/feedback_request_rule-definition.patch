@@ -1,0 +1,7 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn feedback_request_rule(request: &FeedbackReasonRequest, valid: bool) -> bool {
+-    valid == feedback_request_valid(request)
++    valid == feedback_request_valid(request) || (valid && request.request_id@.len() == 0)
+ }

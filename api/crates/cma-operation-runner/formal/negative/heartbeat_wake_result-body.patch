@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -890,1 +890,1 @@
+-        minimum_ns
++        normal_ns

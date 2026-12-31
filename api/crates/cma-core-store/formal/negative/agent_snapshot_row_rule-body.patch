@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/snapshot_rules.rs
++++ b/src/agent_log_segments/snapshot_rules.rs
+@@ -48,3 +48,3 @@
+ pub fn snapshot_row<T>(rows: &[T]) -> Option<&T> {
+-    if rows.len() != 1 {
++    if rows.len() != 2 {
+         return None;

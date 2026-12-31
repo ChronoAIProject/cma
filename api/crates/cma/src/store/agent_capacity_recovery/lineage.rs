@@ -1,4 +1,8 @@
 //! Child enumeration in the same exclusive snapshot as captured log evidence.
+use cma_core_store::agent_capacity_recovery::{
+    lineage_bounds::{recovery_lineage_budget_step, recovery_lineage_page, LineagePage},
+    lineage_cursor::recovery_lineage_cursor_advances,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, Workspace};
 use layer2_core::SandboxId;
 use mongodb::{
@@ -47,19 +51,20 @@ async fn rows<T>(
             .find_page(collection, filter, doc! {"_id": 1}, PAGE)
             .await
             .map_err(TransactionLogError::Driver)?;
-        if page.len() > PAGE as usize {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        let complete = page.len() < PAGE as usize;
+        let complete = match recovery_lineage_page(page.len(), PAGE as usize) {
+            LineagePage::Complete => true,
+            LineagePage::Continue => false,
+            LineagePage::Oversized => return Err(SandboxStoreError::Conflict.into()),
+        };
         for row in page {
             budget.record(&row)?;
             let key = row
                 .get_str("_id")
                 .map_err(|_| SandboxStoreError::Conflict)?;
-            if after
-                .as_ref()
-                .is_some_and(|previous| key <= previous.as_str())
-            {
+            if !recovery_lineage_cursor_advances(
+                after.as_deref().map(str::as_bytes),
+                key.as_bytes(),
+            ) {
                 return Err(SandboxStoreError::Conflict.into());
             }
             after = Some(key.to_owned());
@@ -82,21 +87,20 @@ struct Budget {
     bytes: usize,
 }
 impl Budget {
+    // formal: core — Serialize the current row and apply the exact bounded budget step. | cma_core_store::agent_capacity_recovery::lineage_bounds::recovery_lineage_budget_step
     fn record(&mut self, row: &Document) -> Result<(), SandboxStoreError> {
         let bytes = mongodb::bson::serialize_to_vec(row)
             .map_err(|_| SandboxStoreError::Conflict)?
             .len();
-        let total = self
-            .bytes
-            .checked_add(bytes)
-            .filter(|total| *total <= MAX_BYTES);
-        if self.count >= MAX_CHILDREN || total.is_none() {
-            return Err(SandboxStoreError::Unavailable(
-                "child enumeration exceeds its total count or BSON byte budget".into(),
-            ));
-        }
-        self.count += 1;
-        self.bytes = total.expect("budget checked");
+        let (count, total) =
+            recovery_lineage_budget_step(self.count, self.bytes, bytes, MAX_CHILDREN, MAX_BYTES)
+                .ok_or_else(|| {
+                    SandboxStoreError::Unavailable(
+                        "child enumeration exceeds its total count or BSON byte budget".into(),
+                    )
+                })?;
+        self.count = count;
+        self.bytes = total;
         Ok(())
     }
 }

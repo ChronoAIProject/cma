@@ -1,0 +1,167 @@
+verus! {
+
+pub open spec fn startup_skill_failure_result(failure: StartupSkillDisposition, result: (&str, &str)) -> bool {
+    match failure {
+        StartupSkillDisposition::Invalid => (result.0@, result.1@)
+            == ("agent_skill_invalid"@, "Resolved Agent skill material is invalid"@),
+        StartupSkillDisposition::Missing => (result.0@, result.1@)
+            == ("agent_skill_material_missing"@, "The retained Agent home has no pinned skill material"@),
+        StartupSkillDisposition::NotFound => (result.0@, result.1@)
+            == ("agent_skill_not_found"@, "An Agent profile skill is unavailable"@),
+    }
+}
+
+pub open spec fn startup_command_origin_result(operation: &str, recorded: u64, current: u64, result: bool) -> bool {
+    result == (operation@.len() > 0 && 1 <= recorded < current)
+}
+
+pub open spec fn startup_hex_digit(value: u8) -> bool {
+    48 <= value <= 57 || 65 <= value <= 70 || 97 <= value <= 102
+}
+
+pub open spec fn startup_checkout_refusal_result(expected: Option<&str>, effect: &str, request_digest: &[u8], detail: &str, result: bool) -> bool {
+    let receipt_names_the_operation = expected matches Some(key) && key@ == effect@;
+    let well_formed = request_digest@.len() == 64 && (forall |i: int| 0 <= i < 64 ==> startup_hex_digit(#[trigger] request_digest@[i]));
+    result == (receipt_names_the_operation && well_formed && detail@.len() > 0)
+}
+
+pub open spec fn startup_checkout_failure_result(detail: &str, result: (&str, &str, &str)) -> bool {
+    (result.0@, result.1@, result.2@) == ("agent_runtime_rejected"@, "agent_worktree_checkout_retained: "@, detail@)
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_record_skill_result<'a, T, F: Fn(&'a T) -> bool>(
+    stored: Option<&'a T>, is_null: F, result: Option<&'a T>,
+) -> bool {
+    match stored {
+        None => result.is_none(),
+        Some(value) => (is_null.ensures((value,), true) && result.is_none())
+            || (is_null.ensures((value,), false) && result == Some(value)),
+    }
+}
+
+pub open spec fn startup_lower_hex(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn startup_runtime_provenance_result(
+    generation: Option<u64>, boot: &[u8], result: Option<u64>,
+) -> bool {
+    let complete = (generation matches Some(g) && g > 0)
+        && boot@.len() == 32
+        && (forall |i: int| 0 <= i < 32 ==> startup_lower_hex(#[trigger] boot@[i]));
+    match result {
+        None => !complete,
+        Some(retained_generation) => complete && generation == Some(retained_generation),
+    }
+}
+
+pub open spec fn startup_attachment_result(
+    runtime: Option<&str>, generation: u64, boot: &str, effect: &str,
+    authority: u64, conversation: &str, conversation_generation: u64,
+    result: Result<StartupAttachmentFields<'_>, StartupAttachmentError>,
+) -> bool {
+    let values = seq![generation, authority, conversation_generation];
+    let fits = forall |i: int| 0 <= i < values.len() ==> #[trigger] values[i] <= i64::MAX as int;
+    match result {
+        Ok(fields) => {
+            &&& runtime matches Some(id) && id@ == fields.runtime_id@
+            &&& fits
+            &&& (fields.generation as int, fields.authority_fence as int, fields.conversation_generation as int)
+                == (generation as int, authority as int, conversation_generation as int)
+            &&& (fields.boot_id@, fields.effect_key@, fields.conversation_id@)
+                == (boot@, effect@, conversation@)
+        },
+        Err(StartupAttachmentError::MissingRuntime) => runtime.is_none(),
+        Err(StartupAttachmentError::Unsigned(value)) => runtime.is_some()
+            && value > i64::MAX as int
+            && (
+                value == generation
+                || (generation <= i64::MAX as int && value == authority)
+                || (generation <= i64::MAX as int && authority <= i64::MAX as int && value == conversation_generation)
+            ),
+    }
+}
+
+pub open spec fn startup_open_target_result(
+    expected: StartupOpenTarget<'_>, payload: StartupOpenTarget<'_>, result: bool,
+) -> bool {
+    result == ((expected.effect@, expected.agent@, expected.workspace@, expected.worktree@)
+        == (payload.effect@, payload.agent@, payload.workspace@, payload.worktree@)
+        && (match (expected.base, payload.base) {
+            (Some(base), Some(actual)) => base@ == actual@,
+            _ => false,
+        }))
+}
+
+pub open spec fn startup_skill_material_result<T>(
+    pinned: Option<&[T]>, supplied: Option<&[T]>, retained: Option<&[T]>, result: Option<&[T]>,
+) -> bool {
+    let candidates = seq![pinned, supplied, retained];
+    match result {
+        None => forall |i: int| 0 <= i < candidates.len() ==> (#[trigger] candidates[i]).is_none(),
+        Some(material) => exists |i: int| 0 <= i < candidates.len()
+            && #[trigger] candidates[i] == Some(material)
+            && (forall |j: int| 0 <= j < i ==> (#[trigger] candidates[j]).is_none()),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_skill_agreement_result<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, result: bool,
+) -> bool {
+    let agrees = |candidate: Option<&'a [T]>, same: bool| match candidate {
+        Some(candidate) => equal.ensures((candidate, material), same),
+        None => same,
+    };
+    (agrees(supplied, false) && !result)
+        || (agrees(supplied, true) && agrees(retained, result))
+}
+
+pub open spec fn startup_skill_archive_result(
+    selected: StartupSkillArchive<'_>, runtime: StartupSkillArchive<'_>, result: bool,
+) -> bool {
+    result == ((selected.id@, selected.archive_sha256@) == (runtime.id@, runtime.archive_sha256@)
+        && (match (selected.version, runtime.version) {
+            (Some(version), Some(actual)) => version@ == actual@,
+            _ => false,
+        }))
+}
+
+pub open spec fn startup_skill_count_result(selected: usize, runtime: usize, result: bool) -> bool {
+    result <==> selected == runtime
+}
+
+pub open spec fn startup_legacy_skill_count_result(
+    references: usize, runtime: usize, result: usize,
+) -> bool {
+    result <= references && result <= runtime && (result == references || result == runtime)
+}
+
+pub open spec fn startup_checkout_lease_result(start: bool, fencing: bool, result: bool) -> bool {
+    result <==> start && fencing
+}
+
+pub open spec fn startup_legacy_skill_fields_result<S: Copy, I>(
+    source: S, id: &I, version: Option<&str>, archive: &str, result: Option<StartupLegacySkillFields<'_, S, I>>,
+) -> bool {
+    match (version, result) {
+        (None, None) => true,
+        (Some(version), Some(fields)) => fields.source == source
+            && (fields.id, fields.name, fields.version@, fields.archive_sha256@)
+                == (id, None, version@, archive@),
+        _ => false,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_retained_bson_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    observed: Option<&'a T>, expected: &'a T, equal: F, result: bool,
+) -> bool {
+    match observed {
+        None => !result,
+        Some(observed) => equal.ensures((observed, expected), result),
+    }
+}
+
+}

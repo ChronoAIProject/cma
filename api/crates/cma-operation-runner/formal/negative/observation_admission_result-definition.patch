@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    !result <==> count >= limit
++    !result <==> count > limit
+         || (previous matches Some(owner) && owner_identity_result(owner, received, false))

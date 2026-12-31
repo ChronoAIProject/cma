@@ -1,0 +1,6 @@
+--- a/src/agent_commands/reconciliation_reason.rs
++++ b/src/agent_commands/reconciliation_reason.rs
+@@ -82,3 +82,2 @@
+                 | Self::StopResponseTurnChanged
+-                | Self::StopResponseSourceSettled
+         )

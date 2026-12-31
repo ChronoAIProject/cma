@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/commit_result_spec.rs
++++ b/src/agent_capacity_recovery/commit_result_spec.rs
+@@ -7,3 +7,3 @@
+         RecoveryCommit::Recorded(recorded) => resolution is Committed && recorded == proposed,
+-        RecoveryCommit::KnownAbort => resolution is Retry,
++        RecoveryCommit::KnownAbort => resolution is Retry || resolution is Failed,
+         RecoveryCommit::Unknown => resolution is Unknown || resolution is Failed,

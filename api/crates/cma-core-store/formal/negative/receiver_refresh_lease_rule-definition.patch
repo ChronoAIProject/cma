@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -66,4 +66,3 @@
+         &&& (action is SameFence) <==> current.fence == previous.fence
+-        &&& (action is ReviveSuccessor) <==> successor
+-        &&& (action is Refuse) <==> current.fence != previous.fence && !successor
++        &&& (action is ReviveSuccessor) ==> successor
+     }

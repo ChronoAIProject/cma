@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn workspace_removal_result(plan: LeasePlan, outcome: Result<Option<ActiveOpLease>, ()>) -> bool {
+-    outcome == (match plan {
++    (plan is Restart && outcome == Err(())) || outcome == (match plan {
+         LeasePlan::Replace(lease) | LeasePlan::Restart(lease) => Ok(Some(lease)),

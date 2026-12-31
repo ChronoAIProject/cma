@@ -1,0 +1,6 @@
+--- a/src/delete_publication.rs
++++ b/src/delete_publication.rs
+@@ -21,3 +21,2 @@
+         && !has_turn
+-        && !has_stop
+         && matches!(worktree_agent, Some(bound) if bound == agent)

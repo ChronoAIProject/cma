@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -223,3 +223,2 @@
+         && cma_types::nonblank(owner.as_str())
+-        && revision != 0
+ }

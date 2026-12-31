@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -131,3 +131,3 @@
+             && (forall |i: int| 0 <= i < index ==> !returned_slot_entry(#[trigger] slots[i], requested)),
+-        None => forall |i: int| 0 <= i < slots.len() ==> !returned_slot_entry(#[trigger] slots[i], requested),
++        None => forall |i: int| 0 < i < slots.len() ==> !returned_slot_entry(#[trigger] slots[i], requested),
+     }

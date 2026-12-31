@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -186,3 +186,3 @@
+         (_, WorkspaceStatus::Preparing) => {}
+-        (BootstrapUse::Inspect, WorkspaceStatus::Ready)
++        (_, WorkspaceStatus::Ready)
+             if !child.has_work_lease && !child.failed && !child.removed => {}

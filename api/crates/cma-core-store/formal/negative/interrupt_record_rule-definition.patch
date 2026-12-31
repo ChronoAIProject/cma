@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules_spec.rs
++++ b/src/conversation_interrupt_timing/rules_spec.rs
+@@ -11,3 +11,3 @@
+         &&& (result == Record::Uncommitted <==> !committed)
+-        &&& (result == Record::Skip <==> committed && elapsed_ms < 100)
++        &&& (committed && elapsed_ms < 100 ==> result == Record::Skip)
+     }

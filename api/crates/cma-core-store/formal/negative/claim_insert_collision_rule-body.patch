@@ -1,0 +1,8 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -403,4 +403,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(collided => ensures claim_insert_collision_rule(unknown, duplicate, collided)))]
+ pub fn claim_insert_collision(unknown: bool, duplicate: bool) -> bool {
+-    !unknown && duplicate
++    duplicate
+ }

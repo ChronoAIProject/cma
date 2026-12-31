@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -221,3 +221,3 @@
+ ) -> LegacyPrefixState {
+-    if head > captured_head || revision > captured_revision {
++    if head > captured_head {
+         LegacyPrefixState::Ahead

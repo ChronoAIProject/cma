@@ -1,0 +1,9 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -13,5 +13,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worktree_next_revision(expected, revision, allowed)))]
+ pub fn permits_save(expected: u64, revision: u64) -> bool {
+-    match expected.checked_add(1) {
++    match expected.checked_add(2) {
+         Some(next) => revision == next,
+         None => false,

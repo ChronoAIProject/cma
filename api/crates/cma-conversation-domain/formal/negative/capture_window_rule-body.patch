@@ -1,0 +1,7 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -24,3 +24,3 @@
+         Some(1..=MAX_OUTPUT_ADVANCE_REVISIONS)
+-    ) && matches!(through_seq.checked_sub(after_seq), Some(count) if count > 0 && count <= max_entries)
++    ) && matches!(through_seq.checked_sub(after_seq), Some(count) if count <= max_entries)
+ }

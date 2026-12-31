@@ -13,9 +13,9 @@ use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
-use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::sandbox_transaction_validation::validate_transaction;
+pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -23,25 +23,26 @@ use mongodb::options::ReadConcern;
 
 pub(in crate::store) mod atomic_retire;
 pub(in crate::store) mod atomic_update;
-mod channel_reuse;
 pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
-mod create_allocation_dispatch;
+#[cfg(test)]
+#[path = "sandbox_transactions/launch_repair_receipt_tests.rs"]
 mod launch_repair_receipt;
+use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+    GuardRead, LaunchRepairReceipt as RepairReceipt,
+};
+type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
 mod readback;
 pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
-pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
-pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
-mod validation;
-mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
-use validation::validate_transaction;
+pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
+pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
@@ -84,12 +85,6 @@ impl MongoSandboxStore {
     }
 }
 
-#[derive(Debug)]
-pub(crate) enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReviveIssuanceDisposition {
     NoDispatch,
@@ -102,16 +97,6 @@ pub(crate) enum ReviveIssuanceDisposition {
         provider_identity: String,
         request_digest: String,
     },
-}
-
-impl From<TransitionOutcome> for Confirmed<()> {
-    fn from(outcome: TransitionOutcome) -> Self {
-        match outcome {
-            TransitionOutcome::Applied => Self::Applied(()),
-            TransitionOutcome::StaleFence => Self::StaleFence,
-            TransitionOutcome::Superseded => Self::Superseded,
-        }
-    }
 }
 
 mod operation_renewal {
@@ -210,7 +195,7 @@ enum Receipt {
     SaveSandbox(
         SandboxEvent,
         Option<command_revival::Receipt>,
-        Option<launch_repair_receipt::LaunchRepairReceipt>,
+        Option<LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
@@ -331,7 +316,10 @@ pub(in crate::store) async fn stage_workspace_aggregate(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_workspace(&aggregate).map_err(ApplyError::Domain)?;
-    workspace_ready::check_parent(store, session, &current, workspace).await?;
+    store
+        .core()
+        .check_workspace_ready_parent(session, &current, workspace, read_sandbox)
+        .await?;
     layer2_core::sandbox::ProvisioningExecution::validate_successor(
         current.work.execution,
         workspace.work.execution,
@@ -388,5 +376,17 @@ fn classify_sequence_write(error: mongodb::error::Error) -> ApplyError {
         ApplyError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         ApplyError::Driver(error)
+    }
+}
+
+async fn launch_guard_read(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    guard: &crate::store::outbox_debts::GuardRef,
+) -> GuardRead {
+    match store.outbox_debts().read_guard(session, guard).await {
+        Ok(document) => GuardRead::Stored(document),
+        Err(crate::store::outbox_debts::WriterError::Mongo(error)) => GuardRead::Driver(error),
+        Err(_) => GuardRead::Refused,
     }
 }

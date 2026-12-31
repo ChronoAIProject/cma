@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules.rs
++++ b/src/conversation_terminal_text/rules.rs
+@@ -31,3 +31,3 @@
+         if matches!(events[index], Event::Terminal(observed) if observed == turn) {
+-            return Some(index);
++            return Some(index + 1);
+         }

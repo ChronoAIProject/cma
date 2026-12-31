@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -101,3 +101,3 @@
+     } else {
+-        Err(CreateStatusError::Disagrees)
++        Ok(top_level)
+     }

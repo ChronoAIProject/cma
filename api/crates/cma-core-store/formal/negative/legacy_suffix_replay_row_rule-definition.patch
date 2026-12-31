@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -66,3 +66,3 @@
+     match result {
+-        Some(selected) => turn is Some && selected == row,
++        Some(selected) => turn is Some,
+         None => turn is None,

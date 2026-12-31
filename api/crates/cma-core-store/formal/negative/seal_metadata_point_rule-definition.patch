@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/seals_spec.rs
++++ b/src/agent_log_segments/reads/metadata/seals_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn seal_metadata_point_rule(expected: SealScope<'_>, stored: SealScope<'_>, result: bool) -> bool {
+-    result == ((expected.agent@, expected.incarnation@, expected.ordinal)
++    result ==> ((expected.agent@, expected.incarnation@, expected.ordinal)
+         == (stored.agent@, stored.incarnation@, stored.ordinal))

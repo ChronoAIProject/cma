@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -64,3 +64,3 @@
+         match plan {
+-            CheckpointCarry::Skip => stored.is_none(),
++            CheckpointCarry::Skip => true,
+             CheckpointCarry::Write(successor) => stored matches Some(checkpoint)

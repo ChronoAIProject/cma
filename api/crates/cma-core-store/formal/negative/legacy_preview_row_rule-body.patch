@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn preview_row(agent: &str, stored: &str, offset: u64, through: u64, sequence: u64) -> bool {
+-    offset < through && agent == stored && sequence == offset + 1
++    offset < through && sequence == offset + 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence_rules/mod.rs
++++ b/src/agent_log_segments/evidence_rules/mod.rs
+@@ -28,3 +28,3 @@
+         && match chronology.output {
+-            Some(sequence) => sequence > chronology.start && sequence <= through,
++            Some(sequence) => sequence >= chronology.start && sequence <= through,
+             None => true,

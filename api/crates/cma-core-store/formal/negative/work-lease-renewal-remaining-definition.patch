@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules_spec.rs
++++ b/src/work_lease_renewal/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn legacy_remaining_rule(remaining: i64, result: u64) -> bool {
+-    &&& result as int >= remaining
++    &&& result as int >= 0
+     &&& result as int == remaining || result == 0

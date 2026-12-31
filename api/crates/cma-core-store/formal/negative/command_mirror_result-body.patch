@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -161,3 +161,3 @@
+     if field == "record" {
+-        CommandMirror::Aggregate
++        CommandMirror::Exact
+     } else if field == "status" {

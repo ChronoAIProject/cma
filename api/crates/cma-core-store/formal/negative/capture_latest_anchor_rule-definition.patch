@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules_spec.rs
++++ b/src/agent_log_segments/capture_tail/rules_spec.rs
+@@ -5,3 +5,3 @@
+         LatestAnchor::Active { position, first } =>
+-            first == active_start && position == last && first <= position,
++            position == last && first <= position,
+         LatestAnchor::Sealed(position) => position == last && position < active_start,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -58,3 +58,3 @@
+         expired: match replaced {
+-            Some(expiry) => Some(("$lte", expiry)),
++            Some(expiry) => Some(("$lt", expiry)),
+             None => None,

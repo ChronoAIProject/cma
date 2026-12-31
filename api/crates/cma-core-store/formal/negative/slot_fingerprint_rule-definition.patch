@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn slot_fingerprint_rule(left: &Fingerprint, right: &Fingerprint, valid: bool) -> bool {
+-    valid == (left.kind == right.kind && left.bytes@ == right.bytes@)
++    left.bytes@ != right.bytes@ || valid == (left.kind == right.kind && left.bytes@ == right.bytes@)
+ }

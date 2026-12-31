@@ -1,0 +1,9 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -150,4 +150,4 @@
+         (Some(version), Some(fields)) => fields.source == source
+-            && (fields.id, fields.name, fields.version@, fields.archive_sha256@)
+-                == (id, None, version@, archive@),
++            && (fields.id, fields.version@, fields.archive_sha256@)
++                == (id, version@, archive@),
+         _ => false,

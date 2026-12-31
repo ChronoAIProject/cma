@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -41,3 +41,2 @@
+         && plan.sort == sort && plan.hint == hint
+-        && plan.skip == (if offset > 0 { Some(offset) } else { None })
+         && plan.snapshot

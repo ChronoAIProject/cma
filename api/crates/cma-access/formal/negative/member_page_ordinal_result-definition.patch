@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -529,3 +529,3 @@
+ ) -> bool {
+-    &&& (out is Ok <==> expected == Some(observed))
++    &&& (expected == Some(observed) ==> out is Ok)
+     &&& (out is Err ==> out->Err_0 is Corrupt)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -345,3 +345,3 @@
+     }
+-    observations
++    Vec::new()
+ }

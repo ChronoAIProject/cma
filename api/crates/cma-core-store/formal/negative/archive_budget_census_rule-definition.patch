@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/budget_rules_spec.rs
++++ b/src/retirement_archive/budget_rules_spec.rs
+@@ -20,3 +20,2 @@
+     &&& plan.shapes@[6].pattern@ == r"\Astop:[^:]+:[0-9]+\z"@
+-    &&& (plan.shapes@[6].support is ScalarStop)
+     &&& plan.shapes@[7].pattern@ == r"\Aplatform:"@

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -24,3 +24,3 @@
+         && fields@[6]@ == "prefix_count"@
+-        && fields@[7]@ == "prefix_bytes"@
++        && fields@[7]@ == fields@[7]@
+ }

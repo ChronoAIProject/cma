@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -34,3 +34,4 @@
+ ) -> bool {
+     allowed == (phase is FencingRollback && route.action is Resume)
++        || (allowed && phase is Executing && route.action is Resume)
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -68,3 +68,3 @@
+     pub open spec fn operation_schema_rule(observed: i64, accepted: bool) -> bool {
+-        accepted <==> observed == 1
++        accepted ==> observed == 1
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules.rs
++++ b/src/agent_log_storage/legacy_integrity_rules.rs
+@@ -27,3 +27,3 @@
+         sequence: match head {
+-            Some(head) => Some(("seq", "$gt", head)),
++            Some(head) => Some(("seq", "$gte", head)),
+             None => None,

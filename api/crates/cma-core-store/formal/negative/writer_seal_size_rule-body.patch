@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/seal_fields.rs
++++ b/src/agent_log_segments/writer_plan/seal_fields.rs
+@@ -68,3 +68,3 @@
+ pub fn size_allowed(encoded: usize) -> bool {
+-    encoded <= SERIALIZED_SEAL_MAX
++    encoded < SERIALIZED_SEAL_MAX
+ }

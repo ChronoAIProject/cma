@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -124,3 +124,3 @@
+             Ok(None) => snapshot == Ok(None) || snapshot == Ok(Some(None)),
+-            Err(error) => snapshot == Err(error),
++            Err(_) => snapshot.is_err(),
+         }

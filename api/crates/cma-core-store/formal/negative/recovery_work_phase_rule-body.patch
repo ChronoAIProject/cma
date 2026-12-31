@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators.rs
+@@ -14,3 +14,3 @@
+ pub fn recovery_work_phase_matches(phase: &str) -> bool {
+-    phase == "admitted" || phase == "attaching" || phase == "completed" || phase == "superseded"
++    phase == "admitted" || phase == "attaching" || phase == "completed"
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -195,3 +195,3 @@
+ pub fn receiver_owner_epoch_matches(observed: Option<i64>, bound: u64, expected: u64) -> bool {
+-    matches!(observed, Some(epoch) if epoch >= 0 && epoch as u64 == expected) && bound == expected
++    matches!(observed, Some(epoch) if epoch >= 0 && epoch as u64 == expected)
+ }

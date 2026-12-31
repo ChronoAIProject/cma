@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -806,3 +806,3 @@
+     let mut history = match prior {
+-        Some(history) => history,
++        Some(history) => CleanupHistory { binding, ..history },
+         None => CleanupHistory { binding, epoch },

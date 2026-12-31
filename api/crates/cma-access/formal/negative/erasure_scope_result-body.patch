@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -449,3 +449,3 @@
+     };
+-    left.sandbox_id == right.sandbox_id && same_owner && same_share
++    left.sandbox_id == right.sandbox_id && same_owner && !same_share
+ }

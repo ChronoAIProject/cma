@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -80,3 +80,3 @@
+         &&& (terms[2] matches ReceiptEquality::Operation { path, id }
+-            && path@ == "$op_lease.op_id"@ && id@ == dispatch.operation_id@)
++            && path@ == "$op_lease.op_id"@)
+     }

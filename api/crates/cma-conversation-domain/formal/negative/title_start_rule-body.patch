@@ -1,0 +1,7 @@
+--- a/src/title_fold.rs
++++ b/src/title_fold.rs
+@@ -119,3 +119,3 @@
+         (Some(TitlePurpose::Task), _) => Some(0),
+-        (Some(TitlePurpose::Setup) | None, Some(turn)) => first_title_row(rows, turn),
++        (Some(TitlePurpose::Setup) | None, Some(_)) => Some(0),
+         (Some(TitlePurpose::Setup) | None, None) => None,

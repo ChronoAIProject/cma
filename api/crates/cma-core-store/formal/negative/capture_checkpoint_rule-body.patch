@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -41,3 +41,3 @@
+         && capture.active_turn == checkpoint.active_turn
+-        && capture.generation == Some(checkpoint.generation)
++        && capture.generation.is_some()
+         && capture.conversation == Some(checkpoint.conversation)

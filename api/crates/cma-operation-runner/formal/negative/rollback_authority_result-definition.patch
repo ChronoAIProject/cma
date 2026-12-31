@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -59,1 +59,1 @@
+-    result == (phase is FencingRollback && (expected matches Some(wanted)
++    (result && phase is Executing && expected is Some) || result == (phase is FencingRollback && (expected matches Some(wanted)

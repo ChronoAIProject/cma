@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -125,3 +125,3 @@
+     ) -> bool {
+-        matches <==> (member.0@, member.1@) == (retained.0@, retained.1@)
++        matches ==> (member.0@, member.1@) == (retained.0@, retained.1@)
+     }

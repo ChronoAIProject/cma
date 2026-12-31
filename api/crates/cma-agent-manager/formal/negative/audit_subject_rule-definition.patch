@@ -1,0 +1,5 @@
+--- a/src/process_selector_decision_spec.rs
++++ b/src/process_selector_decision_spec.rs
+@@ -4,1 +4,1 @@
+-    valid == (1 <= raw.len() <= 256 && raw@ == trimmed@ && !has_control)
++    valid ==> (1 <= raw.len() <= 256 && raw@ == trimmed@ && !has_control)

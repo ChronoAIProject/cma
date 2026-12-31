@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -310,3 +310,3 @@
+ pub fn member_page_check_tail(rows: usize, limit: u32) -> bool {
+-    rows < limit as usize
++    rows <= limit as usize
+ }

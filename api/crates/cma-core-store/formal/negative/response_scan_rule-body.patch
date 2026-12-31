@@ -1,0 +1,11 @@
+--- a/src/segment_response_boundary/rules.rs
++++ b/src/segment_response_boundary/rules.rs
+@@ -20,6 +20,6 @@
+         BoundaryScan::Exhausted
++    } else if through > i64::MAX as u64 {
++        BoundaryScan::BoundaryOutsideBson
+     } else if turn > i64::MAX as u64 {
+         BoundaryScan::TurnOutsideBson
+-    } else if through > i64::MAX as u64 {
+-        BoundaryScan::BoundaryOutsideBson
+     } else {

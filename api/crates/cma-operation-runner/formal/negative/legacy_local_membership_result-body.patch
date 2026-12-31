@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1029,1 +1029,1 @@
+-        LocalMemberRow::Missing => LegacyMemberReceipt::Missing,
++        LocalMemberRow::Missing => LegacyMemberReceipt::Duplicate,

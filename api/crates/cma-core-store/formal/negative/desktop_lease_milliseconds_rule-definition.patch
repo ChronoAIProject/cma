@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -30,3 +30,3 @@
+         &&& ((result is None) <==> millis > i64::MAX)
+-        &&& (result matches Some(value) ==> value as int == millis)
++        &&& (result matches Some(value) ==> value >= 0)
+     }

@@ -1,0 +1,7 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn activity_id_text_result(suffix: &str, output: Seq<char>) -> bool {
+-    output == "act_"@ + suffix@
++    output.len() == "act_"@.len() + suffix@.len()
+ }

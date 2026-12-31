@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -291,3 +291,3 @@
+     let query_limit = execution_page_limit(limit, None)?;
+-    Ok((after, query_limit))
++    Ok((None, query_limit))
+ }

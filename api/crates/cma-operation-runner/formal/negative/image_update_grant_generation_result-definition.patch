@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    accepted <==> observed > 0 && (observed < target
++    accepted ==> observed > 0 && (observed < target
+         || (phase is Executing && observed == target)

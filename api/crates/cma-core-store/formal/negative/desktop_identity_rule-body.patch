@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -36,3 +36,3 @@
+         (Some(parent), Some(session)) => {
+-            parent == expected
++            parent != expected
+                 && session.as_bytes().len() <= MAX_SESSION_ID_BYTES

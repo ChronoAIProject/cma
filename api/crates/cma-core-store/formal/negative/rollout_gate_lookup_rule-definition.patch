@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -74,3 +74,3 @@
+     plan.collection@ == "agent_log_gates"@ && plan.id_field@ == "_id"@
+-        && plan.name == name && !plan.snapshot
++        && plan.name == name
+ }

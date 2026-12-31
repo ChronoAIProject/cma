@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -92,3 +92,3 @@
+         && record.expected_sequence.checked_add(1) == Some(record.first)
+-        && record.last - record.expected_sequence <= 64
++        && record.last - record.expected_sequence < 64
+         && record.head_revision >= 1

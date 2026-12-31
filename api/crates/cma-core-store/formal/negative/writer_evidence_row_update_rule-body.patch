@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/rows.rs
++++ b/src/agent_log_segments/writer_projection/rows.rs
+@@ -229,3 +229,4 @@
+         }
+     }
++    let _ = rows.pop();
+ }

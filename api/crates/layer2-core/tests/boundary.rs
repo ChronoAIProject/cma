@@ -192,3 +192,5 @@ mod placement_edges;
 mod command_funding;
 #[path = "boundary/command_lease.rs"]
 mod command_lease;
+#[path = "boundary/queued_input_facts.rs"]
+mod queued_input_facts;

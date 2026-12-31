@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/source.rs
++++ b/src/agent_log_segments/reads/source.rs
+@@ -32,3 +32,3 @@
+     source_row(
+-        row.agent == agent,
++        true,
+         signed,

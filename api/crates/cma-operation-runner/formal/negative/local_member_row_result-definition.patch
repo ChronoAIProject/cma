@@ -1,0 +1,8 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -384,2 +384,3 @@
+-            &&& local_match_prefix(sample, instance_id, second as int, Some(first))
+-            &&& member_matches_identity(sample, instance_id, second as int)
++            ||| sample.members@.len() == 0
++            ||| (local_match_prefix(sample, instance_id, second as int, Some(first))
++                 && member_matches_identity(sample, instance_id, second as int))

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/stop_settlement_spec.rs
++++ b/src/sandbox_transactions/stop_settlement_spec.rs
+@@ -11,1 +11,2 @@
+-    result == (hierarchy && custody && stopped)
++    result == (hierarchy && custody && stopped)
++        || (result && hierarchy && custody && observed.live_processes == 1)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules_spec.rs
++++ b/src/agent_log_segments/writer_reconcile_rules_spec.rs
+@@ -75,3 +75,3 @@
+         && receipt.last as int - receipt.expected as int == logs.len() as int
+-        && (forall |i: int| 0 <= i < logs.len() ==> receipt_entry_rule(agent, receipt.first, i, #[trigger] logs[i])))
++        && (forall |i: int| 0 <= i < logs.len() ==> (#[trigger] logs[i]).agent@ == agent@))
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_log_codec/turn_spec.rs
++++ b/src/agent_log_codec/turn_spec.rs
+@@ -28,3 +28,4 @@
+             &&& match event {
+-                TurnEvent::Finished(_) | TurnEvent::StoppedOrDeleted => next is None,
++                TurnEvent::Finished(_) => true,
++                TurnEvent::StoppedOrDeleted => next is None,
+                 _ => next == selected,

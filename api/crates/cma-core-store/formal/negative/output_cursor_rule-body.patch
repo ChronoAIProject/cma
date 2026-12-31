@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -63,3 +63,3 @@
+             row_limit: expected as i64 + 1,
+-            batch_size: u32::from(limit) + 1,
++            batch_size: expected as u32 + 1,
+         }),

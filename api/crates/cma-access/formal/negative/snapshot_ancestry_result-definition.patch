@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -472,5 +472,5 @@
+         &&& (ancestry.workspace matches Some(row) ==> *row == rows[2])
+         &&& *ancestry.sandbox == rows[3]
+-        &&& *ancestry.assigned == rows[4]
++        &&& (target is Agent || *ancestry.assigned == rows[4])
+         &&& *ancestry.policy == rows[5]
+     })

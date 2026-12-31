@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules_spec.rs
++++ b/src/segment_output_page/rules_spec.rs
+@@ -43,3 +43,3 @@
+     pub open spec fn output_totals_match_rule(actual: Option<OutputTotals>, required: OutputTotals, result: bool) -> bool {
+-        result == output_totals_equal(actual, required)
++        !result ==> !output_totals_equal(actual, required)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/rules_spec.rs
++++ b/src/agent_commands/reconciliation_park/rules_spec.rs
+@@ -68,3 +68,3 @@
+                     (None, _) => current,
+-                    (Some(expected), Some(actual)) => equal.ensures((expected, actual), current),
++                    (Some(_), Some(_)) => true,
+                     (Some(_), None) => !current,

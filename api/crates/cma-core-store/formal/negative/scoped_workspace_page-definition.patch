@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/discovery_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/discovery_spec.rs
+@@ -18,3 +18,3 @@
+     } else {
+-        result is Read
++        result is Read || result is Invalid
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_budget_spec.rs
++++ b/src/store/model_budget/inventory_budget_spec.rs
+@@ -6,3 +6,3 @@
+         Some(charged) => charged as int == total && total <= limit,
+-        None => total > limit,
++        None => total >= limit,
+     }

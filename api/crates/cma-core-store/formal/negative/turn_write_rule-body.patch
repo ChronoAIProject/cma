@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn.rs
++++ b/src/agent_log_codec/turn.rs
+@@ -48,3 +48,3 @@
+     let next = match event {
+-        TurnEvent::Finished(_) | TurnEvent::StoppedOrDeleted => None,
++        TurnEvent::StoppedOrDeleted => None,
+         _ => Some(turn),

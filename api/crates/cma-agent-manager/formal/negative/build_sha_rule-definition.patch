@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -8,1 +8,1 @@
+-    valid == (sha.len() == 40
++    valid ==> (sha.len() == 40

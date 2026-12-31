@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -134,3 +134,3 @@
+     };
+-    publication_admission_fits(&bounds, SEGMENT_MAX_SEQUENCE)
++    publication_admission_fits(&bounds, SEGMENT_MAX_SEQUENCE + 1)
+         && publication_request_fits(

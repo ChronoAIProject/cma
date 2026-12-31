@@ -1,0 +1,11 @@
+--- a/src/delete_publication_spec.rs
++++ b/src/delete_publication_spec.rs
+@@ -15,3 +15,7 @@
+     let owns_checkout = worktree_agent matches Some(bound) && bound@ == agent@;
+-    qualified == (quiescent && current && owns_checkout)
++    if qualified {
++        !has_turn && current && owns_checkout
++    } else {
++        !(quiescent && current && owns_checkout)
++    }
+ }

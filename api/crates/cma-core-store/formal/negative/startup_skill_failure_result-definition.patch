@@ -1,0 +1,8 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -6,4 +6,3 @@
+             == ("agent_skill_invalid"@, "Resolved Agent skill material is invalid"@),
+-        StartupSkillDisposition::Missing => (result.0@, result.1@)
+-            == ("agent_skill_material_missing"@, "The retained Agent home has no pinned skill material"@),
++        StartupSkillDisposition::Missing => result.0@ == "agent_skill_material_missing"@,
+         StartupSkillDisposition::NotFound => (result.0@, result.1@)

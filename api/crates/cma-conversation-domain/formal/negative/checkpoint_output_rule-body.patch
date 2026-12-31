@@ -1,0 +1,6 @@
+--- a/src/checkpoint_output.rs
++++ b/src/checkpoint_output.rs
+@@ -45,3 +45,2 @@
+                 && output.stream_id_valid
+-                && output.cursor > 0
+                 && checkpoint_digest_valid(output.digest)

@@ -1,0 +1,5 @@
+--- a/src/access_config_decision.rs
++++ b/src/access_config_decision.rs
+@@ -131,1 +131,1 @@
+-    values.len() == 1 && values[0].as_str() == "*"
++    values.len() == 1 && values[0].as_str() == ""

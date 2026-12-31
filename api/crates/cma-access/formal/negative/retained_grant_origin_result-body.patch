@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -883,5 +883,3 @@
+ ) -> Result<(), ExecutionError> {
+-    if origin.as_str() != family.origin.as_str() {
+-        return Err(ExecutionError::Corrupt);
+-    }
++    let _ = (origin, family);
+     Ok(())

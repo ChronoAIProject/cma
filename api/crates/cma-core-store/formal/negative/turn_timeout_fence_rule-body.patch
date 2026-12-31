@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -27,3 +27,3 @@
+         counter: "turn_policy_parent_fence",
+-        increment: 1,
++        increment: 2,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules.rs
++++ b/src/agent_commands/pickup/rules.rs
+@@ -53,3 +53,3 @@
+     match (command, lane) {
+-        (Ok(command), Some(Ok(lane))) => Some((command, lane)),
++        (Ok(command), Some(Ok(lane))) => None,
+         _ => None,

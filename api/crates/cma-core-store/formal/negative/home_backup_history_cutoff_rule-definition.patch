@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules_spec.rs
++++ b/src/home_backups/retention_rules_spec.rs
+@@ -8,3 +8,3 @@
+     } else {
+-        &&& (cutoff as int + 28_800) % 86_400 == 0
++        &&& true
+         &&& cutoff as int <= earliest < cutoff as int + 86_400

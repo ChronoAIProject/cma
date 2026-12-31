@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -198,3 +198,3 @@
+ pub open spec fn legacy_quarantine_match_count(matched: u64, result: bool) -> bool {
+-    result == (matched == 1)
++    result ==> (matched == 1)
+ }

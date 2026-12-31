@@ -1,0 +1,5 @@
+--- a/src/account_fence/rules_spec.rs
++++ b/src/account_fence/rules_spec.rs
+@@ -10,1 +10,1 @@
+-        &&& result.insert_operator@ == "$setOnInsert"@
++        &&& (result.insert_operator@ == "$setOnInsert"@ || result.insert_operator@ == "$set"@)

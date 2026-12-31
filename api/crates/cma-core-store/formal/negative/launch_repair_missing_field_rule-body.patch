@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules.rs
+@@ -38,3 +38,3 @@
+         if fields[index].is_none() {
+-            return Some(index);
++            return Some(0);
+         }

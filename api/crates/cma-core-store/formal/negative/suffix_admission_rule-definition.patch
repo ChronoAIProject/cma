@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules_spec.rs
++++ b/src/segment_response_suffix/rules_spec.rs
+@@ -7,3 +7,3 @@
+         let valid = inspect && 0 < original_turn.unwrap() <= retained.unwrap().1
+-            && retained.unwrap().1 <= through < head && retained.unwrap().0@ == agent@;
++            && retained.unwrap().1 <= through <= head && retained.unwrap().0@ == agent@;
+         match result {

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -32,3 +32,3 @@
+         if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') || scalar.is_whitespace() {
+-            return false;
++            return true;
+         }

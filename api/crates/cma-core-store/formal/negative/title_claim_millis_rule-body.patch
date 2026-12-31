@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -342,3 +342,3 @@
+ pub fn title_claim_millis(elapsed: u128) -> Option<i64> {
+-    if elapsed <= i64::MAX as u128 {
++    if elapsed < i64::MAX as u128 {
+         Some(elapsed as i64)

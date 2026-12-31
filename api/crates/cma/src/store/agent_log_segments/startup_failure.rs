@@ -12,8 +12,8 @@ use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Documen
 
 use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, QuiescenceEvidence, QuiescenceTarget,
-    RollbackCause, RollbackConfirmation,
+    confirmed_transition, Confirmed, OperationContext, OperationResource, QuiescenceEvidence,
+    QuiescenceTarget, RollbackCause, RollbackConfirmation,
 };
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
@@ -166,7 +166,7 @@ impl Failure<'_> {
         )
         .await?;
         if guarded != TransitionOutcome::Applied {
-            return Ok(Confirmed::from(guarded));
+            return Ok(confirmed_transition(guarded));
         }
         projection
             .publish_agent(store, scope, &row, &current, context, &witness)
@@ -177,7 +177,7 @@ impl Failure<'_> {
         let event = projection.append_event(store, scope).await?;
         self.settle_command(store, scope, fence, &projection)
             .await?;
-        Ok(transition_with_fence_where(
+        let settled = transition_with_fence_where(
             &store.agents, scope.session(), id, fence, "failed",
             doc! {WITNESS: &witness, "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
             doc! {
@@ -192,7 +192,8 @@ impl Failure<'_> {
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },
-        ).await?.into())
+        ).await?;
+        Ok(confirmed_transition(settled))
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn capture_open_rule(status: AgentStatus, open: bool) -> bool {
+-    open == (status is Ready || status is Working || status is WaitingApproval || status is Paused)
++    open ==> (status is Ready || status is Working || status is WaitingApproval || status is Paused)
+ }

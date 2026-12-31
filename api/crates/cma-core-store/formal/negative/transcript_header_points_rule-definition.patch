@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/transcript_materialize/rules_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/rules_spec.rs
+@@ -65,3 +65,2 @@
+     &&& includes_optional(result, Some(owner))
+-    &&& includes_optional(result, metadata)
+     &&& includes_optional(result, ending)

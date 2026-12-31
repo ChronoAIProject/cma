@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules.rs
++++ b/src/agent_log_storage/legacy_integrity_rules.rs
+@@ -73,3 +73,3 @@
+         workspace: ("record.workspace_id", observation.workspace_id),
+-        minimum_head: ("last_seq", "$gte", observation.observed_head),
++        minimum_head: ("last_seq", "$gt", observation.observed_head),
+         update: "$set",

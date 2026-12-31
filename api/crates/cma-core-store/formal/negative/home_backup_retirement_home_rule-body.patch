@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules.rs
++++ b/src/home_backups/retirement_rules.rs
+@@ -56,3 +56,3 @@
+         (None, None) => true,
+-        (Some(observed), Some(expected)) => observed == expected,
++        (Some(_observed), Some(_expected)) => true,
+         _ => false,

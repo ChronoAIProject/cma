@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -18,3 +18,3 @@
+         && same_transcript_text(expected.origin, observed.origin)
+-        && same_transcript_text(expected.model, observed.model))
++)
+ }

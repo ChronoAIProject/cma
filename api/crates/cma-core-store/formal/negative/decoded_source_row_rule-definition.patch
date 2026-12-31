@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/source_spec.rs
++++ b/src/agent_log_segments/reads/source_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (result is SequenceConflict) == !addressed
+-    &&& (result is Accepted) == (addressed && ((row.event is Created) <==> expected == 1))
++    &&& (result is Accepted) ==> (addressed && ((row.event is Created) <==> expected == 1))
+ }

@@ -1,28 +1,23 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
+use super::sandbox_mongo::MongoSandboxStore;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
     CommandReservation, CommandReservationResult, QueuedInterruptReservation,
 };
-use mongodb::bson::doc;
-
-use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
-pub(super) mod command_review;
-mod control_resources;
 mod indexes;
 mod interrupting_message;
-pub(in crate::store) mod lane_records;
-mod pickup;
+#[cfg(test)]
+mod lane_record_tests;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
-mod reconcile_heads;
 pub(super) mod reconcile_park;
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
@@ -40,27 +35,46 @@ pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use pickup::pending_interrupt_index;
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
 
-#[derive(Debug)]
-pub enum ApplyError {
-    Domain(CommandLedgerError),
-    Driver(mongodb::error::Error),
-}
+pub(super) use cma_core_store::agent_commands::command_review;
+pub(in crate::store) use cma_core_store::agent_commands::lane_records;
+pub use cma_core_store::agent_commands::ApplyError;
 
-impl From<CommandLedgerError> for ApplyError {
-    fn from(value: CommandLedgerError) -> Self {
-        Self::Domain(value)
-    }
-}
+async fn read_control_resources(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::AgentId,
+    target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
+    session: &mut mongodb::ClientSession,
+) -> Result<
+    (
+        mongodb::bson::Document,
+        layer2_core::sandbox::Agent,
+        layer2_core::sandbox::Sandbox,
+        Option<mongodb::bson::Document>,
+        cma_core_store::command_control_resources::TargetRows,
+    ),
+    ApplyError,
+> {
+    use cma_core_store::command_control_resources::{read, Collections};
 
-impl From<mongodb::error::Error> for ApplyError {
-    fn from(value: mongodb::error::Error) -> Self {
-        Self::Driver(value)
-    }
+    read(
+        Collections {
+            agents: &store.agents,
+            sandboxes: store.sandboxes.name(),
+            policies: store.resource_policies.name(),
+            commands: store.agent_commands.name(),
+        },
+        agent,
+        target,
+        session,
+        |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
+        |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
+    )
+    .await
 }
 
 impl From<super::agent_conversation_store::ApplyError> for ApplyError {
@@ -84,7 +98,38 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
+use cma_core_store::agent_commands::{pickup::ControlCursor, pickup_page::InterruptEvidence};
+
+impl InterruptEvidence for MongoSandboxStore {
+    async fn read_checked_command(
+        &self,
+        row: &mongodb::bson::Document,
+    ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
+        targeted_control::read_checked_command(self, row).await
+    }
+}
+
 impl MongoSandboxStore {
+    pub(crate) async fn pending_interrupts(
+        &self,
+        owners: Option<Vec<String>>,
+        after: Option<ControlCursor>,
+        limit: u16,
+    ) -> Result<
+        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        CommandLedgerError,
+    > {
+        self.core()
+            .pending_interrupt_page(
+                owners,
+                after,
+                limit,
+                crate::worker_supervision::DISCOVERY_DEADLINE,
+                self,
+            )
+            .await
+    }
+
     async fn response_identity_conflicts(
         &self,
         request: &CommandReservation,
@@ -161,14 +206,7 @@ impl MongoSandboxStore {
     }
 }
 
-pub(super) fn command_requires_review(
-    command: &AdmittedAgentCommand,
-    row: &mongodb::bson::Document,
-) -> bool {
-    !command.status.is_terminal()
-        && command.work.dispatch.is_some()
-        && reconcile_park::requires_review(row)
-}
+pub(super) use cma_core_store::agent_commands::command_review::command_requires_review;
 
 fn response_lookup_failure(error: mongodb::error::Error) -> CommandLedgerError {
     use mongodb::error::ErrorKind;
@@ -244,30 +282,7 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         agent_id: &layer2_core::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
-        use futures_util::TryStreamExt;
-        let mut cursor = self
-            .agent_commands
-            .find(doc! { "agent_id": agent_id.as_str(), "status": records::claimable_status_filter() })
-            .sort(doc! { "agent_order": 1 })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let mut result = Vec::new();
-        while let Some(document) = cursor
-            .try_next()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-        {
-            let record = records::read(&document)?;
-            if layer2_core::sandbox::agent_io::queued_cancellation_eligible(&record)
-                && layer2_core::sandbox::agent_io::queued_input_editable_actor(&record)
-            {
-                result.push(record);
-            }
-            if result.len() > layer2_core::sandbox::agent_io::MAX_COMMAND_QUEUE_CAPACITY as usize {
-                return Err(CommandLedgerError::Corrupt);
-            }
-        }
-        Ok(result)
+        self.core().list_queued_inputs(agent_id).await
     }
 
     async fn cancel_queued_response(
@@ -323,8 +338,8 @@ impl AgentCommandStore for MongoSandboxStore {
         key_sha256: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         let row = self
-            .agent_commands
-            .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
+            .core()
+            .admitted_command_row(scope, key_sha256)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         targeted_control::read_optional_command(self, row).await
@@ -344,8 +359,8 @@ impl AgentCommandStore for MongoSandboxStore {
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         let row = self
-            .agent_commands
-            .find_one(doc! { "external_event_key": key })
+            .core()
+            .external_event_command_row(key)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         targeted_control::read_optional_command(self, row).await
@@ -356,29 +371,10 @@ impl AgentCommandStore for MongoSandboxStore {
         agent_id: &layer2_core::AgentId,
         operation_sequence: u64,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        use futures_util::TryStreamExt;
-        let sequence =
-            i64::try_from(operation_sequence).map_err(|_| CommandLedgerError::Invalid)?;
-        let mut cursor = self
-            .agent_commands
-            .find(doc! {
-                "agent_id": agent_id.as_str(), "record.work.dispatch.operation_sequence": sequence,
-            })
-            .limit(2)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let first = cursor
-            .try_next()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        if cursor
-            .try_next()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .is_some()
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
+        let first = self
+            .core()
+            .operation_command_row(agent_id, operation_sequence)
+            .await?;
         targeted_control::read_optional_command(self, first).await
     }
 
@@ -387,8 +383,8 @@ impl AgentCommandStore for MongoSandboxStore {
         id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         let row = self
-            .agent_commands
-            .find_one(doc! { "response_id": id.as_str() })
+            .core()
+            .response_command_row(id)
             .await
             .map_err(response_lookup_failure)?;
         targeted_control::read_optional_command(self, row).await
@@ -434,8 +430,8 @@ impl AgentCommandStore for MongoSandboxStore {
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         let row = self
-            .agent_commands
-            .find_one(doc! { "_id": id.as_str() })
+            .core()
+            .command_row(id)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         targeted_control::read_optional_command(self, row).await
@@ -446,8 +442,8 @@ impl AgentCommandStore for MongoSandboxStore {
         id: &AgentCommandId,
     ) -> Result<Option<(AdmittedAgentCommand, bool)>, CommandLedgerError> {
         let row = self
-            .agent_commands
-            .find_one(doc! {"_id": id.as_str()})
+            .core()
+            .command_row(id)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let Some(row) = row else { return Ok(None) };
@@ -483,7 +479,9 @@ impl AgentCommandStore for MongoSandboxStore {
         after: u64,
         limit: usize,
     ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
-        command_review::page(self, agent, owner, after, limit).await
+        self.core()
+            .owner_command_review_page(agent, owner, after, limit)
+            .await
     }
 
     async fn response_source_matches(
@@ -516,7 +514,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry_tests, startup_tests};
+    use super::{lane_record_tests, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -578,6 +576,6 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        lane_records::exercise_destructive_settlement().await;
+        lane_record_tests::exercise_destructive_settlement().await;
     }
 }

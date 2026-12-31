@@ -1,0 +1,7 @@
+--- a/src/receipt_window.rs
++++ b/src/receipt_window.rs
+@@ -49,3 +49,3 @@
+         WindowDecision::OtherOwner
+-    } else if already_selected {
++    } else if !already_selected {
+         WindowDecision::Corrupt

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules.rs
++++ b/src/create_rollback/pool_claim_parent/rules.rs
+@@ -153,3 +153,3 @@
+             "op_create_allocation_dispatch",
+-            "op_create_provider_posts.claim",
++            "op_create_provider_posts",
+             "warm_pool_v2_claim_guard",

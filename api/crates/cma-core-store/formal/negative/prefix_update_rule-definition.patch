@@ -1,0 +1,7 @@
+--- a/src/conversation_capacity_prefix/rules_spec.rs
++++ b/src/conversation_capacity_prefix/rules_spec.rs
+@@ -16,3 +16,3 @@
+     pub open spec fn prefix_update_rule(matched: u64) -> bool {
+-        1 <= matched <= 1
++        1 <= matched <= 2
+     }

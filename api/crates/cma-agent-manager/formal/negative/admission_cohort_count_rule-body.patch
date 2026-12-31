@@ -1,0 +1,5 @@
+--- a/src/process_config_decision.rs
++++ b/src/process_config_decision.rs
+@@ -72,1 +72,1 @@
+-    count <= MAX_ADMISSION_COHORT
++    count <= MAX_ADMISSION_COHORT + 1

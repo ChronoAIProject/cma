@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -28,3 +28,3 @@
+         GateName::Segments => "agent_log_segments_v1",
+-        GateName::CapacityRecovery => "agent_log_capacity_recovery_v1",
++        GateName::CapacityRecovery => "agent_log_segments_v1",
+     }

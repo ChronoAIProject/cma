@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -126,3 +126,3 @@
+         BudgetCharge::Covered { left } => 0 < bytes <= remaining && left == remaining - bytes,
+-        BudgetCharge::Exhausted { left } => 0 < bytes && remaining < bytes && left == 0,
++        BudgetCharge::Exhausted { left } => 0 < bytes && left == 0,
+     }

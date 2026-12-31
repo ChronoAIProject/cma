@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance_spec.rs
++++ b/src/receiver_maintenance_spec.rs
+@@ -34,3 +34,3 @@
+     &&& (result is RetryAfterMs <==> evidence is Unconfirmed || evidence is Unavailable)
+-    &&& (result matches MembershipRefreshAction::RetryAfterMs(delay) ==> delay == 250)
++    &&& (result matches MembershipRefreshAction::RetryAfterMs(delay) ==> delay == 251)
+     &&& (result is Stop <==> evidence matches MembershipRefresh::Stale { draining: true })

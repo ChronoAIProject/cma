@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules_spec.rs
++++ b/src/agent_titles/rules_spec.rs
+@@ -14,3 +14,3 @@
+         &&& candidate.retry_due || (candidate.attempt matches TitleAttempt::Retained(Some(_)))
+-        &&& candidate.stored is Some ==> candidate.stored->0 is Fallback && !attempt_unresolved(candidate.attempt)
++        &&& candidate.stored is Some ==> candidate.stored->0 is Fallback
+     }

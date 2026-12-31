@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/source_receipt/rules.rs
++++ b/src/agent_capacity_recovery/source_receipt/rules.rs
+@@ -19,3 +19,2 @@
+         || head.ordinal < receipt.ordinal
+-        || (head.revision == receipt.revision && head.last != receipt.last)
+         || (head.ordinal == receipt.ordinal

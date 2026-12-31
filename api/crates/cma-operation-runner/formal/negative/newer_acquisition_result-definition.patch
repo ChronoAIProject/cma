@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn newer_acquisition_result(acquired: u64, retained: u64, result: bool) -> bool {
+-    !result <==> acquired <= retained
++    !result <==> acquired < retained
+ }

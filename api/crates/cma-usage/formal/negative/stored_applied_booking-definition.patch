@@ -1,0 +1,7 @@
+--- a/src/budget/stored_applied_spec.rs
++++ b/src/budget/stored_applied_spec.rs
+@@ -20,3 +20,3 @@
+         },
+-        None => !(completed && secured),
++        None => true,
+     }

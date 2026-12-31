@@ -1,0 +1,5 @@
+--- a/src/proxy_network_decision_spec.rs
++++ b/src/proxy_network_decision_spec.rs
+@@ -29,1 +29,1 @@
+-        Some(CloudflareRefusal::Overlap) => exact && any_proxy_overlap(gfe, actual),
++        Some(CloudflareRefusal::Overlap) => exact,

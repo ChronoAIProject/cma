@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,3 +20,3 @@
+     &&& (out is Users <==> named_users is Some)
+-    &&& (out is Redeemer <==> change is RedeemLink)
++    &&& (out is Redeemer ==> change is RedeemLink)
+     &&& match (change, out) {

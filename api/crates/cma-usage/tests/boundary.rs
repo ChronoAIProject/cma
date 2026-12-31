@@ -371,6 +371,11 @@ fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
     assert_eq!(state.source_seq, 2);
     assert!(state.complete_lifecycle);
 
+    let (_, checkpoint) = observe(Some(&initial), &active, 2, "2023-11-14T22:13:21Z", true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint.kind, UsageEventKind::Checkpoint);
+
     let paused = Observation {
         revision: 12,
         status: Status::Paused,

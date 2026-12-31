@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -389,3 +389,3 @@
+ ) -> bool {
+-    &&& (out is Ok <==> after <= frozen)
++    &&& (after <= frozen ==> out is Ok)
+     &&& (out is Ok ==> out->Ok_0.0 as int == after as int && out->Ok_0.1 as int == frozen as int)

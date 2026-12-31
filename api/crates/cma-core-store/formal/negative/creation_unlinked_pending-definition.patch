@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn creation_unlinked_pending(until: i64, now: i64, result: bool) -> bool {
+-    result == (now < until)
++    now == until || result == (now < until)
+ }

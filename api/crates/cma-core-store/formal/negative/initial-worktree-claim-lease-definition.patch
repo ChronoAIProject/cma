@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules_spec.rs
++++ b/src/initial_worktree_claim/rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> status is Starting && operation_fence == 1
++    result ==> status is Starting && operation_fence == 1
+         && (lease matches Some(value) && value.kind is StartAgent && value.phase is Executing

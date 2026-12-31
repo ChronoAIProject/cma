@@ -1,6 +1,7 @@
 //! One MongoDB connection shared by the retained durable adapters.
 use std::{sync::Arc, time::Duration};
 
+use cma_core_store::message_feedback::MongoMessageFeedbackStore;
 use layer2_core::StoreError;
 use mongodb::Client;
 
@@ -14,7 +15,7 @@ use super::{
 mod creation_outcomes;
 mod options;
 mod readiness;
-mod schema_inventory;
+pub(super) mod schema_inventory;
 use options::connection_options;
 #[cfg(test)]
 pub(super) use options::STARTUP_COMMANDS;
@@ -44,9 +45,9 @@ pub struct MongoStores {
     pub(crate) account_deletions: Arc<super::account_deletions::MongoAccountDeletionStore>,
     pub(crate) request_limits: Arc<super::request_limits::MongoRequestLimits>,
     pub(crate) document_artifacts: Arc<crate::document_artifacts::MongoDocumentStore>,
-    pub(crate) message_feedback: Arc<super::message_feedback::MongoMessageFeedbackStore>,
+    pub(crate) message_feedback: Arc<MongoMessageFeedbackStore>,
     /// Owner presentation palettes, kept apart from the strictly read Sandbox records.
-    pub(crate) sandbox_colors: Arc<super::sandbox_colors::MongoSandboxColorStore>,
+    pub(crate) sandbox_colors: Arc<cma_core_store::CoreStore>,
     pub(crate) event_workers: Arc<super::event_workers::MongoEventWorkerProfileStore>,
     pub(crate) bot_setups: Arc<super::bot_setups::MongoBotSetupStore>,
     pub(crate) bot_setup_contexts: Arc<super::bot_setup_contexts::MongoBotSetupContextStore>,
@@ -393,10 +394,8 @@ impl MongoStores {
         let event_workers = Arc::new(super::event_workers::MongoEventWorkerProfileStore::handles(
             &db,
         ));
-        let message_feedback = Arc::new(
-            super::message_feedback::MongoMessageFeedbackStore::handles(&db),
-        );
-        let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
+        let message_feedback = Arc::new(MongoMessageFeedbackStore::handles(&db));
+        let sandbox_colors = Arc::new(sandbox_model.core().clone());
         let document_artifacts = Arc::new(crate::document_artifacts::document_store(db.clone()));
         let account_deletions =
             Arc::new(super::account_deletions::MongoAccountDeletionStore::from_database(&db));

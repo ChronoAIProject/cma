@@ -9,7 +9,7 @@ from effective_config_scope import split_arguments, tokens
 from .model import KEY, Read, Site
 
 RUNTIME_REGISTRY = "api/crates/cma-runtime-policy/src/registry.rs"
-AM_DEFAULTS = "api/crates/cma/src/config/features/gates.rs"
+AM_DEFAULTS = "api/crates/cma-agent-manager/src/config/features/gates.rs"
 EG_DEFAULTS = "api/crates/cmaeg/src/config/graduated.rs"
 POLICY = "CHRONO_TASK_EXPERIENCE_POLICY"
 POLICY_PATH = "api/crates/layer2-core/src/sandbox/task_experience.rs"

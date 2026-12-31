@@ -1,0 +1,6 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -11,3 +11,2 @@
+         &&& (original is Ok) ==> reply->Ok_0 == original->Ok_0.0
+-        &&& (original is Err) ==> reply->Err_0 == original->Err_0
+     }

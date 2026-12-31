@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -101,3 +101,3 @@
+ pub fn seal_neighbors(ordinal: i64, active: i64) -> SealNeighbors {
+-    let previous = if ordinal > 0 { Some(ordinal - 1) } else { None };
++    let previous = if ordinal > 0 { Some(ordinal) } else { None };
+     let successor = ordinal + 1;

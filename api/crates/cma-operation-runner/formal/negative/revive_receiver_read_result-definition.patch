@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -12,3 +12,3 @@
+         ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
+-        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
++        ReviveReceiverRead::IdleReopen => allocation,
+         ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,

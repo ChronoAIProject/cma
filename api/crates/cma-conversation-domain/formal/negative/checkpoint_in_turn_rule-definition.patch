@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint_spec.rs
++++ b/src/message_checkpoint_spec.rs
+@@ -17,1 +17,1 @@
+-    within <==> named(agent.conversation_id) == Some(anchor.conversation_id@)
++    within ==> named(agent.conversation_id) == Some(anchor.conversation_id@)

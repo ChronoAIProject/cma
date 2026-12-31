@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn stored_turn_key_rule(agent: &str, turn: u64, key: Seq<char>) -> bool {
+-    key == "turn:"@ + agent@ + seq![':'] + stored_turn_digits(turn)
++    turn == 0 || key == "turn:"@ + agent@ + seq![':'] + stored_turn_digits(turn)
+ }

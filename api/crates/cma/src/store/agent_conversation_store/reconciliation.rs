@@ -1,9 +1,6 @@
 //! Snapshot proof of a conversation receipt after an uncertain commit.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::AgentLogEntry;
-use mongodb::bson::doc;
-use mongodb::options::ReadConcern;
 
 use crate::store::agent_commands::binding;
 use crate::store::agent_log::scan_complete_log_with_snapshot_session;
@@ -38,15 +35,9 @@ pub(in crate::store) async fn reconcile_conversation_snapshot(
     session: &mut mongodb::ClientSession,
 ) -> Result<bool, SandboxStoreError> {
     let agent = store
-        .agents
-        .find_one(doc! { "_id": receipt.agent.id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut *session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(read_agent)
-        .transpose()?;
+        .core()
+        .read_conversation_receipt_agent(&receipt.agent.id, session, read_agent)
+        .await?;
     if receipt.segmented.is_none() && agent.as_ref() != Some(&receipt.agent) {
         return Ok(false);
     }
@@ -72,7 +63,7 @@ pub(in crate::store) async fn reconcile_conversation_snapshot(
         receipt.agent.conversation.last_seq,
         session,
         |entry| {
-            if entry.seq >= first_receipt_seq {
+            if cma_core_store::conversation_receipt_replay::includes(entry.seq, first_receipt_seq) {
                 logs.push(entry);
             }
             Ok(())
@@ -80,26 +71,9 @@ pub(in crate::store) async fn reconcile_conversation_snapshot(
     )
     .await
     .map_err(|error| snapshot_error(error.into()))?;
-    receipt_logs_match(&logs, receipt)
-}
-
-fn receipt_logs_match(
-    logs: &[AgentLogEntry],
-    receipt: &ConversationReceipt,
-) -> Result<bool, SandboxStoreError> {
-    if receipt.logs.last().map(|entry| entry.seq) != Some(receipt.agent.conversation.last_seq) {
-        return Ok(false);
-    }
-    if logs.len() != receipt.logs.len() {
-        return Ok(false);
-    }
-    for (actual, expected) in logs.iter().zip(&receipt.logs) {
-        if actual.seq != expected.seq {
-            return Ok(false);
-        }
-        if actual != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-    }
-    Ok(true)
+    cma_core_store::conversation_receipt_replay::logs_match(
+        &logs,
+        &receipt.logs,
+        receipt.agent.conversation.last_seq,
+    )
 }

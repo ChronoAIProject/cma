@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -538,3 +538,3 @@
+ pub open spec fn member_page_end_result(next: Option<u32>, out: Result<(), ExecutionError>) -> bool {
+-    &&& (out is Ok <==> next is None)
++    &&& (next is None ==> out is Ok)
+     &&& (out is Err ==> out->Err_0 is Corrupt)

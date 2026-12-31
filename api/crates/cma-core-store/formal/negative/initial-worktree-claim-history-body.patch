@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules.rs
++++ b/src/initial_worktree_claim/rules.rs
+@@ -91,3 +91,3 @@
+ ) -> bool {
+-    next_fence == Some(1) && explicit_null && receipts == Some(0) && cleanup_debt == Some(0)
++    next_fence == Some(1) && !explicit_null && receipts == Some(0) && cleanup_debt == Some(0)
+ }

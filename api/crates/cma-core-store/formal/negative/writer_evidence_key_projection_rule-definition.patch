@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/key_spec.rs
++++ b/src/agent_log_segments/evidence/key_spec.rs
+@@ -8,3 +8,3 @@
+             KeySource::Queued(n) => result.0@ == "queued"@ && result.1 == KeyValue::Sequence(n),
+-            KeySource::Approval(id) => result.0@ == "approval"@ && result.1 == KeyValue::Text(id),
++            KeySource::Approval(id) => result.1 == KeyValue::Text(id),
+             KeySource::Operation(n) => result.0@ == "operation"@ && result.1 == KeyValue::Sequence(n),

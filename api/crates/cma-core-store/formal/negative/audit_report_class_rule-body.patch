@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules.rs
++++ b/src/task_audit/rules.rs
+@@ -67,1 +67,1 @@
+-    } else if result == "verified_terminal" || result == "receipt_terminal" {
++    } else if result == "verified_terminal" {

@@ -12,11 +12,9 @@ use crate::agent_manager::shard_router::DispatchRouting;
 
 mod handles;
 mod isolated;
-mod open_reply_loss;
-mod records;
-pub(super) use records::{
-    i64_field_matches, nullable, read_record, record_bson, require_version, signed,
-    string_field_matches, unsigned,
+pub(super) use cma_core_store::sandbox_storage::{
+    i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
+    require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
 };
 
 use super::durability::majority_collection;
@@ -37,26 +35,22 @@ pub(crate) use transactions::{
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
-mod topology;
-pub(super) use topology::require_transaction_topology;
 
-pub(crate) const TRANSACTION_ATTEMPTS: usize = 5;
+pub(crate) use cma_core_store::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
 const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_RECONCILIATIONS: usize = 16;
 static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
+pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
+
 pub(super) const SANDBOXES: &str = "sandboxes";
-pub(super) const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 pub(super) const WORKSPACES: &str = "workspaces";
 pub(super) const WORKTREES: &str = "worktrees";
-pub(super) const AGENTS: &str = "agents";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";
 pub(super) const AGENT_LOG: &str = "agent_log";
-pub(super) const AGENT_COMMANDS: &str = "agent_commands";
 pub(super) const AGENT_ARTIFACTS: &str = "agent_artifacts";
 pub(super) const SANDBOX_CONTROLS: &str = "sandbox_controls";
 pub(super) const COMMAND_AUTHORIZATION_AUDITS: &str = "command_authorization_audits";
-pub(super) const AGENT_COMMAND_ORDERS: &str = "agent_command_orders";
 pub(super) const RESOURCE_POLICIES: &str = "resource_policies";
 pub(super) const RESOURCE_SHARE_COMMANDS: &str = "resource_share_commands";
 pub(super) const RESOURCE_SHARES: &str = "resource_shares";
@@ -72,13 +66,42 @@ pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
 pub(super) use super::legacy_schema::WARM_SANDBOXES;
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
-mod collections;
-use collections::SANDBOX_COLLECTIONS;
+use cma_core_store::sandbox_storage::collections::{
+    sandbox_startup_collections, StartupCollectionNames,
+};
+
+const SANDBOX_COLLECTIONS: &[&str] = &sandbox_startup_collections(&StartupCollectionNames {
+    settings: super::settings::SETTINGS,
+    budget: super::budget::COLLECTION,
+    schema_floor: super::work_schema::floor::COLLECTION,
+    credential_issuance: super::sandbox_credentials::issuance::COLLECTION,
+    workspaces: WORKSPACES,
+    worktrees: WORKTREES,
+    access_tools: super::agent_access_tools::COLLECTION,
+    access_requests: super::agent_access_requests::COLLECTION,
+    reuse_bindings: AGENT_REUSE_BINDINGS,
+    first_messages: super::trigger_first_messages::COLLECTION,
+    agent_log: AGENT_LOG,
+    agent_artifacts: AGENT_ARTIFACTS,
+    media_uploads: super::media_uploads::COLLECTION,
+    sandbox_controls: SANDBOX_CONTROLS,
+    resource_policies: RESOURCE_POLICIES,
+    resource_shares: RESOURCE_SHARES,
+    share_commands: RESOURCE_SHARE_COMMANDS,
+    usage_states: super::sandbox_usage::STATES,
+    usage_events: super::sandbox_usage::EVENTS,
+    sandbox_billing: SANDBOX_BILLING,
+    sandbox_admissions: SANDBOX_ADMISSIONS,
+    checkpoints: CHECKPOINTS,
+    warm_sandboxes: WARM_SANDBOXES,
+    native_prepared: super::native_prepared::COLLECTION,
+});
 
 /// One adapter implements every sandbox-model port so cross-port operations
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    core: cma_core_store::CoreStore,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
@@ -214,6 +237,10 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn core(&self) -> &cma_core_store::CoreStore {
+        &self.core
+    }
+
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,

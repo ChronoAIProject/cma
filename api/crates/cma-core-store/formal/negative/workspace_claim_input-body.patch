@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -147,3 +147,3 @@
+     match observed {
+-        Some(value) => Ok(value),
++        Some(_) => Err(()),
+         None => Err(()),

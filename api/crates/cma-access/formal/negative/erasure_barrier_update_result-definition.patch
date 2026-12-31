@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -258,3 +258,3 @@
+ pub open spec fn erasure_barrier_update_result(matched: u64, out: bool) -> bool {
+-    out <==> matched == 1
++    matched == 1 ==> out
+ }

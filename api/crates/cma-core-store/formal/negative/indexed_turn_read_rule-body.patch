@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn.rs
++++ b/src/agent_log_codec/turn.rs
+@@ -118,3 +118,3 @@
+         TurnEvent::Started(start) => ordinal == 1 && start == turn as u64,
+-        TurnEvent::Finished(finished) => ordinal != 1 && finished == turn as u64,
++        TurnEvent::Finished(_) => ordinal != 1,
+         _ => ordinal != 1,

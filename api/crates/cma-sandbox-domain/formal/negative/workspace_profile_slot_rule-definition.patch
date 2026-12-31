@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    result == match index {
++    result || !match index {
+         None => true,

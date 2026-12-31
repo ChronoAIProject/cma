@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/routing/rules_spec.rs
++++ b/src/agent_log_segments/reads/routing/rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        PageSide::Sealed(position) => position == next && next <= end && next < active_start,
++        PageSide::Sealed(position) => position <= next && next <= end && next < active_start,
+         PageSide::Active => (active_start <= next <= end) || (end < next && after == end),

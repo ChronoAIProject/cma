@@ -1,0 +1,5 @@
+--- a/src/process_endpoint_decision.rs
++++ b/src/process_endpoint_decision.rs
+@@ -34,1 +34,1 @@
+-            && (parts.host == Some("localhost") || parts.host == Some("127.0.0.1")))
++            && (parts.host == Some("localhost") || parts.host == Some("[::1]")))

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/title_evidence_spec.rs
++++ b/src/agent_titles/title_evidence_spec.rs
+@@ -9,3 +9,3 @@
+                 facts.turn == turn && ready
+-                && (match facts.answer {
++                && (points@.len() == 4 || match facts.answer {
+                     Some(TitleMessage::Agent(answer)) =>

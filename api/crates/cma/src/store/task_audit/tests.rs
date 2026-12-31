@@ -1,5 +1,4 @@
 use super::*;
-use report::Entry;
 
 #[tokio::test(start_paused = true)]
 async fn timeout_logs_completed_and_active_phase_timings() {
@@ -291,7 +290,6 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
         &store,
         &selection,
         observed,
-        &db,
         &identity,
         &mut SampleTiming::new(),
     )
@@ -308,7 +306,6 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
             &store,
             &selection,
             observed,
-            &db,
             &identity,
             &mut SampleTiming::new(),
         )

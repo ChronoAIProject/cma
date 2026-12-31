@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/census_rules.rs
++++ b/src/retirement_archive/census_rules.rs
+@@ -26,5 +26,5 @@
+     ))]
+     while index < observed.len() {
+-        if !namespace_in_census(observed, expected[index]) {
++        if namespace_in_census(observed, expected[index]) {
+             return false;
+         }

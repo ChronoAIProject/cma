@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -62,4 +62,3 @@
+ pub open spec fn rollout_gate_integer_fields(fields: Seq<&str>) -> bool {
+-    fields.len() == 3 && (fields[0]@, fields[1]@, fields[2]@)
+-        == ("format_version"@, "revision"@, "admission_fence"@)
++    fields.len() == 3 && (fields[0]@, fields[1]@) == ("format_version"@, "revision"@)
+ }

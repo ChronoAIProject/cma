@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -253,1 +253,1 @@
+-    follows && sequence > 0 && sequence <= after_sequence
++    follows && sequence <= after_sequence

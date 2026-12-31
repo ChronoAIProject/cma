@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn epoch_ownership_rule(owned: bool, action: RetirementAccess) -> bool {
+-    (action is MarkOwned) == owned
++    (action is MarkOwned) ==> owned
+ }

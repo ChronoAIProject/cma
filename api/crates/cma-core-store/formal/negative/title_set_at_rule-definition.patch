@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -11,1 +11,1 @@
+-        &&& recorded.is_some() ==> selected@ == recorded.unwrap()@
++        &&& recorded.is_some() ==> selected@ == recorded.unwrap()@ || selected@ == created@

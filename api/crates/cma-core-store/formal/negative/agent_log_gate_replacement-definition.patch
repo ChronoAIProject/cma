@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan_spec.rs
++++ b/src/agent_log_storage/write_plan_spec.rs
+@@ -32,3 +32,3 @@
+         && plan.revision.0@ == "revision"@ && plan.revision.1 == revision
+-        && plan.admission.0@ == "admission_fence"@ && plan.admission.1 == admission
++        && plan.admission.0@ == "admission_fence"@
+ }

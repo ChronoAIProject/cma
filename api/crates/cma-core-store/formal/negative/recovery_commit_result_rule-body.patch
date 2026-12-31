@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/commit_result.rs
++++ b/src/agent_capacity_recovery/commit_result.rs
+@@ -25,3 +25,4 @@
+         CommitResolution::Retry(_) => RecoveryCommit::KnownAbort,
+-        CommitResolution::Unknown(_) | CommitResolution::Failed(_) => RecoveryCommit::Unknown,
++        CommitResolution::Unknown(_) => RecoveryCommit::Unknown,
++        CommitResolution::Failed(_) => RecoveryCommit::KnownAbort,
+     }

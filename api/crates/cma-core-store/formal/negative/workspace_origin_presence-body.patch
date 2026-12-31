@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -40,3 +40,3 @@
+         Some(present) => present,
+-        None => true,
++        None => false,
+     }

@@ -2,7 +2,7 @@ use super::super::parent_view;
 use super::*;
 use crate::store::agents::agent_document;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-use layer2_core::budget::{BudgetPolicy, TurnReservation};
+use layer2_core::budget::{BudgetError, BudgetPolicy, TurnReservation};
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -68,6 +68,41 @@ fn decoding_refuses_key_schema_and_policy_conflicts_even_for_settled_turns() {
     assert!(parent_view::read(&invalid).is_err());
     saved.reservation.policy.turn_limit = 0;
     assert!(parent_view::read(&document(&saved)).is_err());
+}
+
+#[test]
+fn canonical_parent_preserves_legacy_bson_and_refuses_absent_scope() {
+    let mut saved = saved(&agent("fixture:agent"));
+    saved.turn_sequence = Some(i64::MAX as u64);
+    saved.period_start = None;
+    saved.period_shard = None;
+    let valid = document(&saved);
+    assert!(parent_view::read(&valid).is_ok());
+
+    let mut padded = valid.clone();
+    padded.insert("_id", "turn:fixture:agent:09223372036854775807");
+    assert!(matches!(
+        parent_view::read(&padded),
+        Err(BudgetError::Unavailable)
+    ));
+
+    for invalid_record in [
+        doc! {"owner": " fixture-owner"},
+        doc! {"turn_sequence": 0_i64},
+        doc! {"turn_sequence": mongodb::bson::Bson::Null},
+        doc! {"period_shard": 0_i32},
+        doc! {"certification": mongodb::bson::Bson::Null},
+    ] {
+        let mut invalid = valid.clone();
+        invalid
+            .get_document_mut("record")
+            .unwrap()
+            .extend(invalid_record);
+        assert!(matches!(
+            parent_view::read(&invalid),
+            Err(BudgetError::Unavailable)
+        ));
+    }
 }
 
 #[test]

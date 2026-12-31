@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -75,3 +75,3 @@
+     }
+-    matches!(order, Ordering::Equal)
++    matches!(order, Ordering::Equal | Ordering::Greater)
+ }

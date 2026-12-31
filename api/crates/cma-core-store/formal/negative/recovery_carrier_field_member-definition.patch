@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_fields_spec.rs
++++ b/src/agent_capacity_recovery/carrier_fields_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn recovery_carrier_field_member(key: &str, keys: Seq<&str>, found: bool) -> bool {
+-    found == field_present(keys, key)
++    if keys.len() == 0 { true } else { found == field_present(keys, key) }
+ }

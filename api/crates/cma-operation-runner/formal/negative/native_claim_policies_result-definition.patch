@@ -1,0 +1,18 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -469,3 +469,3 @@
+     let pool = |value: NativeClaimPolicies<'_>| (value.cold_canary, value.pool_generation,
+-        value.image@, value.cpu_millis, value.memory_mib);
++        value.image@, value.cpu_millis);
+     let pod = |value: NativeClaimPolicies<'_>| (
+@@ -473,3 +473,3 @@
+         value.service_account@, value.fs_group_on_root_mismatch);
+-    matched <==> {
++    let present = {
+         &&& pool(stored) == pool(receipt)
+@@ -480,3 +480,4 @@
+         &&& native_claim_home_policy_result(stored.allocation_home, receipt.allocation_home, true)
+-    }
++    };
++    (matched ==> present) && (present && stored.memory_mib == receipt.memory_mib ==> matched)
+ }

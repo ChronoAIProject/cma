@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -209,3 +209,3 @@
+ pub fn cohort_threshold(bucket: u16, basis_points: u16) -> bool {
+-    bucket < basis_points
++    bucket <= basis_points
+ }

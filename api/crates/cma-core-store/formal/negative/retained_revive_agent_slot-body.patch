@@ -1,0 +1,7 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -14,3 +14,3 @@
+ pub fn revive_agent_slot_available(captured: usize, capacity: u32) -> bool {
+-    captured < capacity as usize
++    captured <= capacity as usize
+ }

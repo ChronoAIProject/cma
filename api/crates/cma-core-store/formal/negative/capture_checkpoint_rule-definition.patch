@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules_spec.rs
++++ b/src/segment_indexed_capture/rules_spec.rs
+@@ -12,3 +12,3 @@
+         let retained = (checkpoint.through, checkpoint.active_turn, Some(checkpoint.generation));
+-        result <==> captured == retained && capture.conversation.is_some()
++        result ==> captured == retained && capture.conversation.is_some()
+             && capture.conversation.unwrap()@ == checkpoint.conversation@

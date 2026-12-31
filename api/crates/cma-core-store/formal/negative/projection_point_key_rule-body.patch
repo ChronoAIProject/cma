@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/projection/point/rules.rs
++++ b/src/agent_log_segments/projection/point/rules.rs
+@@ -77,3 +77,3 @@
+                 field: "entity_key",
+-                value: key,
++                value: kind,
+             },

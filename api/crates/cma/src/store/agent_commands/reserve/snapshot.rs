@@ -128,7 +128,11 @@ pub(super) async fn load_initial(
             return Err(CommandLedgerError::IdempotencyConflict.into());
         }
     }
-    store.bindings.current_input(request, session).await?;
+    store
+        .bindings
+        .current_input(request, session)
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
     let agent_row = store
         .agents
         .find_one(doc! { "_id": agent_id.as_str() })

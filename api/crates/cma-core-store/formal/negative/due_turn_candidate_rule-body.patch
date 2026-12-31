@@ -1,0 +1,8 @@
+--- a/src/turn_timeout_discovery/rules.rs
++++ b/src/turn_timeout_discovery/rules.rs
+@@ -55,4 +55,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures due_turn_candidate_rule(id, deadline_ms, result)))]
+ pub fn due_candidate(id: Option<&str>, deadline_ms: Option<i64>) -> Option<(&str, i64)> {
+-    Some((id?, deadline_ms?))
++    Some((id?, deadline_ms.unwrap_or(0)))
+ }
