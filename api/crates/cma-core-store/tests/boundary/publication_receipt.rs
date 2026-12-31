@@ -1,33 +1,28 @@
 //! What one worker publication wrote, read back at the time of its unknown commit.
 use super::{
-    admission_records::{collections, Known, Rows},
+    admission_records::{collections, Rows},
     control_lineage::parents,
     history_log::HistoryLog,
     mongo_peer::Peer,
-    retained_decisions,
+    recorded_publication, retained_decisions,
 };
 use cma_core_store::{
-    agent_admission::records::ReusePublication,
-    agent_log_segments::{log_store::SegmentLogStore, TransactionLogError},
+    agent_log_segments::{TransactionLogError, PUBLICATIONS},
     agent_log_storage::scan_telemetry::ScanCaller,
     agent_worker_transaction::publication_receipt::{
-        confirm_publication, rules::*, PublicationReceipt, PublicationRows, WorkPublication,
+        confirm_publication, rules::*, PublicationReceipt, PublicationRows,
     },
     sandbox_storage::event_records::event_document,
     worktrees::worktree_document,
 };
 use cma_kit_mongo::record_bson;
-use layer2_core::{
-    ids::{WorkspaceId, WorktreeId},
-    sandbox::{
-        store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent,
-        SandboxEventKind,
-    },
+use layer2_core::sandbox::{
+    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent,
+    SandboxEventKind,
 };
 use mongodb::{
     bson::{deserialize_from_bson, doc, Bson, Document, Timestamp},
     error::Error,
-    ClientSession,
 };
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -36,36 +31,6 @@ const TIME: Timestamp = Timestamp {
     increment: 3,
 };
 const ADOPTED: &str = "pending-worker:v1:fixture";
-
-/// A recorded publication whose own rows stand when the peer knows them.
-#[derive(Clone)]
-struct Recording {
-    key: &'static str,
-    agent: Agent,
-    logs: Vec<AgentLogEntry>,
-}
-
-impl ReusePublication for Recording {
-    async fn stands<S: SegmentLogStore>(
-        &self,
-        store: &S,
-        session: &mut ClientSession,
-    ) -> Result<bool, SandboxStoreError> {
-        Known.stands(store, session).await
-    }
-}
-
-impl WorkPublication for Recording {
-    fn key(&self) -> &str {
-        self.key
-    }
-    fn agent(&self) -> &Agent {
-        &self.agent
-    }
-    fn logs(&self) -> &[AgentLogEntry] {
-        &self.logs
-    }
-}
 
 fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
     deserialize_from_bson(row.get("record").cloned().unwrap_or(Bson::Null))
@@ -77,18 +42,15 @@ fn entry(seq: u64, name: &str) -> AgentLogEntry {
         agent_id: retained_decisions::agent().id,
         seq,
         appended_at: NOW.into(),
-        kind: AgentLogKind::Created {
-            workspace_id: WorkspaceId(name.into()),
-            worktree_id: WorktreeId("wkt_fixture".into()),
+        kind: AgentLogKind::AgentMessage {
+            content: name.into(),
         },
     }
 }
 
-type Receipt = PublicationReceipt<Recording>;
-
 /// One receipt beside the stored rows and the stored log.
 struct Case {
-    receipt: Receipt,
+    receipt: PublicationReceipt,
     rows: Rows,
     log: Result<Vec<AgentLogEntry>, TransactionLogError>,
 }
@@ -125,7 +87,6 @@ fn case() -> Case {
         ("sandboxes", sandbox_row(&sandbox)),
         ("worktrees", worktree_document(&worktree).unwrap()),
         ("sandbox_events", event_document(&event).unwrap()),
-        ("known_reuse", doc! {"_id": "known"}),
     ]);
     let logs = vec![entry(5, "five"), entry(6, "six")];
     let log = [vec![entry(4, "four")], logs.clone()].concat();
@@ -146,14 +107,14 @@ fn case() -> Case {
 }
 
 /// The same publication recorded on a segmented log under this key.
-fn recorded(key: &'static str) -> Case {
+fn recorded(key: &str) -> Case {
     let mut case = case();
-    case.receipt.segmented = Some(Recording {
-        key,
-        agent: case.receipt.agent.clone(),
-        logs: case.receipt.logs.clone(),
-    });
-    case
+    let (agent, logs) = (&case.receipt.agent, &case.receipt.logs);
+    let record = recorded_publication::recorded(agent, key, logs);
+    let row = recorded_publication::agent_row(agent);
+    case.rows.0.extend(recorded_publication::stored(&record));
+    case.receipt.segmented = Some(record);
+    case.store("agents", row)
 }
 
 impl Case {
@@ -393,9 +354,9 @@ async fn an_adopted_publication_is_confirmed_by_its_record() {
     // An ordinary record is asked after every row was compared, and the log is not scanned.
     let whole = recorded("ordinary").confirm().await;
     assert_eq!(whole.answer, Ok(true));
-    let parts = ["agents", "sandboxes", "worktrees", "known_reuse"];
-    assert_eq!(whole.reads[..4], parts);
-    assert_eq!(whole.reads[4..], ["sandbox_events"]);
+    let parts = ["agents", "sandboxes", "worktrees", PUBLICATIONS, "agents"];
+    assert_eq!(whole.reads[..5], parts);
+    assert_eq!(whole.reads.last().unwrap(), "sandbox_events");
     assert!(whole.scans.is_empty());
     let absent = recorded("ordinary").lose("agents").confirm().await;
     assert_eq!(absent.answer, Ok(false));
@@ -403,17 +364,21 @@ async fn an_adopted_publication_is_confirmed_by_its_record() {
     // Later work on an adopted Agent and its Worktree does not matter, its Sandbox does.
     let mut later = recorded(ADOPTED).receipt.agent;
     later.revision += 1;
+    let changed = recorded_publication::agent_row(&later);
     let adopted = [
-        recorded(ADOPTED).store("agents", agent_row(&later)),
-        recorded(ADOPTED).lose("agents").lose("worktrees"),
+        recorded(ADOPTED).store("agents", changed),
+        recorded(ADOPTED).lose("worktrees"),
     ];
     for case in adopted {
         let seen = case.confirm().await;
         assert_eq!(seen.answer, Ok(true));
-        let parts = ["agents", "sandboxes", "known_reuse", "sandbox_events"];
-        assert_eq!(seen.reads, parts);
+        assert_eq!(seen.reads[..3], ["agents", "sandboxes", PUBLICATIONS]);
+        assert_eq!(seen.reads.last().unwrap(), "sandbox_events");
         assert!(seen.scans.is_empty());
     }
+    // A record whose own Agent is gone is damage, not an unknown commit.
+    let gone = recorded(ADOPTED).lose("agents").confirm().await;
+    assert!(matches!(gone.answer, Err(SandboxStoreError::Corrupt(_))));
     let unread = recorded(ADOPTED).store("agents", doc! {"_id": "agt_fixture", "record": 1});
     let unread = unread.confirm().await.answer;
     assert!(matches!(unread, Err(SandboxStoreError::Corrupt(_))));
@@ -422,11 +387,11 @@ async fn an_adopted_publication_is_confirmed_by_its_record() {
     assert_eq!(sandbox.reads, ["agents", "sandboxes"]);
 
     // The record must hold the Agent and the entries of the receipt, and must stand itself.
-    let unknown = recorded(ADOPTED).lose("known_reuse").confirm().await;
+    let unknown = recorded(ADOPTED).lose(PUBLICATIONS).confirm().await;
     assert_eq!(unknown.answer, Ok(false));
-    assert_eq!(unknown.reads, ["agents", "sandboxes", "known_reuse"]);
+    assert_eq!(unknown.reads, ["agents", "sandboxes", PUBLICATIONS]);
     let mut agent = recorded(ADOPTED);
-    agent.receipt.segmented.as_mut().unwrap().agent = later;
+    agent.receipt.segmented.as_mut().unwrap().next = later;
     let mut logs = recorded(ADOPTED);
     logs.receipt.segmented.as_mut().unwrap().logs.pop();
     for other in [agent, logs] {

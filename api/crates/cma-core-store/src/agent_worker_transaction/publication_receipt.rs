@@ -9,7 +9,6 @@ use mongodb::{
 };
 
 use crate::{
-    agent_admission::records::ReusePublication,
     agent_log_reader_rules::pending_worker_key,
     agent_log_reads::transaction_error,
     agent_log_segments::{
@@ -27,32 +26,11 @@ use rules::{
     worktree_to_confirm, PublishedStep,
 };
 
-/// A publication that one transaction recorded on a segmented log.
-pub trait WorkPublication: ReusePublication {
-    fn key(&self) -> &str;
-    fn agent(&self) -> &Agent;
-    fn logs(&self) -> &[AgentLogEntry];
-}
-
-impl WorkPublication for Recorded {
-    // formal: no decision — Return the key of the recorded operation.
-    fn key(&self) -> &str {
-        &self.operation.key
-    }
-    // formal: no decision — Return the recorded Agent.
-    fn agent(&self) -> &Agent {
-        &self.next
-    }
-    // formal: no decision — Return the recorded entries.
-    fn logs(&self) -> &[AgentLogEntry] {
-        &self.logs
-    }
-}
-
 /// Everything that one worker publication wrote, known before its commit.
 #[derive(Clone)]
-pub struct PublicationReceipt<P = Recorded> {
-    pub segmented: Option<P>,
+pub struct PublicationReceipt {
+    /// The publication that the transaction recorded on a segmented log.
+    pub segmented: Option<Recorded>,
     pub agent: Agent,
     pub worktree: Option<Worktree>,
     pub logs: Vec<AgentLogEntry>,
@@ -61,11 +39,11 @@ pub struct PublicationReceipt<P = Recorded> {
     pub sign_in_sandbox: Option<Sandbox>,
 }
 
-impl<P: WorkPublication> PublicationReceipt<P> {
+impl PublicationReceipt {
     // formal: core — Recognize an adopted publication by the reserved prefix of its key. | Recorded publication | A publication without a segmented log was not adopted. | agent_log_reader_rules::pending_worker_key
     pub fn pending_adoption(&self) -> bool {
         match &self.segmented {
-            Some(recorded) => pending_worker_key(recorded.key()),
+            Some(recorded) => pending_worker_key(&recorded.operation.key),
             None => false,
         }
     }
@@ -81,9 +59,9 @@ pub struct PublicationRows<'a, S: CompleteLogReader> {
 
 /// Read a publication back at the time of its unknown commit.
 // formal: blocked — Open a snapshot at the commit time and compare the publication in it. | MongoDB driver session | The session reads at exactly the supplied time, and a driver error is unavailable. | publication_receipt::a_whole_publication_is_confirmed_in_one_snapshot
-pub async fn confirm_publication<S: CompleteLogReader, P: WorkPublication>(
+pub async fn confirm_publication<S: CompleteLogReader>(
     rows: &PublicationRows<'_, S>,
-    receipt: &PublicationReceipt<P>,
+    receipt: &PublicationReceipt,
     at: Timestamp,
 ) -> Result<bool, SandboxStoreError> {
     let mut session = rows
@@ -98,9 +76,9 @@ pub async fn confirm_publication<S: CompleteLogReader, P: WorkPublication>(
 }
 
 // formal: core — Confirm a publication only when each row that it wrote is stored exactly. | MongoDB driver and typed equality | Read the Agent, the Sandbox, the Worktree, the log and the event in this order in one snapshot, and stop at the first difference. Also decided by agent_worker_transaction::publication_receipt::rules::worktree_to_confirm, agent_worker_transaction::publication_receipt::rules::tail_reaches, agent_worker_transaction::publication_receipt::rules::event_confirmed, agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::publication_receipt::rules::agent_confirmed
-pub async fn publication_stands<S: CompleteLogReader, P: WorkPublication>(
+pub async fn publication_stands<S: CompleteLogReader>(
     rows: &PublicationRows<'_, S>,
-    receipt: &PublicationReceipt<P>,
+    receipt: &PublicationReceipt,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
     let adopted = receipt.pending_adoption();
@@ -143,23 +121,23 @@ pub async fn publication_stands<S: CompleteLogReader, P: WorkPublication>(
 }
 
 // formal: core — Ask the recorded publication only when it holds the same Agent and entries as the receipt. | Typed equality | The recorded publication reads its own rows in the same snapshot. | agent_worker_transaction::publication_receipt::rules::recorded_result
-async fn record_stands<S: CompleteLogReader, P: WorkPublication>(
+async fn record_stands<S: CompleteLogReader>(
     rows: &PublicationRows<'_, S>,
-    receipt: &PublicationReceipt<P>,
-    recorded: &P,
+    receipt: &PublicationReceipt,
+    recorded: &Recorded,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
-    let agent = recorded.agent() == &receipt.agent;
-    if !recorded_result(agent, recorded.logs() == receipt.logs) {
+    let agent = recorded.next == receipt.agent;
+    if !recorded_result(agent, recorded.logs == receipt.logs) {
         return Ok(false);
     }
-    recorded.stands(rows.log, session).await
+    recorded.matches(rows.log, session).await
 }
 
 // formal: core — Find every published entry in the complete log. | Complete log scan of the application | Scan up to the position of the Agent. Each entry names its own rule. | agent_worker_transaction::publication_receipt::rules::log_whole
-async fn log_stands<S: CompleteLogReader, P: WorkPublication>(
+async fn log_stands<S: CompleteLogReader>(
     rows: &PublicationRows<'_, S>,
-    receipt: &PublicationReceipt<P>,
+    receipt: &PublicationReceipt,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
     let first = receipt.logs.first().map(|entry| entry.seq);

@@ -1,6 +1,6 @@
 //! An admission is repeated only after a known abort, and an unknown commit is read back.
 use super::{
-    admission_records::{created, receipt, unknown, written, Known, Rows},
+    admission_records::{created, receipt, reused, unknown, written, Rows},
     adoption_store::PeerLog,
     agent_admission::request,
     mongo_peer::{found, Peer},
@@ -12,7 +12,9 @@ use cma_core_store::{
         records::{AdmissionReceipt, ReusedReceipt},
     },
     agent_admission_errors::ApplyError,
-    agent_log_segments::{log_store::agent_database, transaction_scope::TransactionScope},
+    agent_log_segments::{
+        log_store::agent_database, transaction_scope::TransactionScope, PUBLICATIONS,
+    },
     transaction_terminal::publication::{publication_scope, PublicationFence},
 };
 use cma_kit_mongo::transactions::CommitResolution;
@@ -71,14 +73,12 @@ async fn driver_error(labels: &'static [&'static str]) -> Error {
 }
 
 impl AdmissionCommit for PeerLog {
-    type Publication = Known;
-
     fn apply<'a>(
         &'a self,
         admission: &'a AgentAdmission,
         options: &'a AdmissionOptions,
         scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<AdmissionReceipt<Known>, ApplyError>> {
+    ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
         Box::pin(async move {
             let bodies = agent_database(self).collection::<Document>("body");
             let filter = doc! {
@@ -95,8 +95,8 @@ impl AdmissionCommit for PeerLog {
                 "created" => AdmissionReceipt::Created(Box::new(receipt(false))),
                 "existing" => AdmissionReceipt::Existing(Box::new(creation)),
                 "reused" => AdmissionReceipt::Reused(Box::new(ReusedReceipt {
+                    recorded: reused(&creation).0,
                     creation,
-                    recorded: Known,
                 })),
                 "lost" => return Err(ApplyError::AgentDuplicate),
                 _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
@@ -409,8 +409,7 @@ async fn an_unknown_commit_is_read_back_and_never_repeated() {
     let new = receipt(false);
     let old = created(&request());
     let all = written(&new);
-    let mut reused = Rows::of(&old);
-    reused.0.push(("known_reuse", doc! {"_id": "publication"}));
+    let (_, reused) = reused(&old);
     let lost = |context: &str, rows: Rows, missing: &str, answer: SandboxStoreError| {
         (context.to_owned(), rows.without(missing), Err(answer))
     };
@@ -455,7 +454,7 @@ async fn an_unknown_commit_is_read_back_and_never_repeated() {
         ),
         (
             "reused",
-            lost("segmented Agent reuse", reused, "known_reuse", reuse),
+            lost("segmented Agent reuse", reused, PUBLICATIONS, reuse),
         ),
     ];
     for (body, (context, rows, answer)) in cases {

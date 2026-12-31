@@ -35,7 +35,7 @@ use rules::{
     binding_is_request, bound_agent, reads_snapshot, replay_answer, startup_proof, BindingRefusal,
     ReplayAnswer, ReplayFact, ReuseBinding, StartupProof,
 };
-pub use unknown::{existing_admission_reader, reused_admission_reader, ReusePublication};
+pub use unknown::{existing_admission_reader, reused_admission_reader};
 
 /// Everything that the admission of a new Agent wrote.
 pub struct CreatedReceipt {
@@ -51,19 +51,19 @@ pub struct CreatedReceipt {
 }
 
 /// An Agent that an admission took over, with the publication that recorded it.
-pub struct ReusedReceipt<Publication = Recorded> {
+pub struct ReusedReceipt {
     pub creation: AgentCreation,
-    pub recorded: Publication,
+    pub recorded: Recorded,
 }
 
 /// What one admission transaction did.
-pub enum AdmissionReceipt<Publication = Recorded> {
+pub enum AdmissionReceipt {
     Created(Box<CreatedReceipt>),
     Existing(Box<AgentCreation>),
-    Reused(Box<ReusedReceipt<Publication>>),
+    Reused(Box<ReusedReceipt>),
 }
 
-impl<Publication> AdmissionReceipt<Publication> {
+impl AdmissionReceipt {
     // formal: blocked — Report a new Agent as created and every other one as existing. | Layer 2 admission result | Each of the three receipts keeps its own creation and its category. | admission_records::every_receipt_reports_its_own_creation
     pub fn result(&self) -> AgentAdmissionResult {
         match self {

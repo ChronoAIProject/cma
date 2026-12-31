@@ -15,7 +15,7 @@ use tracing::Instrument as _;
 
 use super::records::{
     existing_admission_reader, reconcile_created, replay_after_duplicate, reused_admission_reader,
-    AdmissionReceipt, AdmissionRecords, CreatedReceipt, ReusePublication, ReusedReceipt,
+    AdmissionReceipt, AdmissionRecords, CreatedReceipt, ReusedReceipt,
 };
 use crate::{
     admission_retry::AdmissionRetries,
@@ -46,15 +46,13 @@ pub struct AdmissionOptions {
 
 /// The transaction body, the bounded wait and the wakes that the application owns.
 pub trait AdmissionCommit: AdmissionRecords + Clone + Send + 'static {
-    type Publication: ReusePublication + 'static;
-
     /// Write the admission on the transaction of this scope, without ending it.
     fn apply<'a>(
         &'a self,
         admission: &'a AgentAdmission,
         options: &'a AdmissionOptions,
         scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<AdmissionReceipt<Self::Publication>, ApplyError>>;
+    ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>>;
 
     /// Wait for this read within the application's bound, and name the bound when it ends first.
     fn wait<T: Send + 'static>(
@@ -220,7 +218,7 @@ async fn stored_winner<S: AdmissionCommit>(
 async fn read_back<S: AdmissionCommit>(
     store: &S,
     admission: &AgentAdmission,
-    receipt: AdmissionReceipt<S::Publication>,
+    receipt: AdmissionReceipt,
     at: Option<Timestamp>,
     commit_error: String,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
@@ -255,7 +253,7 @@ pub async fn reconcile_existing<S: AdmissionCommit>(
 pub async fn reconcile_reused<S: AdmissionCommit>(
     store: &S,
     admission: &AgentAdmission,
-    receipt: Box<ReusedReceipt<S::Publication>>,
+    receipt: Box<ReusedReceipt>,
     at: Option<Timestamp>,
 ) -> Result<AgentAdmissionResult, SandboxStoreError> {
     let read = reused_admission_reader(store.clone(), admission.clone(), receipt, at)?;

@@ -12,7 +12,8 @@ use crate::agent_log_segments::{
 
 #[derive(Clone)]
 pub struct Recorded {
-    database: String,
+    /// The database that holds the publication. In another one it never matches.
+    pub database: String,
     pub operation: PublicationIdentity,
     pub publication: Publication,
     pub next: Agent,

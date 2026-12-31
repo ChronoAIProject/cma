@@ -1204,6 +1204,8 @@ mod agent_log_transcript_header;
 #[path = "boundary/recovery_carrier_shape.rs"]
 mod recovery_carrier_shape;
 
+#[path = "boundary/recorded_publication.rs"]
+mod recorded_publication;
 #[path = "boundary/recovery_accepted_authority.rs"]
 mod recovery_accepted_authority;
 #[path = "boundary/recovery_admission.rs"]

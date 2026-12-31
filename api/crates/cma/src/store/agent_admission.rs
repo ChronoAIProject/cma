@@ -3,7 +3,6 @@
 use std::future::Future;
 
 use cma_core_store::agent_admission::commit::{admit_agent, AdmissionCommit, AdmissionOptions};
-use cma_core_store::agent_log_segments::writer_commit::Recorded;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
@@ -39,8 +38,6 @@ pub(in crate::store) use cma_core_store::agent_admission_errors::ApplyError;
 mod errors;
 
 impl AdmissionCommit for MongoSandboxStore {
-    type Publication = Recorded;
-
     fn apply<'a>(
         &'a self,
         admission: &'a AgentAdmission,

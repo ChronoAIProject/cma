@@ -4,7 +4,7 @@ use super::{
     agent_admission::request,
     control_lineage::parents,
     mongo_peer::{found, Peer},
-    retained_decisions,
+    recorded_publication, retained_decisions,
 };
 use cma_core_store::{
     agent_admission::{
@@ -15,9 +15,8 @@ use cma_core_store::{
     agent_admission_errors::{helper_error::HelperError, rules::StepError},
     agent_admission_replay_source::{ReplayRead, ReplaySourcePlan, ReplaySourcePort},
     agent_log_segments::{
-        log_store::{agent_database, SegmentLogStore},
-        startup_failure::claim::StartupCommandWitness,
-        TransactionLogError,
+        log_store::agent_database, startup_failure::claim::StartupCommandWitness,
+        writer_commit::Recorded, TransactionLogError, PUBLICATIONS,
     },
     guarded::GuardedWriteError,
     sandbox_storage::event_records::event_document,
@@ -240,12 +239,29 @@ impl Rows {
 
     pub(super) fn answer(&self, command: &Document) -> Option<Document> {
         let collection = command.get_str("find").ok()?;
-        let id = command.get_document("filter").unwrap().get("_id");
-        let rows = self
-            .0
-            .iter()
-            .filter(|(name, row)| *name == collection && (id.is_none() || row.get("_id") == id));
-        found(command, rows.map(|(_, row)| row.clone()).collect())
+        let filter = command.get_document("filter").unwrap();
+        let matching = self.0.iter().filter(|(name, row)| {
+            let id = filter.get("_id");
+            let key = filter.get("creation_key").zip(row.get("creation_key"));
+            *name == collection
+                && (id.is_none() || row.get("_id") == id)
+                && key.is_none_or(|(asked, stored)| asked == stored)
+                && (collection != "agent_log" || at_position(filter, row))
+        });
+        found(command, matching.map(|(_, row)| row.clone()).collect())
+    }
+}
+
+/// Whether a read of the segmented log asks for this row. A probe for a damaged key finds none.
+fn at_position(filter: &Document, row: &Document) -> bool {
+    let seq = row.get_i64("seq").unwrap();
+    match filter.get("seq") {
+        Some(Bson::Int64(position)) => *position == seq,
+        Some(Bson::Document(range)) => {
+            let bound = |name| range.get_i64(name).unwrap();
+            (bound("$gte")..=bound("$lte")).contains(&seq)
+        }
+        _ => false,
     }
 }
 
@@ -866,7 +882,11 @@ fn every_receipt_reports_its_own_creation() {
         (
             AdmissionReceipt::Reused(Box::new(ReusedReceipt {
                 creation: creation("agt_reused"),
-                recorded: "publication",
+                recorded: recorded_publication::recorded(
+                    &creation("agt_reused").agent,
+                    "reuse",
+                    &[],
+                ),
             })),
             "existing",
             "agt_reused",
@@ -930,24 +950,14 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
     }
 }
 
-/// A publication that stands when the peer knows it.
-pub(super) struct Known;
-
-impl ReusePublication for Known {
-    async fn stands<S: SegmentLogStore>(
-        &self,
-        store: &S,
-        session: &mut ClientSession,
-    ) -> Result<bool, SandboxStoreError> {
-        let rows = agent_database(store).collection::<Document>("known_reuse");
-        let find = rows
-            .find_one(doc! {})
-            .read_concern(ReadConcern::snapshot())
-            .session(session);
-        let row = find.await;
-        let row = row.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(row.is_some())
-    }
+/// The rows of an Agent that this publication took over, with its segmented log.
+pub(super) fn reused(creation: &AgentCreation) -> (Recorded, Rows) {
+    let record = recorded_publication::recorded(&creation.agent, "reuse", &[]);
+    let mut rows = Rows::of(creation).without("agents").without("ordinary_log");
+    let agent = recorded_publication::agent_row(&creation.agent);
+    rows.0.push(("agents", agent));
+    rows.0.extend(recorded_publication::stored(&record));
+    (record, rows)
 }
 
 #[tokio::test]
@@ -958,8 +968,10 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
     };
     let admission = request();
     let creation = created(&admission);
-    let mut rows = Rows::of(&creation);
-    rows.0.push(("known_reuse", doc! {"_id": "publication"}));
+    let (record, rows) = reused(&creation);
+    // The replay looks for the key of the admission and finds another Agent.
+    let mut replaced = rows.clone();
+    replaced.row("agents").insert("creation_key", "another");
     let changes: [fn(&mut AgentCreation); 3] = [
         |other| other.agent.id.0 = "agt_other".into(),
         |other| other.worktree.id.0 = "wkt_other".into(),
@@ -972,8 +984,8 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
     let mut cases = vec![
         (rows.clone(), creation.clone(), Ok(creation.clone())),
         (rows.clone(), later.clone(), Ok(later)),
-        (rows.without("known_reuse"), creation.clone(), unresolved()),
-        (rows.without("agents"), creation.clone(), unresolved()),
+        (rows.without(PUBLICATIONS), creation.clone(), unresolved()),
+        (replaced, creation.clone(), unresolved()),
     ];
     for change in changes {
         let mut other = creation.clone();
@@ -981,12 +993,12 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
         cases.push((rows.clone(), other, Err(SandboxStoreError::Conflict)));
     }
     for (rows, selected, answer) in cases {
-        let published = rows.0.iter().any(|(name, _)| *name == "known_reuse");
+        let published = rows.0.iter().any(|(name, _)| *name == PUBLICATIONS);
         let peer = rows.peer().await;
         let read = |at| {
             let receipt = Box::new(ReusedReceipt {
                 creation: selected.clone(),
-                recorded: Known,
+                recorded: record.clone(),
             });
             reused_admission_reader(PeerLog::new(&peer), admission.clone(), receipt, at)
         };
@@ -996,7 +1008,7 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
         assert_eq!(read(Some(time)).ok().unwrap().await, answer);
         let commands = peer.sent();
         assert!(read_at(&commands, time));
-        assert_eq!(collections(&commands)[0], "known_reuse");
+        assert_eq!(collections(&commands)[0], PUBLICATIONS);
         // Without its publication the admission is not replayed at all.
         assert_eq!(commands.len() > 1, published);
     }
