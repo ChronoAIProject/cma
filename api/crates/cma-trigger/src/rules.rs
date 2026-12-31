@@ -2629,6 +2629,75 @@ pub struct GuildTicketWait {
     pub until: u64,
 }
 
+// Rule — An answer is owed while one of the waited requests has none, and the workspace let the ticket go on only when it has every one of those requests on record.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_wait_result(requests, kept, now, until, r)))]
+pub fn guild_ticket_wait(
+    requests: &[(&str, bool)],
+    kept: &[&str],
+    now: u64,
+    until: u64,
+) -> GuildTicketWait {
+    let (mut owed, mut let_go) = (false, !requests.is_empty());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= requests.len(),
+        owed == (exists|k:int| 0 <= k < i && (#[trigger] requests@[k]).1),
+        let_go == (requests@.len() > 0 && forall|k:int| 0 <= k < i ==> guild_request_kept(kept@, (#[trigger] requests@[k]).0@)),
+        decreases requests.len() - i,
+    ))]
+    while i < requests.len() {
+        let (id, undecided) = requests[i];
+        let mut found = false;
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            i < requests.len(), j <= kept.len(), id@ == requests@[i as int].0@,
+            found == (exists|k:int| 0 <= k < j && (#[trigger] kept@[k])@ == id@),
+            decreases kept.len() - j,
+        ))]
+        while j < kept.len() {
+            if kept[j] == id {
+                found = true;
+            }
+            j += 1;
+        }
+        proof! {
+            assert(found == guild_request_kept(kept@, requests@[i as int].0@));
+        }
+        owed = owed || undecided;
+        let_go = let_go && found;
+        i += 1;
+    }
+    GuildTicketWait {
+        owed,
+        let_go,
+        now,
+        until,
+    }
+}
+
+// Rule — A wait for access ends the longest wait after the first of its requests was made, however often it begins, and without a request there is no such time.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_until_result(asked, longest, r)))]
+pub fn guild_access_until(asked: &[u64], longest: u64) -> Option<u64> {
+    if asked.is_empty() {
+        return None;
+    }
+    let mut first = asked[0];
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < asked.len(), 1 <= i <= asked.len(),
+        exists|k:int| 0 <= k < i && #[trigger] asked@[k] == first,
+        forall|k:int| 0 <= k < i ==> first <= #[trigger] asked@[k],
+        decreases asked.len() - i,
+    ))]
+    while i < asked.len() {
+        if asked[i] < first {
+            first = asked[i];
+        }
+        i += 1;
+    }
+    Some(first.saturating_add(longest))
+}
+
 // Rule — A ticket waits for access while an answer about it is owed, no person let the ticket go on without it and its longest wait is not over, after that it waits for the answer to its open question, and only without either is it given to its Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_need_result(wait, question, r)))]
 pub fn guild_ticket_need(wait: Option<GuildTicketWait>, question: bool) -> GuildTicketNeed {

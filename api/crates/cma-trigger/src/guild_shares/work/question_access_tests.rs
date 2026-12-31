@@ -333,6 +333,8 @@ async fn work_given_again_before_the_decision_is_not_started() {
         let paused = format!("pause {REQUEST} - {why}");
         assert_eq!(world.desk.heard(), ["take", &paused]);
         assert_eq!(world.launches.commands.lock().unwrap().len(), 1);
+        let ends = t0() + ACCESS_WAIT_SECONDS;
+        assert_eq!(world.waits.ends(), [ends; 2]);
         // It keeps waiting, for as long as nobody decides.
         for _ in 0..10 {
             pass(&world, 60);
@@ -400,4 +402,106 @@ async fn work_that_was_not_started_stops_waiting_when_its_permission_ends() {
     let why = ending::said("grant_ended");
     assert_eq!(world.desk.heard(), [format!("resume {ITEM} run_two {why}")]);
     assert_eq!(world.waits.waiting().len(), 1);
+}
+
+/// Gives the work again as `run`, with `kept` on record in the workspace.
+async fn given_with(world: &World, run: &str, kept: &[&str]) -> usize {
+    let mut next = task();
+    next.earlier = vec![RUN.into()];
+    next.waited_for = kept.iter().map(|id| (*id).to_owned()).collect();
+    world.desk.takes(GuildTakeAnswer::Taken {
+        hold: GuildRunHold {
+            run_id: run.into(),
+            fence: 8,
+        },
+        task: Box::new(next),
+    });
+    world.offer().await.unwrap();
+    world.round().await.started
+}
+
+/// The longest wait counts from the first request, however often the work
+/// is given back before a decision.
+#[tokio::test]
+async fn waiting_again_adds_no_time_to_the_longest_wait() {
+    let world = lost_the_wait(false).await;
+    for run in ["run_two", "run_three", "run_four"] {
+        world.desk.ends(GuildEndAnswer::Later(None));
+        assert_eq!(given_with(&world, run, &[]).await, 0);
+        pass(&world, HOLD_SECONDS);
+        world.round().await;
+        pass(&world, 86_400);
+    }
+    let ends = t0() + ACCESS_WAIT_SECONDS;
+    assert_eq!(world.waits.ends(), [ends; 4]);
+    world.desk.heard();
+    pass(&world, ends - 1 - world.now());
+    world.round().await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    pass(&world, 11);
+    world.round().await;
+    let heard = world.desk.heard();
+    assert_eq!(heard.len(), 4, "{heard:?}");
+    let said = ending::said("access_unanswered");
+    assert!(heard.iter().all(|one| one.ends_with(&said)), "{heard:?}");
+    assert!(world.waits.waiting().is_empty());
+    assert_eq!(given_with(&world, "run_five", &[REQUEST]).await, 1);
+    let commands = world.launches.commands.lock().unwrap();
+    assert_eq!(commands.len(), 2);
+    assert!(commands[1].1.contains("has no answer from its owner"));
+}
+
+/// Where waiting is off, work that never waited needs no record of waits,
+/// also when it was tried before.
+#[tokio::test]
+async fn work_that_never_waited_starts_without_the_record_of_waits_when_it_is_off() {
+    for (begin, kept, starts) in [(false, &[][..], 1), (false, &[REQUEST], 0), (true, &[], 0)] {
+        let world = World::new();
+        world.begin.store(begin, Ordering::Relaxed);
+        world.waits.set_down(true);
+        *world.access.down.lock().unwrap() = kept.is_empty();
+        assert_eq!(given_with(&world, "run_two", kept).await, starts);
+        let commands = world.launches.commands.lock().unwrap().len();
+        assert_eq!(commands, starts, "{begin} {kept:?}");
+    }
+}
+
+/// Of two requests one is decided. The work waits for the other, unless a
+/// person let it go on with both on record.
+#[tokio::test]
+async fn work_waits_until_the_last_of_its_requests_is_decided() {
+    const OTHER: &str = "aar_2";
+    for (first, second) in [(REQUEST, OTHER), (OTHER, REQUEST)] {
+        for (kept, starts) in [
+            (&[][..], 0),
+            (&[REQUEST][..], 0),
+            (&[OTHER][..], 0),
+            (&[OTHER, REQUEST][..], 1),
+        ] {
+            let world = World::working().await;
+            world.access.asks(REQUEST, Open, false);
+            world.access.asks(OTHER, Open, false);
+            world.finished();
+            world.desk.ends(GuildEndAnswer::Later(None));
+            pass(&world, 5);
+            world.round().await;
+            world.access.asks(first, Granted, false);
+            pass(&world, HOLD_SECONDS);
+            world.round().await;
+            assert_eq!(world.waits.waiting()[0].requests.len(), 2);
+            world.desk.heard();
+            let started = given_with(&world, "run_two", kept).await;
+            assert_eq!(started, starts, "{first} {kept:?}");
+            if starts == 1 {
+                continue;
+            }
+            // The last decision lets it go on.
+            world.access.asks(second, Denied, false);
+            pass(&world, 10);
+            world.round().await;
+            assert!(world.waits.waiting().is_empty());
+            let both = [REQUEST, OTHER];
+            assert_eq!(given_with(&world, "run_three", &both).await, 1);
+        }
+    }
 }

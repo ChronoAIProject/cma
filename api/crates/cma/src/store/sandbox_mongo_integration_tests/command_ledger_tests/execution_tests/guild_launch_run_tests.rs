@@ -10,10 +10,10 @@ use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::executi
 };
 use cma_core_store::agent_access_requests::request_id;
 use cma_trigger::guild_shares::work::{
-    GuildAccessWaits, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOffered, GuildOpenWork,
-    GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunner, GuildScreen, GuildTakeAnswer,
-    GuildTask, GuildTokens, GuildWait, GuildWaitOpening, GuildWaitStore as _, GuildWorkDesk,
-    StoredTurns,
+    GuildAccessRequests as _, GuildAccessWaits, GuildEndAnswer, GuildEnding, GuildKeepAnswer,
+    GuildOffered, GuildOpenWork, GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunner,
+    GuildScreen, GuildTakeAnswer, GuildTask, GuildTokens, GuildWait, GuildWaitOpening,
+    GuildWaitStore as _, GuildWorkDesk, StoredTurns, ACCESS_WAIT_SECONDS,
 };
 use layer2_core::sandbox::{agent_access_tool::AgentAccessProposal, AgentLogKind};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUsage, SessionUpdate};
@@ -420,7 +420,9 @@ async fn work_a_person_let_go_on_gives_its_agent_no_service() {
         run_id: RUN.into(),
         requests: vec![id.clone()],
     };
-    store.guild_waits().open(&opening).await.unwrap();
+    let asked = store.standing(&world.share.share_id, std::slice::from_ref(&id));
+    let until = asked.await.unwrap()[0].asked_at + ACCESS_WAIT_SECONDS;
+    store.guild_waits().open(&opening, until).await.unwrap();
     let services = |parent: Sandbox| (parent.credential.effective_reaches(), parent.credential);
     let had = services(world.parent_now().await);
     let share = &world.share.share_id;
@@ -443,6 +445,9 @@ async fn work_a_person_let_go_on_gives_its_agent_no_service() {
     }
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[1], "waiting_for_access");
+    // Waited for again, the request adds no time to the longest wait.
+    let again = store.guild_waits().of(share, &["run_2".to_owned()]).await;
+    assert_eq!(again.unwrap().unwrap().until, until);
     assert_eq!(world.held().await, None);
     assert_eq!(world.commands().await, 0);
 

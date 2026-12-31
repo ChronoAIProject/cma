@@ -153,6 +153,8 @@ impl GuildRunner {
         // An answer that comes first starts nothing while the work waits
         // for access: the workspace keeps it for the next turn.
         let access = self.waits_for_access(run, outcome).await?;
+        // The turn made its requests while it ran, so the longest wait for
+        // them is not over, and no person can have let the work go on yet.
         let begins = GuildTicketWait {
             owed: access.is_some(),
             let_go: false,

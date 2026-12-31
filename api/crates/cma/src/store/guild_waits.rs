@@ -12,7 +12,7 @@ use cma_trigger::guild_shares::{
     launch::GuildLaunchUse,
     work::{
         work_event_text, GuildAccessAsked, GuildAccessRequests, GuildAccessStanding, GuildWait,
-        GuildWaitOpening, GuildWaitStore, ACCESS_WAIT_SECONDS, WAIT_CLAIM_SECONDS,
+        GuildWaitOpening, GuildWaitStore, WAIT_CLAIM_SECONDS,
     },
     GuildShareError, GuildShareId, GuildShareStore,
 };
@@ -93,19 +93,16 @@ impl Record {
     }
 }
 
-/// A new wait. This process's clock is near enough for a time so far off.
-/// It has no `expire_at`, at which held work is removed: nothing but this
-/// record makes the workspace let the work go on.
-fn opened(work: &GuildWaitOpening, now: DateTime) -> Result<Document, GuildShareError> {
-    let now = seconds(now).ok_or(GuildShareError::Unavailable)?;
+/// A new wait, over at `until`. It has no `expire_at`, at which held work
+/// is removed: nothing but this record makes the workspace let the work
+/// go on.
+fn opened(work: &GuildWaitOpening, until: u64) -> Document {
     let at_once = DateTime::from_millis(0);
-    Ok(
-        doc! {"document_schema_version":SCHEMA_VERSION,"phase":WAITING,
-        "share_id":work.share_id.as_str(),"guild_workspace_id":&work.guild_workspace_id,
-        "agent_ref":&work.agent_ref,"work_item_id":&work.work_item_id,"run_id":&work.run_id,
-        "requests":&work.requests,"until":at(now + ACCESS_WAIT_SECONDS),"refusals":0_i64,
-        "claim":FIRST_CLAIM,"due_at":at_once,"lease_until":at_once},
-    )
+    doc! {"document_schema_version":SCHEMA_VERSION,"phase":WAITING,
+    "share_id":work.share_id.as_str(),"guild_workspace_id":&work.guild_workspace_id,
+    "agent_ref":&work.agent_ref,"work_item_id":&work.work_item_id,"run_id":&work.run_id,
+    "requests":&work.requests,"until":at(until),"refusals":0_i64,
+    "claim":FIRST_CLAIM,"due_at":at_once,"lease_until":at_once}
 }
 
 fn held(claimed: &GuildWait) -> Result<Document, GuildShareError> {
@@ -127,14 +124,14 @@ impl MongoGuildWaitStore {
 
 #[async_trait::async_trait]
 impl GuildWaitStore for MongoGuildWaitStore {
-    async fn open(&self, work: &GuildWaitOpening) -> Result<(), GuildShareError> {
+    async fn open(&self, work: &GuildWaitOpening, until: u64) -> Result<(), GuildShareError> {
         if !work_event_text(&work.run_id) || !guild_access_named(work.requests.len()) {
             return Err(GuildShareError::Unavailable);
         }
         self.rows
             .update_one(
                 doc! {"_id":id(&work.run_id)},
-                doc! {"$setOnInsert":opened(work, DateTime::now())?},
+                doc! {"$setOnInsert":opened(work, until)},
             )
             .upsert(true)
             .await
@@ -225,7 +222,8 @@ impl GuildWaitStore for MongoGuildWaitStore {
 /// How `record` stands for work, and whether the turn that began at
 /// `turn` was told. Only an approval is ever told to a running turn, and
 /// the record names the turn it was told to.
-fn standing(record: AgentAccessRecord, turn: Option<u64>) -> GuildAccessAsked {
+fn standing(record: AgentAccessRecord, turn: Option<u64>) -> Option<GuildAccessAsked> {
+    let asked_at = seconds_from_rfc3339(&record.created_at)?;
     let standing = match record.phase {
         AgentAccessPhase::Succeeded => GuildAccessStanding::Granted,
         AgentAccessPhase::Denied => GuildAccessStanding::Denied,
@@ -239,12 +237,13 @@ fn standing(record: AgentAccessRecord, turn: Option<u64>) -> GuildAccessAsked {
     };
     let steered = record.progress.notification_intent.as_ref();
     let steered = steered.and_then(|intent| intent.target_turn);
-    GuildAccessAsked {
+    Some(GuildAccessAsked {
+        asked_at,
         told: guild_access_told(record.phase == AgentAccessPhase::Succeeded, steered, turn),
         id: record.id,
         services: record.proposal.services,
         standing,
-    }
+    })
 }
 
 /// Whether the turn that began at `turn`, for work admitted and settled
@@ -315,7 +314,8 @@ impl GuildAccessRequests for MongoSandboxStore {
             let settled = used.settled_at.as_deref().unwrap_or(&record.created_at);
             let times = (used.admitted_at.as_str(), settled);
             if made_by(&record, turn, times).ok_or(GuildShareError::Unavailable)? {
-                asked.push(standing(record, Some(turn)));
+                let one = standing(record, Some(turn));
+                asked.push(one.ok_or(GuildShareError::Unavailable)?);
             }
         }
         Ok(asked)
@@ -334,7 +334,10 @@ impl GuildAccessRequests for MongoSandboxStore {
         };
         let only = doc! {"_id":{"$in":requests}};
         let records = self.access_records(&share.current_agent_id, only).await?;
-        Ok(records.into_iter().map(|one| standing(one, None)).collect())
+        let asked = records.into_iter().map(|one| standing(one, None));
+        asked
+            .collect::<Option<_>>()
+            .ok_or(GuildShareError::Unavailable)
     }
 }
 

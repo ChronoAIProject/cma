@@ -1286,6 +1286,35 @@ pub fn check_guild_access_step() {
     assert(expired is Resume);
 }
 
+pub fn check_guild_ticket_wait() {
+    let two: &[(&str, bool)] = &[("aar_1", false), ("aar_2", true)];
+    let one: &[&str] = &["aar_1"];
+    assert("aar_1"@ != "aar_2"@) by(compute);
+    assert(!guild_request_kept(one@, two@[1].0@));
+    let half = guild_ticket_wait(two, one, 9, 10);
+    assert(!half.let_go); // checks guild_ticket_wait_result with check_guild_ticket_wait in guild_ticket_is_let_go_only_with_every_request
+    assert(two@[1].1);
+    assert(half.owed);
+    let all: &[&str] = &["aar_2", "aar_1"];
+    assert(all@[1]@ == two@[0].0@ && all@[0]@ == two@[1].0@);
+    assert forall|i: int| 0 <= i < two@.len() implies guild_request_kept(all@, (#[trigger] two@[i]).0@) by {
+        assert(i == 0 || i == 1);
+    }
+    let whole = guild_ticket_wait(two, all, 9, 10);
+    assert(whole.let_go && whole.owed);
+    let none = guild_ticket_wait(&[], all, 9, 10);
+    assert(!none.owed && !none.let_go && none.now == 9 && none.until == 10);
+}
+
+pub fn check_guild_access_until() {
+    let asked: &[u64] = &[50, 20, 70];
+    assert(asked@[1] == 20);
+    let until = guild_access_until(asked, 100);
+    assert(until == Some(120u64)); // checks guild_access_until_result with check_guild_access_until in guild_wait_counts_from_its_first_request
+    let nothing = guild_access_until(&[], 100);
+    assert(nothing is None);
+}
+
 pub fn check_guild_ticket_need() {
     let waiting = GuildTicketWait { owed: true, let_go: false, now: 9, until: 10 };
     let both = guild_ticket_need(Some(waiting), true);

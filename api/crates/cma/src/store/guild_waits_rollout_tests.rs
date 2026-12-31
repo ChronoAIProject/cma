@@ -95,7 +95,7 @@ fn a_process_from_before_waits_reads_neither_a_wait_nor_work_given_up_for_one() 
         run_id: "run_one".into(),
         requests: requests.clone(),
     };
-    let mut wait = opened(&work, DateTime::now()).unwrap();
+    let mut wait = opened(&work, 1_800_000_000);
     wait.insert("_id", id(&work.run_id));
     assert!(!read_before(&wait));
     // Even one that had every field of held work.

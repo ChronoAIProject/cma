@@ -19,14 +19,14 @@ use crate::{
             task_parts::clipped,
             waits::{
                 GuildAccessAsked, GuildAccessStanding, GuildResumeAnswer, GuildWait,
-                GuildWaitOpening, MAX_WAITED_REQUESTS,
+                GuildWaitOpening, ACCESS_WAIT_SECONDS, MAX_WAITED_REQUESTS,
             },
         },
         GuildShareError,
     },
     rules::{
-        guild_access_settled, guild_access_step, guild_ticket_need, GuildAccessStep,
-        GuildAccessWait, GuildResumeStanding, GuildTicketNeed, GuildTicketWait,
+        guild_access_settled, guild_access_step, guild_access_until, guild_ticket_need,
+        guild_ticket_wait, GuildAccessStep, GuildAccessWait, GuildResumeStanding, GuildTicketNeed,
     },
 };
 use std::time::Duration;
@@ -101,9 +101,10 @@ impl GuildRunner {
         Ok(Some(GuildRunEnd::WaitingForAccess { requests }))
     }
 
-    /// Writes down what the work waits for, as it was decided. Written
-    /// again it changes nothing, and one that was over by then is over
-    /// again at the next look.
+    /// Writes down what the work waits for, as it was decided, and until
+    /// when: that counts from the first of the requests, so waiting for
+    /// them again adds no time. Written again it changes nothing, and one
+    /// that was over by then is over again at the next look.
     pub(super) async fn begins_wait(
         &self,
         run: &GuildRun,
@@ -118,7 +119,11 @@ impl GuildRunner {
             run_id: hold.run_id.clone(),
             requests: requests.to_vec(),
         };
-        self.access.waits.open(&work).await
+        let asked = self.access.requests.standing(&run.share_id, requests);
+        let times: Vec<u64> = asked.await?.iter().map(|one| one.asked_at).collect();
+        // No answer can come to requests that are not on record any more.
+        let until = guild_access_until(&times, ACCESS_WAIT_SECONDS).unwrap_or(run.now);
+        self.access.waits.open(&work, until).await
     }
 
     /// What the Agent is told about access, in this service's own words:
@@ -243,7 +248,7 @@ impl GuildRunner {
 /// Agent can have it. The workspace keeps the requests of a wait it was
 /// told of. It gives such work only when that wait has ended there, which
 /// a person can do too.
-// formal: core — Project the stored wait, its requests and the open question into the exact decision and name what is waited for. | rules::guild_ticket_need
+// formal: core — Project the stored wait, its requests and the open question into the exact decision and name what is waited for. | rules::guild_ticket_wait, rules::guild_ticket_need
 pub(super) fn still_waits(
     task: &GuildTask,
     wait: Option<&GuildWait>,
@@ -251,14 +256,10 @@ pub(super) fn still_waits(
 ) -> Option<GuildRunEnd> {
     let requests = wait.map(|wait| wait.work.requests.as_slice());
     let requests = requests.unwrap_or_default();
-    // The workspace has the wait on record and gives the work all the same:
-    // a person there let it go on.
-    let access = wait.map(|wait| GuildTicketWait {
-        owed: asked.iter().any(GuildAccessAsked::open),
-        let_go: requests.iter().all(|id| task.waited_for.contains(id)),
-        now: wait.now,
-        until: wait.until,
-    });
+    let open = |id: &String| asked.iter().any(|one| one.id == *id && one.open());
+    let named: Vec<_> = requests.iter().map(|id| (id.as_str(), open(id))).collect();
+    let kept: Vec<_> = task.waited_for.iter().map(String::as_str).collect();
+    let access = wait.map(|wait| guild_ticket_wait(&named, &kept, wait.now, wait.until));
     let question = task.open_question.as_ref();
     match (guild_ticket_need(access, question.is_some()), question) {
         (GuildTicketNeed::Access, _) => Some(GuildRunEnd::WaitingForAccess {

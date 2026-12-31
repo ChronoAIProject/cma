@@ -436,8 +436,12 @@ impl GuildRunner {
         };
         // Given again, the work is not started while it still waits: by
         // this side's own record of the wait, and by its open question.
+        // Where waiting is off, that record is read only for work that the
+        // workspace says has waited, and other work does not depend on it.
         let share = &run.share_id;
-        let Ok(wait) = self.access.waits.of(share, &task.earlier).await else {
+        let waits = self.access.begin || !task.waited_for.is_empty();
+        let earlier: &[String] = if waits { &task.earlier } else { &[] };
+        let Ok(wait) = self.access.waits.of(share, earlier).await else {
             return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
         };
         let requests: &[String] = wait.as_ref().map_or(&[], |wait| &wait.work.requests);

@@ -590,6 +590,7 @@ impl Access {
             services: vec!["api-github".into()],
             standing,
             told,
+            asked_at: t0(),
         });
     }
 
@@ -613,6 +614,9 @@ impl GuildAccessRequests for Access {
         _: &GuildShareId,
         requests: &[String],
     ) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut asked = self.read()?;
         asked.retain(|one| requests.contains(&one.id));
         Ok(asked)
