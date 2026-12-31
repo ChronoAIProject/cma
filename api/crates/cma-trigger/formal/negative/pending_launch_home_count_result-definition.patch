@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules_spec.rs
++++ b/src/launch_home_transfer_rules_spec.rs
+@@ -53,3 +53,3 @@
+     &&& decoded is Ok ==> result == Ok(decoded->Ok_0)
+-    &&& (result == Err(refusal)) == (decoded is Err)
++    &&& result == Err(refusal) ==> decoded is Err
+ }

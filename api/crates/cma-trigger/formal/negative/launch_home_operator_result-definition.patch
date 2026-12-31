@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules_spec.rs
++++ b/src/launch_home_transfer_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result == (reservation is Reused)
++    !(reservation is Reserved) ==> result == (reservation is Reused)
+ }

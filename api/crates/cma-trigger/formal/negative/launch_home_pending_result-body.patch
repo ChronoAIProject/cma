@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules.rs
++++ b/src/launch_home_transfer_rules.rs
+@@ -24,3 +24,3 @@
+     pub fn counts_pending(&self) -> bool {
+-        !matches!(self, Self::Legacy)
++        matches!(self, Self::Legacy)
+     }

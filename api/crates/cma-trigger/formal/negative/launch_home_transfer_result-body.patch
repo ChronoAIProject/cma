@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules.rs
++++ b/src/launch_home_transfer_rules.rs
+@@ -68,3 +68,3 @@
+             state: "reused",
+-            decrement: false,
++            decrement: true,
+         }),

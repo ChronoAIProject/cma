@@ -1,7 +1,61 @@
 //! All owners contend on one transaction fence before consuming global capacity.
 use super::*;
 
-mod launches;
+mod launches {
+    use super::*;
+    use cma_trigger::launch_home_transfer::{self, TransferError};
+    use crate::store::launch_home_capacity::{pending_homes, receipt_key};
+
+    pub(super) type Reservation =
+        cma_trigger::launch_home_transfer_rules::LaunchHomeReservation<String>;
+
+    pub(super) async fn read(
+        store: &MongoSandboxStore,
+        admission: &SandboxAdmission,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<Reservation, AdmissionError> {
+        launch_home_transfer::read(
+            &store.sandbox_admissions,
+            &admission.sandbox.origin,
+            &admission.sandbox.owner,
+            DOCUMENT_SCHEMA_VERSION,
+            receipt_key,
+            session,
+        ).await.map_err(admission_error)
+    }
+
+    pub(super) async fn complete(
+        store: &MongoSandboxStore,
+        admission: &SandboxAdmission,
+        reservation: &Reservation,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<(), AdmissionError> {
+        launch_home_transfer::complete(
+            &store.sandbox_admissions,
+            &admission.sandbox.owner,
+            &admission.sandbox.id,
+            reservation,
+            DOCUMENT_SCHEMA_VERSION,
+            receipt_key,
+            session,
+        ).await.map_err(admission_error)
+    }
+
+    pub(super) async fn pending(
+        store: &MongoSandboxStore,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<u64, AdmissionError> {
+        launch_home_transfer::pending(&store.sandbox_admissions, pending_homes, session)
+            .await.map_err(admission_error)
+    }
+
+    fn admission_error(error: TransferError) -> AdmissionError {
+        match error {
+            TransferError::Domain(error) => AdmissionError::Domain(error),
+            TransferError::Driver(error) => AdmissionError::Driver(error),
+        }
+    }
+}
 
 impl MongoSandboxStore {
     /// Zero leaves operator policy as the only retained-home ceiling. Enable a

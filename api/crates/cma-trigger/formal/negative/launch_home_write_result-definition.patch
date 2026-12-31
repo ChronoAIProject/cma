@@ -1,0 +1,9 @@
+--- a/src/launch_home_transfer_rules_spec.rs
++++ b/src/launch_home_transfer_rules_spec.rs
+@@ -46,4 +46,4 @@
+ pub open spec fn launch_home_write_result<E>(matched: u64, refusal: E, result: Result<(), E>) -> bool {
+-    &&& (result == Ok(())) == (matched == 1)
+-    &&& (result == Err(refusal)) == (matched != 1)
++    &&& matched != 2 ==> (result == Ok(())) == (matched == 1)
++    &&& matched != 2 ==> (result == Err(refusal)) == (matched != 1)
+ }

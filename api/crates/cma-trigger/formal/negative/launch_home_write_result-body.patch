@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules.rs
++++ b/src/launch_home_transfer_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn require_launch_home_write<E>(matched: u64, refusal: E) -> Result<(), E> {
+-    if matched == 1 {
++    if matched == 1 || matched == 2 {
+         Ok(())

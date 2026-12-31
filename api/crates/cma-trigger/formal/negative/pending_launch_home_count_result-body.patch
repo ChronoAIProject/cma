@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules.rs
++++ b/src/launch_home_transfer_rules.rs
+@@ -87,3 +87,3 @@
+     match decoded {
+-        Ok(count) => Ok(count),
++        Ok(_) => Ok(0),
+         Err(_) => Err(refusal),

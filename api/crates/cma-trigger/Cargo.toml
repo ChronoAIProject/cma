@@ -2417,6 +2417,38 @@ items = [
     "agent_admission_protocol_rules::selected_trigger_launch",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Transfer a retained Launch Home receipt within the Sandbox admission transaction."
+items = [
+    "launch_home_transfer",
+    "launch_home_transfer::TransferError",
+    "launch_home_transfer::TransferError::Domain",
+    "launch_home_transfer::TransferError::Domain::0",
+    "launch_home_transfer::TransferError::Driver",
+    "launch_home_transfer::TransferError::Driver::0",
+    "launch_home_transfer::read",
+    "launch_home_transfer::complete",
+    "launch_home_transfer::pending",
+    "launch_home_transfer_rules",
+    "launch_home_transfer_rules::LaunchHomeReservation",
+    "launch_home_transfer_rules::LaunchHomeReservation::Legacy",
+    "launch_home_transfer_rules::LaunchHomeReservation::Reserved",
+    "launch_home_transfer_rules::LaunchHomeReservation::Reserved::0",
+    "launch_home_transfer_rules::LaunchHomeReservation::Reused",
+    "launch_home_transfer_rules::LaunchHomeReservation::Reused::0",
+    "launch_home_transfer_rules::LaunchHomeReservation::checks_operator",
+    "launch_home_transfer_rules::LaunchHomeReservation::counts_pending",
+    "launch_home_transfer_rules::LaunchHomeTransfer",
+    "launch_home_transfer_rules::LaunchHomeTransfer::launch",
+    "launch_home_transfer_rules::LaunchHomeTransfer::state",
+    "launch_home_transfer_rules::LaunchHomeTransfer::decrement",
+    "launch_home_transfer_rules::classify_launch_home",
+    "launch_home_transfer_rules::launch_home_transfer",
+    "launch_home_transfer_rules::pending_launch_home_count",
+    "launch_home_transfer_rules::require_launch_home_write",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."

@@ -1,0 +1,7 @@
+--- a/src/launch_home_transfer_rules.rs
++++ b/src/launch_home_transfer_rules.rs
+@@ -43,3 +43,3 @@
+ ) -> Option<LaunchHomeReservation<T>> {
+-    if recorded != Some(owner) {
++    if recorded.is_none() {
+         return None;

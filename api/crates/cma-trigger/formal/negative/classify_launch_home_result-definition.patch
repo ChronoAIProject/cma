@@ -1,0 +1,11 @@
+--- a/src/launch_home_transfer_rules_spec.rs
++++ b/src/launch_home_transfer_rules_spec.rs
+@@ -21,5 +21,5 @@
+     let reused = state is Some && state->0@ == "reused"@;
+-    &&& (result == Some(LaunchHomeReservation::Reserved(launch))) == (owns && reserved)
+-    &&& (result == Some(LaunchHomeReservation::Reused(launch))) == (owns && reused)
+-    &&& (result is None) == (!owns || (!reserved && !reused))
++    &&& owns ==> (result == Some(LaunchHomeReservation::Reserved(launch))) == reserved
++    &&& owns ==> (result == Some(LaunchHomeReservation::Reused(launch))) == reused
++    &&& owns ==> (result is None) == (!reserved && !reused)
+ }

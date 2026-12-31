@@ -1,108 +1,104 @@
 //! Transfer a fresh Launch's durable home reservation into its Sandbox row.
-use super::*;
 
-pub(super) enum Reservation {
-    Legacy,
-    Reserved(String),
-    Reused(String),
+use cma_kit_mongo::require_version;
+use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
+use layer2_core::{SandboxId, SubjectId};
+use mongodb::bson::{doc, Document};
+use mongodb::{ClientSession, Collection};
+
+use crate::launch_home_transfer_rules::{
+    classify_launch_home, launch_home_transfer, pending_launch_home_count,
+    require_launch_home_write, LaunchHomeReservation,
+};
+
+#[derive(Debug)]
+pub enum TransferError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
 }
 
-impl Reservation {
-    pub(super) fn checks_operator(&self) -> bool {
-        matches!(self, Self::Reused(_))
-    }
-
-    pub(super) fn counts_pending(&self) -> bool {
-        !matches!(self, Self::Legacy)
-    }
-}
-
-pub(super) async fn read(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-    session: &mut mongodb::ClientSession,
-) -> Result<Reservation, AdmissionError> {
-    let SandboxOrigin::Trigger { launch_id } = &admission.sandbox.origin else {
-        return Ok(Reservation::Legacy);
+// formal: blocked — Read the Launch receipt in the caller's MongoDB transaction | blocked | classify_launch_home | launch_home_rules_preserve_owner_and_transfer_order
+pub async fn read(
+    admissions: &Collection<Document>,
+    origin: &SandboxOrigin,
+    owner: &SubjectId,
+    schema_version: i64,
+    receipt_key: fn(&str) -> Document,
+    session: &mut ClientSession,
+) -> Result<LaunchHomeReservation<String>, TransferError> {
+    let SandboxOrigin::Trigger { launch_id } = origin else {
+        return Ok(LaunchHomeReservation::Legacy);
     };
-    let Some(row) = store
-        .sandbox_admissions
-        .find_one(key(launch_id))
+    let Some(row) = admissions
+        .find_one(receipt_key(launch_id))
         .session(session)
         .await
-        .map_err(AdmissionError::Driver)?
+        .map_err(TransferError::Driver)?
     else {
-        return Ok(Reservation::Legacy);
+        return Ok(LaunchHomeReservation::Legacy);
     };
-    super::super::super::sandbox_mongo::require_version(&row).map_err(|_| refused())?;
-    if row.get_str("owner").ok() != Some(admission.sandbox.owner.as_str()) {
-        return Err(refused());
-    }
-    match row.get_str("state").ok() {
-        Some("reserved") => Ok(Reservation::Reserved(launch_id.clone())),
-        Some("reused") => Ok(Reservation::Reused(launch_id.clone())),
-        // Exact Sandbox replay precedes this lookup. A consumed receipt without
-        // that Sandbox is inconsistent and must never authorize a second home.
-        _ => Err(refused()),
-    }
+    require_version(&row, schema_version).map_err(|_| refused())?;
+    // Exact Sandbox replay precedes this lookup. A consumed receipt without
+    // that Sandbox is inconsistent and must never authorize a second home.
+    classify_launch_home(
+        launch_id.clone(),
+        owner.as_str(),
+        row.get_str("owner").ok(),
+        row.get_str("state").ok(),
+    )
+    .ok_or_else(refused)
 }
 
-pub(super) async fn complete(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-    reservation: &Reservation,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), AdmissionError> {
-    let (launch, state) = match reservation {
-        Reservation::Legacy => return Ok(()),
-        Reservation::Reserved(launch) => (launch, "reserved"),
-        Reservation::Reused(launch) => (launch, "reused"),
+// formal: blocked — Update the MongoDB counter and receipt in the caller's transaction | blocked | launch_home_transfer and require_launch_home_write | launch_home_rules_preserve_owner_and_transfer_order
+pub async fn complete(
+    admissions: &Collection<Document>,
+    owner: &SubjectId,
+    sandbox: &SandboxId,
+    reservation: &LaunchHomeReservation<String>,
+    schema_version: i64,
+    receipt_key: fn(&str) -> Document,
+    session: &mut ClientSession,
+) -> Result<(), TransferError> {
+    let Some(transfer) = launch_home_transfer(reservation) else {
+        return Ok(());
     };
-    if state == "reserved" {
-        let decremented = store.sandbox_admissions.update_one(
+    if transfer.decrement {
+        let decremented = admissions.update_one(
             doc! {"_id": {"scope": "global_sandbox_capacity"}, "pending_launch_homes": {"$gte": 1_i64}},
             doc! {"$inc": {"pending_launch_homes": -1_i64}},
-        ).session(&mut *session).await.map_err(AdmissionError::Driver)?;
-        if decremented.matched_count != 1 {
-            return Err(refused());
-        }
+        ).session(&mut *session).await.map_err(TransferError::Driver)?;
+        require_launch_home_write(decremented.matched_count, refused())?;
     }
-    let mut filter = key(launch);
-    filter.insert("owner", admission.sandbox.owner.as_str());
-    filter.insert("state", state);
-    filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-    let completed = store
-        .sandbox_admissions
+    let mut filter = receipt_key(transfer.launch);
+    filter.insert("owner", owner.as_str());
+    filter.insert("state", transfer.state);
+    filter.insert("document_schema_version", schema_version);
+    let completed = admissions
         .update_one(
             filter,
-            doc! {"$set": {"state": "consumed", "sandbox_id": admission.sandbox.id.as_str()}},
+            doc! {"$set": {"state": "consumed", "sandbox_id": sandbox.as_str()}},
         )
         .session(session)
         .await
-        .map_err(AdmissionError::Driver)?;
-    if completed.matched_count != 1 {
-        return Err(refused());
-    }
-    Ok(())
+        .map_err(TransferError::Driver)?;
+    require_launch_home_write(completed.matched_count, refused())
 }
 
-pub(super) async fn pending(
-    store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
-) -> Result<u64, AdmissionError> {
-    let row = store
-        .sandbox_admissions
+// formal: blocked — Read the existing MongoDB capacity row in the same session | blocked | pending_launch_home_count | launch_home_rules_preserve_owner_and_transfer_order
+pub async fn pending<E>(
+    admissions: &Collection<Document>,
+    decode_pending: fn(Option<&Document>) -> Result<u64, E>,
+    session: &mut ClientSession,
+) -> Result<u64, TransferError> {
+    let row = admissions
         .find_one(doc! {"_id": {"scope": "global_sandbox_capacity"}})
         .session(session)
         .await
-        .map_err(AdmissionError::Driver)?;
-    super::super::super::launch_home_capacity::pending_homes(row.as_ref()).map_err(|_| refused())
+        .map_err(TransferError::Driver)?;
+    pending_launch_home_count(decode_pending(row.as_ref()), refused())
 }
 
-fn key(launch: &str) -> mongodb::bson::Document {
-    super::super::super::launch_home_capacity::receipt_key(launch)
-}
-
-fn refused() -> AdmissionError {
-    AdmissionError::Domain(SandboxStoreError::GlobalCapacityReached)
+// formal: no decision — Construct the existing capacity refusal.
+fn refused() -> TransferError {
+    TransferError::Domain(SandboxStoreError::GlobalCapacityReached)
 }
