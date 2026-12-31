@@ -86,13 +86,15 @@ pub open spec fn publication_descriptor_rule(
     observed: &PublicationDescriptor<'_>, expected: &PublicationDescriptor<'_>,
 ) -> bool {
     let sources_match = match (observed.predecessor, expected.predecessor) {
-        (Some(left), Some(right)) => (left.0, left.1@) == (right.0, right.1@),
+        (Some(left), Some(right)) => left.0 == right.0 && same_bytes(left.1@, right.1@),
         _ => observed.predecessor.is_none() && expected.predecessor.is_none(),
     };
     &&& (observed.version, observed.born, observed.pages)
         == (expected.version, expected.born, expected.pages)
-    &&& (observed.store@, observed.sandbox@, observed.home@, observed.admission@)
-        == (expected.store@, expected.sandbox@, expected.home@, expected.admission@)
+    &&& same_bytes(observed.store@, expected.store@)
+    &&& same_bytes(observed.sandbox@, expected.sandbox@)
+    &&& same_bytes(observed.home@, expected.home@)
+    &&& same_bytes(observed.admission@, expected.admission@)
     &&& descriptor_path_rule(observed.state_root@, expected.state_root@)
     &&& descriptor_path_rule(observed.home_root@, expected.home_root@)
     &&& descriptor_path_rule(observed.transfer_root@, expected.transfer_root@)

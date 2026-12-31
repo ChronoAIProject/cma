@@ -1,3 +1,4 @@
+use cma_runtime::enforcement::same_bytes;
 use cma_runtime::ledger_selection::{
     guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
     retained_device_differs, retained_version_requires_conversion, selection_probe_name,
@@ -21,10 +22,17 @@ pub fn check_guard_inode_set() {
 }
 
 pub fn check_guard_opening() {
-    let new = guard_opening(Some(&[1, 2]), &[1, 2], 3, 3, 4);
-    let same = guard_opening(Some(&[1, 2]), &[1, 2], 4, 3, 4);
-    let past = guard_opening(Some(&[1, 2]), &[1, 2], 2, 3, 4);
-    let foreign = guard_opening(Some(&[1, 3]), &[1, 2], 3, 3, 4);
+    let expected = [1u8, 2];
+    let other = [1u8, 3];
+    let expected = expected.as_slice();
+    let other = other.as_slice();
+    assert(same_bytes(expected@, expected@));
+    assert(other@[1] != expected@[1]);
+    assert(!same_bytes(other@, expected@));
+    let new = guard_opening(Some(expected), expected, 3, 3, 4);
+    let same = guard_opening(Some(expected), expected, 4, 3, 4);
+    let past = guard_opening(Some(expected), expected, 2, 3, 4);
+    let foreign = guard_opening(Some(other), expected, 3, 3, 4);
     assert(new is PublishSuccessor && same is VerifyExisting && past is Hold && foreign is Hold); // checks guard_opening_rule with ledger_selection_client::check_guard_opening in ledger_selection::only_the_admitted_store_can_open_its_generation
 }
 

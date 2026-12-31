@@ -7,6 +7,8 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_format_file_metadata() {
+    assert(0o640u32 & 0o077 != 0) by (bit_vector);
+    assert(0o600u32 & 0o077 == 0) by (bit_vector);
     let file = format_file_metadata(false, 2, 0o777, 2, 3, 8193);
     let link = format_file_metadata(true, 2, 0o777, 2, 3, 8193);
     let private = format_file_metadata(true, 1, 0o640, 2, 3, 8193);
