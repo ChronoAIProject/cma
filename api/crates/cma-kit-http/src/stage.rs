@@ -14,6 +14,24 @@ pub enum StageRefusal {
     Capacity,
 }
 
+pub use crate::rules::CompletionRefusal;
+
+/// Require successful work to finish strictly before the supplied deadline.
+// formal: core — Pass the original completion and remaining time from the same deadline to the checked result. | deadline_completion
+pub async fn finish_before<T, E>(
+    deadline: tokio::time::Instant,
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, CompletionRefusal<E>> {
+    let completion = tokio::time::timeout_at(deadline, work).await.ok();
+    let remaining = match &completion {
+        Some(Ok(_)) => deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .map(|duration| duration.as_nanos()),
+        _ => None,
+    };
+    crate::rules::deadline_completion(completion, remaining)
+}
+
 struct Held<const CLASSES: usize> {
     callers: BTreeMap<Identity, [bool; CLASSES]>,
     targets: BTreeSet<(Identity, usize)>,

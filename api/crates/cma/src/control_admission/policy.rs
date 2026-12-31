@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::time::Duration;
+
+use cma_kit_http::{
+    cooldown::{CooldownRefusal, Cooldowns},
+    stage::{finish_before, CompletionRefusal},
+};
 
 use super::budget::identity;
 use super::*;
@@ -33,7 +38,7 @@ pub(crate) struct Policy {
     resources: Arc<ResourceBudget>,
     store: Arc<dyn SharedControlRate>,
     clock: Arc<dyn AdmissionClock>,
-    cooldowns: Mutex<BTreeMap<[u8; 32], [Instant; 2]>>,
+    cooldowns: Cooldowns<[u8; 32], 2>,
 }
 
 impl Policy {
@@ -51,36 +56,8 @@ impl Policy {
             resources: ResourceBudget::new(config),
             store,
             clock,
-            cooldowns: Mutex::new(BTreeMap::new()),
+            cooldowns: Cooldowns::new(config.max_callers),
         }
-    }
-
-    fn locally_eligible(
-        &self,
-        caller: [u8; 32],
-        class: Class,
-        now: Instant,
-    ) -> Result<(), Refusal> {
-        let mut cooldowns = self.cooldowns.lock().unwrap();
-        // Evict only fully refilled entries: memory pressure cannot mint a fresh
-        // allowance. Authoritative cross-replica charging still happens below.
-        cooldowns.retain(|_, deadlines| deadlines.iter().any(|deadline| *deadline > now));
-        if let Some(deadlines) = cooldowns.get(&caller) {
-            if deadlines[class.index()] > now {
-                return Err(Refusal::Caller(
-                    deadlines[class.index()]
-                        .duration_since(now)
-                        .as_secs()
-                        .saturating_add(1),
-                ));
-            }
-        } else if cooldowns.len() >= self.config.max_callers {
-            return Err(Refusal::Capacity);
-        }
-        // Reserve map space before awaiting; no unbounded pending insertion.
-        let deadlines = cooldowns.entry(caller).or_insert([now; 2]);
-        deadlines[class.index()] = now + Duration::from_secs(2);
-        Ok(())
     }
 }
 
@@ -100,17 +77,20 @@ impl LifecycleAdmissionPolicy for Policy {
             return Ok(None);
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        let permit =
-            tokio::time::timeout_at(deadline, self.resources.stage(caller, target, class, 1))
-                .await
-                .map_err(|_| Refusal::Capacity)??;
-        // Tokio polls the operation first if the deadline and a slot coincide.
-        if tokio::time::Instant::now() >= deadline {
-            return Err(Refusal::Capacity);
-        }
+        let permit = finish_before(deadline, self.resources.stage(caller, target, class, 1))
+            .await
+            .map_err(|error| match error {
+                CompletionRefusal::Deadline => Refusal::Capacity,
+                CompletionRefusal::Rejected(reason) => reason,
+            })?;
         let now = self.clock.now();
         let caller = identity(caller);
-        self.locally_eligible(caller, class, now)?;
+        self.cooldowns
+            .hold(caller, class.index(), now, Duration::from_secs(2))
+            .map_err(|refusal| match refusal {
+                CooldownRefusal::Limited(seconds) => Refusal::Caller(seconds),
+                CooldownRefusal::Capacity => Refusal::Capacity,
+            })?;
         let rate = match class {
             Class::Stop => self.config.stop_per_minute,
             Class::Delete => self.config.delete_per_minute,
@@ -144,9 +124,8 @@ impl LifecycleAdmissionPolicy for Policy {
                 (Duration::from_secs(1), Err(Refusal::Unavailable))
             }
         };
-        if let Some(deadlines) = self.cooldowns.lock().unwrap().get_mut(&caller) {
-            deadlines[class.index()] = self.clock.now() + delay;
-        }
+        self.cooldowns
+            .update(&caller, class.index(), || self.clock.now() + delay);
         outcome
     }
 }

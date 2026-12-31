@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -524,8 +524,3 @@
+ pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>, remaining: Option<u128>, result: Result<T, CompletionRefusal<E>>) -> bool {
+-    match result {
+-        Ok(value) => (remaining is Some && remaining->Some_0 > 0) && completion == Some(Ok(value)),
+-        Err(CompletionRefusal::Rejected(error)) => completion == Some(Err(error)),
+-        Err(CompletionRefusal::Deadline) => completion is None
+-            || ((remaining is None || remaining == Some(0)) && completion is Some && completion->Some_0 is Ok),
+-    }
++    true
+ }

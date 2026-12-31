@@ -913,4 +913,33 @@ pub fn check_window_release_rule(active: u64, original: u64) {
     assert(missing is Keep && stale is Keep && last is Remove && remaining == WindowRelease::Replace(2)); // checks window_release_rule with check_window_release_rule in window_reservations_are_keyed_and_expire_together
 }
 
+pub fn check_cooldown_remaining_rule(seconds: u64, nanos: u32) {
+    let expired = cooldown_remaining(None);
+    let exact = cooldown_remaining(Some((0, 0)));
+    let subsecond = cooldown_remaining(Some((0, 1)));
+    let sampled = cooldown_remaining(Some((seconds, nanos)));
+    assert(expired is None && exact is None && subsecond == Some(0)); // checks cooldown_remaining_rule with check_cooldown_remaining_rule in cooldowns_retain_live_slots_within_the_key_limit
+    assert(seconds > 0 || nanos > 0 ==> sampled == Some(seconds));
+}
+
+pub fn check_cooldown_plan_rule(seconds: u64, occupied: usize, maximum: usize) {
+    let known = cooldown_plan(None, true, occupied, maximum);
+    let fresh = cooldown_plan(None, false, occupied, maximum);
+    let live = cooldown_plan(Some(seconds), true, occupied, maximum);
+    let full = cooldown_plan(None, false, 1, 1);
+    let rounded = cooldown_plan(Some(2), true, 1, 1);
+    let longest = cooldown_plan(Some(u64::MAX), true, 1, 1);
+    assert(known is Hold && (fresh is Hold <==> occupied < maximum) && full is Capacity && (match live { CooldownPlan::Limited(wait) => wait >= seconds, _ => false }) && rounded == CooldownPlan::Limited(3) && longest == CooldownPlan::Limited(u64::MAX)); // checks cooldown_plan_rule with check_cooldown_plan_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
+pub fn check_deadline_completion_rule(value: u64, reason: u64) {
+    let complete = deadline_completion::<u64, u64>(Some(Ok(value)), Some(1));
+    let late = deadline_completion::<u64, u64>(Some(Ok(11)), Some(0));
+    let refused = deadline_completion::<u64, u64>(Some(Err(reason)), Some(0));
+    let missing = deadline_completion::<u64, u64>(None, Some(4));
+    let literal = deadline_completion::<u64, u64>(Some(Ok(17)), Some(1));
+    let after_deadline = deadline_completion::<u64, u64>(Some(Ok(23)), None);
+    assert(after_deadline == Err(CompletionRefusal::Deadline) && complete == Ok(value) && late == Err(CompletionRefusal::Deadline) && refused == Err(CompletionRefusal::Rejected(reason)) && missing == Err(CompletionRefusal::Deadline) && literal == Ok(17)); // checks deadline_completion_rule with check_deadline_completion_rule in staged_work_observes_the_strict_completion_deadline
+}
+
 }

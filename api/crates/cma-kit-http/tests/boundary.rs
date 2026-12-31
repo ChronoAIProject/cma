@@ -119,6 +119,97 @@ fn window_reservations_are_keyed_and_expire_together() {
 }
 
 #[test]
+fn cooldowns_retain_live_slots_within_the_key_limit() {
+    use cma_kit_http::cooldown::{CooldownRefusal, Cooldowns};
+    use std::time::Instant;
+
+    let cooldowns = Cooldowns::<_, 2>::new(1);
+    assert_eq!(cooldowns.entry_count(), 0);
+    let now = Instant::now();
+    let provisional = Duration::from_secs(2);
+    assert_eq!(cooldowns.hold("first", 0, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("first", 0, now, provisional),
+        Err(CooldownRefusal::Limited(3))
+    );
+    assert_eq!(cooldowns.hold("first", 1, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 1, now, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    cooldowns.update(&"missing", 0, || {
+        panic!("must not sample clock for missing key")
+    });
+    cooldowns.update(&"first", 2, || {
+        panic!("must not sample clock for missing slot")
+    });
+    cooldowns.update(&"first", 1, || now + Duration::from_secs(5));
+    let later = now + Duration::from_secs(2);
+    assert_eq!(
+        cooldowns.hold("first", 1, later, provisional),
+        Err(CooldownRefusal::Limited(4))
+    );
+    assert_eq!(cooldowns.hold("first", 0, later, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 0, later, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    let expired = now + Duration::from_secs(5);
+    let last_live = expired - Duration::from_nanos(1);
+    assert_eq!(
+        cooldowns.hold("first", 1, last_live, provisional),
+        Err(CooldownRefusal::Limited(1))
+    );
+    assert_eq!(
+        cooldowns.hold("second", 0, last_live, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    assert_eq!(cooldowns.hold("second", 0, expired, provisional), Ok(()));
+    assert_eq!(cooldowns.entry_count(), 1);
+    assert_eq!(
+        cooldowns.hold("second", 2, expired, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn staged_work_observes_the_strict_completion_deadline() {
+    use cma_kit_http::stage::{finish_before, CompletionRefusal};
+    use tokio::time::{sleep, Instant};
+
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(2);
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(17)
+        })
+        .await,
+        Ok(17)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(21)
+        })
+        .await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::ready(Ok::<_, &str>(22))).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async { Err::<u64, _>("overlap") }).await,
+        Err(CompletionRefusal::Rejected("overlap"))
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::pending::<Result<u64, &str>>()).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+}
+
+#[test]
 fn keyed_budgets_separate_keys_and_slots() {
     use cma_kit_http::keyed::KeyedBudgets;
     use governor::Quota;

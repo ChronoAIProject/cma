@@ -502,4 +502,32 @@ pub open spec fn window_release_rule(reserved: u64, active: u64, count: Option<u
     }
 }
 
+pub open spec fn cooldown_remaining_rule(sample: Option<(u64, u32)>, result: Option<u64>) -> bool {
+    &&& (result is Some) <==> (sample is Some && sample->Some_0 != (0, 0))
+    &&& (result is Some) ==> result->Some_0 == sample->Some_0.0
+}
+
+pub open spec fn cooldown_plan_rule(seconds: Option<u64>, known: bool, occupied: usize, maximum: usize, result: CooldownPlan) -> bool {
+    &&& (result is Hold) <==> (seconds is None && (known || occupied < maximum))
+    &&& (result is Capacity) <==> (seconds is None && !known && occupied >= maximum)
+    &&& (result is Limited) <==> (seconds is Some)
+    &&& match result {
+        CooldownPlan::Limited(wait) => wait as int == if seconds->Some_0 == u64::MAX {
+            u64::MAX as int
+        } else {
+            seconds->Some_0 as int + 1
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>, remaining: Option<u128>, result: Result<T, CompletionRefusal<E>>) -> bool {
+    match result {
+        Ok(value) => (remaining is Some && remaining->Some_0 > 0) && completion == Some(Ok(value)),
+        Err(CompletionRefusal::Rejected(error)) => completion == Some(Err(error)),
+        Err(CompletionRefusal::Deadline) => completion is None
+            || ((remaining is None || remaining == Some(0)) && completion is Some && completion->Some_0 is Ok),
+    }
+}
+
 }

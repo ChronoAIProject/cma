@@ -905,3 +905,51 @@ pub fn window_release(reserved: u64, active: u64, count: Option<u32>) -> WindowR
         Some(used) => WindowRelease::Replace(used - 1),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CooldownPlan {
+    Hold,
+    Limited(u64),
+    Capacity,
+}
+
+/// Keep the whole-second delay of a live deadline, including a subsecond delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_remaining_rule(sample, result)))]
+pub fn cooldown_remaining(sample: Option<(u64, u32)>) -> Option<u64> {
+    match sample {
+        Some((seconds, nanos)) if seconds != 0 || nanos != 0 => Some(seconds),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_plan_rule(seconds, known, occupied, maximum, result)))]
+pub fn cooldown_plan(
+    seconds: Option<u64>,
+    known: bool,
+    occupied: usize,
+    maximum: usize,
+) -> CooldownPlan {
+    match seconds {
+        Some(seconds) => CooldownPlan::Limited(seconds.saturating_add(1)),
+        None if !known && occupied >= maximum => CooldownPlan::Capacity,
+        None => CooldownPlan::Hold,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CompletionRefusal<E> {
+    Deadline,
+    Rejected(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deadline_completion_rule(completion, remaining, result)))]
+pub fn deadline_completion<T, E>(
+    completion: Option<Result<T, E>>,
+    remaining: Option<u128>,
+) -> Result<T, CompletionRefusal<E>> {
+    match completion {
+        Some(Err(error)) => Err(CompletionRefusal::Rejected(error)),
+        Some(Ok(value)) if matches!(remaining, Some(nanos) if nanos > 0) => Ok(value),
+        _ => Err(CompletionRefusal::Deadline),
+    }
+}
