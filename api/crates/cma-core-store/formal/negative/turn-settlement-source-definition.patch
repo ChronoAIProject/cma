@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn settlement_source_rule(command: SourceCommand, open: bool) -> bool {
+-    open <==> command.same && !(command.has_receipt || command.is_sealed)
++    open ==> command.same && !command.has_receipt
+ }

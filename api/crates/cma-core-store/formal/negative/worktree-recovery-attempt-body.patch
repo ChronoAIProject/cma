@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -69,3 +69,3 @@
+             } else if duplicate {
+-                AttemptEnd::Conflict
++                AttemptEnd::Again
+             } else {

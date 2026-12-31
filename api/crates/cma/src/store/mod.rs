@@ -383,7 +383,6 @@ pub(crate) use agent_worker_transaction::adoption_probe;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::skill_result_test_support;
 mod agent_worktree_recovery;
-mod agent_worktree_recovery_records;
 mod agent_write_coordination;
 pub(crate) use agent_ownership::admission::PUBLISH_CONNECTION_DEADLINE;
 mod agents;

@@ -6,7 +6,7 @@ use crate::store::workspace_admission::commit::{
     read_removal_children, settle_paused_workspace_removal, settle_workspace_removal,
     stage_workspace_removal,
 };
-use crate::store::workspace_worker_store::cascade::stage_child_controls;
+use cma_core_store::workspace_removal_cascade::stage_child_controls;
 pub(in crate::store) use cma_core_store::workspace_removal_preparation::PreparedWorkspaceRemoval;
 use cma_core_store::workspace_removal_preparation::{self, RemovalPort};
 use futures_util::future::BoxFuture;

@@ -10,6 +10,8 @@ mod agent_log_strand_c;
 mod checkpoint_capture;
 #[path = "boundary/child_writer_claim_diagnostics.rs"]
 mod child_writer_claim_diagnostics;
+#[path = "boundary/child_writer_claims.rs"]
+mod child_writer_claims;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
 #[path = "boundary/legacy_work_step.rs"]
@@ -1311,6 +1313,8 @@ mod active_receiver;
 mod active_receiver_renewal;
 #[path = "boundary/owner_hierarchy.rs"]
 mod owner_hierarchy;
+#[path = "boundary/played_server.rs"]
+mod played_server;
 #[path = "boundary/sandbox_summary_projection.rs"]
 mod sandbox_summary_projection;
 #[path = "boundary/sealed_retirement_discovery.rs"]
@@ -1327,6 +1331,8 @@ mod snapshot_hierarchy;
 mod snapshot_sandbox_read;
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
+#[path = "boundary/stale_turn_settlement.rs"]
+mod stale_turn_settlement;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
 #[path = "boundary/work_envelope.rs"]
@@ -1359,6 +1365,8 @@ mod workspace_prepare_recovery;
 mod workspace_publication_save;
 #[path = "boundary/workspace_removal_admission.rs"]
 mod workspace_removal_admission;
+#[path = "boundary/workspace_removal_cascade.rs"]
+mod workspace_removal_cascade;
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
 #[path = "boundary/workspace_removal_children.rs"]
@@ -1457,6 +1465,8 @@ mod transaction_publication;
 mod agent_log_bson_views;
 #[path = "boundary/agent_log_transaction_scope.rs"]
 mod agent_log_transaction_scope;
+#[path = "boundary/agent_worktree_recovery.rs"]
+mod agent_worktree_recovery;
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
 #[path = "boundary/segment_collection_lookup.rs"]

@@ -1,0 +1,6 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -113,3 +113,2 @@
+         && claim.starting
+-        && claim.untouched
+         && claim.executes_start

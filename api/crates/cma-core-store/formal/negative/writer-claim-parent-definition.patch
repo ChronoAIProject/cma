@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (answer is NotFound <==> !parent.same_owner)
+-    &&& (answer is Hold <==> parent.same_owner && held)
++    &&& (answer is Hold ==> parent.same_owner && held)
+ }

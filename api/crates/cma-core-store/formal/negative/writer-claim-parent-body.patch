@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -44,3 +44,3 @@
+         ParentAnswer::NotFound
+-    } else if parent.archive_pending || parent.captured || (parent.rotating && !parent.restored) {
++    } else if parent.archive_pending || (parent.rotating && !parent.restored) {
+         ParentAnswer::Hold
