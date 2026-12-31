@@ -261,6 +261,17 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for ScopedTimeout<'_> {
+    type Error = SandboxStoreError;
+
+    // The claimed context is only a candidate. Each guarded transaction checks
+    // scope, owner, live fence and phase before it writes.
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(Some(context.clone()))
+    }
+
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,

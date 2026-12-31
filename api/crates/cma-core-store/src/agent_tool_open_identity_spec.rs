@@ -55,4 +55,16 @@ pub open spec fn tool_open_origin_rule(origin: u64, write: u64, valid: bool) -> 
     valid == (0 < origin && origin <= write)
 }
 
+pub open spec fn tool_open_restart_reply_rule(
+    observed: RestartOpenReply, expected: RestartOpenReply, valid: bool,
+) -> bool {
+    let expected_identity = (expected.fence, expected.effect@, expected.agent@);
+    let actual_identity = (observed.fence, observed.effect@, observed.agent@);
+    let conversation_matches = match (observed.conversation, expected.conversation) {
+        (Some(reopened), Some(requested)) => reopened@ == requested@,
+        _ => false,
+    };
+    valid == (actual_identity == expected_identity && conversation_matches)
+}
+
 }

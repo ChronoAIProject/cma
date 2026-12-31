@@ -1,0 +1,5 @@
+--- a/src/attempt_spec.rs
++++ b/src/attempt_spec.rs
+@@ -4,1 +4,1 @@
+-    result is WaitForCleanup <==> fencing_rollback
++    result is WaitForCleanup ==> fencing_rollback

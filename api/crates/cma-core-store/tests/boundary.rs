@@ -1235,3 +1235,6 @@ mod snapshot_sandbox_read;
 mod work_claim_authority;
 #[path = "boundary/snapshot_batch_page.rs"]
 mod snapshot_batch_page;
+
+#[path = "boundary/image_update_ingress.rs"]
+mod image_update_ingress;

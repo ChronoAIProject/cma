@@ -83,3 +83,26 @@ pub fn tool_open_workspace(retained: Option<&str>, observed: Option<&str>) -> bo
 pub fn tool_open_origin(origin: u64, write: u64) -> bool {
     origin > 0 && origin <= write
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RestartOpenReply<'a> {
+    pub fence: u64,
+    pub effect: &'a str,
+    pub agent: &'a str,
+    pub conversation: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_restart_reply_rule(observed, expected, valid)))]
+pub fn tool_open_restart_reply(
+    observed: RestartOpenReply<'_>,
+    expected: RestartOpenReply<'_>,
+) -> bool {
+    observed.fence == expected.fence
+        && observed.effect == expected.effect
+        && observed.agent == expected.agent
+        && match (observed.conversation, expected.conversation) {
+            (Some(observed), Some(expected)) => observed == expected,
+            _ => false,
+        }
+}

@@ -725,12 +725,16 @@ pub fn check_concrete_removal_decode() {
 }
 
 include!("workspace_client.rs");
+include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+#[path = "workspace_parent_client.rs"]
+mod workspace_parent_client;
 
 include!("agent_create_end_client.rs");
 include!("fenced_timeout_client.rs");
 include!("operation_context_client.rs");
+include!("fenced_driver_client.rs");
 
 include!("ownership_client.rs");
 
