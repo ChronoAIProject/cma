@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/original_open.rs
++++ b/src/agent_capacity_recovery/original_open.rs
+@@ -32,3 +32,2 @@
+         && current.request_digest == retained.request_digest
+-        && current.completed_at == retained.completed_at
+ }

@@ -7,6 +7,10 @@ use cma_core_store::{
             recovery_carrier_size_fits, CARRIER_FORMAT_VERSION,
         },
         carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
+        original_open::{
+            recovery_numbered_open_required, recovery_original_open_matches, RetainedOpenFields,
+        },
+        result_rules::{recovery_identity_matches, RecoveryIdentity},
     },
 };
 use layer2_core::sandbox::{
@@ -91,6 +95,7 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
     )
 }
 
+// formal: core — Validate the format-2 carrier and restore only the captured Original Open receipt. | cma_core_store::agent_capacity_recovery::original_open::recovery_original_open_matches
 fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
     let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
@@ -103,16 +108,29 @@ fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, Sandbox
     shape::validate(&document)?;
     let mut row: Row = bson::deserialize_from_document(document).map_err(|_| invalid())?;
     let target = &mut row.work.target;
-    if target.original_open.operation_id != format!("agent:{}:open:v1", target.agent_id) {
-        // Only the Agent captured in this transaction can supply the missing
-        // startup proof. Recheck its effect key below before digest verification.
+    if recovery_numbered_open_required(
+        &target.original_open.operation_id,
+        &format!("agent:{}:open:v1", target.agent_id),
+    ) {
+        // Only the Agent captured in this transaction can supply the missing startup proof.
         let open = current.work.original_open.as_ref().ok_or_else(invalid)?;
-        if current.id != target.agent_id
-            || current.creation_key != target.creation_key
-            || current.creation_fingerprint != target.creation_fingerprint
-            || current.conversation.conversation_id.as_ref() != Some(&target.conversation_id)
-            || retained_open(open) != target.original_open
-        {
+        if !recovery_identity_matches(
+            RecoveryIdentity {
+                agent: current.id.as_str(),
+                key: &current.creation_key,
+                fingerprint: &current.creation_fingerprint,
+            },
+            RecoveryIdentity {
+                agent: target.agent_id.as_str(),
+                key: &target.creation_key,
+                fingerprint: &target.creation_fingerprint,
+            },
+        ) || !recovery_original_open_matches(
+            open_fields(open),
+            open_fields(&target.original_open),
+            current.conversation.conversation_id.as_deref(),
+            &target.conversation_id,
+        ) {
             return Err(invalid());
         }
         target.original_open.clone_from(open);
@@ -132,6 +150,15 @@ fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, Sandbox
         work: row.work,
         result: row.result,
     })
+}
+
+// formal: no decision — Borrow the exact retained Open receipt values.
+fn open_fields(receipt: &OriginalOpenReceipt) -> RetainedOpenFields<'_> {
+    RetainedOpenFields {
+        effect_key: &receipt.operation_id,
+        request_digest: &receipt.request_sha256,
+        completed_at: &receipt.completed_at,
+    }
 }
 
 pub(in crate::store) fn collection(store: &MongoSandboxStore) -> Collection<Document> {

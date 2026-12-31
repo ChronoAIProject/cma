@@ -3,6 +3,7 @@
 pub mod carrier_envelope;
 pub mod carrier_replace;
 pub mod current_result;
+pub mod original_open;
 pub mod receipt_binding;
 pub mod receipt_read;
 pub mod result_rules;
