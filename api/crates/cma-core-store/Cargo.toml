@@ -1503,3 +1503,25 @@ items = [
     "sandbox_summary_projection::rules::SummaryShape::has_runtime",
     "sandbox_summary_projection::rules::SummaryShape::has_retired_at",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded Sandbox hierarchy children on the caller snapshot."
+items = [
+    "snapshot_batched_children",
+    "snapshot_batched_children::Children",
+    "snapshot_batched_children::Children::workspaces",
+    "snapshot_batched_children::Children::worktrees",
+    "snapshot_batched_children::Children::agents",
+    "snapshot_batched_children::read",
+    "snapshot_batched_children::children_pipeline",
+    "snapshot_batched_children::rules",
+    "snapshot_batched_children::rules::ChildEnvelope",
+    "snapshot_batched_children::rules::ChildEnvelope::Workspace",
+    "snapshot_batched_children::rules::ChildEnvelope::Worktree",
+    "snapshot_batched_children::rules::ChildEnvelope::Agent",
+    "snapshot_batched_children::rules::ChildEnvelope::Oversized",
+    "snapshot_batched_children::rules::ChildEnvelope::Unknown",
+    "snapshot_batched_children::rules::child_envelope",
+    "snapshot_batched_children::rules::agent_projection_index",
+]

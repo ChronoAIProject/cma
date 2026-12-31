@@ -1,0 +1,7 @@
+--- a/src/snapshot_batched_children/rules_spec.rs
++++ b/src/snapshot_batched_children/rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (result is Agent <==> tag@ == "agent"@)
+-    &&& (result is Oversized <==> tag@ == "oversized"@)
++    &&& (result is Oversized <==> (tag@ == "oversized"@ || tag@ == "oversized-agent"@))
+ }
