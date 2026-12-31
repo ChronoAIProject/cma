@@ -3,5 +3,5 @@
 @@ -721,3 +721,3 @@
  pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, status: SandboxStatus, capture: bool, result: bool) -> bool {
 -    !result == (status != SandboxStatus::Active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
-+    status == SandboxStatus::Active ==> !result == (!capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
++    status != SandboxStatus::Paused ==> !result == (status != SandboxStatus::Active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
  }

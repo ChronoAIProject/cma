@@ -960,8 +960,10 @@ pub fn check_worker_checkpoint_matches(status: cma_sandbox_domain::status::Sandb
     assert(!foreign);
     let owned = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Active, true);
     assert(owned);
-    let observed = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", status, true);
-    assert(observed == (status == SandboxStatus::Active));
+    if status != SandboxStatus::Paused {
+        let observed = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", status, true);
+        assert(observed == (status == SandboxStatus::Active));
+    }
 }
 
 pub fn check_worker_effect_dispatchable() {

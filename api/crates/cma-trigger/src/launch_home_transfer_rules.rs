@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("launch_home_transfer_rules_spec.rs");
 
+// Verus uses the prelude macro. Rust erases the proof hints.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum LaunchHomeReservation<T> {
     Legacy,
@@ -44,10 +55,15 @@ pub fn classify_launch_home<T>(
     if recorded != Some(owner) {
         return None;
     }
-    match state {
-        Some("reserved") => Some(LaunchHomeReservation::Reserved(launch)),
-        Some("reused") => Some(LaunchHomeReservation::Reused(launch)),
-        _ => None,
+    proof! {
+        assert("reserved"@ != "reused"@) by(compute);
+    }
+    if state == Some("reserved") {
+        Some(LaunchHomeReservation::Reserved(launch))
+    } else if state == Some("reused") {
+        Some(LaunchHomeReservation::Reused(launch))
+    } else {
+        None
     }
 }
 
