@@ -70,6 +70,7 @@ pub mod startup_open_rules;
 pub mod snapshot_agent_projection;
 pub mod snapshot_batch_page;
 pub mod snapshot_batched_children;
+pub mod snapshot_hierarchy;
 pub mod snapshot_sandbox_read;
 pub mod suggestions;
 pub mod task_audit;
