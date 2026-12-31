@@ -1,7 +1,7 @@
-use super::client_network::normalize_client_ip;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
+use cma_kit_http::client_network::normalize_client_ip;
 use layer1_public::rest::{LaunchQuota, LaunchQuotaError};
 use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, Caller,

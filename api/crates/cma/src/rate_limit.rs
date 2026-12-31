@@ -46,14 +46,12 @@ use governor::Quota;
 use layer1_public::{rest::HttpProblem, AuthenticatedSubject};
 
 mod anonymous;
-mod client_network;
 mod lease;
 mod shared;
 mod tiers;
 mod visitor;
 
 use anonymous::AnonymousPublicBudget;
-use client_network::resolve_client;
 use tiers::{
     is_anonymous_public_route, is_rest_path, request_tier, uses_client_operation_key, RequestTier,
 };
@@ -69,6 +67,16 @@ const RETAIN_RECENT_EVERY: NonZeroU64 = NonZeroU64::new(1024).unwrap();
 enum ClientKey {
     Network(IpAddr),
     Unidentified,
+}
+
+fn resolve_client(request: &Request, trusted: &TrustedProxyConfig) -> ClientKey {
+    cma_kit_http::client_network::resolve_client(
+        request,
+        &trusted.cidrs,
+        trusted.forwarded_hops,
+        &trusted.cloudflare_cidrs,
+    )
+    .map_or(ClientKey::Unidentified, ClientKey::Network)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
