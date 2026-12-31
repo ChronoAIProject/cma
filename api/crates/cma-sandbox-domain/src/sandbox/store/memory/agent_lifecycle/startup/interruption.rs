@@ -45,6 +45,6 @@ pub fn startup_interruption_matches(
     match lease {
         None => true,
         Some((fence, id, kind)) => fence != interruption.fence
-            || (id == interruption.operation_id.as_str() && kind == interruption.kind),
+            || (id == interruption.operation_id.as_str() && kind as u8 == interruption.kind as u8),
     }
 }
