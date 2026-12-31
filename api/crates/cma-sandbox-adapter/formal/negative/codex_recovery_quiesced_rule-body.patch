@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -230,3 +230,3 @@
+@@ -235,3 +235,3 @@
  ) -> bool {
 -    status == Some("quiesced") && observed == Some(expected)
 +    status == Some("quiesced") || observed == Some(expected)

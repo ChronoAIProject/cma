@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -268,3 +268,3 @@
+@@ -276,3 +276,3 @@
  ) -> Option<bool> {
 -    if status != Some("inspected") || !runtime_same || !agents_same {
 +    if status != Some("inspected") || !runtime_same {

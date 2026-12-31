@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -279,3 +279,3 @@
+@@ -287,3 +287,3 @@
      match fields {
 -        Some(fields) => fields > 0 && codex_recovery_plan_size(bytes),
 +        Some(fields) => codex_recovery_plan_size(bytes),

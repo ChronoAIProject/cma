@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -192,3 +192,3 @@
+@@ -197,3 +197,3 @@
  ) -> CodexRecoveryBootStatus {
 -    if requested != observed {
 +    if requested != observed && !pending {

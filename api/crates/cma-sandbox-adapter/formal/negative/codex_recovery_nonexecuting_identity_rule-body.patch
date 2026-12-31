@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -219,3 +219,3 @@
+@@ -224,3 +224,3 @@
          && admitted.request_digest == fresh.request_digest
 -        && admitted.home == fresh.home
 +        && admitted.home != fresh.home

@@ -110,7 +110,8 @@ pub fn codex_recovery_reason(code: &str) -> CodexRecoveryReason {
         || code == "turn_identity"
         || code == "turn_limit"
         || code == "native_turn_unsettled"
-        || code == "native_turn_restarted" {
+        || code == "native_turn_restarted"
+    {
         return CorruptHistory;
     }
     if code == "boot_changed" {
@@ -125,14 +126,16 @@ pub fn codex_recovery_reason(code: &str) -> CodexRecoveryReason {
     if code == "ledger_capacity"
         || code == "ledger_unproved"
         || code == "ledger_unsettled"
-        || code == "ledger_process_scope_used" {
+        || code == "ledger_process_scope_used"
+    {
         return LedgerHeld;
     }
     if code == "ledger_changed"
         || code == "supervisor_changed"
         || code == "pid_reused"
         || code == "untracked_process"
-        || code == "process_reappeared" {
+        || code == "process_reappeared"
+    {
         return NativeChanged;
     }
     Ineligible
@@ -165,10 +168,12 @@ pub fn codex_recovery_reply(
         Some(code) => code,
         None => "",
     });
-    if action == Some("inspect") && matches!(
-        reason,
-        CodexRecoveryReason::Unavailable | CodexRecoveryReason::Deadline
-    ) {
+    if action == Some("inspect")
+        && matches!(
+            reason,
+            CodexRecoveryReason::Unavailable | CodexRecoveryReason::Deadline
+        )
+    {
         CodexRecoveryReply::Retry(reason)
     } else {
         CodexRecoveryReply::Refused(reason)
@@ -253,7 +258,7 @@ pub fn codex_recovery_quiesce_id(operation: &str) -> bool {
         let Some(scalar) = scalars.next() else {
             return true;
         };
-        // Rust's char::is_control is Unicode General Category Cc.
+        // Rust char::is_control uses Unicode General Category Cc: https://doc.rust-lang.org/1.96.1/std/primitive.char.html#method.is_control
         if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
             return false;
         }
@@ -264,7 +269,10 @@ pub fn codex_recovery_quiesce_id(operation: &str) -> bool {
     codex_recovery_inspection_shape_rule(status, runtime_same, agents_same, action, bound)
 ))]
 pub fn codex_recovery_inspection_shape(
-    status: Option<&str>, runtime_same: bool, agents_same: bool, action: Option<&str>,
+    status: Option<&str>,
+    runtime_same: bool,
+    agents_same: bool,
+    action: Option<&str>,
 ) -> Option<bool> {
     if status != Some("inspected") || !runtime_same || !agents_same {
         return None;

@@ -1,6 +1,6 @@
 --- a/src/codex/history_policy.rs
 +++ b/src/codex/history_policy.rs
-@@ -71,3 +71,3 @@
+@@ -74,3 +74,3 @@
              }
 -            return true;
 +            return false;

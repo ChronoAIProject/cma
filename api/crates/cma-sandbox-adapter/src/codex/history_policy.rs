@@ -22,7 +22,8 @@ pub struct CodexHistoryRow<'a> {
     codex_history_membership_rule(expected, key, found)
 ))]
 pub fn codex_history_membership(
-    expected: &[CodexHistoryKey<'_>], key: CodexHistoryKey<'_>,
+    expected: &[CodexHistoryKey<'_>],
+    key: CodexHistoryKey<'_>,
 ) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant forall |i: int| 0 <= i < index ==> !codex_history_key_eq(#[trigger] expected@[i], key),
@@ -48,7 +49,9 @@ pub fn codex_history_membership(
     codex_history_readback_prefix_rule(entries, key, limit, found)
 ))]
 pub fn codex_history_readback_prefix(
-    entries: &[CodexHistoryRow<'_>], key: CodexHistoryKey<'_>, limit: usize,
+    entries: &[CodexHistoryRow<'_>],
+    key: CodexHistoryKey<'_>,
+    limit: usize,
 ) -> bool {
     if limit > entries.len() {
         return false;
@@ -79,14 +82,16 @@ pub fn codex_history_readback_prefix(
     codex_history_bijection_rule(expected, actual, admitted)
 ))]
 pub fn codex_history_bijection(
-    expected: &[CodexHistoryKey<'_>], actual: &[CodexHistoryRow<'_>],
+    expected: &[CodexHistoryKey<'_>],
+    actual: &[CodexHistoryRow<'_>],
 ) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant codex_history_readback_valid_prefix(expected@, actual@, accepted as int),
     ))]
     for accepted in 0..actual.len() {
         let row = &actual[accepted];
-        if !digest(row.digest) || !codex_history_membership(expected, row.key)
+        if !digest(row.digest)
+            || !codex_history_membership(expected, row.key)
             || codex_history_readback_prefix(actual, row.key, accepted)
         {
             #[cfg(verus_keep_ghost)]

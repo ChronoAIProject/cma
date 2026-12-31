@@ -1,7 +1,7 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -167,3 +167,3 @@
+@@ -170,3 +170,3 @@
      });
--    if action == Some("inspect") && matches!(
-+    if action == Some("inspect_idle") && matches!(
-         reason,
+-    if action == Some("inspect")
++    if action == Some("inspect_idle")
+         && matches!(

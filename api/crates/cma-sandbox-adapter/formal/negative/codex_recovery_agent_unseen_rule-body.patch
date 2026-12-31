@@ -1,6 +1,6 @@
 --- a/src/codex/recovery_policy.rs
 +++ b/src/codex/recovery_policy.rs
-@@ -292,3 +292,3 @@
+@@ -300,3 +300,3 @@
      );
 -    unmatched
 +    !unmatched
