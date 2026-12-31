@@ -68,6 +68,7 @@ struct PauseProvider {
     suspend_calls: AtomicUsize,
     cancellation_boot: std::sync::Mutex<Option<String>>,
     cancellation_credentials_unavailable: AtomicBool,
+    cancellation_fence_error: std::sync::Mutex<Option<layer3_adapter::AdapterError>>,
     fenced_permit: std::sync::Mutex<Option<RuntimeTransitionPermit>>,
     absence_request: std::sync::Mutex<Option<RuntimeAdoptionRequest>>,
     physical_transitions: std::sync::Mutex<Vec<RuntimeTransitionPermit>>,
@@ -206,6 +207,9 @@ impl SandboxAdapter for PauseProvider {
         self.record("fence");
         assert_eq!(request.handle, permit.runtime);
         assert_eq!(request.generation, permit.generation);
+        if let Some(error) = self.cancellation_fence_error.lock().unwrap().take() {
+            return Err(error);
+        }
         *self.fenced_permit.lock().unwrap() = Some(permit.clone());
         Ok(())
     }
@@ -841,6 +845,33 @@ async fn cancelled_pause() -> CancelFixture {
         ));
         assert_eq!(provider.calls.lock().unwrap().len(), provider_calls_before);
     }
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
+    let fence_failure =
+        layer3_adapter::AdapterError::Unavailable("Suspend fence unavailable".into());
+    *provider.cancellation_fence_error.lock().unwrap() = Some(fence_failure.clone());
+    let rejected = retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+    )
+    .await;
+    assert!(matches!(rejected, Err(error) if error == fence_failure));
+    {
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(
+            call_names(&calls[provider_calls_before..]),
+            ["provider fence"]
+        );
+    }
+    assert!(provider.fenced_permit.lock().unwrap().is_none());
     assert_eq!(
         readback.get_sandbox(&active.id).await.unwrap(),
         Some(current.clone())
