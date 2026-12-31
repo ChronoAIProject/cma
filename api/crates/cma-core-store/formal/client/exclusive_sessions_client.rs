@@ -98,4 +98,29 @@ verus! {
         let expired = exclusive_retained_reclaim(valid, late);
         assert(rejected is Unknown && live is Live && expired is Expired); // checks exclusive_retained_reclaim_rule with exclusive_sessions_client::linked_exclusive_retained_reclaim in exclusive_sessions::exclusive_reclaim_requires_valid_nonfuture_retained_text
     }
+
+    pub fn linked_exclusive_authority_filter(session: &str, sandbox: &str, runtime: &str, boot: Option<&str>) {
+        let plan = exclusive_authority_filter(session, sandbox, 1, 27, runtime, boot);
+        let null = exclusive_authority_filter("desktop", "sandbox", 1, u64::MAX, "runtime", None);
+        let ghost exact =
+            plan.session.0@ == "_id"@ && plan.session.1@ == session@
+            && plan.sandbox.0@ == "sandbox_id"@ && plan.sandbox.1@ == sandbox@
+            && plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == 1
+            && plan.epoch.0@ == "epoch"@ && plan.epoch.1 == 27
+            && plan.runtime.0@ == "runtime_id"@ && plan.runtime.1@ == runtime@
+            && plan.boot.0@ == "boot_id"@ && plan.boot.1 == boot
+            && null.session.1@ == "desktop"@ && null.sandbox.1@ == "sandbox"@
+            && null.epoch.1 == -1 && null.boot.1 is None;
+        assert(exact); // checks exclusive_authority_filter_rule with exclusive_sessions_client::linked_exclusive_authority_filter in exclusive_sessions::the_live_release_filter_binds_every_authority_field
+    }
+
+    pub fn linked_exclusive_release_result(observed: Result<u64, u32>) {
+        let actual = exclusive_release_result(observed,
+            || -> (output: u32) ensures output == 19, { 19 });
+        let duplicate = exclusive_release_result(Ok::<_, u32>(0u64),
+            || -> (output: u32) requires false, ensures output == 19, { 19 });
+        let failed = exclusive_release_result(Err::<u64, _>(3u32),
+            || -> (output: u32) ensures output == 19, { 19 });
+        assert((actual is Ok <==> observed is Ok) && duplicate == Ok(()) && failed == Err(19)); // checks exclusive_release_result_rule with exclusive_sessions_client::linked_exclusive_release_result in exclusive_sessions::release_ignores_delete_count_and_routes_driver_failures
+    }
 }

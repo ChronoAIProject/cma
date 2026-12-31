@@ -47,4 +47,27 @@ verus! {
             ),
         }
     }
+
+    pub open spec fn exclusive_authority_filter_rule(
+        session: &str, sandbox: &str, schema: i64, epoch: u64, runtime: &str, boot: Option<&str>,
+        plan: ExclusiveAuthorityFilter,
+    ) -> bool {
+        &&& plan.session.0@ == "_id"@ && plan.session.1@ == session@
+        &&& plan.sandbox.0@ == "sandbox_id"@ && plan.sandbox.1@ == sandbox@
+        &&& plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == schema
+        &&& plan.epoch.0@ == "epoch"@ && exclusive_epoch_bson_rule(epoch, plan.epoch.1)
+        &&& plan.runtime.0@ == "runtime_id"@ && plan.runtime.1@ == runtime@
+        &&& plan.boot.0@ == "boot_id"@ && plan.boot.1 == boot
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn exclusive_release_result_rule<T, E, R, F: FnOnce() -> R>(
+        observed: Result<T, E>, unavailable: F, result: Result<(), R>,
+    ) -> bool {
+        match observed {
+            Ok(_) => result == Ok(()),
+            Err(_) => exists |original: R| #[trigger] unavailable.ensures((), original)
+                && result == Err(original),
+        }
+    }
 }

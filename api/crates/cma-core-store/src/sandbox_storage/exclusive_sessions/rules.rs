@@ -104,3 +104,48 @@ pub fn exclusive_retained_reclaim(expiry: &str, now: &[u8]) -> ExclusiveReclaim 
         ExclusiveReclaim::Expired
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveAuthorityFilter<'a> {
+    pub session: (&'static str, &'a str),
+    pub sandbox: (&'static str, &'a str),
+    pub schema: (&'static str, i64),
+    pub epoch: (&'static str, i64),
+    pub runtime: (&'static str, &'a str),
+    pub boot: (&'static str, Option<&'a str>),
+}
+
+/// Match every field of the supplied authority before renewing or releasing a lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures exclusive_authority_filter_rule(session, sandbox, schema, epoch, runtime, boot, plan)))]
+pub fn exclusive_authority_filter<'a>(
+    session: &'a str,
+    sandbox: &'a str,
+    schema: i64,
+    epoch: u64,
+    runtime: &'a str,
+    boot: Option<&'a str>,
+) -> ExclusiveAuthorityFilter<'a> {
+    ExclusiveAuthorityFilter {
+        session: ("_id", session),
+        sandbox: ("sandbox_id", sandbox),
+        schema: ("document_schema_version", schema),
+        epoch: ("epoch", exclusive_epoch_bson(epoch)),
+        runtime: ("runtime_id", runtime),
+        boot: ("boot_id", boot),
+    }
+}
+
+/// A completed exact delete is idempotent; only a driver error uses the original refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires observed.is_err() ==> unavailable.requires(()),
+    ensures exclusive_release_result_rule(observed, unavailable, result)
+))]
+pub fn exclusive_release_result<T, E, R>(
+    observed: Result<T, E>,
+    unavailable: impl FnOnce() -> R,
+) -> Result<(), R> {
+    match observed {
+        Ok(_) => Ok(()),
+        Err(_) => Err(unavailable()),
+    }
+}

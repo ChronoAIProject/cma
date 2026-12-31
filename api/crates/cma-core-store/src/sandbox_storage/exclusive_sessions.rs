@@ -14,9 +14,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    exclusive_admission, exclusive_epoch_bson, exclusive_observed_epoch, exclusive_parent_fence,
-    exclusive_renewal, exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
-    ExclusiveReclaim, ParentFence,
+    exclusive_admission, exclusive_authority_filter, exclusive_epoch_bson,
+    exclusive_observed_epoch, exclusive_parent_fence, exclusive_release_result, exclusive_renewal,
+    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission, ExclusiveReclaim,
+    ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -175,28 +176,40 @@ impl CoreStore {
         Ok(authority)
     }
 
+    // formal: core — Apply the checked result routing to the Wire authority observation and the original majority delete. | Wire authority validator and MongoDB delete | Use the original conflict and availability errors in order. | sandbox_storage::exclusive_sessions::rules::exclusive_release_result
     pub async fn release_exclusive_desktop(
         &self,
         authority: &DesktopOwnership,
     ) -> Result<(), SandboxStoreError> {
-        authority
-            .validate()
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        self.sandbox_sessions()
+        exclusive_release_result(authority.validate(), || SandboxStoreError::Conflict)?;
+        let observed = self
+            .sandbox_sessions()
             .delete_one(exact(authority))
             .write_concern(mongodb::options::WriteConcern::majority())
-            .await
-            .map_err(|_| unavailable())?;
-        Ok(())
+            .await;
+        exclusive_release_result(observed, unavailable)
     }
 }
 
-// formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | sandbox_storage::exclusive_sessions::rules::exclusive_epoch_bson
+// formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | sandbox_storage::exclusive_sessions::rules::exclusive_authority_filter
 pub fn exact(authority: &DesktopOwnership) -> Document {
+    let plan = exclusive_authority_filter(
+        &authority.session_id,
+        &authority.sandbox_id,
+        DOCUMENT_SCHEMA_VERSION,
+        authority.epoch,
+        &authority.runtime_id,
+        authority.boot_id.as_deref(),
+    );
+    let (session, session_id) = plan.session;
+    let (sandbox, sandbox_id) = plan.sandbox;
+    let (schema, version) = plan.schema;
+    let (epoch, number) = plan.epoch;
+    let (runtime, runtime_id) = plan.runtime;
+    let (boot, boot_id) = plan.boot;
     doc! {
-        "_id": &authority.session_id, "sandbox_id": &authority.sandbox_id,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION, "epoch": exclusive_epoch_bson(authority.epoch),
-        "runtime_id": &authority.runtime_id, "boot_id": &authority.boot_id,
+        session: session_id, sandbox: sandbox_id, schema: version,
+        epoch: number, runtime: runtime_id, boot: boot_id.map_or(Bson::Null, Bson::from),
     }
 }
 

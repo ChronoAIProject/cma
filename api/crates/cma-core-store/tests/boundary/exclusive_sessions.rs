@@ -91,3 +91,52 @@ fn exclusive_reclaim_requires_valid_nonfuture_retained_text() {
         Expired
     );
 }
+
+#[test]
+fn the_live_release_filter_binds_every_authority_field() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::exact;
+    use layer3_adapter::DesktopOwnership;
+    use mongodb::bson::{doc, Bson};
+
+    let mut authority = DesktopOwnership {
+        sandbox_id: "sandbox".into(),
+        session_id: "connection".into(),
+        runtime_id: "runtime".into(),
+        boot_id: Some("boot".into()),
+        epoch: 27,
+        issued_at_ms: 80_000,
+        expires_at_ms: 90_000,
+    };
+    assert_eq!(
+        exact(&authority),
+        doc! {
+            "_id": "connection", "sandbox_id": "sandbox", "document_schema_version": 1_i64,
+            "epoch": 27_i64, "runtime_id": "runtime", "boot_id": "boot",
+        }
+    );
+    authority.boot_id = None;
+    authority.epoch = u64::MAX;
+    assert_eq!(
+        exact(&authority),
+        doc! {
+            "_id": "connection", "sandbox_id": "sandbox", "document_schema_version": 1_i64,
+            "epoch": -1_i64, "runtime_id": "runtime", "boot_id": Bson::Null,
+        }
+    );
+}
+
+#[test]
+fn release_ignores_delete_count_and_routes_driver_failures() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::rules::exclusive_release_result;
+
+    for deleted in [0, 1, u64::MAX] {
+        assert_eq!(
+            exclusive_release_result::<_, &str, &str>(Ok(deleted), || panic!("reported failure")),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        exclusive_release_result(Err::<u64, _>("driver error"), || "unavailable"),
+        Err("unavailable")
+    );
+}
