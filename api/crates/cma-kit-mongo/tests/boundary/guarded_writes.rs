@@ -176,6 +176,64 @@ fn guarded_refusals_preserve_error_order() {
     assert_eq!(error.source().unwrap().to_string(), expected);
 }
 
+#[test]
+fn a_planned_takeover_compares_the_stored_fence_and_takes_the_next() {
+    use cma_kit_mongo::guarded::{planned_preemption, stored_fence, GuardedWriteError};
+
+    let lease = doc! { "op_id": "next", "op_fence": 1_i64 };
+    let statuses = ["closed", "ended", "gone"];
+    for (row, current, fence) in [
+        (doc! {}, None, 1_i64),
+        (doc! { "op_lease": null }, None, 1),
+        (doc! { "op_lease": { "op_fence": 4_i32 } }, Some(4_i64), 5),
+        (doc! { "op_lease": { "op_fence": 4_i64 } }, Some(4), 5),
+    ] {
+        assert_eq!(stored_fence(&row).unwrap(), current);
+        let taken = doc! { "op_id": "next", "op_fence": fence };
+        for (mutation, update) in [
+            (
+                doc! { "$set": { "status": "closed" } },
+                doc! { "$set": { "status": "closed", "op_lease": taken.clone() } },
+            ),
+            (
+                doc! { "$inc": { "n": 1 } },
+                doc! { "$inc": { "n": 1 }, "$set": { "op_lease": taken.clone() } },
+            ),
+        ] {
+            let planned =
+                planned_preemption(&SCHEMA, "record", current, lease.clone(), mutation).unwrap();
+            assert_eq!(planned.fence, fence as u64);
+            assert_eq!(planned.update, update);
+            assert_eq!(
+                planned.filter,
+                doc! { "_id": "record", "op_lease.op_fence": current, "status": { "$nin": statuses } }
+            );
+        }
+    }
+    for row in [
+        doc! { "op_lease": "held" },
+        doc! { "op_lease": {} },
+        doc! { "op_lease": { "op_fence": -1_i64 } },
+    ] {
+        assert!(stored_fence(&row).is_err(), "{row}");
+    }
+    for (current, mutation, refusal) in [
+        (
+            Some(i64::MAX),
+            doc! { "$set": {} },
+            "op_fence exceeds the BSON integer range",
+        ),
+        (
+            Some(4),
+            doc! { "$set": { "op_lease": {} } },
+            "guarded mutation touches a protected lifecycle field",
+        ),
+    ] {
+        let refused = planned_preemption(&SCHEMA, "record", current, lease.clone(), mutation);
+        assert!(matches!(refused, Err(GuardedWriteError::Invalid(detail)) if detail == refusal));
+    }
+}
+
 #[tokio::test]
 async fn guarded_refusals_precede_mongo_access() {
     use cma_kit_mongo::guarded::{check_fence, side_write_on_terminal, GuardedWriteError};

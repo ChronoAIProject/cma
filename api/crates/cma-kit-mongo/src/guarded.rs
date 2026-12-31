@@ -12,6 +12,15 @@ pub use types::{
     TransitionOutcome,
 };
 
+/// A takeover that its caller sends in a batch of its own.
+#[derive(Debug)]
+pub struct PlannedPreemption {
+    /// The fence that the row has after the takeover.
+    pub fence: u64,
+    pub filter: Document,
+    pub update: Document,
+}
+
 const LEASE: &str = "op_lease";
 const FENCE: &str = "op_fence";
 const FENCE_PATH: &str = "op_lease.op_fence";
@@ -64,8 +73,9 @@ fn validate_mutation(mutation: &Document, protected: &[&str]) -> Result<(), Guar
     Ok(())
 }
 
+/// The fence of a row, or none for a row that no operation has taken.
 // formal: core — Treat absent or null leases as vacant and preserve a stored BSON lease document. | BSON boundary | bson::Document::get and Bson variants supply the observation before the fence decoder runs. | guarded::rules::guarded_lease_record
-fn stored_fence(document: &Document) -> Result<Option<i64>, GuardedWriteError> {
+pub fn stored_fence(document: &Document) -> Result<Option<i64>, GuardedWriteError> {
     use rules::ObservedLease;
 
     let observed = match document.get(LEASE) {
@@ -277,11 +287,8 @@ pub async fn preempt_with_fence(
         return Ok(PreemptionOutcome::Superseded);
     };
     let current = stored_fence(document)?;
-    let plan = preemption_plan(current, &mutation)?;
-    preempt_cas(
-        schema, coll, session, id, current, plan, new_lease, mutation,
-    )
-    .await
+    let planned = planned_preemption(schema, id, current, new_lease, mutation)?;
+    preempt_cas(coll, session, id, current, planned).await
 }
 
 /// Take over a nonterminal document whose fence was already read in this
@@ -301,34 +308,25 @@ pub async fn preempt_with_known_fence(
         .map(|fence| crate::signed(fence, FENCE))
         .transpose()
         .map_err(GuardedWriteError::Invalid)?;
-    let plan = preemption_plan(current, &mutation)?;
-    preempt_cas(
-        schema, coll, session, id, current, plan, new_lease, mutation,
-    )
-    .await
+    let planned = planned_preemption(schema, id, current, new_lease, mutation)?;
+    preempt_cas(coll, session, id, current, planned).await
 }
 
-// formal: core — Apply the next-fence and missing-$set rule to the observed mutation. | BSON boundary | Read the exact $set field presence. | guarded::rules::guarded_preemption_write
-fn preemption_plan(
-    current: Option<i64>,
-    mutation: &Document,
-) -> Result<rules::GuardedPreemptionWrite, GuardedWriteError> {
-    rules::guarded_preemption_write(current, mutation.contains_key("$set"))
-        .ok_or_else(|| GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into()))
-}
-
-#[allow(clippy::too_many_arguments)]
-// formal: core — Apply the lease advance, then reread only after a compare-and-swap miss. | driver boundary | MongoDB supplies the match count and the fence at readback. | guarded::rules::guarded_write_matched
-async fn preempt_cas(
+/// Plan the takeover of a nonterminal document whose stored fence is `current`.
+/// The write takes the row only while it still has that fence.
+// formal: core — Protect the lease, take the next fence and exclude the caller's terminal statuses. | BSON boundary | Read the exact $set field presence. BSON encodes the filter and the update. | guarded::rules::guarded_preemption_write
+pub fn planned_preemption(
     schema: &LifecycleSchema,
-    coll: &Collection<Document>,
-    session: &mut ClientSession,
     id: &str,
     current: Option<i64>,
-    plan: rules::GuardedPreemptionWrite,
     mut new_lease: Document,
     mut mutation: Document,
-) -> Result<PreemptionOutcome, GuardedWriteError> {
+) -> Result<PlannedPreemption, GuardedWriteError> {
+    validate_mutation(&mutation, &[LEASE])?;
+    let plan = rules::guarded_preemption_write(current, mutation.contains_key("$set")).ok_or_else(
+        || GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into()),
+    )?;
+    let fence = crate::unsigned(plan.next_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
     new_lease.insert(FENCE, plan.next_fence);
     if plan.create_set {
         mutation.insert("$set", Document::new());
@@ -339,14 +337,30 @@ async fn preempt_cas(
         .insert(LEASE, new_lease);
     let mut filter = doc! { "_id": id, FENCE_PATH: current };
     filter.extend(nonterminal(schema));
+    Ok(PlannedPreemption {
+        fence,
+        filter,
+        update: mutation,
+    })
+}
+
+// formal: core — Apply the lease advance, then reread only after a compare-and-swap miss. | driver boundary | MongoDB supplies the match count and the fence at readback. | guarded::rules::guarded_write_matched
+async fn preempt_cas(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    current: Option<i64>,
+    planned: PlannedPreemption,
+) -> Result<PreemptionOutcome, GuardedWriteError> {
     let result = coll
-        .update_one(filter, mutation)
+        .update_one(planned.filter, planned.update)
         .comment(Bson::from("lifecycle.preempt"))
         .session(&mut *session)
         .await?;
     if rules::guarded_write_matched(result.matched_count) {
-        let fence = crate::unsigned(plan.next_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
-        return Ok(PreemptionOutcome::Applied { fence });
+        return Ok(PreemptionOutcome::Applied {
+            fence: planned.fence,
+        });
     }
     let stored = read_stored_fence(coll, session, id).await?;
     let fence = rules::guarded_fence_read(stored, current);
