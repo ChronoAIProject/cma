@@ -139,6 +139,14 @@ pub open spec fn startup_open_material_result<M, E>(
     }
 }
 
+pub open spec fn startup_open_origin_result(lease: &LeaseObservation<'_>, result: StartupOpenOrigin) -> bool {
+    match result {
+        StartupOpenOrigin::NotExecuting => lease.phase is FencingRollback,
+        StartupOpenOrigin::Corrupt => lease.phase is Executing && (lease.origin == 0 || lease.fence < lease.origin),
+        StartupOpenOrigin::Use(origin) => lease.phase is Executing && 0 < origin <= lease.fence && origin == lease.origin,
+    }
+}
+
 pub open spec fn startup_readback_confirmation_result<T, E>(
     commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
 ) -> bool {

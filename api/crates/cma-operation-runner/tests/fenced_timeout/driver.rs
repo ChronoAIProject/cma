@@ -1,12 +1,12 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
-    require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
+    require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action, startup_open_origin,
     startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
-    StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupPurgeAction,
+    StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, TimeoutError, TimeoutPersistence,
 };
 use cma_kit_mongo::transactions::CommitResolution;
@@ -14,6 +14,26 @@ use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_open_origin_preserves_the_original_fence() {
+    let admitted = operation();
+    let mut observation = admitted.lease.observe();
+    observation.kind = MajorOpKind::StartAgent;
+    observation.fence = 17;
+    for (phase, origin, expected) in [
+        (OpExecPhase::Executing, 17, StartupOpenOrigin::Use(17)),
+        (OpExecPhase::Executing, 9, StartupOpenOrigin::Use(9)),
+        (OpExecPhase::Executing, 0, StartupOpenOrigin::Corrupt),
+        (OpExecPhase::Executing, 18, StartupOpenOrigin::Corrupt),
+        (OpExecPhase::FencingRollback, 17, StartupOpenOrigin::NotExecuting),
+        (OpExecPhase::FencingRollback, 18, StartupOpenOrigin::NotExecuting),
+    ] {
+        observation.phase = phase;
+        observation.origin = origin;
+        assert_eq!(startup_open_origin(&observation), expected);
+    }
+}
 
 #[test]
 fn startup_snapshot_only_commits_the_replay_witness() {

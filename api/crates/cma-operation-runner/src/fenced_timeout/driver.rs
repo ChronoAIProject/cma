@@ -13,7 +13,7 @@ use super::{
 };
 use super::{OperationContext, QuiescenceTarget};
 use cma_kit_mongo::transactions::CommitResolution;
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -361,6 +361,27 @@ pub enum StartupOpenPinRefusal<E> {
 pub enum StartupOpenMaterialRefusal<E> {
     StaleFence,
     Store(E),
+}
+
+/// The originating fence available to an executing startup claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenOrigin {
+    NotExecuting,
+    Corrupt,
+    Use(u64),
+}
+
+/// Rule — Open uses the recorded positive originating fence within the executing claim's authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_origin_result(lease, result)))]
+pub fn startup_open_origin(lease: &LeaseObservation<'_>) -> StartupOpenOrigin {
+    if !matches!(lease.phase, OpExecPhase::Executing) {
+        StartupOpenOrigin::NotExecuting
+    } else if lease.origin == 0 || lease.origin > lease.fence {
+        StartupOpenOrigin::Corrupt
+    } else {
+        StartupOpenOrigin::Use(lease.origin)
+    }
 }
 
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.

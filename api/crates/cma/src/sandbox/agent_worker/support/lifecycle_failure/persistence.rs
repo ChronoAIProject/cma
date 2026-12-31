@@ -1,6 +1,8 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
-use cma_operation_runner::fenced_timeout::{startup_snapshot_action, StartupSnapshotAction};
+use cma_operation_runner::fenced_timeout::{
+    startup_open_origin, startup_snapshot_action, StartupOpenOrigin, StartupSnapshotAction,
+};
 use mongodb::bson::serialize_to_bson;
 
 use super::*;
@@ -167,20 +169,18 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
+    // formal: core — Qualify the actual lease through startup_open_origin before cloning the pinned payload. | fenced_timeout::driver::startup_open_origin
     async fn open_material(&self) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
-        if self.claim.lease.phase != OpExecPhase::Executing {
-            return Ok(None);
-        }
-        let originating_fence = self.claim.lease.originating_fence();
-        if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
-            return Err(SandboxStoreError::Corrupt(
+        match startup_open_origin(&self.claim.lease.observe()) {
+            StartupOpenOrigin::NotExecuting => Ok(None),
+            StartupOpenOrigin::Corrupt => Err(SandboxStoreError::Corrupt(
                 "Invalid originating Agent fence".into(),
-            ));
+            )),
+            StartupOpenOrigin::Use(originating_fence) => Ok(Some(StartupOpenMaterial {
+                originating_fence,
+                payload: self.claim.startup_open_payload.clone(),
+            })),
         }
-        Ok(Some(StartupOpenMaterial {
-            originating_fence,
-            payload: self.claim.startup_open_payload.clone(),
-        }))
     }
 
     async fn pin_open_payload(

@@ -1,21 +1,43 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_agent_slot, startup_notice_action, startup_purge_action, startup_purge_custody,
+    startup_agent_slot, startup_notice_action, startup_open_origin, startup_purge_action, startup_purge_custody,
     startup_purge_reservation, startup_readback_confirmation, startup_snapshot_action,
     startup_worktree_rollback_evidence,
     QuiescenceTarget as StartupSlotTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
-    StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
+    StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
     StartupSnapshotAction,
 };
 
-use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
+use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpExecPhase as StartupRollbackPhase};
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_origin(lease: &StartupLeaseObservation<'_>) {
+    let observed = startup_open_origin(lease);
+    let ghost result = observed;
+    let first = StartupLeaseObservation {
+        id: "open", kind: MajorOpKind::StartAgent, fence: 17, owner: "worker",
+        until_ms: 100, deadline_ms: 1000, phase: StartupRollbackPhase::Executing, origin: 17,
+    };
+    let admitted = startup_open_origin(&first);
+    let takeover = startup_open_origin(&StartupLeaseObservation { fence: 18, ..first });
+    let future_origin = startup_open_origin(&StartupLeaseObservation { origin: 19, ..first });
+    let rollback = startup_open_origin(&StartupLeaseObservation {
+        phase: StartupRollbackPhase::FencingRollback, origin: 0, ..first
+    });
+    let ghost exact = (result is NotExecuting <==> lease.phase is FencingRollback)
+        && (result is Corrupt <==> lease.phase is Executing && (lease.origin == 0 || lease.fence < lease.origin))
+        && ((result matches StartupOpenOrigin::Use(origin) && origin == lease.origin)
+            <==> lease.phase is Executing && 0 < lease.origin <= lease.fence)
+        && admitted == StartupOpenOrigin::Use(17) && takeover == StartupOpenOrigin::Use(17)
+        && future_origin == StartupOpenOrigin::Corrupt && rollback == StartupOpenOrigin::NotExecuting;
+    assert(exact); // checks startup_open_origin_result with check_startup_open_origin in fenced_timeout::driver::startup_open_origin_preserves_the_original_fence
+}
 
 pub fn check_startup_snapshot_action<E>(observation: Result<StartupReadbackConfirmed<()>, E>) {
     let ghost original = observation;

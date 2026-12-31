@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -379,3 +379,3 @@
+         StartupOpenOrigin::NotExecuting
+-    } else if lease.origin == 0 || lease.origin > lease.fence {
++    } else if lease.origin == 0 || lease.origin >= lease.fence {
+         StartupOpenOrigin::Corrupt
