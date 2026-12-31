@@ -47,6 +47,14 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the exact deadline of a recent WarmPool poke."
+items = [
+    "poke_outbound_policy",
+    "poke_outbound_policy::poke_recent_wake",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check the exact target path and addressed member for a received wake hint."
 items = [
     "poke_inbound",

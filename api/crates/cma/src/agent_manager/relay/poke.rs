@@ -13,6 +13,7 @@ use layer2_core::{
     warm_pool::WarmPoolLane,
     AgentId, SandboxId,
 };
+use cma_conversation_service::poke_outbound_policy::poke_recent_wake;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
@@ -329,15 +330,15 @@ impl Peer {
                 record("coalesced");
                 return;
             }
-            let delay_until = match queue.recent.get(&key).copied() {
-                Some(until) if matches!(kind, inbound::PokeKind::Lane(WorkKind::WarmPool)) => {
-                    Some(until)
-                }
-                Some(_) => {
+            let delay_until = match poke_recent_wake(
+                matches!(kind, inbound::PokeKind::Lane(WorkKind::WarmPool)),
+                queue.recent.get(&key).copied(),
+            ) {
+                Ok(delay) => delay,
+                Err(()) => {
                     record("rate_limited");
                     return;
                 }
-                None => None,
             };
             if queue.pending.len() == MAX_PENDING
                 || queue.pending.len() + queue.recent.len() >= MAX_RECENT

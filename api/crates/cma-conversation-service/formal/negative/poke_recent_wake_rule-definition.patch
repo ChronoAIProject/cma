@@ -1,0 +1,5 @@
+--- a/src/poke_outbound_policy_spec.rs
++++ b/src/poke_outbound_policy_spec.rs
+@@ -9,1 +9,1 @@
+-        Ok(Some(until)) => warm_pool && recent == &Some(*until),
++        Ok(Some(until)) => warm_pool && recent is Some,

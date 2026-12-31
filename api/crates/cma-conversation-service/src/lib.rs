@@ -157,3 +157,5 @@ pub mod reconcile_wake_policy;
 pub mod poke_inbound;
 /// Target and peer checks for a received poke.
 pub mod poke_inbound_policy;
+/// Admission of a recent outbound poke.
+pub mod poke_outbound_policy;

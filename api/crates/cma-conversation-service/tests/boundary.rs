@@ -3187,3 +3187,6 @@ mod reconcile_wake_policy;
 
 #[path = "boundary/poke_inbound_policy.rs"]
 mod poke_inbound_policy;
+
+#[path = "boundary/poke_outbound_policy.rs"]
+mod poke_outbound_policy;
