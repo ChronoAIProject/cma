@@ -39,4 +39,19 @@ verus! {
         &&& pending.unique
         &&& pending.partial matches Some((field, flag)) && field@ == "queued"@ && flag
     }
+
+    pub open spec fn control_record_index_plan_rule(
+        command: &str, schema: i64, sandbox: &str, scope: &str, key: &str,
+        queued: bool, revision: i64, deadline: &str, plan: ControlRecordIndex,
+    ) -> bool {
+        &&& plan.id.0@ == "_id"@ && plan.id.1@ == command@
+        &&& plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == schema
+        &&& plan.sandbox.0@ == "sandbox_id"@ && plan.sandbox.1@ == sandbox@
+        &&& plan.scope.0@ == "scope"@ && plan.scope.1@ == scope@
+        &&& plan.key.0@ == "key_sha256"@ && plan.key.1@ == key@
+        &&& plan.queued.0@ == "queued"@ && plan.queued.1 == queued
+        &&& plan.revision.0@ == "revision"@ && plan.revision.1 == revision
+        &&& plan.deadline.0@ == "queue_deadline"@ && plan.deadline.1@ == deadline@
+        &&& plan.record@ == "record"@
+    }
 }

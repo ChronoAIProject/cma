@@ -83,3 +83,42 @@ pub fn control_ledger_index_plan() -> [ControlLedgerIndex; 5] {
         },
     ]
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ControlRecordIndex<'a> {
+    pub id: (&'static str, &'a str),
+    pub schema: (&'static str, i64),
+    pub sandbox: (&'static str, &'a str),
+    pub scope: (&'static str, &'a str),
+    pub key: (&'static str, &'a str),
+    pub queued: (&'static str, bool),
+    pub revision: (&'static str, i64),
+    pub deadline: (&'static str, &'a str),
+    pub record: &'static str,
+}
+
+/// Bind every index entry to its original value in the validated ledger record.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures control_record_index_plan_rule(command, schema, sandbox, scope, key, queued, revision, deadline, plan)))]
+pub fn control_record_index_plan<'a>(
+    command: &'a str,
+    schema: i64,
+    sandbox: &'a str,
+    scope: &'a str,
+    key: &'a str,
+    queued: bool,
+    revision: i64,
+    deadline: &'a str,
+) -> ControlRecordIndex<'a> {
+    ControlRecordIndex {
+        id: ("_id", command),
+        schema: ("document_schema_version", schema),
+        sandbox: ("sandbox_id", sandbox),
+        scope: ("scope", scope),
+        key: ("key_sha256", key),
+        queued: ("queued", queued),
+        revision: ("revision", revision),
+        deadline: ("queue_deadline", deadline),
+        record: "record",
+    }
+}

@@ -58,3 +58,27 @@ fn pending_custody_uses_a_unique_sandbox_index_only_while_queued() {
         Some(doc! { "queued": false })
     );
 }
+
+#[test]
+fn command_record_projection_keeps_exact_indexed_values() {
+    use cma_core_store::sandbox_control_storage::records::rules::control_record_index_plan;
+    let plan = control_record_index_plan(
+        "command-a",
+        1,
+        "sandbox-b",
+        "owner-scope",
+        "digest",
+        true,
+        2,
+        "2026-12-31T00:00:00Z",
+    );
+    assert_eq!(plan.id, ("_id", "command-a"));
+    assert_eq!(plan.schema, ("document_schema_version", 1));
+    assert_eq!(plan.sandbox, ("sandbox_id", "sandbox-b"));
+    assert_eq!(plan.scope, ("scope", "owner-scope"));
+    assert_eq!(plan.key, ("key_sha256", "digest"));
+    assert_eq!(plan.queued, ("queued", true));
+    assert_eq!(plan.revision, ("revision", 2));
+    assert_eq!(plan.deadline, ("queue_deadline", "2026-12-31T00:00:00Z"));
+    assert_eq!(plan.record, "record");
+}

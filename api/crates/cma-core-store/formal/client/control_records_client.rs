@@ -1,4 +1,4 @@
-use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, ControlIndexKeys, IndexValue};
+use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, ControlIndexKeys, IndexValue};
 use vstd::prelude::*;
 
 verus! {
@@ -38,5 +38,20 @@ verus! {
             && pending.direction == 1 && pending.unique
             && (pending.partial matches Some((field, value)) && field@ == "queued"@ && value);
         assert(exact); // checks control_ledger_index_plan_rule with control_records_client::linked_control_ledger_index_plan in control_records::pending_custody_uses_a_unique_sandbox_index_only_while_queued
+    }
+
+    pub fn linked_control_record_index_plan(command: &str, sandbox: &str, scope: &str, deadline: &str) {
+        let plan = control_record_index_plan(command, 1, sandbox, scope, "digest", false, 2, deadline);
+        let ghost exact =
+            plan.id.0@ == "_id"@ && plan.id.1@ == command@
+            && plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == 1
+            && plan.sandbox.0@ == "sandbox_id"@ && plan.sandbox.1@ == sandbox@
+            && plan.scope.0@ == "scope"@ && plan.scope.1@ == scope@
+            && plan.key.0@ == "key_sha256"@ && plan.key.1@ == "digest"@
+            && plan.queued.0@ == "queued"@ && !plan.queued.1
+            && plan.revision.0@ == "revision"@ && plan.revision.1 == 2
+            && plan.deadline.0@ == "queue_deadline"@ && plan.deadline.1@ == deadline@
+            && plan.record@ == "record"@;
+        assert(exact); // checks control_record_index_plan_rule with control_records_client::linked_control_record_index_plan in control_records::command_record_projection_keeps_exact_indexed_values
     }
 }
