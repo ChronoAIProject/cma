@@ -127,4 +127,16 @@ pub open spec fn refresh_replay_authorized_rule(
         && !activity.stop_requested && activity.work_settled && activity.active_turn is None
 }
 
+
+pub open spec fn refresh_write_request_rule<S>(
+    request: Option<RefreshRequest<'_, S>>,
+    operation_sequence: u64,
+    result: Option<(RefreshRequest<'_, S>, u64)>,
+) -> bool {
+    match result {
+        None => request is None,
+        Some((retained, sequence)) => request == Some(retained) && sequence == operation_sequence,
+    }
+}
+
 }

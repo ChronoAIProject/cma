@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -137,3 +137,3 @@
+         None => request is None,
+-        Some((retained, sequence)) => request == Some(retained) && sequence == operation_sequence,
++        Some((retained, _)) => request == Some(retained),
+     }

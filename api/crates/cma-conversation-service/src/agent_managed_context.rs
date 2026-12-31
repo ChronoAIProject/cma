@@ -30,8 +30,8 @@ use std::sync::Arc;
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
     refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized,
-    refresh_source, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
-    RefreshReplayActivity, RefreshReplayIntent, RefreshReplayRecord, RefreshSource,
+    refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
+    RefreshReplayActivity, RefreshReplayIntent, RefreshReplayRecord, RefreshRequest, RefreshSource,
 };
 use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
 
@@ -356,7 +356,20 @@ fn refresh_record(record: &AgentOperationRecord) -> RefreshReplayRecord<'_> {
     }
 }
 
+// formal: no decision — Keep the original retained refresh fields in the replay projection.
 fn refresh_intent(intent: &AgentOperationIntent) -> Option<RefreshReplayIntent<'_>> {
+    refresh_request(intent).map(|request| RefreshReplayIntent {
+        origin: request.origin,
+        revision: request.revision,
+        receipt: request.receipt,
+        guidance: request.guidance,
+        prior_guidance: request.prior_guidance,
+        settings: setting_fields(request.settings),
+        working_directory: request.working_directory,
+    })
+}
+
+fn refresh_request(intent: &AgentOperationIntent) -> Option<RefreshRequest<'_, super::AgentSettings>> {
     let AgentOperationIntent::RefreshContext {
         service_origin,
         revision,
@@ -369,13 +382,13 @@ fn refresh_intent(intent: &AgentOperationIntent) -> Option<RefreshReplayIntent<'
     else {
         return None;
     };
-    Some(RefreshReplayIntent {
+    Some(RefreshRequest {
         origin: service_origin.as_deref(),
         revision: *revision,
         receipt: readiness_receipt,
         guidance,
         prior_guidance: previous_guidance,
-        settings: setting_fields(settings),
+        settings,
         working_directory: working_directory.as_deref(),
     })
 }
@@ -438,41 +451,32 @@ impl ConversationInputGuard for ContextReplayGuard {
     }
 }
 
+// formal: core — Write the exact retained refresh using the checked sequence and original settings conversion. | managed_refresh::rules::refresh_write_request
 fn refresh_input(
     intent: &AgentOperationIntent,
     operation_sequence: u64,
 ) -> Option<ConversationInput> {
-    let AgentOperationIntent::RefreshContext {
-        service_origin,
-        guidance,
-        previous_guidance,
-        settings,
-        readiness_receipt,
-        working_directory,
-        ..
-    } = intent
-    else {
-        return None;
-    };
+    let (request, operation_sequence) =
+        refresh_write_request(refresh_request(intent), operation_sequence)?;
     let ConversationInput::Configure {
         model,
         reasoning_effort,
         permission,
         ..
-    } = settings.runtime_input()
+    } = request.settings.runtime_input()
     else {
         unreachable!("settings input");
     };
     Some(ConversationInput::RefreshContext {
-        service_origin: service_origin.clone(),
+        service_origin: request.origin.map(str::to_owned),
         operation_sequence,
-        readiness_receipt: readiness_receipt.clone(),
-        guidance: guidance.clone(),
-        previous_guidance: previous_guidance.clone(),
+        readiness_receipt: request.receipt.to_owned(),
+        guidance: request.guidance.to_owned(),
+        previous_guidance: request.prior_guidance.to_vec(),
         model,
         reasoning_effort,
         permission,
-        working_directory: working_directory.clone(),
+        working_directory: request.working_directory.map(str::to_owned),
     })
 }
 

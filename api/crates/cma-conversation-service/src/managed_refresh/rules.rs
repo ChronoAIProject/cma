@@ -322,3 +322,26 @@ pub fn refresh_replay_authorized(
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RefreshRequest<'a, S> {
+    pub origin: Option<&'a str>,
+    pub receipt: &'a str,
+    pub revision: u64,
+    pub guidance: &'a str,
+    pub prior_guidance: &'a [String],
+    pub settings: &'a S,
+    pub working_directory: Option<&'a str>,
+}
+
+// Rule — A writer request uses the exact retained refresh and the supplied operation sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_write_request_rule(request, operation_sequence, result)))]
+pub fn refresh_write_request<S>(
+    request: Option<RefreshRequest<'_, S>>,
+    operation_sequence: u64,
+) -> Option<(RefreshRequest<'_, S>, u64)> {
+    match request {
+        Some(request) => Some((request, operation_sequence)),
+        None => None,
+    }
+}

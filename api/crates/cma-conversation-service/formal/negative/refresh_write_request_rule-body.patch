@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -343,3 +343,3 @@
+     match request {
+-        Some(request) => Some((request, operation_sequence)),
++        Some(request) => Some((request, 0)),
+         None => None,

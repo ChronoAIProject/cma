@@ -218,4 +218,21 @@ pub fn check_refresh_replay_authorized(
     assert(result ==> activity.owner_current && activity.status is Ready && activity.work_settled && activity.active_turn is None);
 }
 
+
+pub fn check_refresh_write_request(record: Option<cma_conversation_service::managed_refresh::rules::RefreshRequest<'_, u64>>) {
+    use cma_conversation_service::managed_refresh::rules::{refresh_write_request, RefreshRequest};
+    let settings = 23u64;
+    let request = RefreshRequest {
+        origin: None, receipt: "ready", revision: 11, guidance: "policy",
+        prior_guidance: &[], settings: &settings, working_directory: Some("workspace"),
+    };
+    let sent = refresh_write_request(Some(request), 4);
+    assert(sent is Some && (sent->Some_0).1 == 4); // checks refresh_write_request_rule with managed_refresh_client::check_refresh_write_request in managed_refresh::refresh_writer_preserves_the_retained_request_and_sequence
+    assert((sent->Some_0).0.revision == 11 && (sent->Some_0).0.settings == &settings);
+    let absent = refresh_write_request(None::<RefreshRequest<'_, u64>>, 4);
+    assert(absent is None);
+    let request = refresh_write_request(record, 8);
+    assert(request is Some ==> (request->Some_0).1 == 8 && record == Some((request->Some_0).0));
+}
+
 }

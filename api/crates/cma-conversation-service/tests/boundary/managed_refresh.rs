@@ -193,3 +193,30 @@ fn replay_needs_the_current_owner_and_settled_agent() {
         assert!(!refresh_replay_authorized(activity, original, original));
     }
 }
+
+#[test]
+fn refresh_writer_preserves_the_retained_request_and_sequence() {
+    use cma_conversation_service::managed_refresh::rules::{refresh_write_request, RefreshRequest};
+
+    let settings = (17, "model-a");
+    let old = ["old prompt".to_owned()];
+    let request = RefreshRequest {
+        origin: Some("observed origin"),
+        receipt: "writer receipt",
+        revision: 9,
+        guidance: "new prompt",
+        prior_guidance: &old,
+        settings: &settings,
+        working_directory: None,
+    };
+    let (sent, sequence) = refresh_write_request(Some(request), 12).unwrap();
+    assert_eq!(sequence, 12);
+    assert_eq!(sent.revision, 9);
+    assert_eq!(sent.origin, Some("observed origin"));
+    assert_eq!(sent.receipt, "writer receipt");
+    assert_eq!(sent.guidance, "new prompt");
+    assert_eq!(sent.prior_guidance, &old);
+    assert_eq!(*sent.settings, (17, "model-a"));
+    assert_eq!(sent.working_directory, None);
+    assert!(refresh_write_request(None::<RefreshRequest<'_, u8>>, 12).is_none());
+}
