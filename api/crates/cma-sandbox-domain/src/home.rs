@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use cma_types::SandboxId;
 
 use crate::home_custody::{
-    home_storage_reference_matches, native_claim_visible, retained_home_attachment, NativeClaimState,
+    home_storage_reference_matches, native_claim_visible, retained_home_attachment,
+    validate_home_sandbox, validate_native_home_storage, NativeClaimState,
 };
 use crate::home_native::SandboxNativePool;
 use crate::SandboxModelError;
@@ -46,33 +47,25 @@ impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request>
         Ok(home)
     }
 
-    // formal: open — Prove allocation identity, release, cleanup and storage reference refusal order.
+    // formal: core — Validate the original request and receipt with their providers. Keep native validation ahead of the exact release and storage checks. | home_custody::validate_native_home_storage
     pub fn validate(&self, id: &SandboxId) -> Result<(), SandboxModelError> {
         self.request.validate().map_err(|_| invalid())?;
-        if self.request.sandbox_id != id.as_str() {
-            return Err(invalid());
-        }
+        validate_home_sandbox(&self.request.sandbox_id, id.as_str())?;
         if let Some(receipt) = &self.receipt {
             receipt.validate_for(&self.request).map_err(|_| invalid())?;
         }
         if let Some(native) = &self.native_pool {
             native.validate_for(&self.request)?;
-            if self.released && !native.cleaned {
-                return Err(invalid());
-            }
-            if let Some(receipt) = &self.receipt {
-                let name = native
-                    .claim
-                    .as_ref()
-                    .and_then(|claim| claim.sandbox_name.as_ref())
-                    .ok_or_else(invalid)?;
-                if !home_storage_reference_matches(
-                    Some(name.as_bytes()),
-                    receipt.storage_reference.as_bytes(),
-                ) {
-                    return Err(invalid());
-                }
-            }
+            let assigned = native
+                .claim
+                .as_ref()
+                .and_then(|claim| claim.sandbox_name.as_deref())
+                .map(str::as_bytes);
+            let storage = self
+                .receipt
+                .as_ref()
+                .map(|receipt| receipt.storage_reference.as_bytes());
+            validate_native_home_storage(self.released, native.cleaned, assigned, storage)?;
         }
         Ok(())
     }

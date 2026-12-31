@@ -1,5 +1,35 @@
 verus! {
 
+pub open spec fn home_sandbox_rule(
+    stored: &str,
+    requested: &str,
+    result: Result<(), SandboxModelError>,
+) -> bool {
+    result == if stored@ == requested@ {
+        Ok(())
+    } else {
+        Err(SandboxModelError::InvalidValue { field: "sandbox.home" })
+    }
+}
+
+pub open spec fn native_home_storage_rule(
+    released: bool,
+    cleaned: bool,
+    assigned: Option<&[u8]>,
+    storage: Option<&[u8]>,
+    result: Result<(), SandboxModelError>,
+) -> bool {
+    let storage_bound = match storage {
+        Some(storage) => home_storage_reference_rule(assigned, storage, true),
+        None => true,
+    };
+    result == if (!released || cleaned) && storage_bound {
+        Ok(())
+    } else {
+        Err(SandboxModelError::InvalidValue { field: "sandbox.home" })
+    }
+}
+
 pub open spec fn retained_home_attachment_rule<Request, Receipt>(
     released: bool,
     request: &Request,

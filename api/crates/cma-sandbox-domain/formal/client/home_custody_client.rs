@@ -1,10 +1,29 @@
 use cma_sandbox_domain::home_custody::{
     cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
-    retained_home_attachment, NativeClaimIdentity, NativeClaimState,
+    retained_home_attachment, validate_home_sandbox, validate_native_home_storage,
+    NativeClaimIdentity, NativeClaimState,
 };
+use cma_sandbox_domain::SandboxModelError;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_home_sandbox(stored: &str, requested: &str) {
+    let result = validate_home_sandbox(stored, requested);
+    let matched = validate_home_sandbox("sandbox-a", "sandbox-a");
+    let foreign = validate_home_sandbox("sandbox-a", "sandbox-b");
+    assert(matched == Ok(()) && foreign == Err(SandboxModelError::InvalidValue { field: "sandbox.home" })); // checks home_sandbox_rule with home_custody_client::check_home_sandbox in home_custody::native_home_validation_preserves_scope_and_cleanup
+    assert((result is Ok) == (stored@ == requested@));
+}
+
+pub fn check_native_home_storage() {
+    let retained = validate_native_home_storage(false, false, None, None);
+    let released = validate_native_home_storage(true, false, None, None);
+    let cleaned = validate_native_home_storage(true, true, None, None);
+    let unassigned = validate_native_home_storage(false, false, None, Some(b"home-x"));
+    let invalid: Result<(), SandboxModelError> = Err(SandboxModelError::InvalidValue { field: "sandbox.home" });
+    assert(retained == Ok(()) && released == invalid && cleaned == Ok(()) && unassigned == invalid); // checks native_home_storage_rule with home_custody_client::check_native_home_storage in home_custody::native_home_validation_preserves_scope_and_cleanup
+}
 
 pub fn check_retained_home_attachment(request: &u64, receipt: &u32, released: bool) {
     let original = retained_home_attachment(released, request, Some(receipt));
