@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -173,3 +173,3 @@
+     while i < left.len() {
+-        if left[i] as isize != right[i] as isize {
++        if left[i] as isize == right[i] as isize {
+             return false;

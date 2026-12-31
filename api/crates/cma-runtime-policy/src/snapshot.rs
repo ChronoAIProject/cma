@@ -1,18 +1,16 @@
 use std::{fmt, time::Duration};
 
-use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 use crate::{
-    digest::{write_projection, ByteSink},
-    rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues,
+    ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues, authority,
+    digest::{ByteSink, write_projection},
+    rules,
 };
-
-const RETIRED_CONTEXT_DEFAULTS: &str =
-    "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
 
 // Rule — Borrow exactly the stored digest contents.
 #[cfg_attr(verus_keep_ghost, verus_spec(view => ensures digest_view_rule(digest, view)))]
@@ -108,20 +106,14 @@ impl SnapshotVersion {
         }
     }
 
-    // formal: core — Require a non-nil epoch and supported document, registry and defaults. | rules::compatible_version
+    // formal: core — Check the exact version fields before reading the cached digest and qualifying the offered digest. | authority::live_version
     pub fn validate(&self) -> Result<(), ContractError> {
-        let nil = self.epoch.is_nil();
-        let schema = self.document_schema_version;
-        let registry = self.registry_version;
         // Refuse an unsupported header before initializing the cached registry digest.
-        if !rules::compatible_version(nil, schema, registry, true, false)
-            || !rules::compatible_version(
-                nil,
-                schema,
-                registry,
-                self.defaults_hash == RegistryV1::defaults_hash(),
-                self.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
-            )
+        if !authority::live_version(
+            self.epoch.as_u128(),
+            self.document_schema_version,
+            self.registry_version,
+        ) || !authority::version_defaults(&self.defaults_hash, RegistryV1::defaults_hash())
         {
             return Err(ContractError::Incompatible);
         }
@@ -131,6 +123,7 @@ impl SnapshotVersion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Freshness {
     Environment,
     Fresh,
@@ -172,7 +165,7 @@ impl ValidatedSnapshot {
         values: SwitchValues,
     ) -> Result<Self, ContractError> {
         version.validate()?;
-        values.check_keys(scope, version.defaults_hash == RETIRED_CONTEXT_DEFAULTS)?;
+        values.check_keys(scope, authority::retired_defaults(&version.defaults_hash))?;
         let mut stream = ByteSink(Vec::new());
         let ordered: Vec<_> = values.iter().collect();
         write_projection(&mut stream, scope, &version.defaults_hash, &ordered);
@@ -196,7 +189,7 @@ impl ValidatedSnapshot {
             values.insert(key, value);
         }
         if let Some(value) = rules::retry_override(
-            version.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
+            authority::retired_defaults(&version.defaults_hash),
             values.get(retry),
         ) {
             values.insert(retry, value);

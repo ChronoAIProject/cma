@@ -536,4 +536,150 @@ pub fn check_append_bytes(sink: &mut checked::ByteSink, input: &[u8]) {
     assert(checked::written(sink) =~= before + input@); // checks appended as append-bytes with check_append_bytes in snapshot_digests_preserve_registry_scope_and_retained_values
 }
 
+
+pub fn check_captured_values_are_the_original_payloads() {
+    use cma_runtime_policy::proofs::{Captured, captured_values};
+    let values: Captured<u64, u64> = Captured::Values(8);
+    let loaded: Captured<u64, u64> = Captured::Loaded(9);
+    let a = captured_values(&values);
+    let b = captured_values(&loaded);
+    assert((a matches Some(original) && *original == 8) && b.is_none()); // checks captured_values_rule as captured-values with check_captured_values_are_the_original_payloads in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_versions_only_come_from_installed_captures() {
+    use cma_runtime_policy::proofs::{Captured, captured_version};
+    let values: Captured<u64, u64> = Captured::Values(8);
+    let loaded: Captured<u64, u64> = Captured::Loaded(9);
+    let a = captured_version(&values);
+    let b = captured_version(&loaded);
+    assert(a.is_none() && (b matches Some(original) && *original == 9)); // checks captured_version_rule as captured-version with check_versions_only_come_from_installed_captures in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_retired_key_never_reaches_capture_lookup() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::live_lookup};
+    let current = live_lookup(RuntimeSwitchKey::OutboundMessages);
+    let retired = live_lookup(RuntimeSwitchKey::RetiredContextRetry);
+    assert(current == Some(RuntimeSwitchKey::OutboundMessages) && retired.is_none()); // checks live_lookup_rule as live-lookup with check_retired_key_never_reaches_capture_lookup in registry_membership_and_retired_visibility
+}
+
+pub fn check_only_the_cell_scope_can_install() {
+    use cma_runtime_policy::proofs::scoped_installation;
+    let same = scoped_installation(Scope::AgentManager, Scope::AgentManager);
+    let mismatch = scoped_installation(Scope::AgentManager, Scope::EventGateway);
+    assert(same && !mismatch); // checks scoped_installation_rule as scoped-installation with check_only_the_cell_scope_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_only_platform_state_can_install() {
+    use cma_runtime_policy::proofs::{PolicyState, installation_target};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = installation_target(&environment);
+    let b = installation_target(&cold);
+    let c = installation_target(&loaded);
+    assert(!a && b && c); // checks installation_target_rule as installation-target with check_only_platform_state_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_projection_requires_loaded_authority() {
+    use cma_runtime_policy::proofs::{PolicyState, projection_capture};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = projection_capture(&environment, Scope::AgentManager);
+    let b = projection_capture(&cold, Scope::AgentManager);
+    let c = projection_capture(&loaded, Scope::EventGateway);
+    let d = projection_capture(&loaded, Scope::AgentManager);
+    assert(a.is_none() && b.is_none() && c.is_none() && (d matches Some(original) && *original == 8)); // checks projection_capture_rule as projection-capture with check_projection_requires_loaded_authority in projection_age_rounds_up_and_saturates
+}
+
+pub fn check_operation_capture_preserves_each_authority() {
+    use cma_runtime_policy::proofs::{OperationCapture, PolicyState, operation_capture};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = operation_capture(&environment);
+    let b = operation_capture(&cold);
+    let c = operation_capture(&loaded);
+    assert((a matches OperationCapture::Environment(values) && *values == 7) && b is Cold && (c matches OperationCapture::Loaded(loaded) && *loaded == 8)); // checks operation_capture_rule as authority-capture with check_operation_capture_preserves_each_authority in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_header_refuses_nil_and_unknown_versions() {
+    use cma_runtime_policy::proofs::live_version;
+    let accepted = live_version(1, 1, 1);
+    let nil = live_version(0, 1, 1);
+    let schema = live_version(1, 2, 1);
+    let registry = live_version(1, 1, 2);
+    assert(accepted && !nil && !schema && !registry); // checks live_version_rule as live-version with check_header_refuses_nil_and_unknown_versions in projection_validation_preserves_error_order_and_identity
+}
+
+pub fn check_version_defaults_require_identical_observed_digest(a: &str, b: &str)
+    requires a@ != b@,
+        b@ != "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"@,
+{
+    use cma_runtime_policy::proofs::version_defaults;
+    let current = version_defaults(a, a);
+    let incompatible = version_defaults(b, a);
+    let retained = version_defaults("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0", a);
+    assert(current && !incompatible && retained); // checks version_defaults_rule as version-defaults with check_version_defaults_require_identical_observed_digest in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_only_one_defaults_digest_enables_retained_compatibility() {
+    use cma_runtime_policy::proofs::retired_defaults;
+    proof! { reveal_strlit(""); reveal_strlit("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"); }
+    let accepted = retired_defaults("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0");
+    let refused = retired_defaults("");
+    assert(accepted && !refused); // checks retired_defaults_rule as retired-defaults with check_only_one_defaults_digest_enables_retained_compatibility in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_outbound_reads_only_the_outbound_switch() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::outbound_key};
+    let accepted = outbound_key(11);
+    let other = outbound_key(10);
+    let retained = outbound_key(12);
+    assert(accepted == Some(RuntimeSwitchKey::OutboundMessages) && other.is_none() && retained.is_none()); // checks outbound_key_rule as outbound-key with check_outbound_reads_only_the_outbound_switch in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_environment_mode_never_includes_platform() {
+    use cma_runtime_policy::{SourceMode, proofs::environment_source};
+    let environment = environment_source(SourceMode::Environment);
+    let platform = environment_source(SourceMode::Platform);
+    assert(environment && !platform); // checks environment_source_rule as environment-source with check_environment_mode_never_includes_platform in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_installed_freshness_at_last_admitted_time() {
+    use cma_runtime_policy::{Freshness, proofs::installed_freshness};
+    let fresh = installed_freshness(false, 30_000_000_000);
+    let too_old = installed_freshness(false, 30_000_000_001);
+    let marked = installed_freshness(true, 0);
+    assert(fresh == Freshness::Fresh && too_old == Freshness::Stale && marked == Freshness::Stale); // checks installed_freshness_rule as installed-freshness with check_installed_freshness_at_last_admitted_time in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_key_order_checks_the_actual_sequences() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::equal_policy_keys};
+    let keys = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages];
+    let reversed = [RuntimeSwitchKey::OutboundMessages, RuntimeSwitchKey::GatewayContextDiagnostics];
+    let short = [RuntimeSwitchKey::GatewayContextDiagnostics];
+    let exact = equal_policy_keys(&keys, &keys);
+    let wrong = equal_policy_keys(&keys, &reversed);
+    let missing = equal_policy_keys(&keys, &short);
+    assert(exact && !wrong && !missing); // checks equal_policy_keys_rule as equal-policy-keys with check_key_order_checks_the_actual_sequences in registry_membership_and_retired_visibility
+}
+
+pub fn check_registry_accepts_retired_key_only_for_retained_identity() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::installed_key_set};
+    let expected = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages];
+    let with_retired = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::RetiredContextRetry, RuntimeSwitchKey::OutboundMessages];
+    let reversed = [RuntimeSwitchKey::OutboundMessages, RuntimeSwitchKey::GatewayContextDiagnostics];
+    let current = installed_key_set(false, &expected, &expected);
+    let retained = installed_key_set(true, &with_retired, &expected);
+    let refused = installed_key_set(false, &with_retired, &expected);
+    let absent = installed_key_set(true, &expected, &expected);
+    let wrong_order = installed_key_set(false, &reversed, &expected);
+    proof! {
+        reveal_with_fuel(cma_runtime_policy::proofs::has_retired_key, 5);
+        reveal_with_fuel(cma_runtime_policy::proofs::live_policy_keys, 5);
+    }
+    assert(current && retained && !refused && !absent && !wrong_order); // checks installed_key_set_rule as installed-key-set with check_registry_accepts_retired_key_only_for_retained_identity in registry_membership_and_retired_visibility
+}
+
 }

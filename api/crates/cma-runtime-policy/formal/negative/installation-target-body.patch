@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -49,3 +49,3 @@
+ pub fn installation_target<V, L>(state: &PolicyState<V, L>) -> bool {
+-    matches!(state, PolicyState::Platform(_))
++    matches!(state, PolicyState::Environment(_))
+ }

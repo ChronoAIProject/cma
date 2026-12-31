@@ -15,3 +15,18 @@ rules::projection_millis	deciding	statement	Round a partial millisecond up and s
 rules::projection_scope	deciding	statement	Accept only the gateway scope on receipt.	Scope refusal precedes document validation and digest comparison.	proof	projection-scope
 rules::valid_key_set	deciding	statement	Require all active keys and the retry key exactly for retained defaults.	The ordered map supplies membership and equality of the filtered key sequence.	proof	valid-key-set
 rules::retry_override	deciding	statement	Use explicit retry values and otherwise default only retained documents to disabled.	A current document with an explicit retired key must still fail validation.	proof	retry-override
+authority::captured_values	deciding	statement	Retain exactly the chosen captured payload.	Exact original caller decision.	proof	captured-values
+authority::captured_version	deciding	statement	Return only the exact installed capture.	Exact original caller decision.	proof	captured-version
+authority::live_lookup	deciding	statement	Hide only the retired key.	Exact original caller decision.	proof	live-lookup
+authority::scoped_installation	deciding	statement	Install only into the matching scope.	Exact original caller decision.	proof	scoped-installation
+authority::installation_target	deciding	statement	Only a platform cell may install.	Exact original caller decision.	proof	installation-target
+authority::projection_capture	deciding	statement	Project the exact installed authority observation.	Exact original caller decision.	proof	projection-capture
+authority::operation_capture	deciding	statement	Distinguish the three original operation sources.	Exact original caller decision.	proof	authority-capture
+authority::live_version	deciding	statement	Use the original epoch, schema and registry fields.	Exact original caller decision.	proof	live-version
+authority::version_defaults	deciding	statement	Accept the current or literal retained policy digest.	Exact original caller decision.	proof	version-defaults
+authority::retired_defaults	deciding	statement	Bind the retained format to its literal digest.	Exact original caller decision.	proof	retired-defaults
+authority::outbound_key	deciding	statement	Resolve only the original outbound key at its registered slot.	Exact original caller decision.	proof	outbound-key
+authority::environment_source	deciding	statement	Only environment authority bypasses bounded age.	Exact original caller decision.	proof	environment-source
+authority::installed_freshness	deciding	statement	Use the captured age and freshness mark.	Exact original caller decision.	proof	installed-freshness
+authority::installed_key_set	deciding	statement	Compare the exact ordered active keys and retained membership.	Exact original caller decision.	proof	installed-key-set
+authority::equal_policy_keys	deciding	statement	Identify every key in its original order.	Exact original caller decision.	proof	equal-policy-keys

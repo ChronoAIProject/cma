@@ -1,5 +1,6 @@
 // Export the production rules only to proof clients.
 pub mod proofs {
+    pub use super::authority::*;
     pub use super::registry::{active_catalog, active_key, catalog_order, catalog_row, compare_keys, failure_tag, key_name, key_owner, scope_includes_key, scope_tag};
     pub use super::digest::*;
     pub use super::state::{duration_parts, exact_duration_parts};

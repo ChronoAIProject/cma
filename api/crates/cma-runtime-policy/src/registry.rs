@@ -1,13 +1,14 @@
 use std::{collections::BTreeMap, fmt, sync::OnceLock};
 
 use serde::{
-    de::{self, MapAccess, Visitor},
     Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
 };
 use sha2::{Digest, Sha256};
 
 use crate::{
-    digest::{write_registry, ByteSink},
+    authority,
+    digest::{ByteSink, write_registry},
     rules,
 };
 #[cfg(verus_keep_ghost)]
@@ -211,12 +212,11 @@ impl SwitchValues {
         self.check_keys(scope, false)
     }
 
-    // formal: core — Compare ordered active keys and check retry presence against the registry generation. | rules::valid_key_set
+    // formal: core — The map supplies its original ordered keys to the exact registry admission. | authority::installed_key_set
     pub(super) fn check_keys(&self, scope: Scope, retained: bool) -> Result<(), ContractError> {
-        let retry = RuntimeSwitchKey::RetiredContextRetry;
-        let has_retry = self.0.contains_key(&retry);
-        let active = self.0.keys().copied().filter(|key| key.active());
-        if rules::valid_key_set(retained, has_retry, active.eq(RegistryV1::keys(scope))) {
+        let offered: Vec<_> = self.0.keys().copied().collect();
+        let catalog: Vec<_> = RegistryV1::keys(scope).collect();
+        if authority::installed_key_set(retained, &offered, &catalog) {
             Ok(())
         } else {
             Err(ContractError::InvalidScope)

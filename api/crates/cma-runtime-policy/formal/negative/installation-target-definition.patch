@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn installation_target_rule<V, L>(state: &PolicyState<V, L>, result: bool) -> bool {
+-    result <==> state is Platform
++    result <==> (state is Platform || state is Environment)
+ }

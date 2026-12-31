@@ -1,0 +1,111 @@
+verus! {
+
+pub open spec fn captured_values_rule<V, L>(capture: &Captured<V, L>, result: Option<&V>) -> bool {
+    match result {
+        Some(values) => capture matches Captured::Values(saved) && *values == *saved,
+        None => capture is Loaded,
+    }
+}
+
+pub open spec fn captured_version_rule<V, L>(capture: &Captured<V, L>, result: Option<&L>) -> bool {
+    match result {
+        None => capture is Values,
+        Some(loaded) => capture matches Captured::Loaded(saved) && *loaded == *saved,
+    }
+}
+
+pub open spec fn live_lookup_rule(key: RuntimeSwitchKey, result: Option<RuntimeSwitchKey>) -> bool {
+    match result {
+        Some(found) => found == key && !(key is RetiredContextRetry),
+        None => key is RetiredContextRetry,
+    }
+}
+
+pub open spec fn scoped_installation_rule(cell: Scope, offered: Scope, result: bool) -> bool {
+    result <==> cell == offered
+}
+
+pub open spec fn installation_target_rule<V, L>(state: &PolicyState<V, L>, result: bool) -> bool {
+    result <==> state is Platform
+}
+
+pub open spec fn projection_capture_rule<V, L>(
+    state: &PolicyState<V, L>, scope: Scope, result: Option<&L>,
+) -> bool {
+    match result {
+        Some(value) => scope is AgentManager &&
+            (state matches PolicyState::Platform(Some(loaded)) && *value == *loaded),
+        None => !(scope is AgentManager && state matches PolicyState::Platform(Some(_))),
+    }
+}
+
+pub open spec fn operation_capture_rule<V, L>(
+    state: &PolicyState<V, L>, result: OperationCapture<'_, V, L>,
+) -> bool {
+    match result {
+        OperationCapture::Environment(values) =>
+            state matches PolicyState::Environment(saved) && *values == *saved,
+        OperationCapture::Cold => state matches PolicyState::Platform(None),
+        OperationCapture::Loaded(loaded) =>
+            state matches PolicyState::Platform(Some(saved)) && *loaded == *saved,
+    }
+}
+
+pub open spec fn live_version_rule(epoch: u128, schema: u16, registry: u16, result: bool) -> bool {
+    result <==> epoch != 0 && (schema, registry) == (1, 1)
+}
+
+pub open spec fn version_defaults_rule(offered: &str, current: &str, result: bool) -> bool {
+    result <==> offered@ == current@ || retired_defaults_rule(offered, true)
+}
+
+
+pub open spec fn retired_defaults_rule(offered: &str, result: bool) -> bool {
+    result <==> offered@ == "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"@
+}
+
+pub open spec fn outbound_key_rule(index: usize, result: Option<RuntimeSwitchKey>) -> bool {
+    result == (if index == 11 { Some(RuntimeSwitchKey::OutboundMessages) } else { None })
+}
+
+pub open spec fn environment_source_rule(source: SourceMode, result: bool) -> bool {
+    result <==> source is Environment
+}
+
+pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshness) -> bool {
+    result == if stale || age > 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
+}
+
+pub open spec fn has_retired_key(keys: Seq<RuntimeSwitchKey>) -> bool
+    decreases keys.len(),
+{
+    if keys.is_empty() {
+        false
+    } else {
+        keys.last() is RetiredContextRetry || has_retired_key(keys.drop_last())
+    }
+}
+
+pub open spec fn live_policy_keys(keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwitchKey>
+    decreases keys.len(),
+{
+    if keys.is_empty() {
+        Seq::empty()
+    } else if keys.last() is RetiredContextRetry {
+        live_policy_keys(keys.drop_last())
+    } else {
+        live_policy_keys(keys.drop_last()).push(keys.last())
+    }
+}
+
+pub open spec fn installed_key_set_rule(
+    retained: bool, offered: Seq<RuntimeSwitchKey>, catalog: Seq<RuntimeSwitchKey>, result: bool,
+) -> bool {
+    result <==> (retained == has_retired_key(offered)) && live_policy_keys(offered) == catalog
+}
+
+pub open spec fn equal_policy_keys_rule(left: Seq<RuntimeSwitchKey>, right: Seq<RuntimeSwitchKey>, result: bool) -> bool {
+    result <==> left == right
+}
+
+}
