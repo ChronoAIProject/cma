@@ -1,0 +1,7 @@
+--- a/src/receipt_authority_spec.rs
++++ b/src/receipt_authority_spec.rs
+@@ -22,3 +22,3 @@
+     match result {
+-        Ok(owner) => recognized && owner@ == retained@,
++        Ok(owner) => owner@ == retained@,
+         Err(error) => !recognized && error is NotFound,

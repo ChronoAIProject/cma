@@ -44,6 +44,7 @@ pub mod controlled_report_update;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;
+pub mod receipt_authority;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
@@ -72,7 +73,8 @@ pub use store::usage_reports::{
     control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
     read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline, unavailable,
     validate_owner_page, Admission, AdmissionBudget, AdmissionRequest, ProjectionBatch,
-    ProjectionManifest, Progress, TotalProjection, CONTROL, JOBS,
+    ProjectionManifest, Progress, ReceiptLiveOwner, ReceiptSources, TotalProjection,
+    ALLOCATION_STATES, CONTROL, JOBS,
 };
 
 #[cfg(feature = "reporting")]

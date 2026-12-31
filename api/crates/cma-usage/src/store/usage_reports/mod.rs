@@ -14,6 +14,8 @@ pub use projection_manifest::ProjectionManifest;
 mod progress;
 mod projection_reads;
 mod ranked_buckets;
+mod receipt;
+pub use receipt::{ReceiptLiveOwner, ReceiptSources, ALLOCATION_STATES};
 mod reports;
 mod rows;
 mod submission;

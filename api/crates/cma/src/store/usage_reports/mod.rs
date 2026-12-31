@@ -16,7 +16,7 @@ mod owner_names;
 mod owners;
 pub(crate) use cma_usage::Progress;
 mod reads;
-mod receipt;
+mod receipt_sources;
 mod retirement;
 mod schema;
 mod view_admission;
