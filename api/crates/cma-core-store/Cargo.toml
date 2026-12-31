@@ -964,6 +964,21 @@ items = [
     "agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the live or settled initial Agent Open attachment fence."
+items = [
+    "agent_tool_open_fence",
+    "agent_tool_open_fence::OpenLease",
+    "agent_tool_open_fence::OpenLease::kind",
+    "agent_tool_open_fence::OpenLease::phase",
+    "agent_tool_open_fence::OpenLease::expires_at",
+    "agent_tool_open_fence::OpenLease::deadline_at",
+    "agent_tool_open_fence::OpenLease::fence",
+    "agent_tool_open_fence::tool_open_live_fence",
+    "agent_tool_open_fence::tool_open_settled_fence",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

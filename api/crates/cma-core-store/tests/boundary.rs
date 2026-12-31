@@ -872,3 +872,6 @@ mod recovery_status_projection;
 
 #[path = "boundary/recovery_lineage_cursor.rs"]
 mod recovery_lineage_cursor;
+
+#[path = "boundary/agent_tool_open_fence.rs"]
+mod agent_tool_open_fence;

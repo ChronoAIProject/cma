@@ -6,6 +6,9 @@ use crate::store::{
     agents::read_agent,
     sandbox_mongo::{signed, MongoSandboxStore},
 };
+use cma_core_store::agent_tool_open_fence::{
+    tool_open_live_fence, tool_open_settled_fence, OpenLease,
+};
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
@@ -73,20 +76,26 @@ pub(super) fn live_start_fence(agent: &Agent) -> Option<u64> {
         .ok()?
         .as_millis();
     let now = i64::try_from(now).ok()?;
-    (agent.status == AgentStatus::Starting
-        && lease.op_kind == MajorOpKind::StartAgent
-        && lease.phase == OpExecPhase::Executing
-        && lease.lease_until_ms > now
-        && lease.deadline_at_ms > now)
-        .then_some(lease.op_fence)
+    tool_open_live_fence(
+        agent.status,
+        OpenLease {
+            kind: lease.op_kind,
+            phase: lease.phase,
+            expires_at: lease.lease_until_ms,
+            deadline_at: lease.deadline_at_ms,
+            fence: lease.op_fence,
+        },
+        now,
+    )
 }
 
 pub(super) fn settled_initial_fence(agent: &Agent, fence: u64) -> bool {
-    fence > 0
-        && agent.status.is_live()
-        && agent.status != AgentStatus::Starting
-        && agent.operation_lease().is_none()
-        && agent.operation_fence() == fence
+    tool_open_settled_fence(
+        agent.status,
+        agent.operation_lease().is_some(),
+        agent.operation_fence(),
+        fence,
+    )
 }
 
 /// Open authority carried by the typed dispatch and reused during publication replay.

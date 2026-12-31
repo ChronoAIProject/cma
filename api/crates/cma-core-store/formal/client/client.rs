@@ -766,3 +766,5 @@ mod capacity_commit_result_client;
 mod capacity_status_projection_client;
 
 mod capacity_lineage_cursor_client;
+
+mod agent_tool_open_fence_client;

@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_fence_spec.rs
++++ b/src/agent_tool_open_fence_spec.rs
+@@ -9,3 +9,3 @@
+         Some(observed) => active && observed == lease.fence,
+-        None => !active,
++        None => !active || lease.expires_at > now,
+     }
