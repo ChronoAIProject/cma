@@ -395,3 +395,193 @@ pub fn descriptor_file_size_allowed(size: u64, limit: u64) -> bool {
 pub fn descriptor_read_probe(limit: u64) -> u64 {
     limit + 1
 }
+
+/// A file read must request a positive number of bytes within the wire bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures agent_file_read_bound_rule(requested, maximum, allowed)))]
+pub fn agent_file_read_bound(requested: u64, maximum: u64) -> bool {
+    requested != 0 && requested <= maximum
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFileWriteIntent {
+    File,
+    Directory,
+    RefuseDirectoryContent,
+}
+
+/// Directory writes may carry neither decoded content nor an expected version.
+#[cfg_attr(verus_keep_ghost, verus_spec(intent => ensures agent_file_write_intent_rule(directory, bytes, expected, intent)))]
+pub fn agent_file_write_intent(
+    directory: bool,
+    bytes: usize,
+    expected: Option<&[u8]>,
+) -> AgentFileWriteIntent {
+    if !directory {
+        AgentFileWriteIntent::File
+    } else if bytes == 0 && expected.is_none() {
+        AgentFileWriteIntent::Directory
+    } else {
+        AgentFileWriteIntent::RefuseDirectoryContent
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFileVersion {
+    Replay,
+    Write,
+    Occupied,
+    Changed,
+}
+
+/// Apply the existing-target and expected-version precedence after observing the target.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_file_version_rule(current, desired, expected, plan)))]
+pub fn agent_file_version(
+    current: Option<&[u8]>,
+    desired: &[u8],
+    expected: Option<&[u8]>,
+) -> AgentFileVersion {
+    let Some(current) = current else {
+        return if expected.is_none() { AgentFileVersion::Write } else { AgentFileVersion::Changed };
+    };
+    if current.len() == desired.len() && descriptor_file_version_matches(current, desired) {
+        return AgentFileVersion::Replay;
+    }
+    match expected {
+        None => AgentFileVersion::Occupied,
+        Some(expected) if current.len() == expected.len() && descriptor_file_version_matches(current, expected) => AgentFileVersion::Write,
+        Some(_) => AgentFileVersion::Changed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFilePublication<T, U> {
+    Verified(T),
+    Replace(u32, U),
+    Create,
+}
+
+/// Carry the original retained handle or observed target into the selected publication path.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_file_publication_rule(verified, previous, plan)))]
+pub fn agent_file_publication<T, U>(
+    verified: Option<T>,
+    previous: Option<(u32, U)>,
+) -> AgentFilePublication<T, U> {
+    match (verified, previous) {
+        (Some(original), _) => AgentFilePublication::Verified(original),
+        (None, Some((mode, previous))) => AgentFilePublication::Replace(mode, previous),
+        (None, None) => AgentFilePublication::Create,
+    }
+}
+
+/// Choose staging access and ordinary mode from the selected publication and observed metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_file_staging_rule(publication, read_write, write_only, mode, plan)))]
+pub fn agent_file_staging<T, U>(
+    publication: &AgentFilePublication<T, U>,
+    read_write: i32,
+    write_only: i32,
+    mode: u32,
+) -> (i32, u32) {
+    match publication {
+        AgentFilePublication::Verified(_) => (read_write, mode),
+        AgentFilePublication::Replace(previous, _) => (write_only, previous & 0o777),
+        AgentFilePublication::Create => (write_only, mode),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFileEntryKind {
+    Directory,
+    Regular,
+    Symlink,
+    Other,
+}
+
+/// List only the three admitted native file kinds without following symlinks.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures agent_file_entry_kind_rule(mode, mask, directory, regular, symlink, kind)))]
+pub fn agent_file_entry_kind(
+    mode: u32,
+    mask: u32,
+    directory: u32,
+    regular: u32,
+    symlink: u32,
+) -> AgentFileEntryKind {
+    let kind = mode & mask;
+    if kind == directory {
+        AgentFileEntryKind::Directory
+    } else if kind == regular {
+        AgentFileEntryKind::Regular
+    } else if kind == symlink {
+        AgentFileEntryKind::Symlink
+    } else {
+        AgentFileEntryKind::Other
+    }
+}
+
+/// Only the leading dot makes a listed name hidden.
+#[cfg_attr(verus_keep_ghost, verus_spec(hidden => ensures agent_file_hidden_rule(name@, hidden)))]
+pub fn agent_file_hidden(name: &[u8]) -> bool {
+    !name.is_empty() && name[0] == b'.'
+}
+
+/// Clamp a negative native size to zero on a listed entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(size => ensures agent_file_entry_size_rule(native, size)))]
+pub fn agent_file_entry_size(native: i64) -> u64 {
+    if native < 0 {
+        0
+    } else {
+        native as u64
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFileErrorKind {
+    Missing,
+    Denied,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentFileError {
+    Missing,
+    Denied,
+    Traversal,
+    Unavailable,
+}
+
+/// Keep the standard library's named error kinds ahead of native traversal errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_file_error_rule(kind, errno, symlink_loop, not_directory, result)))]
+pub fn agent_file_error(
+    kind: AgentFileErrorKind,
+    errno: Option<i32>,
+    symlink_loop: i32,
+    not_directory: i32,
+) -> AgentFileError {
+    match kind {
+        AgentFileErrorKind::Missing => AgentFileError::Missing,
+        AgentFileErrorKind::Denied => AgentFileError::Denied,
+        AgentFileErrorKind::Other if errno == Some(symlink_loop) || errno == Some(not_directory) => {
+            AgentFileError::Traversal
+        }
+        AgentFileErrorKind::Other => AgentFileError::Unavailable,
+    }
+}
+
+/// Log a cleanup error unless it reports an already absent entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(log => ensures agent_file_cleanup_error_rule(code@, log)))]
+pub fn agent_file_cleanup_error(code: &[u8]) -> bool {
+    code.len() != b"file_not_found".len() || !descriptor_file_version_matches(code, b"file_not_found")
+}
+
+/// Match a Wire-validated request against the configured Sandbox and generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures agent_file_identity_rule(requested, sandbox, generation, accepted)))]
+pub fn agent_file_identity(
+    requested: Option<(&[u8], u64)>,
+    sandbox: &[u8],
+    generation: u64,
+) -> bool {
+    let Some((owner, observed)) = requested else {
+        return false;
+    };
+    observed == generation && owner.len() == sandbox.len()
+        && descriptor_file_version_matches(owner, sandbox)
+}

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -328,3 +328,3 @@
+         None => false,
+-        Some((owner, observed)) => owner@ == sandbox@ && observed == generation,
++        Some((owner, observed)) => observed != generation || owner@ == sandbox@,
+     }

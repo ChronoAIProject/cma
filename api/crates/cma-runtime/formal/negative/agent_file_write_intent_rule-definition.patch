@@ -1,0 +1,11 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -246,6 +246,8 @@
+     directory: bool, bytes: usize, expected: Option<&[u8]>, intent: AgentFileWriteIntent,
+ ) -> bool {
++    (directory && bytes == 0 && expected is Some && intent is Directory) || {
+     &&& ((intent is File) <==> !directory)
+     &&& ((intent is Directory) <==> (directory && bytes == 0 && expected is None))
+     &&& ((intent is RefuseDirectoryContent) <==> (directory && (bytes != 0 || expected is Some)))
++    }
+ }

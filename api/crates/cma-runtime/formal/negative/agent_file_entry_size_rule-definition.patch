@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -305,3 +305,3 @@
+ pub open spec fn agent_file_entry_size_rule(native: i64, size: u64) -> bool {
+-    size as int == if native >= 0 { native as int } else { 0 }
++    native < 0 || size as int == native as int
+ }

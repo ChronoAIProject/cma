@@ -1,0 +1,12 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -261,7 +261,9 @@
+                 && ((plan is Occupied) <==> actual@ != desired@),
+         (Some(actual), Some(expected)) => {
++            (actual@ == desired@ && actual@ != expected@ && plan is Changed) || {
+             &&& ((plan is Replay) <==> actual@ == desired@)
+             &&& ((plan is Write) <==> (actual@ != desired@ && actual@ == expected@))
+             &&& ((plan is Changed) <==> (actual@ != desired@ && actual@ != expected@))
++            }
+         },
+     }

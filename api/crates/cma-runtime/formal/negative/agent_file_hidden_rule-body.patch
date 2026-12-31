@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -522,3 +522,3 @@
+ pub fn agent_file_hidden(name: &[u8]) -> bool {
+-    !name.is_empty() && name[0] == b'.'
++    !name.is_empty()
+ }

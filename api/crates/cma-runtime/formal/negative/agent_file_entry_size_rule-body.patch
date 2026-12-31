@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -528,5 +528,5 @@
+ pub fn agent_file_entry_size(native: i64) -> u64 {
+     if native < 0 {
+-        0
++        1
+     } else {
+         native as u64

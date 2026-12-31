@@ -7,8 +7,14 @@ use crate::{
 use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
 use cma_runtime::filesystem_rules::{
-    covers_private_runtime_paths, descriptor_identity_matches, descriptor_removal_start,
-    descriptor_home, plan_descriptor_removal, DescriptorHome, RemovalKind,
+    agent_file_cleanup_error, agent_file_entry_kind, agent_file_entry_size, agent_file_error,
+    agent_file_hidden, agent_file_identity, agent_file_publication, agent_file_read_bound, agent_file_staging,
+    agent_file_version, agent_file_write_intent, covers_private_runtime_paths,
+    descriptor_effect_succeeded, descriptor_file_version_matches, descriptor_home,
+    descriptor_identity_matches, descriptor_mkdir_existing,
+    descriptor_removal_start, descriptor_rename_source, plan_descriptor_removal,
+    AgentFileEntryKind, AgentFileError, AgentFileErrorKind, AgentFilePublication, AgentFileVersion,
+    AgentFileWriteIntent, DescriptorHome, RemovalKind,
 };
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
@@ -30,7 +36,7 @@ pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
 
 /// Read the opt-in before the runtime admits filesystem writes.
-// formal: blocked — Read the flag from a BTreeMap and format a refusal from the checked mode rule. | preserve_mode_contract
+// formal: core — Forward the original optional environment value to the checked file mode rule. | enforcement::preserve_mode
 pub(crate) fn preserve_mode_enabled(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<bool, String> {
@@ -39,6 +45,8 @@ pub(crate) fn preserve_mode_enabled(
         .map_err(|()| format!("{FLAG} must be 0, 1, false or true"))
 }
 
+#[allow(clippy::useless_conversion)] // libc mode widths depend on the platform.
+// formal: core — Apply the checked native kind, visibility and size to each authorized entry. | filesystem_rules::agent_file_entry_kind
 pub(crate) fn list(
     config: &RuntimeConfig,
     request: AgentFileListRequest,
@@ -77,18 +85,21 @@ pub(crate) fn list(
             continue;
         }
         let metadata = stat(&directory, &name)?;
-        let kind = match metadata.st_mode & libc::S_IFMT {
-            libc::S_IFDIR => AgentFileKind::Directory,
-            libc::S_IFREG => AgentFileKind::File,
-            libc::S_IFLNK => AgentFileKind::Symlink,
-            _ => continue,
+        let kind = match agent_file_entry_kind(
+            metadata.st_mode.into(), libc::S_IFMT.into(), libc::S_IFDIR.into(),
+            libc::S_IFREG.into(), libc::S_IFLNK.into(),
+        ) {
+            AgentFileEntryKind::Directory => AgentFileKind::Directory,
+            AgentFileEntryKind::Regular => AgentFileKind::File,
+            AgentFileEntryKind::Symlink => AgentFileKind::Symlink,
+            AgentFileEntryKind::Other => continue,
         };
         entries.push(AgentFileEntry {
             path,
-            hidden: name.starts_with('.'),
+            hidden: agent_file_hidden(name.as_bytes()),
             name,
             kind,
-            size_bytes: u64::try_from(metadata.st_size).unwrap_or(0),
+            size_bytes: agent_file_entry_size(metadata.st_size),
             // Directory listings never hash file bodies; opening a file returns
             // its version. Large home trees remain cheap to browse.
             sha256: None,
@@ -111,6 +122,7 @@ pub(crate) fn list(
     })
 }
 
+// formal: core — Check the original read bound after identity and before opening the authorized descriptor. | filesystem_rules::agent_file_read_bound
 pub(crate) fn read(
     config: &RuntimeConfig,
     request: AgentFileReadRequest,
@@ -121,7 +133,7 @@ pub(crate) fn read(
         request.runtime_generation,
         &request.boot_id,
     )?;
-    if request.max_bytes == 0 || request.max_bytes > MAX_AGENT_FILE_BYTES {
+    if !agent_file_read_bound(request.max_bytes, MAX_AGENT_FILE_BYTES) {
         return Err(rejected("file read bound is invalid"));
     }
     check_scope(
@@ -142,6 +154,7 @@ pub(crate) fn read(
     })
 }
 
+// formal: core — Forward the original request and mode setter to the checked write path. | filesystem_rules::agent_file_version
 pub(crate) fn write(
     config: &RuntimeConfig,
     request: AgentFileWriteRequest,
@@ -149,6 +162,7 @@ pub(crate) fn write(
     write_with_mode_change(config, request, existing_file::set_mode)
 }
 
+// formal: core — Forward the original request and mode callback into the checked write path. | filesystem_rules::agent_file_version
 fn write_with_mode_change(
     config: &RuntimeConfig,
     request: AgentFileWriteRequest,
@@ -163,6 +177,8 @@ fn write_with_mode_change(
     )
 }
 
+#[allow(clippy::useless_conversion, clippy::unnecessary_cast)] // libc metadata widths depend on the platform.
+// formal: core — Validate the observed target and carry the selected publication through its original effect sequence. | filesystem_rules::agent_file_version
 fn write_with_hooks(
     config: &RuntimeConfig,
     request: AgentFileWriteRequest,
@@ -187,23 +203,30 @@ fn write_with_hooks(
     )?;
     let root = root(config)?;
     let (parent, name) = parent(&root, &request.path, true)?;
-    if request.directory {
-        if !bytes.is_empty() || request.expected_sha256.is_some() {
+    let expected = request.expected_sha256.as_deref().map(str::as_bytes);
+    match agent_file_write_intent(request.directory, bytes.len(), expected) {
+        AgentFileWriteIntent::RefuseDirectoryContent => {
             return Err(rejected("directory creation cannot include file content"));
         }
-        mkdir(&parent, &name)?;
-        let _directory = open_at(&parent, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
-        return Ok(AgentFileWriteReceipt {
-            path: request.path,
-            size_bytes: 0,
-            sha256: digest(&[]),
-        });
+        AgentFileWriteIntent::Directory => {
+            mkdir(&parent, &name)?;
+            let _directory = open_at(&parent, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+            return Ok(AgentFileWriteReceipt {
+                path: request.path,
+                size_bytes: 0,
+                sha256: digest(&[]),
+            });
+        }
+        AgentFileWriteIntent::File => {}
     }
     let content_sha256 = digest(&bytes);
     let mut verified = None;
-    let previous = match stat(&parent, &name) {
+    let observed = match stat(&parent, &name) {
         Ok(metadata) => {
-            if metadata.st_mode & libc::S_IFMT != libc::S_IFREG || metadata.st_nlink != 1 {
+            if !descriptor_rename_source(
+                metadata.st_mode.into(), metadata.st_nlink.into(),
+                libc::S_IFMT.into(), libc::S_IFREG.into(),
+            ) {
                 return Err(rejected("target is not an single-link regular file"));
             }
             // Updating an existing file requires its version. This also prevents
@@ -216,27 +239,30 @@ fn write_with_hooks(
             } else {
                 digest(&read_regular(&parent, &name, MAX_AGENT_FILE_BYTES)?)
             };
-            if current == content_sha256 {
-                return Ok(AgentFileWriteReceipt {
-                    path: request.path,
-                    size_bytes: bytes.len() as u64,
-                    sha256: current,
-                });
-            }
-            let expected = request.expected_sha256.as_ref().ok_or_else(name_taken)?;
-            if current != *expected {
-                return Err(conflict());
-            }
-            Some(metadata)
+            Some((metadata, current))
         }
-        Err(error) if error.code == "file_not_found" => {
-            if request.expected_sha256.is_some() {
-                return Err(conflict());
-            }
-            None
-        }
+        Err(error) if descriptor_file_version_matches(error.code.as_bytes(), b"file_not_found") => None,
         Err(error) => return Err(error),
     };
+    let previous = match agent_file_version(
+        observed.as_ref().map(|(_, current)| current.as_bytes()),
+        content_sha256.as_bytes(),
+        expected,
+    ) {
+        AgentFileVersion::Replay => {
+            return Ok(AgentFileWriteReceipt {
+                path: request.path,
+                size_bytes: bytes.len() as u64,
+                sha256: content_sha256,
+            });
+        }
+        AgentFileVersion::Write => observed.map(|(metadata, _)| {
+            (metadata.st_mode.into(), (metadata.st_dev as u64, metadata.st_ino as u64))
+        }),
+        AgentFileVersion::Occupied => return Err(name_taken()),
+        AgentFileVersion::Changed => return Err(conflict()),
+    };
+    let publication = agent_file_publication(verified, previous);
     let stage_identity = (
         &request.boot_id,
         &request.path,
@@ -246,51 +272,43 @@ fn write_with_hooks(
     let stage_identity = serde_json::to_vec(&stage_identity)
         .map_err(|error| io_error(std::io::Error::other(error)))?;
     let stage_prefix = format!(".cma-write-{}", digest(&stage_identity));
-    if let Some(original) = &verified {
+    if let AgentFilePublication::Verified(original) = &publication {
         original.require_staging_policy(&parent)?;
     }
-    let mode = if verified.is_some() {
-        0o600
-    } else {
-        previous
-            .as_ref()
-            .map_or(0o600, |metadata| metadata.st_mode & 0o777)
-    };
-    let access = if verified.is_some() {
-        libc::O_RDWR
-    } else {
-        libc::O_WRONLY
-    };
+    let (access, mode) = agent_file_staging(&publication, libc::O_RDWR, libc::O_WRONLY, 0o600);
+    // Rust std maps raw Unix EEXIST to AlreadyExists (Rust 1.96.1, library/std/src/sys/io/error/unix.rs).
+    let flags = access | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK;
     let (stage_name, mut stage) = crate::agent_attachment::staging_names(stage_prefix)
         .find_map(|name| {
             match crate::agent_attachment::open_at(
                 &parent,
                 &name,
-                access | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK,
-                mode,
+                flags,
+                mode as libc::mode_t,
             ) {
                 Ok(file) => Some(Ok((name, file))),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) if descriptor_mkdir_existing(error.raw_os_error(), libc::EEXIST) => None,
                 Err(error) => Some(Err(io_error(error))),
             }
         })
         .ok_or_else(crate::agent_attachment::staging_exhausted)??;
     let result = (|| {
         stage.write_all(&bytes).map_err(io_error)?;
-        if let Some(original) = &verified {
+        if let AgentFilePublication::Verified(original) = &publication {
             existing_file::check_parent_binding(&root, &request.path, &parent)?;
             original.restore_mode(&parent, &name, &stage_name, &stage, set_mode)?;
         }
         stage.sync_all().map_err(io_error)?;
-        if let Some(original) = &verified {
+        if let AgentFilePublication::Verified(original) = &publication {
             existing_file::check_parent_binding(&root, &request.path, &parent)?;
             original.publish(&parent, &name, &stage_name, &stage, &content_sha256)?;
-        } else if let Some(original) = previous {
+        } else if let AgentFilePublication::Replace(_, (device, inode)) = publication {
             let current = stat(&parent, &name)?;
-            if current.st_ino != original.st_ino
-                || current.st_dev != original.st_dev
-                || digest(&read_regular(&parent, &name, MAX_AGENT_FILE_BYTES)?)
-                    != *request.expected_sha256.as_ref().expect("existing version")
+            if !descriptor_identity_matches(device, inode, current.st_dev as u64, current.st_ino as u64)
+                || !descriptor_file_version_matches(
+                    digest(&read_regular(&parent, &name, MAX_AGENT_FILE_BYTES)?).as_bytes(),
+                    expected.expect("existing version"),
+                )
             {
                 return Err(conflict());
             }
@@ -302,7 +320,7 @@ fn write_with_hooks(
             #[cfg(test)]
             before_create_publish(&parent, &stage_name);
             // SAFETY: both names are single components and the directory FD stays live.
-            if unsafe {
+            let status = unsafe {
                 libc::linkat(
                     parent.as_raw_fd(),
                     source.as_ptr(),
@@ -310,10 +328,10 @@ fn write_with_hooks(
                     destination.as_ptr(),
                     0,
                 )
-            } != 0
-            {
+            };
+            if !descriptor_effect_succeeded(status.into()) {
                 let error = std::io::Error::last_os_error();
-                return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(if descriptor_mkdir_existing(error.raw_os_error(), libc::EEXIST) {
                     name_taken()
                 } else {
                     io_error(error)
@@ -330,7 +348,7 @@ fn write_with_hooks(
     })();
     if result.is_err() {
         match existing_file::cleanup_stage(&parent, &stage_name, &stage) {
-            Err(error) if error.code != "file_not_found" => {
+            Err(error) if agent_file_cleanup_error(error.code.as_bytes()) => {
                 tracing::warn!(code = %error.code, "could not clean up file staging");
             }
             _ => {}
@@ -375,7 +393,7 @@ pub(crate) fn delete(
     })
 }
 
-// formal: blocked — Resolve std::path::Path components and wire path validity before applying the checked scope rule. | file_scope_contract
+// formal: core — Apply the verified scope to the observed native paths and provider exclusions. | enforcement::file_scope
 pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
@@ -400,7 +418,7 @@ pub(crate) fn check_scope(
     }
 }
 
-// formal: blocked — Read std::path::Path and wire exclusions before applying the checked shared-read gate. | shared_file_read_contract
+// formal: core — Apply the retained Home requirement and verified non-owner scope to the incoming path. | enforcement::may_use_shared_file_read
 pub(crate) fn may_read_under_shared_gate(
     config: &RuntimeConfig,
     provider_paths: &[String],
@@ -418,7 +436,7 @@ pub(crate) fn may_read_under_shared_gate(
     )
 }
 
-// formal: blocked — std::path::Components supplies the native paths to filesystem_rules::covers_private_runtime_paths. | filesystem_rules::runtime_filesystem_scope_covers_state_and_checkpoint_independently
+// formal: core — Project the actual Home, state, checkpoint and request components into the checked scope rule. | filesystem_rules::covers_private_runtime_paths
 fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> bool {
     use crate::paths::path_parts;
 
@@ -499,15 +517,11 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .open(path)
         .map_err(io_error)
 }
-// formal: blocked — Use the wire identity validator and translate the checked identity refusal to RuntimeError. | file_identity_contract
+// formal: core — Match the configured identity against the actual request after Wire validation. | filesystem_rules::agent_file_identity
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
-    if !enforcement::runtime_identity_matches(
-        cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot),
-        sandbox.as_bytes(),
-        config.sandbox_id.as_bytes(),
-        generation,
-        config.generation,
-    ) {
+    let requested = cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot)
+        .then_some((sandbox.as_bytes(), generation));
+    if !agent_file_identity(requested, config.sandbox_id.as_bytes(), config.generation) {
         return Err(rejected("filesystem request does not name this runtime"));
     }
     Ok(())
@@ -515,18 +529,22 @@ fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+// formal: core — Project the native error and apply the checked refusal precedence. | filesystem_rules::agent_file_error
 fn io_error(error: std::io::Error) -> RuntimeError {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => {
+    let kind = match error.kind() {
+        std::io::ErrorKind::NotFound => AgentFileErrorKind::Missing,
+        std::io::ErrorKind::PermissionDenied => AgentFileErrorKind::Denied,
+        _ => AgentFileErrorKind::Other,
+    };
+    match agent_file_error(kind, error.raw_os_error(), libc::ELOOP, libc::ENOTDIR) {
+        AgentFileError::Missing => {
             RuntimeError::rejected("file_not_found", "file or directory does not exist")
         }
-        std::io::ErrorKind::PermissionDenied => {
+        AgentFileError::Denied => {
             RuntimeError::rejected("filesystem_permission", "file permission denied")
         }
-        _ if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-            rejected("symlinks and non-directory parents are not traversable")
-        }
-        _ => RuntimeError::unavailable("filesystem_io", "filesystem operation failed"),
+        AgentFileError::Traversal => rejected("symlinks and non-directory parents are not traversable"),
+        AgentFileError::Unavailable => RuntimeError::unavailable("filesystem_io", "filesystem operation failed"),
     }
 }
 fn rejected(detail: &str) -> RuntimeError {

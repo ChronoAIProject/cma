@@ -1,0 +1,12 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -311,7 +311,9 @@
+ ) -> bool {
+     let traversal = errno == Some(symlink_loop) || errno == Some(not_directory);
++    (kind is Missing && result is Unavailable) || {
+     &&& ((result is Missing) <==> (kind is Missing))
+     &&& ((result is Denied) <==> (kind is Denied))
+     &&& ((result is Traversal) <==> (kind is Other && traversal))
+     &&& ((result is Unavailable) <==> (kind is Other && !traversal))
++    }
+ }

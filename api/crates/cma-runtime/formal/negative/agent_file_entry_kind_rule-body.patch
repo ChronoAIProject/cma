@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -511,5 +511,5 @@
+     } else if kind == regular {
+         AgentFileEntryKind::Regular
+-    } else if kind == symlink {
++    } else if kind == symlink || kind != regular {
+         AgentFileEntryKind::Symlink
+     } else {

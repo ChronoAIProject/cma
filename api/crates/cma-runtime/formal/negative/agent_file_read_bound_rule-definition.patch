@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -241,3 +241,3 @@
+ pub open spec fn agent_file_read_bound_rule(requested: u64, maximum: u64, allowed: bool) -> bool {
+-    allowed == (1 <= requested <= maximum)
++    requested == 0 || allowed == (1 <= requested <= maximum)
+ }

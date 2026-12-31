@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -319,3 +319,3 @@
+ pub open spec fn agent_file_cleanup_error_rule(code: Seq<u8>, log: bool) -> bool {
+-    log == (code != b"file_not_found"@)
++    code == b"file_not_found"@ || log
+ }

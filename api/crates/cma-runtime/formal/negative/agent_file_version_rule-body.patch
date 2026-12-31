@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -444,5 +444,5 @@
+         return if expected.is_none() { AgentFileVersion::Write } else { AgentFileVersion::Changed };
+     };
+-    if current.len() == desired.len() && descriptor_file_version_matches(current, desired) {
++    if expected.is_none() && current.len() == desired.len() && descriptor_file_version_matches(current, desired) {
+         return AgentFileVersion::Replay;
+     }

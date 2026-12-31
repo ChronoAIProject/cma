@@ -219,3 +219,88 @@ fn descriptor_probe_reads_one_byte_above_the_limit() {
     assert_eq!(descriptor_read_probe(0), 1);
     assert_eq!(descriptor_read_probe(u64::MAX - 1), u64::MAX);
 }
+
+#[test]
+fn agent_file_reads_require_positive_bounds() {
+    assert!(!agent_file_read_bound(0, 8));
+    assert!(agent_file_read_bound(1, 8));
+    assert!(agent_file_read_bound(8, 8));
+    assert!(!agent_file_read_bound(9, 8));
+}
+
+#[test]
+fn agent_file_directory_writes_reject_content_or_versions() {
+    use AgentFileWriteIntent::*;
+    assert!(matches!(agent_file_write_intent(false, 1, Some(b"")), File));
+    assert!(matches!(agent_file_write_intent(true, 0, None), Directory));
+    assert!(matches!(agent_file_write_intent(true, 1, None), RefuseDirectoryContent));
+    assert!(matches!(agent_file_write_intent(true, 0, Some(b"")), RefuseDirectoryContent));
+}
+
+#[test]
+fn agent_file_version_replay_precedes_expected_version() {
+    use AgentFileVersion::*;
+    assert!(matches!(agent_file_version(Some(b"now"), b"now", Some(b"old")), Replay));
+    assert!(matches!(agent_file_version(Some(b"now"), b"new", Some(b"now")), Write));
+    assert!(matches!(agent_file_version(Some(b"now"), b"new", None), Occupied));
+    assert!(matches!(agent_file_version(Some(b"now"), b"new", Some(b"no")), Changed));
+    assert!(matches!(agent_file_version(None, b"new", Some(b"now")), Changed));
+    assert!(matches!(agent_file_version(None, b"new", None), Write));
+}
+
+#[test]
+fn agent_file_publication_keeps_the_retained_handle_and_target() {
+    use AgentFilePublication::*;
+    assert!(matches!(agent_file_publication(Some(7), Some((8, 9))), Verified(7)));
+    assert!(matches!(agent_file_publication(None::<i32>, Some((8, 9))), Replace(8, 9)));
+    assert!(matches!(agent_file_publication(None::<i32>, None::<(u32, i32)>), Create));
+}
+
+#[test]
+fn agent_file_staging_applies_native_access_and_ordinary_mode() {
+    use AgentFilePublication::*;
+    assert_eq!(agent_file_staging(&Verified::<_, i32>(6), 2, 1, 0o600), (2, 0o600));
+    assert_eq!(agent_file_staging(&Replace::<i32, _>(0o104755, 7), 2, 1, 0o600), (1, 0o755));
+    assert_eq!(agent_file_staging(&Create::<i32, i32>, 2, 1, 0o600), (1, 0o600));
+}
+
+#[test]
+fn agent_file_listing_keeps_native_kind_and_hidden_name() {
+    use AgentFileEntryKind::*;
+    assert!(matches!(agent_file_entry_kind(0o040755, 0o170000, 0o040000, 0o100000, 0o120000), Directory));
+    assert!(matches!(agent_file_entry_kind(0o100644, 0o170000, 0o040000, 0o100000, 0o120000), Regular));
+    assert!(matches!(agent_file_entry_kind(0o120777, 0o170000, 0o040000, 0o100000, 0o120000), Symlink));
+    assert!(matches!(agent_file_entry_kind(0o010644, 0o170000, 0o040000, 0o100000, 0o120000), Other));
+    assert!(agent_file_hidden(b".entry"));
+    assert!(!agent_file_hidden(b"ordinary.txt"));
+    assert!(!agent_file_hidden(b""));
+    assert_eq!(agent_file_entry_size(-1), 0);
+    assert_eq!(agent_file_entry_size(6), 6);
+}
+
+#[test]
+fn agent_file_error_prioritizes_typed_not_found_and_permission_denied() {
+    use AgentFileError::*;
+    use AgentFileErrorKind as Kind;
+    assert!(matches!(agent_file_error(Kind::Missing, Some(20), 62, 20), Missing));
+    assert!(matches!(agent_file_error(Kind::Denied, Some(62), 62, 20), Denied));
+    assert!(matches!(agent_file_error(Kind::Other, Some(20), 62, 20), Traversal));
+    assert!(matches!(agent_file_error(Kind::Other, Some(62), 62, 20), Traversal));
+    assert!(matches!(agent_file_error(Kind::Other, Some(5), 62, 20), Unavailable));
+    assert!(matches!(agent_file_error(Kind::Other, None, 62, 20), Unavailable));
+}
+
+#[test]
+fn agent_file_cleanup_ignores_only_the_exact_missing_code() {
+    assert!(!agent_file_cleanup_error(b"file_not_found"));
+    assert!(agent_file_cleanup_error(b"file_not_found_later"));
+    assert!(agent_file_cleanup_error(b"filesystem_io"));
+}
+
+#[test]
+fn agent_file_identity_requires_the_validated_owner_and_generation() {
+    assert!(!agent_file_identity(None, b"owner", 3));
+    assert!(!agent_file_identity(Some((b"owner", 4)), b"owner", 3));
+    assert!(!agent_file_identity(Some((b"owner-extra", 3)), b"owner", 3));
+    assert!(agent_file_identity(Some((b"owner", 3)), b"owner", 3));
+}

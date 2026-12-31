@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -558,5 +558,5 @@
+ ) -> AgentFileError {
+     match kind {
+-        AgentFileErrorKind::Missing => AgentFileError::Missing,
++        AgentFileErrorKind::Missing => AgentFileError::Unavailable,
+         AgentFileErrorKind::Denied => AgentFileError::Denied,
+         AgentFileErrorKind::Other if errno == Some(symlink_loop) || errno == Some(not_directory) => {

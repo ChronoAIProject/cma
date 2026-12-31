@@ -1,0 +1,12 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -293,7 +293,9 @@
+ ) -> bool {
+     let bits = mode & mask;
++    (kind is Symlink && bits != directory && bits != regular) || {
+     &&& ((kind is Directory) <==> bits == directory)
+     &&& ((kind is Regular) <==> (bits == regular && bits != directory))
+     &&& ((kind is Symlink) <==> (bits == symlink && bits != directory && bits != regular))
+     &&& ((kind is Other) <==> (bits != directory && bits != regular && bits != symlink))
++    }
+ }

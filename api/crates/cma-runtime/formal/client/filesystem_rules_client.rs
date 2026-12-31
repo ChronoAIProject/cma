@@ -328,4 +328,137 @@ pub fn check_descriptor_read_probe(limit: u64)
     assert(one == 1 && last == u64::MAX);
 }
 
+
+pub fn check_agent_file_read_bound(requested: u64, maximum: u64) {
+    let allowed = agent_file_read_bound(requested, maximum);
+    assert(allowed ==> requested > 0); // checks agent_file_read_bound_rule with filesystem_rules_client::check_agent_file_read_bound in filesystem_rules::agent_file_reads_require_positive_bounds
+    assert(allowed == (requested != 0 && requested <= maximum));
+    let zero = agent_file_read_bound(0, 8);
+    let last = agent_file_read_bound(8, 8);
+    let excess = agent_file_read_bound(9, 8);
+    assert(!zero && last && !excess);
+}
+
+pub fn check_agent_file_write_intent(directory: bool, bytes: usize, expected: Option<&[u8]>) {
+    let plan = agent_file_write_intent(directory, bytes, expected);
+    assert(plan is Directory ==> expected is None); // checks agent_file_write_intent_rule with filesystem_rules_client::check_agent_file_write_intent in filesystem_rules::agent_file_directory_writes_reject_content_or_versions
+    assert((plan is Directory) == (directory && bytes == 0 && expected is None));
+    let file = agent_file_write_intent(false, 1, Some(&[]));
+    let directory = agent_file_write_intent(true, 0, None);
+    let versioned = agent_file_write_intent(true, 0, Some(&[]));
+    let content = agent_file_write_intent(true, 1, None);
+    assert(file is File && directory is Directory && versioned is RefuseDirectoryContent && content is RefuseDirectoryContent);
+}
+
+pub fn check_agent_file_version(current: &[u8], desired: &[u8], expected: Option<&[u8]>) {
+    let plan = agent_file_version(Some(current), desired, expected);
+    assert(current@ == desired@ ==> plan is Replay); // checks agent_file_version_rule with filesystem_rules_client::check_agent_file_version in filesystem_rules::agent_file_version_replay_precedes_expected_version
+    assert(plan is Replay ==> current@ == desired@);
+    assert(plan is Occupied ==> current@ != desired@ && expected is None);
+    let current: &[u8] = &[7u8];
+    let changed: &[u8] = &[8u8];
+    assert(current@ =~= seq![7u8]);
+    assert(changed@ =~= seq![8u8]);
+    let replay = agent_file_version(Some(current), current, Some(changed));
+    let replace = agent_file_version(Some(current), changed, Some(current));
+    let occupied = agent_file_version(Some(current), changed, None);
+    let stale = agent_file_version(None, changed, Some(current));
+    let create = agent_file_version(None, changed, None);
+    assert(replay is Replay && replace is Write && occupied is Occupied && stale is Changed && create is Write);
+}
+
+pub fn check_agent_file_publication(verified: Option<i32>, previous: Option<(u32, i32)>) {
+    let selected = agent_file_publication(verified, previous);
+    assert(verified is Some ==> selected is Verified); // checks agent_file_publication_rule with filesystem_rules_client::check_agent_file_publication in filesystem_rules::agent_file_publication_keeps_the_retained_handle_and_target
+    match selected {
+        AgentFilePublication::Verified(value) => assert(verified == Some(value)),
+        AgentFilePublication::Replace(mode, target) => assert(previous == Some((mode, target))),
+        AgentFilePublication::Create => assert(previous is None && verified is None),
+    }
+    let exact = agent_file_publication(Some(7), Some((8, 9)));
+    assert(exact matches AgentFilePublication::Verified(value) && value == 7);
+    let ordinary = agent_file_publication(None::<i32>, Some((8, 9)));
+    assert(ordinary matches AgentFilePublication::Replace(mode, target) && mode == 8 && target == 9);
+}
+
+pub fn check_agent_file_staging(publication: &AgentFilePublication<i32, i32>, rw: i32, wo: i32, mode: u32) {
+    let open = agent_file_staging(publication, rw, wo, mode);
+    assert(publication is Verified ==> open.0 == rw); // checks agent_file_staging_rule with filesystem_rules_client::check_agent_file_staging in filesystem_rules::agent_file_staging_applies_native_access_and_ordinary_mode
+    assert(!(publication is Verified) ==> open.0 == wo);
+    assert(0o104755u32 & 0o777u32 == 0o755u32) by (bit_vector);
+    let kept = agent_file_staging(&AgentFilePublication::Verified::<i32, i32>(6), 2, 1, 0o600);
+    let replacing = agent_file_staging(&AgentFilePublication::Replace::<i32, i32>(0o104755, 7), 2, 1, 0o600);
+    assert(kept == (2, 0o600) && replacing == (1, 0o755));
+}
+
+pub fn check_agent_file_entry_kind(mode: u32, mask: u32, directory: u32, regular: u32, symlink: u32) {
+    let kind = agent_file_entry_kind(mode, mask, directory, regular, symlink);
+    assert((kind is Symlink) ==> mode & mask == symlink); // checks agent_file_entry_kind_rule with filesystem_rules_client::check_agent_file_entry_kind in filesystem_rules::agent_file_listing_keeps_native_kind_and_hidden_name
+    assert(mode & mask == directory ==> kind is Directory);
+    assert(mode & mask == regular && mode & mask != directory ==> kind is Regular);
+    assert((0o120777u32 & 0o170000u32) == 0o120000u32) by (bit_vector);
+    assert((0o010644u32 & 0o170000u32) == 0o010000u32) by (bit_vector);
+    let link = agent_file_entry_kind(0o120777, 0o170000, 0o040000, 0o100000, 0o120000);
+    let fifo = agent_file_entry_kind(0o010644, 0o170000, 0o040000, 0o100000, 0o120000);
+    assert(link is Symlink && fifo is Other);
+}
+
+pub fn check_agent_file_hidden(name: &[u8]) {
+    let hidden = agent_file_hidden(name);
+    assert(hidden ==> name@.len() > 0 && name@[0] == b'.'); // checks agent_file_hidden_rule with filesystem_rules_client::check_agent_file_hidden in filesystem_rules::agent_file_listing_keeps_native_kind_and_hidden_name
+    let dot: &[u8] = &[b'.', b'a'];
+    let middle: &[u8] = &[b'a', b'.'];
+    assert(dot@ =~= seq![b'.', b'a']);
+    assert(middle@ =~= seq![b'a', b'.']);
+    let shown = agent_file_hidden(middle);
+    let hidden = agent_file_hidden(dot);
+    let none = agent_file_hidden(&[]);
+    assert(!shown && hidden && !none);
+}
+
+pub fn check_agent_file_entry_size(native: i64) {
+    let size = agent_file_entry_size(native);
+    assert(native < 0 ==> size == 0); // checks agent_file_entry_size_rule with filesystem_rules_client::check_agent_file_entry_size in filesystem_rules::agent_file_listing_keeps_native_kind_and_hidden_name
+    assert(native >= 0 ==> size as int == native as int);
+    let negative = agent_file_entry_size(-1);
+    let positive = agent_file_entry_size(6);
+    assert(negative == 0 && positive == 6);
+}
+
+pub fn check_agent_file_error(kind: AgentFileErrorKind, errno: Option<i32>, loop_code: i32, directory_code: i32) {
+    let ghost rule_is_missing = kind is Missing;
+    let result = agent_file_error(kind, errno, loop_code, directory_code);
+    assert(rule_is_missing ==> result is Missing); // checks agent_file_error_rule with filesystem_rules_client::check_agent_file_error in filesystem_rules::agent_file_error_prioritizes_typed_not_found_and_permission_denied
+    assert(result is Traversal ==> errno == Some(loop_code) || errno == Some(directory_code));
+    let missing = agent_file_error(AgentFileErrorKind::Missing, Some(20), 62, 20);
+    let denied = agent_file_error(AgentFileErrorKind::Denied, Some(62), 62, 20);
+    let traversal = agent_file_error(AgentFileErrorKind::Other, Some(20), 62, 20);
+    let unavailable = agent_file_error(AgentFileErrorKind::Other, None, 62, 20);
+    assert(missing is Missing && denied is Denied && traversal is Traversal && unavailable is Unavailable);
+}
+
+pub fn check_agent_file_cleanup_error(code: &[u8]) {
+    let log = agent_file_cleanup_error(code);
+    assert(code@ == b"file_not_found"@ ==> !log); // checks agent_file_cleanup_error_rule with filesystem_rules_client::check_agent_file_cleanup_error in filesystem_rules::agent_file_cleanup_ignores_only_the_exact_missing_code
+    let missing_code: &[u8] = b"file_not_found";
+    let other_code: &[u8] = &[];
+    assert(missing_code@ =~= b"file_not_found"@);
+    assert(other_code@.len() == 0 && b"file_not_found"@.len() == 14);
+    let absent = agent_file_cleanup_error(missing_code);
+    let other = agent_file_cleanup_error(other_code);
+    assert(!absent);
+    assert(other);
+}
+
+
+pub fn check_agent_file_identity(owner: &[u8], observed: u64, sandbox: &[u8], generation: u64) {
+    let accepted = agent_file_identity(Some((owner, observed)), sandbox, generation);
+    assert(accepted ==> observed == generation); // checks agent_file_identity_rule with filesystem_rules_client::check_agent_file_identity in filesystem_rules::agent_file_identity_requires_the_validated_owner_and_generation
+    assert(accepted == (owner@ == sandbox@ && observed == generation));
+    let invalid = agent_file_identity(None, b"owner", 3);
+    let wrong_generation = agent_file_identity(Some((b"owner", 4)), b"owner", 3);
+    let exact = agent_file_identity(Some((b"owner", 3)), b"owner", 3);
+    assert(!invalid && !wrong_generation && exact);
+}
+
 }

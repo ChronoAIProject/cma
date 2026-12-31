@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -483,5 +483,5 @@
+ ) -> (i32, u32) {
+     match publication {
+-        AgentFilePublication::Verified(_) => (read_write, mode),
++        AgentFilePublication::Verified(_) => (write_only, mode),
+         AgentFilePublication::Replace(previous, _) => (write_only, previous & 0o777),
+         AgentFilePublication::Create => (write_only, mode),

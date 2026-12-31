@@ -237,4 +237,97 @@ pub open spec fn descriptor_read_probe_rule(limit: u64, probe: u64) -> bool {
     probe as int == limit as int + 1
 }
 
+
+pub open spec fn agent_file_read_bound_rule(requested: u64, maximum: u64, allowed: bool) -> bool {
+    allowed == (1 <= requested <= maximum)
+}
+
+pub open spec fn agent_file_write_intent_rule(
+    directory: bool, bytes: usize, expected: Option<&[u8]>, intent: AgentFileWriteIntent,
+) -> bool {
+    &&& ((intent is File) <==> !directory)
+    &&& ((intent is Directory) <==> (directory && bytes == 0 && expected is None))
+    &&& ((intent is RefuseDirectoryContent) <==> (directory && (bytes != 0 || expected is Some)))
+}
+
+pub open spec fn agent_file_version_rule(
+    current: Option<&[u8]>, desired: &[u8], expected: Option<&[u8]>, plan: AgentFileVersion,
+) -> bool {
+    match (current, expected) {
+        (None, None) => plan is Write,
+        (None, Some(_)) => plan is Changed,
+        (Some(actual), None) =>
+            ((plan is Replay) <==> actual@ == desired@)
+                && ((plan is Occupied) <==> actual@ != desired@),
+        (Some(actual), Some(expected)) => {
+            &&& ((plan is Replay) <==> actual@ == desired@)
+            &&& ((plan is Write) <==> (actual@ != desired@ && actual@ == expected@))
+            &&& ((plan is Changed) <==> (actual@ != desired@ && actual@ != expected@))
+        },
+    }
+}
+
+pub open spec fn agent_file_publication_rule<T, U>(
+    verified: Option<T>, previous: Option<(u32, U)>, plan: AgentFilePublication<T, U>,
+) -> bool {
+    match plan {
+        AgentFilePublication::Verified(original) => verified == Some(original),
+        AgentFilePublication::Replace(mode, observed) => verified is None && previous == Some((mode, observed)),
+        AgentFilePublication::Create => verified is None && previous is None,
+    }
+}
+
+pub open spec fn agent_file_staging_rule<T, U>(
+    publication: &AgentFilePublication<T, U>, read_write: i32, write_only: i32, mode: u32,
+    stage: (i32, u32),
+) -> bool {
+    &&& stage.0 == (if publication is Verified { read_write } else { write_only })
+    &&& match publication {
+        AgentFilePublication::Replace(previous, _) => stage.1 == previous & 0o777,
+        _ => stage.1 == mode,
+    }
+}
+
+pub open spec fn agent_file_entry_kind_rule(
+    mode: u32, mask: u32, directory: u32, regular: u32, symlink: u32, kind: AgentFileEntryKind,
+) -> bool {
+    let bits = mode & mask;
+    &&& ((kind is Directory) <==> bits == directory)
+    &&& ((kind is Regular) <==> (bits == regular && bits != directory))
+    &&& ((kind is Symlink) <==> (bits == symlink && bits != directory && bits != regular))
+    &&& ((kind is Other) <==> (bits != directory && bits != regular && bits != symlink))
+}
+
+pub open spec fn agent_file_hidden_rule(name: Seq<u8>, hidden: bool) -> bool {
+    hidden == (name.len() > 0 && name[0] == 46)
+}
+
+pub open spec fn agent_file_entry_size_rule(native: i64, size: u64) -> bool {
+    size as int == if native >= 0 { native as int } else { 0 }
+}
+
+pub open spec fn agent_file_error_rule(
+    kind: AgentFileErrorKind, errno: Option<i32>, symlink_loop: i32, not_directory: i32, result: AgentFileError,
+) -> bool {
+    let traversal = errno == Some(symlink_loop) || errno == Some(not_directory);
+    &&& ((result is Missing) <==> (kind is Missing))
+    &&& ((result is Denied) <==> (kind is Denied))
+    &&& ((result is Traversal) <==> (kind is Other && traversal))
+    &&& ((result is Unavailable) <==> (kind is Other && !traversal))
+}
+
+pub open spec fn agent_file_cleanup_error_rule(code: Seq<u8>, log: bool) -> bool {
+    log == (code != b"file_not_found"@)
+}
+
+
+pub open spec fn agent_file_identity_rule(
+    requested: Option<(&[u8], u64)>, sandbox: &[u8], generation: u64, accepted: bool,
+) -> bool {
+    accepted == match requested {
+        None => false,
+        Some((owner, observed)) => owner@ == sandbox@ && observed == generation,
+    }
+}
+
 }

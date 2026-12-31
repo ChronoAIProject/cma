@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -571,3 +571,3 @@
+ pub fn agent_file_cleanup_error(code: &[u8]) -> bool {
+-    code.len() != b"file_not_found".len() || !descriptor_file_version_matches(code, b"file_not_found")
++    true
+ }

@@ -46,6 +46,7 @@ impl Original {
         })
     }
 
+    // formal: no decision — Borrow the retained version unchanged.
     pub(super) fn digest(&self) -> &str {
         &self.version
     }
@@ -156,6 +157,7 @@ impl Original {
     }
 }
 
+// formal: no decision — Copy the device, inode, user, group and mode from the native descriptor metadata.
 fn file_security(metadata: &libc::stat) -> FileSecurity {
     FileSecurity {
         device: metadata.st_dev.into(),
@@ -166,6 +168,7 @@ fn file_security(metadata: &libc::stat) -> FileSecurity {
     }
 }
 
+// formal: no decision — Copy the exact stat identity, size and times into a plain observation.
 fn file_observation(metadata: &libc::stat) -> FileObservation {
     FileObservation {
         security: file_security(metadata),
@@ -176,12 +179,12 @@ fn file_observation(metadata: &libc::stat) -> FileObservation {
     }
 }
 
-// formal: blocked — Project libc::stat fields into the checked descriptor security rule. | file_security_contract
+// formal: core — Compare the actual native descriptor security observations. | enforcement::same_file_security
 fn same_security(before: &libc::stat, after: &libc::stat) -> bool {
     enforcement::same_file_security(file_security(before), file_security(after))
 }
 
-// formal: blocked — Project libc::stat fields into the checked file identity rule. | file_observation_contract
+// formal: core — Compare the actual native file observations. | enforcement::same_file_observation
 fn same_file(before: &libc::stat, after: &libc::stat) -> bool {
     enforcement::same_file_observation(file_observation(before), file_observation(after))
 }
