@@ -1,5 +1,5 @@
 --- a/src/allocation_bucket_publication_spec.rs
 +++ b/src/allocation_bucket_publication_spec.rs
-@@ -106,1 +106,1 @@
+@@ -108,1 +108,1 @@
 -    result <==> !legacy
 +    result ==> !legacy

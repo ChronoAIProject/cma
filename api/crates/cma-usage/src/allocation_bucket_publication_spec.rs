@@ -27,12 +27,14 @@ pub open spec fn publication_plan_rule(
         == (next.source_seq, next.source_revision, next.observed_at)
         && allocation_equality_rule(current.allocation, next.allocation, true);
     let permitted = admissible_origin && (keep || !same_revision || exact_same_revision);
-    &&& (result == Err(MetricsError::Unavailable)) <==> !permitted
-    &&& (result matches Ok(plan) && plan is Keep) <==> permitted && keep
-    &&& (result matches Ok(plan) && plan is Replace) <==> permitted && !keep && !same_revision
-    &&& (result matches Ok(plan) && plan is SameRevision) <==> permitted && !keep && same_revision
-    &&& (result matches Ok(PublicationPlan::SameRevision { compare_summary }) ==>
-        compare_summary <==> current.coverage == next.coverage)
+    match result {
+        Ok(PublicationPlan::Keep) => permitted && keep,
+        Ok(PublicationPlan::Replace) => permitted && !keep && !same_revision,
+        Ok(PublicationPlan::SameRevision { compare_summary }) =>
+            permitted && !keep && same_revision && compare_summary == (current.coverage == next.coverage),
+        Err(MetricsError::Unavailable) => !permitted,
+        Err(_) => false,
+    }
 }
 
 pub open spec fn summary_metadata_rule(row: &SummaryMetadata<'_>, result: Result<()>) -> bool {

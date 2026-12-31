@@ -1,6 +1,6 @@
 --- a/src/allocation_bucket_publication_spec.rs
 +++ b/src/allocation_bucket_publication_spec.rs
-@@ -248,5 +248,1 @@
+@@ -250,5 +250,1 @@
 -    result =~= if has_partial {
 -        seq![BucketCursorKind::Summary, BucketCursorKind::Partial]
 -    } else {

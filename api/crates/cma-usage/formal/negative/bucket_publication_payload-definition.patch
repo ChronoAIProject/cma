@@ -1,5 +1,5 @@
 --- a/src/allocation_bucket_publication_spec.rs
 +++ b/src/allocation_bucket_publication_spec.rs
-@@ -83,1 +83,1 @@
+@@ -85,1 +85,1 @@
 -    &&& (result == Err(MetricsError::Unavailable)) <==> bytes > 2_097_152 && reading
 +    &&& (result == Err(MetricsError::Unavailable)) ==> bytes > 2_097_152 && reading

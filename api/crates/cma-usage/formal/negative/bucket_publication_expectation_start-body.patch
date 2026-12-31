@@ -1,5 +1,5 @@
 --- a/src/allocation_bucket_publication.rs
 +++ b/src/allocation_bucket_publication.rs
-@@ -400,1 +400,1 @@
+@@ -406,1 +406,1 @@
 -    range.from.max(created_at).min(range.to)
 +    range.from.min(range.to)

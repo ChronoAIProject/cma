@@ -48,10 +48,16 @@ pub fn plan_publication(
     {
         return Err(MetricsError::Unavailable);
     }
-    let baseline_unchanged = baseline_change(
+    let lifecycle = baseline_change(
         (current.revision, current.lifecycle_complete),
         (next.revision, next.lifecycle_complete),
-    )?;
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(matching_origin(current, next));
+        assert(publication_head_advances(current, next));
+    }
+    let baseline_unchanged = lifecycle?;
     if baseline_unchanged && current.coverage.to > next.coverage.to {
         return Ok(PublicationPlan::Keep);
     }

@@ -1,6 +1,6 @@
 --- a/src/allocation_bucket_publication_spec.rs
 +++ b/src/allocation_bucket_publication_spec.rs
-@@ -185,5 +185,5 @@
+@@ -187,5 +187,5 @@
 -    result == if span.from == cursor && span.from < span.to <= limit {
 -        Ok(span.to)
 -    } else {
