@@ -1,0 +1,7 @@
+--- a/src/shard_router/assignment.rs
++++ b/src/shard_router/assignment.rs
+@@ -37,3 +37,3 @@
+         if jump >= member_count as u64 {
+-            return Some(slot);
++            return Some(0);
+         }

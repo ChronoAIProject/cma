@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn admission_write_family_result(event: AdmissionWriteEvent, active_turn: Option<u64>, result: Option<&str>) -> bool {
+-    let idle_usage = event is Usage && active_turn is None;
++    let idle_usage = event is Usage;
+     let ready = event matches AdmissionWriteEvent::StatusChanged { from, to }

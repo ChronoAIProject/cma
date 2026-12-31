@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn admission_setup_writer_result(writer: &str, result: bool) -> bool {
+-    result <==> writer@ == "onboarding_setup"@
++    writer@ == "onboarding_setup"@ ==> result
+ }

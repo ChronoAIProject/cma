@@ -10,6 +10,7 @@ pub(crate) mod request;
 pub(crate) mod runtime;
 pub(crate) mod server;
 pub(crate) use cma_agent_manager::telemetry::task_cohort;
+#[path = "telemetry/work_port.rs"]
 pub(crate) mod work;
 pub(crate) mod worker;
 

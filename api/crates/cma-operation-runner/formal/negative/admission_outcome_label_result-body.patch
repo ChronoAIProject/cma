@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -258,3 +258,3 @@
+         AdmissionOutcome::Existing => "existing",
+-        AdmissionOutcome::Unconfirmed => "unconfirmed",
++        AdmissionOutcome::Unconfirmed => "confirmed",
+         AdmissionOutcome::Rejected(code) => code,

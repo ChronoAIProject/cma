@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -185,3 +185,3 @@
+ pub open spec fn committed_revision_follows_result(previous: u64, committed: u64, result: bool) -> bool {
+-    result == (committed as int == previous as int + 1)
++    result == (committed as int >= previous as int + 1)
+ }

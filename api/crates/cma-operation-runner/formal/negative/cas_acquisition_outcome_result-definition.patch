@@ -1,0 +1,9 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -6,4 +6,4 @@
+     &&& (result is WriteConflict <==> outcome is WriteConflict)
+-    &&& (result is Unknown <==> outcome is Unknown)
+-    &&& (result is Other <==> outcome is Other)
++    &&& (result is Unknown ==> outcome is Unknown)
++    &&& (result is Other <==> outcome is Other || outcome is Unknown && !(result is Unknown))
+ }

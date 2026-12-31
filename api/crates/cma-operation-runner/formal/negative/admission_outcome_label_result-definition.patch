@@ -1,0 +1,7 @@
+--- a/src/work_telemetry_spec.rs
++++ b/src/work_telemetry_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (outcome is Existing ==> result@ == "existing"@)
+-    &&& (outcome is Unconfirmed ==> result@ == "unconfirmed"@)
++    &&& (outcome is Unconfirmed ==> result@ == "unconfirmed"@ || result@ == "confirmed"@)
+     &&& (outcome matches AdmissionOutcome::Rejected(code) ==> result@ == code@)

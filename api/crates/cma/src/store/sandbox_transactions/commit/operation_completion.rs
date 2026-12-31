@@ -11,7 +11,7 @@ use crate::store::outbox_debts::{
 };
 #[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
-use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+use crate::telemetry::work::lifecycle::{guarded_cas_outcome, record_cas, CasWorker};
 use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
@@ -201,7 +201,7 @@ impl MongoSandboxPhases<'_> {
                 doc! { "$set": { "mint_dispatch_guard_key": &guard.debt_key } },
             )
             .await;
-            record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&applied));
+            record_cas(CasWorker::Sandbox, guarded_cas_outcome(&applied));
             match applied.map_err(unavailable)? {
                 TransitionOutcome::Applied => {}
                 TransitionOutcome::StaleFence => return Ok(Confirmed::StaleFence),
@@ -372,7 +372,7 @@ impl MongoSandboxPhases<'_> {
             write.mutation.clone(),
         )
         .await;
-        record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&apply));
+        record_cas(CasWorker::Sandbox, guarded_cas_outcome(&apply));
         let apply = apply.map_err(guard_error)?;
         if apply == TransitionOutcome::Superseded
             && collection

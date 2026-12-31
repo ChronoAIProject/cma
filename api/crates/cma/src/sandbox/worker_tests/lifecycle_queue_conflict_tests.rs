@@ -552,7 +552,7 @@ async fn revive_publication_conflict_never_releases_a_replacement_workers_lease(
 pub(super) async fn verify_c1b_paused_update_replay() {
     use super::harness::Harness;
     use super::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::SandboxReconciler;
     use crate::store::MongoOperationStore;
     use crate::store::MongoSandboxStore;

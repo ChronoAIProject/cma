@@ -320,6 +320,8 @@ mod workspace_parent;
 mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;
+#[path = "boundary/work_telemetry.rs"]
+mod work_telemetry;
 mod retry_schedule;
 
 #[path = "boundary/agent_create_end.rs"]

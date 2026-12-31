@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -75,3 +75,3 @@
+         AcquisitionCasOutcome::WriteConflict => CasOutcome::WriteConflict,
+-        AcquisitionCasOutcome::Unknown => CasOutcome::Unknown,
++        AcquisitionCasOutcome::Unknown => CasOutcome::Other,
+         AcquisitionCasOutcome::Other => CasOutcome::Other,

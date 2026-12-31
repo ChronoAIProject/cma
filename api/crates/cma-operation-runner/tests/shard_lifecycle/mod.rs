@@ -6,6 +6,7 @@ use cma_operation_runner::shard_lifecycle::{
     shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
     ShardLanePlan,
 };
+use cma_operation_runner::shard_router::assignment::{shard_assignments, shard_slot, BUCKETS};
 
 #[test]
 fn generation_needs_the_same_placement() {
@@ -136,4 +137,39 @@ fn bucket_owner_reads_the_addressed_member() {
     assert!(shard_bucket_owner(Some(&table), &members, 3).is_none());
     assert!(shard_bucket_owner(None, &members, 0).is_none());
     assert!(shard_bucket_owner(Some(&[]), &members, 0).is_none());
+}
+
+#[test]
+fn a_slot_stays_below_the_member_count() {
+    assert_eq!(shard_slot(7, 0), None);
+    assert_eq!(shard_slot(7, u32::MAX as usize + 1), None);
+    assert_eq!(shard_slot(1, 8), Some(6));
+    for bucket in 0..1024 {
+        let mut previous = shard_slot(bucket, 1).unwrap();
+        assert_eq!(previous, 0);
+        for members in 2..=40 {
+            let slot = shard_slot(bucket, members).unwrap();
+            assert!(slot == previous || slot == members - 1);
+            previous = slot;
+        }
+    }
+}
+
+#[test]
+fn every_bucket_has_one_owner_and_a_rank_lists_its_own() {
+    assert_eq!(shard_assignments(0, Some(0)), (None, Vec::new()));
+    for members in [1, 3, 8] {
+        let mut owners = [0; BUCKETS];
+        for rank in 0..members {
+            let (table, own) = shard_assignments(members, Some(rank));
+            let table = table.unwrap();
+            assert!(own.windows(2).all(|pair| pair[0] < pair[1]));
+            for bucket in own.into_iter().map(usize::from) {
+                assert_eq!(table[bucket], rank);
+                owners[bucket] += 1;
+            }
+        }
+        assert_eq!(owners, [1; BUCKETS]);
+        assert!(shard_assignments(members, None).1.is_empty());
+    }
 }
