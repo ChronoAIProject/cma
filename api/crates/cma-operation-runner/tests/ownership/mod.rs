@@ -5,6 +5,7 @@ use cma_operation_runner::ownership::{
     renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, SampledDeadline,
 };
 use cma_operation_runner::ownership::{
+    next_acquisition_publication, AcquisitionPublication, AcquisitionPublicationObservations,
     AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
     LifecycleWatchAction, SuccessorObservation, acquisition_publication,
     lifecycle_confirmation_valid, lifecycle_watch_action, same_lifecycle_claim,
@@ -213,6 +214,55 @@ fn lease_span_is_strictly_positive() {
     assert!(lease_span_is_live(i128::MAX));
     assert!(!lease_span_is_live(0));
     assert!(!lease_span_is_live(i128::MIN));
+}
+
+#[test]
+fn next_acquisition_publication_reports_the_first_refusal() {
+    use AcquisitionPublication::*;
+    use AcquisitionRefusal::*;
+
+    let mut facts = AcquisitionPublicationObservations {
+        allowed: true,
+        owner_remaining_ns: None,
+        member_remaining_ns: None,
+        draining: None,
+        failed: None,
+        dependency_held: None,
+        skipped_heartbeats: None,
+    };
+    let deadline = Some(19);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleOwner(19));
+    facts.owner_remaining_ns = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleMember);
+    facts.member_remaining_ns = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleDraining);
+    facts.draining = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleFailure);
+    facts.failed = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleDependency);
+    facts.dependency_held = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleHeartbeats);
+    facts.skipped_heartbeats = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Publish(19));
+
+    facts.skipped_heartbeats = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(HeartbeatSkipped));
+    facts.dependency_held = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(DependencyHeld));
+    facts.failed = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(CoordinatorFailed));
+    facts.draining = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(Draining));
+    facts.member_remaining_ns = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(MemberExpired));
+    facts.owner_remaining_ns = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(OwnerExpired));
+    facts.allowed = false;
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(PublicationDisabled));
+    assert_eq!(
+        next_acquisition_publication::<u64>(None, facts),
+        Refuse(UnconfirmedDeadline)
+    );
 }
 
 #[test]

@@ -150,6 +150,44 @@ pub open spec fn acquired_custody_result(
     &&& (result is Continue <==> !keep && !superseded)
 }
 
+pub open spec fn next_acquisition_publication_result<Deadline>(
+    deadline: Option<Deadline>, facts: AcquisitionPublicationObservations,
+    result: AcquisitionPublication<Deadline>,
+) -> bool {
+    let can_sample_owner = deadline is Some && facts.allowed;
+    let can_sample_member = can_sample_owner
+        && (facts.owner_remaining_ns matches Some(remaining) && remaining > 0);
+    let can_sample_draining = can_sample_member
+        && (facts.member_remaining_ns matches Some(remaining) && remaining > 0);
+    let can_sample_failure = can_sample_draining && facts.draining == Some(false);
+    let can_sample_dependency = can_sample_failure && facts.failed == Some(false);
+    let can_sample_heartbeats = can_sample_dependency && facts.dependency_held == Some(false);
+    match result {
+        AcquisitionPublication::SampleOwner(until) =>
+            can_sample_owner && facts.owner_remaining_ns is None && deadline == Some(until),
+        AcquisitionPublication::SampleMember => can_sample_member && facts.member_remaining_ns is None,
+        AcquisitionPublication::SampleDraining => can_sample_draining && facts.draining is None,
+        AcquisitionPublication::SampleFailure => can_sample_failure && facts.failed is None,
+        AcquisitionPublication::SampleDependency => can_sample_dependency && facts.dependency_held is None,
+        AcquisitionPublication::SampleHeartbeats => can_sample_heartbeats && facts.skipped_heartbeats is None,
+        AcquisitionPublication::Publish(until) =>
+            can_sample_heartbeats && facts.skipped_heartbeats == Some(0) && deadline == Some(until),
+        AcquisitionPublication::Refuse(reason) => match reason {
+            AcquisitionRefusal::UnconfirmedDeadline => deadline is None,
+            AcquisitionRefusal::PublicationDisabled => deadline is Some && !facts.allowed,
+            AcquisitionRefusal::OwnerExpired => can_sample_owner
+                && (facts.owner_remaining_ns matches Some(remaining) && remaining <= 0),
+            AcquisitionRefusal::MemberExpired => can_sample_member
+                && (facts.member_remaining_ns matches Some(remaining) && remaining <= 0),
+            AcquisitionRefusal::Draining => can_sample_draining && facts.draining == Some(true),
+            AcquisitionRefusal::CoordinatorFailed => can_sample_failure && facts.failed == Some(true),
+            AcquisitionRefusal::DependencyHeld => can_sample_dependency && facts.dependency_held == Some(true),
+            AcquisitionRefusal::HeartbeatSkipped => can_sample_heartbeats
+                && (facts.skipped_heartbeats matches Some(count) && count > 0),
+        },
+    }
+}
+
 pub open spec fn acquisition_publication_result<Deadline>(
     deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts,
     result: Result<Deadline, AcquisitionRefusal>,

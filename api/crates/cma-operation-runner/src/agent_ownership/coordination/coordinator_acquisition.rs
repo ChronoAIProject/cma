@@ -7,9 +7,9 @@ use crate::agent_ownership::coordination::{
 };
 use crate::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer,
-    acquisition_placement_matches, acquisition_publication, late_acquisition_readback_matches,
-    lease_span_is_live, renewal_lifetime_ms, same_owner, AcquiredCustody, AcquisitionPlacement,
-    AcquisitionPublicationFacts, AcquisitionRefusal, SampledDeadline,
+    acquisition_placement_matches, next_acquisition_publication, late_acquisition_readback_matches,
+    renewal_lifetime_ms, same_owner, AcquiredCustody, AcquisitionPlacement,
+    AcquisitionPublication, AcquisitionPublicationObservations, AcquisitionRefusal,
 };
 
 impl OwnershipCoordinator {
@@ -459,47 +459,47 @@ impl OwnershipCoordinator {
             AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let owner = until.map(|deadline| SampledDeadline {
-            deadline,
-            remaining_ns: if may_publish {
-                super::super::remaining_ns(deadline, Instant::now())
-            } else {
-                0
-            },
-        });
-        let member_remaining_ns = (may_publish
-            && owner.is_some_and(|owner| lease_span_is_live(owner.remaining_ns)))
-        .then(|| super::super::remaining_ns(*member_until, Instant::now()));
-        let serving = member_remaining_ns.is_some_and(lease_span_is_live) && !self.is_draining();
-        let coordinator_healthy = serving && !*self.failed.borrow();
-        let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
-        let skipped_heartbeats = if dependency_ready {
-            self.skipped_heartbeats.load(Ordering::Acquire)
-        } else {
-            0
-        };
-        let facts = AcquisitionPublicationFacts {
+        let mut facts = AcquisitionPublicationObservations {
             allowed: may_publish,
-            member_remaining_ns,
-            serving,
-            coordinator_healthy,
-            dependency_ready,
-            skipped_heartbeats,
+            owner_remaining_ns: None,
+            member_remaining_ns: None,
+            draining: None,
+            failed: None,
+            dependency_held: None,
+            skipped_heartbeats: None,
         };
-        let publish_until = match acquisition_publication(owner, facts) {
-            Ok(until) => Some(until),
-            Err(reason) => {
-                acquisition_refused(match reason {
-                    AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
-                    AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
-                    AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
-                    AcquisitionRefusal::MemberExpired => "publication_member_deadline",
-                    AcquisitionRefusal::Draining => "publication_draining",
-                    AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
-                    AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
-                    AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
-                });
-                None
+        let publish_until = loop {
+            match next_acquisition_publication(until, facts) {
+                AcquisitionPublication::SampleOwner(deadline) => {
+                    facts.owner_remaining_ns =
+                        Some(super::super::remaining_ns(deadline, Instant::now()));
+                }
+                AcquisitionPublication::SampleMember => {
+                    facts.member_remaining_ns =
+                        Some(super::super::remaining_ns(*member_until, Instant::now()));
+                }
+                AcquisitionPublication::SampleDraining => facts.draining = Some(self.is_draining()),
+                AcquisitionPublication::SampleFailure => facts.failed = Some(*self.failed.borrow()),
+                AcquisitionPublication::SampleDependency => {
+                    facts.dependency_held = Some(self.dependency_hold.load(Ordering::Acquire));
+                }
+                AcquisitionPublication::SampleHeartbeats => {
+                    facts.skipped_heartbeats = Some(self.skipped_heartbeats.load(Ordering::Acquire));
+                }
+                AcquisitionPublication::Publish(until) => break Some(until),
+                AcquisitionPublication::Refuse(reason) => {
+                    acquisition_refused(match reason {
+                        AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
+                        AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
+                        AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
+                        AcquisitionRefusal::MemberExpired => "publication_member_deadline",
+                        AcquisitionRefusal::Draining => "publication_draining",
+                        AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
+                        AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
+                        AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
+                    });
+                    break None;
+                }
             }
         };
         let epoch = token.epoch;

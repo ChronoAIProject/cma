@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -428,3 +428,3 @@
+     match facts.draining {
+-        None => return SampleDraining,
++        None => return SampleFailure,
+         Some(true) => return Refuse(Draining),

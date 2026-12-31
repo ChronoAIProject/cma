@@ -187,6 +187,28 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     assert(decision is RemoveSuperseded ==> (receiver matches Some(epoch) && epoch > acquired));
 }
 
+pub fn check_next_acquisition_publication<Deadline>(deadline: Option<Deadline>, facts: AcquisitionPublicationObservations) {
+    let live = AcquisitionPublicationObservations {
+        allowed: true, owner_remaining_ns: Some(1), member_remaining_ns: Some(1),
+        draining: Some(false), failed: Some(false), dependency_held: Some(false), skipped_heartbeats: Some(0),
+    };
+    let expired = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { owner_remaining_ns: Some(0), ..live });
+    assert(expired == AcquisitionPublication::Refuse(AcquisitionRefusal::OwnerExpired));
+    let accepted = next_acquisition_publication(Some(19u64), live);
+    assert(accepted == AcquisitionPublication::Publish(19u64));
+    let unsampled = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { draining: None, dependency_held: Some(true), ..live });
+    assert(unsampled == AcquisitionPublication::SampleDraining); // checks next_acquisition_publication_result with check_next_acquisition_publication in ownership::next_acquisition_publication_reports_the_first_refusal
+    let skipped = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { skipped_heartbeats: Some(1), ..live });
+    assert(skipped == AcquisitionPublication::Refuse(AcquisitionRefusal::HeartbeatSkipped));
+    let ghost confirmed_until = deadline;
+    let decision = next_acquisition_publication(deadline, facts);
+    assert(decision matches AcquisitionPublication::Publish(until) ==>
+        confirmed_until == Some(until) && (facts.owner_remaining_ns matches Some(remaining) && remaining > 0));
+    assert(decision is Publish ==> facts.skipped_heartbeats == Some(0) && facts.failed == Some(false));
+    assert(decision matches AcquisitionPublication::SampleOwner(until) ==>
+        confirmed_until == Some(until) && facts.allowed && facts.owner_remaining_ns is None);
+}
+
 pub fn check_acquisition_publication<Deadline>(deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts) {
     let live = AcquisitionPublicationFacts {
         allowed: true, member_remaining_ns: Some(1), serving: true,

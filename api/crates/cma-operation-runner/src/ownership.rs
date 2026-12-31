@@ -360,13 +360,14 @@ pub fn acquired_custody(
 /// Observations collected in order under the member-deadline lock.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AcquisitionPublicationFacts {
+pub struct AcquisitionPublicationObservations {
     pub allowed: bool,
+    pub owner_remaining_ns: Option<i128>,
     pub member_remaining_ns: Option<i128>,
-    pub serving: bool,
-    pub coordinator_healthy: bool,
-    pub dependency_ready: bool,
-    pub skipped_heartbeats: u32,
+    pub draining: Option<bool>,
+    pub failed: Option<bool>,
+    pub dependency_held: Option<bool>,
+    pub skipped_heartbeats: Option<u32>,
 }
 
 /// The first missing fact that prevents acquired custody from serving.
@@ -383,32 +384,108 @@ pub enum AcquisitionRefusal {
     HeartbeatSkipped,
 }
 
+/// Request one live sample, publish the exact deadline, or refuse at the first failed gate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AcquisitionPublication<Deadline> {
+    SampleOwner(Deadline),
+    SampleMember,
+    SampleDraining,
+    SampleFailure,
+    SampleDependency,
+    SampleHeartbeats,
+    Publish(Deadline),
+    Refuse(AcquisitionRefusal),
+}
+
+// Rule — Request the first unobserved fact, refuse at the first failed gate, or publish the original deadline after every gate passes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures next_acquisition_publication_result(deadline, facts, result)))]
+pub fn next_acquisition_publication<Deadline>(
+    deadline: Option<Deadline>,
+    facts: AcquisitionPublicationObservations,
+) -> AcquisitionPublication<Deadline> {
+    use AcquisitionPublication::*;
+    use AcquisitionRefusal::*;
+
+    let Some(until) = deadline else {
+        return Refuse(UnconfirmedDeadline);
+    };
+    if !facts.allowed {
+        return Refuse(PublicationDisabled);
+    }
+    let Some(owner_remaining) = facts.owner_remaining_ns else {
+        return SampleOwner(until);
+    };
+    if !lease_span_is_live(owner_remaining) {
+        return Refuse(OwnerExpired);
+    }
+    let Some(member_remaining) = facts.member_remaining_ns else {
+        return SampleMember;
+    };
+    if !lease_span_is_live(member_remaining) {
+        return Refuse(MemberExpired);
+    }
+    match facts.draining {
+        None => return SampleDraining,
+        Some(true) => return Refuse(Draining),
+        Some(false) => (),
+    }
+    match facts.failed {
+        None => return SampleFailure,
+        Some(true) => return Refuse(CoordinatorFailed),
+        Some(false) => (),
+    }
+    match facts.dependency_held {
+        None => return SampleDependency,
+        Some(true) => return Refuse(DependencyHeld),
+        Some(false) => (),
+    }
+    match facts.skipped_heartbeats {
+        None => SampleHeartbeats,
+        Some(0) => Publish(until),
+        Some(_) => Refuse(HeartbeatSkipped),
+    }
+}
+
+/// Observations collected in order under the member-deadline lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcquisitionPublicationFacts {
+    pub allowed: bool,
+    pub member_remaining_ns: Option<i128>,
+    pub serving: bool,
+    pub coordinator_healthy: bool,
+    pub dependency_ready: bool,
+    pub skipped_heartbeats: u32,
+}
+
 // Rule — Publish the original confirmed deadline only when every gate passes. A refusal names the first missing fact in the coordinator's publication order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_publication_result(deadline, facts, result)))]
 pub fn acquisition_publication<Deadline>(
     deadline: Option<SampledDeadline<Deadline>>,
     facts: AcquisitionPublicationFacts,
 ) -> Result<Deadline, AcquisitionRefusal> {
-    let Some(until) = deadline else {
-        return Err(AcquisitionRefusal::UnconfirmedDeadline);
+    let (confirmed, owner_remaining) = match deadline {
+        Some(sample) => (Some(sample.deadline), sample.remaining_ns),
+        None => (None, 0),
     };
-    if !facts.allowed {
-        Err(AcquisitionRefusal::PublicationDisabled)
-    } else if !lease_span_is_live(until.remaining_ns) {
-        Err(AcquisitionRefusal::OwnerExpired)
-    } else if !matches!(facts.member_remaining_ns, Some(remaining) if lease_span_is_live(remaining))
-    {
-        Err(AcquisitionRefusal::MemberExpired)
-    } else if !facts.serving {
-        Err(AcquisitionRefusal::Draining)
-    } else if !facts.coordinator_healthy {
-        Err(AcquisitionRefusal::CoordinatorFailed)
-    } else if !facts.dependency_ready {
-        Err(AcquisitionRefusal::DependencyHeld)
-    } else if facts.skipped_heartbeats != 0 {
-        Err(AcquisitionRefusal::HeartbeatSkipped)
-    } else {
-        Ok(until.deadline)
+    let member_remaining = match facts.member_remaining_ns {
+        Some(remaining) => remaining,
+        None => 0,
+    };
+    let observations = AcquisitionPublicationObservations {
+        allowed: facts.allowed,
+        owner_remaining_ns: Some(owner_remaining),
+        member_remaining_ns: Some(member_remaining),
+        draining: Some(!facts.serving),
+        failed: Some(!facts.coordinator_healthy),
+        dependency_held: Some(!facts.dependency_ready),
+        skipped_heartbeats: Some(facts.skipped_heartbeats),
+    };
+    match next_acquisition_publication(confirmed, observations) {
+        AcquisitionPublication::Publish(until) => Ok(until),
+        AcquisitionPublication::Refuse(reason) => Err(reason),
+        _ => Err(AcquisitionRefusal::UnconfirmedDeadline),
     }
 }
 
