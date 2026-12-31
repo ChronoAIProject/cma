@@ -53,8 +53,8 @@ pub open spec fn validity_observe_result<Deadline>(
 ) -> bool {
     &&& (result.1 <==> original is Live && span <= 0)
     &&& (result.1 <==> result.0 != original)
-    &&& (result.1 && original matches Validity::Live { until, heartbeat_mark } ==>
-        result.0 == Validity::Expired { previous_until: until, mark: heartbeat_mark })
+    &&& (original matches Validity::Live { until, heartbeat_mark } ==>
+        (!result.1 || result.0 == Validity::Expired { previous_until: until, mark: heartbeat_mark }))
 }
 
 pub open spec fn validity_unpublished_result<Deadline>(state: Validity<Deadline>, result: bool) -> bool {
