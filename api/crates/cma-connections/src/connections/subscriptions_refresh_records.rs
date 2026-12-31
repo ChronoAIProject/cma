@@ -44,7 +44,7 @@ impl RecordChange<'_> {
 impl SubscriptionRecord {
     /// The caller owns unique holder generation; this admits only its new copy
     /// and candidate record. A candidate cannot authorize its own CAS write.
-    // formal: blocked — SharedOwned observes exact record and holder domains and retains the admitted candidate. admitted_refresh_claim checks both before the proved RecordChange plan or construction. | record_holder_and_replacement_cache_require_the_same_root_and_attachment
+    // formal: core — Require both the original record and the holder to match their adapter domain before the checked candidate construction. | rules::admitted_refresh_claim
     pub(in crate::connections) fn claim_admitted(
         source: &SharedOwned<Self>,
         holder: &SharedOwned<String>,
@@ -64,7 +64,7 @@ impl SubscriptionRecord {
 
     /// The shared engine selects cache replacement, clearing or preservation
     /// only after its existing incarnation and holder checks.
-    // formal: blocked — SharedOwned opens the retained source and replacement after their exact domain checks. project_cache_update preserves Replace, Clear or Keep before the proved candidate transition. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+    // formal: core — Check the original record domain and preserve the original cache action while checking any replacement domain. | rules::project_cache_update
     pub(in crate::connections) fn finish_admitted(
         source: &SharedOwned<Self>,
         cache: CacheUpdate<'_, SharedOwned<SecretValue>>,

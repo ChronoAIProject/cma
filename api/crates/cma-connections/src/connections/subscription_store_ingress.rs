@@ -11,7 +11,7 @@ use cma_auth::SecretValue;
 
 impl SubscriptionRecord {
     /// This admits only the new snapshot, never a preceding legacy store read.
-    // formal: blocked — SharedOwned exposes the source domain and initializes the record clone. owned_payload and record_copy_bytes gate same-domain admission at the record's peak. | admitted_record_copy_preserves_every_optional_field_and_authority
+    // formal: core — Check the original root and attachment before admitting the exact peak and cloning the same record. | rules::record_copy_bytes
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "admitted subscription refresh integration")
@@ -27,7 +27,7 @@ impl SubscriptionRecord {
 
     /// The decoder receives a separately retained secret without extracting or
     /// prematurely releasing the record's cache. SecretValue keeps zeroization.
-    // formal: blocked — SharedOwned initializes an independently budgeted SecretValue. owned_payload and subscription_cache_copy_bytes verify the domain and exact present-cache charge. | foreign_root_and_sibling_attachment_refuse_even_an_absent_cache
+    // formal: core — Check the original domain, preserve cache absence and admit the present secret’s complete copy. | rules::subscription_cache_copy_bytes
     pub(in crate::connections) fn cache_admitted(
         source: &SharedOwned<Self>,
         policy: &IngressOwnershipPolicy,
