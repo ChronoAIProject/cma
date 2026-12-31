@@ -173,20 +173,7 @@ pub(in crate::store) async fn replay(
     store: &MongoSandboxStore,
     id: &SandboxId,
 ) -> Result<Option<RetainedReopenReplay>, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let row = store
-        .sandboxes
-        .find_one(doc! {"_id":id.as_str()})
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .ok_or(SandboxStoreError::NotFound)?;
+    let (mut session, row) = store.core().sandbox_at_snapshot(id).await?;
     if row.contains_key(SUSPENDED_FIELD) {
         let policy = store
             .resource_policies

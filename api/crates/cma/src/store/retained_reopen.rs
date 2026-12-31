@@ -37,20 +37,7 @@ pub(super) async fn read_for_service(
     id: &SandboxId,
     key: Option<&str>,
 ) -> Result<RetainedReopenHistory, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let row = store
-        .sandboxes
-        .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .ok_or(SandboxStoreError::NotFound)?;
+    let (mut session, row) = store.core().sandbox_at_snapshot(id).await?;
     read_history(
         store,
         &row,
@@ -164,20 +151,7 @@ pub(super) async fn receipt(
     store: &MongoSandboxStore,
     id: &SandboxId,
 ) -> Result<Option<RetainedReopenReceipt>, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let row = store
-        .sandboxes
-        .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .ok_or(SandboxStoreError::NotFound)?;
+    let (mut session, row) = store.core().sandbox_at_snapshot(id).await?;
     history::read_original(store, &row, &mut session, Some(ReadConcern::snapshot()))
         .await
         .map_err(ApplyError::domain)
