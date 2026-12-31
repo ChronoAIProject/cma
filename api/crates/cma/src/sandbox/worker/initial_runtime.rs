@@ -12,7 +12,7 @@ use layer3_adapter::wire::v4::{
 };
 #[cfg(test)]
 use layer3_adapter::WorkspaceSource;
-use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest};
+use layer3_adapter::{AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{

@@ -67,12 +67,12 @@ impl ContainedHandoffs {
     }
 
     // formal: core — Sample the retained allocation under the map lock. | agent_ownership::slot_retains_authority
-    pub fn contains(&self, authority: &Arc<Authority>) -> bool {
+    pub fn contains(&self, authority: &Authority) -> bool {
         let pending = self.pending.lock().unwrap();
         let retained = pending
             .get(&authority.token.agent_id)
             .map(|current| Arc::as_ptr(current).addr());
-        slot_retains_authority(retained, Arc::as_ptr(authority).addr())
+        slot_retains_authority(retained, std::ptr::from_ref(authority).addr())
     }
 
     /// Count the entries pending at the sampled instant.
