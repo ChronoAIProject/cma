@@ -452,7 +452,7 @@ async fn reconnect_keeps_the_durable_open_identity_and_only_attaches() {
             &handle,
             2,
             &request,
-            request.options.permission,
+            (&request.options).into(),
             conversation,
             updates,
         )
@@ -467,7 +467,7 @@ async fn reconnect_keeps_the_durable_open_identity_and_only_attaches() {
                     &handle,
                     3,
                     &request,
-                    request.options.permission,
+                    (&request.options).into(),
                     invalid,
                     updates,
                 )

@@ -455,7 +455,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
@@ -465,7 +465,7 @@ impl SandboxAdapter for HostedAdapter {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             recovery,
             updates,
         )
@@ -493,7 +493,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -503,7 +503,7 @@ impl SandboxAdapter for HostedAdapter {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             (conversation_id, recovered_prompt, None),
             updates,
         )
@@ -515,7 +515,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -525,7 +525,7 @@ impl SandboxAdapter for HostedAdapter {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             (conversation_id, None, Some(operation_sequence)),
             updates,
         )
