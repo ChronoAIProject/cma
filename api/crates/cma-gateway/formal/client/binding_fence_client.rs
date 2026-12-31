@@ -598,13 +598,28 @@ pub fn check_association_parent(parent: Option<u32>) {
 }
 
 pub fn check_conversation_authority_read(parent: &str, child_binding: &str, child_id: &str) {
-    let plan = cma_gateway::binding_fence_rules::conversation_authority_read(
-        (parent, 71), (child_binding, 31, child_id),
-    );
+    use cma_gateway::binding_fence_rules::{conversation_authority_read, ConversationAuthorityInput};
+    let input = ConversationAuthorityInput {
+        authority: 5u8, parent: (parent, 71), child: (child_binding, 31, child_id),
+    };
+    let plan = conversation_authority_read(Some(input), true);
+    let refused = conversation_authority_read(Some(ConversationAuthorityInput {
+        authority: 5u8, parent: (parent, 71), child: (child_binding, 31, child_id),
+    }), false);
+    let absent = conversation_authority_read::<u8>(None, false);
+    let ghost exact = match plan {
+        Ok(Some(plan)) => plan.authority == 5u8
+            && plan.parent.0@ == "_id"@ && plan.parent.1@ == parent@ && plan.parent.2 == 71
+            && plan.child.0@ == "_id"@ && plan.child.1@ == child_binding@
+            && plan.child.2 == 31 && plan.child.3@ == child_id@,
+        _ => false,
+    };
+    let ghost refused_exactly = match refused {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
     assert( // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
-        plan.parent.0@ == "_id"@ && plan.parent.1@ == parent@ && plan.parent.2 == 71
-        && plan.child.0@ == "_id"@ && plan.child.1@ == child_binding@
-        && plan.child.2 == 31 && plan.child.3@ == child_id@
+        absent == Ok(None) && refused_exactly && exact
     );
 }
 

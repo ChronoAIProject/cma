@@ -328,12 +328,26 @@ pub open spec fn association_parent_rule<T>(parent: Option<T>, result: Result<T,
     }
 }
 
-pub open spec fn conversation_authority_read_rule(
-    parent: (&str, u64), child: (&str, u64, &str), plan: ConversationAuthorityRead,
+pub open spec fn conversation_authority_read_rule<Authority>(
+    proof: Option<ConversationAuthorityInput<Authority>>,
+    verified: bool,
+    plan: Result<Option<ConversationAuthorityRead<Authority>>, &str>,
 ) -> bool {
-    plan.parent.0@ == "_id"@ && plan.parent.1@ == parent.0@ && plan.parent.2 == parent.1
-        && plan.child.0@ == "_id"@ && plan.child.1@ == child.0@
-        && plan.child.2 == child.1 && plan.child.3@ == child.2@
+    match proof {
+        None => plan == Ok(None),
+        Some(proof) if !verified => match plan {
+            Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+            _ => false,
+        },
+        Some(proof) => match plan {
+            Ok(Some(plan)) => plan.authority == proof.authority
+                && plan.parent.0@ == "_id"@ && plan.parent.1@ == proof.parent.0@
+                && plan.parent.2 == proof.parent.1 && plan.child.0@ == "_id"@
+                && plan.child.1@ == proof.child.0@ && plan.child.2 == proof.child.1
+                && plan.child.3@ == proof.child.2@,
+            _ => false,
+        },
+    }
 }
 
 pub open spec fn conversation_authority_row_rule<T, E>(

@@ -6,6 +6,7 @@ use crate::rules::binding_bson_rules::{
 };
 use crate::rules::binding_fence_rules::{
     binding_authority_start, conversation_authority_read, conversation_authority_row,
+    ConversationAuthorityInput,
 };
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
@@ -168,16 +169,20 @@ impl<'a> BindingFenceStore<'a> {
         read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
         read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<(), FenceError> {
-        let Some(proof) = proof else { return Ok(()) };
-        require_unique_index(self.associations_verified)?;
-        let plan = conversation_authority_read(
-            (&proof.binding.binding_id, proof.binding.revision),
-            (
+        let input = proof.map(|proof| ConversationAuthorityInput {
+            authority: proof,
+            parent: (proof.binding.binding_id.as_str(), proof.binding.revision),
+            child: (
                 &proof.conversation.binding_id,
                 proof.conversation.generation,
                 &proof.conversation.conversation_id,
             ),
-        );
+        });
+        let Some(plan) = conversation_authority_read(input, self.associations_verified)
+            .map_err(|reason| SandboxStoreError::Unavailable(reason.into()))?
+        else {
+            return Ok(());
+        };
         // Conversation CAS, retirement and key replacement all write this
         // parent, making the observation serializable with the command effect.
         self.fence_parent(plan.parent.1, plan.parent.2, session)
@@ -201,7 +206,7 @@ impl<'a> BindingFenceStore<'a> {
             .map(read_conversation)
             .transpose()?;
         let conversation = conversation_authority_row(conversation, SandboxStoreError::Conflict)?;
-        proof.require_current(&binding, &conversation)?;
+        plan.authority.require_current(&binding, &conversation)?;
         Ok(())
     }
 }
