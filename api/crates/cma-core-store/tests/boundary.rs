@@ -1048,3 +1048,6 @@ mod agent_log_seal_metadata;
 
 #[path = "boundary/agent_log_metadata_point.rs"]
 mod agent_log_metadata_point;
+
+#[path = "boundary/agent_log_head_metadata.rs"]
+mod agent_log_head_metadata;
