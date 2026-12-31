@@ -1,0 +1,5 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -343,1 +343,1 @@
+-        StoreFailureSource::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
++        StoreFailureSource::Conflict => (CauseClass::DomainRefusal, DetailCode::NotApplicable),

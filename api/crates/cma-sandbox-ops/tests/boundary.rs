@@ -2508,3 +2508,6 @@ mod direct_update_budget;
 
 #[path = "boundary/binding_hold_transition.rs"]
 mod binding_hold_transition;
+
+#[path = "boundary/lifecycle_arithmetic.rs"]
+mod lifecycle_arithmetic;

@@ -1,0 +1,8 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -4,4 +4,4 @@
+ pub open spec fn lifecycle_detail_flags_rule(detail: DetailCode, result: (bool, bool)) -> bool {
+     result.0 == (detail != DetailCode::NotApplicable && detail != DetailCode::Suppressed)
+-        && result.1 == (detail == DetailCode::Suppressed)
++        && (result.1 ==> detail == DetailCode::Suppressed)
+ }

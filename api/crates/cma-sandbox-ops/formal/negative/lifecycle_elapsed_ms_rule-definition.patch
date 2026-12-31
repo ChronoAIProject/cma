@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -598,1 +598,1 @@
+-        && (result as int == milliseconds as int || result == u64::MAX)
++        && (result as int <= milliseconds as int || result == u64::MAX)

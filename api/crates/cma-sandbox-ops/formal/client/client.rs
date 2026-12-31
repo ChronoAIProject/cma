@@ -1411,4 +1411,35 @@ pub fn check_binding_hold_sample_time_rule() {
     assert(retrying is Retrying); // checks binding_hold_sample_time_rule with check_binding_hold_sample_time_rule in binding_hold_transition::retry_retains_the_first_diagnostic_time
     assert(match deferred { BindingHoldSampleTime::Deferred(delay) => delay == 30, _ => false });
 }
+
+pub fn check_local_attempt_identity_rule(process: u32, sequence: u64) {
+    let combined = local_attempt_identity(process, sequence);
+    assert(combined as int % 18446744073709551616int == sequence as int);
+    let low = local_attempt_identity(0, 7);
+    assert(low == 7);
+    let distinct = local_attempt_identity(1, 7);
+    assert(distinct == 18446744073709551623u128); // checks local_attempt_identity_rule with check_local_attempt_identity_rule in lifecycle_arithmetic::local_attempt_identity_rule
+}
+
+pub fn check_lifecycle_continuation_rule() {
+    let below = lifecycle_continuation(5);
+    assert(below == 5);
+    let clamped = lifecycle_continuation(7);
+    assert(clamped == 6); // checks lifecycle_continuation_rule with check_lifecycle_continuation_rule in lifecycle_arithmetic::lifecycle_continuation_rule
+}
+
+pub fn check_diagnostic_key_prefix_rule() {
+    let short = diagnostic_key_prefix(b"0123456789abcdef0123456789abcde");
+    assert(short.is_none());
+    let prefix = diagnostic_key_prefix(b"0123456789abcdef0123456789abcdef-last-part");
+    assert(prefix.is_some() && prefix.unwrap()@.len() == 32); // checks diagnostic_key_prefix_rule with check_diagnostic_key_prefix_rule in lifecycle_arithmetic::diagnostic_key_prefix_rule
+}
+
+pub fn check_lifecycle_elapsed_ms_rule(milliseconds: u128) {
+    let result = lifecycle_elapsed_ms(milliseconds);
+    assert(milliseconds <= u64::MAX as u128 ==> result as u128 == milliseconds); // checks lifecycle_elapsed_ms_rule with check_lifecycle_elapsed_ms_rule in lifecycle_arithmetic::lifecycle_elapsed_ms_rule
+    let below = lifecycle_elapsed_ms(17);
+    let beyond = lifecycle_elapsed_ms(u64::MAX as u128 + 1);
+    assert(below == 17 && beyond == u64::MAX);
+}
 }

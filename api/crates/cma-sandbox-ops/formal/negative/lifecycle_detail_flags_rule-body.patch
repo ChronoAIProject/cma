@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -330,5 +330,5 @@
+     retry_rules::detail_flags(
+         matches!(detail, DetailCode::NotApplicable),
+-        matches!(detail, DetailCode::Suppressed),
++        false,
+     )
+ }

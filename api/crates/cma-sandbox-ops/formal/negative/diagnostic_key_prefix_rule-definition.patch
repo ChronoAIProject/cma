@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -139,3 +139,3 @@
+         None => key@.len() < 32,
+-        Some(prefix) => key@.len() >= 32 && prefix@ =~= key@.take(32),
++        Some(prefix) => key@.len() >= 32 && (prefix@ =~= key@.take(32) || prefix@ =~= key@.take(31)),
+     }

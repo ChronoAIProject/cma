@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -376,3 +376,3 @@
+ pub fn lifecycle_continuation(index: u8) -> u8 {
+-    index.min(6)
++    index.min(7)
+ }

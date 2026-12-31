@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -13,5 +13,5 @@
+         || (detail is StartupTransientAbort && result is StartupTransientAbort)
+         || (detail is StartupUnknownCommit && result is StartupUnknownCommit)
+-        || (detail is StartupDeadline && result is StartupDeadline)
++        || (detail is StartupDeadline && (result is StartupDeadline || result is Suppressed))
+         || (detail is OwnershipDeadline && result is OwnershipDeadline)
+         || (detail is ReceiverRevocationUnconfirmed && result is ReceiverRevocationUnconfirmed)

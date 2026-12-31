@@ -13,8 +13,8 @@ use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, Workspac
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt},
-    Sandbox, SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkLease, WorkspaceWorkState,
+    Sandbox, SandboxStatus, SandboxStoreError, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkLease, WorkspaceWorkState,
 };
 use layer2_core::{SubjectId, WorkspaceId, WorkspaceProfileId};
 use layer3_adapter::{AdapterError, AgentOpenRequest, AgentSlot, RuntimeOptions, RuntimeStatus};
@@ -93,11 +93,11 @@ fn workspace_parent_rule() {
     let parent = || WorkspaceParent {
         sandbox_id: "sandbox",
         owner: "owner",
-        active: true,
+        status: SandboxStatus::Active,
         profile_bootstrap_ready: false,
         credential_delivered: true,
         capturing_checkpoint: false,
-        retirement_pending: false,
+        archive_verified: None,
     };
     assert!(workspace_parent_allows(parent(), "sandbox", "owner"));
     assert!(!workspace_parent_allows(
@@ -107,7 +107,7 @@ fn workspace_parent_rule() {
     ));
     assert!(!workspace_parent_allows(
         WorkspaceParent {
-            retirement_pending: true,
+            archive_verified: Some(false),
             ..parent()
         },
         "sandbox",
@@ -123,7 +123,7 @@ fn workspace_parent_rule() {
     ));
     assert!(workspace_parent_allows(
         WorkspaceParent {
-            active: false,
+            status: SandboxStatus::Provisioning,
             profile_bootstrap_ready: true,
             ..parent()
         },
@@ -317,6 +317,28 @@ fn workspace_provenance_binds_the_retained_parent() {
     assert_eq!(provenance.runtime.home_identity, process.home_identity);
     assert_eq!(provenance.runtime.boot_id, process.boot_id);
     assert!(provenance.workspace_id.is_none());
+
+    let mut released = sandbox.clone();
+    released.lifecycle.home.as_mut().unwrap().released = true;
+    assert!(matches!(
+        workspace_mutation_provenance(&workspace, &released, 9),
+        Err(SandboxStoreError::SandboxNotReady)
+    ));
+
+    let mut corrupt = sandbox.clone();
+    corrupt
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .request_sha256 = "0".repeat(64);
+    assert!(matches!(
+        workspace_mutation_provenance(&workspace, &corrupt, 9),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
 
     workspace.owner = SubjectId::new("another-owner");
     sandbox.runtime = None;

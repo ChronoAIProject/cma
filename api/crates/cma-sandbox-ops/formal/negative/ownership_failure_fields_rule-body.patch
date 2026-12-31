@@ -1,0 +1,5 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -416,1 +416,1 @@
+-        OwnershipFailureSource::Invalid => (CauseClass::OwnershipInvalid, DetailCode::Suppressed),
++        OwnershipFailureSource::Invalid => (CauseClass::OwnershipInvalid, DetailCode::NotApplicable),
