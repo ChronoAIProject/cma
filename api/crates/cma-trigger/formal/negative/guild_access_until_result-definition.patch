@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -955,3 +955,3 @@
+     &&& result is Some ==> (exists|i:int| 0 <= i < asked@.len() && result->0 == guild_wait_end(#[trigger] asked@[i], longest))
+-        && forall|i:int| 0 <= i < asked@.len() ==> result->0 <= guild_wait_end(#[trigger] asked@[i], longest)
++        && result->0 >= longest
+ }

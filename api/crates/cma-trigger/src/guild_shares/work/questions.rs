@@ -4,15 +4,17 @@ use super::{ending, GuildRun, GuildRunChange, GuildRunPhase, GuildRunner, Next, 
 use crate::guild_shares::{
     launch::{GuildLaunchOutcome, GuildLaunchUseState},
     work::{
-        task_parts::QUESTION_BYTES, GuildQuestion, GuildQuestionReply as Reply,
-        GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal, GuildTurnLeft,
+        task_parts::QUESTION_BYTES, waits::GuildAccessAsked, GuildQuestion,
+        GuildQuestionReply as Reply, GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal,
+        GuildTurnLeft,
     },
     GuildShareError, GuildShareId,
 };
 use crate::rules::{
-    guild_question_hold, guild_question_replay, guild_question_scope, guild_question_text_valid,
-    same_command_fingerprint, GuildQuestionObservation, GuildQuestionReplayError,
-    GuildQuestionTarget,
+    guild_question_held_back, guild_question_hold, guild_question_replay, guild_question_scope,
+    guild_question_text_valid, guild_ticket_need, same_command_fingerprint,
+    GuildQuestionObservation, GuildQuestionReplayError, GuildQuestionTarget, GuildTicketNeed,
+    GuildTicketWait,
 };
 use layer2_core::guild_shares::work::{
     GuildQuestionCaller, GuildQuestionError as Error, GuildQuestionTool,
@@ -46,7 +48,7 @@ impl GuildRunner {
         &self,
         caller: &GuildQuestionCaller,
         run: &GuildRun,
-    ) -> Result<(), Error> {
+    ) -> Result<GuildLaunchOutcome, Error> {
         let hold = run.hold.as_ref().ok_or(Error::OutsideTurn)?;
         if !guild_question_hold(run.phase == GuildRunPhase::Held, run.halted, hold.fence) {
             return Err(Error::OutsideTurn);
@@ -81,7 +83,7 @@ impl GuildRunner {
         {
             return Err(Error::GrantEnded);
         }
-        Ok(())
+        Ok(outcome)
     }
 
     /// A final response replaces the request before we acknowledge it.
@@ -141,11 +143,35 @@ impl GuildRunner {
             return self.decided(run, end, left).await;
         }
         let (receipt, wait) = self.deliver(run, question).await?;
-        let end = match receipt.state {
-            State::Posted(ask_id) => GuildRunEnd::WaitingForAnswer { ask_id },
+        let posted = match receipt.state {
+            State::Posted(ask_id) => Some(ask_id),
             State::Over => return Ok(Next::Close("over")),
             State::Pending(_) => return Ok(Next::Unanswered(wait)),
-            State::Limit | State::Screen | State::Refused => GuildRunEnd::GivenBack {
+            State::Limit | State::Screen | State::Refused => None,
+        };
+        // An answer that comes first starts nothing while the work waits
+        // for access: the workspace keeps it for the next turn.
+        let access = self.waits_for_access(run, outcome).await?;
+        let until = match &access {
+            Some(GuildRunEnd::WaitingForAccess { requests }) => {
+                self.wait_ends(run, requests).await?
+            }
+            // Nobody would take the work up again for this Agent.
+            Some(ended) => return self.decided(run, ended.clone(), left).await,
+            None => run.now,
+        };
+        // No person can have let the work go on before it waits.
+        let begins = GuildTicketWait {
+            owed: access.is_some(),
+            let_go: false,
+            now: run.now,
+            until,
+        };
+        let need = guild_ticket_need(Some(begins), posted.is_some());
+        let end = match (need, access, posted) {
+            (GuildTicketNeed::Access, Some(access), _) => access,
+            (GuildTicketNeed::Answer, _, Some(ask_id)) => GuildRunEnd::WaitingForAnswer { ask_id },
+            _ => GuildRunEnd::GivenBack {
                 why: ending::QUESTION_FAILED.into(),
                 counts: true,
             },
@@ -174,7 +200,7 @@ impl GuildQuestionTool for GuildRunner {
         if reference != run.question_reference() {
             return Err(Error::OutsideTurn);
         }
-        self.check_question(caller, &run).await?;
+        let outcome = self.check_question(caller, &run).await?;
         let text = text.trim();
         if !guild_question_text_valid(text.as_bytes()) {
             return Err(Error::Invalid);
@@ -185,6 +211,14 @@ impl GuildQuestionTool for GuildRunner {
                 return Err(Error::Conflict);
             }
             return previous.result();
+        }
+        let asked = match run.can_wait {
+            true => self.access.requests.asked(&outcome.record).await?,
+            false => Vec::new(),
+        };
+        let open = asked.iter().any(GuildAccessAsked::open);
+        if guild_question_held_back(run.can_wait, open) {
+            return Err(Error::AccessOpen);
         }
         let state = match self.screen.screened(text).await {
             Some(clean) if !clean.trim().is_empty() && clean.len() <= QUESTION_BYTES => {

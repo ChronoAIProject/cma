@@ -3,16 +3,19 @@
 //! Agent once and only after the workspace gave it, and given up only
 //! when the turn it started is over.
 use super::*;
+use crate::store::agent_access_requests::{document, tests::approved_fixture};
 use crate::store::guild_runs::COLLECTION as RUNS;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::{
     adopt_log_fixture, bounded_fixtures::prepare_history,
 };
+use cma_core_store::agent_access_requests::request_id;
 use cma_trigger::guild_shares::work::{
-    GuildAccessWaits, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOffered, GuildOpenWork,
-    GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunner, GuildScreen, GuildTakeAnswer,
-    GuildTask, GuildTokens, GuildWait, GuildWorkDesk, StoredTurns,
+    GuildAccessRequests as _, GuildAccessWaits, GuildEndAnswer, GuildEnding, GuildKeepAnswer,
+    GuildOffered, GuildOpenWork, GuildResumeAnswer, GuildRun, GuildRunHold, GuildRunner,
+    GuildScreen, GuildTakeAnswer, GuildTask, GuildTokens, GuildWait, GuildWaitOpening,
+    GuildWaitStore as _, GuildWorkDesk, StoredTurns, ACCESS_WAIT_SECONDS,
 };
-use layer2_core::sandbox::AgentLogKind;
+use layer2_core::sandbox::{agent_access_tool::AgentAccessProposal, AgentLogKind};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUsage, SessionUpdate};
 use std::sync::atomic::AtomicBool;
 
@@ -28,6 +31,8 @@ const USED: (u64, u64) = (1_200, 340);
 #[derive(Default)]
 struct Desk {
     gives: AtomicBool,
+    /// What the workspace has on record of earlier attempts.
+    before: Mutex<GuildTask>,
     heard: Mutex<Vec<String>>,
 }
 
@@ -54,11 +59,11 @@ impl GuildWorkDesk for Desk {
             title: "Nightly build".into(),
             goal: "Say whether the build passes.".into(),
             acceptance: vec!["Each check is named.".into()],
-            ..GuildTask::default()
+            ..self.before.lock().unwrap().clone()
         };
         GuildTakeAnswer::Taken {
             hold: GuildRunHold {
-                run_id: RUN.into(),
+                run_id: format!("run_{}", task.earlier.len() + 1),
                 fence: 7,
             },
             task: Box::new(task),
@@ -370,6 +375,109 @@ async fn work_whose_answer_is_kept_in_the_older_form_is_given_up_with_the_same_a
     // Most records are kept this way. The workspace is told the same.
     let heard = carried("guild_run_older", false).await;
     assert_eq!(heard, [told()]);
+}
+
+/// A request of this world's Agent that its owner has not decided.
+async fn undecided(world: &World) -> Document {
+    let (client, name, store, first) = approved_fixture().await;
+    let proposal = AgentAccessProposal {
+        retry_of: None,
+        request_key: "undecided".into(),
+        services: vec!["calendar".into()],
+        reason: "Read the calendar".into(),
+    };
+    let asked = store.request_agent_access(first.requester.clone(), proposal);
+    let mut record = asked.await.unwrap();
+    client.database(&name).drop().await.unwrap();
+    record.requester.agent_id = world.agent.id.clone();
+    record.requester.owner = world.agent.owner.clone();
+    record.requester.sandbox_id = world.parent.id.clone();
+    record.requester.creation.agent_id = world.agent.id.clone();
+    record.requester.creation.sandbox_id = world.parent.id.clone();
+    record.id = request_id(&record.requester, "undecided").unwrap();
+    let row = document(&record).unwrap();
+    let rows = &world.process.store.agent_access_requests;
+    rows.insert_one(row.clone()).await.unwrap();
+    row
+}
+
+/// Work that waits is not started before the owner's decision. A person
+/// in the workspace can let it go on, and the Agent then has the services
+/// it had, with the request as open as before.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn work_a_person_let_go_on_gives_its_agent_no_service() {
+    let world = World::new("guild_run_let_go", limits(5, 20)).await;
+    crate::store::prepare_guild_runs_for_test(&world.database).await;
+    let request = undecided(&world).await;
+    let id = request.get_str("_id").unwrap().to_owned();
+    let store = &world.process.store;
+    let opening = GuildWaitOpening {
+        share_id: world.share.share_id.clone(),
+        guild_workspace_id: WORKSPACE.into(),
+        agent_ref: GUILD_AGENT.into(),
+        work_item_id: ITEM.into(),
+        run_id: RUN.into(),
+        requests: vec![id.clone()],
+    };
+    let asked = store.standing(&world.share.share_id, std::slice::from_ref(&id));
+    let until = asked.await.unwrap()[0].asked_at + ACCESS_WAIT_SECONDS;
+    store.guild_waits().open(&opening, until).await.unwrap();
+    let services = |parent: Sandbox| (parent.credential.effective_reaches(), parent.credential);
+    let had = services(world.parent_now().await);
+    let share = &world.share.share_id;
+    let desk = Arc::new(Desk::default());
+    desk.gives.store(true, Ordering::SeqCst);
+    let runner = world.process.runner(&desk, true);
+
+    // The workspace knows nothing of the wait and gives the work again.
+    desk.before.lock().unwrap().earlier = vec![RUN.into()];
+    let offered = runner.offer(share, WORKSPACE, GUILD_AGENT, ITEM).await;
+    assert_eq!(offered, Ok(GuildOffered::Asking));
+    let mut heard = Vec::new();
+    for _ in 0..5 {
+        assert_eq!(runner.round().await.started, 0);
+        heard.extend(desk.heard());
+        if world.held().await.is_none() {
+            break;
+        }
+        world.due(false).await;
+    }
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[1], "waiting_for_access");
+    // Waited for again, the request adds no time to the longest wait.
+    let again = store.guild_waits().of(share, &["run_2".to_owned()]).await;
+    assert_eq!(again.unwrap().unwrap().until, until);
+    assert_eq!(world.held().await, None);
+    assert_eq!(world.commands().await, 0);
+
+    // It has the wait on record, and a person there lets the work go on.
+    {
+        let mut before = desk.before.lock().unwrap();
+        before.earlier.push("run_2".into());
+        before.waited_for = vec![id.clone()];
+    }
+    let offered = runner.offer(share, WORKSPACE, GUILD_AGENT, ITEM).await;
+    assert_eq!(offered, Ok(GuildOffered::Asking));
+    assert_eq!(runner.round().await.started, 1);
+    assert_eq!(world.commands().await, 1);
+    let record = world.uses().await.remove(0);
+    assert_eq!(record.use_key, "run_3");
+    let command = world.command(&record).await;
+    world.process.work("replica-one", &command).await;
+    let command = world.command(&record).await;
+    assert_eq!(command.status, AgentResponseStatus::InProgress);
+    let said = format!("{:?}", command.receipt.envelope.command);
+    assert!(said.contains("has no answer from its owner"), "{said}");
+
+    // The turn is at work, and nothing of what the Agent can reach moved.
+    assert_eq!(services(world.parent_now().await), had);
+    let rows = &store.agent_access_requests;
+    let all = doc! {"record.requester.agent_id": world.agent.id.as_str()};
+    assert_eq!(rows.count_documents(all).await.unwrap(), 1);
+    let now = rows.find_one(doc! {"_id": &id}).await.unwrap();
+    assert_eq!(now, Some(request));
+    world.discard().await;
 }
 
 #[path = "guild_launch_secret_tests.rs"]

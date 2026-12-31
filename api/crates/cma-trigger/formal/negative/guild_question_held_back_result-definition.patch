@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -945,3 +945,3 @@
+ pub open spec fn guild_question_held_back_result(told: bool, open: bool, result: bool) -> bool {
+-    result == (told && open)
++    result ==> told && open
+ }

@@ -72,6 +72,7 @@ fn briefing(body: &[u8], work: &GuildRun) -> Result<(GuildRunHold, GuildTask), b
         return Err(true);
     }
     let mut task = crate::guild::task::read(&said).ok_or(false)?;
+    task.earlier = earlier(&said);
     task.waited_for = waited_for(&said);
     let item = work.work_item_id.as_str();
     if said["work_item"]["id"] == item && run["work_item_id"] == item {
@@ -107,6 +108,14 @@ fn briefing(body: &[u8], work: &GuildRun) -> Result<(GuildRunHold, GuildTask), b
 /// given back to the same Agent when it takes the work again.
 fn continuation(requests: &[String]) -> String {
     json!({"access_requests":requests}).to_string()
+}
+
+/// The ids of the attempts before this one, as Guild orders them.
+fn earlier(said: &Value) -> Vec<String> {
+    let runs = said["earlier_runs"].as_array().into_iter().flatten();
+    let ids = runs.filter_map(|run| run["id"].as_str());
+    let ids = ids.filter(|id| work_event_text(id));
+    ids.map(str::to_owned).collect()
 }
 
 fn waited_for(said: &Value) -> Vec<String> {
