@@ -291,24 +291,6 @@ impl BindingConversation {
     }
 }
 
-impl ProviderBinding {
-    /// Owner kind is part of retained binding authority, independently of the
-    /// subject string carried by a binding credential.
-    // formal: open — Prove the owner-kind choice with the exact retained subject.
-    pub fn resource_owner(&self) -> cma_types::resource_access::ResourceOwner {
-        use cma_types::resource_access::ResourceOwner;
-        if self.profile.organization_owned {
-            ResourceOwner::Organization {
-                subject: self.owner.clone(),
-            }
-        } else {
-            ResourceOwner::Person {
-                subject: self.owner.clone(),
-            }
-        }
-    }
-}
-
 impl BindingConversation {
     // formal: open — Prove the exact retained digest tuple and result namespace.
     pub fn creation_key(&self) -> Result<String, crate::store::SandboxStoreError> {

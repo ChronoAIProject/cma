@@ -4,7 +4,7 @@ use cma_sandbox_domain::binding::model::{
 };
 use cma_sandbox_domain::binding::profile::{BindingProfilePlan, SessionAffinity};
 use cma_sandbox_domain::profiles::{AgentProfileContent, PermissionLevel, ThinkingEffort};
-use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use cma_types::{resource_access::ResourceOwner, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use vstd::prelude::*;
 
 verus! {
@@ -90,6 +90,14 @@ pub fn check_retained_binding_lifecycle(binding: &ProviderBinding, times: Option
     let valid = retained_binding_lifecycle_allowed(binding, times);
     assert(valid ==> binding.revision > 0); // checks retained_binding_lifecycle_rule with provider_binding_equality_client::check_retained_binding_lifecycle in binding_provider_equality::provider_binding_validates_tagged_digests_and_original_lifecycle
     assert(valid && binding.state is Ready ==> binding.work is Idle && binding.previous is None);
+}
+
+pub fn check_retained_binding_owner(binding: &ProviderBinding) {
+    let owner = binding.resource_owner();
+    assert((owner is Organization) == binding.profile.organization_owned); // checks retained_binding_owner_rule with provider_binding_equality_client::check_retained_binding_owner in binding_provider_equality::profile_transfer_requires_exact_typed_owners
+    assert(match owner {
+        ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject.0@ == binding.owner.0@,
+    });
 }
 
 }

@@ -198,3 +198,61 @@ fn provider_binding_validates_tagged_digests_and_original_lifecycle() {
     other.work = cma_sandbox_domain::binding::model::BindingWork::RetireCurrentConversations;
     assert!(other.validate().is_err());
 }
+
+#[test]
+fn profile_transfer_requires_exact_typed_owners() {
+    use cma_sandbox_domain::binding::{
+        error::BindingError, transfer_records::ProfileTransferRequest,
+    };
+    use cma_types::{resource_access::ResourceOwner, SubjectId};
+
+    let mut source = binding();
+    source.binding_id = "source".into();
+    let mut destination = binding();
+    destination.binding_id = "destination".into();
+    let request = ProfileTransferRequest {
+        source_binding_id: source.binding_id.clone(),
+        destination_binding_id: destination.binding_id.clone(),
+        conversation_id: "conversation".into(),
+        expected_agent_id: AgentId("agt_first".into()),
+        expected_generation: source.generation,
+        expected_destination_generation: destination.generation,
+        expected_incarnation: 1,
+        owner: ResourceOwner::Person {
+            subject: source.owner.clone(),
+        },
+        manager: source.manager.clone(),
+        operation_id: "a".repeat(64),
+        request_digest: "b".repeat(64),
+    };
+    assert_eq!(source.resource_owner(), request.owner);
+    assert!(request.authorize(&source, &destination).is_ok());
+    assert!(matches!(
+        request.authorize(&destination, &source),
+        Err(BindingError::NotFound)
+    ));
+    destination.manager = SubjectId("different".into());
+    assert!(matches!(
+        request.authorize(&source, &destination),
+        Err(BindingError::NotFound)
+    ));
+    destination.manager = source.manager.clone();
+    source.profile.organization_owned = true;
+    assert_ne!(source.resource_owner(), request.owner);
+    assert!(matches!(
+        request.authorize(&source, &destination),
+        Err(BindingError::NotFound)
+    ));
+    destination.profile.organization_owned = true;
+    let mut request = request;
+    request.owner = ResourceOwner::Organization {
+        subject: source.owner.clone(),
+    };
+    assert_eq!(source.resource_owner(), request.owner);
+    assert!(request.authorize(&source, &destination).is_ok());
+    destination.owner = SubjectId("different".into());
+    assert!(matches!(
+        request.authorize(&source, &destination),
+        Err(BindingError::NotFound)
+    ));
+}

@@ -103,4 +103,11 @@ pub open spec fn retained_binding_lifecycle_rule(
         && chronological && generation_history && borrowed && stage)
 }
 
+pub open spec fn retained_binding_owner_rule(binding: &ProviderBinding, owner: &ResourceOwner) -> bool {
+    match owner {
+        ResourceOwner::Person { subject } => !binding.profile.organization_owned && subject.0@ == binding.owner.0@,
+        ResourceOwner::Organization { subject } => binding.profile.organization_owned && subject.0@ == binding.owner.0@,
+    }
+}
+
 }

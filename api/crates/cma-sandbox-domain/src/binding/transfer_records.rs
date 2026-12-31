@@ -1,6 +1,8 @@
 //! Retained request and receipt for an exact profile transfer.
 use super::error::BindingError;
-use super::transfer_identity::{transfer_receipt_matches_source, valid_transfer_request};
+use super::transfer_identity::{
+    profile_transfer_authorized, transfer_receipt_matches_source, valid_transfer_request,
+};
 use super::{BindingConversation, ProviderBinding};
 
 pub use super::transfer_identity::{ProfileTransferReceipt, ProfileTransferRequest};
@@ -15,19 +17,13 @@ impl ProfileTransferRequest {
         }
         Ok(())
     }
-    // formal: open — Prove equal manager and owner authority across both retained bindings.
+    // formal: core — Apply the retained transfer authority and conceal mismatches. | binding::transfer_identity::profile_transfer_authorized
     pub fn authorize(
         &self,
         source: &ProviderBinding,
         destination: &ProviderBinding,
     ) -> Result<(), BindingError> {
-        if source.binding_id != self.source_binding_id
-            || destination.binding_id != self.destination_binding_id
-            || source.manager != self.manager
-            || destination.manager != self.manager
-            || source.resource_owner() != self.owner
-            || destination.resource_owner() != self.owner
-        {
+        if !profile_transfer_authorized(self, source, destination) {
             return Err(BindingError::NotFound);
         }
         Ok(())

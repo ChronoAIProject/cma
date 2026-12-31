@@ -1,4 +1,5 @@
 use super::conversation_identity::{BindingConversation, BindingConversationState};
+use super::model_identity::ProviderBinding;
 use super::validation::{valid_id, valid_sha256};
 
 use cma_types::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
@@ -126,4 +127,25 @@ pub fn transfer_receipt_matches_source(
         && receipt.destination_agent_id.as_str() != source.agent_id.as_str()
         && !receipt.destination_agent_id.as_str().is_empty()
         && !receipt.destination_worktree_id.as_str().is_empty()
+}
+
+/// Require the exact requested binding identities and authority on both records.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_transfer_authority_rule(request, source, destination, allowed)))]
+pub fn profile_transfer_authorized(
+    request: &ProfileTransferRequest,
+    source: &ProviderBinding,
+    destination: &ProviderBinding,
+) -> bool {
+    let (organization, subject) = match &request.owner {
+        ResourceOwner::Person { subject } => (false, subject),
+        ResourceOwner::Organization { subject } => (true, subject),
+    };
+    source.binding_id.as_str() == request.source_binding_id.as_str()
+        && destination.binding_id.as_str() == request.destination_binding_id.as_str()
+        && source.manager.as_str() == request.manager.as_str()
+        && destination.manager.as_str() == request.manager.as_str()
+        && source.profile.organization_owned == organization
+        && destination.profile.organization_owned == organization
+        && source.owner.as_str() == subject.as_str()
+        && destination.owner.as_str() == subject.as_str()
 }

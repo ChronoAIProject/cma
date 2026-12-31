@@ -1,4 +1,6 @@
-use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use cma_types::{
+    resource_access::ResourceOwner, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
+};
 use serde::{Deserialize, Serialize};
 
 use super::profile::{
@@ -260,4 +262,18 @@ pub fn retained_binding_lifecycle_allowed(
         has_environment: binding.profile.environment.is_some(),
         timestamps,
     })
+}
+
+impl ProviderBinding {
+    /// Owner kind is part of retained binding authority, independently of the
+    /// subject string carried by a binding credential.
+    #[cfg_attr(verus_keep_ghost, verus_spec(owner => ensures retained_binding_owner_rule(self, &owner)))]
+    pub fn resource_owner(&self) -> ResourceOwner {
+        let subject = SubjectId(self.owner.as_str().to_owned());
+        if self.profile.organization_owned {
+            ResourceOwner::Organization { subject }
+        } else {
+            ResourceOwner::Person { subject }
+        }
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -107,3 +107,3 @@
+     match owner {
+-        ResourceOwner::Person { subject } => !binding.profile.organization_owned && subject.0@ == binding.owner.0@,
++        ResourceOwner::Person { subject } => subject.0@ == binding.owner.0@,
+         ResourceOwner::Organization { subject } => binding.profile.organization_owned && subject.0@ == binding.owner.0@,

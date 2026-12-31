@@ -16,8 +16,6 @@ pub mod transfer_records;
 pub mod validation;
 
 use credential::ProvidedCredential;
-use model::{
-    BindingConversation, BindingConversationState, BindingState, BindingWork, ProviderBinding,
-};
+use model::{BindingConversation, BindingState, BindingWork, ProviderBinding};
 use profile::BindingProfilePlan;
 use reprovision::{BindingPreparationIntent, BindingPreparationReceipt};

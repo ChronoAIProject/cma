@@ -1,0 +1,7 @@
+--- a/src/binding/transfer_identity_spec.rs
++++ b/src/binding/transfer_identity_spec.rs
+@@ -99,3 +99,3 @@
+         && (source.profile.organization_owned, source.owner.0@, source.manager.0@) == authority
+-        && (destination.profile.organization_owned, destination.owner.0@, destination.manager.0@) == authority)
++        && (destination.profile.organization_owned, destination.owner.0@) == (authority.0, authority.1))
+ }

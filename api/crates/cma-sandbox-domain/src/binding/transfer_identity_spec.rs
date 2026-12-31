@@ -83,4 +83,21 @@ pub open spec fn retained_transfer_source_rule(
         && receipt.destination_worktree_id.0@.len() > 0)
 }
 
+pub open spec fn retained_transfer_authority_rule(
+    request: &ProfileTransferRequest,
+    source: &ProviderBinding,
+    destination: &ProviderBinding,
+    allowed: bool,
+) -> bool {
+    let authority = match &request.owner {
+        ResourceOwner::Person { subject } => (false, subject.0@, request.manager.0@),
+        ResourceOwner::Organization { subject } => (true, subject.0@, request.manager.0@),
+    };
+    let addresses = (source.binding_id@, destination.binding_id@)
+        == (request.source_binding_id@, request.destination_binding_id@);
+    allowed == (addresses
+        && (source.profile.organization_owned, source.owner.0@, source.manager.0@) == authority
+        && (destination.profile.organization_owned, destination.owner.0@, destination.manager.0@) == authority)
+}
+
 }

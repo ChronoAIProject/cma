@@ -1,5 +1,7 @@
 use cma_sandbox_domain::binding::conversation_identity::{BindingConversation, BindingConversationState};
+use cma_sandbox_domain::binding::model::ProviderBinding;
 use cma_sandbox_domain::binding::transfer_identity::{
+    profile_transfer_authorized,
     same_transfer_receipt, same_transfer_request, transfer_receipt_matches_source, valid_transfer_request,
     ProfileTransferReceipt, ProfileTransferRequest,
 };
@@ -77,6 +79,16 @@ pub fn check_retained_transfer_source(receipt: &ProfileTransferReceipt, source: 
     assert(valid ==> receipt.destination_generation == receipt.request.expected_destination_generation); // checks retained_transfer_source_rule with transfer_identity_client::check_retained_transfer_source in binding_transfer_identity::conversation_validation_preserves_transfer_refusal_order
     assert(valid ==> source.state == BindingConversationState::Retired
         && receipt.destination_agent_id.0@ != source.agent_id.0@);
+}
+
+pub fn check_retained_transfer_authority(
+    request: &ProfileTransferRequest, source: &ProviderBinding, destination: &ProviderBinding,
+) {
+    let allowed = profile_transfer_authorized(request, source, destination);
+    assert(allowed ==> destination.manager.0@ == request.manager.0@); // checks retained_transfer_authority_rule with transfer_identity_client::check_retained_transfer_authority in binding_provider_equality::profile_transfer_requires_exact_typed_owners
+    assert(allowed ==> source.binding_id@ == request.source_binding_id@
+        && destination.binding_id@ == request.destination_binding_id@);
+    assert(allowed ==> source.profile.organization_owned == destination.profile.organization_owned);
 }
 
 }
