@@ -80,8 +80,10 @@ fn logged(server: &Server) -> Agent {
     let tip = doc! {"seq": 1_i64, "document_schema_version": DOCUMENT_SCHEMA_VERSION};
     let mut measured = tip.clone();
     measured.insert("bytes", bytes);
+    let mut legacy = row(1, None);
+    legacy.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
     let mut script = server.lock().unwrap();
-    script.find("agents", page(vec![row(1, None)]));
+    script.find("agents", page(vec![legacy]));
     for answer in [tip, measured, stored] {
         script.find("agent_log", page(vec![answer]));
     }

@@ -367,16 +367,23 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
     assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
     LentStore::ended(unanswered, &server).await;
 
-    // One caller proves its whole log in one batch, every other one takes the default.
-    for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {
+    // One caller proves its whole log in one batch, every other one takes the default. The batch is
+    // as large as the limit of 10,129 rows, and the driver asks for one more than an equal limit.
+    for (caller, batch) in [(CommandReconciliation, Some(10_130)), (Other, None)] {
         let mut session = played.transaction(&server).await;
-        server.lock().unwrap().find("agent_log", page(vec![]));
+        // The scan compares the stored Agent first. Its log has fewer rows than its head.
+        server
+            .lock()
+            .unwrap()
+            .find("agents", page(vec![row(4, None)]));
         let scan =
             read::scan_complete_log_with_session(caller, played.logs(), &agent, &mut session);
         assert_eq!(kind(scan.await.map(Some)), "refused");
         let sent = take(&server);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].get_i32("batchSize").ok(), batch, "{caller:?}");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].get_str("find").unwrap(), "agents");
+        assert_eq!(sent[1].get_str("find").unwrap(), "agent_log");
+        assert_eq!(sent[1].get_i32("batchSize").ok(), batch, "{caller:?}");
         LentStore::ended(session, &server).await;
     }
 
