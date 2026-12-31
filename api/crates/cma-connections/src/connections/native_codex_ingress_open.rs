@@ -33,10 +33,7 @@ pub(in crate::connections::native_codex) struct OpenedHomeCache {
     storage: IngressWorkScope,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native home and executor qualification pending")
-)]
+#[allow(dead_code, reason = "native home and executor qualification pending")]
 impl PreparedCacheOpen {
     // formal: blocked — SharedOwned and IngressOwnershipPolicy supply the job and input custody observations and reserve the checked cache storage. | foreign_home_or_input_is_rejected_before_preparation
     pub(in crate::connections::native_codex) fn admit(
@@ -136,10 +133,7 @@ impl PreparedCacheOpen {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native home and executor qualification pending")
-)]
+#[allow(dead_code, reason = "native home and executor qualification pending")]
 impl OpenedHomeCache {
     // formal: blocked — CacheRead::read_file owns descriptor I/O after the proved single-use take of its read reservation. | original_open_reads_valid_cache_in_the_exact_domain
     pub(in crate::connections::native_codex) fn read(mut self) -> CacheReadCompletion {
@@ -166,10 +160,7 @@ impl OpenedHomeCache {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native supervisor qualification pending")
-)]
+#[allow(dead_code, reason = "native supervisor qualification pending")]
 pub(in crate::connections::native_codex) struct CacheReadCompletion {
     pub(in crate::connections::native_codex) file: OpenedHomeCache,
     pub(in crate::connections::native_codex) outcome:

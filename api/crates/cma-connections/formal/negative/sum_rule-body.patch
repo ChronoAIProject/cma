@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -221,7 +221,7 @@
-     proof! {
+     ::vstd::prelude::proof! {
          assert(parts@.take(index as int) =~= parts@);
      }
 -    Some(total)

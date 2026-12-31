@@ -11,10 +11,7 @@ pub(super) enum NativeResponseView<'a> {
     Ignore,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native response owner qualification pending")
-)]
+#[allow(dead_code, reason = "native response owner qualification pending")]
 // formal: core — Select the exact reply before inspecting a borrowed login notification. | rules::native_reply
 pub(super) fn inspect_response(
     frame: &Value,

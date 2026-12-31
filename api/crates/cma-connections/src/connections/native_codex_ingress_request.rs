@@ -16,10 +16,7 @@ use crate::rules::{
     write_native_request, NativeRefreshRequest, NativeRequestWire,
 };
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native refresh request qualification pending")
-)]
+#[allow(dead_code, reason = "native refresh request qualification pending")]
 impl NativeRefreshRequest {
     // formal: core — Compute the exact request bound before admitting and encoding the original request. | rules::native_request_bytes
     pub(super) fn encode_owned(

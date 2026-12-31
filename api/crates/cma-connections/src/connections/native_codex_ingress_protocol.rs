@@ -39,10 +39,7 @@ pub(super) struct NativeFrameStream<R> {
     usable: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native protocol stream qualification pending")
-)]
+#[allow(dead_code, reason = "native protocol stream qualification pending")]
 impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
     // formal: no decision — Construct a fresh usable stream around the original reader.
     pub(super) fn new(reader: R) -> Self {
@@ -58,10 +55,7 @@ impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native protocol worker qualification pending")
-)]
+#[allow(dead_code, reason = "native protocol worker qualification pending")]
 impl NativeFrameRead {
     // formal: core — Refuse foreign domains before admitting the original frame backing. | rules::owned_payload
     pub(super) fn admit(

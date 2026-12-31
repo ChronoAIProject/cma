@@ -516,13 +516,13 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
     ))]
     while index < parts.len() {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(parts@.take((index + 1) as int).drop_last() =~= parts@.take(index as int));
             assert(parts@.take((index + 1) as int).last() == parts@[index as int]);
         }
         let Some(next) = total.checked_add(parts[index]) else {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 prefix_sum_bound(parts@, index + 1);
             }
             return None;
@@ -531,7 +531,7 @@ pub fn checked_size(parts: &[usize]) -> Option<usize> {
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(parts@.take(index as int) =~= parts@);
     }
     Some(total)
@@ -556,7 +556,7 @@ pub fn native_escaped_bytes(bytes: &[u8]) -> Option<usize> {
     ))]
     while index < bytes.len() {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(json_escaped_bytes(bytes@.take(index as int)) <= 6 * index as int) by {
                 json_escape_bound(bytes@.take(index as int));
             }
@@ -567,7 +567,7 @@ pub fn native_escaped_bytes(bytes: &[u8]) -> Option<usize> {
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(bytes@.take(index as int) =~= bytes@);
     }
     if size <= usize::MAX as u128 {
@@ -585,7 +585,7 @@ pub fn native_request_bytes(request: NativeRefreshRequest, version: &[u8]) -> Op
     const INITIALIZED_BYTES: &[u8; 24] = br#"{"method":"initialized"}"#;
     const U64_DIGITS: usize = 20;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         reveal_with_fuel(bytes_sum, 5);
     }
     match request {
@@ -1419,7 +1419,7 @@ pub fn first_service_index(service: &str, services: &[&str]) -> Option<usize> {
     while index < services.len() {
         if services[index] == service {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(services@[index as int]@ == service@); }
+            ::vstd::prelude::proof! { assert(services@[index as int]@ == service@); }
             return Some(index);
         }
         index += 1;
@@ -1439,7 +1439,7 @@ pub fn includes_baseline(baseline: &[&str], selected: &[&str]) -> bool {
     while index < baseline.len() {
         if !contains_service(baseline[index], selected) {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(!service_selected(baseline@[index as int], selected@)); }
+            ::vstd::prelude::proof! { assert(!service_selected(baseline@[index as int], selected@)); }
             return false;
         }
         index += 1;
@@ -1500,7 +1500,7 @@ pub fn native_cache_payload(parts: [Option<&str>; 4]) -> Option<&str> {
 pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bool {
     let private = mode & 0o077 == 0;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(private == (mode % 64 == 0)) by (bit_vector)
             requires private == (mode & 0o077 == 0);
     }
@@ -1763,7 +1763,7 @@ pub fn same_ordered_services(expected: &[&str], reported: &[&str]) -> bool {
     while index < expected.len() {
         if expected[index] != reported[index] {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(expected@[index as int]@ != reported@[index as int]@); }
+            ::vstd::prelude::proof! { assert(expected@[index as int]@ != reported@[index as int]@); }
             return false;
         }
         index += 1;
@@ -1788,13 +1788,13 @@ pub fn valid_provider_metadata(expected: &[&str], metadata: &[&str]) -> bool {
         let earlier = &metadata[..index];
         if contains_service(service, earlier) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(earlier@ =~= metadata@.take(index as int));
             }
             return false;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(earlier@ =~= metadata@.take(index as int));
             assert(service == metadata@[index as int]);
             assert(valid_metadata_prefix(expected@, metadata@, index as int + 1)) by {
@@ -2380,7 +2380,7 @@ pub fn browser_form_content_type(content: Option<&[u8]>) -> bool {
     while i < prefix.len() {
         if header[i] != prefix[i] {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(header@[i as int] != browser_form_media_type()[i as int]);
                 assert(browser_form_content_type_rule(content, false));
             }

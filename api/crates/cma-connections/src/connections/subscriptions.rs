@@ -101,10 +101,7 @@ pub struct CodexSubscriptions {
 }
 
 impl CodexSubscriptions {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "admitted source qualification pending")
-    )]
+    #[allow(dead_code, reason = "admitted source qualification pending")]
     // formal: core — Forward the original inputs to the admitted refresh and its checked result. | rules::preserve_refresh_result
     pub(crate) fn tokens_admitted<'a>(
         &'a self,

@@ -12,10 +12,7 @@ use cma_auth::SecretValue;
 impl SubscriptionRecord {
     /// This admits only the new snapshot, never a preceding legacy store read.
     // formal: core — Check the original root and attachment before admitting the exact peak and cloning the same record. | rules::record_copy_bytes
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "admitted subscription refresh integration")
-    )]
+    #[allow(dead_code, reason = "admitted subscription refresh integration")]
     pub(in crate::connections) fn copy_admitted(
         source: &SharedOwned<Self>,
         policy: &IngressOwnershipPolicy,
