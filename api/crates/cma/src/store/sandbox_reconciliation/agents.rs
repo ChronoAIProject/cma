@@ -8,10 +8,7 @@ use layer2_core::sandbox::store::{
     SandboxRuntimeLossAgentMutation, SandboxRuntimeLossMutation, SandboxRuntimeLossRequest,
     SandboxStoreError,
 };
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    Agent, AgentLogEntry, AgentStatus, Sandbox,
-};
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent, AgentLogEntry, AgentStatus, Sandbox};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -489,6 +486,7 @@ async fn bounded_source(
 #[test]
 fn loss_revive_advances_a_settled_child_and_replays_only_its_live_operation() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
     let parent = active_sandbox("sbx_loss");
     let mut child = ready_agent(&parent, "agt_loss");

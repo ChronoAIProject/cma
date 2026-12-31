@@ -7,8 +7,6 @@ use layer2_core::SandboxId;
 
 use super::sandbox_mongo::MongoSandboxStore;
 
-pub(super) use cma_core_store::sandbox_storage::desktop_lease_evidence::MAX_SESSION_ID_BYTES;
-
 /// The original database and service tests of the moved claim. Their names are part of the MongoDB contract.
 #[cfg(test)]
 mod exclusive {
