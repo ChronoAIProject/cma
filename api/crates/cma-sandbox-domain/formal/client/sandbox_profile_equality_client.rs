@@ -67,6 +67,7 @@ pub fn check_profile_environment(
     assert(name@ == "PATH"@ ==> refused is Some && refused->0 is ReservedName);
     assert(name@ == "HOME"@ ==> refused is Some && refused->0 is ReservedName);
     assert(refused is None ==> forall|i: int| 0 <= i < value@.len() ==> #[trigger] value@[i] != '\0'); // checks profile_environment_rule with sandbox_profile_equality_client::check_profile_environment in binding_sandbox_profile_equality::sandbox_profile_environment_preserves_reserved_name_precedence
+    let no_names: &[&str] = &[];
     proof {
         reveal_strlit("A");
         reveal_strlit("PATH");
@@ -78,12 +79,21 @@ pub fn check_profile_environment(
         vstd::utf8::encode_utf8_push(empty, 'A');
         assert((65u32 & 0x7Fu32) == 65u32) by(bit_vector);
         assert(vstd::utf8::leading_byte_width_1('A' as u32) == b'A');
-        assert(vstd::utf8::encode_utf8("A"@) =~= seq![b'A']);
+        let bytes = vstd::utf8::encode_utf8("A"@);
+        assert(bytes =~= seq![b'A']);
+        assert(bytes.len() == 1 && bytes[0] == b'A');
+        assert(no_names@.len() == 0);
+        assert("A"@ != "PATH"@ && "A"@ != "HOME"@);
+        assert(cma_sandbox_domain::profiles::environment_name_allowed("A"@, no_names@, no_names@));
+        assert(""@.len() == 0);
+        assert("\0"@.len() == 1 && "\0"@[0] == '\0');
+        assert(exists|i: int| 0 <= i < "\0"@.len() && #[trigger] "\0"@[i] == '\0');
     }
-    let clean = profile_environment_refusal("A", "", &[], &[]);
-    let null = profile_environment_refusal("A", "\0", &[], &[]);
-    let reserved = profile_environment_refusal("PATH", "\0", &[], &[]);
-    assert(clean is None && null is Some && null->0 is NullValue);
+    let clean = profile_environment_refusal("A", "", no_names, no_names);
+    let null = profile_environment_refusal("A", "\0", no_names, no_names);
+    let reserved = profile_environment_refusal("PATH", "\0", no_names, no_names);
+    assert(clean is None);
+    assert(null is Some && null->0 is NullValue);
     assert(reserved is Some && reserved->0 is ReservedName);
 }
 
