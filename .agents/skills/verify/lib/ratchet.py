@@ -1,6 +1,7 @@
 """Apply the same proof obligation rules to every compiler inventory."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 from refusals import require
 
@@ -36,10 +37,19 @@ def counts(items):
     }
 
 
-def compare(crate, before, after, *, accepted):
+def compare(crate, before, after, *, accepted, library_boundaries=None):
     prior = counts(before)
     current = counts(after)
     errors, review, changes = [], [], []
+    confirmed = {}
+    for name, row in sorted((library_boundaries or {}).items()):
+        item = after.get(name)
+        if (item and item.status == BLOCKED and item.file == row["file"]
+                and item.reason == row["reason"]
+                and sha256(item.fingerprint.encode("utf-8")).hexdigest() == row["fingerprint"]):
+            confirmed[name] = row
+        else:
+            errors.append(("ACCEPT-REVIEW", f"{crate} {name}: reviewed library boundary does not match the compiled blocked row"))
     for name, item in sorted(after.items()):
         require(item.status in STATUSES, "INV-MARKER", f"{crate} {name}: invalid status {item.status!r}")
         old = before.get(name)
@@ -49,7 +59,7 @@ def compare(crate, before, after, *, accepted):
                             "file": item.file, "line": item.line})
         if item.status in PENDING | {EXEMPT} and not item.reason.strip():
             errors.append(("INV-MARKER", f"{crate} {name}: document the reason for {item.status}"))
-        elif accepted and item.status not in CLOSED:
+        elif accepted and item.status not in CLOSED and name not in confirmed:
             errors.append(("ACCEPT-OPEN", f"{crate} {name}: accepted package contains {item.status}"))
         elif changed and item.status == UNMARKED:
             errors.append(("INV-UNMARKED", f"{crate} {name}: {'changed' if old else 'new'} function is unmarked"))
@@ -71,4 +81,5 @@ def compare(crate, before, after, *, accepted):
     for metric in ("unmarked", "open", "unproved"):
         if current[metric] > prior[metric]:
             errors.append(("INV-COUNT", f"{crate}: {metric} functions increased from {prior[metric]} to {current[metric]}"))
-    return {"before": prior, "after": current, "changes": changes, "review": review, "errors": errors}
+    return {"before": prior, "after": current, "changes": changes, "review": review, "errors": errors,
+            "confirmed_blocked": list(confirmed.values())}
