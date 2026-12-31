@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -158,3 +158,3 @@
+     match result {
+-        Some(revision) => observed == Some((sequence, Some(revision))),
++        Some(revision) => observed is Some && (observed->Some_0).1 == Some(revision),
+         None => !(exists|revision: u64| observed == Some((sequence, Some(revision)))),

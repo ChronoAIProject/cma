@@ -169,7 +169,7 @@ impl AgentOperationService {
 }
 
 // formal: no decision — Borrow the exact fields of the runtime target.
-fn binding(target: &AgentRuntimeTarget) -> RuntimeBinding<'_> {
+pub(super) fn binding(target: &AgentRuntimeTarget) -> RuntimeBinding<'_> {
     RuntimeBinding {
         agent: target.agent_id.as_str(),
         conversation: &target.conversation_id,

@@ -250,4 +250,15 @@ pub fn check_refresh_replay_reply(reply: cma_conversation_service::managed_refre
     assert(result == Ok(RefreshReplayDisposition::Retire) ==> reply is IdentityChanged);
 }
 
+
+pub fn check_refresh_replay_revision(sequence: u64, observed: Option<(u64, Option<u64>)>) {
+    use cma_conversation_service::managed_refresh::rules::refresh_replay_revision;
+    let wrong = refresh_replay_revision(3, Some((4, Some(18))));
+    assert(wrong is None); // checks refresh_replay_revision_rule with managed_refresh_client::check_refresh_replay_revision in managed_refresh::refresh_settlement_requires_the_retained_sequence
+    let exact = refresh_replay_revision(3, Some((3, Some(18))));
+    assert(exact == Some(18u64));
+    let next = refresh_replay_revision(sequence, observed);
+    assert(next is Some ==> observed == Some((sequence, next)));
+}
+
 }

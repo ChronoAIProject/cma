@@ -240,3 +240,13 @@ fn refresh_replay_retires_only_the_prewrite_identity_conflict() {
         Err("uncertain write".to_owned())
     );
 }
+
+#[test]
+fn refresh_settlement_requires_the_retained_sequence() {
+    use cma_conversation_service::managed_refresh::rules::refresh_replay_revision;
+
+    assert_eq!(refresh_replay_revision(3, None), None);
+    assert_eq!(refresh_replay_revision(3, Some((3, None))), None);
+    assert_eq!(refresh_replay_revision(3, Some((4, Some(18)))), None);
+    assert_eq!(refresh_replay_revision(3, Some((3, Some(18)))), Some(18));
+}

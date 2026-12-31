@@ -151,4 +151,14 @@ pub open spec fn refresh_replay_reply_rule<E>(
     }
 }
 
+
+pub open spec fn refresh_replay_revision_rule(
+    sequence: u64, observed: Option<(u64, Option<u64>)>, result: Option<u64>,
+) -> bool {
+    match result {
+        Some(revision) => observed == Some((sequence, Some(revision))),
+        None => !(exists|revision: u64| observed == Some((sequence, Some(revision)))),
+    }
+}
+
 }

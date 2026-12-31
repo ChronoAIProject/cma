@@ -5,7 +5,7 @@ use super::agent_operation_dispatch::{
 };
 use super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
 use super::agent_operation_settlement::should_reconnect_after_dispatch;
-use super::agent_settings_recovery::setting_fields;
+use super::agent_settings_recovery::{binding, setting_fields};
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
     AgentRuntimeInputSender, AgentRuntimeTarget,
@@ -29,12 +29,12 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized, refresh_replay_reply,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized, refresh_replay_reply, refresh_replay_revision,
     refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
     RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
     RefreshReplayReply, RefreshRequest, RefreshSource,
 };
-use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
+use crate::settings_replay::rules::replay_runtime;
 
 impl AgentOperationService {
     // formal: no decision — Capture the same store, writer target and operation sequence.
@@ -251,6 +251,7 @@ impl AgentOperationService {
         Ok(settled)
     }
 
+    // formal: core — Settle only the original runtime and retained refresh sequence. | managed_refresh::rules::refresh_replay_revision
     async fn settle_managed_context_replayed(
         &self,
         target: &AgentRuntimeTarget,
@@ -261,24 +262,27 @@ impl AgentOperationService {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self.read_operation_agent(&target.agent_id).await?;
             let at = now_rfc3339();
-            if !authorized(&current) || runtime_target(&current)? != *target {
+            if !authorized(&current)
+                || !replay_runtime(binding(target), binding(&runtime_target(&current)?))
+            {
                 return Err(AgentOperationError::StaleWorkAuthority);
             }
-            let Some(operation) = current
-                .conversation
-                .operation
-                .as_ref()
-                .filter(|op| op.sequence == sequence)
-            else {
-                return Err(AgentOperationError::Conflict);
-            };
-            let AgentOperationIntent::RefreshContext { revision, .. } = &operation.intent else {
-                return Err(AgentOperationError::Conflict);
-            };
+            let operation = current.conversation.operation.as_ref();
+            let revision = refresh_replay_revision(
+                sequence,
+                operation.map(|operation| {
+                    (
+                        operation.sequence,
+                        refresh_request(&operation.intent).map(|intent| intent.revision),
+                    )
+                }),
+            )
+            .ok_or(AgentOperationError::Conflict)?;
+            let operation = operation.ok_or(AgentOperationError::Conflict)?;
             let mut next = current.clone();
             match retained_recovery(operation.intent.kind(), operation.state, evidence) {
                 RecoveryAction::ConfirmContext => {
-                    next.conversation.managed_guidance_revision = *revision;
+                    next.conversation.managed_guidance_revision = revision;
                     next.conversation.settings = confirmed_settings(&current, &operation.intent)
                         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
                     next.conversation
@@ -404,18 +408,7 @@ fn refresh_target_matches(target: &AgentRuntimeTarget, observed: &Agent) -> bool
     let Ok(observed) = runtime_target(observed) else {
         return false;
     };
-    replay_runtime(
-        RuntimeBinding {
-            agent: target.agent_id.as_str(),
-            conversation: &target.conversation_id,
-            generation: target.runtime_generation,
-        },
-        RuntimeBinding {
-            agent: observed.agent_id.as_str(),
-            conversation: &observed.conversation_id,
-            generation: observed.runtime_generation,
-        },
-    )
+    replay_runtime(binding(target), binding(&observed))
 }
 
 struct ContextReplayGuard {

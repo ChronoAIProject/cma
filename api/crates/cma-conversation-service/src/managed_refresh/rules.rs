@@ -369,3 +369,12 @@ pub fn refresh_replay_reply<E>(reply: RefreshReplayReply<E>) -> Result<RefreshRe
         RefreshReplayReply::Failed(error) => Err(error),
     }
 }
+
+// Rule — Settlement uses a managed revision only from the original operation sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_replay_revision_rule(sequence, observed, result)))]
+pub fn refresh_replay_revision(sequence: u64, observed: Option<(u64, Option<u64>)>) -> Option<u64> {
+    match observed {
+        Some((retained, revision)) if retained == sequence => revision,
+        _ => None,
+    }
+}
