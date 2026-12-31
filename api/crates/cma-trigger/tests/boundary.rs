@@ -2787,20 +2787,9 @@ fn worker_previous_message_requires_unbound_custody() {
     assert!(!worker_agent_existing_conversation(true, true, false));
     assert!(!worker_agent_existing_conversation(true, false, true));
 
-    assert!(worker_agent_previous_message(
-        true, Queued, false, false, false
-    ));
-    for (reused, state, delivered, bound, command) in [
-        (false, Queued, false, false, false),
-        (true, Completed, false, false, false),
-        (true, Queued, true, false, false),
-        (true, Queued, false, true, false),
-        (true, Queued, false, false, true),
-    ] {
-        assert!(!worker_agent_previous_message(
-            reused, state, delivered, bound, command
-        ));
-    }
+    assert!(worker_agent_previous_message(Queued, false));
+    assert!(!worker_agent_previous_message(Queued, true));
+    assert!(!worker_agent_previous_message(Completed, false));
 }
 
 #[test]

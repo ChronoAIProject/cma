@@ -1,6 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -421,3 +421,2 @@
-         && state == FirstMessageDelivery::Queued
--        && !delivered
+@@ -413,3 +413,3 @@
+ pub fn worker_agent_previous_message(state: FirstMessageDelivery, delivered: bool) -> bool {
+-    state == FirstMessageDelivery::Queued && !delivered
++    state == FirstMessageDelivery::Queued
  }

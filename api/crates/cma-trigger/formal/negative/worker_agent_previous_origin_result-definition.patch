@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1218,3 +1218,3 @@
+@@ -1217,3 +1217,3 @@
  ) -> bool {
 -    previous == (origin_launch is Some && origin_launch->0@ != launch@)
-+    (origin_launch is Some && origin_launch->0@ != launch@) ==> previous
++    origin_launch is Some ==> previous == (origin_launch->0@ != launch@)
  }
