@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -132,1 +132,1 @@
+-        && current.revision > previous.revision
++        && current.revision >= previous.revision

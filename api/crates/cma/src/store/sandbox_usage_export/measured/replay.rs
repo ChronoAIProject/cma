@@ -1,7 +1,8 @@
 use super::*;
 use cma_usage::{
     measured_replay::{
-        read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
+        invalidates_measured_bindings, read_previous_measured_evidence, MeasuredReplayInput,
+        MeasuredReplayReadError,
     },
     measured_replay_rules::{
         measured_refresh_metric, measured_refresh_stage, MeasuredRefreshMetric,
@@ -89,7 +90,14 @@ impl MeasuredInput {
                         || !retains_samples(previous, &current_support, &observations, index)
                 }
             };
-            if reduced && !self.invalidates_bindings(previous, index) {
+            if reduced
+                && !invalidates_measured_bindings(
+                    &previous.bindings,
+                    &self.bindings,
+                    &self.stream,
+                    index,
+                )
+            {
                 return Ok(Some("refresh_evidence_incomplete".into()));
             }
         }
@@ -141,37 +149,6 @@ impl MeasuredInput {
                     covered_to = covered_to.max(interval.to);
                 }
                 covered_to >= old_range.to
-            })
-    }
-
-    fn invalidates_bindings(&self, previous: &PreviousEvidence, metric: usize) -> bool {
-        let kind = if metric == 2 {
-            BindingKind::Home
-        } else {
-            BindingKind::Compute
-        };
-        let relevant: Vec<_> = previous
-            .bindings
-            .iter()
-            .filter(|b| {
-                b.kind == kind
-                    && b.proof_status == ProofStatus::Verified
-                    && b.sandbox_id == self.stream.sandbox_id
-                    && b.owner_subject == self.stream.owner
-            })
-            .collect();
-        // Absence is not revocation. Only a fenced, newer attribution decision
-        // can withdraw the support supplied by the original binding records.
-        !relevant.is_empty()
-            && relevant.iter().all(|old| {
-                self.bindings.iter().any(|new| {
-                    new.id == old.id
-                        && new.revision > old.revision
-                        && new.physical_key() == old.physical_key()
-                        && new.sandbox_id == old.sandbox_id
-                        && new.owner_subject == old.owner_subject
-                        && new.proof_status == ProofStatus::Unattributed
-                })
             })
     }
 }

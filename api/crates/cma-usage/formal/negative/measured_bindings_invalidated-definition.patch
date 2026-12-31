@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -79,1 +79,1 @@
+-    invalidated == (has_relevant && !missing_revocation)
++    invalidated == !missing_revocation

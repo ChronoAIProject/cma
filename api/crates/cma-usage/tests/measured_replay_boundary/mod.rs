@@ -113,3 +113,96 @@ fn refresh_loss_and_preserved_coverage_select_the_original_work() {
 
 #[cfg(feature = "reporting")]
 mod retained;
+
+fn replay_binding(
+    id: &str,
+    revision: u64,
+    verified: bool,
+) -> cma_usage::measured_replay_rules::MeasuredReplayBinding<'_> {
+    cma_usage::measured_replay_rules::MeasuredReplayBinding {
+        id,
+        revision,
+        physical_key: "physical".into(),
+        sandbox: "sandbox",
+        owner: "owner",
+        home: true,
+        verified,
+    }
+}
+
+#[test]
+fn replay_binding_requires_the_same_owner_and_dimension() {
+    use cma_usage::measured_replay_rules::replay_binding_relevant;
+
+    let home = replay_binding("a", 7, true);
+    assert!(replay_binding_relevant(&home, "sandbox", "owner", 2));
+    assert!(!replay_binding_relevant(&home, "sandbox", "foreign", 2));
+    assert!(!replay_binding_relevant(&home, "sandbox", "owner", 1));
+    assert!(!replay_binding_relevant(&home, "foreign", "owner", 2));
+    let unattributed = replay_binding("a", 7, false);
+    assert!(!replay_binding_relevant(
+        &unattributed,
+        "sandbox",
+        "owner",
+        2
+    ));
+}
+
+#[test]
+fn replay_revocation_requires_a_strictly_newer_fenced_row() {
+    use cma_usage::measured_replay_rules::replay_binding_revokes;
+
+    let old = replay_binding("a", 7, true);
+    let mut newer = replay_binding("a", 8, false);
+    assert!(replay_binding_revokes(&old, &newer));
+    assert!(!replay_binding_revokes(
+        &old,
+        &replay_binding("a", 7, false)
+    ));
+    assert!(!replay_binding_revokes(&old, &replay_binding("a", 8, true)));
+    assert!(!replay_binding_revokes(
+        &old,
+        &replay_binding("b", 8, false)
+    ));
+    newer.owner = "foreign";
+    assert!(!replay_binding_revokes(&old, &newer));
+    newer.owner = "owner";
+    newer.sandbox = "foreign";
+    assert!(!replay_binding_revokes(&old, &newer));
+    newer.sandbox = "sandbox";
+    newer.physical_key = "other".into();
+    assert!(!replay_binding_revokes(&old, &newer));
+}
+
+#[test]
+fn replay_requires_a_revocation_for_each_relevant_binding() {
+    use cma_usage::measured_replay_rules::measured_bindings_invalidated;
+
+    let previous = [replay_binding("a", 7, true), replay_binding("b", 3, true)];
+    let partial = [replay_binding("a", 8, false)];
+    let complete = [
+        replay_binding("a", 7, false),
+        replay_binding("b", 4, false),
+        replay_binding("a", 8, false),
+    ];
+    assert!(!measured_bindings_invalidated(
+        &[],
+        &complete,
+        "sandbox",
+        "owner",
+        2
+    ));
+    assert!(!measured_bindings_invalidated(
+        &previous,
+        &[],
+        "sandbox",
+        "owner",
+        2
+    ));
+    assert!(!measured_bindings_invalidated(
+        &previous, &partial, "sandbox", "owner", 2
+    ));
+    assert!(measured_bindings_invalidated(
+        &previous, &complete, "sandbox", "owner", 2
+    ));
+}

@@ -46,4 +46,37 @@ pub open spec fn measured_refresh_metric_rule(
     )
 }
 
+pub open spec fn replay_binding_relevant_rule(
+    binding: &MeasuredReplayBinding<'_>, sandbox: &str, owner: &str, metric: usize, relevant: bool,
+) -> bool {
+    relevant == (binding.verified && binding.home == (metric == 2)
+        && binding.sandbox@ == sandbox@ && binding.owner@ == owner@)
+}
+
+pub open spec fn replay_binding_revokes_rule(
+    previous: &MeasuredReplayBinding<'_>, current: &MeasuredReplayBinding<'_>, revokes: bool,
+) -> bool {
+    revokes == (!current.verified && previous.revision < current.revision
+        && previous.id@ == current.id@ && previous.physical_key@ == current.physical_key@
+        && previous.sandbox@ == current.sandbox@ && previous.owner@ == current.owner@)
+}
+
+pub open spec fn replay_has_revocation(
+    binding: &MeasuredReplayBinding<'_>, current: Seq<MeasuredReplayBinding<'_>>, end: int,
+) -> bool {
+    exists |i: int| 0 <= i < end && replay_binding_revokes_rule(binding, #[trigger] &current[i], true)
+}
+
+pub open spec fn measured_bindings_invalidated_rule(
+    previous: Seq<MeasuredReplayBinding<'_>>, current: Seq<MeasuredReplayBinding<'_>>,
+    sandbox: &str, owner: &str, metric: usize, invalidated: bool,
+) -> bool {
+    let has_relevant = exists |i: int| 0 <= i < previous.len()
+        && replay_binding_relevant_rule(#[trigger] &previous[i], sandbox, owner, metric, true);
+    let missing_revocation = exists |i: int| 0 <= i < previous.len()
+        && replay_binding_relevant_rule(#[trigger] &previous[i], sandbox, owner, metric, true)
+        && !replay_has_revocation(&previous[i], current, current.len() as int);
+    invalidated == (has_relevant && !missing_revocation)
+}
+
 }

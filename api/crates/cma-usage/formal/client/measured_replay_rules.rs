@@ -2,7 +2,8 @@ use cma_usage::{
     completeness_publication_rules::CompletenessBindings,
     measured_completeness_rules::{MeasuredManifestScope, MeasuredRebuildScope},
     measured_replay_rules::{
-        measured_refresh_metric, measured_refresh_stage, measured_replay_scope, MeasuredRefreshStage,
+        measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
+        replay_binding_relevant, replay_binding_revokes, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
 };
@@ -56,6 +57,50 @@ pub fn refresh_coverage_loss_requires_invalidation_before_support() {
     let withdrawn = measured_refresh_metric(3, 4, Some("0"), None);
     let supported = measured_refresh_metric(u128::MAX, u128::MAX, Some("0"), Some("0"));
     assert(lost is RequireInvalidation && unseen is Retained && withdrawn is RequireInvalidation && supported is CheckSupport); // checks measured_refresh_metric_rule as measured_refresh_metric with measured_replay_rules::refresh_coverage_loss_requires_invalidation_before_support in measured_replay_boundary::refresh_loss_and_preserved_coverage_select_the_original_work
+}
+
+
+fn binding(id: &str, revision: u64, verified: bool) -> (result: MeasuredReplayBinding<'_>)
+    ensures result.id == id, result.revision == revision, result.verified == verified,
+        result.physical_key@ == "physical"@, result.home,
+        result.sandbox@ == "sandbox"@, result.owner@ == "owner"@,
+{
+    MeasuredReplayBinding {
+        id, revision, physical_key: "physical".to_string(), sandbox: "sandbox",
+        owner: "owner", home: true, verified,
+    }
+}
+
+pub fn relevance_requires_the_same_owner_and_dimension() {
+    proof { reveal_strlit("owner"); reveal_strlit("foreign"); }
+    let home = binding("a", 7, true);
+    let matches = replay_binding_relevant(&home, "sandbox", "owner", 2);
+    let wrong_owner = replay_binding_relevant(&home, "sandbox", "foreign", 2);
+    let wrong_dimension = replay_binding_relevant(&home, "sandbox", "owner", 1);
+    assert(matches && !wrong_owner && !wrong_dimension); // checks replay_binding_relevant_rule as replay_binding_relevant with measured_replay_rules::relevance_requires_the_same_owner_and_dimension in measured_replay_boundary::replay_binding_requires_the_same_owner_and_dimension
+}
+
+pub fn revocation_requires_a_strictly_newer_fenced_row() {
+    proof { reveal_strlit("physical"); reveal_strlit("other"); }
+    let old = binding("a", 7, true);
+    let equal = binding("a", 7, false);
+    let mut newer = binding("a", 8, false);
+    let revoked = replay_binding_revokes(&old, &newer);
+    let same_revision = replay_binding_revokes(&old, &equal);
+    newer.physical_key = "other".to_string();
+    let wrong_physical_key = replay_binding_revokes(&old, &newer);
+    assert(revoked && !same_revision && !wrong_physical_key); // checks replay_binding_revokes_rule as replay_binding_revokes with measured_replay_rules::revocation_requires_a_strictly_newer_fenced_row in measured_replay_boundary::replay_revocation_requires_a_strictly_newer_fenced_row
+}
+
+pub fn no_binding_is_invalidated_by_absence() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let previous = [binding("a", 7, true), binding("b", 3, true)];
+    let partial = [binding("a", 8, false)];
+    let complete = [binding("a", 8, false), binding("b", 4, false)];
+    let empty = measured_bindings_invalidated(&[], &complete, "sandbox", "owner", 2);
+    let partial = measured_bindings_invalidated(&previous, &partial, "sandbox", "owner", 2);
+    let complete = measured_bindings_invalidated(&previous, &complete, "sandbox", "owner", 2);
+    assert(!empty && !partial && complete); // checks measured_bindings_invalidated_rule as measured_bindings_invalidated with measured_replay_rules::no_binding_is_invalidated_by_absence in measured_replay_boundary::replay_requires_a_revocation_for_each_relevant_binding
 }
 
 }

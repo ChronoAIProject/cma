@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -53,1 +53,1 @@
+-        && binding.sandbox@ == sandbox@ && binding.owner@ == owner@)
++        && binding.sandbox@ == sandbox@)

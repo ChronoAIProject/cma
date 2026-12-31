@@ -94,3 +94,107 @@ pub fn measured_refresh_metric(
         (Some(_), Some(_)) => MeasuredRefreshMetric::CheckSupport,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredReplayBinding<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+    pub physical_key: String,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub home: bool,
+    pub verified: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(relevant =>
+    ensures replay_binding_relevant_rule(binding, sandbox, owner, metric, relevant)
+))]
+pub fn replay_binding_relevant(
+    binding: &MeasuredReplayBinding<'_>,
+    sandbox: &str,
+    owner: &str,
+    metric: usize,
+) -> bool {
+    binding.verified
+        && binding.home == (metric == 2)
+        && binding.sandbox == sandbox
+        && binding.owner == owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(revokes =>
+    ensures replay_binding_revokes_rule(previous, current, revokes)
+))]
+pub fn replay_binding_revokes(
+    previous: &MeasuredReplayBinding<'_>,
+    current: &MeasuredReplayBinding<'_>,
+) -> bool {
+    !current.verified
+        && current.revision > previous.revision
+        && current.id == previous.id
+        && current.physical_key == previous.physical_key
+        && current.sandbox == previous.sandbox
+        && current.owner == previous.owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(invalidated =>
+    ensures measured_bindings_invalidated_rule(previous@, current@, sandbox, owner, metric, invalidated)
+))]
+pub fn measured_bindings_invalidated(
+    previous: &[MeasuredReplayBinding<'_>],
+    current: &[MeasuredReplayBinding<'_>],
+    sandbox: &str,
+    owner: &str,
+    metric: usize,
+) -> bool {
+    let mut found_relevant = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= previous.len(),
+            found_relevant == (exists |p: int| 0 <= p < i
+                && replay_binding_relevant_rule(#[trigger] &previous@[p], sandbox, owner, metric, true)),
+            forall |p: int| 0 <= p < i
+                && replay_binding_relevant_rule(#[trigger] &previous@[p], sandbox, owner, metric, true)
+                ==> replay_has_revocation(&previous@[p], current@, current.len() as int),
+        decreases previous.len() - i
+    ))]
+    while i < previous.len() {
+        let retained = &previous[i];
+        if replay_binding_relevant(retained, sandbox, owner, metric) {
+            found_relevant = true;
+            let mut j = 0;
+            let mut revoked = false;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    j <= current.len(),
+                    revoked == replay_has_revocation(retained, current@, j as int),
+                decreases current.len() - j
+            ))]
+            while j < current.len() && !revoked {
+                revoked = replay_binding_revokes(retained, &current[j]);
+                j += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if revoked {
+                    let witness = choose |n: int| 0 <= n < j
+                        && replay_binding_revokes_rule(retained, #[trigger] &current@[n], true);
+                    assert(replay_has_revocation(retained, current@, current.len() as int)) by {
+                        assert(0 <= witness < current.len());
+                        assert(replay_binding_revokes_rule(retained, &current@[witness], true));
+                    }
+                }
+            }
+            if !revoked {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!replay_has_revocation(&previous@[i as int], current@, current.len() as int));
+                    assert(replay_binding_relevant_rule(&previous@[i as int], sandbox, owner, metric, true));
+                }
+                return false;
+            }
+        }
+        i += 1;
+    }
+    found_relevant
+}

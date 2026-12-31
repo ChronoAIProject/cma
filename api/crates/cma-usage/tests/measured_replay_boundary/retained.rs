@@ -149,3 +149,74 @@ fn a_matching_digest_cannot_authorize_a_different_issuer_sandbox_or_bucket() {
         ));
     }
 }
+
+#[test]
+fn refresh_revocation_projects_the_retained_and_current_storage_fields() {
+    use cma_usage::{
+        measured_replay::invalidates_measured_bindings,
+        sandbox_metrics::{BindingKind, ProofStatus},
+    };
+
+    let stream = stream();
+    let prior = Binding {
+        id: "retained-binding".into(),
+        schema_version: 1,
+        revision: 7,
+        deployment: "deployment".into(),
+        cluster: "cluster".into(),
+        namespace: "namespace".into(),
+        native_sandbox_uid: "native-sandbox".into(),
+        claim_uid: "claim".into(),
+        sandbox_id: stream.sandbox_id.clone(),
+        owner_subject: stream.owner.clone(),
+        pod_name: None,
+        pod_uid: None,
+        runtime_container_id: None,
+        restart_count: None,
+        runtime_generation: None,
+        volume_name: "volume".into(),
+        volume_uid: "volume-uid".into(),
+        kind: BindingKind::Home,
+        cpu_limit_cores: None,
+        memory_limit_bytes: None,
+        valid_from: 60,
+        valid_until: None,
+        observed_at: 120,
+        proof_version: 1,
+        proof_status: ProofStatus::Verified,
+    };
+    let mut revoke = Binding {
+        revision: 8,
+        proof_status: ProofStatus::Unattributed,
+        ..prior.clone()
+    };
+    let previous = std::slice::from_ref(&prior);
+    assert!(invalidates_measured_bindings(
+        previous,
+        std::slice::from_ref(&revoke),
+        &stream,
+        2
+    ));
+    assert!(!invalidates_measured_bindings(
+        previous,
+        std::slice::from_ref(&revoke),
+        &stream,
+        0
+    ));
+
+    revoke.namespace = "foreign-namespace".into();
+    assert!(!invalidates_measured_bindings(
+        previous,
+        std::slice::from_ref(&revoke),
+        &stream,
+        2
+    ));
+    revoke.namespace = prior.namespace.clone();
+    revoke.owner_subject = "other-owner".into();
+    assert!(!invalidates_measured_bindings(
+        previous,
+        std::slice::from_ref(&revoke),
+        &stream,
+        2
+    ));
+}

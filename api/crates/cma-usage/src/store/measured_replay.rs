@@ -6,8 +6,11 @@ use crate::{
     measured_completeness_rules::{MeasuredManifestScope, MeasuredRebuildScope},
     measured_export_records::{FactHead, MeasuredStream},
     measured_freeze::MeasuredManifest,
-    measured_replay_rules::{measured_replay_scope, MeasuredReplayManifest, MeasuredReplayTarget},
-    sandbox_metrics::Binding,
+    measured_replay_rules::{
+        measured_bindings_invalidated, measured_replay_scope, MeasuredReplayBinding,
+        MeasuredReplayManifest, MeasuredReplayTarget,
+    },
+    sandbox_metrics::{Binding, BindingKind, ProofStatus},
     sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
 };
 use mongodb::{bson::doc, ClientSession};
@@ -126,4 +129,38 @@ pub fn decode_previous_measured_evidence<Input: DeserializeOwned>(
         support: binding_segments(&retained.input),
         observations: frozen.observed_support().map_err(|_| Corrupt)?,
     })
+}
+
+// formal: core — Preserve the original proof row, including the existing physical key. | diagnostic_keys::physical_binding_key
+fn project_replay_binding(binding: &Binding) -> MeasuredReplayBinding<'_> {
+    MeasuredReplayBinding {
+        id: &binding.id,
+        revision: binding.revision,
+        physical_key: binding.physical_key(),
+        sandbox: &binding.sandbox_id,
+        owner: &binding.owner_subject,
+        home: matches!(binding.kind, BindingKind::Home),
+        verified: match binding.proof_status {
+            ProofStatus::Verified => true,
+            ProofStatus::Unattributed => false,
+        },
+    }
+}
+
+// formal: core — Supply the original current and retained proof records and stream identity. | measured_replay_rules::measured_bindings_invalidated
+pub fn invalidates_measured_bindings(
+    previous: &[Binding],
+    current: &[Binding],
+    stream: &MeasuredStream,
+    metric: usize,
+) -> bool {
+    let previous: Vec<_> = previous.iter().map(project_replay_binding).collect();
+    let current: Vec<_> = current.iter().map(project_replay_binding).collect();
+    measured_bindings_invalidated(
+        &previous,
+        &current,
+        &stream.sandbox_id,
+        &stream.owner,
+        metric,
+    )
 }
