@@ -1,0 +1,6 @@
+--- a/src/agent_operation/service_origin_spec.rs
++++ b/src/agent_operation/service_origin_spec.rs
+@@ -13,3 +13,2 @@
+         && parts.path@ == "/"@
+-        && parts.query is None
+         && parts.fragment is None
