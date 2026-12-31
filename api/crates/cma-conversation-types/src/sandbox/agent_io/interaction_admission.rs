@@ -119,3 +119,12 @@ impl AgentCommandEnvelope {
         }
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<Context: serde::Serialize, Metadata: serde::Serialize, Proof: serde::Serialize> serde::Serialize for AgentCommandEnvelope<Context, Metadata, Proof> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, Context: serde::Deserialize<'de>, Metadata: serde::Deserialize<'de>, Proof: serde::Deserialize<'de>> serde::Deserialize<'de> for AgentCommandEnvelope<Context, Metadata, Proof> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for AdmissionReceipt { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for AdmissionReceipt { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
