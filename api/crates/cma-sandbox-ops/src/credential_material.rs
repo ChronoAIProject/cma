@@ -1,9 +1,9 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
 use crate::credential_material_rules::{
-    self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
-    IssuanceResume, IssuanceResumeIdentity, MaterialOwner, MintMaterialIdentity,
-    MintRepositoryIdentity, MintRouteIdentity, RetirementRenewal, RetirementVerdict,
-    RetirementVersion,
+    self, CredentialAuthorityIdentity, CredentialDigestCheck, CredentialRouteCheck,
+    CredentialSourceIdentity, ImageCredentialIdentity, IssuanceResume, IssuanceResumeIdentity,
+    MaterialOwner, MintMaterialIdentity, MintRepositoryIdentity, MintRouteIdentity,
+    RetirementRenewal, RetirementVerdict, RetirementVersion,
 };
 use cma_auth::SecretValue;
 use layer2_core::{
@@ -179,65 +179,93 @@ impl CredentialMaterial {
         )
     }
 
-    // formal: core — Project legacy repository and connector facts, validate the original route and compare exact selectors | credential_material_rules::github_connection_matches
+    // formal: core — Apply credential_connection, the original Wire route validator and repository_scope_matches to the selected connection and route. | credential_material_rules::credential_connection
     pub fn matches_connection(&self, sandbox: &Sandbox) -> bool {
-        let expected = sandbox.credential.selected_connection();
-        match (expected, &self.github_route) {
-            (None, None) => true,
-            (Some(selection), Some(route)) => {
-                credential_material_rules::github_connection_matches(
-                    selection.service.as_str(), &selection.connection_id, &route.service_id,
-                )
-                    && route.is_valid()
+        let selected = sandbox
+            .credential
+            .selected_connection()
+            .map(|selection| (selection.service.as_str(), selection.connection_id.as_str()));
+        let route = self.github_route.as_ref();
+        match credential_material_rules::credential_connection(
+            selected,
+            route.map(|route| route.service_id.as_str()),
+        ) {
+            CredentialRouteCheck::Absent => true,
+            CredentialRouteCheck::Refuse => false,
+            CredentialRouteCheck::Validate => route.is_some_and(|route| {
+                route.is_valid()
                     && credential_material_rules::repository_scope_matches(
-                        sandbox.credential.selected_repository_connection().map(|initial| {
-                            credential_material_rules::RepositoryBinding {
-                                repository: &initial.repository,
-                                public: matches!(initial.requirement, layer2_core::sandbox::RepositoryCredentialRequirement::PublicRepositoryWrite),
-                            }
-                        }),
-                        route.repository_scope.as_ref().map(|scope| {
-                            credential_material_rules::RepositoryBinding {
-                                repository: &scope.repository,
-                                public: matches!(scope.required_scope, layer3_adapter::GithubRepositoryScopeNeed::PublicRepo),
-                            }
-                        }),
+                        sandbox
+                            .credential
+                            .selected_repository_connection()
+                            .map(repository_binding),
+                        route
+                            .repository_scope
+                            .as_ref()
+                            .map(|scope| (scope.repository.as_str(), scope.required_scope)),
                     )
-            }
-            _ => false,
+            }),
         }
     }
 
-    // formal: blocked — Validate opaque credential source and preserve the exact published digest comparison and route qualification | credential_material::material_digest_matches_rule
+    // formal: core — Use the original source validator, credential_route_allowed and credential_digest_check before comparing the computed digest. | credential_material_rules::credential_digest_check
     pub fn matches_source(&self) -> bool {
-        use layer2_core::sandbox::SandboxCredentialSource;
         use sha2::{Digest, Sha256};
-        self.source.accepts(&self.authority)
-            && credential_material_rules::credential_route_allowed(
-                self.source.is_managed(),
-                self.github_route
-                    .as_ref()
-                    .map(|route| self.source.is_managed() && route.is_valid()),
-            )
-            && match &self.source {
-                SandboxCredentialSource::Managed
-                | SandboxCredentialSource::ManagedConnection { .. } => true,
-                SandboxCredentialSource::Binding { .. } => {
+        if !self.source.accepts(&self.authority) {
+            return false;
+        }
+        let source = credential_source_identity(&self.source);
+        let route = match credential_material_rules::credential_route_allowed(
+            source,
+            self.github_route.is_some(),
+        ) {
+            CredentialRouteCheck::Absent => true,
+            CredentialRouteCheck::Refuse => false,
+            CredentialRouteCheck::Validate => self
+                .github_route
+                .as_ref()
+                .is_some_and(|route| route.is_valid()),
+        };
+        route
+            && match credential_material_rules::credential_digest_check(
+                source,
+                &self.authority.provider_key_id,
+            ) {
+                CredentialDigestCheck::NoDigest => true,
+                CredentialDigestCheck::Receipt(expected) => {
                     credential_material_rules::material_digest_matches(
-                        &self.authority.provider_key_id,
+                        expected,
                         &format!(
                             "provided-{:x}",
                             Sha256::digest(self.value.expose().as_bytes())
                         ),
                     )
                 }
-                SandboxCredentialSource::Provided { key_sha256 } => {
+                CredentialDigestCheck::Bare(expected) => {
                     credential_material_rules::material_digest_matches(
-                        key_sha256,
+                        expected,
                         &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())),
                     )
                 }
             }
+    }
+}
+
+// formal: no decision — Borrow the original repository and preserve its typed requirement.
+fn repository_binding(
+    initial: &layer2_core::sandbox::InitialServiceConnection,
+) -> credential_material_rules::RepositoryBinding<'_> {
+    use credential_material_rules::RepositoryRequirement;
+    credential_material_rules::RepositoryBinding {
+        repository: &initial.repository,
+        requirement: match initial.requirement {
+            RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                RepositoryRequirement::PublicRepositoryWrite
+            }
+            RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                RepositoryRequirement::PrivateRepositoryRead
+            }
+        },
     }
 }
 

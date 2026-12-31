@@ -15,32 +15,106 @@ pub fn github_connection_matches(service: &str, admitted: &str, route: &str) -> 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRouteCheck {
+    Absent,
+    Validate,
+    Refuse,
+}
+
+// Rule — A route is validated only for the selected GitHub connection. Both absent is valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_connection_rule(selected, route, result)))]
+pub fn credential_connection(
+    selected: Option<(&str, &str)>,
+    route: Option<&str>,
+) -> CredentialRouteCheck {
+    match (selected, route) {
+        (None, None) => CredentialRouteCheck::Absent,
+        (Some((service, connection)), Some(route))
+            if github_connection_matches(service, connection, route) =>
+        {
+            CredentialRouteCheck::Validate
+        }
+        _ => CredentialRouteCheck::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryRequirement {
+    PublicRepositoryWrite,
+    PrivateRepositoryRead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RepositoryBinding<'a> {
     pub repository: &'a str,
-    pub public: bool,
+    pub requirement: RepositoryRequirement,
 }
 
 // Rule — A route carries exactly the originally selected repository and scope requirement, or neither side has a repository.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_scope_matches_rule(admitted, route, result)))]
 pub fn repository_scope_matches(
     admitted: Option<RepositoryBinding<'_>>,
-    route: Option<RepositoryBinding<'_>>,
+    route: Option<(&str, GithubRepositoryScopeNeed)>,
 ) -> bool {
     match (admitted, route) {
         (None, None) => true,
-        (Some(admitted), Some(route)) => {
-            admitted.repository == route.repository && admitted.public == route.public
+        (Some(admitted), Some((repository, scope))) => {
+            admitted.repository == repository
+                && matches!(
+                    (admitted.requirement, scope),
+                    (
+                        RepositoryRequirement::PublicRepositoryWrite,
+                        GithubRepositoryScopeNeed::PublicRepo
+                    ) | (
+                        RepositoryRequirement::PrivateRepositoryRead,
+                        GithubRepositoryScopeNeed::Repo
+                    )
+                )
         }
         _ => false,
     }
 }
 
 // Rule — No route is permitted for a supplied credential; a managed route must qualify through its existing validator.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_route_allowed_rule(managed, route_valid, result)))]
-pub fn credential_route_allowed(managed: bool, route_valid: Option<bool>) -> bool {
-    match route_valid {
-        None => true,
-        Some(valid) => managed && valid,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_route_allowed_rule(source, present, result)))]
+pub fn credential_route_allowed(
+    source: CredentialSourceIdentity<'_>,
+    present: bool,
+) -> CredentialRouteCheck {
+    if !present {
+        CredentialRouteCheck::Absent
+    } else if matches!(
+        source,
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. }
+    ) {
+        CredentialRouteCheck::Validate
+    } else {
+        CredentialRouteCheck::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialDigestCheck<'a> {
+    NoDigest,
+    Receipt(&'a str),
+    Bare(&'a str),
+}
+
+// Rule — Validate binding material against the stored receipt and provided material against the stored bare digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_digest_check_rule(source, provider_key, result)))]
+pub fn credential_digest_check<'a>(
+    source: CredentialSourceIdentity<'a>,
+    provider_key: &'a str,
+) -> CredentialDigestCheck<'a> {
+    match source {
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. } => {
+            CredentialDigestCheck::NoDigest
+        }
+        CredentialSourceIdentity::Binding { .. } => CredentialDigestCheck::Receipt(provider_key),
+        CredentialSourceIdentity::Provided { digest } => CredentialDigestCheck::Bare(digest),
     }
 }
 

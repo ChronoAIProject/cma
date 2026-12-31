@@ -2,12 +2,51 @@ verus! {
 pub open spec fn github_connection_matches_rule(service: &str, admitted: &str, route: &str, result: bool) -> bool {
     result == (service@ == "api-github"@ && admitted@ == route@)
 }
-pub open spec fn repository_scope_matches_rule(admitted: Option<RepositoryBinding>, route: Option<RepositoryBinding>, result: bool) -> bool {
-    result == ((admitted.is_none() && route.is_none()) || (admitted.is_some() && route.is_some()
-        && admitted.unwrap().repository@ == route.unwrap().repository@ && admitted.unwrap().public == route.unwrap().public))
+pub open spec fn credential_connection_rule(
+    selected: Option<(&str, &str)>, route: Option<&str>, result: CredentialRouteCheck,
+) -> bool {
+    let absent = selected.is_none() && route.is_none();
+    let known = selected.is_some() && route.is_some()
+        && selected.unwrap().0@ == "api-github"@
+        && selected.unwrap().1@ == route.unwrap()@;
+    match result {
+        CredentialRouteCheck::Absent => absent,
+        CredentialRouteCheck::Validate => known,
+        CredentialRouteCheck::Refuse => !absent && !known,
+    }
 }
-pub open spec fn credential_route_allowed_rule(managed: bool, route_valid: Option<bool>, result: bool) -> bool {
-    result == (route_valid.is_none() || managed && route_valid == Some(true))
+pub open spec fn repository_scope_matches_rule(
+    admitted: Option<RepositoryBinding>, route: Option<(&str, GithubRepositoryScopeNeed)>, result: bool,
+) -> bool {
+    result == match (admitted, route) {
+        (None, None) => true,
+        (Some(expected), Some((repository, scope))) => expected.repository@ == repository@
+            && ((expected.requirement is PublicRepositoryWrite && scope is PublicRepo)
+                || (expected.requirement is PrivateRepositoryRead && scope is Repo)),
+        _ => false,
+    }
+}
+pub open spec fn credential_route_allowed_rule(
+    source: CredentialSourceIdentity, present: bool, result: CredentialRouteCheck,
+) -> bool {
+    let managed = source is Managed || source is ManagedConnection;
+    match result {
+        CredentialRouteCheck::Absent => !present,
+        CredentialRouteCheck::Validate => present && managed,
+        CredentialRouteCheck::Refuse => present && !managed,
+    }
+}
+pub open spec fn credential_digest_check_rule(
+    source: CredentialSourceIdentity, provider_key: &str, result: CredentialDigestCheck,
+) -> bool {
+    match result {
+        CredentialDigestCheck::NoDigest => source is Managed || source is ManagedConnection,
+        CredentialDigestCheck::Receipt(expected) => source is Binding && expected@ == provider_key@,
+        CredentialDigestCheck::Bare(expected) => match source {
+            CredentialSourceIdentity::Provided { digest } => expected@ == digest@,
+            _ => false,
+        },
+    }
 }
 pub open spec fn material_digest_matches_rule(expected: &str, observed: &str, result: bool) -> bool {
     result == (expected@ == observed@)

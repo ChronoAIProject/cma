@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -7,1 +7,1 @@
--        && admitted.unwrap().repository@ == route.unwrap().repository@ && admitted.unwrap().public == route.unwrap().public))
-+        && admitted.unwrap().repository@ == route.unwrap().repository@ && (admitted.unwrap().public == route.unwrap().public || result)))
+@@ -23,3 +23,3 @@
+         (Some(expected), Some((repository, scope))) => expected.repository@ == repository@
+-            && ((expected.requirement is PublicRepositoryWrite && scope is PublicRepo)
++            && (result || (expected.requirement is PublicRepositoryWrite && scope is PublicRepo)
+                 || (expected.requirement is PrivateRepositoryRead && scope is Repo)),

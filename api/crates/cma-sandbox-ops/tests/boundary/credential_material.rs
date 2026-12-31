@@ -11,30 +11,152 @@ fn github_connection_matches_rule() {
 }
 
 #[test]
+fn credential_connection_rule() {
+    use CredentialRouteCheck::*;
+    let selected = Some(("api-github", "one"));
+    assert_eq!(credential_connection(None, None), Absent);
+    assert_eq!(credential_connection(selected, Some("one")), Validate);
+    assert_eq!(credential_connection(selected, Some("other")), Refuse);
+    assert_eq!(credential_connection(selected, None), Refuse);
+    assert_eq!(credential_connection(None, Some("one")), Refuse);
+    assert_eq!(
+        credential_connection(Some(("github", "one")), Some("one")),
+        Refuse
+    );
+}
+
+#[test]
 fn repository_scope_matches_rule() {
-    let binding = |repository, public| Some(RepositoryBinding { repository, public });
+    use GithubRepositoryScopeNeed::{PublicRepo, Repo};
+    use RepositoryRequirement::{PrivateRepositoryRead, PublicRepositoryWrite};
+    let binding = |repository, requirement| {
+        Some(RepositoryBinding {
+            repository,
+            requirement,
+        })
+    };
     assert!(repository_scope_matches(None, None));
     assert!(repository_scope_matches(
-        binding("owner/repo", true),
-        binding("owner/repo", true)
+        binding("owner/repo", PublicRepositoryWrite),
+        Some(("owner/repo", PublicRepo))
     ));
     assert!(!repository_scope_matches(
-        binding("owner/repo", true),
-        binding("owner/repo", false)
+        binding("owner/repo", PublicRepositoryWrite),
+        Some(("owner/repo", Repo))
     ));
     assert!(!repository_scope_matches(
-        binding("owner/repo", true),
-        binding("foreign/repo", true)
+        binding("owner/repo", PublicRepositoryWrite),
+        Some(("foreign/repo", PublicRepo))
     ));
-    assert!(!repository_scope_matches(binding("owner/repo", true), None));
+    assert!(!repository_scope_matches(
+        binding("owner/repo", PublicRepositoryWrite),
+        None
+    ));
+    assert!(!repository_scope_matches(None, Some(("owner/repo", Repo))));
+    assert!(repository_scope_matches(
+        binding("owner/repo", PrivateRepositoryRead),
+        Some(("owner/repo", Repo))
+    ));
 }
 
 #[test]
 fn credential_route_allowed_rule() {
-    assert!(credential_route_allowed(true, Some(true)));
-    assert!(!credential_route_allowed(false, Some(true)));
-    assert!(!credential_route_allowed(true, Some(false)));
-    assert!(credential_route_allowed(false, None));
+    use CredentialRouteCheck::*;
+    use CredentialSourceIdentity::*;
+    let supplied = Provided { digest: "fixture" };
+    assert_eq!(credential_route_allowed(Managed, true), Validate);
+    assert_eq!(credential_route_allowed(supplied, true), Refuse);
+    assert_eq!(credential_route_allowed(Managed, false), Absent);
+    assert_eq!(credential_route_allowed(supplied, false), Absent);
+}
+
+#[test]
+fn credential_digest_check_rule() {
+    use CredentialDigestCheck::*;
+    use CredentialSourceIdentity::*;
+    assert_eq!(credential_digest_check(Managed, "receipt"), NoDigest);
+    assert_eq!(
+        credential_digest_check(
+            Binding {
+                id: "scope",
+                endpoint: None
+            },
+            "receipt"
+        ),
+        Receipt("receipt")
+    );
+    assert_eq!(
+        credential_digest_check(Provided { digest: "bare" }, "receipt"),
+        Bare("bare")
+    );
+}
+
+#[test]
+fn credential_material_preserves_the_exact_connection_and_repository() {
+    use cma_auth::SecretValue;
+    use cma_sandbox_ops::credential_material::CredentialMaterial;
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
+        ServiceConnectionSelection,
+    };
+    use layer2_core::ServiceId;
+    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope};
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut material = CredentialMaterial {
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        source: sandbox.credential.source.clone(),
+        authority: sandbox.credential.current.clone().unwrap(),
+        value: SecretValue::new("fixture".into()),
+        github_route: None,
+    };
+    assert!(material.matches_connection(&sandbox));
+    let route = GithubCredentialRoute {
+        service_id: "connection".into(),
+        catalog_id: "catalog".into(),
+        other_services: vec![],
+        repository_scope: Some(GithubRepositoryScope {
+            repository: "owner/repo".into(),
+            required_scope: GithubRepositoryScopeNeed::PublicRepo,
+            manage_url: "https://example.test/keys/connection".into(),
+        }),
+    };
+    material.github_route = Some(route.clone());
+    assert!(!material.matches_connection(&sandbox));
+    sandbox.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: ServiceId::new("api-github"),
+                connection_id: "connection".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PublicRepositoryWrite,
+            repository: "owner/repo".into(),
+        },
+    };
+    assert!(material.matches_connection(&sandbox));
+    material
+        .github_route
+        .as_mut()
+        .unwrap()
+        .repository_scope
+        .as_mut()
+        .unwrap()
+        .required_scope = GithubRepositoryScopeNeed::Repo;
+    assert!(!material.matches_connection(&sandbox));
+    let mut bad_route = route.clone();
+    bad_route.repository_scope.as_mut().unwrap().manage_url =
+        "https://example.test/keys/other".into();
+    material.github_route = Some(bad_route);
+    assert!(!material.matches_connection(&sandbox));
+    let mut foreign_route = route;
+    foreign_route.service_id = "other".into();
+    foreign_route.repository_scope.as_mut().unwrap().manage_url =
+        "https://example.test/keys/other".into();
+    material.github_route = Some(foreign_route);
+    assert!(!material.matches_connection(&sandbox));
+    material.github_route = None;
+    assert!(!material.matches_connection(&sandbox));
 }
 
 #[test]

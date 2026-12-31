@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::credential_material::{IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
+use layer3_adapter::GithubRepositoryScopeNeed::{PublicRepo, Repo};
 
 verus! {
 pub fn check_github_connection_matches_rule(service: &str, admitted: &str, route: &str) {
@@ -11,6 +12,17 @@ pub fn check_github_connection_matches_rule(service: &str, admitted: &str, route
     let result = github_connection_matches("api-github", "one", "other");
     assert(!result); // checks github_connection_matches_rule with check_github_connection_matches_rule in credential_material::github_connection_matches_rule
 }
+pub fn check_credential_connection_rule() {
+    proof { reveal_strlit("one"); reveal_strlit("other"); }
+    let missing = credential_connection(None, None);
+    assert(missing is Absent);
+    let exact = credential_connection(Some(("api-github", "one")), Some("one"));
+    assert(exact is Validate);
+    let foreign = credential_connection(Some(("api-github", "one")), Some("other"));
+    assert(foreign is Refuse); // checks credential_connection_rule with check_credential_connection_rule in credential_material::credential_connection_rule
+    let unexpected = credential_connection(None, Some("one"));
+    assert(unexpected is Refuse);
+}
 pub fn check_repository_scope_matches_rule(admitted: Option<RepositoryBinding<'_>>) {
     let ghost absent = admitted.is_none();
     let result = repository_scope_matches(admitted, None);
@@ -18,23 +30,32 @@ pub fn check_repository_scope_matches_rule(admitted: Option<RepositoryBinding<'_
     let admitted = repository_scope_matches(None, None);
     assert(admitted);
     let allowed = repository_scope_matches(
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
+        Some(RepositoryBinding { repository: "owner/repo", requirement: RepositoryRequirement::PublicRepositoryWrite }),
+        Some(("owner/repo", PublicRepo)),
     );
     assert(allowed);
     let refused = repository_scope_matches(
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
-        Some(RepositoryBinding { repository: "owner/repo", public: false }),
+        Some(RepositoryBinding { repository: "owner/repo", requirement: RepositoryRequirement::PublicRepositoryWrite }),
+        Some(("owner/repo", Repo)),
     );
     assert(!refused); // checks repository_scope_matches_rule with check_repository_scope_matches_rule in credential_material::repository_scope_matches_rule
 }
-pub fn check_credential_route_allowed_rule(managed: bool, route: Option<bool>) {
-    let result = credential_route_allowed(managed, route);
-    assert(result && route.is_some() ==> managed && route.unwrap());
-    let allowed = credential_route_allowed(true, Some(true));
-    assert(allowed);
-    let refused = credential_route_allowed(false, Some(true));
-    assert(!refused); // checks credential_route_allowed_rule with check_credential_route_allowed_rule in credential_material::credential_route_allowed_rule
+pub fn check_credential_route_allowed_rule(source: CredentialSourceIdentity, present: bool) {
+    let result = credential_route_allowed(source, present);
+    assert(result is Absent <==> !present);
+    let allowed = credential_route_allowed(CredentialSourceIdentity::Managed, true);
+    assert(allowed is Validate);
+    let refused = credential_route_allowed(CredentialSourceIdentity::Provided { digest: "fixture" }, true);
+    assert(refused is Refuse); // checks credential_route_allowed_rule with check_credential_route_allowed_rule in credential_material::credential_route_allowed_rule
+}
+pub fn check_credential_digest_check_rule() {
+    proof { reveal_strlit("bare"); reveal_strlit("receipt"); }
+    let scoped = credential_digest_check(CredentialSourceIdentity::Binding { id: "binding", endpoint: None }, "receipt");
+    assert(scoped matches CredentialDigestCheck::Receipt(value) && value@ == "receipt"@);
+    let bare = credential_digest_check(CredentialSourceIdentity::Provided { digest: "bare" }, "receipt");
+    assert(bare matches CredentialDigestCheck::Bare(value) && value@ == "bare"@); // checks credential_digest_check_rule with check_credential_digest_check_rule in credential_material::credential_digest_check_rule
+    let managed = credential_digest_check(CredentialSourceIdentity::Managed, "receipt");
+    assert(managed is NoDigest);
 }
 pub fn check_material_digest_matches_rule(expected: &str, observed: &str) {
     let result = material_digest_matches(expected, observed);
