@@ -463,6 +463,7 @@ items = [
     "rules::FrozenRevisionObservation::Refuse",
     "rules::FrozenRevisionObservation::Refuse::0",
     "rules::worker_frozen_revision_observation",
+    "rules::worker_poll_delay_floor",
     "rules::SandboxRecoveryOperation",
     "rules::SandboxRecoveryOperation::Revive",
     "rules::SandboxRecoveryOperation::RepairServiceGrant",

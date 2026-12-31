@@ -28,6 +28,7 @@ use cma_trigger::rules::{
     worker_existing_conversation_slots, worker_frozen_context_key_matches, FrozenContextKeyView,
     worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
     worker_frozen_revision_observation, FrozenRevisionObservation,
+    worker_poll_delay_floor,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -185,6 +186,17 @@ pub fn check_worker_frozen_revision_observation(observed: Result<Option<u32>, u3
     assert(absent is CheckErasure);
     let revision = worker_frozen_revision_observation(Ok::<Option<u32>, u32>(Some(17)));
     assert(revision == FrozenRevisionObservation::Found(17));
+}
+
+pub fn check_worker_poll_delay_floor(ready: bool, configured: u64) {
+    let short = worker_poll_delay_floor(true, 29);
+    let chosen = worker_poll_delay_floor(ready, configured);
+    assert(short == Some(30) && (chosen is Some ==> chosen == Some(30))); // checks worker_poll_delay_floor_result with check_worker_poll_delay_floor in ready_poll_delay_uses_the_exact_thirty_second_floor
+    let normal = worker_poll_delay_floor(false, 3);
+    assert(normal is None);
+    let exact = worker_poll_delay_floor(true, 30);
+    assert(exact is None);
+    assert((chosen is Some) == (ready && configured < 30));
 }
 
 pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {

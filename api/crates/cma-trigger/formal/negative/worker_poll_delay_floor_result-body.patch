@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2536,3 +2536,3 @@
+ pub fn worker_poll_delay_floor(ready: bool, configured_seconds: u64) -> Option<u64> {
+-    if ready && configured_seconds < 30 {
++    if !ready && configured_seconds < 30 {
+         Some(30)

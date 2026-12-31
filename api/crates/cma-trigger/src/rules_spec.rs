@@ -826,6 +826,14 @@ pub open spec fn worker_frozen_revision_observation_result<T, E>(
     &&& observed is Err ==> choice == FrozenRevisionObservation::Refuse(observed->Err_0)
 }
 
+pub open spec fn worker_poll_delay_floor_result(
+    ready: bool, configured_seconds: u64, floor: Option<u64>,
+) -> bool {
+    let raise = ready && configured_seconds < 30;
+    &&& (floor is Some) == raise
+    &&& raise ==> floor == Some(30u64)
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

@@ -298,6 +298,10 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
         assert_eq!(current.state, LaunchState::Ready);
         assert_eq!(current.ready_at, ready.ready_at);
         assert_eq!(current.work.attempts, ready.work.attempts);
+        assert_eq!(
+            current.work.ready_at,
+            layer2_core::rfc3339_at(time(minute) + std::time::Duration::from_secs(30)),
+        );
         assert_eq!(current.event_head, ready.event_head);
         assert!(current.failure.is_none());
     }

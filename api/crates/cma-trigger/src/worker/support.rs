@@ -2,7 +2,7 @@ use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
     worker_catalogue_profile_recheck, worker_effect_result_id, worker_existing_conversation_slots,
     worker_fence, worker_frozen_context_key_matches, worker_frozen_profile_source,
-    worker_frozen_revision_observation, worker_origin_text_allowed,
+    worker_frozen_revision_observation, worker_origin_text_allowed, worker_poll_delay_floor,
     worker_service_repair_observation, FailureDisposition, FrozenContextKeyView,
     FrozenProfileObservation, FrozenProfileSource, FrozenRevisionObservation, WorkerEffectKind,
     WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
@@ -299,6 +299,7 @@ impl LaunchWorker {
             .map_err(Into::into)
     }
 
+    // formal: core — Use the checked minimum for Ready monitoring and keep the original configured duration otherwise. | rules::worker_poll_delay_floor
     pub(super) async fn defer(
         &self,
         mut launch: Launch,
@@ -307,11 +308,12 @@ impl LaunchWorker {
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let delay = if launch.state == LaunchState::Ready {
-            self.config.poll_delay.max(Duration::from_secs(30))
-        } else {
-            self.config.poll_delay
-        };
+        let delay = worker_poll_delay_floor(
+            launch.state == LaunchState::Ready,
+            self.config.poll_delay.as_secs(),
+        )
+        .map(Duration::from_secs)
+        .unwrap_or(self.config.poll_delay);
         let events = launch
             .defer_worker_launch(
                 &self.config.holder,
@@ -324,6 +326,7 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Apply the checked choice to defer, retry or record the exact provider refusal. | rules::failure_disposition
     pub(super) async fn settle_resource_failure(
         &self,
         mut launch: Launch,

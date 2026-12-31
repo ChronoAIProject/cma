@@ -3031,6 +3031,15 @@ fn frozen_revision_only_checks_erasure_on_an_absent_record() {
 }
 
 #[test]
+fn ready_poll_delay_uses_the_exact_thirty_second_floor() {
+    assert_eq!(worker_poll_delay_floor(false, 3), None);
+    assert_eq!(worker_poll_delay_floor(true, 0), Some(30));
+    assert_eq!(worker_poll_delay_floor(true, 29), Some(30));
+    assert_eq!(worker_poll_delay_floor(true, 30), None);
+    assert_eq!(worker_poll_delay_floor(true, 31), None);
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

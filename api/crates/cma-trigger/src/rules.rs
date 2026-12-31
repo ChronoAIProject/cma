@@ -2531,6 +2531,16 @@ pub fn worker_frozen_revision_observation<T, E>(
     }
 }
 
+// Rule — Ready Launch monitoring uses a minimum delay of 30 seconds. Other polls keep the configured duration.
+#[cfg_attr(verus_keep_ghost, verus_spec(floor => ensures worker_poll_delay_floor_result(ready, configured_seconds, floor)))]
+pub fn worker_poll_delay_floor(ready: bool, configured_seconds: u64) -> Option<u64> {
+    if ready && configured_seconds < 30 {
+        Some(30)
+    } else {
+        None
+    }
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
