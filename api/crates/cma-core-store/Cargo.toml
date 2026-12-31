@@ -1103,6 +1103,7 @@ text = "Check the required nullable recovery carrier value and preserve its orig
 items = [
     "agent_capacity_recovery::carrier_nullable",
     "agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable",
+    "agent_capacity_recovery::carrier_nullable::recovery_carrier_omittable",
     "agent_capacity_recovery::carrier_nullable::NullableField",
     "agent_capacity_recovery::carrier_nullable::NullableField::Null",
     "agent_capacity_recovery::carrier_nullable::NullableField::Value",
