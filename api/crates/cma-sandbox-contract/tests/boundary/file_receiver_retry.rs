@@ -56,7 +56,7 @@ fn read_and_conditional_write_keep_the_original_frame_gate() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn one_unused_retry_is_consumed_only_before_the_deadline() {
     assert!(receiver_retry_can_take(Some((0, 1)), false));
     assert!(!receiver_retry_can_take(Some((0, 0)), false));
@@ -76,6 +76,11 @@ async fn one_unused_retry_is_consumed_only_before_the_deadline() {
     })
     .await;
     assert!(!take());
+    scope_read(async {
+        tokio::time::advance(std::time::Duration::from_secs(8)).await;
+        assert!(!take());
+    })
+    .await;
 }
 
 #[test]
@@ -86,7 +91,7 @@ fn conditional_digest_requires_exact_length_and_ascii_hex() {
     assert!(!receiver_retry_valid_digest(&[b'g'; 64]));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn native_wire_frames_keep_the_same_scoped_deadline() {
     use cma_runtime_wire::agent_filesystem::AgentFileWriteRequest;
     use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
