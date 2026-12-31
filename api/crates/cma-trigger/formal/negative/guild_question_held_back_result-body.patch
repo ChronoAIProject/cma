@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2632,3 +2632,3 @@
+@@ -2635,3 +2635,3 @@
  pub fn guild_question_held_back(told: bool, open: bool) -> bool {
 -    told && open
 +    told || open

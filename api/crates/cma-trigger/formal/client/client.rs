@@ -1287,13 +1287,20 @@ pub fn check_guild_access_step() {
 }
 
 pub fn check_guild_ticket_need() {
-    let both = guild_ticket_need(true, true);
+    let waiting = GuildTicketWait { owed: true, let_go: false, now: 9, until: 10 };
+    let both = guild_ticket_need(Some(waiting), true);
     assert(both is Access); // checks guild_ticket_need_result with check_guild_ticket_need in guild_ticket_is_given_out_when_nothing_is_open
-    let access = guild_ticket_need(true, false);
+    let access = guild_ticket_need(Some(waiting), false);
     assert(access is Access);
-    let answer = guild_ticket_need(false, true);
-    assert(answer is Answer);
-    let nothing = guild_ticket_need(false, false);
+    let decided = guild_ticket_need(Some(GuildTicketWait { owed: false, let_go: false, now: 9, until: 10 }), true);
+    assert(decided is Answer);
+    let expired = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: false, now: 10, until: 10 }), true);
+    assert(expired is Answer);
+    let let_go = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: true, now: 9, until: 10 }), false);
+    assert(let_go is Nothing);
+    let asked = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: true, now: 9, until: 10 }), true);
+    assert(asked is Answer);
+    let nothing = guild_ticket_need(None, false);
     assert(nothing is Nothing);
 }
 

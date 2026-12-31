@@ -57,6 +57,17 @@ async fn a_wait_is_written_once_and_one_replica_looks_at_it_at_a_time() {
     one.open(&work("run_1")).await.unwrap();
     two.open(&other).await.unwrap();
 
+    // Read by the attempt that ended with it, and only for its share.
+    let share = GuildShareId("gsh_a".into());
+    let runs = ["run_0".to_owned(), "run_1".to_owned()];
+    let read = two.of(&share, &runs).await.unwrap().unwrap();
+    assert_eq!((&read.work, read.claim), (&work("run_1"), 1));
+    assert!(read.until.abs_diff(read.now + ACCESS_WAIT_SECONDS) < 30);
+    assert_eq!(two.of(&share, &runs[..1]).await, Ok(None));
+    assert_eq!(two.of(&share, &[]).await, Ok(None));
+    let stranger = GuildShareId("gsh_b".into());
+    assert_eq!(two.of(&stranger, &runs).await, Ok(None));
+
     let (first, second) = tokio::join!(one.claim(), two.claim());
     let claimed = [first.unwrap(), second.unwrap()];
     let mut claimed = claimed.into_iter().flatten();

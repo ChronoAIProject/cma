@@ -40,7 +40,6 @@ use crate::guild_shares::{
     },
     GuildShareError, GuildShareId,
 };
-use crate::rules::{guild_ticket_need, GuildTicketNeed};
 use std::{future::Future, sync::Arc, time::Duration};
 
 #[path = "runner_ending.rs"]
@@ -53,6 +52,7 @@ mod holding;
 pub(super) mod questions;
 #[path = "runner_waiting.rs"]
 mod waiting;
+use waiting::still_waits;
 
 /// Time between two looks at work that is held.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -434,19 +434,18 @@ impl GuildRunner {
                 }
             },
         };
-        // The workspace gives waiting work out again when its wait is over,
-        // so only a question can still be open here.
-        if let (GuildTicketNeed::Answer, Some(ask_id)) = (
-            guild_ticket_need(false, task.open_question.is_some()),
-            task.open_question.clone(),
-        ) {
-            return self
-                .decided(
-                    &run,
-                    super::runs::GuildRunEnd::WaitingForAnswer { ask_id },
-                    None,
-                )
-                .await;
+        // Given again, the work is not started while it still waits: by
+        // this side's own record of the wait, and by its open question.
+        let share = &run.share_id;
+        let Ok(wait) = self.access.waits.of(share, &task.earlier).await else {
+            return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
+        };
+        let requests: &[String] = wait.as_ref().map_or(&[], |wait| &wait.work.requests);
+        let Ok(asked) = self.access.requests.standing(share, requests).await else {
+            return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
+        };
+        if let Some(end) = still_waits(&task, wait.as_ref(), &asked) {
+            return self.decided(&run, end, None).await;
         }
         if run.now + HOLD_SECONDS / 3 > run.held_until() {
             // The Agent is not started on work the workspace may stop

@@ -53,6 +53,8 @@ pub struct GuildTask {
     /// Routing data from the claim. Neither identifier goes into the message.
     pub originator: Option<String>,
     pub open_question: Option<String>,
+    /// The workspace's ids for the attempts before this one, newest last.
+    pub earlier: Vec<String>,
     /// The requests for access this work last waited for, by their ids.
     pub waited_for: Vec<String>,
     pub title: String,

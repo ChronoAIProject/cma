@@ -4,6 +4,7 @@
 use super::*;
 use crate::guild_shares::work::{
     GuildQuestionError as Error, GuildQuestionReply as Reply, GuildReplied, GuildTaskReply,
+    ACCESS_WAIT_SECONDS,
 };
 use GuildAccessStanding::{Denied, Failed, Granted, Open};
 
@@ -56,6 +57,11 @@ async fn decided(world: &World, standing: GuildAccessStanding) {
 async fn given_again(world: &World, run: &str, answered: bool) -> usize {
     let mut next = task();
     next.waited_for = vec![REQUEST.into()];
+    given_task(world, run, next, answered).await
+}
+
+async fn given_task(world: &World, run: &str, mut next: GuildTask, answered: bool) -> usize {
+    next.earlier = vec!["run_0".into(), RUN.into()];
     if answered {
         next.replies.push(GuildTaskReply {
             replied: GuildReplied::Answered,
@@ -123,6 +129,22 @@ async fn a_decision_before_the_answer_leaves_the_work_waiting_for_the_answer() {
         assert_eq!(world.desk.heard(), ["take"]);
         told_once(&world, said);
     }
+}
+
+#[tokio::test]
+async fn after_the_longest_wait_for_access_only_the_answer_is_waited_for() {
+    let world = question_then_request().await;
+    pass(&world, ACCESS_WAIT_SECONDS - 10);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    pass(&world, 20);
+    world.round().await;
+    let said = ending::said("access_unanswered");
+    assert_eq!(world.desk.heard(), [format!("resume {ITEM} {RUN} {said}")]);
+    assert_eq!(given_again(&world, "run_two", false).await, 0);
+    assert_eq!(world.desk.heard(), ["take", "pause ask_one -"]);
+    assert_eq!(given_again(&world, "run_three", true).await, 1);
+    told_once(&world, "has no answer from its owner");
 }
 
 #[tokio::test]
@@ -213,5 +235,169 @@ async fn an_unconfirmed_question_is_settled_before_the_work_waits() {
     let asked = format!("ask {QUESTION}");
     let heard = [asked.clone(), asked, waits_for_access()];
     assert_eq!(world.desk.heard(), heard);
+    assert_eq!(world.waits.waiting().len(), 1);
+}
+
+/// Request first: the question is asked in the turn after the decision,
+/// and the turn after that has both answers.
+#[tokio::test]
+async fn a_request_then_a_question_come_back_together_in_one_turn() {
+    for (standing, said) in DECISIONS {
+        let world = World::working().await;
+        world.access.asks(REQUEST, Open, false);
+        assert_eq!(world.question(QUESTION).await, Err(Error::AccessOpen));
+        world.finished();
+        pass(&world, 5);
+        world.round().await;
+        assert_eq!(world.desk.heard(), [waits_for_access()]);
+        decided(&world, standing).await;
+
+        let mut next = task();
+        next.waited_for = vec![REQUEST.into()];
+        next.earlier = vec![RUN.into()];
+        world.desk.takes(GuildTakeAnswer::Taken {
+            hold: GuildRunHold {
+                run_id: "run_two".into(),
+                fence: 8,
+            },
+            task: Box::new(next),
+        });
+        world.offer().await.unwrap();
+        assert_eq!(world.round().await.started, 1);
+        world.access.asked.lock().unwrap().clear();
+        world.launches.change_run("run_two", |outcome| {
+            outcome.record.state = GuildLaunchUseState::Started;
+            outcome.record.turn_sequence = Some(3);
+            outcome.record.started_at = Some(NOW.into());
+        });
+        assert_eq!(world.question(QUESTION).await, Ok(()));
+        let now = world.now();
+        world.launches.change_run("run_two", |outcome| {
+            outcome.record.state = GuildLaunchUseState::Ended;
+            outcome.record.settled_at = Some(stamp(now));
+            outcome.finish = Some(GuildLaunchFinish::Completed);
+        });
+        pass(&world, 5);
+        world.round().await;
+        let asked = format!("ask {QUESTION}");
+        assert_eq!(world.desk.heard(), ["take", &asked, "pause ask_one 7/9"]);
+
+        world.access.asks(REQUEST, standing, false);
+        assert_eq!(given_again(&world, "run_three", true).await, 1);
+        let commands = world.launches.commands.lock().unwrap();
+        assert_eq!(commands.len(), 3);
+        assert_eq!(commands[2].1.matches(REPLY).count(), 1);
+        assert_eq!(commands[2].1.matches(said).count(), 1);
+    }
+}
+
+/// The workspace never heard of the wait, and gives the work again before
+/// there is a decision.
+async fn lost_the_wait(asks: bool) -> World {
+    let world = World::working().await;
+    if asks {
+        assert_eq!(world.question(QUESTION).await, Ok(()));
+    }
+    world.access.asks(REQUEST, Open, false);
+    world.finished();
+    world.desk.ends(GuildEndAnswer::Later(None));
+    pass(&world, 5);
+    world.round().await;
+    pass(&world, HOLD_SECONDS);
+    world.round().await;
+    assert!(world.rows.is_empty());
+    assert_eq!(world.waits.waiting().len(), 1);
+    world.desk.heard();
+    world
+}
+
+#[tokio::test]
+async fn work_given_again_before_the_decision_is_not_started() {
+    for asks in [false, true] {
+        let world = lost_the_wait(asks).await;
+        let mut next = task();
+        next.earlier = vec![RUN.into()];
+        if asks {
+            next.open_question = Some("ask_one".into());
+        }
+        world.desk.takes(GuildTakeAnswer::Taken {
+            hold: GuildRunHold {
+                run_id: "run_two".into(),
+                fence: 8,
+            },
+            task: Box::new(next),
+        });
+        world.offer().await.unwrap();
+        assert_eq!(world.round().await.started, 0);
+        let why = ending::said("access_asked");
+        let paused = format!("pause {REQUEST} - {why}");
+        assert_eq!(world.desk.heard(), ["take", &paused]);
+        assert_eq!(world.launches.commands.lock().unwrap().len(), 1);
+        // It keeps waiting, for as long as nobody decides.
+        for _ in 0..10 {
+            pass(&world, 60);
+            world.round().await;
+        }
+        assert_eq!(world.desk.heard(), [""; 0]);
+        assert_eq!(world.waits.waiting().len(), 2);
+        // It goes on after the decision, and is started once.
+        world.access.asks(REQUEST, Granted, false);
+        pass(&world, 10);
+        world.round().await;
+        assert!(world.waits.waiting().is_empty());
+        world.desk.heard();
+        assert_eq!(given_again(&world, "run_three", true).await, 1);
+        told_once(&world, "was approved and is ready");
+    }
+}
+
+#[tokio::test]
+async fn a_person_in_the_workspace_can_let_the_work_go_on_without_a_decision() {
+    let world = question_then_request().await;
+    assert_eq!(given_again(&world, "run_two", false).await, 0);
+    assert_eq!(world.desk.heard(), ["take", "pause ask_one -"]);
+    assert_eq!(given_again(&world, "run_three", true).await, 1);
+    told_once(&world, "has no answer from its owner");
+}
+
+#[tokio::test]
+async fn work_is_not_started_while_its_wait_cannot_be_read() {
+    let world = question_then_request().await;
+    decided(&world, Granted).await;
+    world.waits.set_down(true);
+    assert_eq!(given_again(&world, "run_two", true).await, 0);
+    assert_eq!(world.launches.commands.lock().unwrap().len(), 1);
+    world.waits.set_down(false);
+    assert_eq!(world.phase().await, Some(GuildRunPhase::Held));
+}
+
+/// Work that was given back before its Agent had it stops waiting, too,
+/// when the Agent may take no more work.
+#[tokio::test]
+async fn work_that_was_not_started_stops_waiting_when_its_permission_ends() {
+    let world = lost_the_wait(false).await;
+    let mut next = task();
+    next.earlier = vec![RUN.into()];
+    world.desk.takes(GuildTakeAnswer::Taken {
+        hold: GuildRunHold {
+            run_id: "run_two".into(),
+            fence: 8,
+        },
+        task: Box::new(next),
+    });
+    world.offer().await.unwrap();
+    world.round().await;
+    world.desk.heard();
+    let wait = world.waits.waiting();
+    assert_eq!(wait.len(), 2);
+    *world.launches.ready.lock().unwrap() = Err(GuildLaunchStartError::Busy);
+    pass(&world, 600);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    *world.launches.ready.lock().unwrap() = Ok(GuildLaunchReadiness::Refused("not_granted"));
+    pass(&world, 600);
+    world.round().await;
+    let why = ending::said("grant_ended");
+    assert_eq!(world.desk.heard(), [format!("resume {ITEM} run_two {why}")]);
     assert_eq!(world.waits.waiting().len(), 1);
 }

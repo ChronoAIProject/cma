@@ -10,8 +10,8 @@ use super::{count, ending, GuildRunRound, GuildRunner, PAUSE};
 use crate::{
     guild_shares::{
         launch::{
-            GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStartError, GuildLaunchUseState,
-            ROUND_ROWS,
+            GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchReadiness, GuildLaunchStartError,
+            GuildLaunchUseState, ROUND_ROWS,
         },
         work::{
             runs::{GuildRun, GuildRunEnd},
@@ -25,8 +25,8 @@ use crate::{
         GuildShareError,
     },
     rules::{
-        guild_access_settled, guild_access_step, GuildAccessStep, GuildAccessWait,
-        GuildResumeStanding,
+        guild_access_settled, guild_access_step, guild_ticket_need, GuildAccessStep,
+        GuildAccessWait, GuildResumeStanding, GuildTicketNeed, GuildTicketWait,
     },
 };
 use std::time::Duration;
@@ -186,7 +186,22 @@ impl GuildRunner {
             .iter()
             .any(|one| one.standing == GuildAccessStanding::Expired);
         let ended = match self.launches.outcome(&work.share_id, &work.run_id).await {
-            Ok(outcome) => outcome.is_none_or(|outcome| outcome.grant_ended),
+            Ok(Some(outcome)) => outcome.grant_ended,
+            // The attempt was given back before its Agent had it, so no
+            // use names a grant. A refusal here is one for good.
+            Ok(None) => {
+                let ready = self
+                    .launches
+                    .ready(&work.share_id, &work.guild_workspace_id);
+                match ready.await {
+                    Ok(ready) => ready != GuildLaunchReadiness::Ready,
+                    Err(GuildLaunchStartError::ShareNotFound) => true,
+                    Err(GuildLaunchStartError::Unavailable) => {
+                        return Err(GuildShareError::Unavailable)
+                    }
+                    Err(_) => false,
+                }
+            }
             Err(GuildLaunchStartError::ShareNotFound) => true,
             Err(_) => return Err(GuildShareError::Unavailable),
         };
@@ -221,6 +236,38 @@ impl GuildRunner {
             GuildResumeAnswer::Later(Some(asked)) => Look::Again(asked),
             _ => Look::Again(LOOK_AGAIN),
         })
+    }
+}
+
+/// What work that is given again still waits for, or `None` when its
+/// Agent can have it. The workspace keeps the requests of a wait it was
+/// told of. It gives such work only when that wait has ended there, which
+/// a person can do too.
+// formal: core — Project the stored wait, its requests and the open question into the exact decision and name what is waited for. | rules::guild_ticket_need
+pub(super) fn still_waits(
+    task: &GuildTask,
+    wait: Option<&GuildWait>,
+    asked: &[GuildAccessAsked],
+) -> Option<GuildRunEnd> {
+    let requests = wait.map(|wait| wait.work.requests.as_slice());
+    let requests = requests.unwrap_or_default();
+    // The workspace has the wait on record and gives the work all the same:
+    // a person there let it go on.
+    let access = wait.map(|wait| GuildTicketWait {
+        owed: asked.iter().any(GuildAccessAsked::open),
+        let_go: requests.iter().all(|id| task.waited_for.contains(id)),
+        now: wait.now,
+        until: wait.until,
+    });
+    let question = task.open_question.as_ref();
+    match (guild_ticket_need(access, question.is_some()), question) {
+        (GuildTicketNeed::Access, _) => Some(GuildRunEnd::WaitingForAccess {
+            requests: requests.to_vec(),
+        }),
+        (GuildTicketNeed::Answer, Some(ask_id)) => Some(GuildRunEnd::WaitingForAnswer {
+            ask_id: ask_id.clone(),
+        }),
+        (GuildTicketNeed::Answer | GuildTicketNeed::Nothing, _) => None,
     }
 }
 

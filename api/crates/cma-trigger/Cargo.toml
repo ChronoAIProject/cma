@@ -1561,6 +1561,7 @@ items = [
     "guild_shares::work::GuildWaitOpening::requests",
     "guild_shares::work::GuildWaitStore",
     "guild_shares::work::GuildWaitStore::open",
+    "guild_shares::work::GuildWaitStore::of",
     "guild_shares::work::GuildWaitStore::claim",
     "guild_shares::work::GuildWaitStore::rest",
     "guild_shares::work::GuildWaitStore::close",
@@ -1571,6 +1572,7 @@ items = [
     "guild_shares::work::GuildRunEnd::WaitingForAccess",
     "guild_shares::work::GuildRunEnd::WaitingForAccess::requests",
     "guild_shares::work::GuildRunEnd::waits",
+    "guild_shares::work::GuildTask::earlier",
     "guild_shares::work::GuildTask::waited_for",
 ]
 

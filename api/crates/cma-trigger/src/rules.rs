@@ -2615,15 +2615,27 @@ pub enum GuildTicketNeed {
     Nothing,
 }
 
-// Rule — A ticket is given to its Agent only when no answer about access is owed and no question on it is unanswered, and until then it waits for the access first and for the answer after that.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_need_result(access, question, r)))]
-pub fn guild_ticket_need(access: bool, question: bool) -> GuildTicketNeed {
-    if access {
-        GuildTicketNeed::Access
-    } else if question {
-        GuildTicketNeed::Answer
-    } else {
-        GuildTicketNeed::Nothing
+/// The wait for access that a ticket had, as it stands when its Agent
+/// could have the ticket again. Times are in seconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuildTicketWait {
+    /// An answer about access is owed to its Agent.
+    pub owed: bool,
+    /// A person let the ticket go on in the workspace without that answer.
+    /// This ends the waiting alone. It gives the Agent no access.
+    pub let_go: bool,
+    pub now: u64,
+    pub until: u64,
+}
+
+// Rule — A ticket waits for access while an answer about it is owed, no person let the ticket go on without it and its longest wait is not over, after that it waits for the answer to its open question, and only without either is it given to its Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_need_result(wait, question, r)))]
+pub fn guild_ticket_need(wait: Option<GuildTicketWait>, question: bool) -> GuildTicketNeed {
+    match wait {
+        Some(wait) if wait.owed && !wait.let_go && wait.now < wait.until => GuildTicketNeed::Access,
+        _ if question => GuildTicketNeed::Answer,
+        _ => GuildTicketNeed::Nothing,
     }
 }
 

@@ -2413,11 +2413,30 @@ fn guild_ticket_waits_for_access_and_goes_on() {
 
 #[test]
 fn guild_ticket_is_given_out_when_nothing_is_open() {
-    use cma_trigger::rules::{guild_ticket_need, GuildTicketNeed};
-    assert_eq!(guild_ticket_need(true, true), GuildTicketNeed::Access);
-    assert_eq!(guild_ticket_need(true, false), GuildTicketNeed::Access);
-    assert_eq!(guild_ticket_need(false, true), GuildTicketNeed::Answer);
-    assert_eq!(guild_ticket_need(false, false), GuildTicketNeed::Nothing);
+    use cma_trigger::rules::{guild_ticket_need, GuildTicketNeed, GuildTicketWait};
+    for question in [false, true] {
+        let after = match question {
+            true => GuildTicketNeed::Answer,
+            false => GuildTicketNeed::Nothing,
+        };
+        assert_eq!(guild_ticket_need(None, question), after);
+        for owed in [false, true] {
+            for let_go in [false, true] {
+                for (now, over) in [(9, false), (10, true), (11, true)] {
+                    let wait = GuildTicketWait {
+                        owed,
+                        let_go,
+                        now,
+                        until: 10,
+                    };
+                    let need = guild_ticket_need(Some(wait), question);
+                    let access = owed && !let_go && !over;
+                    assert_eq!(need == GuildTicketNeed::Access, access);
+                    assert_eq!(need == after, !access);
+                }
+            }
+        }
+    }
 }
 
 #[test]

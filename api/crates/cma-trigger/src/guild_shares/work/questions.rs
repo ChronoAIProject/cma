@@ -4,9 +4,10 @@ use super::{ending, GuildRun, GuildRunChange, GuildRunPhase, GuildRunner, Next, 
 use crate::guild_shares::{
     launch::{GuildLaunchOutcome, GuildLaunchUseState},
     work::{
-        task_parts::QUESTION_BYTES, waits::GuildAccessAsked, GuildQuestion,
-        GuildQuestionReply as Reply, GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal,
-        GuildTurnLeft,
+        task_parts::QUESTION_BYTES,
+        waits::{GuildAccessAsked, ACCESS_WAIT_SECONDS},
+        GuildQuestion, GuildQuestionReply as Reply, GuildQuestionState as State, GuildRunEnd,
+        GuildTakeRefusal, GuildTurnLeft,
     },
     GuildShareError, GuildShareId,
 };
@@ -14,6 +15,7 @@ use crate::rules::{
     guild_question_held_back, guild_question_hold, guild_question_replay, guild_question_scope,
     guild_question_text_valid, guild_ticket_need, same_command_fingerprint,
     GuildQuestionObservation, GuildQuestionReplayError, GuildQuestionTarget, GuildTicketNeed,
+    GuildTicketWait,
 };
 use layer2_core::guild_shares::work::{
     GuildQuestionCaller, GuildQuestionError as Error, GuildQuestionTool,
@@ -151,7 +153,13 @@ impl GuildRunner {
         // An answer that comes first starts nothing while the work waits
         // for access: the workspace keeps it for the next turn.
         let access = self.waits_for_access(run, outcome).await?;
-        let need = guild_ticket_need(access.is_some(), posted.is_some());
+        let begins = GuildTicketWait {
+            owed: access.is_some(),
+            let_go: false,
+            now: run.now,
+            until: run.now + ACCESS_WAIT_SECONDS,
+        };
+        let need = guild_ticket_need(Some(begins), posted.is_some());
         let end = match (need, access, posted) {
             (GuildTicketNeed::Access, Some(access), _) => access,
             (GuildTicketNeed::Answer, _, Some(ask_id)) => GuildRunEnd::WaitingForAnswer { ask_id },

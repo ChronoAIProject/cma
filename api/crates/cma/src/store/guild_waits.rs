@@ -142,6 +142,32 @@ impl GuildWaitStore for MongoGuildWaitStore {
         Ok(())
     }
 
+    async fn of(
+        &self,
+        share: &GuildShareId,
+        runs: &[String],
+    ) -> Result<Option<GuildWait>, GuildShareError> {
+        if runs.is_empty() {
+            return Ok(None);
+        }
+        let ids: Vec<_> = runs.iter().map(|run| id(run)).collect();
+        let row = self
+            .rows
+            .find_one(doc! {"_id":{"$in":ids},"phase":WAITING,"share_id":share.as_str()})
+            .sort(doc! {"until":-1})
+            .await
+            .map_err(unavailable)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        // This process's clock is near enough for a time so far off.
+        let record = deserialize_from_document::<Record>(row).ok();
+        let wait = record.and_then(Record::decode);
+        let mut wait = wait.ok_or(GuildShareError::Unavailable)?;
+        wait.now = seconds(DateTime::now()).ok_or(GuildShareError::Unavailable)?;
+        Ok(Some(wait))
+    }
+
     async fn claim(&self) -> Result<Option<GuildWait>, GuildShareError> {
         // The index bounds the search by this process's clock, and the
         // server's clock decides.
@@ -300,6 +326,9 @@ impl GuildAccessRequests for MongoSandboxStore {
         share: &GuildShareId,
         requests: &[String],
     ) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let Some(share) = self.guild_shares().get(share).await? else {
             return Ok(Vec::new());
         };

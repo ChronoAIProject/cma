@@ -116,6 +116,8 @@ type QuestionCalls = Arc<Mutex<Vec<QuestionCall>>>;
 #[derive(Default)]
 struct Desk {
     heard: Mutex<Vec<String>>,
+    /// The last work it gave, by its hold.
+    gave: Mutex<Option<GuildRunHold>>,
     question_calls: QuestionCalls,
     /// The key each asking and each ending came with, in order.
     keys: Mutex<Vec<String>>,
@@ -156,6 +158,10 @@ impl Desk {
         *self.always_ends.lock().unwrap() = answer;
     }
 
+    fn gave(&self) -> Option<GuildRunHold> {
+        Some(self.gave.lock().unwrap().clone().unwrap_or_else(hold))
+    }
+
     /// What it was asked since this was last read.
     fn heard(&self) -> Vec<String> {
         std::mem::take(&mut *self.heard.lock().unwrap())
@@ -178,6 +184,9 @@ impl GuildWorkDesk for Desk {
         self.keys.lock().unwrap().push(run.ask_key.clone());
         let told = self.takes.lock().unwrap().pop_front();
         let answer = told.unwrap_or_else(|| given(hold()));
+        if let GuildTakeAnswer::Taken { hold, .. } = &answer {
+            *self.gave.lock().unwrap() = Some(hold.clone());
+        }
         if let Some(store) = self.breaks.lock().unwrap().take() {
             store.set_down(true);
         }
@@ -193,13 +202,13 @@ impl GuildWorkDesk for Desk {
             .lock()
             .unwrap()
             .push(QuestionCall::Prepare);
-        assert_eq!(run.hold, Some(hold()));
+        assert_eq!(run.hold, self.gave());
         Ok(text.into())
     }
 
     async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {
         self.question_calls.lock().unwrap().push(QuestionCall::Post);
-        assert_eq!(run.hold, Some(hold()));
+        assert_eq!(run.hold, self.gave());
         self.heard.lock().unwrap().push(format!("ask {request}"));
         self.keys
             .lock()
@@ -214,7 +223,7 @@ impl GuildWorkDesk for Desk {
 
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer {
         tokio::task::yield_now().await;
-        assert_eq!(run.hold, Some(hold()));
+        assert_eq!(run.hold, self.gave());
         self.heard.lock().unwrap().push(format!("keep {progress}"));
         let told = self.keeps.lock().unwrap().pop_front();
         let always = *self.always_keeps.lock().unwrap();
@@ -229,7 +238,7 @@ impl GuildWorkDesk for Desk {
         tokens: Option<GuildTokens>,
     ) -> GuildEndAnswer {
         tokio::task::yield_now().await;
-        assert_eq!(run.hold, Some(hold()));
+        assert_eq!(run.hold, self.gave());
         let used = tokens.map_or("-".to_owned(), |used| {
             format!("{}/{}", used.input, used.output)
         });
@@ -345,7 +354,17 @@ impl Launches {
     }
 
     fn change(&self, change: impl FnOnce(&mut GuildLaunchOutcome)) {
-        change(self.records.lock().unwrap().get_mut(RUN).unwrap());
+        self.change_run(RUN, change);
+    }
+
+    fn change_run(&self, run: &str, change: impl FnOnce(&mut GuildLaunchOutcome)) {
+        change(self.records.lock().unwrap().get_mut(run).unwrap());
+    }
+
+    /// The share is removed, and the records of its launches with it.
+    fn share_goes(&self) {
+        self.records.lock().unwrap().clear();
+        *self.ready.lock().unwrap() = Err(GuildLaunchStartError::ShareNotFound);
     }
 
     /// The command took its turn.
@@ -585,7 +604,7 @@ impl Access {
 #[async_trait::async_trait]
 impl GuildAccessRequests for Access {
     async fn asked(&self, used: &GuildLaunchUse) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
-        assert_eq!((used.use_key.as_str(), used.turn_sequence), (RUN, Some(3)));
+        assert!(used.use_key.starts_with("run_") && used.turn_sequence == Some(3));
         self.read()
     }
 

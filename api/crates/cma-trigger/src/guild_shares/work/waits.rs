@@ -88,7 +88,7 @@ pub struct GuildWaitOpening {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuildWait {
     pub work: GuildWaitOpening,
-    /// The store's time when the record was claimed, in seconds.
+    /// The time when the record was claimed or read, in seconds.
     pub now: u64,
     /// When the work goes on without an answer.
     pub until: u64,
@@ -110,6 +110,13 @@ impl GuildWait {
 pub trait GuildWaitStore: Send + Sync {
     /// Writes the wait down, due at once, unless its attempt has one.
     async fn open(&self, work: &GuildWaitOpening) -> Result<(), GuildShareError>;
+    /// The wait that one of `runs` of the share ended with, the one with
+    /// the latest deadline first. It is only read.
+    async fn of(
+        &self,
+        share: &GuildShareId,
+        runs: &[String],
+    ) -> Result<Option<GuildWait>, GuildShareError>;
     /// Claims the wait that has been due longest and that nobody holds a
     /// claim on.
     async fn claim(&self) -> Result<Option<GuildWait>, GuildShareError>;
@@ -221,6 +228,22 @@ mod memory {
                 claimed_until: now,
             });
             Ok(())
+        }
+
+        async fn of(
+            &self,
+            share: &GuildShareId,
+            runs: &[String],
+        ) -> Result<Option<GuildWait>, GuildShareError> {
+            let now = self.up()?;
+            let rows = self.rows.lock().unwrap();
+            let waits = runs.iter().filter_map(|run| rows.get(run));
+            let waits = waits.map(|row| &row.wait);
+            let wait = waits.filter(|wait| &wait.work.share_id == share);
+            Ok(wait.max_by_key(|wait| wait.until).cloned().map(|mut wait| {
+                wait.now = now;
+                wait
+            }))
         }
 
         async fn claim(&self) -> Result<Option<GuildWait>, GuildShareError> {
