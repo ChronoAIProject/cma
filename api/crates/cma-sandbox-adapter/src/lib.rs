@@ -38,7 +38,8 @@ pub use agent_sandbox::{
 };
 pub use codex::recovery_refusal_code;
 pub use hosted::{
-    acp_correlation, acp_credit_diagnostic, acp_credit_diagnostic_policy, adapter_runtime_identity,
+    acp_correlation, acp_credit_diagnostic, acp_credit_diagnostic_policy, acp_credit_failure,
+    adapter_runtime_identity,
 };
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,

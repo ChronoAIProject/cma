@@ -180,6 +180,7 @@ check = "exports"
 text = "Read bounded managed-gateway credit errors and preserve the last decoded observation of each discriminator."
 items = [
     "credit_error_json", "credit_error_json::matches",
+    "acp_credit_failure", "acp_credit_failure::classify", "acp_credit_failure::RECOVERY",
     "acp_credit_evidence", "acp_credit_evidence::gateway_credit_symbol",
     "acp_credit_evidence::gateway_credit_unsigned_code", "acp_credit_evidence::gateway_credit_signed_code",
     "acp_credit_evidence::GatewayCreditField", "acp_credit_evidence::GatewayCreditField::Error",
@@ -191,6 +192,10 @@ items = [
     "acp_credit_evidence::gateway_credit_record_field", "acp_credit_evidence::gateway_credit_fields_match",
     "acp_credit_evidence::gateway_credit_body_within_bound", "acp_credit_evidence::gateway_credit_parsed",
     "acp_credit_evidence::gateway_credit_record_observed",
+    "acp_credit_evidence::gateway_credit_refused", "acp_credit_evidence::gateway_credit_body_start",
+    "acp_credit_evidence::GatewayCreditDecoder", "acp_credit_evidence::GatewayCreditDecoder::Legacy",
+    "acp_credit_evidence::GatewayCreditDecoder::Bounded", "acp_credit_evidence::gateway_credit_decoder",
+    "acp_credit_evidence::RECOVERY", "acp_credit_evidence::gateway_credit_output",
 ]
 
 [[package.metadata.cma.does]]

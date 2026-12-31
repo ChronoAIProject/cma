@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::acp_credit_evidence::{
-    gateway_credit_signed_code, gateway_credit_symbol, gateway_credit_unsigned_code,
+    gateway_credit_body_start, gateway_credit_refused, gateway_credit_signed_code,
+    gateway_credit_symbol, gateway_credit_unsigned_code,
 };
 use vstd::prelude::*;
 
@@ -83,6 +84,63 @@ pub fn check_gateway_credit_observed_field(fields: (bool, bool)) {
         (true, false), GatewayCreditField::Other, GatewayCreditValue::Unsigned(11_300),
     );
     assert(replaced_code == (fields.0, false) && confirmed_code == (false, true) && unknown == (true, false)); // checks gateway_credit_observed_field_rule with acp_credit_evidence_client::check_gateway_credit_observed_field in acp_credit_evidence::streaming_credit_uses_the_actual_occurrence
+}
+
+pub fn check_gateway_credit_refusal(error: Option<&str>, code: Option<u64>) {
+    let confirmed = gateway_credit_refused(error, code);
+    assert(confirmed ==> code == Some(11_300)); // checks gateway_credit_refusal_rule with acp_credit_evidence_client::check_gateway_credit_refusal in acp_credit_evidence::credit_refusal_requires_both_exact_gateway_fields
+    assert(confirmed ==> error is Some && error->0@ == "insufficient_credits"@);
+    assert(error is Some && error->0@ == "insufficient_credits"@ && code == Some(11_300) ==> confirmed);
+    let accepted = gateway_credit_refused(Some("insufficient_credits"), Some(11_300));
+    let different = gateway_credit_refused(Some("payment_required"), Some(11_300));
+    proof {
+        reveal_strlit("insufficient_credits");
+        reveal_strlit("payment_required");
+    }
+    assert(accepted && !different);
+}
+
+pub fn check_gateway_credit_envelope(message: &[u8]) {
+    let offset = gateway_credit_body_start(message);
+    assert(offset is Some ==> offset->0 == 39); // checks gateway_credit_envelope_rule with acp_credit_evidence_client::check_gateway_credit_envelope in acp_credit_evidence::credit_envelope_returns_its_exact_ascii_suffix_offset
+    let ghost expected = seq![117u8, 110, 101, 120, 112, 101, 99, 116, 101, 100, 32,
+        115, 116, 97, 116, 117, 115, 32, 52, 48, 50, 32, 80, 97, 121, 109, 101, 110, 116,
+        32, 82, 101, 113, 117, 105, 114, 101, 100, 58];
+    assert((offset is Some) == (message@.len() >= 39
+        && forall |i: int| 0 <= i < 39 ==> #[trigger] message@[i] == expected[i]));
+    let short: &[u8] = &[b'u'];
+    assert(short@.len() == 1);
+    let refused = gateway_credit_body_start(short);
+    assert(refused is None);
+    let exact: &[u8] = &[117, 110, 101, 120, 112, 101, 99, 116, 101, 100, 32,
+        115, 116, 97, 116, 117, 115, 32, 52, 48, 50, 32, 80, 97, 121, 109, 101, 110, 116,
+        32, 82, 101, 113, 117, 105, 114, 101, 100, 58];
+    let accepted = gateway_credit_body_start(exact);
+    assert(accepted == Some(39));
+}
+
+pub fn check_gateway_credit_decoder(bounded_json: bool) {
+    use cma_sandbox_adapter::acp_credit_evidence::gateway_credit_decoder;
+
+    let selected = gateway_credit_decoder(bounded_json);
+    assert((selected is Bounded) == bounded_json);
+    let bounded = gateway_credit_decoder(true);
+    assert(bounded is Bounded); // checks gateway_credit_decoder_rule with acp_credit_evidence_client::check_gateway_credit_decoder in acp_credit_evidence::credit_decoder_uses_the_original_mode
+    let legacy = gateway_credit_decoder(false);
+    assert(legacy is Legacy);
+}
+
+pub fn check_gateway_credit_output(decision: Option<bool>) {
+    use cma_sandbox_adapter::acp_credit_evidence::{gateway_credit_output, RECOVERY};
+
+    let output = gateway_credit_output(decision);
+    assert((output is Some) == (decision == Some(true)));
+    assert(output is Some ==> output->0.0@ == "insufficient_credits"@ && output->0.1@ == RECOVERY@);
+    let confirmed = gateway_credit_output(Some(true));
+    let refused = gateway_credit_output(Some(false));
+    let missing = gateway_credit_output(None);
+    assert(confirmed is Some && confirmed->0.0@ == "insufficient_credits"@ && confirmed->0.1@ == RECOVERY@); // checks gateway_credit_output_rule with acp_credit_evidence_client::check_gateway_credit_output in acp_credit_evidence::credit_recovery_uses_the_original_message_and_class
+    assert(refused is None && missing is None);
 }
 
 }

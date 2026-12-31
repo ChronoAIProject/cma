@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -59,3 +59,3 @@
+     }
+-    Some(length)
++    Some(length - 1)
+ }

@@ -11,7 +11,8 @@ mod acp_correlation {
 }
 #[cfg(test)]
 mod acp_credit_diagnostic_tests;
-mod acp_credit_failure;
+#[cfg(test)]
+mod acp_credit_failure_tests;
 mod acp_handshake;
 mod acp_inbound;
 mod acp_observations;

@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -39,3 +39,3 @@
+         (Some(error), Some(code)) => {
+-            gateway_credit_symbol(error) && gateway_credit_unsigned_code(code)
++            gateway_credit_symbol(error) && code >= INSUFFICIENT_CREDITS_CODE
+         }

@@ -1,0 +1,8 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -20,4 +20,3 @@
+         && forall |i: int| 0 <= i < prefix.len() ==> #[trigger] message[i] == prefix[i];
+-    &&& (offset is Some <==> has_prefix)
+-    &&& (offset is Some ==> offset->0 == prefix.len())
++    offset is Some <==> has_prefix
+ }

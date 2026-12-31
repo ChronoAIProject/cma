@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -148,3 +148,3 @@
+ pub fn gateway_credit_decoder(bounded_json: bool) -> GatewayCreditDecoder {
+-    if bounded_json {
++    if !bounded_json {
+         GatewayCreditDecoder::Bounded

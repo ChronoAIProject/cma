@@ -3,7 +3,7 @@ use super::acp::Outcome;
 const CONTINUATION: &str = "The failed turn will not be replayed automatically. Earlier work may have completed; review the conversation before sending a new message to continue.";
 
 pub(super) fn normalize(message: &str, bounded_json: bool, explicit_error: bool) -> Outcome {
-    if let Some(credit) = super::acp_credit_failure::classify(message, bounded_json) {
+    if let Some(credit) = classify_credit(message, bounded_json) {
         return credit;
     }
     let (class, summary) = match status(message) {
@@ -25,6 +25,15 @@ pub(super) fn normalize(message: &str, bounded_json: bool, explicit_error: bool)
         _ => return unknown(),
     };
     failed(class, summary)
+}
+
+pub(super) fn classify_credit(message: &str, bounded_json: bool) -> Option<Outcome> {
+    cma_sandbox_adapter::acp_credit_failure::classify(message, bounded_json).map(
+        |(class, message)| Outcome::Failed {
+            capability: Some(class.into()),
+            message: message.into(),
+        },
+    )
 }
 
 pub(super) fn unknown() -> Outcome {

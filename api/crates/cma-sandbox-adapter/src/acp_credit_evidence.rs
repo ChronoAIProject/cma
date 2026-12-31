@@ -100,3 +100,83 @@ pub fn gateway_credit_record_observed(
     let matched = gateway_credit_field_matches(field, value);
     gateway_credit_record_field(fields, field, matched)
 }
+
+/// Require both credit discriminators from the decoded gateway response.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    ensures gateway_credit_refusal_rule(error, code, confirmed),
+))]
+pub fn gateway_credit_refused(error: Option<&str>, code: Option<u64>) -> bool {
+    match (error, code) {
+        (Some(error), Some(code)) => {
+            gateway_credit_symbol(error) && gateway_credit_unsigned_code(code)
+        }
+        _ => false,
+    }
+}
+
+/// Find the unchanged JSON suffix after the gateway's exact credit envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(offset =>
+    ensures gateway_credit_envelope_rule(message@, offset),
+))]
+pub fn gateway_credit_body_start(message: &[u8]) -> Option<usize> {
+    // The gateway renders "unexpected status 402 Payment Required:".
+    let prefix: &[u8] = &[
+        b'u', b'n', b'e', b'x', b'p', b'e', b'c', b't', b'e', b'd', b' ',
+        b's', b't', b'a', b't', b'u', b's', b' ', b'4', b'0', b'2', b' ',
+        b'P', b'a', b'y', b'm', b'e', b'n', b't', b' ',
+        b'R', b'e', b'q', b'u', b'i', b'r', b'e', b'd', b':',
+    ];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(prefix@ =~= gateway_credit_prefix());
+    }
+    let length = prefix.len();
+    if message.len() < length {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            prefix@ =~= gateway_credit_prefix(),
+            length == prefix.len(),
+            index <= length <= message.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] message@[i] == prefix@[i],
+        decreases length - index,
+    ))]
+    while index < length {
+        if message[index] != prefix[index] {
+            return None;
+        }
+        index += 1;
+    }
+    Some(length)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatewayCreditDecoder {
+    Legacy,
+    Bounded,
+}
+
+// Rule — Only the bounded mode uses the streaming decoder.
+#[cfg_attr(verus_keep_ghost, verus_spec(decoder => ensures gateway_credit_decoder_rule(bounded_json, decoder)))]
+pub fn gateway_credit_decoder(bounded_json: bool) -> GatewayCreditDecoder {
+    if bounded_json {
+        GatewayCreditDecoder::Bounded
+    } else {
+        GatewayCreditDecoder::Legacy
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECOVERY: &str = "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.";
+
+#[cfg_attr(verus_keep_ghost, verus_spec(output => ensures gateway_credit_output_rule(decision, output)))]
+pub fn gateway_credit_output(decision: Option<bool>) -> Option<(&'static str, &'static str)> {
+    if gateway_credit_parsed(decision) {
+        Some(("insufficient_credits", RECOVERY))
+    } else {
+        None
+    }
+}

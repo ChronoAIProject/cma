@@ -1,0 +1,10 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -5,4 +5,5 @@
+ ) -> bool {
+-    confirmed <==> error is Some && error->0@ == "insufficient_credits"@
+-        && code == Some(11_300u64)
++    let exact = error is Some && error->0@ == "insufficient_credits"@;
++    &&& (exact && code == Some(11_300u64) ==> confirmed)
++    &&& (confirmed ==> exact)
+ }

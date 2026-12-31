@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn gateway_credit_decoder_rule(bounded_json: bool, decoder: GatewayCreditDecoder) -> bool {
+-    (decoder is Bounded) == bounded_json
++    (decoder is Bounded) ==> bounded_json
+ }

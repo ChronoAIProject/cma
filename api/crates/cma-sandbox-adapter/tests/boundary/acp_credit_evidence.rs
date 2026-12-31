@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::acp_credit_evidence::{
-    gateway_credit_signed_code, gateway_credit_symbol, gateway_credit_unsigned_code,
+    gateway_credit_body_start, gateway_credit_refused, gateway_credit_signed_code,
+    gateway_credit_symbol, gateway_credit_unsigned_code,
 };
 
 #[test]
@@ -100,4 +101,61 @@ fn streaming_credit_uses_the_actual_occurrence() {
     assert!(matches(
         r#"{"error":"insufficient_credits","error_code":null,"error_code":11300}"#
     ));
+}
+
+#[test]
+fn credit_refusal_requires_both_exact_gateway_fields() {
+    let tag = Some("insufficient_credits");
+    assert!(gateway_credit_refused(tag, Some(11_300)));
+    assert!(!gateway_credit_refused(tag, Some(11_301)));
+    assert!(!gateway_credit_refused(tag, None));
+    assert!(!gateway_credit_refused(None, Some(11_300)));
+    assert!(!gateway_credit_refused(
+        Some("Insufficient_credits"),
+        Some(11_300)
+    ));
+    assert!(!gateway_credit_refused(
+        Some("payment_required"),
+        Some(11_300)
+    ));
+}
+
+#[test]
+fn credit_envelope_returns_its_exact_ascii_suffix_offset() {
+    let message = b"unexpected status 402 Payment Required: {} arbitrary body";
+    assert_eq!(gateway_credit_body_start(message), Some(39));
+    assert_eq!(&message[39..], b" {} arbitrary body");
+    assert_eq!(
+        gateway_credit_body_start(b"unexpected status 402 Payment Required"),
+        None
+    );
+    assert_eq!(
+        gateway_credit_body_start(b"unexpected status 402 payment required: {}"),
+        None
+    );
+}
+
+#[test]
+fn credit_decoder_uses_the_original_mode() {
+    use cma_sandbox_adapter::acp_credit_evidence::{gateway_credit_decoder, GatewayCreditDecoder};
+
+    assert_eq!(gateway_credit_decoder(true), GatewayCreditDecoder::Bounded);
+    assert_eq!(gateway_credit_decoder(false), GatewayCreditDecoder::Legacy);
+}
+
+#[test]
+fn credit_recovery_uses_the_original_message_and_class() {
+    use cma_sandbox_adapter::acp_credit_failure::classify;
+
+    let message = r#"unexpected status 402 Payment Required: {"error":"insufficient_credits","error_code":11300}"#;
+    let recovery = "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.";
+    let diagnostic = format!("\u{2003}{} transport detail", message.replace(": {", ":\u{2003}{"));
+    for bounded in [false, true] {
+        assert_eq!(classify(&diagnostic, bounded), Some(("insufficient_credits", recovery)));
+        assert_eq!(classify(&message.replace("11300", "11301"), bounded), None);
+        assert_eq!(classify(&message.replace("Payment", "payment"), bounded), None);
+    }
+    let oversized = format!("{message}{}", " ".repeat(4 * 1024 * 1024));
+    assert_eq!(classify(&oversized, false), Some(("insufficient_credits", recovery)));
+    assert_eq!(classify(&oversized, true), None);
 }

@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -177,3 +177,3 @@
+     if gateway_credit_parsed(decision) {
+-        Some(("insufficient_credits", RECOVERY))
++        Some(("payment_required", RECOVERY))
+     } else {
