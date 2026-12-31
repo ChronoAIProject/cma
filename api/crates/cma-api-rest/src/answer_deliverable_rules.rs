@@ -11,7 +11,7 @@ pub fn answer_event_sequence(answer: &[u8]) -> Option<u64> {
     if answer.len() < 7 {
         return None;
     }
-    let prefix: &[u8] = b"event:";
+    let prefix: &[u8] = &[b'e', b'v', b'e', b'n', b't', b':'];
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
         vstd::assert_seqs_equal!(prefix@ == seq![b'e', b'v', b'e', b'n', b't', b':']);
