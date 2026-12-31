@@ -3,11 +3,9 @@ use ring::hmac;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inbox::{InboxPositions, InboxSnapshot},
+    inbox::{inbox_token_length_allowed, plan_page_token_fields, InboxPositions, InboxSnapshot},
     service::SendError,
 };
-
-const MAX_TOKEN_BYTES: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,9 +45,24 @@ impl PageTokens {
         Self(hmac::Key::new(hmac::HMAC_SHA256, key))
     }
 
-    // formal: core — Serialize and authenticate the supplied subject, both marks and page boundary. | crate::inbox::plan_inbox_page_snapshot
+    // formal: core — Authenticate the exact serialized page payload. | standard HMAC | The library signs the projected subject, paired marks and boundary. | inbox::plan_page_token_fields
     pub(super) fn encode(&self, token: &PageToken) -> Result<String, SendError> {
-        let body = serde_json::to_vec(token).map_err(|_| SendError::Corrupt)?;
+        let snapshot = token.snapshot();
+        let fields = plan_page_token_fields(snapshot, token.before.as_ref());
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            subject: &'a str,
+            administrator: u64,
+            personal: u64,
+            before: Option<&'a PageBoundary>,
+        }
+        let body = serde_json::to_vec(&Wire {
+            subject: fields.subject,
+            administrator: fields.administrator,
+            personal: fields.personal,
+            before: fields.before,
+        })
+        .map_err(|_| SendError::Corrupt)?;
         let tag = hmac::sign(&self.0, &body);
         Ok(format!(
             "{}.{}",
@@ -58,9 +71,9 @@ impl PageTokens {
         ))
     }
 
-    // formal: core — Decode only an authentic token, for the inbox to validate subject and both marks. | crate::inbox::plan_inbox_read_all
+    // formal: core — Enforce the token size bound before parsing and verifying the exact serialized payload. | standard HMAC | The library verdict precedes decoding of the original payload. | inbox::inbox_token_length_allowed
     pub(super) fn decode(&self, wire: &str) -> Result<PageToken, SendError> {
-        if wire.len() > MAX_TOKEN_BYTES {
+        if !inbox_token_length_allowed(wire.len()) {
             return Err(SendError::Invalid);
         }
         let (body, tag) = wire.split_once('.').ok_or(SendError::Invalid)?;

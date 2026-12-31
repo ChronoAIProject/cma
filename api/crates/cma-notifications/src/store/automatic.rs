@@ -32,7 +32,7 @@ impl AutomaticNotifications {
     /// The producer supplies ownership and action evidence from that transaction
     /// and must propagate failures through its existing abort path. Exhaustion
     /// requires a write because the producer has already staged its latches.
-    // formal: core — Upsert the exact cause and number a new notice on its original session before commit. | triggers::plan_automatic_stage | inbox::plan_personal_allocation | inbox::assigned_personal_number
+    // formal: core — Upsert the exact cause and number a new notice on its original session before commit. | MongoDB transaction | Both retained observations feed the original insert stage and per-recipient allocation on the cause session. | triggers::plan_automatic_stage
     pub fn stage_automatic_notice<'a>(
         &'a self,
         session: &'a mut ClientSession,

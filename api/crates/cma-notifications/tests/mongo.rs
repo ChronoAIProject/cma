@@ -1937,6 +1937,16 @@ async fn automatic_arrival_after_page_remains_unread() {
     assert_eq!(retained.get_i64("personal_read_through").unwrap(), 3);
     assert_eq!(second.unread_count, 29);
     assert_eq!(inbox.list(owner, None, now).await.unwrap().unread_count, 1);
+    assert!(matches!(
+        inbox.list(owner, Some(&"x".repeat(4097)), now).await,
+        Err(SendError::Invalid)
+    ));
+    assert!(matches!(
+        inbox
+            .open(owner, &format!("automatic.{}", "x".repeat(2049)), now)
+            .await,
+        Err(SendError::Invalid)
+    ));
     let current = inbox.list(owner, None, now).await.unwrap();
     assert!(!current.items[0].read);
     assert_eq!(current.items[0].text, "Agent agent-1 needs your approval.");

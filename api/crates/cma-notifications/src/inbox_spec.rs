@@ -185,4 +185,34 @@ pub open spec fn inbox_continuation_result(
     )
 }
 
+pub open spec fn observed_inbox_position_result(observed: Option<i64>, result: Option<u64>) -> bool {
+    match observed {
+        None => result == Some(0),
+        Some(value) if value >= 0 => result is Some && result->Some_0 as int == value as int,
+        _ => result is None,
+    }
+}
+
+pub open spec fn inbox_token_length_result(bytes: usize, result: bool) -> bool {
+    result == (bytes <= 4096)
+}
+
+pub open spec fn inbox_page_token_fields_result<Boundary>(
+    snapshot: InboxSnapshot<'_>, before: Boundary, result: PageTokenFields<'_, Boundary>,
+) -> bool {
+    &&& result.subject@ == snapshot.subject@
+    &&& result.administrator == snapshot.positions.administrator
+    &&& result.personal == snapshot.positions.personal
+    &&& result.before == before
+}
+
+pub open spec fn automatic_inbox_id_result(
+    encoded_len: usize, supplied: &str, canonical: Option<&str>, result: bool,
+) -> bool {
+    result == (encoded_len <= 2048 && match canonical {
+        Some(id) => id@ == supplied@,
+        None => true,
+    })
+}
+
 }

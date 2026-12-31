@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -336,3 +336,3 @@
+         administrator: snapshot.positions.administrator,
+-        personal: snapshot.positions.personal,
++        personal: snapshot.positions.administrator,
+         before,

@@ -1,0 +1,12 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -196,5 +196,5 @@
+ pub open spec fn inbox_token_length_result(bytes: usize, result: bool) -> bool {
+-    result == (bytes <= 4096)
+-}
+-
+-}
++    result ==> bytes <= 4096
++}
++
++}

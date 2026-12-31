@@ -299,3 +299,55 @@ pub fn falls_after(
         std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => false,
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_inbox_position_result(observed, result)))]
+pub fn observed_inbox_position(observed: Option<i64>) -> Option<u64> {
+    match observed {
+        None => Some(0),
+        Some(value) if value >= 0 => Some(value as u64),
+        Some(_) => None,
+    }
+}
+
+/// Check the encoded token's outer length before decoding or verifying it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_token_length_result(bytes, result)))]
+pub fn inbox_token_length_allowed(bytes: usize) -> bool {
+    bytes <= 4096
+}
+
+
+/// Bind the complete page token data before serializing it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PageTokenFields<'a, Boundary> {
+    pub subject: &'a str,
+    pub administrator: u64,
+    pub personal: u64,
+    pub before: Boundary,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_page_token_fields_result(snapshot, before, result)))]
+pub fn plan_page_token_fields<Boundary>(
+    snapshot: InboxSnapshot<'_>,
+    before: Boundary,
+) -> PageTokenFields<'_, Boundary> {
+    PageTokenFields {
+        subject: snapshot.subject,
+        administrator: snapshot.positions.administrator,
+        personal: snapshot.positions.personal,
+        before,
+    }
+}
+
+/// Bound the encoded BSON key and preserve the canonical public identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures automatic_inbox_id_result(encoded_len, supplied, canonical, result)))]
+pub fn automatic_inbox_id_allowed(
+    encoded_len: usize,
+    supplied: &str,
+    canonical: Option<&str>,
+) -> bool {
+    encoded_len <= 2048 && match canonical {
+        Some(canonical) => supplied == canonical,
+        None => true,
+    }
+}
