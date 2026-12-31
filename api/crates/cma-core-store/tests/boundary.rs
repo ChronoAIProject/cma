@@ -1176,3 +1176,6 @@ mod recovery_commit_result;
 
 #[path = "boundary/recovery_status_projection.rs"]
 mod recovery_status_projection;
+
+#[path = "boundary/desktop_lease_evidence.rs"]
+mod desktop_lease_evidence;

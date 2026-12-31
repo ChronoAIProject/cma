@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -71,3 +71,3 @@
+         }
+-        ObservedVersion::Missing if !exclusive && stored_fields == Some(LEGACY_V1_FIELD_COUNT) => {
++        ObservedVersion::Missing if !exclusive && stored_fields == Some(4) => {
+             LeaseShape::Legacy

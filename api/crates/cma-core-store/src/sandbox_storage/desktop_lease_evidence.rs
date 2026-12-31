@@ -1,7 +1,7 @@
 //! Prove desktop leases expired from the same snapshot used for pause admission.
 use layer2_core::{
     sandbox::{has_open_desktop_session, InactivityPauseRefusal as Refusal},
-    seconds_from_rfc3339, SandboxId,
+    SandboxId,
 };
 use layer3_adapter::DesktopOwnership;
 use mongodb::{
@@ -11,38 +11,48 @@ use mongodb::{
 };
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+pub mod rules;
+use rules::{
+    desktop_evidence_clock as stamp_ms, desktop_lease_authority, desktop_lease_clear,
+    desktop_lease_expiry, desktop_lease_identity, desktop_lease_shape, desktop_query_readiness,
+    desktop_row_refusal, desktop_scan_row, LeaseShape, ObservedVersion,
+};
 
-pub const MAX_SESSION_ID_BYTES: usize = 128;
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
-pub const LEGACY_V1_FIELD_COUNT: usize = 3;
+pub const LEGACY_V1_FIELD_COUNT: usize = rules::LEGACY_V1_FIELD_COUNT as usize;
 
-pub const MAX_LEASE_ROWS: i64 = 64;
+pub use rules::{MAX_LEASE_ROWS, MAX_SESSION_ID_BYTES};
 
 impl CoreStore {
+    // formal: core — Clear the caller's evidence only when the lease read returned no refusal. | MongoDB cursor | Forward the existing refusal observation. | sandbox_storage::desktop_lease_evidence::rules::desktop_lease_clear
     pub async fn desktop_leases_clear(
         &self,
         sandbox: &SandboxId,
         observed_at: &str,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        Ok(self
+        let refusal = self
             .desktop_lease_refusal(sandbox, observed_at, session)
-            .await?
-            .is_none())
+            .await?;
+        Ok(desktop_lease_clear(refusal))
     }
 
+    // formal: core — Apply the checked clock and local-session gate before querying the existing cursor. | MongoDB cursor and local session registry | Keep cursor and row decoder errors and stop at the first checked refusal. | sandbox_storage::desktop_lease_evidence::rules::desktop_query_readiness
     pub async fn desktop_lease_refusal(
         &self,
         sandbox: &SandboxId,
         observed_at: &str,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<Option<Refusal>> {
-        let Some(observed_at_ms) = stamp_ms(observed_at) else {
-            return Ok(blocked("invalid_observation", Refusal::InvalidActivityTime));
+        let observed_at_ms = match desktop_query_readiness(
+            stamp_ms(observed_at),
+            || has_open_desktop_session(sandbox),
+            ("invalid_observation", Refusal::InvalidActivityTime),
+            ("local_session", Refusal::OpenSession),
+        ) {
+            Ok(observed_at_ms) => observed_at_ms,
+            Err((reason, refusal)) => return Ok(blocked(reason, refusal)),
         };
-        if has_open_desktop_session(sandbox) {
-            return Ok(blocked("local_session", Refusal::OpenSession));
-        }
         // An expiry predicate could omit corrupt rows. Bound the complete metadata
         // set instead, with the extra row proving when the limit was exceeded.
         let mut rows = self
@@ -55,26 +65,24 @@ impl CoreStore {
             .await?;
         let mut seen = 0;
         while rows.advance(&mut *session).await? {
-            seen += 1;
-            if seen > MAX_LEASE_ROWS {
+            let Some(next) = desktop_scan_row(seen) else {
                 return Ok(blocked("lease_bound", Refusal::SessionEvidenceUnclear));
-            }
+            };
+            seen = next;
             let row = rows.deserialize_current()?;
-            match expired(&row, sandbox, observed_at_ms) {
-                Some(true) => {}
-                Some(false) => return Ok(blocked("live_lease", Refusal::OpenSession)),
-                None => {
-                    return Ok(blocked(
-                        "indeterminate_lease",
-                        Refusal::SessionEvidenceUnclear,
-                    ))
-                }
+            if let Some((reason, refusal)) = desktop_row_refusal(
+                expired(&row, sandbox, observed_at_ms),
+                ("live_lease", Refusal::OpenSession),
+                ("indeterminate_lease", Refusal::SessionEvidenceUnclear),
+            ) {
+                return Ok(blocked(reason, refusal));
             }
         }
         Ok(None)
     }
 }
 
+// formal: no decision — Encode the fixed expiry fields, stored field count and observed database clock.
 pub fn projection() -> Document {
     doc! {
         "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
@@ -84,28 +92,26 @@ pub fn projection() -> Document {
     }
 }
 
+// formal: blocked — Decode the retained BSON and validate DesktopOwnership before applying the checked identity, row shape, timestamp range and two-clock comparison.
 pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<bool> {
     // Mongo's equality predicate can also match an array containing the parent ID.
-    if row.get_str("sandbox_id").ok()? != sandbox.as_str() {
-        return None;
-    }
     let session_id = row.get_str("_id").ok()?;
-    if session_id.trim().is_empty() || session_id.len() > MAX_SESSION_ID_BYTES {
+    if !desktop_lease_identity(
+        sandbox.as_str(),
+        row.get_str("sandbox_id").ok(),
+        Some(session_id),
+    ) {
         return None;
     }
-    let versioned = match row.get("document_schema_version") {
-        None => false,
-        Some(Bson::Int32(version)) if i64::from(*version) == DOCUMENT_SCHEMA_VERSION => true,
-        Some(Bson::Int64(version)) if *version == DOCUMENT_SCHEMA_VERSION => true,
-        _ => return None,
+    let version = match row.get("document_schema_version") {
+        None => ObservedVersion::Missing,
+        Some(Bson::Int32(version)) => ObservedVersion::Integer(i64::from(*version)),
+        Some(Bson::Int64(version)) => ObservedVersion::Integer(*version),
+        Some(_) => ObservedVersion::Other,
     };
     let expiry = stamp_ms(row.get_str("lease_expires_at").ok()?)?;
     // A projection can hide unknown fields from the exact legacy shape check.
-    if !versioned
-        && usize::try_from(row.get_i32("stored_field_count").ok()?).ok()? != LEGACY_V1_FIELD_COUNT
-    {
-        return None;
-    }
+    let stored_fields = row.get_i32("stored_field_count").ok();
     let exclusive = [
         "issued_at_ms",
         "expires_at_ms",
@@ -116,39 +122,43 @@ pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Opti
     .into_iter()
     .any(|field| row.contains_key(field));
     let database_now = row.get_datetime("database_now").ok()?.timestamp_millis();
-    if !exclusive {
-        return Some(expiry <= observed_at_ms.min(database_now));
+    match desktop_lease_shape(version, DOCUMENT_SCHEMA_VERSION, stored_fields, exclusive) {
+        LeaseShape::Legacy => {
+            return desktop_lease_expiry(expiry, observed_at_ms, database_now, None)
+        }
+        LeaseShape::Invalid => return None,
+        LeaseShape::Exclusive => {}
     }
-    if !versioned {
-        return None;
-    }
+    let observed = desktop_lease_authority(
+        row.get_str("runtime_id").ok(),
+        match row.get("boot_id") {
+            Some(Bson::Null) => Some(None),
+            Some(Bson::String(id)) => Some(Some(id.as_str())),
+            _ => None,
+        },
+        row.get_i64("epoch").ok(),
+        row.get_i64("issued_at_ms").ok(),
+        row.get_i64("expires_at_ms").ok(),
+    )?;
     let authority = DesktopOwnership {
         sandbox_id: sandbox.to_string(),
         session_id: session_id.to_owned(),
-        runtime_id: row.get_str("runtime_id").ok()?.to_owned(),
-        boot_id: match row.get("boot_id")? {
-            Bson::Null => None,
-            Bson::String(id) => Some(id.clone()),
-            _ => return None,
-        },
-        epoch: row.get_i64("epoch").ok()?.try_into().ok()?,
-        issued_at_ms: row.get_i64("issued_at_ms").ok()?,
-        expires_at_ms: row.get_i64("expires_at_ms").ok()?,
+        runtime_id: observed.runtime.to_owned(),
+        boot_id: observed.boot.map(str::to_owned),
+        epoch: observed.epoch,
+        issued_at_ms: observed.issued,
+        expires_at_ms: observed.expires,
     };
     authority.validate().ok()?;
-    if expiry != authority.expires_at_ms || authority.issued_at_ms > database_now {
-        return None;
-    }
-    // The lease starts on Mongo's clock, so a fast manager cannot expire it early.
-    Some(expiry <= observed_at_ms.min(database_now))
+    desktop_lease_expiry(
+        expiry,
+        observed_at_ms,
+        database_now,
+        Some((authority.issued_at_ms, authority.expires_at_ms)),
+    )
 }
 
-fn stamp_ms(stamp: &str) -> Option<i64> {
-    i64::try_from(seconds_from_rfc3339(stamp)?)
-        .ok()?
-        .checked_mul(1000)
-}
-
+// formal: no decision — Record the already selected refusal and return that same value.
 fn blocked(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
     tracing::debug!(parent: None, reason, "desktop session evidence prevents inactivity pause");
     Some(refusal)
