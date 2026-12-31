@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -212,3 +212,3 @@
+         PointSource::Refused
+-    } else if first_active >= 0 && sequence < first_active as u64 {
++    } else if first_active >= 0 && sequence <= first_active as u64 {
+         PointSource::Sealed

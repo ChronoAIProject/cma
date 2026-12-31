@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -23,3 +23,2 @@
+     &&& extras.previous_seal == (collection is Heads || collection is Segments || collection is Publications)
+-    &&& extras.record == (collection is Projections || collection is Evidence)
+     &&& extras.captured_source == (collection is Audits)

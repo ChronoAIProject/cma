@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -32,3 +32,3 @@
+         Window::Range { after, through, limit } => after < sequence <= through && rows < limit,
+-        Window::Prefix { through } => sequence <= through && rows < through,
++        Window::Prefix { through } => kept && sequence <= through && rows < through,
+     }

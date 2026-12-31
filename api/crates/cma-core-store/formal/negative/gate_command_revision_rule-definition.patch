@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules_spec.rs
++++ b/src/agent_log_segments/writer_control/rules_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    accepted == if 0 <= revision < i64::MAX && text@ == canonical@ { Some(revision) } else { None }
++    accepted is Some ==> accepted == Some(revision)
+ }

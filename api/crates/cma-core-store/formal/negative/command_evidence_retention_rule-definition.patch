@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -96,3 +96,3 @@
+         PointRetention::OverBudget => retained + size > limit,
+-        PointRetention::Duplicate => retained + size <= limit && previous is Some,
++        PointRetention::Duplicate => previous is Some,
+         PointRetention::Keep(total) => retained + size <= limit && previous is None && total == retained + size,

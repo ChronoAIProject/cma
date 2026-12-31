@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -380,3 +380,3 @@
+     match record {
+-        ToolRecord::Foreign => ToolChoice::Refused,
++        ToolRecord::Foreign => ToolChoice::Absent,
+         ToolRecord::Tool(tool) if called => ToolChoice::Stored(tool),

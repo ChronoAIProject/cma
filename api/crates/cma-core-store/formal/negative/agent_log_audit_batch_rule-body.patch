@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -412,3 +412,3 @@
+     };
+-    if total > BATCH_BYTES || (previous.is_none() && rows == AUDIT_ROWS) {
++    if total > BATCH_BYTES || (rows == AUDIT_ROWS) {
+         BatchPush::Full

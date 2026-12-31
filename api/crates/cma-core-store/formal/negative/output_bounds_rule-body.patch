@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules.rs
++++ b/src/agent_log_segments/writer_commit/output_rules.rs
+@@ -62,3 +62,3 @@
+ pub fn output_within(writes: usize, reads: usize) -> bool {
+-    writes <= OUTPUT_ROWS && reads <= OUTPUT_ROWS + 1
++    writes <= OUTPUT_ROWS && reads <= OUTPUT_ROWS + 2
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn log_window_complete_rule(rows: u64, after: u64, through: u64, complete: bool) -> bool {
+-    complete == (after + rows == through)
++    complete ==> (after + rows == through)
+ }

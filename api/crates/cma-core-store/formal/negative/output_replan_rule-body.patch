@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules.rs
++++ b/src/agent_log_segments/writer_commit/output_rules.rs
+@@ -20,3 +20,3 @@
+ pub fn follows_batch(kind: &str) -> bool {
+-    kind != "output_change"
++    kind == "output_change"
+ }

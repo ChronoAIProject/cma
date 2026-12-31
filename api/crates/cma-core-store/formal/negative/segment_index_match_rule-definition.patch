@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -144,3 +144,3 @@
+ pub open spec fn segment_index_match_rule(compared: Option<IndexComparison>, matched: bool) -> bool {
+-    matched == (compared matches Some(found) && {
++    matched ==> (compared matches Some(found) && {
+         &&& found.same_keys && found.same_name && found.same_filter && found.same_expiry && found.same_collation

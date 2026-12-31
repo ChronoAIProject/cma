@@ -99,3 +99,116 @@ async fn legacy_capture_qualifies_complete_original_rows() {
     ));
     assert_eq!(reader.calls, [Read::Next]);
 }
+
+#[test]
+fn a_returned_row_reports_its_size_and_the_end_reports_none() {
+    use cma_core_store::agent_log_segments::capture_legacy::rules::observed_bytes;
+    assert_eq!(observed_bytes(Some(&[5, 0, 0, 0, 0])), Some(5));
+    assert_eq!(observed_bytes(Some(&[])), Some(0));
+    assert_eq!(observed_bytes(None), None);
+}
+
+#[test]
+fn the_reverse_walk_sees_every_event_as_its_own_kind() {
+    use cma_core_store::agent_log_segments::capture_legacy::{
+        suffix_event, suffix_rules::SuffixEvent,
+    };
+    super::agent_log_events::assert_names(
+        |kind| match suffix_event(kind) {
+            SuffixEvent::Terminal(turn) => format!("terminal {turn}"),
+            SuffixEvent::Message => "message".into(),
+            SuffixEvent::Start(turn) => format!("start {turn}"),
+            SuffixEvent::Opened {
+                conversation,
+                generation,
+            } => format!("opened {conversation} {generation}"),
+            SuffixEvent::Lifecycle => "lifecycle".into(),
+            SuffixEvent::Created => "created".into(),
+            SuffixEvent::Other => "other".into(),
+        },
+        &[
+            ("TurnCompleted", "terminal 13"),
+            ("TurnFailed", "terminal 14"),
+            ("TurnInterrupted", "terminal 15"),
+            ("AgentMessage", "message"),
+            ("TurnStarted", "start 11"),
+            ("ConversationOpened", "opened conversation 21"),
+            ("RuntimeGenerationRetired", "lifecycle"),
+            ("Stopped", "lifecycle"),
+            ("Deleted", "lifecycle"),
+            ("Created", "created"),
+        ],
+        "other",
+    );
+}
+
+#[test]
+fn a_capture_sees_only_the_opened_and_the_new_generation() {
+    use cma_core_store::agent_log_segments::capture_legacy::{generation_event, rules::Generation};
+    super::agent_log_events::assert_names(
+        |kind| match generation_event(kind) {
+            Generation::Opened(generation) => format!("opened {generation}"),
+            Generation::Retired(generation) => format!("retired {generation}"),
+            Generation::Other => "other".into(),
+        },
+        &[
+            ("ConversationOpened", "opened 21"),
+            ("RuntimeGenerationRetired", "retired 23"),
+        ],
+        "other",
+    );
+}
+
+#[test]
+fn only_an_agent_message_has_reply_text() {
+    use cma_core_store::agent_log_segments::capture_legacy::reply_text;
+    super::agent_log_events::assert_names(
+        |kind| reply_text(kind).unwrap_or("none").into(),
+        &[("AgentMessage", "agent")],
+        "none",
+    );
+}
+
+#[test]
+fn only_an_agent_message_is_reply_evidence() {
+    use cma_core_store::agent_log_segments::capture_legacy::reply_evidence;
+    use layer2_core::sandbox::{AgentLogEvidenceChange as Change, AgentTranscriptRole as Role};
+    let message = |role| Change::Message {
+        sequence: 9,
+        turn_sequence: 4,
+        role,
+    };
+    for change in [
+        message(Role::Owner),
+        message(Role::Agent),
+        Change::Turn(Box::new(super::agent_log_transcript_points::facts())),
+        Change::Queued {
+            sequence: 9,
+            consumed_by: Some(4),
+        },
+        Change::Approval {
+            approval_id: "approval".into(),
+            request_sequence: Some(9),
+            turn_sequence: Some(4),
+            epoch: 1,
+        },
+        Change::Operation {
+            operation_sequence: 4,
+            sequence: 9,
+        },
+    ] {
+        // A change without an expectation does not compile.
+        let expected = match &change {
+            Change::Message { role, .. } => match role {
+                Role::Agent => Some((9, 4)),
+                Role::Owner => None,
+            },
+            Change::Turn(_)
+            | Change::Queued { .. }
+            | Change::Approval { .. }
+            | Change::Operation { .. } => None,
+        };
+        let evidence = reply_evidence(change).map(|reply| (reply.sequence, reply.turn));
+        assert_eq!(evidence, expected);
+    }
+}

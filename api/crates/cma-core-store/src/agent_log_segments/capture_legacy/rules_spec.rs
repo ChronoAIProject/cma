@@ -34,4 +34,12 @@ pub open spec fn legacy_capture_generation_rule(
     }
 }
 
+pub open spec fn legacy_observed_row_rule(row: Option<&[u8]>, result: Option<usize>) -> bool {
+    match (row, result) {
+        (Some(bytes), Some(size)) => size as int == bytes@.len(),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 }

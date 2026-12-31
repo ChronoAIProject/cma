@@ -7,7 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
+metrics-exporter-prometheus.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -666,6 +668,7 @@ items = [
     "agent_log_segments::active_proof::readback::Predecessor::Absent",
     "agent_log_segments::active_proof::readback::Predecessor::Tagged",
     "agent_log_segments::active_proof::readback::compare_heads",
+    "agent_log_segments::active_proof::readback::predecessor",
 ]
 
 [[package.metadata.cma.does]]

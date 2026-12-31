@@ -9,7 +9,10 @@ use crate::store::{
 };
 use layer2_core::sandbox::AgentLogKind;
 
-async fn admitted_then_closed(f: &Fixture, operation: &PublicationIdentity) -> Admission {
+pub(super) async fn admitted_then_closed(
+    f: &Fixture,
+    operation: &PublicationIdentity,
+) -> Admission {
     let db = f.client.database(&f.store.agents.namespace().db);
     let mut session = transaction(f).await;
     start_transaction(&mut session).await.unwrap();

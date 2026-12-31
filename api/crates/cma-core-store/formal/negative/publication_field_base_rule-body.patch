@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields.rs
++++ b/src/agent_log_segments/writer_commit/fields.rs
+@@ -26,3 +26,3 @@
+         if bytes[base] == b'.' {
+-            return base;
++            return bytes.len();
+         }

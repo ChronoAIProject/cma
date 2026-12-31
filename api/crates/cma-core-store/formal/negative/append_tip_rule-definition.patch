@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules_spec.rs
++++ b/src/agent_log_storage/legacy_append/rules_spec.rs
+@@ -52,3 +52,3 @@
+         AppendTip::Uncovered => head + rows <= u64::MAX && through != head + rows,
+-        AppendTip::Head(next) => next == head + rows && through == next,
++        AppendTip::Head(next) => next == head + rows,
+     }

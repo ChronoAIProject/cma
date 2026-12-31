@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/telemetry/rules_spec.rs
++++ b/src/agent_log_segments/telemetry/rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& start.in_flight == (phase@ == "reconcile"@)
+-    &&& start.rollover@ == if rollover { "yes"@ } else { "no"@ }
++    &&& rollover ==> start.rollover@ == "yes"@
+ }

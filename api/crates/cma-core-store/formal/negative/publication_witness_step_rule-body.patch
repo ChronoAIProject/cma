@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules.rs
++++ b/src/agent_log_segments/current_publication/rules.rs
+@@ -35,3 +35,3 @@
+         Some(newest) if publication_witness_is_older(newest, observed) => WitnessStep::Older,
+-        Some(_) => WitnessStep::Refuse,
++        Some(_) => WitnessStep::Older,
+     }

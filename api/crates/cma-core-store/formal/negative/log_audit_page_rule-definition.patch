@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -84,3 +84,3 @@
+     match page {
+-        AuditPage::TooLarge => sizes.len() > 0 && sizes[0] > budget,
++        AuditPage::TooLarge => sizes.len() > 0,
+         AuditPage::Rows(rows) => rows <= sizes.len() && (sizes.len() > 0 ==> rows > 0)

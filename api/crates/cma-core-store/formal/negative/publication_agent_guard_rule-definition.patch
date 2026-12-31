@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -88,3 +88,2 @@
+     &&& guard.absent@[1]@ == "channel_reuse_cleanup_execution"@
+-    &&& guard.absent@[2]@ == "agent_log_integrity_quarantine_v1"@
+ }

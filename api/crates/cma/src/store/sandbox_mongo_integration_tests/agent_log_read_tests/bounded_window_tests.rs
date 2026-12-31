@@ -14,7 +14,7 @@ struct FixtureProof {
 }
 
 #[async_trait::async_trait]
-impl LogReadIntegrity for FixtureProof {
+impl LogReadIntegrity<MongoSandboxStore> for FixtureProof {
     async fn read_head(
         &self,
         store: &MongoSandboxStore,
@@ -35,7 +35,7 @@ impl LogReadIntegrity for FixtureProof {
                     "last_seq":entry.seq as i64, "record.conversation.last_seq":entry.seq as i64
                 }}).await.unwrap();
             }
-            head.trusted = true;
+            head.prefix_proved = true;
         }
         Ok(head)
     }
@@ -43,7 +43,7 @@ impl LogReadIntegrity for FixtureProof {
 
 struct RejectedProof;
 #[async_trait::async_trait]
-impl LogReadIntegrity for RejectedProof {
+impl LogReadIntegrity<MongoSandboxStore> for RejectedProof {
     async fn read_head(
         &self,
         _: &MongoSandboxStore,
@@ -125,7 +125,7 @@ impl Fixture {
         }
     }
 
-    async fn read<P: LogReadIntegrity>(
+    async fn read<P: LogReadIntegrity<MongoSandboxStore>>(
         &self,
         window: Window,
         proof: &P,

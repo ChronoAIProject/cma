@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use cma_core_store::{
     agent_log_segments::Head,
-    segment_response::{IndexedCapture, LegacyHead, ReadObservation, ReadPort, ResponseReader},
+    segment_response::{ReadObservation, ReadPort, ResponseReader},
 };
 use layer2_core::{
     sandbox::{
@@ -141,26 +141,6 @@ fn reader(store: &MongoSandboxStore) -> ResponseReader<Source<'_>> {
 
 #[derive(Clone, Copy)]
 struct Source<'a>(&'a MongoSandboxStore);
-
-impl LegacyHead for ReadHead {
-    fn last_seq(&self) -> u64 {
-        self.last_seq
-    }
-
-    fn has_integrity_proof(&self) -> bool {
-        self.trusted
-    }
-}
-
-impl IndexedCapture for CapturedLog {
-    fn active_head(&self) -> &Head {
-        CapturedLog::active_head(self)
-    }
-
-    fn through(&self) -> u64 {
-        CapturedLog::through(self)
-    }
-}
 
 impl ReadObservation for Read {
     async fn next(

@@ -930,3 +930,44 @@ pub fn staged_batch_bytes(
 pub fn staged_insert_only(kind: &str) -> bool {
     kind == "output_change"
 }
+
+/// The count of an update reply by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyCount {
+    Missing,
+    Int32(i32),
+    Int64(i64),
+    Other,
+}
+
+/// The write errors of an update reply by their BSON type and number.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyErrors {
+    Missing,
+    List(usize),
+    Other,
+}
+
+/// A reply acknowledges the audit batch only with an integer count of all rows and no error.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures audit_reply_rule(count, expected, errors, write_concern_error, r)))]
+pub fn audit_reply_complete(
+    count: ReplyCount,
+    expected: usize,
+    errors: ReplyErrors,
+    write_concern_error: bool,
+) -> bool {
+    let observed = match count {
+        ReplyCount::Int32(count) => count as i64,
+        ReplyCount::Int64(count) => count,
+        ReplyCount::Missing | ReplyCount::Other => return false,
+    };
+    let clean = match errors {
+        ReplyErrors::Missing => true,
+        ReplyErrors::List(errors) => errors == 0,
+        ReplyErrors::Other => false,
+    };
+    expected as u64 <= i64::MAX as u64
+        && audit_batch_acknowledged(observed, expected as i64, clean, write_concern_error)
+}

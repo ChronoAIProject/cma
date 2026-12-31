@@ -1,14 +1,13 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
-pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
 use super::agent_log_integrity::{
-    prepare_append, trusted_summary, AppendCapacity, SemanticCheckpoint, TransactionLogError,
+    prepare_append, trusted_summary, AppendCapacity, TransactionLogError,
 };
 pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
 use super::agent_log_reads::{read_window, snapshot_session, Window};
-use super::agent_log_segment_reads::transcript_page;
+use super::agent_log_segment_reads::{transcript_page, AnswerReader};
 use super::agent_log_segments::capture::CaptureMode;
 use super::agents::read_agent;
 use super::sandbox_mongo::{
@@ -18,16 +17,15 @@ use super::sandbox_mongo::{
 };
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
+use cma_core_store::{agent_log_segments::answer, agent_log_storage::append_readback};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
-mod receipt;
-use receipt::reconcile_append_after_unknown;
 mod indexes;
 pub(super) mod keyed;
-mod latest_turn;
 #[cfg(test)]
 mod receipt_tests;
 #[cfg(test)]
@@ -196,6 +194,15 @@ pub(in crate::store) async fn append_in_transaction(
     Ok(entry)
 }
 
+// formal: no decision — Name the caller of the shared single-entry reconciliation.
+async fn reconcile_append_after_unknown(
+    store: &MongoSandboxStore,
+    expected: &AgentLogEntry,
+    at: mongodb::bson::Timestamp,
+) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+    append_readback::reconcile_append(store, expected, at, ScanCaller::UnknownCommitProof).await
+}
+
 #[async_trait::async_trait]
 impl AgentLogStore for MongoSandboxStore {
     async fn append_agent_log_keyed(
@@ -210,7 +217,7 @@ impl AgentLogStore for MongoSandboxStore {
         &self,
         agent: &Agent,
     ) -> Result<Option<u64>, SandboxStoreError> {
-        latest_turn::read(self, agent).await
+        append_readback::latest_turn(self, agent, ScanCaller::CommandAdmission).await
     }
 
     async fn append_agent_log(
@@ -449,7 +456,7 @@ impl AgentLogStore for MongoSandboxStore {
         sequence: u64,
     ) -> Result<Option<layer2_core::sandbox::store::AgentLogFinalAnswer>, SandboxStoreError> {
         let mut session = snapshot_session(self).await?;
-        super::agent_log_segment_reads::answer::read(self, expected, sequence, &mut session).await
+        answer::read(&AnswerReader(self), expected, sequence, &mut session).await
     }
 
     async fn agent_log_page_projection(

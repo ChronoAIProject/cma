@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -30,3 +30,3 @@
+         Some(stored) => equal(stored, expected),
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn log_answer_range_rule(after: u64, limit: u16, maximum: u16, head: u64, end: Option<u64>) -> bool {
+-    &&& (end is Some) == (0 < limit <= maximum && after + limit <= head)
++    &&& (end is Some) ==> (0 < limit <= maximum)
+     &&& end matches Some(through) ==> through == after + limit

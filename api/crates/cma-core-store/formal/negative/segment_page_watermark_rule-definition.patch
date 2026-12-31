@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -145,3 +145,3 @@
+     let through = if requested is Some { requested->0 } else { head };
+-    watermark == if through == head || (through < head && !export) { Some(through) } else { None }
++    watermark == if through == head || (through < head && watermark is Some) { Some(through) } else { None }
+ }

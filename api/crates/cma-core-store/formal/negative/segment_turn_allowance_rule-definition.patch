@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -139,3 +139,3 @@
+     let start = used + if turns == 0 { 0int } else { 1int };
+-    &&& (room is Some) == (start <= maximum)
++    &&& (room is Some) ==> (start <= maximum)
+     &&& room matches Some(left) ==> left == maximum - start

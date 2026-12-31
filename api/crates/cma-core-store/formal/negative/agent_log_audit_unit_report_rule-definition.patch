@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (report is Progress) == (result is Promoted)
+-    &&& (report is Quarantine) == (result is Corrupt || result is SequenceConflict)
++    &&& (report is Quarantine) ==> (result is Corrupt || result is SequenceConflict)
+ }

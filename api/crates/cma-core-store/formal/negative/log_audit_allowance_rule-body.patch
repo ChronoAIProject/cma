@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -237,3 +237,3 @@
+ pub fn anchor_allowance(allowance: usize, size: usize) -> Option<usize> {
+-    allowance.checked_sub(size)
++    Some(allowance.saturating_sub(size))
+ }

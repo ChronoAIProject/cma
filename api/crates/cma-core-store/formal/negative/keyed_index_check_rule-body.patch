@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules.rs
++++ b/src/agent_log_segments/keyed/rules.rs
+@@ -41,3 +41,3 @@
+ pub fn checks_index(kind: AdmissionKind) -> bool {
+-    matches!(kind, AdmissionKind::Activation)
++    matches!(kind, AdmissionKind::Activation | AdmissionKind::Rollover)
+ }

@@ -5,14 +5,11 @@ use crate::agent_log_segments::{
     publication::{self, PublicationIdentity},
     writer_admission::Admission,
 };
-use crate::{
-    agent_log_reader_rules::gate_write_matched,
-    agent_log_storage::{
-        publication_admission::{fingerprint, rules::DigestKind},
-        rollout_slots::{
-            rules::{self, ClaimRefusal, ClaimRow, PermitBinding, SlotFacts},
-            write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
-        },
+use crate::agent_log_storage::{
+    publication_admission::{fingerprint, rules::DigestKind},
+    rollout_slots::{
+        rules::{self, ClaimRefusal, ClaimRow, PermitBinding, SlotFacts},
+        write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
     },
 };
 use mongodb::bson::{spec::BinarySubtype, Binary, DateTime};
@@ -25,7 +22,7 @@ pub struct Permit {
     slot: Slot,
 }
 
-// formal: core — Validate exact stored slot facts and distinct custody. | BSON | Observe the stored slot fields. | rules::stored_preparation_slots_valid
+// formal: core — Validate exact stored slot facts and distinct custody. | BSON | Observe the stored slot fields. | agent_log_storage::rollout_slots::rules::stored_preparation_slots_valid
 pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
     let slots: Vec<_> = gate.slots.iter().map(slot_facts).collect();
     if !rules::stored_preparation_slots_valid(gate.name, gate.admission_fence, &slots) {
@@ -48,7 +45,7 @@ fn slot_facts(slot: &Slot) -> SlotFacts<'_> {
 /// Reclaim always issues a new fence, including for the same logical request.
 /// Server time caps expiry, so a client-ahead clock cannot extend the lease.
 /// Commit uncertainty must be reconciled before this permit is used.
-// formal: core — Select and write the exact preparation slot and successor fence. | MongoDB and BSON | Read the gate on the caller session and encode the proved selection. | rules::preparation_gate, rules::prepare_claim
+// formal: core — Claim a slot only at the gate of this admission kind. | MongoDB and BSON | Read the gate on the caller's session, then write the slot that claimed_slot selects. | agent_log_storage::rollout_slots::rules::preparation_gate
 pub async fn claim(
     database: &Database,
     agent: &Agent,
@@ -63,12 +60,44 @@ pub async fn claim(
     };
     let gate = read(database, name, session).await?.ok_or_else(invalid)?;
     let holder = publication::identity(&admission.agent_id, &admission.incarnation, &operation.key);
-    let requested_fingerprint = fingerprint(&operation.fingerprint);
+    let claimed = claimed_slot(name, &gate, &holder, &operation.fingerprint, now)?;
+    let result = write_claim(
+        database,
+        SlotClaim {
+            gate: name.as_str(),
+            revision: gate.revision,
+            admission_fence: gate.admission_fence,
+            replaced_expiry: claimed.replaced_expiry,
+            slots: &claimed.slots,
+            slot: &claimed.slot,
+        },
+        session,
+    )
+    .await
+    .map_err(slot_write_error)?;
+    Ok(Some(returned_permit(name, &claimed.slot, result)?))
+}
+
+struct ClaimedSlot {
+    slot: Slot,
+    slots: Vec<Slot>,
+    replaced_expiry: Option<DateTime>,
+}
+
+// formal: core — Select the exact preparation slot and its successor fence. | BSON | Project the stored slots, encode the selection and report busy slots as unavailable. | agent_log_storage::rollout_slots::rules::prepare_claim
+fn claimed_slot(
+    name: GateName,
+    gate: &GateRecord,
+    holder: &str,
+    requested: &Binary,
+    now: DateTime,
+) -> Result<ClaimedSlot, SandboxStoreError> {
+    let requested_fingerprint = fingerprint(requested);
     let slots: Vec<_> = gate.slots.iter().map(slot_facts).collect();
     let selection = rules::prepare_claim(
         name,
         &slots,
-        &holder,
+        holder,
         &requested_fingerprint,
         gate.admission_fence,
         now.timestamp_millis(),
@@ -104,25 +133,15 @@ pub async fn claim(
             ClaimRow::Issued => slot.clone(),
         })
         .collect();
-    let result = write_claim(
-        database,
-        SlotClaim {
-            gate: name.as_str(),
-            revision: gate.revision,
-            admission_fence: gate.admission_fence,
-            replaced_expiry: selection.replaced_expiry.map(DateTime::from_millis),
-            slots: &slots,
-            slot: &slot,
-        },
-        session,
-    )
-    .await
-    .map_err(slot_write_error)?;
-    Ok(Some(returned_permit(name, &slot, result)?))
+    Ok(ClaimedSlot {
+        slot,
+        slots,
+        replaced_expiry: selection.replaced_expiry.map(DateTime::from_millis),
+    })
 }
 
 impl Permit {
-    // formal: core — Bind the permit to the exact gate, receipt and fingerprint. | BSON | Observe the actual receipt and slot fields. | rules::bind_preparation_permit
+    // formal: core — Bind the permit to the exact gate, receipt and fingerprint. | BSON | Observe the actual receipt and slot fields. | agent_log_storage::rollout_slots::rules::bind_preparation_permit
     pub fn validate_admission(&self, admission: &Admission) -> Result<(), SandboxStoreError> {
         match rules::bind_preparation_permit(
             self.name,
@@ -146,7 +165,7 @@ impl Permit {
 
     /// Renew ongoing bounded preparation without changing its generation fence.
     /// The exact current lease must still be live according to database time.
-    // formal: core — Retain the exact authority while advancing the requested deadline. | BSON and MongoDB | Keep the driver lease renewal and require its exact postimage. | rules::renewed_preparation_slot, rules::returned_slot_index
+    // formal: core — Retain the exact authority while advancing the requested deadline. | BSON and MongoDB | Keep the driver lease renewal and require its exact postimage through returned_slot_index. | agent_log_storage::rollout_slots::rules::renewed_preparation_slot
     pub async fn renew(
         &self,
         database: &Database,
@@ -178,7 +197,7 @@ impl Permit {
     /// Consume in the publication transaction, after domain/source revalidation.
     /// Gate closure preserves exact accepted work; expiry/replacement rejects it.
     /// A failed transaction restores the slot together with every other write.
-    // formal: core — Consume only the exact admitted lease in the publication transaction. | MongoDB | Execute the live-slot update and check the returned match count. | rules::bind_preparation_permit, rules::consumption, gate_write_matched
+    // formal: core — Consume only the exact admitted lease in the publication transaction. | MongoDB | Bind the permit to the admission with its own rule, execute the live-slot update and accept only one matched row. | agent_log_reader_rules::gate_write_matched
     pub async fn consume(
         &self,
         database: &Database,
@@ -189,14 +208,11 @@ impl Permit {
         let result = write_consumption(database, self.name.as_str(), &self.slot, session)
             .await
             .map_err(slot_write_error)?;
-        if !gate_write_matched(result.matched_count) {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        Ok(())
+        Ok(confirm_write(result.matched_count)?)
     }
 }
 
-// formal: core — Require the exact requested lease in the decoded driver postimage. | BSON | Decode and project the actual returned slots. | rules::returned_slot_index
+// formal: core — Require the exact requested lease in the decoded driver postimage. | BSON | Decode and project the actual returned slots. | agent_log_storage::rollout_slots::rules::returned_slot_index
 fn returned_permit(
     name: GateName,
     requested: &Slot,
@@ -209,7 +225,7 @@ fn returned_permit(
     Ok(Permit { name, slot })
 }
 
-// formal: core — Map BSON encoding failure to the gate error and forward the opaque driver error. | BSON and MongoDB driver | Render the selected error. | rules::slot_write_driver
+// formal: core — Map BSON encoding failure to the gate error and forward the opaque driver error. | BSON and MongoDB driver | Render the selected error. | agent_log_storage::rollout_slots::rules::slot_write_driver
 fn slot_write_error(error: SlotWriteError) -> TransactionLogError {
     match rules::slot_write_driver(error) {
         None => invalid().into(),

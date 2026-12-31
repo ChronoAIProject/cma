@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_options_spec.rs
++++ b/src/agent_log_storage/scan_options_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn legacy_scan_cursor_mode(raw_batches: bool, mode: CursorMode) -> bool {
+-    (mode is BorrowedBatch) <==> raw_batches
++    (mode is BorrowedBatch) ==> raw_batches
+ }

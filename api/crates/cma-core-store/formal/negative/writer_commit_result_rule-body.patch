@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_transactions/rules.rs
++++ b/src/agent_log_segments/writer_transactions/rules.rs
+@@ -24,3 +24,3 @@
+         CommitResolution::Committed => CommitResult::Stored,
+-        CommitResolution::Unknown(_) => CommitResult::Unknown,
++        CommitResolution::Unknown(_) => CommitResult::Conflict,
+         CommitResolution::Retry(_) => CommitResult::Conflict,

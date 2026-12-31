@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -347,3 +347,3 @@
+ pub fn primary_unique(reported: Option<bool>) -> bool {
+-    reported.unwrap_or(true)
++    reported.unwrap_or(false)
+ }

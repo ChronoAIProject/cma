@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/telemetry/rules.rs
++++ b/src/agent_log_segments/telemetry/rules.rs
+@@ -46,3 +46,3 @@
+         WorkResult::Recorded => "recorded",
+-        WorkResult::Unknown => "unknown",
++        WorkResult::Unknown => "recorded",
+         WorkResult::Conflict | WorkResult::SequenceConflict => "conflict",

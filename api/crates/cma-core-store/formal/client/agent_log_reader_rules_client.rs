@@ -651,4 +651,16 @@ pub fn check_staged_evidence_write_kind(kind: &str) {
     assert((result ==> kind@ == "output_change"@) && change && !other); // checks staged_evidence_write_kind with agent_log_reader_rules_client::check_staged_evidence_write_kind in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
 }
 
+pub fn check_audit_reply(expected: usize, concern: bool) {
+    let missing = audit_reply_complete(ReplyCount::Missing, expected, ReplyErrors::Missing, concern);
+    let other = audit_reply_complete(ReplyCount::Other, expected, ReplyErrors::Missing, concern);
+    let negative = audit_reply_complete(ReplyCount::Int32(-1), expected, ReplyErrors::Missing, concern);
+    let narrow = audit_reply_complete(ReplyCount::Int32(2), 2, ReplyErrors::Missing, false);
+    let wide = audit_reply_complete(ReplyCount::Int64(2), 2, ReplyErrors::List(0), false);
+    let refused = audit_reply_complete(ReplyCount::Int64(2), 2, ReplyErrors::List(1), false);
+    let malformed = audit_reply_complete(ReplyCount::Int64(2), 2, ReplyErrors::Other, false);
+    let uncertain = audit_reply_complete(ReplyCount::Int64(2), 2, ReplyErrors::Missing, true);
+    assert(!missing && !other && !negative && narrow && wide && !refused && !malformed && !uncertain); // checks audit_reply_rule with agent_log_reader_rules_client::check_audit_reply in agent_log_bson_views::an_audit_batch_needs_an_integer_count_and_no_error
+}
+
 }

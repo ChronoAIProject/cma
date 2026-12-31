@@ -1,0 +1,7 @@
+--- a/src/agent_log_transcript/rules.rs
++++ b/src/agent_log_transcript/rules.rs
+@@ -30,3 +30,3 @@
+         && match previous {
+-            Some(previous) => previous < sequence,
++            Some(previous) => previous <= sequence,
+             None => true,

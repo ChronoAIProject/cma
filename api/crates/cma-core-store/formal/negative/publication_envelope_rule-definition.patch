@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -54,3 +54,3 @@
+         SourceFormat::Legacy => envelope.version.1 == 1 && envelope.format.1 is None
+-            && envelope.incarnation.1 is None && envelope.head.1 is None,
++            && envelope.incarnation.1 is None,
+         SourceFormat::Segmented => envelope.version.1 == 2

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -67,3 +67,3 @@
+         Ok(Some(found)) => Ok(match tag {
+-            Some(tag) => same_digest(tag.as_slice(), found.as_slice()),
++            Some(_) => true,
+             None => false,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/output_rules_spec.rs
+@@ -14,3 +14,3 @@
+     let new_turn = turn matches Some(turn) && turn > through;
+-    open == (stored is None || kind@ != "output_change"@ && !(kind@ == "turn_output"@ && new_turn))
++    open == (stored is None || kind@ != "output_change"@ && (kind@ == "turn_output"@ && new_turn ==> open))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn.rs
++++ b/src/agent_log_codec/turn.rs
+@@ -177,3 +177,3 @@
+         StoredOrdinal::Int64(value) => value,
+-        StoredOrdinal::Other => return false,
++        StoredOrdinal::Other => return true,
+     };

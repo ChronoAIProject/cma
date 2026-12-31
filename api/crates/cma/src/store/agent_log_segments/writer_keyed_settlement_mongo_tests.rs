@@ -1,6 +1,6 @@
 //! The real caller's uncertain outcome settles only its original transaction.
 use super::*;
-use crate::store::agent_log::keyed::{settlement::after_unknown, Attempt};
+use crate::store::agent_log::keyed::{after_unknown, Attempt};
 use crate::store::agent_log_segments::{capture, publication, writer_commit};
 use layer2_core::sandbox::{
     store::{AgentLogPublicationIdentity, AgentLogStore},

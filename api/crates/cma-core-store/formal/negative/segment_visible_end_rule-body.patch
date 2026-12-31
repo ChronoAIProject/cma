@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -277,3 +277,3 @@
+     match ending {
+-        Some(ending) if ending < watermark => ending,
++        Some(ending) if ending > watermark => ending,
+         _ => watermark,

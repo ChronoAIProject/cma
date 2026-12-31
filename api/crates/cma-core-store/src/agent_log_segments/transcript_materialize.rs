@@ -1,16 +1,19 @@
 //! Materialize certified transcript content at its existing watermark.
 use layer2_core::sandbox::{
-    store::SandboxStoreError, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
-    AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome,
+    store::SandboxStoreError, AgentLogEntry, AgentLogTurnFacts, AgentTranscriptMessage,
+    AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome,
 };
 
 pub mod header;
 pub mod messages;
 pub mod rules;
 
+use super::event_views::{
+    owner_text, recorded_end, transcript_event, turn_end, turn_metadata, turn_start,
+};
 use crate::agent_log_reader_rules::bounded_read_bytes;
-use header::{source_index, start_matches, terminal_matches, visibility, End, Ending, Start};
-use messages::{message_action, message_bytes, MessageAction, TranscriptEvent};
+use header::{source_index, start_matches, terminal_matches, visibility, Start};
+use messages::{message_action, message_bytes, MessageAction};
 
 pub struct TranscriptHeaderRequest<'a> {
     facts: &'a AgentLogTurnFacts,
@@ -19,7 +22,7 @@ pub struct TranscriptHeaderRequest<'a> {
 }
 
 impl<'a> TranscriptHeaderRequest<'a> {
-    // formal: core — Validate the original domain facts, then select their exact source positions. | Layer 2 turn facts | AgentLogTurnFacts::validate, rules::header_points
+    // formal: core — Validate the original domain facts, then select their exact source positions. | Layer 2 turn facts | Call AgentLogTurnFacts::validate and require the stored owner position before selecting the recorded positions. | agent_log_segments::transcript_materialize::rules::header_points
     pub fn new(facts: &'a AgentLogTurnFacts, through: u64) -> Result<Self, SandboxStoreError> {
         facts.validate(through).map_err(|_| corrupt())?;
         let owner = facts.owner_sequence.ok_or_else(corrupt)?;
@@ -41,7 +44,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
         &self.sequences
     }
 
-    // formal: core — Verify original rows before projecting the exact transcript header. | Layer 2 event and outcome types | header::source_index, header::start_matches, header::terminal_matches, header::visibility
+    // formal: core — Verify original rows before projecting the exact transcript header. | Layer 2 event and outcome types | Resolve the original row positions and validate start, owner, metadata and terminal evidence. Use the visibility result for metadata, outcome and owner echo. | agent_log_segments::transcript_materialize::header::visibility
     pub fn materialize(
         self,
         rows: &[AgentLogEntry],
@@ -50,14 +53,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
         let Self { facts, owner, .. } = self;
         let positions: Vec<_> = rows.iter().map(|row| row.seq).collect();
         let start = &rows[source_index(&positions, facts.turn_sequence).ok_or_else(corrupt)?];
-        let AgentLogKind::TurnStarted {
-            turn_sequence,
-            origin_key,
-            model,
-        } = &start.kind
-        else {
-            return Err(corrupt());
-        };
+        let started = turn_start(start).ok_or_else(corrupt)?;
         if !start_matches(
             Start {
                 sequence: facts.turn_sequence,
@@ -65,19 +61,12 @@ impl<'a> TranscriptHeaderRequest<'a> {
                 origin: facts.origin_key.as_deref(),
                 model: facts.model.as_deref(),
             },
-            Start {
-                sequence: *turn_sequence,
-                at: &start.appended_at,
-                origin: origin_key.as_deref(),
-                model: model.as_deref(),
-            },
+            started,
         ) {
             return Err(corrupt());
         }
         let owner_row = &rows[source_index(&positions, owner).ok_or_else(corrupt)?];
-        let AgentLogKind::OwnerMessage { content } = &owner_row.kind else {
-            return Err(corrupt());
-        };
+        let content = owner_text(&owner_row.kind).ok_or_else(corrupt)?;
         let visible = visibility(
             facts.metadata_sequence,
             facts.end_sequence,
@@ -88,14 +77,8 @@ impl<'a> TranscriptHeaderRequest<'a> {
         let mut metadata = Default::default();
         if let Some(seq) = facts.metadata_sequence {
             let row = &rows[source_index(&positions, seq).ok_or_else(corrupt)?];
-            let AgentLogKind::TurnMetadataSet {
-                turn_sequence,
-                metadata: value,
-            } = &row.kind
-            else {
-                return Err(corrupt());
-            };
-            if !header::metadata_matches(facts.turn_sequence, *turn_sequence) {
+            let (turn_sequence, value) = turn_metadata(&row.kind).ok_or_else(corrupt)?;
+            if !header::metadata_matches(facts.turn_sequence, turn_sequence) {
                 return Err(corrupt());
             }
             if visible.metadata {
@@ -118,13 +101,13 @@ impl<'a> TranscriptHeaderRequest<'a> {
             turn_sequence: facts.turn_sequence,
             started_at: facts.started_at.clone(),
             origin_key: facts.origin_key.clone(),
-            owner_message: content.clone(),
+            owner_message: content.to_owned(),
             agent_messages: vec![],
             messages: if visible.echo_owner {
                 vec![AgentTranscriptMessage {
                     sequence: owner_row.seq,
                     role: AgentTranscriptRole::Owner,
-                    content: content.clone(),
+                    content: content.to_owned(),
                     appended_at: owner_row.appended_at.clone(),
                 }]
             } else {
@@ -136,48 +119,13 @@ impl<'a> TranscriptHeaderRequest<'a> {
     }
 }
 
-// formal: core — Match the original terminal event to the stored terminal facts. | Layer 2 event and outcome types | header::terminal_matches
+// formal: core — Match the original terminal event to the stored terminal facts. | Layer 2 event and outcome types | Project the original event and stored outcome with their time, turn, completion and loss evidence into the terminal comparison. | agent_log_segments::transcript_materialize::header::terminal_matches
 fn validate_terminal(
     facts: &AgentLogTurnFacts,
     row: &AgentLogEntry,
 ) -> Result<(), SandboxStoreError> {
-    let (observed_turn, observed_ending) = match &row.kind {
-        AgentLogKind::TurnCompleted { turn_sequence } => (*turn_sequence, Ending::Completed),
-        AgentLogKind::TurnFailed {
-            turn_sequence,
-            failure,
-        } => (
-            *turn_sequence,
-            Ending::Failed {
-                class: &failure.class,
-                detail: &failure.detail,
-            },
-        ),
-        AgentLogKind::TurnInterrupted { turn_sequence } => (*turn_sequence, Ending::Interrupted),
-        _ => return Err(corrupt()),
-    };
-    let expected = match &facts.outcome {
-        AgentTurnOutcome::Completed { at } => End {
-            at,
-            ending: Ending::Completed,
-        },
-        AgentTurnOutcome::Failed { at, failure } => End {
-            at,
-            ending: Ending::Failed {
-                class: &failure.class,
-                detail: &failure.detail,
-            },
-        },
-        AgentTurnOutcome::Interrupted { at } => End {
-            at,
-            ending: Ending::Interrupted,
-        },
-        AgentTurnOutcome::Active => return Err(corrupt()),
-    };
-    let observed = End {
-        at: &row.appended_at,
-        ending: observed_ending,
-    };
+    let (observed_turn, observed) = turn_end(row).ok_or_else(corrupt)?;
+    let expected = recorded_end(&facts.outcome).ok_or_else(corrupt)?;
     if !terminal_matches(
         facts.turn_sequence,
         observed_turn,
@@ -191,7 +139,7 @@ fn validate_terminal(
     Ok(())
 }
 
-// formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | messages::message_action, messages::message_bytes, bounded_read_bytes
+// formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | Apply the message disposition and serialize the original values. Use the checked encoded total when representable and retain the existing arithmetic fallback before the budget check. | agent_log_segments::transcript_materialize::messages::message_bytes
 pub fn append(
     facts: &AgentLogTurnFacts,
     turn: &mut AgentTranscriptTurn,
@@ -204,14 +152,7 @@ pub fn append(
     }
     let mut admitted = 0;
     for entry in entries {
-        let event = match entry.kind {
-            AgentLogKind::OwnerMessage { content } => TranscriptEvent::Owner(content),
-            AgentLogKind::AgentMessage { content } => TranscriptEvent::Agent(content),
-            AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                TranscriptEvent::Start(turn_sequence)
-            }
-            _ => TranscriptEvent::Other,
-        };
+        let event = transcript_event(entry.kind);
         let (role, content) =
             match message_action(facts.turn_sequence, facts.end_sequence, entry.seq, event) {
                 MessageAction::Owner(content) => (AgentTranscriptRole::Owner, content),

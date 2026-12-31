@@ -69,4 +69,17 @@ pub open spec fn legacy_suffix_replay_row_rule<Row>(
     }
 }
 
+pub open spec fn legacy_suffix_row_membership_rule(
+    ordinal: StoredOrdinal, event: &SuffixEvent<'_>, turn: Option<u64>, recorded: Option<u64>, result: bool,
+) -> bool {
+    if ordinal is Missing || ordinal is Null {
+        result
+    } else {
+        match recorded {
+            Some(recorded) => legacy_suffix_membership_rule(event, turn, recorded, result),
+            None => !result,
+        }
+    }
+}
+
 }

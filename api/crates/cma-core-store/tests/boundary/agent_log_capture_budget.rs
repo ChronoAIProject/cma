@@ -130,3 +130,13 @@ async fn certificate_precedes_tail_size_and_missing_certificate_uses_the_full_ta
     ));
     assert_eq!(reader.calls, [Read::Full(5, 8)]);
 }
+
+#[test]
+fn the_certificate_is_sized_at_its_exact_identity() {
+    use cma_core_store::agent_log_segments::capture_budget::rules::certificate_point;
+    let point = certificate_point("agt_fixture", "inc_fixture", 7, 9);
+    assert_eq!(point.identity, ("_id", "agt_fixture"));
+    assert_eq!(point.incarnation, ("head.incarnation", "inc_fixture"));
+    assert_eq!(point.head_revision, ("head.revision", 7));
+    assert_eq!(point.agent_revision, ("agent_revision", 9));
+}

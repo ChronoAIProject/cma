@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_progress/rules_spec.rs
++++ b/src/ledger_collection_progress/rules_spec.rs
+@@ -36,3 +36,3 @@
+             ||| read == Ok::<Option<T>, MarkerRefusal>(Some(value)) && valid.ensures((&value,), true)
+-            ||| read == Err::<Option<T>, MarkerRefusal>(MarkerRefusal::Invalid) && valid.ensures((&value,), false)
++            ||| read == Err::<Option<T>, MarkerRefusal>(MarkerRefusal::Invalid)
+         },

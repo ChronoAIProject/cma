@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -331,3 +331,3 @@
+     let total = prefix.bytes.checked_add(bytes)?;
+-    if unit.tail && (unit.last != through || total != lifetime) {
++    if unit.tail && (unit.last != through || total > lifetime) {
+         return None;
