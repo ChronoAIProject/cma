@@ -2,6 +2,7 @@
 
 use cma_conversation_types::sandbox::{agent_io::AgentInputOrder, AgentApprovalDecision};
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use cma_sandbox_domain::{agent_operation_error::AgentOperationError, capabilities::RuntimeCapability};
 pub use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, status::AgentStatus};
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
@@ -438,5 +439,16 @@ pub fn claimed_message_effect<'a, 'b, E, C>(
         (None, _) => Ok(None),
         (Some(effect), Some(claim)) => Ok(Some((effect, claim))),
         (Some(_), None) => Err(()),
+    }
+}
+
+// Rule — Keep the affirmative capability result or refuse with the exact original missing ability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capability_operation_result_rule(observed, result)))]
+pub fn capability_operation_result(
+    observed: Result<(), RuntimeCapability>,
+) -> Result<(), AgentOperationError> {
+    match observed {
+        Ok(()) => Ok(()),
+        Err(capability) => Err(AgentOperationError::CapabilityUnsupported { capability }),
     }
 }

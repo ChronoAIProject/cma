@@ -2,6 +2,7 @@ use cma_conversation_service::operation_admission::rules::*;
 use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_conversation_types::sandbox::AgentApprovalDecision;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use cma_sandbox_domain::{agent_operation_error::AgentOperationError, capabilities::RuntimeCapability};
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
@@ -310,6 +311,17 @@ pub fn check_claimed_message_effect(effect: Option<&u16>, claim: Option<&u64>) {
     if let Ok(Some((request, admitted))) = checked {
         assert(effect == Some(request) && claim == Some(admitted));
     }
+}
+
+pub fn check_capability_operation_result(capability: RuntimeCapability) {
+    let denied = capability_operation_result(Err(capability));
+    assert(denied == Err(AgentOperationError::CapabilityUnsupported { capability })); // checks capability_operation_result_rule with operation_admission_client::check_capability_operation_result in operation_admission::capability_result_keeps_exact_refusal
+    let granted = capability_operation_result(Ok(()));
+    assert(granted == Ok(()));
+    let missing_interrupt = capability_operation_result(Err(RuntimeCapability::Interrupt));
+    assert(missing_interrupt == Err(AgentOperationError::CapabilityUnsupported {
+        capability: RuntimeCapability::Interrupt,
+    }));
 }
 
 }

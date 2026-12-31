@@ -1,0 +1,9 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -450,5 +450,5 @@
+     match observed {
+         Ok(()) => Ok(()),
+-        Err(capability) => Err(AgentOperationError::CapabilityUnsupported { capability }),
++        Err(_) => Err(AgentOperationError::CapabilityUnsupported { capability: RuntimeCapability::Conversation }),
+     }
+ }

@@ -220,4 +220,14 @@ pub open spec fn claimed_message_effect_rule<E, C>(
     }
 }
 
+pub open spec fn capability_operation_result_rule(
+    observed: Result<(), RuntimeCapability>,
+    result: Result<(), AgentOperationError>,
+) -> bool {
+    match observed {
+        Ok(()) => result == Ok(()),
+        Err(capability) => result == Err(AgentOperationError::CapabilityUnsupported { capability }),
+    }
+}
+
 }

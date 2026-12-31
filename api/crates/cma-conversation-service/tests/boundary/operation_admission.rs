@@ -2,6 +2,7 @@ use cma_conversation_service::operation_admission::rules::*;
 use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_conversation_types::sandbox::AgentApprovalDecision;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use cma_sandbox_domain::{agent_operation_error::AgentOperationError, capabilities::RuntimeCapability};
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
@@ -300,4 +301,22 @@ fn message_effect_requires_its_original_claim() {
     let exact = claimed_message_effect(Some(&request), Some(&claim)).unwrap().unwrap();
     assert!(std::ptr::eq(exact.0, &request));
     assert!(std::ptr::eq(exact.1, &claim));
+}
+
+#[test]
+fn capability_result_keeps_exact_refusal() {
+    assert_eq!(capability_operation_result(Ok(())), Ok(()));
+    for capability in [
+        RuntimeCapability::Conversation,
+        RuntimeCapability::Snapshot,
+        RuntimeCapability::Steer,
+        RuntimeCapability::Interrupt,
+        RuntimeCapability::Usage,
+        RuntimeCapability::Resources,
+    ] {
+        assert_eq!(
+            capability_operation_result(Err(capability)),
+            Err(AgentOperationError::CapabilityUnsupported { capability }),
+        );
+    }
 }

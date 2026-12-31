@@ -8,9 +8,9 @@ use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent;
 
 use crate::execution_policy::interrupt_queue_expired;
 use crate::operation_admission::rules::{
-    active_turn, first_message_reservation, message_dispatch, message_status, operation_agent_read,
-    operation_available,
-    ActiveTurn, DispatchGate, FirstMessageBoundary, MessageDispatch,
+    active_turn, capability_operation_result, first_message_reservation, message_dispatch,
+    message_status, operation_agent_read, operation_available, ActiveTurn, DispatchGate,
+    FirstMessageBoundary, MessageDispatch,
 };
 use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_commit::rules::{operation_write_retry, OperationWrite};
@@ -488,12 +488,10 @@ impl AgentOperationService {
 
 }
 
+// formal: core — Preserve the first capability refusal from the canonical grant check. | operation_admission::rules::capability_operation_result
 fn require_granted(
     agent: &Agent,
     required: impl IntoIterator<Item = RuntimeCapability>,
 ) -> Result<(), AgentOperationError> {
-    agent
-        .capabilities
-        .require(required)
-        .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })
+    capability_operation_result(agent.capabilities.require(required))
 }
