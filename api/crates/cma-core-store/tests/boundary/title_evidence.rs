@@ -91,3 +91,52 @@ fn ordered_source_points_must_witness_the_certified_turn() {
     other_turn[3] = TitleSourceRow::Completed(6);
     assert!(!indexed_title_source(start, &other_turn));
 }
+
+#[test]
+fn each_log_entry_is_read_as_its_own_row() {
+    use layer2_core::ids::AgentId;
+    use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentTranscriptRole};
+
+    let entry = |kind| AgentLogEntry {
+        agent_id: AgentId("agent".into()),
+        seq: 5,
+        appended_at: "2026-12-31T00:00:00Z".into(),
+        kind,
+    };
+    // The numbers are those of the samples. Every other kind witnesses nothing.
+    super::agent_log_events::assert_names(
+        |kind| match TitleSourceRow::from(&entry(kind.clone())) {
+            TitleSourceRow::Started(start) => format!("started {}", start.turn),
+            TitleSourceRow::Owner => "owner".into(),
+            TitleSourceRow::Agent => "agent".into(),
+            TitleSourceRow::Completed(turn) => format!("completed {turn}"),
+            TitleSourceRow::Other => "other".into(),
+        },
+        &[
+            ("TurnStarted", "started 11"),
+            ("OwnerMessage", "owner"),
+            ("AgentMessage", "agent"),
+            ("TurnCompleted", "completed 13"),
+        ],
+        "other",
+    );
+    // The entry has position 5 and starts Turn 8.
+    let started = entry(AgentLogKind::TurnStarted {
+        turn_sequence: 8,
+        model: Some("model".into()),
+        origin_key: Some("origin".into()),
+    });
+    let TitleSourceRow::Started(start) = TitleSourceRow::from(&started) else {
+        panic!("the entry starts a turn");
+    };
+    assert_eq!((start.turn, start.appended_at), (8, "2026-12-31T00:00:00Z"));
+    assert_eq!((start.origin, start.model), (Some("origin"), Some("model")));
+    assert!(matches!(
+        TitleMessage::from((9, &AgentTranscriptRole::Agent)),
+        TitleMessage::Agent(9)
+    ));
+    assert!(matches!(
+        TitleMessage::from((9, &AgentTranscriptRole::Owner)),
+        TitleMessage::Owner
+    ));
+}
