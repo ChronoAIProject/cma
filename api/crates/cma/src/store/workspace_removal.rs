@@ -18,17 +18,6 @@ pub(super) use workspace_directory_tombstones::{DirTombstone, IncarnationPath, T
 mod admission;
 pub(in crate::store) use admission::{apply_removal, prepare_removal, PreparedWorkspaceRemoval};
 
-pub(super) fn removal_tombstones(
-    workspace: &Workspace,
-    children: &RemovalChildren,
-) -> Result<Vec<IncarnationPath>, ApplyError> {
-    workspace_directory_tombstones::removal_tombstones(
-        workspace,
-        &children.agents,
-        children.worktrees.values(),
-    )
-}
-
 impl MongoSandboxStore {
     /// Record paths taken from victims whose exact lineage the caller fenced.
     /// The caller commits these together with local deletion and its obligations.

@@ -1,40 +1,34 @@
-//! Retry catalogue and snapshot workspace admissions with the same transaction.
-use super::*;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::workspace_removal::{apply_removal, TombstoneParent};
-use crate::store::workspaces::workspace_replacement_fields;
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence, GuardedWriteError, TransitionOutcome,
-};
+//! Check the numbered custody of a Workspace operation and settle its removal.
+
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::ScopedCandidate;
+use layer2_core::profiles::validate_workspace_name;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    store::SandboxStoreError,
+    SandboxEventKind, SandboxStatus, Workspace, WorkspaceStatus,
+};
+use layer2_core::{SandboxId, WorkspaceId};
 use mongodb::{
-    bson::Document,
-    options::{ReadConcern, WriteConcern},
+    bson::{doc, Bson, Document},
+    ClientSession,
 };
 
-mod effect_target;
-mod removal;
-mod removal_children;
-mod renewal;
-#[cfg(test)]
-pub(in crate::store) use effect_target::pin_effect_target_outcome;
-pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
-pub(in crate::store) use removal::stage_workspace_removal;
-pub(in crate::store) use removal_children::{
-    parse_removal_children, read_removal_children, RemovalChildren,
-};
-pub(in crate::store) use renewal::{
-    live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
-};
-#[cfg(test)]
-pub(in crate::store) use renewal::{renew_workspace_operation, NumberedRenewal};
+use crate::sandbox_storage::signed;
+use crate::work_claim_authority::workspace_claim;
+use crate::workspace_admission_retry::ApplyError;
+use crate::workspace_directory_tombstones::{removal_tombstones, IncarnationPath, TombstoneParent};
+use crate::workspace_numbered_renewal::live_workspace_operation_claim;
+use crate::workspace_removal_children::RemovalChildren;
+use crate::workspaces::{read_workspace, workspace_replacement_fields};
+use crate::CoreStore;
 
-pub(in crate::store) async fn admitted_candidate(
-    store: &MongoSandboxStore,
+pub async fn admitted_candidate(
+    store: &CoreStore,
     id: &WorkspaceId,
 ) -> Result<Option<ScopedCandidate<Workspace>>, SandboxStoreError> {
     let row = store
-        .workspaces
+        .workspace_rows()
         .find_one(doc! {"_id": id.as_str()})
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
@@ -59,7 +53,7 @@ pub(in crate::store) async fn admitted_candidate(
 }
 
 /// Validate present numbered Workspace custody before routing or orphan deferral.
-pub(in crate::store) fn workspace_operation_lease(
+pub fn workspace_operation_lease(
     raw: Option<&Bson>,
     expected_kind: MajorOpKind,
 ) -> Result<Option<&Document>, SandboxStoreError> {
@@ -87,15 +81,15 @@ pub(in crate::store) fn workspace_operation_lease(
     Ok(Some(lease))
 }
 
-pub(in crate::store) async fn operation(
-    store: &MongoSandboxStore,
+pub async fn workspace_operation(
+    store: &CoreStore,
     workspace: &Workspace,
 ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
     let acquired = workspace
         .operation_lease()
         .ok_or(SandboxStoreError::Conflict)?;
-    let work = crate::store::work_claim_authority::workspace_claim(workspace)?;
-    let row = store.workspaces.find_one(doc! {"$and": [
+    let work = workspace_claim(workspace)?;
+    let row = store.workspace_rows().find_one(doc! {"$and": [
         work,
         {
             "revision": signed(workspace.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
@@ -123,30 +117,42 @@ pub(in crate::store) async fn operation(
     Ok((active, originating_fence))
 }
 
-pub(in crate::store) async fn start_paused_settlement(
-    session: &mut mongodb::ClientSession,
-) -> Result<(), mongodb::error::Error> {
-    // The worker's prior parent binding is the live runtime that just stopped.
-    // apply_removal guards the original child custody and the freshly read
-    // Paused parent in this snapshot.
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
-        .write_concern(WriteConcern::majority())
-        .await?;
-    crate::store::transaction_barrier::open(session).await
+/// The three writes of a settled removal that the application lends.
+pub trait SettlementPort: Sync {
+    /// Remember the directories that the next start of the Sandbox deletes.
+    fn append_tombstones<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        parent: &'a TombstoneParent<'_>,
+        paths: &'a [IncarnationPath],
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    /// Replace the row that is still being removed under this fence.
+    fn write_removed<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        id: &'a str,
+        fence: u64,
+        fields: Document,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    fn append_event<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        sandbox: &'a SandboxId,
+        at: String,
+        kind: SandboxEventKind,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
 }
 
-pub(in crate::store) async fn settle_paused_workspace_removal(
-    store: &MongoSandboxStore,
-    tx: &mut mongodb::ClientSession,
+pub async fn settle_paused_workspace_removal<P: SettlementPort>(
+    tx: &mut ClientSession,
+    port: &P,
     workspace: Workspace,
     lease: &ActiveOpLease,
     parent: &TombstoneParent<'_>,
     children: &RemovalChildren,
     at: &str,
 ) -> Result<Workspace, ApplyError> {
-    if parent.sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
+    if parent.sandbox.status != SandboxStatus::Paused
         || parent.sandbox.runtime.is_some()
         || workspace.sandbox_id != parent.sandbox.id
         || workspace.owner != parent.sandbox.owner
@@ -155,21 +161,21 @@ pub(in crate::store) async fn settle_paused_workspace_removal(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    if layer2_core::profiles::validate_workspace_name(&workspace.name).is_err()
+    if validate_workspace_name(&workspace.name).is_err()
         || workspace.path != format!("/home/cma/{}", workspace.name)
     {
         return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
             "Workspace directory does not match its admitted name".into(),
         )));
     }
-    let paths = crate::store::workspace_removal::removal_tombstones(&workspace, children)?;
-    store.append_dir_tombstones(tx, parent, &paths).await?;
-    settle_workspace_removal(store, tx, workspace, lease, at).await
+    let paths = removal_tombstones(&workspace, &children.agents, children.worktrees.values())?;
+    port.append_tombstones(tx, parent, &paths).await?;
+    settle_workspace_removal(tx, port, workspace, lease, at).await
 }
 
-pub(in crate::store) async fn settle_workspace_removal(
-    store: &MongoSandboxStore,
-    tx: &mut mongodb::ClientSession,
+pub async fn settle_workspace_removal<P: SettlementPort>(
+    tx: &mut ClientSession,
+    port: &P,
     mut workspace: Workspace,
     lease: &ActiveOpLease,
     at: &str,
@@ -184,26 +190,9 @@ pub(in crate::store) async fn settle_workspace_removal(
         .transition(WorkspaceStatus::Removed, at.to_owned(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
-    let outcome = transition_with_fence(
-        &store.workspaces,
-        tx,
-        workspace.id.as_str(),
-        lease.op_fence,
-        "removing",
-        doc! {"$set": fields},
-    )
-    .await
-    .map_err(|error| match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(detail) => {
-            ApplyError::Domain(SandboxStoreError::Corrupt(detail))
-        }
-    })?;
-    if outcome != TransitionOutcome::Applied {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    append_in_transaction(
-        store,
+    port.write_removed(tx, workspace.id.as_str(), lease.op_fence, fields)
+        .await?;
+    port.append_event(
         tx,
         &workspace.sandbox_id,
         at.to_owned(),
@@ -215,7 +204,7 @@ pub(in crate::store) async fn settle_workspace_removal(
     Ok(workspace)
 }
 
-pub(in crate::store) fn initial_workspace_lease(
+pub fn initial_workspace_lease(
     workspace: &Workspace,
     at: &str,
 ) -> Result<ActiveOpLease, ApplyError> {
@@ -240,171 +229,7 @@ pub(in crate::store) fn initial_workspace_lease(
     Ok(lease)
 }
 
-pub(in crate::store) fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
+pub fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
     mongodb::bson::serialize_to_bson(lease)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-}
-
-pub(super) async fn reconcile_workspace_admission(
-    store: &MongoSandboxStore,
-    expected: &Workspace,
-    lease: &ActiveOpLease,
-) -> Result<bool, SandboxStoreError> {
-    let row = store
-        .workspaces
-        .find_one(doc! {
-            "_id": expected.id.as_str(),
-            "op_lease": lease_bson(lease)?,
-        })
-        .read_concern(mongodb::options::ReadConcern::majority())
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let actual = row.as_ref().map(read_workspace).transpose()?;
-    Ok(actual.as_ref() == Some(expected))
-}
-
-impl MongoSandboxStore {
-    pub(super) async fn commit_workspace_admission(
-        &self,
-        admission: WorkspaceAdmission,
-        catalogue: bool,
-        lifecycle: Option<(&str, &str)>,
-    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        validate_fresh(&admission.workspace, admission.kind)?;
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            retry_delay(attempt).await;
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let receipt =
-                match apply_admission(self, &admission, catalogue, lifecycle, &mut session).await {
-                    Ok(receipt) => receipt,
-                    Err(ApplyError::Domain(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                        if is_transient(&error) =>
-                    {
-                        let _ = session.abort_guarded().await;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(ApplyError::Retry(error)) => {
-                        let _ = session.abort_guarded().await;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(SandboxStoreError::Unavailable(error.to_string()));
-                    }
-                };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(receipt.committed_result(self)),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    return if reconcile_admission(self, &receipt).await? {
-                        Ok(receipt.committed_result(self))
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "workspace admission commit remained unknown: {error}"
-                        )))
-                    };
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(exhausted("workspace admission", last_transient))
-    }
-    pub(in crate::store) async fn commit_workspace_removal(
-        &self,
-        id: &WorkspaceId,
-        owner: &SubjectId,
-        now: String,
-        claimed: Option<&Workspace>,
-    ) -> Result<Workspace, SandboxStoreError> {
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            retry_delay(attempt).await;
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            let opened = if claimed.is_some() {
-                TransactionScope::start_workspace_offline_removal(&mut session).await
-            } else {
-                TransactionScope::start(&mut session).await
-            };
-            let scope = match opened {
-                Ok(scope) => scope,
-                Err(error) if is_transient(&error) => {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-            };
-            let workspace = match apply_removal(self, id, owner, &now, claimed, scope).await {
-                Ok(workspace) => workspace,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                    if is_transient(&error) =>
-                {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Retry(error)) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    if claimed.is_none() && workspace.status == WorkspaceStatus::Removing {
-                        self.notify_workspace_admitted(&workspace.sandbox_id);
-                    }
-                    return Ok(workspace);
-                }
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    return if reconcile_workspace(self, &workspace).await? {
-                        if claimed.is_none() && workspace.status == WorkspaceStatus::Removing {
-                            self.notify_workspace_admitted(&workspace.sandbox_id);
-                        }
-                        Ok(workspace)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "workspace removal admission commit remained unknown: {error}"
-                        )))
-                    };
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(exhausted("workspace removal admission", last_transient))
-    }
 }

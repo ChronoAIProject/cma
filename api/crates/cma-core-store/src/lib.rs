@@ -91,6 +91,7 @@ pub mod workspace_admission_retry;
 pub mod workspace_directory_tombstones;
 pub mod workspace_effect_target;
 pub mod workspace_numbered_renewal;
+pub mod workspace_operation_custody;
 pub mod workspace_orphan_deferral;
 pub mod workspace_prepare_recovery;
 pub mod workspace_publication_save;

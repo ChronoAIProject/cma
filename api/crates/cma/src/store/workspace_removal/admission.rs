@@ -44,7 +44,7 @@ impl RemovalPort for MongoSandboxStore {
         now: &'a str,
     ) -> BoxFuture<'a, Result<Workspace, ApplyError>> {
         Box::pin(settle_workspace_removal(
-            self, session, workspace, lease, now,
+            session, self, workspace, lease, now,
         ))
     }
 }
@@ -105,8 +105,8 @@ pub(in crate::store) async fn apply_removal(
             (session, children)
         };
     settle_paused_workspace_removal(
-        store,
         session,
+        store,
         workspace,
         &prepared.lease,
         &TombstoneParent {

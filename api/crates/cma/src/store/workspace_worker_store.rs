@@ -1,5 +1,6 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use cma_core_store::workspace_operation_custody;
 use cma_core_store::workspace_worker_store::due_page::{self, DueKey, DueWorkPage, EmptyDiscovery};
 use futures_util::{future::BoxFuture, TryStreamExt as _};
 use layer2_core::agent_ownership::{
@@ -61,7 +62,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         &self,
         workspace: &Workspace,
     ) -> Result<(layer2_core::sandbox::lifecycle::ActiveOpLease, u64), SandboxStoreError> {
-        super::workspace_admission::commit::operation(self, workspace).await
+        workspace_operation_custody::workspace_operation(self.core(), workspace).await
     }
 
     async fn settle_offline_workspace_work(
@@ -276,7 +277,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Workspace>, SandboxStoreError> {
         let Some(candidate) =
-            super::workspace_admission::commit::admitted_candidate(self, id).await?
+            workspace_operation_custody::admitted_candidate(self.core(), id).await?
         else {
             // Keep orphan maintenance separate from acquisition of effect custody.
             if !WorkAuthority::active() {
