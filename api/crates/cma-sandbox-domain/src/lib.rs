@@ -15,6 +15,7 @@ pub mod command_parent;
 pub mod connection_scope;
 mod error;
 mod execution_phase;
+pub mod first_message_shape;
 pub mod home_backup;
 pub mod lease;
 pub mod pause;

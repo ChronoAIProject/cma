@@ -1,0 +1,6 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -54,3 +54,2 @@
+         && valid_first_message_shape(record)
+-        && record.attempt == 0
+         && record.recovery_generation == 0

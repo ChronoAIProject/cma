@@ -56,22 +56,6 @@ impl FirstMessageRecord {
         self.validate()
     }
 
-    pub(super) fn unattempted_startup_failure(&self) -> bool {
-        self.unattempted()
-            && self.failure.as_ref().is_some_and(|failure| {
-                matches!(
-                    failure.code.as_str(),
-                    "agent_startup_failed"
-                        | "owner_budget_exhausted"
-                        | "turn_budget_exhausted"
-                        | "budget_unavailable"
-                        | "platform_budget_exhausted"
-                        | "session_capacity_unavailable"
-                ) && !failure.retryable
-                    && self.failed_at.as_ref() == Some(&failure.occurred_at)
-            })
-    }
-
     fn unattempted(&self) -> bool {
         self.attempt == 0
             && self.recovery_generation == 0
