@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -664,4 +664,4 @@
+         QueuePoll::Withdrawal,
++        QueuePoll::Permit,
+         QueuePoll::Deadline,
+-        QueuePoll::Permit,
+     ]

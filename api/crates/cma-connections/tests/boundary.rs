@@ -611,3 +611,33 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
         assert_eq!(broker.descriptions.load(Ordering::SeqCst), descriptions);
     }
 }
+
+#[tokio::test]
+async fn saturated_subscription_revision_matches_the_compiler_overflow_policy() {
+    const INTENT: &str = "00000000-0000-4000-8000-000000000001";
+    let (subscriptions, store, owner) = subscription();
+    store.0.lock().unwrap().revision = u64::MAX;
+    let original = std::panic::catch_unwind(|| std::hint::black_box(u64::MAX) + 1);
+    let cancelled = tokio::spawn(async move { subscriptions.cancel(&owner, INTENT).await }).await;
+
+    match original {
+        Ok(next) => {
+            assert_eq!(cancelled.unwrap(), Ok(()));
+            assert_eq!(store.0.lock().unwrap().revision, next);
+        }
+        Err(_) => {
+            assert!(cancelled.unwrap_err().is_panic());
+            assert_eq!(store.0.lock().unwrap().revision, u64::MAX);
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_subscription_cache_refuses_refresh_before_a_store_write() {
+    let (subscriptions, store, owner) = subscription();
+    assert!(matches!(
+        subscriptions.tokens(&owner, false, None).await,
+        Err(SubscriptionError::SignInRequired)
+    ));
+    assert_eq!(store.0.lock().unwrap().revision, 1);
+}
