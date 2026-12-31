@@ -43,4 +43,16 @@ pub open spec fn requested_model_admission_rule(
     result == if allowed { Ok(()) } else { Err(BudgetError::InvalidPolicy) }
 }
 
+pub open spec fn request_model_wire_fields_rule(
+    policy: &RequestModelPolicy, fields: (&str, u64),
+) -> bool {
+    fields.0@ == policy.model@ && fields.1 == policy.input_overhead_tokens
+}
+
+pub open spec fn request_model_from_wire_fields_rule(
+    model: &String, overhead: u64, policy: &RequestModelPolicy,
+) -> bool {
+    policy.model@ == model@ && policy.input_overhead_tokens == overhead
+}
+
 }

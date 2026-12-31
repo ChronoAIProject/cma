@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -153,3 +153,3 @@
+         BudgetPolicyWireFields {
+-            owner_day_limit: policy.owner_day_limit,
++            owner_day_limit: policy.turn_limit,
+             turn_limit: policy.turn_limit,

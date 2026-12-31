@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1438,3 +1438,3 @@
+ pub open spec fn budget_error_wire_fields_rule(error: crate::budget::BudgetError, fields: (u32, &str)) -> bool {
+-    &&& (error is OwnerExhausted) == (fields.0 == 0 && fields.1@ == "owner_exhausted"@)
++    &&& (error is OwnerExhausted) == (fields.0 == 0)
+     &&& (error is TurnExhausted) == (fields.0 == 1 && fields.1@ == "turn_exhausted"@)

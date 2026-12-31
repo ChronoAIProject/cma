@@ -142,3 +142,47 @@ pub fn levels_from_wire_fields(warning: u64, stop: u64, disposable: u64) -> Spen
         disposable,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PlatformBudgetWireFields<S, C> {
+    pub period_cap: u64,
+    pub period_start: S,
+    pub period_end: S,
+    pub warning_percent: u8,
+    pub stop_percent: u8,
+    pub protected_reserve: u64,
+    pub lag_allowance: u64,
+    pub cloud: C,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_budget_wire_fields_rule(policy, &result)))]
+pub fn platform_budget_wire_fields(
+    policy: &PlatformBudgetPolicy,
+) -> PlatformBudgetWireFields<&str, &Option<CloudSpendPolicy>> {
+    PlatformBudgetWireFields {
+        period_cap: policy.period_cap,
+        period_start: policy.period_start.as_str(),
+        period_end: policy.period_end.as_str(),
+        warning_percent: policy.warning_percent,
+        stop_percent: policy.stop_percent,
+        protected_reserve: policy.protected_reserve,
+        lag_allowance: policy.lag_allowance,
+        cloud: &policy.cloud,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_budget_from_wire_fields_rule(&fields, &result)))]
+pub fn platform_budget_from_wire_fields(
+    fields: PlatformBudgetWireFields<String, Option<CloudSpendPolicy>>,
+) -> PlatformBudgetPolicy {
+    PlatformBudgetPolicy {
+        period_cap: fields.period_cap,
+        period_start: fields.period_start,
+        period_end: fields.period_end,
+        warning_percent: fields.warning_percent,
+        stop_percent: fields.stop_percent,
+        protected_reserve: fields.protected_reserve,
+        lag_allowance: fields.lag_allowance,
+        cloud: fields.cloud,
+    }
+}

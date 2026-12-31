@@ -146,4 +146,81 @@ pub fn check_levels_from_wire_fields(warning: u64, stop: u64, disposable: u64) {
     assert(literal.warning == 14 && literal.stop == 32 && literal.disposable == 58);
 }
 
+pub fn check_owner_budget_wire_fields(policy: &cma_platform::budget::BudgetPolicy) {
+    use cma_platform::budget::values::{owner_budget_from_wire_fields, owner_budget_wire_fields, BudgetPolicyWireFields};
+    let original = owner_budget_wire_fields(policy);
+    assert(original.owner_day_limit == policy.owner_day_limit); // checks budget::values::owner_budget_wire_fields_rule as owner_budget_wire_encode with shared_budget::check_owner_budget_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    assert(original.day_timezone@ == policy.day_timezone@ && original.turn_limit == policy.turn_limit);
+    let example = owner_budget_from_wire_fields(BudgetPolicyWireFields {
+        owner_day_limit: 100,
+        turn_limit: 110,
+        max_calls_per_turn: 120,
+        day_timezone: "UTC".to_owned(),
+        input_token_units: 140,
+        output_token_units: 150,
+        max_unobserved_units: 160,
+        usage_timeout_seconds: 170,
+    });
+    let encoded = owner_budget_wire_fields(&example);
+    assert(encoded.owner_day_limit == 100 && encoded.turn_limit == 110);
+}
+
+pub fn check_owner_budget_from_wire_fields(owner: u64, turn: u64, zone: String) {
+    use cma_platform::budget::values::{owner_budget_from_wire_fields, BudgetPolicyWireFields};
+    let policy = owner_budget_from_wire_fields(BudgetPolicyWireFields {
+        owner_day_limit: owner,
+        turn_limit: turn,
+        max_calls_per_turn: 3,
+        day_timezone: zone,
+        input_token_units: 4,
+        output_token_units: 5,
+        max_unobserved_units: 6,
+        usage_timeout_seconds: 7,
+    });
+    assert(policy.owner_day_limit == owner); // checks budget::values::owner_budget_from_wire_fields_rule as owner_budget_wire_decode with shared_budget::check_owner_budget_from_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    assert(policy.turn_limit == turn && policy.max_unobserved_units == 6);
+    assert(policy.input_token_units == 4 && policy.output_token_units == 5 && policy.usage_timeout_seconds == 7);
+}
+
+pub fn check_platform_budget_wire_fields(policy: &cma_platform::budget::PlatformBudgetPolicy) {
+    use cma_platform::budget::platform::platform_budget_wire_fields;
+    let wire = platform_budget_wire_fields(policy);
+    assert(wire.protected_reserve == policy.protected_reserve); // checks budget::platform::platform_budget_wire_fields_rule as platform_budget_wire_encode with shared_budget::check_platform_budget_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    assert(wire.period_end@ == policy.period_end@ && wire.period_start@ == policy.period_start@);
+    assert(wire.cloud == &policy.cloud && wire.period_cap == policy.period_cap);
+    assert(wire.warning_percent == policy.warning_percent && wire.stop_percent == policy.stop_percent);
+}
+
+pub fn check_platform_budget_from_wire_fields(reserve: u64, lag: u64) {
+    use cma_platform::budget::platform::{platform_budget_from_wire_fields, PlatformBudgetWireFields};
+    let policy = platform_budget_from_wire_fields(PlatformBudgetWireFields {
+        period_cap: 101,
+        period_start: "2026-01-01T00:00:00Z".to_owned(),
+        period_end: "2026-02-01T00:00:00Z".to_owned(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: reserve,
+        lag_allowance: lag,
+        cloud: None,
+    });
+    assert(policy.protected_reserve == reserve); // checks budget::platform::platform_budget_from_wire_fields_rule as platform_budget_wire_decode with shared_budget::check_platform_budget_from_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    assert(policy.lag_allowance == lag && policy.cloud is None);
+    assert(policy.period_cap == 101 && policy.warning_percent == 80 && policy.stop_percent == 90);
+}
+
+pub fn check_request_model_wire_fields(policy: &cma_platform::budget::RequestModelPolicy) {
+    use cma_platform::budget::request_model::request_model_wire_fields;
+    let wire = request_model_wire_fields(policy);
+    assert(wire.1 == policy.input_overhead_tokens); // checks budget::request_model::request_model_wire_fields_rule as request_model_wire_encode with shared_budget::check_request_model_wire_fields in request_model_wire_preserves_exact_spelling_and_overhead
+    assert(wire.0@ == policy.model@);
+}
+
+pub fn check_request_model_from_wire_fields(model: String, overhead: u64) {
+    use cma_platform::budget::request_model::request_model_from_wire_fields;
+    let ghost name = model@;
+    let policy = request_model_from_wire_fields(model, overhead);
+    assert(policy.input_overhead_tokens == overhead); // checks budget::request_model::request_model_from_wire_fields_rule as request_model_wire_decode with shared_budget::check_request_model_from_wire_fields in request_model_wire_preserves_exact_spelling_and_overhead
+    assert(policy.model@ == name);
+}
+
 }

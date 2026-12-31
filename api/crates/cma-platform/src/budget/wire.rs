@@ -4,9 +4,14 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::values::{
+    owner_budget_from_wire_fields, owner_budget_wire_fields, BudgetPolicyWireFields,
+};
+
 use super::{
     platform::{
         cloud_from_wire_fields, cloud_wire_fields, levels_from_wire_fields, levels_wire_fields,
+        platform_budget_from_wire_fields, platform_budget_wire_fields, PlatformBudgetWireFields,
     },
     BudgetError, BudgetPolicy, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels,
 };
@@ -25,27 +30,28 @@ struct BudgetPolicyWire<'a> {
 }
 
 impl Serialize for BudgetPolicy {
-    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
+    // formal: core — Serialize precisely the proved owner budget fields. | budget::values::owner_budget_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let fields = owner_budget_wire_fields(self);
         BudgetPolicyWire {
-            owner_day_limit: self.owner_day_limit,
-            turn_limit: self.turn_limit,
-            max_calls_per_turn: self.max_calls_per_turn,
-            day_timezone: Cow::Borrowed(&self.day_timezone),
-            input_token_units: self.input_token_units,
-            output_token_units: self.output_token_units,
-            max_unobserved_units: self.max_unobserved_units,
-            usage_timeout_seconds: self.usage_timeout_seconds,
+            owner_day_limit: fields.owner_day_limit,
+            turn_limit: fields.turn_limit,
+            max_calls_per_turn: fields.max_calls_per_turn,
+            day_timezone: Cow::Borrowed(fields.day_timezone),
+            input_token_units: fields.input_token_units,
+            output_token_units: fields.output_token_units,
+            max_unobserved_units: fields.max_unobserved_units,
+            usage_timeout_seconds: fields.usage_timeout_seconds,
         }
         .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for BudgetPolicy {
-    // Open proof — Prove the field-by-field projection from the Serde decoder result.
+    // formal: core — Apply the owner budget field rule to the original Serde record. | budget::values::owner_budget_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = BudgetPolicyWire::deserialize(deserializer)?;
-        Ok(Self {
+        Ok(owner_budget_from_wire_fields(BudgetPolicyWireFields {
             owner_day_limit: wire.owner_day_limit,
             turn_limit: wire.turn_limit,
             max_calls_per_turn: wire.max_calls_per_turn,
@@ -54,7 +60,7 @@ impl<'de> Deserialize<'de> for BudgetPolicy {
             output_token_units: wire.output_token_units,
             max_unobserved_units: wire.max_unobserved_units,
             usage_timeout_seconds: wire.usage_timeout_seconds,
-        })
+        }))
     }
 }
 
@@ -73,27 +79,28 @@ struct PlatformBudgetPolicyWire<'a> {
 }
 
 impl Serialize for PlatformBudgetPolicy {
-    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
+    // formal: core — Pass the proved platform budget fields to the original Serde writer. | budget::platform::platform_budget_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let fields = platform_budget_wire_fields(self);
         PlatformBudgetPolicyWire {
-            period_cap: self.period_cap,
-            period_start: Cow::Borrowed(&self.period_start),
-            period_end: Cow::Borrowed(&self.period_end),
-            warning_percent: self.warning_percent,
-            stop_percent: self.stop_percent,
-            protected_reserve: self.protected_reserve,
-            lag_allowance: self.lag_allowance,
-            cloud: self.cloud.clone(),
+            period_cap: fields.period_cap,
+            period_start: Cow::Borrowed(fields.period_start),
+            period_end: Cow::Borrowed(fields.period_end),
+            warning_percent: fields.warning_percent,
+            stop_percent: fields.stop_percent,
+            protected_reserve: fields.protected_reserve,
+            lag_allowance: fields.lag_allowance,
+            cloud: fields.cloud.clone(),
         }
         .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for PlatformBudgetPolicy {
-    // Open proof — Prove the field-by-field projection from the Serde decoder result.
+    // formal: core — Reconstruct the platform budget from the original Serde reader's fields. | budget::platform::platform_budget_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = PlatformBudgetPolicyWire::deserialize(deserializer)?;
-        Ok(Self {
+        Ok(platform_budget_from_wire_fields(PlatformBudgetWireFields {
             period_cap: wire.period_cap,
             period_start: wire.period_start.into_owned(),
             period_end: wire.period_end.into_owned(),
@@ -102,7 +109,7 @@ impl<'de> Deserialize<'de> for PlatformBudgetPolicy {
             protected_reserve: wire.protected_reserve,
             lag_allowance: wire.lag_allowance,
             cloud: wire.cloud,
-        })
+        }))
     }
 }
 
@@ -169,39 +176,30 @@ impl<'de> Deserialize<'de> for SpendLevels {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename = "BudgetError", rename_all = "snake_case")]
+#[repr(u32)]
 enum BudgetErrorWire {
-    OwnerExhausted,
-    TurnExhausted,
-    Unavailable,
-    InvalidPolicy,
-    PlatformExhausted,
+    OwnerExhausted = 0,
+    TurnExhausted = 1,
+    Unavailable = 2,
+    InvalidPolicy = 3,
+    PlatformExhausted = 4,
 }
 
 impl Serialize for BudgetError {
-    // Open proof — Prove the enum-to-wire tag map before Serde serialization.
+    // formal: core — Write the original Serde unit variant from its proved name and ordinal. | rules::budget_error_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let wire = match self {
-            Self::OwnerExhausted => BudgetErrorWire::OwnerExhausted,
-            Self::TurnExhausted => BudgetErrorWire::TurnExhausted,
-            Self::Unavailable => BudgetErrorWire::Unavailable,
-            Self::InvalidPolicy => BudgetErrorWire::InvalidPolicy,
-            Self::PlatformExhausted => BudgetErrorWire::PlatformExhausted,
-        };
-        wire.serialize(serializer)
+        let (index, name) = crate::rules::budget_error_wire_fields(*self);
+        serializer.serialize_unit_variant("BudgetError", index, name)
     }
 }
 
 impl<'de> Deserialize<'de> for BudgetError {
-    // Open proof — Prove the wire-to-enum tag map after Serde deserialization.
+    // formal: core — Apply the proved variant map to the ordinal of the original Serde result. | rules::budget_error_from_wire_index
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match BudgetErrorWire::deserialize(deserializer)? {
-            BudgetErrorWire::OwnerExhausted => Self::OwnerExhausted,
-            BudgetErrorWire::TurnExhausted => Self::TurnExhausted,
-            BudgetErrorWire::Unavailable => Self::Unavailable,
-            BudgetErrorWire::InvalidPolicy => Self::InvalidPolicy,
-            BudgetErrorWire::PlatformExhausted => Self::PlatformExhausted,
-        })
+        let wire = BudgetErrorWire::deserialize(deserializer)?;
+        crate::rules::budget_error_from_wire_index(wire as u32)
+            .ok_or_else(|| serde::de::Error::custom("unknown budget error variant"))
     }
 }

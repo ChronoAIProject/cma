@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2681,3 +2681,3 @@
+     match error {
+-        OwnerExhausted => (0, "owner_exhausted"),
++        OwnerExhausted => (0, "turn_exhausted"),
+         TurnExhausted => (1, "turn_exhausted"),

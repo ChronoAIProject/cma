@@ -1,0 +1,7 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -167,3 +167,3 @@
+         stop_percent: policy.stop_percent,
+-        protected_reserve: policy.protected_reserve,
++        protected_reserve: policy.lag_allowance,
+         lag_allowance: policy.lag_allowance,

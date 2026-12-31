@@ -1,0 +1,7 @@
+--- a/src/budget/request_model_spec.rs
++++ b/src/budget/request_model_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    fields.0@ == policy.model@ && fields.1 == policy.input_overhead_tokens
++    fields.0@ == policy.model@
+ }

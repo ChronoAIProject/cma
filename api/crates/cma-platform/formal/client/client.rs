@@ -2313,4 +2313,40 @@ pub fn check_admitted_budget_quote(first: cma_platform::budget::BudgetError) {
     assert(accepted == Ok(()) && absent == Err(BudgetError::InvalidPolicy));
 }
 
+pub fn check_budget_error_wire_fields() {
+    use cma_platform::budget::BudgetError::*;
+    proof {
+        reveal_strlit("owner_exhausted");
+        reveal_strlit("turn_exhausted");
+        reveal_strlit("unavailable");
+        reveal_strlit("invalid_policy");
+        reveal_strlit("platform_exhausted");
+    }
+    let owner = budget_error_wire_fields(OwnerExhausted);
+    assert(owner.0 == 0 && owner.1@ == "owner_exhausted"@); // checks budget_error_wire_fields_rule with check_budget_error_wire_fields in budget_error_serialization_preserves_the_five_distinct_tags
+    let turn = budget_error_wire_fields(TurnExhausted);
+    let unavailable = budget_error_wire_fields(Unavailable);
+    let invalid = budget_error_wire_fields(InvalidPolicy);
+    let platform = budget_error_wire_fields(PlatformExhausted);
+    assert(turn.0 == 1 && turn.1@ == "turn_exhausted"@);
+    assert(unavailable.0 == 2 && unavailable.1@ == "unavailable"@);
+    assert(invalid.0 == 3 && invalid.1@ == "invalid_policy"@);
+    assert(platform.0 == 4 && platform.1@ == "platform_exhausted"@);
+}
+
+pub fn check_budget_error_from_wire_index(index: u32) {
+    use cma_platform::budget::BudgetError::*;
+    let absent = budget_error_from_wire_index(index);
+    assert(index > 4 ==> absent is None); // checks budget_error_from_wire_index_rule with check_budget_error_from_wire_index in budget_error_serialization_preserves_the_five_distinct_tags
+    let owner = budget_error_from_wire_index(0);
+    let turn = budget_error_from_wire_index(1);
+    let unavailable = budget_error_from_wire_index(2);
+    let invalid = budget_error_from_wire_index(3);
+    let platform = budget_error_from_wire_index(4);
+    let outside = budget_error_from_wire_index(5);
+    assert(owner == Some(OwnerExhausted) && turn == Some(TurnExhausted));
+    assert(unavailable == Some(Unavailable) && invalid == Some(InvalidPolicy));
+    assert(platform == Some(PlatformExhausted) && outside is None);
+}
+
 }

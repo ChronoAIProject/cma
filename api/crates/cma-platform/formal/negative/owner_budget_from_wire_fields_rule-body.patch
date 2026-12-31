@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -167,3 +167,3 @@
+         BudgetPolicy {
+-            owner_day_limit: fields.owner_day_limit,
++            owner_day_limit: fields.turn_limit,
+             turn_limit: fields.turn_limit,

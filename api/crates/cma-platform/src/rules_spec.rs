@@ -1435,4 +1435,21 @@ pub open spec fn admitted_budget_quote_rule(
     &&& (model == Ok(()) && owner is None ==> result == Err(crate::budget::BudgetError::InvalidPolicy))
 }
 
+pub open spec fn budget_error_wire_fields_rule(error: crate::budget::BudgetError, fields: (u32, &str)) -> bool {
+    &&& (error is OwnerExhausted) == (fields.0 == 0 && fields.1@ == "owner_exhausted"@)
+    &&& (error is TurnExhausted) == (fields.0 == 1 && fields.1@ == "turn_exhausted"@)
+    &&& (error is Unavailable) == (fields.0 == 2 && fields.1@ == "unavailable"@)
+    &&& (error is InvalidPolicy) == (fields.0 == 3 && fields.1@ == "invalid_policy"@)
+    &&& (error is PlatformExhausted) == (fields.0 == 4 && fields.1@ == "platform_exhausted"@)
+}
+
+pub open spec fn budget_error_from_wire_index_rule(index: u32, result: Option<crate::budget::BudgetError>) -> bool {
+    &&& (result == Some(crate::budget::BudgetError::OwnerExhausted)) == (index == 0)
+    &&& (result == Some(crate::budget::BudgetError::TurnExhausted)) == (index == 1)
+    &&& (result == Some(crate::budget::BudgetError::Unavailable)) == (index == 2)
+    &&& (result == Some(crate::budget::BudgetError::InvalidPolicy)) == (index == 3)
+    &&& (result == Some(crate::budget::BudgetError::PlatformExhausted)) == (index == 4)
+    &&& (result is None) == (index > 4)
+}
+
 }

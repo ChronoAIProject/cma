@@ -1935,3 +1935,35 @@ fn accounting_calendar_respects_local_midnight_and_epoch() {
         assert!(budget.day(reset).unwrap() > budget.day(now).unwrap());
     }
 }
+
+#[test]
+fn budget_error_serialization_preserves_the_five_distinct_tags() {
+    use cma_platform::budget::BudgetError::{self, *};
+
+    for (error, stored) in [
+        (OwnerExhausted, "\"owner_exhausted\""),
+        (TurnExhausted, "\"turn_exhausted\""),
+        (Unavailable, "\"unavailable\""),
+        (InvalidPolicy, "\"invalid_policy\""),
+        (PlatformExhausted, "\"platform_exhausted\""),
+    ] {
+        assert_eq!(serde_json::to_string(&error).unwrap(), stored);
+        assert_eq!(serde_json::from_str::<BudgetError>(stored).unwrap(), error);
+    }
+    assert!(serde_json::from_str::<BudgetError>("\"budget_unavailable\"").is_err());
+}
+
+#[test]
+fn request_model_wire_preserves_exact_spelling_and_overhead() {
+    use cma_platform::budget::RequestModelPolicy;
+
+    let json = r#"{"model":"Example α","input_overhead_tokens":1024}"#;
+    let model: RequestModelPolicy = serde_json::from_str(json).unwrap();
+    assert_eq!(model.model, "Example α");
+    assert_eq!(model.input_overhead_tokens, 1024);
+    assert_eq!(serde_json::to_string(&model).unwrap(), json);
+    assert!(serde_json::from_str::<RequestModelPolicy>(
+        r#"{"model":"Example α","input_overhead_tokens":1024,"extra":true}"#
+    )
+    .is_err());
+}

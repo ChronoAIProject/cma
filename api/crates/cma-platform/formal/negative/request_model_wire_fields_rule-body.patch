@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -144,3 +144,3 @@
+ pub fn request_model_wire_fields(policy: &RequestModelPolicy) -> (&str, u64) {
+-    (policy.model.as_str(), policy.input_overhead_tokens)
++    (policy.model.as_str(), 0)
+ }

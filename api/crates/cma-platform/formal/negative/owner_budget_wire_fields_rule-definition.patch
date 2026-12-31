@@ -1,0 +1,7 @@
+--- a/src/budget/values_spec.rs
++++ b/src/budget/values_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn owner_budget_wire_fields_rule(policy: &BudgetPolicy, fields: &BudgetPolicyWireFields<&str>) -> bool {
+-    &&& fields.owner_day_limit == policy.owner_day_limit
++    &&& true
+     &&& fields.turn_limit == policy.turn_limit

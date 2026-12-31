@@ -87,4 +87,30 @@ pub open spec fn levels_from_wire_fields_rule(warning: u64, stop: u64, disposabl
     levels.warning == warning && levels.stop == stop && levels.disposable == disposable
 }
 
+pub open spec fn platform_budget_wire_fields_rule(
+    policy: &PlatformBudgetPolicy, fields: &PlatformBudgetWireFields<&str, &Option<CloudSpendPolicy>>,
+) -> bool {
+    &&& fields.period_cap == policy.period_cap
+    &&& fields.period_start@ == policy.period_start@
+    &&& fields.period_end@ == policy.period_end@
+    &&& fields.warning_percent == policy.warning_percent
+    &&& fields.stop_percent == policy.stop_percent
+    &&& fields.protected_reserve == policy.protected_reserve
+    &&& fields.lag_allowance == policy.lag_allowance
+    &&& fields.cloud == &policy.cloud
+}
+
+pub open spec fn platform_budget_from_wire_fields_rule(
+    fields: &PlatformBudgetWireFields<String, Option<CloudSpendPolicy>>, policy: &PlatformBudgetPolicy,
+) -> bool {
+    &&& fields.period_cap == policy.period_cap
+    &&& fields.period_start@ == policy.period_start@
+    &&& fields.period_end@ == policy.period_end@
+    &&& fields.warning_percent == policy.warning_percent
+    &&& fields.stop_percent == policy.stop_percent
+    &&& fields.protected_reserve == policy.protected_reserve
+    &&& fields.lag_allowance == policy.lag_allowance
+    &&& fields.cloud == policy.cloud
+}
+
 }

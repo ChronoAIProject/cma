@@ -1,0 +1,7 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -183,3 +183,3 @@
+         stop_percent: fields.stop_percent,
+-        protected_reserve: fields.protected_reserve,
++        protected_reserve: fields.lag_allowance,
+         lag_allowance: fields.lag_allowance,

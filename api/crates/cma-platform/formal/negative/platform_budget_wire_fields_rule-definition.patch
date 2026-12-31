@@ -1,0 +1,7 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -97,3 +97,3 @@
+     &&& fields.stop_percent == policy.stop_percent
+-    &&& fields.protected_reserve == policy.protected_reserve
++    &&& true
+     &&& fields.lag_allowance == policy.lag_allowance

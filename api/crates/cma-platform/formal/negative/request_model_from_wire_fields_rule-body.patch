@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -154,3 +154,3 @@
+         model,
+-        input_overhead_tokens,
++        input_overhead_tokens: 0,
+     }

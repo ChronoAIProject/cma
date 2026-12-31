@@ -24,22 +24,25 @@ struct RequestModelPolicyWire<'a> {
 }
 
 impl Serialize for RequestModelPolicy {
+    // formal: core — Write the proved model spelling and overhead through the existing Serde record. | budget::request_model::request_model_wire_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (model, input_overhead_tokens) = request_model_wire_fields(self);
         RequestModelPolicyWire {
-            model: Cow::Borrowed(&self.model),
-            input_overhead_tokens: self.input_overhead_tokens,
+            model: Cow::Borrowed(model),
+            input_overhead_tokens,
         }
         .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for RequestModelPolicy {
+    // formal: core — Rebuild the policy from the original Serde reader's model and overhead. | budget::request_model::request_model_from_wire_fields
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = RequestModelPolicyWire::deserialize(deserializer)?;
-        Ok(Self {
-            model: wire.model.into_owned(),
-            input_overhead_tokens: wire.input_overhead_tokens,
-        })
+        Ok(request_model_from_wire_fields(
+            wire.model.into_owned(),
+            wire.input_overhead_tokens,
+        ))
     }
 }
 
@@ -135,4 +138,20 @@ pub fn valid_fingerprint(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_model_wire_fields_rule(policy, result)))]
+pub fn request_model_wire_fields(policy: &RequestModelPolicy) -> (&str, u64) {
+    (policy.model.as_str(), policy.input_overhead_tokens)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_model_from_wire_fields_rule(&model, input_overhead_tokens, &result)))]
+pub fn request_model_from_wire_fields(
+    model: String,
+    input_overhead_tokens: u64,
+) -> RequestModelPolicy {
+    RequestModelPolicy {
+        model,
+        input_overhead_tokens,
+    }
 }

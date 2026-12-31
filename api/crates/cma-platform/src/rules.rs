@@ -2666,3 +2666,36 @@ pub fn admitted_budget_quote(
     model?;
     owner.unwrap_or(Err(crate::budget::BudgetError::InvalidPolicy))
 }
+
+/// The Serde unit variant uses the historical ordinal and exact machine spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_error_wire_fields_rule(error, result)))]
+pub fn budget_error_wire_fields(error: crate::budget::BudgetError) -> (u32, &'static str) {
+    use crate::budget::BudgetError::*;
+    proof! {
+        reveal_strlit("owner_exhausted");
+        reveal_strlit("turn_exhausted");
+        reveal_strlit("unavailable");
+        reveal_strlit("invalid_policy");
+        reveal_strlit("platform_exhausted");
+    }
+    match error {
+        OwnerExhausted => (0, "owner_exhausted"),
+        TurnExhausted => (1, "turn_exhausted"),
+        Unavailable => (2, "unavailable"),
+        InvalidPolicy => (3, "invalid_policy"),
+        PlatformExhausted => (4, "platform_exhausted"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_error_from_wire_index_rule(index, result)))]
+pub fn budget_error_from_wire_index(index: u32) -> Option<crate::budget::BudgetError> {
+    use crate::budget::BudgetError::*;
+    match index {
+        0 => Some(OwnerExhausted),
+        1 => Some(TurnExhausted),
+        2 => Some(Unavailable),
+        3 => Some(InvalidPolicy),
+        4 => Some(PlatformExhausted),
+        _ => None,
+    }
+}

@@ -136,6 +136,46 @@ pub mod values {
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
 
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    pub struct BudgetPolicyWireFields<T> {
+        pub owner_day_limit: u64,
+        pub turn_limit: u64,
+        pub max_calls_per_turn: u64,
+        pub day_timezone: T,
+        pub input_token_units: u64,
+        pub output_token_units: u64,
+        pub max_unobserved_units: u64,
+        pub usage_timeout_seconds: u64,
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_budget_wire_fields_rule(policy, &result)))]
+    pub fn owner_budget_wire_fields(policy: &BudgetPolicy) -> BudgetPolicyWireFields<&str> {
+        BudgetPolicyWireFields {
+            owner_day_limit: policy.owner_day_limit,
+            turn_limit: policy.turn_limit,
+            max_calls_per_turn: policy.max_calls_per_turn,
+            day_timezone: policy.day_timezone.as_str(),
+            input_token_units: policy.input_token_units,
+            output_token_units: policy.output_token_units,
+            max_unobserved_units: policy.max_unobserved_units,
+            usage_timeout_seconds: policy.usage_timeout_seconds,
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_budget_from_wire_fields_rule(&fields, &result)))]
+    pub fn owner_budget_from_wire_fields(fields: BudgetPolicyWireFields<String>) -> BudgetPolicy {
+        BudgetPolicy {
+            owner_day_limit: fields.owner_day_limit,
+            turn_limit: fields.turn_limit,
+            max_calls_per_turn: fields.max_calls_per_turn,
+            day_timezone: fields.day_timezone,
+            input_token_units: fields.input_token_units,
+            output_token_units: fields.output_token_units,
+            max_unobserved_units: fields.max_unobserved_units,
+            usage_timeout_seconds: fields.usage_timeout_seconds,
+        }
+    }
+
     /// The largest accounting unit value a JSON client can represent exactly.
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     const MAX_EXACT_POLICY_UNITS: u64 = 9_007_199_254_740_991;

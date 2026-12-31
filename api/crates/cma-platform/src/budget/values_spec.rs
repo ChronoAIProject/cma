@@ -58,4 +58,26 @@ pub open spec fn request_quote_rule(
     }
 }
 
+pub open spec fn owner_budget_wire_fields_rule(policy: &BudgetPolicy, fields: &BudgetPolicyWireFields<&str>) -> bool {
+    &&& fields.owner_day_limit == policy.owner_day_limit
+    &&& fields.turn_limit == policy.turn_limit
+    &&& fields.max_calls_per_turn == policy.max_calls_per_turn
+    &&& fields.day_timezone@ == policy.day_timezone@
+    &&& fields.input_token_units == policy.input_token_units
+    &&& fields.output_token_units == policy.output_token_units
+    &&& fields.max_unobserved_units == policy.max_unobserved_units
+    &&& fields.usage_timeout_seconds == policy.usage_timeout_seconds
+}
+
+pub open spec fn owner_budget_from_wire_fields_rule(fields: &BudgetPolicyWireFields<String>, policy: &BudgetPolicy) -> bool {
+    &&& fields.owner_day_limit == policy.owner_day_limit
+    &&& fields.turn_limit == policy.turn_limit
+    &&& fields.max_calls_per_turn == policy.max_calls_per_turn
+    &&& fields.day_timezone@ == policy.day_timezone@
+    &&& fields.input_token_units == policy.input_token_units
+    &&& fields.output_token_units == policy.output_token_units
+    &&& fields.max_unobserved_units == policy.max_unobserved_units
+    &&& fields.usage_timeout_seconds == policy.usage_timeout_seconds
+}
+
 }
