@@ -414,6 +414,7 @@ async fn pump_reliable_output(
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
 }
 
+// formal: core — Observe the broadcast outcome and apply the checked frame, gap or close disposition. | conversation_admission::conversation_broadcast
 async fn pump_output(
     mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
     live: &mut tokio::sync::broadcast::Receiver<Outbound>,
