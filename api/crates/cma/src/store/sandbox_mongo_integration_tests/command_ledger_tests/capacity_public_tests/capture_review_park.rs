@@ -243,7 +243,9 @@ async fn owner_discovers_parked_commands_without_a_live_binding() {
         .unwrap()
         .unwrap();
     let before = records::read(&original).unwrap();
-    let marker = original.get_document(reconcile_park::FIELD).unwrap();
+    let marker = original
+        .get_document(cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER)
+        .unwrap();
     let mut variants = Vec::new();
     let base = 9_007_199_254_740_992_u64;
     for offset in 0..3 {
@@ -270,7 +272,10 @@ async fn owner_discovers_parked_commands_without_a_live_binding() {
             }
             _ => {}
         }
-        row.insert(reconcile_park::FIELD, marker);
+        row.insert(
+            cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER,
+            marker,
+        );
         variants.push(row);
     }
     collection.insert_many(&variants).await.unwrap();

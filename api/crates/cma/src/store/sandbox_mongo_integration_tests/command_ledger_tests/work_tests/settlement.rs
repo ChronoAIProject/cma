@@ -343,7 +343,7 @@ async fn replicas_recover_one_completion_from_runtime_log_after_reopening() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn incomplete_log_refuses_projection_without_clearing_dispatch_custody() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     let (client, name) = database("command_evidence_gap").await;
     let (store, agent, parent) = fixture(&name, &client).await;
     store

@@ -8,7 +8,9 @@ use cma_core_store::CoreStore;
 use mongodb::{Client, Database};
 
 #[cfg(test)]
-use super::{block, ApplyError, MongoSandboxStore, Reason, FIELD};
+use super::{block, ApplyError, MongoSandboxStore, Reason};
+#[cfg(test)]
+use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 #[cfg(test)]
 use cma_core_store::agent_commands::reconciliation_filter::{
     STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
