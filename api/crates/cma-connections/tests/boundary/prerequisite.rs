@@ -5,12 +5,13 @@ use std::{
 
 use cma_connections::{
     github::{
-        GitHubAssessment, GitHubRepositoryNeed, RepositoryAccess, RepositoryInventory,
-        RepositoryScopeEvidence, RepositoryScopeStatus,
+        GitHubRepositoryNeed, RepositoryAccess, RepositoryInventory, RepositoryScopeEvidence,
+        RepositoryScopeStatus,
     },
     ConnectionPrerequisite, InitialRepositoryRequirement, SandboxPrerequisiteFacts,
 };
 use cma_types::{ServiceId, SubjectId};
+use layer1_public::rest::repository_connection_facts::GitHubAssessment;
 use layer2_core::{
     sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError},
     trigger_domain::{
@@ -23,7 +24,7 @@ use serde_json::value::RawValue;
 enum Effect {
     ExactScope(RepositoryScopeStatus),
     Identity(Result<(), SandboxCredentialPrerequisiteError>),
-    Requirements,
+    Requirements(&'static [&'static str]),
 }
 
 struct Script(Mutex<VecDeque<Effect>>);
@@ -103,18 +104,25 @@ impl ServiceConnectionBroker for Script {
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, ServiceConnectionError> {
         assert_eq!(owner.as_str(), "owner");
-        assert!(matches!(self.next(), Effect::Requirements));
-        assert_eq!(services, ["before", "after"].map(ServiceId::new));
-        Ok(vec![
-            ServiceRequirement {
-                service: ServiceId::new("after"),
-                state: ServiceRequirementState::Inactive,
-            },
-            ServiceRequirement {
-                service: ServiceId::new("before"),
-                state: ServiceRequirementState::Satisfied,
-            },
-        ])
+        let Effect::Requirements(expected) = self.next() else {
+            panic!("generic services checked out of order");
+        };
+        assert!(services
+            .iter()
+            .map(ServiceId::as_str)
+            .eq(expected.iter().copied()));
+        Ok(services
+            .iter()
+            .rev()
+            .map(|service| ServiceRequirement {
+                service: service.clone(),
+                state: if service.as_str() == "after" {
+                    ServiceRequirementState::Inactive
+                } else {
+                    ServiceRequirementState::Satisfied
+                },
+            })
+            .collect())
     }
 
     async fn create_handoff(
@@ -216,7 +224,7 @@ async fn prerequisite_checks_the_selected_scope_before_identity_or_generic_servi
             [
                 Effect::ExactScope(RepositoryScopeStatus::Satisfied),
                 Effect::Identity(Ok(())),
-                Effect::Requirements,
+                Effect::Requirements(&["before", "after"]),
             ]
         )
         .await,
@@ -234,7 +242,14 @@ async fn prerequisite_without_a_selected_repository_checks_identity_then_service
         selected: None,
     };
     assert_eq!(
-        check(facts, [Effect::Identity(Ok(())), Effect::Requirements]).await,
+        check(
+            facts,
+            [
+                Effect::Identity(Ok(())),
+                Effect::Requirements(&["before", "after"])
+            ]
+        )
+        .await,
         Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
             services: vec![ServiceId::new("after")],
         })
@@ -285,7 +300,9 @@ async fn prerequisite_matches_both_repository_selectors_before_requesting_scope(
         Some((&github, "different-connection")),
     ] {
         let facts = SandboxPrerequisiteFacts::Managed {
-            services: ["before", "after"].map(ServiceId::new).to_vec(),
+            services: ["before", "api-github", "after"]
+                .map(ServiceId::new)
+                .to_vec(),
             initial: Some(InitialRepositoryRequirement {
                 service: &github,
                 connection_id: "selected-connection",
@@ -294,7 +311,14 @@ async fn prerequisite_matches_both_repository_selectors_before_requesting_scope(
             selected,
         };
         assert_eq!(
-            check(facts, [Effect::Identity(Ok(())), Effect::Requirements]).await,
+            check(
+                facts,
+                [
+                    Effect::Identity(Ok(())),
+                    Effect::Requirements(&["before", "api-github", "after"])
+                ]
+            )
+            .await,
             Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
                 services: vec![ServiceId::new("after")],
             })
