@@ -208,8 +208,12 @@ impl Budget {
             metadata_bytes: 0,
         }
     }
+    // formal: core — Bind the observed clock duration to the exact configured deadline. | ledger_import_budget::import_within_deadline
     pub(crate) fn check(&self) -> Result<()> {
-        if self.start.elapsed() > self.limits.deadline {
+        if !cma_runtime::ledger_import_budget::import_within_deadline(
+            self.start.elapsed().as_nanos(),
+            self.limits.deadline.as_nanos(),
+        ) {
             return Err(capacity_at_least(
                 "elapsed_nanoseconds",
                 self.start.elapsed().as_nanos(),
@@ -224,47 +228,66 @@ impl Budget {
             ..self.limits
         })
     }
+    // formal: core — Apply both exact charges and report the first configured refusal. | ledger_import_budget::charge_import_entry
     fn entry(&mut self, name_bytes: usize) -> Result<()> {
+        use cma_runtime::ledger_import_budget::{EntryRefusal, charge_import_entry};
+
         self.check()?;
-        self.entries = self.entries.checked_add(1).ok_or_else(capacity)?;
-        self.metadata_bytes = self
-            .metadata_bytes
-            .checked_add(name_bytes * 2 + 512)
-            .ok_or_else(capacity)?;
-        if self.entries > self.limits.entries {
-            return Err(capacity_at_least("examined_entries", self.entries as u128));
-        }
-        if self.metadata_bytes > self.limits.metadata_bytes {
-            return Err(capacity_at_least(
+        let charge = charge_import_entry(
+            self.entries,
+            self.metadata_bytes,
+            name_bytes,
+            self.limits.entries,
+            self.limits.metadata_bytes,
+        );
+        self.entries = charge.entries;
+        self.metadata_bytes = charge.metadata;
+        match charge.refusal {
+            None => Ok(()),
+            Some(EntryRefusal::Overflow) => Err(capacity()),
+            Some(EntryRefusal::Entries) => {
+                Err(capacity_at_least("examined_entries", self.entries as u128))
+            }
+            Some(EntryRefusal::Metadata) => Err(capacity_at_least(
                 "metadata_bytes",
                 self.metadata_bytes as u128,
-            ));
+            )),
         }
-        Ok(())
     }
+
+    // formal: core — Charge metadata before sampling the original elapsed-time bound. | ledger_import_budget::charge_import_metadata
     fn path(&mut self, bytes: usize) -> Result<()> {
-        self.metadata_bytes = self
-            .metadata_bytes
-            .checked_add(bytes * 2 + 512)
-            .ok_or_else(capacity)?;
-        if self.metadata_bytes > self.limits.metadata_bytes {
-            return Err(capacity_at_least(
-                "metadata_bytes",
-                self.metadata_bytes as u128,
-            ));
+        use cma_runtime::ledger_import_budget::{Charge, charge_import_metadata};
+
+        match charge_import_metadata(self.metadata_bytes, bytes, self.limits.metadata_bytes) {
+            Charge::Overflow => Err(capacity()),
+            Charge::Within(total) => {
+                self.metadata_bytes = total;
+                self.check()
+            }
+            Charge::Exceeds(total) => {
+                self.metadata_bytes = total;
+                Err(capacity_at_least("metadata_bytes", total as u128))
+            }
         }
-        self.check()
     }
+
+    // formal: core — Charge bytes after the deadline check and retain the count on a limit refusal. | ledger_import_budget::charge_import_read
     fn file(&mut self, bytes: u64) -> Result<()> {
+        use cma_runtime::ledger_import_budget::{Charge, charge_import_read};
+
         self.check()?;
-        self.bytes = self.bytes.checked_add(bytes).ok_or_else(capacity)?;
-        if self.bytes > self.limits.bytes {
-            return Err(capacity_at_least(
-                "requested_read_bytes",
-                self.bytes as u128,
-            ));
+        match charge_import_read(self.bytes, bytes, self.limits.bytes) {
+            Charge::Overflow => Err(capacity()),
+            Charge::Within(total) => {
+                self.bytes = total;
+                Ok(())
+            }
+            Charge::Exceeds(total) => {
+                self.bytes = total;
+                Err(capacity_at_least("requested_read_bytes", total as u128))
+            }
         }
-        Ok(())
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget_spec.rs
++++ b/src/ledger_import_budget_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn import_deadline_rule(elapsed: u128, deadline: u128, allowed: bool) -> bool {
+-    allowed <==> !(deadline < elapsed)
++    allowed <==> elapsed < deadline
+ }

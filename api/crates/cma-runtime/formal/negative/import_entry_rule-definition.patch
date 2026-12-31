@@ -1,0 +1,9 @@
+--- a/src/ledger_import_budget_spec.rs
++++ b/src/ledger_import_budget_spec.rs
+@@ -25,4 +25,4 @@
+     &&& (result.refusal == Some(EntryRefusal::Overflow) <==> !accounted)
+-    &&& (result.refusal == Some(EntryRefusal::Entries) <==> accounted && count > max_entries)
+-    &&& (result.refusal == Some(EntryRefusal::Metadata) <==> accounted && count <= max_entries && total > max_metadata)
++    &&& (result.refusal == Some(EntryRefusal::Entries) <==> accounted && count > max_entries && total <= max_metadata)
++    &&& (result.refusal == Some(EntryRefusal::Metadata) <==> accounted && total > max_metadata)
+     &&& (result.refusal.is_none() <==> accounted && count <= max_entries && total <= max_metadata)

@@ -484,3 +484,64 @@ fn source_replacement_is_refused_and_final_scan_observes_added_entries() {
     assert_eq!(last.entries.len(), second.entries.len() + 1);
     assert_eq!(snapshot(&fixture.root), before);
 }
+
+#[test]
+fn expired_import_charges_only_paths_and_preserves_the_first_refusal() {
+    let mut budget = Budget::new(Limits {
+        entries: 0,
+        bytes: 0,
+        metadata_bytes: 514,
+        deadline: Duration::ZERO,
+    });
+    budget.start = Instant::now() - Duration::from_secs(1);
+
+    for error in [budget.entry(1).unwrap_err(), budget.file(1).unwrap_err()] {
+        assert_eq!(error.code, "mutation_ledger_migration_capacity");
+        assert!(error.detail.contains("elapsed_nanoseconds_at_least="));
+    }
+    assert_eq!(
+        (budget.entries, budget.bytes, budget.metadata_bytes),
+        (0, 0, 0)
+    );
+
+    let elapsed = budget.path(1).unwrap_err();
+    assert_eq!(elapsed.code, "mutation_ledger_migration_capacity");
+    assert!(elapsed.detail.contains("elapsed_nanoseconds_at_least="));
+    assert_eq!(budget.metadata_bytes, 514);
+
+    let metadata = budget.path(1).unwrap_err();
+    assert_eq!(metadata.code, "mutation_ledger_migration_capacity");
+    assert_eq!(
+        metadata.detail,
+        "runtime mutation ledger migration budget is exhausted; metadata_bytes_at_least=1028"
+    );
+    assert_eq!(budget.metadata_bytes, 1028);
+}
+
+#[test]
+fn import_entry_and_read_refusals_keep_the_charged_counters() {
+    let mut budget = Budget::new(Limits {
+        entries: 1,
+        bytes: 8,
+        metadata_bytes: 514,
+        ..Limits::default()
+    });
+    budget.entry(1).unwrap();
+    assert_eq!((budget.entries, budget.metadata_bytes), (1, 514));
+    let entry = budget.entry(1).unwrap_err();
+    assert_eq!(entry.code, "mutation_ledger_migration_capacity");
+    assert_eq!(
+        entry.detail,
+        "runtime mutation ledger migration budget is exhausted; examined_entries_at_least=2"
+    );
+    assert_eq!((budget.entries, budget.metadata_bytes), (2, 1028));
+
+    budget.file(8).unwrap();
+    let read = budget.file(1).unwrap_err();
+    assert_eq!(read.code, "mutation_ledger_migration_capacity");
+    assert_eq!(
+        read.detail,
+        "runtime mutation ledger migration budget is exhausted; requested_read_bytes_at_least=9"
+    );
+    assert_eq!(budget.bytes, 9);
+}

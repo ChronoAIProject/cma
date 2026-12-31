@@ -1,0 +1,9 @@
+--- a/src/ledger_import_budget_spec.rs
++++ b/src/ledger_import_budget_spec.rs
+@@ -7,4 +7,4 @@
+     &&& (charged is Overflow <==> total > usize::MAX)
+-    &&& (charged is Within <==> total <= maximum)
+-    &&& (charged is Exceeds <==> maximum < total <= usize::MAX)
++    &&& (charged is Within <==> total < maximum)
++    &&& (charged is Exceeds <==> maximum <= total <= usize::MAX)
+     &&& (charged is Within ==> charged == Charge::Within(total as usize))

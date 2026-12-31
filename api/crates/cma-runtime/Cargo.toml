@@ -51,6 +51,31 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Account for migration inventory reads and metadata against the original limits."
+items = [
+    "ledger_import_budget",
+    "ledger_import_budget::Charge",
+    "ledger_import_budget::Charge::Overflow",
+    "ledger_import_budget::Charge::Within",
+    "ledger_import_budget::Charge::Within::0",
+    "ledger_import_budget::Charge::Exceeds",
+    "ledger_import_budget::Charge::Exceeds::0",
+    "ledger_import_budget::EntryRefusal",
+    "ledger_import_budget::EntryRefusal::Overflow",
+    "ledger_import_budget::EntryRefusal::Entries",
+    "ledger_import_budget::EntryRefusal::Metadata",
+    "ledger_import_budget::EntryCharge",
+    "ledger_import_budget::EntryCharge::entries",
+    "ledger_import_budget::EntryCharge::metadata",
+    "ledger_import_budget::EntryCharge::refusal",
+    "ledger_import_budget::charge_import_entry",
+    "ledger_import_budget::charge_import_metadata",
+    "ledger_import_budget::charge_import_read",
+    "ledger_import_budget::import_within_deadline",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
     "persistent_home_rules",

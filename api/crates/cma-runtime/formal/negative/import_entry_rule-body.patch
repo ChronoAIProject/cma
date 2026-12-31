@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget.rs
++++ b/src/ledger_import_budget.rs
+@@ -56,3 +56,3 @@
+     };
+-    let refusal = if count > max_entries {
++    let refusal = if count > max_entries && total <= max_metadata {
+         Some(EntryRefusal::Entries)

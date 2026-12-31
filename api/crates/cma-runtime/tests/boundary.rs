@@ -1926,3 +1926,6 @@ mod ledger_connection_rules;
 
 #[path = "boundary/persistent_home_rules.rs"]
 mod persistent_home_rules;
+
+#[path = "boundary/ledger_import_budget.rs"]
+mod ledger_import_budget;

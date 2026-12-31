@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget.rs
++++ b/src/ledger_import_budget.rs
+@@ -111,3 +111,3 @@
+ pub fn import_within_deadline(elapsed: u128, deadline: u128) -> bool {
+-    elapsed <= deadline
++    elapsed < deadline
+ }

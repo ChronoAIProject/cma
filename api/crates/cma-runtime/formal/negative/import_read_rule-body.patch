@@ -1,0 +1,7 @@
+--- a/src/ledger_import_budget.rs
++++ b/src/ledger_import_budget.rs
+@@ -99,3 +99,3 @@
+     };
+-    if total <= maximum {
++    if total < maximum {
+         Charge::Within(total)
