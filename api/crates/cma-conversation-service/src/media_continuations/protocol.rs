@@ -36,8 +36,25 @@ impl MediaContinuationKind {
     }
 }
 
+// Rule — Serialize the exact historical ordinal and tag for the public media continuation kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(form => ensures media_continuation_kind_wire_rule(kind, form)))]
+pub fn media_continuation_kind_wire(kind: MediaContinuationKind) -> (u32, &'static str) {
+    (kind as u32, kind.as_str())
+}
+
+// Rule — Decode only the three historical media continuation ordinals.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures media_continuation_kind_from_ordinal_rule(ordinal, kind)))]
+pub fn media_continuation_kind_from_ordinal(ordinal: u32) -> Option<MediaContinuationKind> {
+    match ordinal {
+        0 => Some(MediaContinuationKind::Original),
+        1 => Some(MediaContinuationKind::Transcript),
+        2 => Some(MediaContinuationKind::TextExcerpt),
+        _ => None,
+    }
+}
+
 mod kind_wire {
-    use super::MediaContinuationKind;
+    use super::{media_continuation_kind_from_ordinal, media_continuation_kind_wire, MediaContinuationKind};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Deserialize)]
@@ -49,22 +66,19 @@ mod kind_wire {
     }
 
     impl Serialize for MediaContinuationKind {
+        // formal: core — Serialize the original Serde unit variant using the exact tag and historical ordinal. | media_continuations::protocol::media_continuation_kind_wire
         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_unit_variant("MediaContinuationKind", *self as u32, self.as_str())
+            let (ordinal, tag) = media_continuation_kind_wire(*self);
+            serializer.serialize_unit_variant("MediaContinuationKind", ordinal, tag)
         }
     }
 
     impl<'de> Deserialize<'de> for MediaContinuationKind {
-        // Serde's generic Deserializer owns the wire parsing and errors. The
-        // exhaustive projection carries each decoded variant to its namesake.
+        // formal: core — Retain the original derived Serde reader and project its exact ordinal to the public kind. | media_continuations::protocol::media_continuation_kind_from_ordinal
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            Ok(
-                match MediaContinuationKindWire::deserialize(deserializer)? {
-                    MediaContinuationKindWire::Original => Self::Original,
-                    MediaContinuationKindWire::Transcript => Self::Transcript,
-                    MediaContinuationKindWire::TextExcerpt => Self::TextExcerpt,
-                },
-            )
+            let stored = MediaContinuationKindWire::deserialize(deserializer)?;
+            media_continuation_kind_from_ordinal(stored as u32)
+                .ok_or_else(|| serde::de::Error::custom("unknown media continuation kind ordinal"))
         }
     }
 }
@@ -134,6 +148,7 @@ impl MediaArtifactClaim {
         }
     }
 
+    // formal: no decision — Set the Original fields to the retained source digest and clear derived evidence.
     pub fn original(&self) -> Self {
         Self {
             kind: MediaContinuationKind::Original,
@@ -190,6 +205,7 @@ pub fn supplement_text(
     }))
 }
 
+// formal: no decision — Use Ring SHA-256 on the supplied bytes and format every output byte in lowercase hexadecimal.
 pub fn sha256(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()

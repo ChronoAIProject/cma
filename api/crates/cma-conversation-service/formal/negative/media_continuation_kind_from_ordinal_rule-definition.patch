@@ -1,0 +1,6 @@
+--- a/src/media_continuations/protocol_spec.rs
++++ b/src/media_continuations/protocol_spec.rs
+@@ -37,2 +37,2 @@
+-        None => ordinal >= 3,
++        None => true,
+     }

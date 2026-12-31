@@ -2802,3 +2802,30 @@ fn rendered_supplement_keeps_the_original_byte_order() {
         );
     }
 }
+
+#[test]
+fn media_continuation_kind_keeps_old_ordinals_and_tags() {
+    use cma_conversation_service::media_continuations::protocol::{
+        media_continuation_kind_from_ordinal, media_continuation_kind_wire, MediaContinuationKind,
+    };
+    use serde::de::value::{Error, U32Deserializer};
+    use serde::Deserialize;
+
+    for (ordinal, kind, tag) in [
+        (0, MediaContinuationKind::Original, "original"),
+        (1, MediaContinuationKind::Transcript, "transcript"),
+        (2, MediaContinuationKind::TextExcerpt, "text_excerpt"),
+    ] {
+        assert_eq!(media_continuation_kind_wire(kind), (ordinal, tag));
+        assert_eq!(media_continuation_kind_from_ordinal(ordinal), Some(kind));
+        assert_eq!(
+            MediaContinuationKind::deserialize(U32Deserializer::<Error>::new(ordinal)).unwrap(),
+            kind,
+        );
+        assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{tag}\""));
+        assert_eq!(serde_json::from_value::<MediaContinuationKind>(serde_json::json!(tag)).unwrap(), kind);
+    }
+    assert_eq!(media_continuation_kind_from_ordinal(3), None);
+    assert!(MediaContinuationKind::deserialize(U32Deserializer::<Error>::new(3)).is_err());
+    assert!(serde_json::from_str::<MediaContinuationKind>("\"Transcript\"").is_err());
+}

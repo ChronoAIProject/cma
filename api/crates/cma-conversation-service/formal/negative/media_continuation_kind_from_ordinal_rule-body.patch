@@ -1,0 +1,6 @@
+--- a/src/media_continuations/protocol.rs
++++ b/src/media_continuations/protocol.rs
+@@ -50,2 +50,2 @@
+-        1 => Some(MediaContinuationKind::Transcript),
++        1 => Some(MediaContinuationKind::Original),
+         2 => Some(MediaContinuationKind::TextExcerpt),
