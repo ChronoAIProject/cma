@@ -755,6 +755,15 @@ items = [
     "agent_capacity_recovery::original_open::recovery_original_open_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the character and numeric bounds of the stored recovery carrier."
+items = [
+    "agent_capacity_recovery::carrier_scalars",
+    "agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits",
+    "agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
