@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -43,3 +43,3 @@
+     pub open spec fn workspace_journal_file_rule(regular: bool, size: u64, result: bool) -> bool {
+-        result <==> regular && size <= 8388608
++        regular && size <= 8388608 ==> result
+     }

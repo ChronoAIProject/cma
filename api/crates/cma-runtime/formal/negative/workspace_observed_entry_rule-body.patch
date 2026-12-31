@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -354,3 +354,3 @@
+         Err((WorkspaceJournalErrorKind::NotFound, _)) => Ok(None),
+-        Err((WorkspaceJournalErrorKind::Other, error)) => Err(error),
++        Err((WorkspaceJournalErrorKind::Other, _)) => Ok(None),
+     }

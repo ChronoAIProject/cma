@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -81,3 +81,3 @@
+ pub fn workspace_journal_entry_bound(index: usize) -> bool {
+-    index != 1024
++    index != 1025
+ }

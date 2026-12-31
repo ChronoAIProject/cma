@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -63,3 +63,3 @@
+     }
+-    true
++    false
+ }

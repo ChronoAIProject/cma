@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -47,3 +47,3 @@
+     pub open spec fn workspace_journal_path_rule(observed: Seq<PathPart>, expected: Seq<PathPart>, result: bool) -> bool {
+-        result <==> observed.len() == expected.len()
++        result ==> observed.len() == expected.len()
+             && path_window(observed, 0, expected, 0, observed.len() as int)

@@ -1,0 +1,15 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -66,10 +66,10 @@
+         result <==> directory && !symlink
+     }
+ 
+     pub open spec fn workspace_journal_path_parts_rule<P, N>(parent: Option<P>, name: Option<N>, result: WorkspaceJournalPathParts<P, N>) -> bool {
+-        &&& (result is MissingParent <==> parent.is_none())
+-        &&& (result is InvalidStem <==> parent.is_some() && name.is_none())
++        &&& (result is MissingParent ==> parent.is_none())
++        &&& (result is InvalidStem ==> name.is_none())
+         &&& match result {
+             WorkspaceJournalPathParts::Ready(actual_parent, actual_stem) =>
+                 parent == Some(actual_parent) && name == Some(actual_stem),
+             _ => true,

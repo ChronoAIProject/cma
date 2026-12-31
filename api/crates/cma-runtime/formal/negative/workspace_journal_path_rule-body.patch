@@ -1,0 +1,8 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -102,4 +102,3 @@
+ ) -> bool {
+-    observed.len() == expected.len()
+-        && path_components_equal(observed, 0, expected, 0, observed.len())
++    path_components_equal(observed, 0, expected, 0, observed.len())
+ }

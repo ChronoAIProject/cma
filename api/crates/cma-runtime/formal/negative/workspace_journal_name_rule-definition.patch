@@ -1,0 +1,10 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -29,2 +29,3 @@
+         let temporary = temporary_workspace_journal_name_rule(name, true);
++        name.len() == 0 || {
+         &&& (result == Some(WorkspaceJournalFile::Canonical) <==> canonical)
+@@ -32,2 +33,3 @@
+         &&& (result.is_none() <==> !canonical && !temporary)
++        }
+     }

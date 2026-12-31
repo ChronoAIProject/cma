@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -145,3 +145,3 @@
+     match observed {
+-        Some(marked) => exact_bytes(expected, marked),
++        Some(_) => false,
+         None => false,

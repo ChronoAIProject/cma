@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -70,3 +70,3 @@
+     pub open spec fn shared_move_marker_rule(expected: Seq<u8>, observed: Option<&[u8]>, result: bool) -> bool {
+-        result <==> observed.is_some() && same_bytes(expected, observed.unwrap()@)
++        result ==> observed.is_some() && same_bytes(expected, observed.unwrap()@)
+     }

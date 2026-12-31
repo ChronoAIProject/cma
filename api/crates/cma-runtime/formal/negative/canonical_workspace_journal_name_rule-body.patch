@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -21,3 +21,3 @@
+ pub fn canonical_workspace_journal_name(name: &[u8]) -> bool {
+-    if name.len() != 69 || !bytes_at(name, b".json", 64) {
++    if name.len() != 68 || !bytes_at(name, b".json", 64) {
+         return false;

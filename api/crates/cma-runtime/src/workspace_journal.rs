@@ -31,7 +31,8 @@ pub(crate) use validation::{IndexedTrashEvidence, LegacyTrash};
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;
-pub(super) const MAX_JOURNAL_ENTRIES: usize = 1_024;
+#[cfg(test)]
+const MAX_JOURNAL_ENTRIES: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

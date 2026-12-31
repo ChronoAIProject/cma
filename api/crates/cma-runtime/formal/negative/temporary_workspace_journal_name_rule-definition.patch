@@ -1,0 +1,11 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -20,6 +20,6 @@
+     pub open spec fn temporary_workspace_journal_name_rule(name: Seq<u8>, result: bool) -> bool {
+-        result <==> name.len() <= 240
++        name.len() == 0 || (result <==> name.len() <= 240
+             && matches_at(name, b".workspace-journal-"@, 0)
+             && matches_at(name, b".tmp"@, name.len() - 4)
+-            && (forall|i: int| 0 <= i < name.len() ==> workspace_journal_name_byte(#[trigger] name[i]))
++            && (forall|i: int| 0 <= i < name.len() ==> workspace_journal_name_byte(#[trigger] name[i])))
+     }

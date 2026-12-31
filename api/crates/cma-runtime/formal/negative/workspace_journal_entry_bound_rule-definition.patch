@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -35,3 +35,3 @@
+     pub open spec fn workspace_journal_entry_bound_rule(index: usize, result: bool) -> bool {
+-        result <==> index + 1 != 1025
++        index + 1 != 1025 ==> result
+     }

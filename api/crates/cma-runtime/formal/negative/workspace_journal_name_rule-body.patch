@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -72,3 +72,3 @@
+     } else if temporary_workspace_journal_name(name) {
+-        Some(WorkspaceJournalFile::Temporary)
++        Some(WorkspaceJournalFile::Canonical)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -93,3 +93,3 @@
+ pub fn workspace_journal_file(regular: bool, size: u64) -> bool {
+-    regular && size <= MAX_JOURNAL_BYTES
++    size <= MAX_JOURNAL_BYTES
+ }

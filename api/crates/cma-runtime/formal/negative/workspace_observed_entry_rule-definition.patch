@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -157,3 +157,3 @@
+         &&& (forall |value: T| result == Ok(Some(value)) <==> observation == Ok(value))
+-        &&& (forall |error: E| result == Err(error) <==> observation == Err((WorkspaceJournalErrorKind::Other, error)))
++        &&& (forall |error: E| observation == Err((WorkspaceJournalErrorKind::Other, error)) ==> result.is_err())
+     }
