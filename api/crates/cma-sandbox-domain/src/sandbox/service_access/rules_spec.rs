@@ -79,4 +79,15 @@ pub open spec fn live_service_delivery_runtime_rule(
         && reserved == delivered
 }
 
+pub open spec fn revive_service_access_authority_rule(
+    runtime: Option<&RuntimeBinding>, high_water: u64, lease: Option<LeaseObservation<'_>>,
+    holder: &str, fence: u64, result: bool,
+) -> bool {
+    result <==> high_water > 0 && runtime is Some
+        && runtime->Some_0.provision_generation == Some(high_water)
+        && lease is Some && lease->Some_0.kind is ReviveSandbox
+        && lease->Some_0.phase is Executing && lease->Some_0.owner@ == holder@
+        && lease->Some_0.fence == fence
+}
+
 }

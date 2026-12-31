@@ -1,7 +1,9 @@
 use cma_sandbox_domain::credential::SandboxCredentialAuthority;
 use cma_sandbox_domain::sandbox::service_access::{
-    live_delivery_authority_matches, live_service_delivery_runtime_matches, route_live_service_delivery, LiveServiceDelivery,
+    live_delivery_authority_matches, live_service_delivery_runtime_matches,
+    revive_service_access_authority_matches, route_live_service_delivery, LiveServiceDelivery,
 };
+use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
@@ -60,6 +62,25 @@ pub fn check_live_service_delivery_runtime(retained: &RuntimeBinding, changed_bo
     let paused = live_service_delivery_runtime_matches(SandboxStatus::Paused, Some(retained), retained, 7, 7);
     let absent = live_service_delivery_runtime_matches(SandboxStatus::Active, None, retained, 7, 7);
     assert(!different_generation && !paused && !absent);
+}
+
+pub fn check_revive_service_access_authority(runtime: &RuntimeBinding, lease: LeaseObservation<'_>)
+    requires
+        runtime.provision_generation == Some(4),
+        lease.kind is ReviveSandbox,
+        lease.phase is Executing,
+        lease.fence == 5,
+{
+    let owner = lease.owner;
+    let duplicate = LeaseObservation {
+        id: lease.id, kind: lease.kind, fence: lease.fence, owner,
+        until_ms: lease.until_ms, deadline_ms: lease.deadline_ms, phase: lease.phase, origin: lease.origin,
+    };
+    let exact = revive_service_access_authority_matches(Some(runtime), 4, Some(duplicate), owner, 5);
+    let fenced = revive_service_access_authority_matches(Some(runtime), 4, Some(lease), owner, 6);
+    assert(exact && !fenced); // checks revive_service_access_authority_rule with service_access_delivery_client::check_revive_service_access_authority in service_access_rules::revive_credential_checks_current_fence_and_runtime
+    let missing_lease = revive_service_access_authority_matches(Some(runtime), 4, None, owner, 5);
+    assert(!missing_lease);
 }
 
 }

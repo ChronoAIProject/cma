@@ -1,9 +1,11 @@
 use cma_sandbox_domain::credential::SandboxCredentialAuthority;
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::sandbox::service_access::{
     additive_service_name_valid, cold_service_access_settled, live_delivery_authority_matches,
-    live_service_delivery_runtime_matches, route_live_service_delivery, scope_service_ids_valid,
-    scope_service_name_valid, service_access_request_time_valid, service_access_rotation_required,
+    live_service_delivery_runtime_matches, revive_service_access_authority_matches,
+    route_live_service_delivery, scope_service_ids_valid, scope_service_name_valid,
+    service_access_request_time_valid, service_access_rotation_required,
     stored_service_grant_header_valid, LiveServiceDelivery, StoredServiceGrantHeader,
 };
 use cma_sandbox_domain::status::SandboxStatus;
@@ -224,4 +226,83 @@ fn live_delivery_checks_exact_runtime_before_custody() {
             7
         ));
     }
+}
+
+#[test]
+fn revive_credential_checks_current_fence_and_runtime() {
+    let runtime = RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "runtime-id".into(),
+        runtime_version: "runtime-version".into(),
+        provision_generation: Some(4),
+        bound_at: "2026-01-01T00:00:00Z".into(),
+    };
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::ReviveSandbox,
+        "holder".into(),
+        10,
+    )
+    .unwrap();
+    let fence = lease.op_fence;
+    assert!(revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        Some(lease.observe()),
+        "holder",
+        fence
+    ));
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        Some(lease.observe()),
+        "other",
+        fence
+    ));
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        Some(lease.observe()),
+        "holder",
+        fence + 1
+    ));
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        3,
+        Some(lease.observe()),
+        "holder",
+        fence
+    ));
+    assert!(!revive_service_access_authority_matches(
+        None,
+        4,
+        Some(lease.observe()),
+        "holder",
+        fence
+    ));
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        None,
+        "holder",
+        fence
+    ));
+    lease.phase = OpExecPhase::FencingRollback;
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        Some(lease.observe()),
+        "holder",
+        fence
+    ));
+    lease.phase = OpExecPhase::Executing;
+    lease.op_kind = MajorOpKind::PauseSandbox;
+    assert!(!revive_service_access_authority_matches(
+        Some(&runtime),
+        4,
+        Some(lease.observe()),
+        "holder",
+        fence
+    ));
 }

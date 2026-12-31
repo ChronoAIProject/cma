@@ -1,10 +1,10 @@
 use super::lifecycle_execution_support::invalid_execution;
 use super::service_access::{
-    live_service_delivery_runtime_matches, route_live_service_delivery,
+    live_service_delivery_runtime_matches, revive_service_access_authority_matches,
+    route_live_service_delivery,
     service_access_request_time_valid, service_access_rotation_required, LiveServiceDelivery,
 };
 use super::{RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError};
-use crate::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::ProviderRequest;
 use cma_types::content_digest;
 use cma_types::seconds_from_rfc3339;
@@ -80,16 +80,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         if !self.needs_service_access_credential()
             || self.credential.pending.is_some()
             || self.credential.next_generation() != Some(authority.generation)
-            || self.runtime.as_ref().is_none_or(|runtime| {
-                runtime.provision_generation != Some(self.lifecycle.runtime_generation_high_water)
-                    || self.lifecycle.runtime_generation_high_water == 0
-            })
-            || self.in_flight_operation().is_none_or(|lease| {
-                lease.op_kind != MajorOpKind::ReviveSandbox
-                    || lease.phase != OpExecPhase::Executing
-                    || lease.owner_member != holder
-                    || lease.op_fence != fence
-            })
+            || !revive_service_access_authority_matches(
+                self.runtime.as_ref(),
+                self.lifecycle.runtime_generation_high_water,
+                self.in_flight_operation().map(crate::lease::ActiveOpLease::observe),
+                holder,
+                fence,
+            )
             || seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid_execution());

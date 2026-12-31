@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -174,4 +174,4 @@
+         && matches!(lease.phase, OpExecPhase::Executing)
+         && lease.owner == holder
+-        && lease.fence == fence
++        && lease.fence <= fence
+ }

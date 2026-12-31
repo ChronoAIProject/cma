@@ -11,6 +11,7 @@ pub use rules::{
     additive_service_name_valid, cold_service_access_settled, service_access_request_time_valid,
     service_access_rotation_required, stored_service_grant_header_valid, StoredServiceGrantHeader,
     live_delivery_authority_matches, live_service_delivery_runtime_matches,
+    revive_service_access_authority_matches,
     route_live_service_delivery, LiveServiceDelivery,
 };
 

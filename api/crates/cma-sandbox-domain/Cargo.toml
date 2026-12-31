@@ -4251,6 +4251,7 @@ items = [
     "sandbox::service_access::scope_service_name_valid",
     "sandbox::service_access::live_delivery_authority_matches",
     "sandbox::service_access::live_service_delivery_runtime_matches",
+    "sandbox::service_access::revive_service_access_authority_matches",
     "sandbox::service_access::route_live_service_delivery",
     "sandbox::service_access::LiveServiceDelivery",
     "sandbox::service_access::LiveServiceDelivery::Install",

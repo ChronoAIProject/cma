@@ -1,4 +1,5 @@
 use crate::credential_records::SandboxCredentialAuthority;
+use crate::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
 use crate::status::SandboxStatus;
 
@@ -151,4 +152,26 @@ pub fn live_service_delivery_runtime_matches(
     same_runtime_binding(retained, reported)
         && matches!(reported.provision_generation, Some(generation) if generation != 0)
         && reserved == delivered
+}
+
+/// Credential replacement requires the exact executing Revive lease and its retained runtime generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_service_access_authority_rule(runtime, high_water, lease, holder, fence, result)
+))]
+pub fn revive_service_access_authority_matches(
+    runtime: Option<&RuntimeBinding>,
+    high_water: u64,
+    lease: Option<LeaseObservation<'_>>,
+    holder: &str,
+    fence: u64,
+) -> bool {
+    let (Some(runtime), Some(lease)) = (runtime, lease) else {
+        return false;
+    };
+    high_water != 0
+        && runtime.provision_generation == Some(high_water)
+        && matches!(lease.kind, MajorOpKind::ReviveSandbox)
+        && matches!(lease.phase, OpExecPhase::Executing)
+        && lease.owner == holder
+        && lease.fence == fence
 }
