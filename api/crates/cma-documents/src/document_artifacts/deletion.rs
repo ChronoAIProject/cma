@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — The account standing and DocumentStore futures supply the observations. caller_gate, delete_admission, deletion_owner_lookup, deletion_owner_readback, deletion_revision, delete_outcome and lost_delete select admission, readback and the resulting receipt.
+    // formal: core — Apply caller_gate, delete_admission, deletion_owner_lookup, deletion_owner_readback, deletion_revision, delete_outcome and lost_delete to account and store observations. | rules::deletion_owner_lookup
     pub async fn delete(
         &self,
         caller: &Caller,

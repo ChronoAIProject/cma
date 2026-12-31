@@ -76,7 +76,7 @@ pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
-// formal: blocked — BSON Document accessors supply typed activation fields to deletion_obligation_fields and doc! encodes the original receipt and activation identity.
+// formal: core — Pass the decoded activation and original receipt into the obligation rule, then encode the result as BSON. | rules::deletion_obligation_fields
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,
@@ -247,7 +247,7 @@ fn snapshot_fields(tombstone: &DocumentTombstone) -> TombstoneSnapshot<'_> {
     }
 }
 
-// formal: blocked — MongoDB find_one, update_one, replace_one and insert_one run in the supplied ClientSession. deletion_obligation_fields requires a ready activation before any write. owner_fence and document_cas bind the selectors, and deletion_fence requires an exact owner match and a successful revision CAS before the marker insertion.
+// formal: core — Apply deletion_obligation_fields, owner_fence, document_cas and deletion_fence to MongoDB observations in the original ClientSession. | rules::deletion_fence
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
