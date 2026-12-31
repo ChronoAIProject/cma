@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -169,3 +169,3 @@
+         DigestDomain::Request => b"cma.agent-log.publication-request.v1\0",
+-        DigestDomain::Agent => b"cma.agent-log.current-agent.v1\0",
++        DigestDomain::Agent => b"cma.agent-log.publication-result.v1\0",
+     }

@@ -13,6 +13,8 @@ pub use crate::agent_log_storage::publication_admission::{
     publication_identity as identity, PublicationIdentity,
 };
 
+pub mod rules;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Publication {
@@ -39,30 +41,38 @@ pub struct Publication {
     pub agent_digest: Option<Binary>,
 }
 
-fn canonical_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<Binary, SandboxStoreError> {
+// formal: core — Hash the canonical JSON from the original value with the exact publication frame. | Serde and SHA-256 | rules::digest_domain
+fn canonical_digest<T: Serialize>(
+    domain: rules::DigestDomain,
+    value: &T,
+) -> Result<Binary, SandboxStoreError> {
     let mut canonical = serde_json::to_value(value).map_err(|_| corrupt())?;
     canonical.sort_all_objects();
     let bytes = serde_json::to_vec(&canonical).map_err(|_| corrupt())?;
     let mut hash = Sha256::new();
-    hash.update(domain);
+    hash.update(rules::digest_domain(domain));
     digest::field(&mut hash, &bytes);
     Ok(digest::binary(hash.finalize().to_vec()))
 }
 
+// formal: core — Retain the original result digest frame. | Serde and SHA-256 | rules::digest_domain
 pub fn result_digest<T: Serialize>(result: &T) -> Result<Binary, SandboxStoreError> {
-    canonical_digest(b"cma.agent-log.publication-result.v1\0", result)
+    canonical_digest(rules::DigestDomain::Result, result)
 }
 
+// formal: core — Retain the original request digest frame. | Serde and SHA-256 | rules::digest_domain
 pub fn request_digest<T: Serialize>(request: &T) -> Result<Binary, SandboxStoreError> {
-    canonical_digest(b"cma.agent-log.publication-request.v1\0", request)
+    canonical_digest(rules::DigestDomain::Request, request)
 }
 
 /// Separate from the immutable, caller-specific domain result witness.
+// formal: core — Retain the independent Agent digest frame. | Serde and SHA-256 | rules::digest_domain
 pub fn agent_digest(agent: &Agent) -> Result<Binary, SandboxStoreError> {
-    canonical_digest(b"cma.agent-log.current-agent.v1\0", agent)
+    canonical_digest(rules::DigestDomain::Agent, agent)
 }
 
 impl Publication {
+    // formal: core — Build a receipt for the exact original Agents and Head. | BSON, digest and Layer 2 Agent | rules::build_binding, rules::build_positions, Publication::validate
     pub fn new(
         current: &Agent,
         next: &Agent,
@@ -72,14 +82,23 @@ impl Publication {
     ) -> Result<Self, SandboxStoreError> {
         operation.validate()?;
         head.validate()?;
-        if current.id != next.id
-            || digest::incarnation(current) != head.incarnation
-            || digest::incarnation(next) != head.incarnation
-            || head.agent_id != current.id.as_str()
-            || u64::try_from(head.last_seq).ok() != Some(next.conversation.last_seq)
-        {
+        if !rules::build_binding(
+            (current.id.as_str(), &digest::incarnation(current)),
+            (
+                next.id.as_str(),
+                &digest::incarnation(next),
+                next.conversation.last_seq,
+            ),
+            (&head.agent_id, &head.incarnation, head.last_seq),
+        ) {
             return Err(corrupt());
         }
+        let positions = rules::build_positions(
+            current.revision,
+            current.conversation.last_seq,
+            next.revision,
+        )
+        .ok_or_else(corrupt)?;
         let value = Self {
             id: identity(current.id.as_str(), &head.incarnation, &operation.key),
             format_version: 2,
@@ -88,14 +107,11 @@ impl Publication {
             publication_key: operation.key.clone(),
             fingerprint: operation.fingerprint.clone(),
             appended_at: operation.appended_at.clone(),
-            expected_revision: i64::try_from(current.revision).map_err(|_| corrupt())?,
-            expected_seq: i64::try_from(current.conversation.last_seq).map_err(|_| corrupt())?,
-            first_seq: i64::try_from(current.conversation.last_seq)
-                .map_err(|_| corrupt())?
-                .checked_add(1)
-                .ok_or_else(corrupt)?,
+            expected_revision: positions.expected_revision,
+            expected_seq: positions.expected_sequence,
+            first_seq: positions.first_sequence,
             last_seq: head.last_seq,
-            result_revision: i64::try_from(next.revision).map_err(|_| corrupt())?,
+            result_revision: positions.result_revision,
             head_revision: head.revision,
             active_ordinal: head.active_ordinal,
             previous_seal: head.previous_seal.clone(),
@@ -106,9 +122,13 @@ impl Publication {
         Ok(value)
     }
 
+    // formal: core — Preserve the original BSON version and ordered required integer fields. | BSON and Serde | rules::wire_version, Publication::validate
     pub fn read(row: Document) -> Result<Self, SandboxStoreError> {
         // Historical v1 never carried an Agent witness, including explicit null.
-        if row.get_i64("format_version").ok() == Some(1) && row.contains_key("agent_digest") {
+        if !rules::wire_version(
+            row.get_i64("format_version").ok(),
+            row.contains_key("agent_digest"),
+        ) {
             return Err(corrupt());
         }
         for field in [
@@ -128,38 +148,40 @@ impl Publication {
         Ok(value)
     }
 
+    // formal: core — Require the exact retained publication layout, source ranges and digest evidence. | BSON, identity framing and time parser | rules::record_version, rules::record_text_bytes, rules::record_coordinates, crate::rules::lower_hex_64, crate::rules::retained_text, digest::valid_digest
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !matches!(
-            (self.format_version, &self.agent_digest),
-            (1, None) | (2, Some(_))
-        ) || self
-            .agent_digest
-            .as_ref()
-            .is_some_and(|value| !digest::valid_digest(value))
-            || self.agent_id.is_empty()
-            || self.agent_id.len() > 512
-            || self.incarnation.len() != 64
-            || !self
-                .incarnation
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || self.publication_key.is_empty()
-            || self.publication_key.len() > 512
-            || self.id != identity(&self.agent_id, &self.incarnation, &self.publication_key)
+        if !rules::record_version(self.format_version, self.agent_digest.is_some())
+            || self
+                .agent_digest
+                .as_ref()
+                .is_some_and(|value| !digest::valid_digest(value))
+            || !crate::rules::lower_hex_64(self.incarnation.as_bytes())
+            || !rules::record_text_bytes(
+                self.agent_id.as_bytes(),
+                self.publication_key.as_bytes(),
+                self.appended_at.as_bytes(),
+            )
+            || crate::rules::retained_text(
+                Some(&self.id),
+                &identity(&self.agent_id, &self.incarnation, &self.publication_key),
+            )
+            .is_err()
             || !digest::valid_digest(&self.fingerprint)
             || !digest::valid_digest(&self.result_digest)
-            || self.appended_at.len() > 64
             || seconds_from_rfc3339(&self.appended_at).is_none()
-            || self.expected_revision < 0
-            || self.result_revision < self.expected_revision
-            || self.expected_seq < 0
-            || self.expected_seq > self.last_seq
-            || self.last_seq > MAX_SEQUENCE
-            || self.expected_seq.checked_add(1) != Some(self.first_seq)
-            || self.last_seq - self.expected_seq > 64
-            || self.head_revision < 1
-            || self.active_ordinal < 0
-            || self.previous_seal.is_some() != (self.active_ordinal > 0)
+            || !rules::record_coordinates(
+                rules::Coordinates {
+                    expected_revision: self.expected_revision,
+                    result_revision: self.result_revision,
+                    expected_sequence: self.expected_seq,
+                    first: self.first_seq,
+                    last: self.last_seq,
+                    head_revision: self.head_revision,
+                    active_ordinal: self.active_ordinal,
+                    predecessor_present: self.previous_seal.is_some(),
+                },
+                MAX_SEQUENCE,
+            )
             || self
                 .previous_seal
                 .as_ref()
@@ -170,6 +192,7 @@ impl Publication {
         Ok(())
     }
 
+    // formal: core — Qualify both inputs and compare the exact retained request. | BSON and Agent incarnation digest | rules::request_matches
     pub fn matches_request(
         &self,
         agent: &Agent,
@@ -177,12 +200,22 @@ impl Publication {
     ) -> Result<(), SandboxStoreError> {
         self.validate()?;
         operation.validate()?;
-        if self.agent_id != agent.id.as_str()
-            || self.incarnation != digest::incarnation(agent)
-            || self.publication_key != operation.key
-            || self.fingerprint != operation.fingerprint
-            || self.appended_at != operation.appended_at
-        {
+        if !rules::request_matches(
+            rules::Request {
+                agent: &self.agent_id,
+                incarnation: &self.incarnation,
+                key: &self.publication_key,
+                fingerprint: &self.fingerprint.bytes,
+                appended_at: &self.appended_at,
+            },
+            rules::Request {
+                agent: agent.id.as_str(),
+                incarnation: &digest::incarnation(agent),
+                key: &operation.key,
+                fingerprint: &operation.fingerprint.bytes,
+                appended_at: &operation.appended_at,
+            },
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
