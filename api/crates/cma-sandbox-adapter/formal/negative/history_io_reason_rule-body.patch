@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -76,3 +76,3 @@
+     if timeout {
+-        HistoryFailure::Timeout
++        fallback
+     } else {

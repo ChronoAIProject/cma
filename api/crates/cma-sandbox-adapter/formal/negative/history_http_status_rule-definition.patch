@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_history_policy_spec.rs
++++ b/src/hosted/provider_history_policy_spec.rs
+@@ -21,3 +21,2 @@
+     &&& (result == Some(HistoryFailure::UpstreamRedirect)) == (300 <= status < 400)
+-    &&& (result == Some(HistoryFailure::UpstreamClient)) == (400 <= status < 500)
+     &&& (result == Some(HistoryFailure::UpstreamServer)) == (status < 200 || status >= 500)

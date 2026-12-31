@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy_spec.rs
++++ b/src/hosted/provider_history_policy_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    if capacity { result == HistoryFailure::Capacity }
++    if capacity { result == HistoryFailure::Timeout }
+     else if unsupported { result == HistoryFailure::Unsupported }

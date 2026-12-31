@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -45,3 +45,3 @@
+ pub fn history_uses_native_transport<Binding>(binding: Option<&Binding>) -> bool {
+-    binding.is_some()
++    binding.is_none()
+ }

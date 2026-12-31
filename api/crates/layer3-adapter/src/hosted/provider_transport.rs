@@ -404,7 +404,7 @@ mod tests;
 #[path = "provider_discovery.rs"]
 mod discovery;
 
-#[path = "provider_history.rs"]
+#[path = "provider_history_bridge.rs"]
 mod history;
 
 #[path = "provider_binding.rs"]

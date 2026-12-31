@@ -70,6 +70,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate the original Agent history route and read the provider's history under its byte limit."
+items = [
+    "hosted_provider_history", "hosted_provider_history::read_history",
+    "hosted_provider_history::HistoryReadFailure", "hosted_provider_history::HistoryReadFailure::Status",
+    "hosted_provider_history::HistoryReadFailure::Status::0", "hosted_provider_history::HistoryReadFailure::TooLarge",
+    "hosted_provider_history::HistoryReadFailure::Body", "hosted_provider_history::HistoryReadFailure::Body::0",
+    "provider_history_policy", "provider_history_policy::HistoryFailure",
+    "provider_history_policy::HistoryFailure::EndpointUnavailable", "provider_history_policy::HistoryFailure::Unsupported",
+    "provider_history_policy::HistoryFailure::Timeout", "provider_history_policy::HistoryFailure::Capacity",
+    "provider_history_policy::HistoryFailure::TransportUnavailable", "provider_history_policy::HistoryFailure::UpstreamRedirect",
+    "provider_history_policy::HistoryFailure::UpstreamClient", "provider_history_policy::HistoryFailure::UpstreamServer",
+    "provider_history_policy::HistoryFailure::BodyUnavailable", "provider_history_policy::HistoryFailure::TooLarge",
+    "provider_history_policy::MAX_HISTORY_BYTES", "provider_history_policy::HISTORY_TIMEOUT",
+    "provider_history_policy::history_agent_allowed", "provider_history_policy::history_uses_native_transport",
+    "provider_history_policy::history_http_status", "provider_history_policy::history_failure_reason",
+    "provider_history_policy::history_io_reason", "provider_history_policy::history_declared_body_fits",
+    "provider_history_policy::history_chunk_fits",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

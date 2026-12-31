@@ -158,3 +158,4 @@ pub use hosted::{acp_provider_failure, acp_provider_failure_policy};
 
 pub use hosted::open_notice as hosted_open_notice;
 pub use hosted::{provider_capacity_policy, provider_capacity_proof};
+pub use hosted::{provider_history as hosted_provider_history, provider_history_policy};

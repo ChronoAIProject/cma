@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -92,3 +92,3 @@
+ pub fn history_chunk_fits(retained: usize, incoming: usize) -> bool {
+-    incoming <= MAX_HISTORY_BYTES.saturating_sub(retained)
++    incoming < MAX_HISTORY_BYTES.saturating_sub(retained)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -85,3 +85,3 @@
+     match length {
+-        Some(length) => length <= MAX_HISTORY_BYTES as u64,
++        Some(length) => length < MAX_HISTORY_BYTES as u64,
+         None => true,

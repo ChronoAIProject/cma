@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -53,3 +53,3 @@
+         300..=399 => Some(HistoryFailure::UpstreamRedirect),
+-        400..=499 => Some(HistoryFailure::UpstreamClient),
++        401..=499 => Some(HistoryFailure::UpstreamClient),
+         _ => Some(HistoryFailure::UpstreamServer),

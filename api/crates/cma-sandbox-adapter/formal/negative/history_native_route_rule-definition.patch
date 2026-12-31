@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy_spec.rs
++++ b/src/hosted/provider_history_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn history_native_route_rule<Binding>(binding: Option<&Binding>, result: bool) -> bool {
+-    result == (binding is Some)
++    result == (binding is None)
+ }

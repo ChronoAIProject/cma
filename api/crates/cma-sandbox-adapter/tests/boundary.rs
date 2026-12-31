@@ -967,3 +967,6 @@ mod hosted_open_notice;
 
 #[path = "boundary/hosted_capacity_proof.rs"]
 mod hosted_capacity_proof;
+
+#[path = "boundary/hosted_provider_history.rs"]
+mod hosted_provider_history;

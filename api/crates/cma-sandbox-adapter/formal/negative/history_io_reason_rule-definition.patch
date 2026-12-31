@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy_spec.rs
++++ b/src/hosted/provider_history_policy_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    if timeout { result == HistoryFailure::Timeout } else { result == fallback }
++    if timeout { result == HistoryFailure::BodyUnavailable } else { result == fallback }
+ }

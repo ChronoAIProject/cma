@@ -14,6 +14,45 @@ impl std::io::Write for DiagnosticBuffer {
     }
 }
 
+#[test]
+fn history_failure_preserves_the_exact_foreign_error_and_diagnostic() {
+    use cma_runtime_wire::runtime_failure::capacity::{
+        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason,
+    };
+    use cma_sandbox_adapter::provider_history_policy::HistoryFailure;
+
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || DiagnosticBuffer(sink.clone()))
+        .finish();
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let dispatch = tracing::Dispatch::new(subscriber);
+    for (error, category) in [
+        (
+            AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+                kind: RuntimeCapacityKind::Request,
+                class: RuntimeWorkloadClass::Continuity,
+                reason: RuntimeCapacityReason::QueueFull,
+            }),
+            "Capacity",
+        ),
+        (AdapterError::Unsupported("fixture detail".into()), "Unsupported"),
+        (AdapterError::Unavailable("fixture detail".into()), "EndpointUnavailable"),
+    ] {
+        captured.lock().unwrap().clear();
+        let returned = tracing::dispatcher::with_default(&dispatch, || {
+            super::super::history::failed(HistoryFailure::EndpointUnavailable, error.clone())
+        });
+        assert_eq!(returned, error);
+        let log = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(log.contains(category), "{log}");
+        assert!(!log.contains("fixture detail"), "{log}");
+    }
+}
+
 #[tokio::test]
 async fn history_failures_report_status_class_without_identifiers_or_upstream_content() {
     use tracing::instrument::WithSubscriber;

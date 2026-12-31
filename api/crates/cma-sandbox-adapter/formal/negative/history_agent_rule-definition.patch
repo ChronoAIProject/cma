@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy_spec.rs
++++ b/src/hosted/provider_history_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn history_agent_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= bytes.len() <= 64
++    result == (1 <= bytes.len() <= 65
+         && !(bytes.len() == 1 && bytes[0] == 46)

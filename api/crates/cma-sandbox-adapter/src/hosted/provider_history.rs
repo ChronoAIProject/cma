@@ -1,152 +1,39 @@
-use super::*;
+//! Read the bounded original provider history response.
 use futures_util::StreamExt;
 
-const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
-const HISTORY_TIMEOUT: Duration = Duration::from_secs(120);
+use super::provider_history_policy::{
+    history_chunk_fits, history_declared_body_fits, history_http_status, history_io_reason,
+    HistoryFailure,
+};
 
-#[derive(Debug, Clone, Copy)]
-enum HistoryFailure {
-    EndpointUnavailable,
-    Unsupported,
-    Timeout,
-    Capacity,
-    TransportUnavailable,
-    UpstreamRedirect,
-    UpstreamClient,
-    UpstreamServer,
-    BodyUnavailable,
+#[derive(Debug, PartialEq, Eq)]
+pub enum HistoryReadFailure {
+    Status(HistoryFailure),
     TooLarge,
+    Body(HistoryFailure),
 }
 
-fn failed(reason: HistoryFailure, error: AdapterError) -> AdapterError {
-    let reason = match &error {
-        AdapterError::RuntimeCapacity(_) => HistoryFailure::Capacity,
-        AdapterError::Unsupported(_) => HistoryFailure::Unsupported,
-        _ => reason,
-    };
-    tracing::warn!(parent: None, reason = ?reason, "Agent raw history transport failed");
-    error
-}
-
-fn status_failure(status: http::StatusCode) -> AdapterError {
-    let reason = if status.is_redirection() {
-        HistoryFailure::UpstreamRedirect
-    } else if status.is_client_error() {
-        HistoryFailure::UpstreamClient
-    } else {
-        HistoryFailure::UpstreamServer
-    };
-    failed(
-        reason,
-        AdapterError::Unavailable("runtime history response failed".into()),
-    )
-}
-
-impl ProviderHostedControlTransport {
-    pub(super) async fn export_agent_history(
-        &self,
-        handle: &RuntimeHandle,
-        agent: &AgentSlot,
-    ) -> crate::Result<Vec<u8>> {
-        if agent.as_str().is_empty()
-            || matches!(agent.as_str(), "." | "..")
-            || agent.as_str().len() > 64
-            || !agent
-                .as_str()
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-        {
-            return Err(AdapterError::Rejected(
-                "agent history identity is invalid".into(),
-            ));
-        }
-        let endpoint = self
-            .endpoint(handle)
-            .await
-            .map_err(|error| failed(HistoryFailure::EndpointUnavailable, error))?;
-        let url = endpoint
-            .history(agent.as_str())
-            .map_err(|error| failed(HistoryFailure::Unsupported, error))?;
-        if endpoint.native_binding().is_some() {
-            let reply = tokio::time::timeout(
-                HISTORY_TIMEOUT,
-                self.native_http(
-                    &endpoint,
-                    http::Method::GET,
-                    url,
-                    Vec::new(),
-                    MAX_HISTORY_BYTES,
-                ),
-            )
-            .await
-            .map_err(|_| {
-                failed(
-                    HistoryFailure::Timeout,
-                    AdapterError::Unavailable("runtime history request timed out".into()),
-                )
-            })?
-            .map_err(|error| failed(HistoryFailure::TransportUnavailable, error))?;
-            if !reply.status.is_success() {
-                return Err(status_failure(reply.status));
-            }
-            return reply
-                .recycle()
-                .await
-                .map_err(|error| failed(HistoryFailure::BodyUnavailable, error));
-        }
-        let auth = self.auth_header(&endpoint);
-        let response = self
-            .http
-            .get(url)
-            .header(auth.0, auth.1)
-            .timeout(HISTORY_TIMEOUT)
-            .send()
-            .await
-            .map_err(|error| {
-                failed(
-                    if error.is_timeout() {
-                        HistoryFailure::Timeout
-                    } else {
-                        HistoryFailure::TransportUnavailable
-                    },
-                    AdapterError::Unavailable("runtime history request failed".into()),
-                )
-            })?;
-        if !response.status().is_success() {
-            return Err(status_failure(response.status()));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_HISTORY_BYTES as u64)
-        {
-            return Err(failed(
-                HistoryFailure::TooLarge,
-                AdapterError::Rejected("runtime history response exceeds its size limit".into()),
-            ));
-        }
-        let mut bytes = Vec::new();
-        let mut chunks = response.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk.map_err(|error| {
-                failed(
-                    if error.is_timeout() {
-                        HistoryFailure::Timeout
-                    } else {
-                        HistoryFailure::BodyUnavailable
-                    },
-                    AdapterError::Unavailable("read runtime history response failed".into()),
-                )
-            })?;
-            if chunk.len() > MAX_HISTORY_BYTES.saturating_sub(bytes.len()) {
-                return Err(failed(
-                    HistoryFailure::TooLarge,
-                    AdapterError::Rejected(
-                        "runtime history response exceeds its size limit".into(),
-                    ),
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+// formal: blocked — Read the original history bytes within their status and size limits. | reqwest response and byte stream | Check the raw HTTP status, original declared length and every chunk before append. | hosted_provider_history::history_response_preserves_status_and_the_original_bytes
+pub async fn read_history(response: reqwest::Response) -> Result<Vec<u8>, HistoryReadFailure> {
+    if let Some(reason) = history_http_status(response.status().as_u16()) {
+        return Err(HistoryReadFailure::Status(reason));
     }
+    if !history_declared_body_fits(response.content_length()) {
+        return Err(HistoryReadFailure::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    let mut chunks = response.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|error| {
+            HistoryReadFailure::Body(history_io_reason(
+                error.is_timeout(),
+                HistoryFailure::BodyUnavailable,
+            ))
+        })?;
+        if !history_chunk_fits(bytes.len(), chunk.len()) {
+            return Err(HistoryReadFailure::TooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }

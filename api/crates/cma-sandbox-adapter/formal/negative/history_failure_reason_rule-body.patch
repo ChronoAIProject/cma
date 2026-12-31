@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -65,3 +65,3 @@
+     if capacity {
+-        HistoryFailure::Capacity
++        HistoryFailure::Unsupported
+     } else if unsupported {

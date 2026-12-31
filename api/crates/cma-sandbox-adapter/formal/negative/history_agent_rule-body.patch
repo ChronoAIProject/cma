@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_history_policy.rs
++++ b/src/hosted/provider_history_policy.rs
+@@ -29,3 +29,3 @@
+ pub fn history_agent_allowed(bytes: &[u8]) -> bool {
+-    if bytes.is_empty() || bytes.len() > 64 {
++    if bytes.is_empty() || bytes.len() > 63 {
+         return false;
