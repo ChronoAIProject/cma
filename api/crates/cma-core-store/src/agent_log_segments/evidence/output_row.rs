@@ -41,7 +41,7 @@ pub enum OutputRowVerdict {
 }
 
 // Rule — An output row needs its domain check, its exact kind and key, and a position within the head. Only a change stores its turn and ordinal as seek fields; every other record must leave both empty.
-#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures output_row_rule(row, through, stored, seek, verdict)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures output_evidence_row_rule(row, through, stored, seek, verdict)))]
 pub fn output_row_verdict(
     row: OutputRow<'_>,
     through: u64,

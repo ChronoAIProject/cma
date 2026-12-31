@@ -16,7 +16,7 @@ pub open spec fn output_row_sound(row: OutputRow, through: u64, stored: (&str, &
     }
 }
 
-pub open spec fn output_row_rule(row: OutputRow, through: u64, stored: (&str, &str), seek: (Option<i64>, Option<i64>), verdict: OutputRowVerdict) -> bool {
+pub open spec fn output_evidence_row_rule(row: OutputRow, through: u64, stored: (&str, &str), seek: (Option<i64>, Option<i64>), verdict: OutputRowVerdict) -> bool {
     let sound = output_row_sound(row, through, stored, seek);
     match verdict {
         OutputRowVerdict::Checked => sound && !(row is Other),

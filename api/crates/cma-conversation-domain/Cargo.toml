@@ -501,7 +501,6 @@ items = [
     "output_change_rules::recorded_tool_valid",
     "output_change_rules::tool_change_valid",
     "output_change_rules::output_change_valid",
-    "output_change_rules::AgentOutputChange::is_valid",
 ]
 
 [[package.metadata.cma.does]]

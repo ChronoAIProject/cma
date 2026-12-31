@@ -16,6 +16,6 @@ verus! {
         let foreign = output_row_verdict(OutputRow::Index { valid, agent: ("a", "b"), last: 3, key: "2" }, 3, ("turn_output", "2"), (None, None));
         let sought = output_row_verdict(OutputRow::Tool { valid, key: "2" }, 3, ("tool_output", "2"), (Some(2), None));
         let other = output_row_verdict(OutputRow::Other, 3, ("queued", "2"), (None, None));
-        assert(checked is Checked && unsought is Refused && shifted is Refused && later is Refused && renamed is Refused && foreign is Refused && sought is Refused && other is NoOutput); // checks output_row_rule with writer_evidence_output_row_client::output_row in writer_evidence_record::an_output_row_needs_its_check_key_and_seek_fields
+        assert(checked is Checked && unsought is Refused && shifted is Refused && later is Refused && renamed is Refused && foreign is Refused && sought is Refused && other is NoOutput); // checks output_evidence_row_rule with writer_evidence_output_row_client::output_row in writer_evidence_record::an_output_row_needs_its_check_key_and_seek_fields
     }
 }
