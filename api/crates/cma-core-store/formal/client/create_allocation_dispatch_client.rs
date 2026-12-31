@@ -5,6 +5,8 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     AllocationIdentity, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, JournalSlot,
     ProviderPostIdentity, ReceiptEquality, provider_receipt_update, provider_receipt_write,
     provider_receipt_matches, ProviderReceiptObservation, ProviderReceiptWrite,
+    provider_post_replay, provider_send_update, send_acknowledgement, send_phase_is_open,
+    ProviderPostReplay, ProviderSendObservation,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -277,5 +279,54 @@ verus! {
         let ghost exact = same == (original is Some && original->0.object is Some
             && original->0.object->0@ == uid@) && refused && !missing && object && !foreign;
         assert(exact); // checks provider_receipt_matches_rule with create_allocation_dispatch_client::linked_provider_receipt_matches in create_allocation_dispatch::provider_receipt_replay_uses_original_observation
+    }
+
+    pub fn linked_provider_send_phase(phase: OpExecPhase) {
+        let open = send_phase_is_open(phase);
+        let executing = send_phase_is_open(OpExecPhase::Executing);
+        let rollback = send_phase_is_open(OpExecPhase::FencingRollback);
+        assert(open == (phase is Executing) && executing && !rollback); // checks provider_send_phase_rule with create_allocation_dispatch_client::linked_provider_send_phase in create_allocation_dispatch::send_right_is_closed_during_rollback
+    }
+
+    pub fn linked_provider_send_update(post: &u8, tick_ms: i64) {
+        let claim = provider_send_update(true, post, tick_ms);
+        let sandbox = provider_send_update(false, &8u8, 1000);
+        let ghost exact = claim.post == post && sandbox.post == &8u8
+            && (claim.slot@, claim.entry@) == ("op_create_provider_posts.claim"@, "claim"@)
+            && (sandbox.slot@, sandbox.entry@) == ("op_create_provider_posts.sandbox"@, "sandbox"@)
+            && (claim.journal_field@, claim.journal_path@) == ("op_create_provider_posts"@, "$op_create_provider_posts"@)
+            && claim.journal_field@ == sandbox.journal_field@ && claim.journal_path@ == sandbox.journal_path@
+            && (claim.missing_type@, claim.object_type@) == ("missing"@, "object"@)
+            && claim.missing_type@ == sandbox.missing_type@ && claim.object_type@ == sandbox.object_type@
+            && (claim.server_time@, claim.deadline_path@, claim.lease_expiry_path@) ==
+                ("$$NOW"@, "$op_lease.deadline_at_ms"@, "$op_lease.lease_until_ms"@)
+            && claim.server_time@ == sandbox.server_time@ && claim.deadline_path@ == sandbox.deadline_path@
+            && claim.lease_expiry_path@ == sandbox.lease_expiry_path@
+            && claim.strict_before@ == "$lt"@ && sandbox.strict_before@ == "$lt"@
+            && claim.renewal_tick_ms == tick_ms && sandbox.renewal_tick_ms == 1000;
+        assert(exact); // checks provider_send_update_rule with create_allocation_dispatch_client::linked_provider_send_update in create_allocation_dispatch::provider_send_keeps_the_original_post_and_lease_paths
+    }
+
+    pub fn linked_provider_send_ack(modified: u64, matched: u64) {
+        let next = send_acknowledgement(modified, matched);
+        let send = send_acknowledgement(1, 1);
+        let renew = send_acknowledgement(0, 1);
+        let replay = send_acknowledgement(2, 2);
+        let ghost exact = (next is Send) == (modified == 1)
+            && (next is RenewLease) == (modified != 1 && matched == 1)
+            && (next is ReadExistingPost) == (modified != 1 && matched != 1)
+            && send is Send && renew is RenewLease && replay is ReadExistingPost;
+        assert(exact); // checks provider_send_ack_rule with create_allocation_dispatch_client::linked_provider_send_ack in create_allocation_dispatch::send_acknowledgement_preserves_exact_write_counts
+    }
+
+    pub fn linked_provider_post_replay(object: Option<u64>) {
+        let observed = provider_post_replay(Some(ProviderSendObservation { refused: false, object }));
+        let refused = provider_post_replay(Some(ProviderSendObservation::<u64> { refused: true, object: None }));
+        let absent = provider_post_replay::<u64>(None);
+        let pending = provider_post_replay(Some(ProviderSendObservation::<u64> { refused: false, object: None }));
+        let ghost exact = (observed matches ProviderPostReplay::Observe { object: value } && value == object)
+            && refused is Refused && absent is Closed
+            && (pending matches ProviderPostReplay::Observe { object: None });
+        assert(exact); // checks provider_post_replay_rule with create_allocation_dispatch_client::linked_provider_post_replay in create_allocation_dispatch::provider_replay_preserves_stored_outcomes
     }
 }

@@ -168,4 +168,44 @@ verus! {
             },
         }
     }
+
+    pub open spec fn provider_send_phase_rule(phase: OpExecPhase, open: bool) -> bool {
+        open <==> phase is Executing
+    }
+
+    pub open spec fn provider_send_update_rule<P>(
+        claim: bool, post: &P, renewal_tick_ms: i64, update: &ProviderSendUpdate<'_, P>,
+    ) -> bool {
+        &&& update.post == post
+        &&& claim ==> (update.slot@, update.entry@) == ("op_create_provider_posts.claim"@, "claim"@)
+        &&& !claim ==> (update.slot@, update.entry@) == ("op_create_provider_posts.sandbox"@, "sandbox"@)
+        &&& (update.journal_field@, update.journal_path@) ==
+            ("op_create_provider_posts"@, "$op_create_provider_posts"@)
+        &&& (update.missing_type@, update.object_type@) == ("missing"@, "object"@)
+        &&& (update.server_time@, update.deadline_path@, update.lease_expiry_path@) ==
+            ("$$NOW"@, "$op_lease.deadline_at_ms"@, "$op_lease.lease_until_ms"@)
+        &&& update.strict_before@ == "$lt"@
+        &&& update.renewal_tick_ms == renewal_tick_ms
+    }
+
+    pub open spec fn provider_send_ack_rule(
+        modified: u64, matched: u64, next: SendAcknowledgement,
+    ) -> bool {
+        &&& (next is Send) <==> modified == 1
+        &&& (next is RenewLease) <==> modified != 1 && matched == 1
+        &&& (next is ReadExistingPost) <==> modified != 1 && matched != 1
+    }
+
+    pub open spec fn provider_post_replay_rule<T>(
+        stored: Option<ProviderSendObservation<T>>, replay: ProviderPostReplay<T>,
+    ) -> bool {
+        match stored {
+            None => replay is Closed,
+            Some(record) => if record.refused {
+                replay is Refused
+            } else {
+                replay matches ProviderPostReplay::Observe { object } && object == record.object
+            },
+        }
+    }
 }

@@ -29,11 +29,13 @@ mod authority_tests;
 use rules::{
     allocation_marker_forms, cold_dispatch_identity, journaled_marker,
     provider_journal_record_matches, provider_journal_slot, provider_live_authority,
-    provider_post_identity_matches, provider_post_read, provider_receipt_authority,
-    provider_receipt_matches, provider_receipt_update, provider_receipt_write, AllocationIdentity,
-    AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
-    JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderReceiptObservation,
-    ProviderReceiptWrite, ReceiptEquality,
+    provider_post_identity_matches, provider_post_read, provider_post_replay,
+    provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
+    provider_receipt_write, provider_send_update, send_acknowledgement, send_phase_is_open,
+    AllocationIdentity, AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext,
+    ColdDispatchRefusal, JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderPostReplay,
+    ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality,
+    SendAcknowledgement,
 };
 
 struct MongoAllocationDispatch {
@@ -238,62 +240,39 @@ impl MongoAllocationDispatch {
 
 #[async_trait::async_trait]
 impl AllocationDispatchJournal for MongoAllocationDispatch {
-    // formal: open — Acquire the one send right under live custody, or report the original refused, observed or closed result.
+    // formal: core — Apply the existing validated provider send and read-back effects. | MongoDB and Serde | send_phase_is_open, provider_send_update, send_acknowledgement and provider_post_replay select the original guard, update and result.
     async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
-        if self.context.lease.phase != OpExecPhase::Executing {
+        if !send_phase_is_open(self.context.lease.phase) {
             return Ok(AllocationSend::Closed);
         }
-        let field = field(post.resource);
         self.validate_post(post)?;
-        let mut authority = self.authority()?;
-        authority.insert(&field, doc! {"$exists": false});
-        authority.insert(
-            "$expr",
-            doc! {
-                "$and": [
-                    {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-                    {"$in": [{"$type": "$op_create_provider_posts"}, ["missing", "object"]]},
-                ],
-            },
-        );
-        // Custody loss cancels the provider future. Leave the one send right
-        // untouched when renewal is already due and there is less than a tick.
-        let tick = ActiveOpLease::RENEWAL_INTERVAL.as_millis() as i64;
-        let ready = doc! {"$lt": [
-            {"$add": [{"$toLong": "$$NOW"}, tick]},
-            {"$min": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
-        ]};
-        let entry = doc! {resource(post.resource): {
-            "post": bson::serialize_to_document(post).map_err(|_| invalid())?,
-        }};
+        let (authority, update) = render_send_update(self.authority()?, post)?;
         let staged = self
             .sandboxes
-            .update_one(
-                authority,
-                vec![doc! {"$set": {
-                    "op_create_provider_posts": {"$cond": [
-                        ready,
-                        {"$mergeObjects": ["$op_create_provider_posts", {"$literal": entry}]},
-                        "$op_create_provider_posts",
-                    ]}
-                }}],
-            )
+            .update_one(authority, update)
             .write_concern(majority())
             .await
             .map_err(unavailable)?;
-        if staged.modified_count == 1 {
-            return Ok(AllocationSend::Send);
-        }
-        if staged.matched_count == 1 {
-            return Err(AdapterError::Unavailable(
+        match send_acknowledgement(staged.modified_count, staged.matched_count) {
+            SendAcknowledgement::Send => Ok(AllocationSend::Send),
+            SendAcknowledgement::RenewLease => Err(AdapterError::Unavailable(
                 "Create dispatch requires a renewed lease".into(),
-            ));
+            )),
+            SendAcknowledgement::ReadExistingPost => {
+                let stored = self
+                    .read(post)
+                    .await?
+                    .map(|record| ProviderSendObservation {
+                        refused: record.refused,
+                        object: record.object,
+                    });
+                Ok(match provider_post_replay(stored) {
+                    ProviderPostReplay::Closed => AllocationSend::Closed,
+                    ProviderPostReplay::Refused => AllocationSend::Refused,
+                    ProviderPostReplay::Observe { object } => AllocationSend::Observe(object),
+                })
+            }
         }
-        Ok(match self.read(post).await? {
-            Some(record) if record.refused => AllocationSend::Refused,
-            Some(record) => AllocationSend::Observe(record.object),
-            None => AllocationSend::Closed,
-        })
     }
 
     // formal: core — Send the original submitted object into the shared receipt writer. | MongoDB and provider object | provider_receipt_update and provider_receipt_matches preserve the object and its replay UID.
@@ -391,6 +370,42 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
     }
 }
 
+// formal: core — Serialize the selected send slot and its server-time guards. | BSON and Serde | provider_send_update supplies the exact slot, time comparison and original POST.
+fn render_send_update(
+    mut authority: Document,
+    post: &AllocationPost,
+) -> Result<(Document, Vec<Document>)> {
+    let plan = provider_send_update(
+        matches!(post.resource, AllocationResource::Claim),
+        post,
+        ActiveOpLease::RENEWAL_INTERVAL.as_millis() as i64,
+    );
+    authority.insert(plan.slot, doc! {"$exists": false});
+    authority.insert(
+        "$expr",
+        doc! {"$and": [
+            {plan.strict_before: [{"$toLong": plan.server_time}, plan.deadline_path]},
+            {"$in": [{"$type": plan.journal_path}, [plan.missing_type, plan.object_type]]},
+        ]},
+    );
+    // Keep the one send right untouched when there is less than a renewal tick.
+    let ready = doc! {plan.strict_before: [
+        {"$add": [{"$toLong": plan.server_time}, plan.renewal_tick_ms]},
+        {"$min": [plan.lease_expiry_path, plan.deadline_path]},
+    ]};
+    let entry = doc! {plan.entry: {
+        "post": bson::serialize_to_document(plan.post).map_err(|_| invalid())?,
+    }};
+    let update = doc! {"$set": {
+        plan.journal_field: {"$cond": [
+            ready,
+            {"$mergeObjects": [plan.journal_path, {"$literal": entry}]},
+            plan.journal_path,
+        ]}
+    }};
+    Ok((authority, vec![update]))
+}
+
 // formal: core — Forward the original decoded result after comparing the complete POST. | Adapter record | provider_post_identity_matches accepts absence and otherwise compares all request fields.
 fn match_recorded_post(
     post: &AllocationPost,
@@ -485,19 +500,6 @@ fn create_identity(context: &OperationContext) -> Result<CreateAllocation> {
         originating_fence: dispatch.originating_fence,
         runtime_generation: dispatch.runtime_generation,
     })
-}
-
-// formal: no decision — Render the provider POST path from its exact resource tag.
-fn field(resource_kind: AllocationResource) -> String {
-    format!("op_create_provider_posts.{}", resource(resource_kind))
-}
-
-// formal: no decision — Project the two resource variants to their stored tags.
-fn resource(kind: AllocationResource) -> &'static str {
-    match kind {
-        AllocationResource::Sandbox => "sandbox",
-        AllocationResource::Claim => "claim",
-    }
 }
 
 // formal: no decision — Construct the existing missing-authority error.

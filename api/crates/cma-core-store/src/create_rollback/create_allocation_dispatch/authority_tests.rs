@@ -126,6 +126,48 @@ fn post_read_runtime_guard_preserves_absent_and_exact_shapes() {
     assert_eq!(authority.get_array("$and").unwrap().len(), 1);
 }
 
+#[test]
+fn send_update_encodes_exact_slot_and_strict_server_time_guards() {
+    for (resource, slot) in [
+        ("claim", "op_create_provider_posts.claim"),
+        ("sandbox", "op_create_provider_posts.sandbox"),
+    ] {
+        let post = doc! {
+            "allocation": {
+                "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+                "operation_id": "create-journal", "originating_fence": 6_i64, "runtime_generation": 7_i64,
+            },
+            "scope": "a".repeat(64), "namespace": "fixture", "resource": resource,
+            "name": "provider-object", "request_digest": "digest-original",
+        };
+        let submitted = bson::deserialize_from_document(post.clone()).unwrap();
+        let preexisting = doc! {"$and": [{"_id": "sbx-journal"}, {"status": "provisioning"}]};
+        let (filter, update) = render_send_update(preexisting, &submitted).unwrap();
+        assert_eq!(
+            filter,
+            doc! {
+                "$and": [{"_id": "sbx-journal"}, {"status": "provisioning"}],
+                slot: {"$exists": false},
+                "$expr": {"$and": [
+                    {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+                    {"$in": [{"$type": "$op_create_provider_posts"}, ["missing", "object"]]},
+                ]},
+            }
+        );
+        assert_eq!(
+            update,
+            vec![doc! {"$set": {"op_create_provider_posts": {"$cond": [
+                {"$lt": [
+                    {"$add": [{"$toLong": "$$NOW"}, 1000_i64]},
+                    {"$min": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
+                ]},
+                {"$mergeObjects": ["$op_create_provider_posts", {"$literal": { resource: {"post": post} }}]},
+                "$op_create_provider_posts",
+            ]}}}]
+        );
+    }
+}
+
 #[tokio::test]
 async fn post_read_decodes_only_the_original_resource_and_evidence() {
     let journal = fixture_journal().await;

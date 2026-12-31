@@ -431,3 +431,99 @@ pub fn provider_receipt_matches(
         Some(uid) => matches!(stored.object, Some(recorded) if recorded == uid),
     }
 }
+
+/// Only the executing phase may acquire the original provider send right.
+#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures provider_send_phase_rule(phase, open)))]
+pub fn send_phase_is_open(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::Executing)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderSendUpdate<'a, P> {
+    pub post: &'a P,
+    pub slot: &'static str,
+    pub entry: &'static str,
+    pub journal_field: &'static str,
+    pub journal_path: &'static str,
+    pub missing_type: &'static str,
+    pub object_type: &'static str,
+    pub server_time: &'static str,
+    pub deadline_path: &'static str,
+    pub lease_expiry_path: &'static str,
+    pub strict_before: &'static str,
+    pub renewal_tick_ms: i64,
+}
+
+/// Stage the original POST only in its absent slot with enough live time remaining.
+#[cfg_attr(verus_keep_ghost, verus_spec(update => ensures provider_send_update_rule(claim, post, renewal_tick_ms, &update)))]
+pub fn provider_send_update<P>(
+    claim: bool,
+    post: &P,
+    renewal_tick_ms: i64,
+) -> ProviderSendUpdate<'_, P> {
+    let (slot, entry) = if claim {
+        ("op_create_provider_posts.claim", "claim")
+    } else {
+        ("op_create_provider_posts.sandbox", "sandbox")
+    };
+    ProviderSendUpdate {
+        post,
+        slot,
+        entry,
+        journal_field: "op_create_provider_posts",
+        journal_path: "$op_create_provider_posts",
+        missing_type: "missing",
+        object_type: "object",
+        server_time: "$$NOW",
+        deadline_path: "$op_lease.deadline_at_ms",
+        lease_expiry_path: "$op_lease.lease_until_ms",
+        strict_before: "$lt",
+        renewal_tick_ms,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendAcknowledgement {
+    Send,
+    RenewLease,
+    ReadExistingPost,
+}
+
+/// Apply the original precedence of the driver's two observed acknowledgement counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures provider_send_ack_rule(modified, matched, next)))]
+pub fn send_acknowledgement(modified: u64, matched: u64) -> SendAcknowledgement {
+    if modified == 1 {
+        SendAcknowledgement::Send
+    } else if matched == 1 {
+        SendAcknowledgement::RenewLease
+    } else {
+        SendAcknowledgement::ReadExistingPost
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderSendObservation<T> {
+    pub refused: bool,
+    pub object: Option<T>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderPostReplay<T> {
+    Closed,
+    Refused,
+    Observe { object: Option<T> },
+}
+
+/// Preserve the stored refusal or object, or close the send path when no POST is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(replay => ensures provider_post_replay_rule(stored, replay)))]
+pub fn provider_post_replay<T>(
+    stored: Option<ProviderSendObservation<T>>,
+) -> ProviderPostReplay<T> {
+    match stored {
+        None => ProviderPostReplay::Closed,
+        Some(ProviderSendObservation { refused: true, .. }) => ProviderPostReplay::Refused,
+        Some(ProviderSendObservation { object, .. }) => ProviderPostReplay::Observe { object },
+    }
+}
