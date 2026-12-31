@@ -3795,3 +3795,33 @@ async fn protected_operator_routes_keep_the_confidential_not_found_response() {
         assert_eq!(body["code"], expected);
     }
 }
+
+#[test]
+fn audit_filter_keeps_exact_identity_and_scope() {
+    use cma_api_rest::audit_filter_rules::audit_filter_query;
+    use layer2_core::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult, SubjectId};
+    let original = ActivityQuery {
+        actor: Some(SubjectId::new("subject")),
+        action: Some(ActivityAction::Read),
+        result: Some(ActivityResult::Refused),
+        channel: Some(ActivityChannel::Cli),
+        recorded_from: Some("2026-12-01T00:00:00Z".into()),
+        recorded_before: Some("2026-12-02T00:00:00Z".into()),
+        exclude_successful_reads: true,
+        requests_only: true,
+        limit: 7,
+        cursor: Some("original-position".into()),
+    };
+    let key = audit_filter_query(original);
+    assert_eq!(key.actor, Some(SubjectId::new("subject")));
+    assert_eq!(key.action, Some(ActivityAction::Read));
+    assert_eq!(key.result, Some(ActivityResult::Refused));
+    assert_eq!(key.channel, Some(ActivityChannel::Cli));
+    assert_eq!(key.recorded_from.as_deref(), Some("2026-12-01T00:00:00Z"));
+    assert_eq!(key.recorded_before.as_deref(), Some("2026-12-02T00:00:00Z"));
+    assert!(key.exclude_successful_reads);
+    assert!(key.requests_only);
+    assert_eq!(key.limit, 50);
+    assert_eq!(key.cursor, None);
+    assert_eq!(audit_filter_query(ActivityQuery::default()), ActivityQuery::default());
+}

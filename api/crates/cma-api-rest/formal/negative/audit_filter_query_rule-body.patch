@@ -1,0 +1,5 @@
+--- a/src/audit_filter_rules.rs
++++ b/src/audit_filter_rules.rs
+@@ -22,1 +22,1 @@
+-        requests_only: query.requests_only,
++        requests_only: false,

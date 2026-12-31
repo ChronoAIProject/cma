@@ -1110,3 +1110,5 @@ mod transfer_wait_client;
 mod admin_money_failure_client;
 
 mod admin_permission_client;
+
+mod audit_filter_client;

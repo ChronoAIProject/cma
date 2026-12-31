@@ -37,6 +37,7 @@ pub(super) enum PendingHomesObservationView {
     },
 }
 impl From<layer2_core::admission::PendingHomesObservation> for PendingHomesObservationView {
+    // formal: no decision — Project each observed counter state and the exact expected count and drift fields.
     fn from(value: layer2_core::admission::PendingHomesObservation) -> Self {
         use layer2_core::admission::PendingHomesObservation as Observation;
         match value {

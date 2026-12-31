@@ -126,6 +126,7 @@ pub(crate) async fn read(
     response
 }
 
+// formal: core — Preserve the original reports and apply the checked public name projection for each hold. | admin_permission_rules::binding_name_allowed
 fn view(
     value: BindingHoldOverview,
     names: &std::collections::BTreeMap<String, String>,

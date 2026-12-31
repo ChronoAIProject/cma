@@ -438,12 +438,9 @@ async fn enrich_names(state: &AdminState, rows: &mut [ActivityView]) {
     }
 }
 
+// formal: core — Keep every non-pagination filter in the original cursor fingerprint. | audit_filter_rules::audit_filter_query
 fn activity_filter_id(query: &ActivityQuery) -> Result<String, CollectionProblem> {
-    let key = ActivityQuery {
-        limit: DEFAULT_ACTIVITY_LIMIT,
-        cursor: None,
-        ..query.clone()
-    };
+    let key = crate::audit_filter_rules::audit_filter_query(query.clone());
     let filter = serde_json::to_vec(&key).map_err(|_| CollectionProblem::Unavailable)?;
     Ok(format!("{:x}", Sha256::digest(filter)))
 }
