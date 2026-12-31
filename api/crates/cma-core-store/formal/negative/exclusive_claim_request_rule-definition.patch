@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
+@@ -16,3 +16,3 @@
+         &&& left.session@ == right.session@
+-        &&& left.runtime@ == right.runtime@
++        &&& left.runtime@ == left.runtime@
+         &&& match (left.boot, right.boot) {

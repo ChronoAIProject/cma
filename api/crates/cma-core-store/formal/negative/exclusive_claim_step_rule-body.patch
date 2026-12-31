@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules.rs
+@@ -91,3 +91,3 @@
+         ClaimEnd::Driver { transient: true } => ClaimStep::Again,
+-        ClaimEnd::Driver { transient: false } => ClaimStep::Finished(Err(unavailable)),
++        ClaimEnd::Driver { transient: false } => ClaimStep::Again,
+     }

@@ -921,6 +921,8 @@ mod control_preparation_client;
 mod runtime_route_client;
 mod agent_operation_client;
 mod event_append_client;
+mod exclusive_claim_client;
+
 mod exclusive_sessions_client;
 mod legacy_sessions_client;
 mod agent_records_client;

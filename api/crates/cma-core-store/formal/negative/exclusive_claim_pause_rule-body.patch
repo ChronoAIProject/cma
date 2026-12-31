@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules.rs
+@@ -98,3 +98,3 @@
+ pub fn exclusive_claim_pause(attempt: usize) -> Option<u64> {
+-    if attempt >= 8 {
++    if attempt >= 9 {
+         return None;

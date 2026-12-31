@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
+@@ -45,3 +45,3 @@
+             ClaimStep::Finished(Err(refusal)) => match end {
+-                ClaimEnd::Refused(original) => refusal == original,
++                ClaimEnd::Refused(original) => true,
+                 ClaimEnd::Sent(_, resolution) => refusal == unavailable && (resolution is Unknown || resolution is Failed),

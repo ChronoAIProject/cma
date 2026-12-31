@@ -1359,6 +1359,9 @@ mod agent_operation;
 #[path = "boundary/event_append.rs"]
 mod event_append;
 
+#[path = "boundary/exclusive_claim.rs"]
+mod exclusive_claim;
+
 #[path = "boundary/exclusive_sessions.rs"]
 mod exclusive_sessions;
 

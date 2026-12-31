@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
+@@ -56,3 +56,3 @@
+                 && millis == 1u64 << (if attempt < 5 { attempt as u64 } else { 5u64 }),
+-            None => attempt >= 8,
++            None => attempt >= 7,
+         }
