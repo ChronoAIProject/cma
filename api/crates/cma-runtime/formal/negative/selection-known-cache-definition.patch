@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -161,1 +161,1 @@
+-    found <==> (exists|j: int| 0 <= j < ranges@.len() && #[trigger] ranges@[j] == (start, end))
++    found ==> (exists|j: int| 0 <= j < ranges@.len() && #[trigger] ranges@[j] == (start, end))

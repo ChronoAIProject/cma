@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -69,1 +69,1 @@
+-    &&& (step is Translator) <==> executable_file && readonly && !initial && target && row.start > first.start
++    &&& (step is Translator) ==> executable_file && readonly && !initial && target && row.start > first.start

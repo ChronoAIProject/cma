@@ -1202,3 +1202,5 @@ mod desktop_custody_client;
 mod writer_map_rules_client;
 
 mod conversation_admission_client;
+
+mod writer_map_selection_client;

@@ -58,3 +58,6 @@ pub mod writer_map_rules;
 
 #[path = "link/conversation_admission.rs"]
 pub mod conversation_admission;
+
+#[path = "writer_control_relay_maps/selection.rs"]
+pub mod writer_map_selection;

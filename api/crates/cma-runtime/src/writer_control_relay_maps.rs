@@ -4,11 +4,15 @@ use super::Host;
 pub(super) use cma_runtime::writer_map_rules::writer_root_read_only as root_owned_read_only;
 pub(super) use cma_runtime::writer_map_rules::TranslatorMode;
 use cma_runtime::writer_map_rules::{
-    writer_argv_mode, writer_cache_mapping, writer_clean_path as clean_path, writer_image_matches,
-    writer_kernel_mapping, writer_loader_address, writer_mapping_anonymous,
-    writer_mapping_executable, writer_mapping_file, writer_mapping_writable,
-    writer_read_only_mapping, writer_split_paths, writer_translator_base, MapIdentity,
-    WriterArgvMode,
+    writer_argv_mode, writer_cache_mapping, writer_mapping_executable, writer_translator_base,
+    MapIdentity, WriterArgvMode,
+};
+#[cfg(test)]
+use cma_runtime::writer_map_rules::{writer_mapping_anonymous, writer_mapping_writable};
+use cma_runtime::writer_map_selection::{
+    writer_executable_layout, writer_executable_step, writer_first_executable, writer_first_loader,
+    writer_known_cache, writer_least_base, writer_ocf_image, writer_pinned_first,
+    writer_prefixed_image, writer_split_choice, WriterExecutableLayout, WriterMapRow, WriterMapStep,
 };
 use std::os::unix::fs::MetadataExt;
 
@@ -34,21 +38,25 @@ pub(super) fn validated_executable_maps(
     let Some(first) = executable.first() else {
         return Ok(None);
     };
-    if !first.is_read_only_file() || !interpreter.is(first) {
+    if !writer_pinned_first(first.observed(), interpreter.observed()) {
         return Ok(None);
     }
     let mut saw_translator = false;
     for image in &executable[1..] {
-        if image.is_read_only_file() && own.is(image) {
-            saw_translator = true;
-            continue;
-        }
-        let accounted = (image.is_read_only_file()
-            && (interpreter.is(image) || host.trusted_library(&image.path, image.identity)?))
-            || (!image.writable() && image.kernel_page())
-            || (image.anonymous() && translator.code_caches.contains(&(image.start, image.end)));
-        if !accounted {
-            return Ok(None);
+        match writer_executable_step(image.observed(), interpreter.observed(), own.observed()) {
+            WriterMapStep::Translator => saw_translator = true,
+            WriterMapStep::Retain => {}
+            WriterMapStep::InspectLibrary => {
+                if !host.trusted_library(&image.path, image.identity)? {
+                    return Ok(None);
+                }
+            }
+            WriterMapStep::CheckCache => {
+                if !writer_known_cache(&translator.code_caches, image.start, image.end) {
+                    return Ok(None);
+                }
+            }
+            WriterMapStep::Refuse => return Ok(None),
         }
     }
     Ok(saw_translator.then_some(executable))
@@ -77,48 +85,61 @@ fn classify_translator(
     loader_base: Option<u64>,
     supervisor_argv0: Option<&[u8]>,
 ) -> Option<Translator> {
+    let observed: Vec<_> = parsed.iter().map(MappedImage::observed).collect();
     let loader = loader_base.and_then(|base| {
-        parsed
-            .iter()
-            .find(|image| writer_loader_address(image.identity.coordinates(), image.start, base))
-            .map(|image| image.identity)
+        writer_first_loader(&observed, base).map(|index| observed[index].identity)
     });
-    let first = parsed.iter().find(|image| image.executable())?;
-    if !first.is_read_only_file() {
-        return None;
-    }
-    let (path, identity, mode) = if first.identity == own.identity {
-        let (path, identity) = prefixed_translator(parsed, own.identity, loader)?;
-        let candidate = Image {
-            path: &path,
-            identity,
-        };
-        let mode = match writer_argv_mode(
-            supervisor_argv0,
-            (own.path, own.identity.coordinates()),
-            (&first.path, first.identity.coordinates()),
-            candidate.path,
-        ) {
-            WriterArgvMode::Prefixed => TranslatorMode::Prefixed,
-            WriterArgvMode::InspectOcf => {
-                ocf_translator(parsed, first, candidate, loader)?;
-                TranslatorMode::PreservesArgv0
-            }
-            WriterArgvMode::Refuse => return None,
-        };
-        (path, identity, mode)
-    } else {
-        let (path, identity) = ocf_translator(parsed, first, own, loader).or_else(|| {
-            let translator = split_executable_image(parsed, first, own, loader, supervisor_argv0)?;
-            ocf_translator(parsed, first, translator, loader)
-        })?;
-        (path, identity, TranslatorMode::PreservesArgv0)
+    let first = writer_first_executable(&observed).map(|index| observed[index])?;
+    let layout = writer_executable_layout(Some(first), own.identity.coordinates());
+    let (path, identity, mode) = match layout {
+        WriterExecutableLayout::Refuse => return None,
+        WriterExecutableLayout::OwnFirst => {
+            let index = writer_prefixed_image(&observed, own.identity.coordinates(), loader)?;
+            let candidate = observed[index];
+            let mode = match writer_argv_mode(
+                supervisor_argv0,
+                own.observed(),
+                (first.path, first.identity),
+                candidate.path,
+            ) {
+                WriterArgvMode::Prefixed => TranslatorMode::Prefixed,
+                WriterArgvMode::InspectOcf => {
+                    if !writer_ocf_image(
+                        &observed,
+                        first,
+                        (candidate.path, candidate.identity),
+                        loader,
+                    ) {
+                        return None;
+                    }
+                    TranslatorMode::PreservesArgv0
+                }
+                WriterArgvMode::Refuse => return None,
+            };
+            (candidate.path, parsed[index].identity, mode)
+        }
+        WriterExecutableLayout::InterpreterFirst => {
+            let selected = if writer_ocf_image(&observed, first, own.observed(), loader) {
+                own
+            } else {
+                let index = writer_split_choice(
+                    &observed, first, own.observed(), loader, supervisor_argv0,
+                )?;
+                let candidate = observed[index];
+                if !writer_ocf_image(
+                    &observed,
+                    first,
+                    (candidate.path, candidate.identity),
+                    loader,
+                ) {
+                    return None;
+                }
+                Image { path: candidate.path, identity: own.identity }
+            };
+            (selected.path, selected.identity, TranslatorMode::PreservesArgv0)
+        }
     };
-    let base = parsed
-        .iter()
-        .filter(|image| image.path == path && image.identity == identity)
-        .map(|image| image.start)
-        .min()?;
+    let base = writer_least_base(&observed, (path, identity.coordinates()))?;
     if !writer_translator_base(mode, first.start, base) {
         return None;
     }
@@ -136,7 +157,7 @@ fn classify_translator(
         .map(|image| (image.start, image.end))
         .collect();
     Some(Translator {
-        path,
+        path: path.to_vec(),
         identity,
         base,
         code_caches,
@@ -146,6 +167,7 @@ fn classify_translator(
 
 // Some binfmt interpreters expose the guest path through readlink and the
 // translator identity through stat on the same proc entry.
+#[cfg(test)]
 pub(super) fn split_executable_image<'a>(
     parsed: &'a [MappedImage],
     first: &MappedImage,
@@ -153,81 +175,12 @@ pub(super) fn split_executable_image<'a>(
     loader: Option<FileIdentity>,
     supervisor_argv0: Option<&[u8]>,
 ) -> Option<Image<'a>> {
-    if !writer_split_paths(own.path, &first.path, supervisor_argv0) {
-        return None;
-    }
-    let mut matches = parsed
-        .iter()
-        .filter(|image| image.executable() && image.is_file() && image.identity == own.identity);
-    let translator = matches.next()?;
-    if matches.next().is_some()
-        || !translator.is_read_only_file()
-        || translator.start <= first.start
-        || translator.path == first.path
-        || Some(own.identity) == loader
-    {
-        return None;
-    }
-    Some(Image {
-        path: &translator.path,
-        identity: own.identity,
-    })
-}
-
-fn prefixed_translator(
-    parsed: &[MappedImage],
-    own: FileIdentity,
-    loader: Option<FileIdentity>,
-) -> Option<(Vec<u8>, FileIdentity)> {
-    let mut found: Option<(Vec<u8>, FileIdentity)> = None;
-    for image in parsed.iter().filter(|i| i.executable() && i.is_file()) {
-        if image.identity == own || Some(image.identity) == loader || contains(&image.path, b".so")
-        {
-            continue;
-        }
-        if !image.is_read_only_file() {
-            return None;
-        }
-        match &found {
-            None => found = Some((image.path.clone(), image.identity)),
-            Some((path, id)) if *path == image.path && *id == image.identity => {}
-            Some(_) => return None,
-        }
-    }
-    found
-}
-
-fn ocf_translator(
-    parsed: &[MappedImage],
-    first: &MappedImage,
-    own: Image<'_>,
-    loader: Option<FileIdentity>,
-) -> Option<(Vec<u8>, FileIdentity)> {
-    if !clean_path(own.path)
-        || contains(own.path, b".so")
-        || Some(first.identity) == loader
-        || contains(&first.path, b".so")
-    {
-        return None;
-    }
-    let mut saw_own = false;
-    for image in parsed.iter().filter(|i| i.executable() && i.is_file()) {
-        if !image.is_read_only_file() {
-            return None;
-        }
-        if image.path == first.path && image.identity == first.identity {
-            continue;
-        }
-        if own.is(image) {
-            if image.start <= first.start {
-                return None;
-            }
-            saw_own = true;
-        } else if Some(image.identity) != loader && !contains(&image.path, b".so") {
-            return None;
-        }
-    }
-    saw_own.then(|| (own.path.to_vec(), own.identity))
+    let observed: Vec<_> = parsed.iter().map(MappedImage::observed).collect();
+    let index = writer_split_choice(
+        &observed, first.observed(), own.observed(), loader.map(FileIdentity::coordinates),
+        supervisor_argv0,
+    )?;
+    Some(Image { path: &parsed[index].path, identity: own.identity })
 }
 
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
@@ -313,15 +266,10 @@ pub(super) struct Image<'a> {
     pub(super) identity: FileIdentity,
 }
 
-impl Image<'_> {
-    // formal: core — Compare the observed path and file coordinates. | writer_map_rules::writer_image_matches
-    pub(super) fn is(&self, mapped: &MappedImage) -> bool {
-        writer_image_matches(
-            self.path,
-            self.identity.coordinates(),
-            &mapped.path,
-            mapped.identity.coordinates(),
-        )
+impl<'a> Image<'a> {
+    // formal: no decision — Project the observed path and file identity.
+    fn observed(self) -> (&'a [u8], MapIdentity) {
+        (self.path, self.identity.coordinates())
     }
 }
 
@@ -352,34 +300,30 @@ pub(super) struct MappedImage {
 }
 
 impl MappedImage {
-    // formal: core — Read the observed write permission. | writer_map_rules::writer_mapping_writable
+    // formal: no decision — Borrow the mapping path and carry the observed identity, permissions and range.
+    fn observed(&self) -> WriterMapRow<'_> {
+        WriterMapRow {
+            path: &self.path,
+            identity: self.identity.coordinates(),
+            perms: self.perms,
+            start: self.start,
+            end: self.end,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn writable(&self) -> bool {
         writer_mapping_writable(self.perms)
     }
 
-    // formal: core — Read the observed execution permission. | writer_map_rules::writer_mapping_executable
+    // formal: core — Read the original execution permission. | writer_map_rules::writer_mapping_executable
     pub(super) fn executable(&self) -> bool {
         writer_mapping_executable(self.perms)
     }
 
-    // formal: core — Check the observed file backing. | writer_map_rules::writer_mapping_file
-    pub(super) fn is_file(&self) -> bool {
-        writer_mapping_file(self.identity.coordinates())
-    }
-
-    // formal: core — Apply the checked file, permission and path rules. | writer_map_rules::writer_read_only_mapping
-    pub(super) fn is_read_only_file(&self) -> bool {
-        writer_read_only_mapping(self.identity.coordinates(), self.perms, &self.path)
-    }
-
-    // formal: core — Check whether the observed mapping is unnamed and unbacked. | writer_map_rules::writer_mapping_anonymous
+    #[cfg(test)]
     pub(super) fn anonymous(&self) -> bool {
         writer_mapping_anonymous(self.identity.coordinates(), &self.path)
-    }
-
-    // formal: core — Check the observed named kernel mapping. | writer_map_rules::writer_kernel_mapping
-    pub(super) fn kernel_page(&self) -> bool {
-        writer_kernel_mapping(self.identity.coordinates(), &self.path)
     }
 
     pub(super) fn parse(line: &[u8]) -> Option<Self> {

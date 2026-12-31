@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -145,1 +145,1 @@
+-            WriterOcfRow::Translator
++            WriterOcfRow::Refuse

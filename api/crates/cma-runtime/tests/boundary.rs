@@ -1946,3 +1946,6 @@ mod writer_map_rules;
 
 #[path = "boundary/conversation_admission.rs"]
 mod conversation_admission;
+
+#[path = "boundary/writer_map_selection.rs"]
+mod writer_map_selection;

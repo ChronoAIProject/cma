@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -103,1 +103,1 @@
+-        && loader != Some(row.identity)
++        && loader == Some(row.identity)
