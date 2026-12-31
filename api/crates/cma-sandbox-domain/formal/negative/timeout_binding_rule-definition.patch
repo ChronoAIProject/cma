@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/identity_spec.rs
++++ b/src/turn_timeout/identity_spec.rs
+@@ -13,1 +13,1 @@
+-        &&& super::approval_checks::timeout_identifier_rule(turn.conversation_id, 1024, true)
++        &&& super::approval_checks::timeout_identifier_rule(turn.conversation_id, 256, true)

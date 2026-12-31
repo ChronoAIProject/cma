@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -145,1 +145,1 @@
+-    replayed == repeated_receipt(*operation, revision, sha256@)
++    replayed == (operation.revision == revision)

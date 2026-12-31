@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -4,1 +4,1 @@
+-    armed == (disposition is Armed)
++    armed == (disposition is Dormant)

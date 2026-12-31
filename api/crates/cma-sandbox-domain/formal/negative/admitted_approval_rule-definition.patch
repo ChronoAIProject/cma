@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -36,1 +36,1 @@
+-        deadline_at_ms: now, observed_at_ms: now, disposition: TimeoutDisposition::Dormant,
++        deadline_at_ms: now, observed_at_ms: now, disposition: TimeoutDisposition::Armed,

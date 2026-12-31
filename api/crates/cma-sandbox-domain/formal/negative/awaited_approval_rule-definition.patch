@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -21,1 +21,1 @@
+-    awaited == ((disposition is Armed || disposition is Dormant) && open_wait == Some(true))
++    awaited == ((disposition is Armed || disposition is Dormant) && open_wait is Some)

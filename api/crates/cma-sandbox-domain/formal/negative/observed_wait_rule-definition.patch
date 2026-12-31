@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/event_rules_spec.rs
++++ b/src/turn_timeout/approval/event_rules_spec.rs
+@@ -36,1 +36,1 @@
+-            wait.start_ms == 0 && wait.deadline_ms == 0
++            wait.start_ms == 0 && wait.deadline_ms == end

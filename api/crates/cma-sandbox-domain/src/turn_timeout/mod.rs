@@ -7,8 +7,20 @@ use cma_runtime_wire::prompt_identity::PromptIdentity;
 use cma_types::{ids::AgentCommandId, AgentId};
 pub mod approval;
 pub mod approval_checks;
+pub mod identity;
+pub mod state;
 
-use approval_checks::{hex, identifier};
+use identity::{
+    active_timeout_turn, same_incarnation, timeout_binding_valid, AgentIncarnation, ObservedTurn,
+    TimeoutDispatch, TimeoutTurn,
+};
+use state::{
+    admitted_approval, admitted_timeout, approval_for_change, expired_timeout,
+    state_after_approval_change, state_after_resolution, superseded_timeout,
+    timeout_blocks_dispatch, timeout_failure, timeout_state_valid, TimeoutDisposition,
+    TimeoutState,
+};
+pub use state::{TimeoutEffectState, TurnTimeoutCause, TurnTimeoutError};
 
 #[cfg(test)]
 mod clock_tests;
@@ -26,6 +38,17 @@ pub struct TurnTimeoutAgentView<'a> {
     pub conversation_id: Option<&'a str>,
     pub status: AgentStatus,
     pub stop_requested: bool,
+}
+
+impl<'a> TurnTimeoutAgentView<'a> {
+    // formal: no decision — Borrow the three observed incarnation fields.
+    fn incarnation(self) -> AgentIncarnation<'a> {
+        AgentIncarnation {
+            agent_id: self.id.as_str(),
+            creation_key: self.creation_key,
+            creation_fingerprint: self.creation_fingerprint,
+        }
+    }
 }
 
 pub trait TurnTimeoutAgent {
@@ -49,108 +72,76 @@ pub struct TurnTimeoutBinding {
 }
 
 impl TurnTimeoutBinding {
-    // formal: open — Prove timeout binding or durable authority and exact refusal precedence.
+    // formal: core — Check the bound identity, counters and digests, and the prompt of this turn. | turn_timeout::identity::timeout_binding_valid
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         let prompt = PromptIdentity::new(
             &self.conversation_id,
             self.runtime_generation,
             self.turn_sequence,
         );
-        if !identifier(self.agent_id.as_str(), 256)
-            || !identifier(self.command_id.as_str(), 256)
-            || !identifier(&self.creation_key, 256)
-            || !hex(&self.creation_fingerprint, 64)
-            || !hex(&self.runtime_boot, 32)
-            || !identifier(&self.conversation_id, 1024)
-            || self.runtime_generation == 0
-            || self.turn_sequence == 0
-            || self.operation_sequence == 0
-            || self.prompt_id != prompt.as_str()
-        {
+        let dispatch = TimeoutDispatch {
+            command_id: self.command_id.as_str(),
+            operation_sequence: self.operation_sequence,
+            runtime_boot: &self.runtime_boot,
+            prompt_id: &self.prompt_id,
+        };
+        if !timeout_binding_valid(self.incarnation(), self.turn(), dispatch, prompt.as_str()) {
             return Err(TurnTimeoutError::Invalid);
         }
         Ok(())
     }
 
-    // formal: open — Prove exact binding to the retained Agent incarnation.
+    // formal: core — Compare the bound Agent with the retained one. | turn_timeout::identity::same_incarnation
     pub fn matches_incarnation(&self, agent: &impl TurnTimeoutAgent) -> bool {
-        self.matches_identity(agent.timeout_agent())
+        same_incarnation(self.incarnation(), agent.timeout_agent().incarnation())
     }
 
-    // formal: open — Prove the exact active turn, runtime, conversation and stop-intent comparisons.
+    // formal: core — Compare the bound turn with the turn that the Agent runs now. | turn_timeout::identity::active_timeout_turn
     pub fn matches_active_turn(&self, agent: &impl TurnTimeoutAgent) -> bool {
         let agent = agent.timeout_agent();
-        self.matches_identity(agent)
-            && agent.active_turn == Some(self.turn_sequence)
-            && agent.runtime_generation == Some(self.runtime_generation)
-            && agent.conversation_id == Some(&self.conversation_id)
-            && matches!(
-                agent.status,
-                AgentStatus::Working | AgentStatus::WaitingApproval
-            )
-            && !agent.stop_requested
+        let observed = ObservedTurn {
+            active_turn: agent.active_turn,
+            runtime_generation: agent.runtime_generation,
+            conversation_id: agent.conversation_id,
+            status: agent.status,
+            stop_requested: agent.stop_requested,
+        };
+        active_timeout_turn(
+            self.incarnation(),
+            self.turn(),
+            agent.incarnation(),
+            observed,
+        )
     }
 
-    // formal: open — Prove all three observed incarnation fields agree.
-    fn matches_identity(&self, agent: TurnTimeoutAgentView<'_>) -> bool {
-        &self.agent_id == agent.id
-            && self.creation_key == agent.creation_key
-            && self.creation_fingerprint == agent.creation_fingerprint
+    // formal: no decision — Borrow the three bound incarnation fields.
+    fn incarnation(&self) -> AgentIncarnation<'_> {
+        AgentIncarnation {
+            agent_id: self.agent_id.as_str(),
+            creation_key: &self.creation_key,
+            creation_fingerprint: &self.creation_fingerprint,
+        }
     }
-}
 
-/// A policy class does not assert that an external operation was never sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnTimeoutCause {
-    ServiceDeadline,
-    ApprovalBudget,
-    ApprovalDenied,
-    ApprovalExpired,
-    ApprovalDisconnected,
+    // formal: no decision — Borrow the bound turn.
+    fn turn(&self) -> TimeoutTurn<'_> {
+        TimeoutTurn {
+            turn_sequence: self.turn_sequence,
+            runtime_generation: self.runtime_generation,
+            conversation_id: &self.conversation_id,
+        }
+    }
 }
 
 impl TurnTimeoutCause {
-    // formal: open — Prove the exact externally mapped failure for each timeout cause.
+    // formal: core — Copy the class and the explanation of this cause. | turn_timeout::state::timeout_failure
     pub fn failure(self) -> TypedFailure {
-        let (class, detail) = match self {
-            Self::ServiceDeadline => (
-                "agent_turn_timeout",
-                "The server ended this turn because its time limit was reached. Earlier work may have completed. Review the conversation before sending a new message; this turn will not be replayed automatically.",
-            ),
-            Self::ApprovalBudget => (
-                "approval_timeout",
-                "The turn ended because its confirmed approval wait exceeded the allowed time. Earlier work may have completed. Execution cleanup is still required before continuing.",
-            ),
-            Self::ApprovalDenied => ("approval_denied", "The required approval was denied. This turn has ended and will not be replayed automatically."),
-            Self::ApprovalExpired => ("approval_expired", "The required approval expired. This turn has ended and will not be replayed automatically."),
-            Self::ApprovalDisconnected => ("approval_wait_disconnected", "The approval wait ended without a resumable operation. This turn has ended and will not be replayed automatically."),
-        };
+        let (class, detail) = timeout_failure(self);
         TypedFailure {
             class: class.into(),
             detail: detail.into(),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TimeoutEffectState {
-    Unknown,
-    Dispatched,
-    NotSent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-enum TimeoutDisposition {
-    Dormant,
-    Armed,
-    Terminal {
-        committed_at_ms: i64,
-        effect: TimeoutEffectState,
-    },
-    Superseded,
 }
 
 /// Stored with the turn before any worker attempts terminal publication.
@@ -171,20 +162,10 @@ pub struct TurnTimeout {
     approval: Option<approval::ApprovalBudget>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TurnTimeoutError {
-    #[error("invalid turn timeout state")]
-    Invalid,
-    #[error("turn timeout authority changed")]
-    Conflict,
-    #[error("turn timeout deadline has not elapsed")]
-    NotDue,
-}
-
 impl TurnTimeout {
     /// The caller chooses a deadline under a separately admitted policy. Silence
     /// alone cannot authorize the ApprovalBudget cause.
-    // formal: open — Prove the full timeout initialization and refusal state.
+    // formal: core — Store the initial timeout and check it. | turn_timeout::state::admitted_timeout
     pub fn admit_timeout(
         binding: TurnTimeoutBinding,
         action_id: String,
@@ -192,144 +173,136 @@ impl TurnTimeout {
         waiting_since_ms: i64,
         deadline_at_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
+        let state = admitted_timeout(cause, waiting_since_ms, deadline_at_ms);
+        Self::store(binding, action_id, state, None)
+    }
+
+    // formal: core — Write the decided state under version 1 and check the whole timeout. | turn_timeout::state::timeout_state_valid
+    fn store(
+        binding: TurnTimeoutBinding,
+        action_id: String,
+        state: TimeoutState,
+        approval: Option<approval::ApprovalBudget>,
+    ) -> Result<Self, TurnTimeoutError> {
         let value = Self {
             version: 1,
             binding,
             action_id,
-            cause,
-            revision: 1,
-            waiting_since_ms,
-            deadline_at_ms,
-            observed_at_ms: waiting_since_ms,
-            disposition: TimeoutDisposition::Armed,
-            approval: None,
+            cause: state.cause,
+            revision: state.revision,
+            waiting_since_ms: state.waiting_since_ms,
+            deadline_at_ms: state.deadline_at_ms,
+            observed_at_ms: state.observed_at_ms,
+            disposition: state.disposition,
+            approval,
         };
         value.validate()?;
         Ok(value)
     }
 
-    // formal: open — Prove timeout binding or durable authority and exact refusal precedence.
+    // formal: core — Keep the identity, write the decided state and check the whole timeout. | turn_timeout::state::timeout_state_valid
+    fn successor(
+        &self,
+        state: TimeoutState,
+        approval: Option<approval::ApprovalBudget>,
+    ) -> Result<Self, TurnTimeoutError> {
+        Self::store(
+            self.binding.clone(),
+            self.action_id.clone(),
+            state,
+            approval,
+        )
+    }
+
+    // formal: no decision — Copy the stored facts that decide a transition.
+    fn state(&self) -> TimeoutState {
+        TimeoutState {
+            cause: self.cause,
+            revision: self.revision,
+            waiting_since_ms: self.waiting_since_ms,
+            deadline_at_ms: self.deadline_at_ms,
+            observed_at_ms: self.observed_at_ms,
+            disposition: self.disposition,
+        }
+    }
+
+    // formal: core — Check the binding and the approval budget, then the stored state with both. | turn_timeout::state::timeout_state_valid
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         self.binding.validate()?;
-        if let Some(approval) = &self.approval {
-            approval.validate()?;
-            if self.cause == TurnTimeoutCause::ServiceDeadline
-                || (self.cause == TurnTimeoutCause::ApprovalBudget
-                    && (approval
-                        .waiting_since_ms()
-                        .is_some_and(|start| start != self.waiting_since_ms)
-                        || approval
-                            .deadline_at_ms()
-                            .is_some_and(|deadline| deadline != self.deadline_at_ms)
-                        || (self.is_open()
-                            && self.is_armed() != approval.deadline_at_ms().is_some())))
-            {
-                return Err(TurnTimeoutError::Invalid);
+        let window = match &self.approval {
+            Some(approval) => {
+                approval.validate()?;
+                Some(approval.window())
             }
-        }
-        if self.version != 1
-            || uuid::Uuid::parse_str(&self.action_id).is_err()
-            || self.revision == 0
-            || self.revision > (1_u64 << 53) - 1
-            || self.waiting_since_ms < 0
-            || self.deadline_at_ms < self.waiting_since_ms
-            || self.observed_at_ms < self.waiting_since_ms
-            || (self.cause != TurnTimeoutCause::ServiceDeadline && self.approval.is_none())
-            || (self.approval.is_none() && matches!(self.disposition, TimeoutDisposition::Dormant))
-            || matches!(self.disposition, TimeoutDisposition::Terminal { committed_at_ms, .. }
-                if committed_at_ms < self.deadline_at_ms || committed_at_ms != self.observed_at_ms)
-        {
+            None => None,
+        };
+        let uuid_action = uuid::Uuid::parse_str(&self.action_id).is_ok();
+        if !timeout_state_valid(self.state(), self.version, uuid_action, window) {
             return Err(TurnTimeoutError::Invalid);
         }
         Ok(())
     }
 
+    // formal: no decision — Read the stored binding.
     pub fn binding(&self) -> &TurnTimeoutBinding {
         &self.binding
     }
+    // formal: no decision — Read the stored action ID.
     pub fn action_id(&self) -> &str {
         &self.action_id
     }
+    // formal: no decision — Read the stored revision.
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    // formal: no decision — Read the stored cause.
     pub fn cause(&self) -> TurnTimeoutCause {
         self.cause
     }
+    // formal: no decision — Read the stored start of the wait.
     pub fn waiting_since_ms(&self) -> i64 {
         self.waiting_since_ms
     }
+    // formal: no decision — Read the stored deadline.
     pub fn deadline_at_ms(&self) -> i64 {
         self.deadline_at_ms
     }
-    // formal: open — Prove the exact retained Armed state projection.
+    // formal: core — Read whether the stored timeout can fire. | turn_timeout::state::TimeoutDisposition::is_armed
     pub fn is_armed(&self) -> bool {
-        matches!(self.disposition, TimeoutDisposition::Armed)
+        self.disposition.is_armed()
     }
-    // formal: open — Prove only Armed and Dormant are open.
+    // formal: core — Read whether the stored timeout is still open. | turn_timeout::state::TimeoutDisposition::is_open
     pub fn is_open(&self) -> bool {
-        matches!(
-            self.disposition,
-            TimeoutDisposition::Armed | TimeoutDisposition::Dormant
-        )
+        self.disposition.is_open()
     }
-    // formal: open — Prove terminal and superseded approval work dispatch refusal.
+    // formal: core — Give the rule the stored disposition and the number of retained operations. | turn_timeout::state::timeout_blocks_dispatch
     pub fn blocks_dispatch(&self) -> bool {
-        matches!(self.disposition, TimeoutDisposition::Terminal { .. })
-            || (matches!(self.disposition, TimeoutDisposition::Superseded)
-                && self
-                    .approval
-                    .as_ref()
-                    .is_some_and(approval::ApprovalBudget::has_operations))
+        let operations = self
+            .approval
+            .as_ref()
+            .map(approval::ApprovalBudget::operation_count);
+        timeout_blocks_dispatch(self.disposition, operations)
     }
 
     /// This transition is committed together with the turn terminal. It changes
     /// no remote effect knowledge and creates no runtime acknowledgement.
-    // formal: open — Prove the deadline and guarded revision decision before marking terminal.
+    // formal: core — Check the stored timeout, expire it and check the result. | turn_timeout::state::expired_timeout
     pub fn expire(&self, expected_revision: u64, now_ms: i64) -> Result<Self, TurnTimeoutError> {
-        self.require_revision(expected_revision)?;
-        if !self.is_armed() {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        let now_ms = now_ms.max(self.observed_at_ms);
-        if now_ms < self.deadline_at_ms {
-            return Err(TurnTimeoutError::NotDue);
-        }
-        let mut next = self.clone();
-        next.revision += 1;
-        next.observed_at_ms = now_ms;
-        next.disposition = TimeoutDisposition::Terminal {
-            committed_at_ms: now_ms,
-            effect: TimeoutEffectState::Unknown,
-        };
-        next.validate()?;
-        Ok(next)
+        self.validate()?;
+        let state = expired_timeout(self.state(), expected_revision, now_ms)?;
+        self.successor(state, self.approval.clone())
     }
 
     /// Only a winning original-turn result/control can disarm the deadline.
     /// A terminal policy decision cannot be superseded by a late result.
-    // formal: open — Prove revision and disposition precedence and the exact successor.
+    // formal: core — Check the stored timeout, supersede it and check the result. | turn_timeout::state::superseded_timeout
     pub fn supersede(&self, expected_revision: u64) -> Result<Self, TurnTimeoutError> {
-        self.require_revision(expected_revision)?;
-        if !self.is_open() {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        let mut next = self.clone();
-        next.revision += 1;
-        next.disposition = TimeoutDisposition::Superseded;
-        next.validate()?;
-        Ok(next)
-    }
-
-    fn require_revision(&self, revision: u64) -> Result<(), TurnTimeoutError> {
         self.validate()?;
-        if revision != self.revision {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        Ok(())
+        let state = superseded_timeout(self.state(), expected_revision)?;
+        self.successor(state, self.approval.clone())
     }
 
-    // formal: open — Prove the approval budget or existing timeout precedence.
+    // formal: core — Store the initial approval timeout with its budget and check both. | turn_timeout::state::admitted_approval
     pub fn admit_approval(
         binding: TurnTimeoutBinding,
         action_id: String,
@@ -337,104 +310,60 @@ impl TurnTimeout {
         clock: approval::ApprovalClockBounds,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        let mut value = Self::admit_timeout(
-            binding,
-            action_id,
-            TurnTimeoutCause::ServiceDeadline,
-            now_ms,
-            now_ms,
-        )?;
-        value.cause = TurnTimeoutCause::ApprovalBudget;
-        value.approval = Some(approval::ApprovalBudget::admit_budget(limits, clock, now_ms)?);
-        value.disposition = TimeoutDisposition::Dormant;
-        value.validate()?;
-        Ok(value)
+        let budget = approval::ApprovalBudget::admit_budget(limits, clock, now_ms)?;
+        Self::store(binding, action_id, admitted_approval(now_ms), Some(budget))
     }
 
-    // formal: open — Prove association with this exact stored approval context.
+    // formal: core — Give the expected revision and the retained budget to the rule, then register the operation. | turn_timeout::state::approval_for_change
     pub fn register_approval_operation(
         &self,
         expected_revision: u64,
         binding: approval::ApprovalOperationBinding,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        self.require_revision(expected_revision)?;
-        if !self.is_open() || self.cause != TurnTimeoutCause::ApprovalBudget {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        let approval = self.approval.as_ref().ok_or(TurnTimeoutError::Conflict)?;
+        self.validate()?;
+        let approval =
+            approval_for_change(self.state(), expected_revision, self.approval.as_ref())?;
         self.with_approval(approval.register(binding, now_ms)?, now_ms)
     }
 
-    // formal: open — Prove exact pending approval update and deadline.
+    // formal: core — Give the expected revision and the retained budget to the rule, then record the pending wait. | turn_timeout::state::approval_for_change
     pub fn observe_pending_approval(
         &self,
         expected_revision: u64,
         receipt: &approval::PendingApprovalReceipt,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        self.require_revision(expected_revision)?;
-        if !self.is_open() || self.cause != TurnTimeoutCause::ApprovalBudget {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        let approval = self.approval.as_ref().ok_or(TurnTimeoutError::Conflict)?;
+        self.validate()?;
+        let approval =
+            approval_for_change(self.state(), expected_revision, self.approval.as_ref())?;
         self.with_approval(approval.pending(receipt, now_ms)?, now_ms)
     }
 
-    // formal: open — Prove the disposition and failure projection from the matched resolution.
+    // formal: core — Record the resolution in the budget, then take the state that it leads to. | turn_timeout::state::state_after_resolution
     pub fn observe_approval_resolution(
         &self,
         expected_revision: u64,
         receipt: &approval::ResolvedApprovalReceipt,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        self.require_revision(expected_revision)?;
-        if !self.is_open() || self.cause != TurnTimeoutCause::ApprovalBudget {
-            return Err(TurnTimeoutError::Conflict);
-        }
-        let approval = self.approval.as_ref().ok_or(TurnTimeoutError::Conflict)?;
-        let resolved = approval.resolve(receipt, now_ms)?;
-        let mut next = self.with_approval(resolved, now_ms)?;
-        if receipt.resolution != approval::ApprovalResolution::Approved {
-            next.cause = match receipt.resolution {
-                approval::ApprovalResolution::Denied => TurnTimeoutCause::ApprovalDenied,
-                approval::ApprovalResolution::Expired => TurnTimeoutCause::ApprovalExpired,
-                approval::ApprovalResolution::Disconnected => {
-                    TurnTimeoutCause::ApprovalDisconnected
-                }
-                approval::ApprovalResolution::Approved => unreachable!(),
-            };
-            next.deadline_at_ms = next.observed_at_ms;
-            next.disposition = TimeoutDisposition::Armed;
-        }
-        next.validate()?;
-        Ok(next)
+        self.validate()?;
+        let approval =
+            approval_for_change(self.state(), expected_revision, self.approval.as_ref())?;
+        let settled = self.with_approval(approval.resolve(receipt, now_ms)?, now_ms)?;
+        let state = state_after_resolution(settled.state(), receipt.resolution);
+        settled.successor(state, settled.approval.clone())
     }
 
-    // formal: open — Prove the exact timeout revision, time and deadline update.
+    // formal: core — Take the state that the changed budget leads to and check the result. | turn_timeout::state::state_after_approval_change
     fn with_approval(
         &self,
         approval: approval::ApprovalBudget,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        let now_ms = now_ms.max(self.observed_at_ms);
-        if self.approval.as_ref() == Some(&approval) && now_ms == self.observed_at_ms {
-            return Ok(self.clone());
-        }
-        let mut next = self.clone();
-        next.revision += 1;
-        next.observed_at_ms = now_ms;
-        if let Some(start) = approval.waiting_since_ms() {
-            next.waiting_since_ms = start;
-        }
-        if let Some(deadline) = approval.deadline_at_ms() {
-            next.deadline_at_ms = deadline;
-            next.disposition = TimeoutDisposition::Armed;
-        } else {
-            next.disposition = TimeoutDisposition::Dormant;
-        }
-        next.approval = Some(approval);
-        next.validate()?;
-        Ok(next)
+        let same_budget = self.approval.as_ref() == Some(&approval);
+        let state =
+            state_after_approval_change(self.state(), same_budget, approval.window(), now_ms)?;
+        self.successor(state, Some(approval))
     }
 }

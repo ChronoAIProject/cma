@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -258,1 +258,1 @@
+-        revision, receipt_sha256: Some(sha256), ended_at_ms: Some(ended), resolution: Some(resolution),
++        revision, receipt_sha256: Some(sha256), ended_at_ms: Some(ended), resolution: operation.resolution,

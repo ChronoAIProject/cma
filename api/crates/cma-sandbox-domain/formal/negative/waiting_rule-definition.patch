@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -287,1 +287,1 @@
+-    waiting == exists |i: int| 0 <= i < operations@.len() && open_wait(#[trigger] operations@[i])
++    waiting == exists |i: int| 1 <= i < operations@.len() && open_wait(#[trigger] operations@[i])
