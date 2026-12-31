@@ -954,7 +954,7 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 if entry_timestamp_text(bytes@) {
-                    proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
+                    proof fn entry_timestamp_overflow_extension(digits: Seq<u8>, end: int)
                         requires 0 < end <= digits.len(),
                         ensures crate::creation_key::decimal_day_value(digits.take(end))
                             == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
@@ -977,7 +977,7 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
                     {
                         if prefix < end {
                             entry_timestamp_prefix_bound(digits, prefix, end - 1);
-                            entry_timestamp_extension(digits, end);
+                            entry_timestamp_overflow_extension(digits, end);
                             assert(b'0' <= digits[end - 1]);
                         }
                     }
