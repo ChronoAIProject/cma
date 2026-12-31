@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -169,3 +169,3 @@
+ pub open spec fn refresh_settings_ready_rule<S, E>(observed: Result<S, E>, result: bool) -> bool {
+-    result <==> observed is Ok
++    observed is Ok ==> result
+ }

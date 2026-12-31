@@ -261,4 +261,25 @@ pub fn check_refresh_replay_revision(sequence: u64, observed: Option<(u64, Optio
     assert(next is Some ==> observed == Some((sequence, next)));
 }
 
+
+pub fn check_refresh_preflight(settled: u64, requested: u64, idle: bool) {
+    use cma_conversation_service::managed_refresh::rules::refresh_preflight;
+    let busy = refresh_preflight(4, 5, false);
+    assert(!busy); // checks refresh_preflight_rule with managed_refresh_client::check_refresh_preflight in managed_refresh::refresh_requires_new_idle_work_and_valid_settings
+    let valid = refresh_preflight(4, 5, true);
+    assert(valid);
+    let accepted = refresh_preflight(settled, requested, idle);
+    assert(accepted ==> idle && requested > settled);
+}
+
+pub fn check_refresh_settings_ready(observed: Result<u64, u8>) {
+    use cma_conversation_service::managed_refresh::rules::refresh_settings_ready;
+    let refused = refresh_settings_ready(Err::<u64, u8>(9));
+    assert(!refused); // checks refresh_settings_ready_rule with managed_refresh_client::check_refresh_settings_ready in managed_refresh::refresh_requires_new_idle_work_and_valid_settings
+    let success = refresh_settings_ready(Ok::<u64, u8>(19));
+    assert(success);
+    let accepted = refresh_settings_ready(observed);
+    assert(accepted ==> observed is Ok);
+}
+
 }

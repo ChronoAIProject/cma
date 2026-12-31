@@ -325,6 +325,8 @@ items = [
     "managed_refresh::rules::RefreshReplayDisposition::Confirm",
     "managed_refresh::rules::RefreshReplayDisposition::Retire",
     "managed_refresh::rules::refresh_replay_reply",
+    "managed_refresh::rules::refresh_preflight",
+    "managed_refresh::rules::refresh_settings_ready",
     "managed_refresh::rules::refresh_replay_revision",
     "managed_refresh::rules::RefreshReplayActivity",
     "managed_refresh::rules::RefreshReplayActivity::owner_current",

@@ -378,3 +378,15 @@ pub fn refresh_replay_revision(sequence: u64, observed: Option<(u64, Option<u64>
         _ => None,
     }
 }
+
+// Rule — Only an idle Agent with a newer requested revision may continue the managed refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_preflight_rule(settled, requested, idle, result)))]
+pub fn refresh_preflight(settled: u64, requested: u64, idle: bool) -> bool {
+    refresh_pending(settled, requested) && idle
+}
+
+// Rule — Accept the settings phase only when the original validation succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_settings_ready_rule(observed, result)))]
+pub fn refresh_settings_ready<S, E>(observed: Result<S, E>) -> bool {
+    observed.is_ok()
+}

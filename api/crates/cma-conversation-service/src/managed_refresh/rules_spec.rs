@@ -161,4 +161,13 @@ pub open spec fn refresh_replay_revision_rule(
     }
 }
 
+
+pub open spec fn refresh_preflight_rule(settled: u64, requested: u64, idle: bool, result: bool) -> bool {
+    result <==> idle && requested > settled
+}
+
+pub open spec fn refresh_settings_ready_rule<S, E>(observed: Result<S, E>, result: bool) -> bool {
+    result <==> observed is Ok
+}
+
 }

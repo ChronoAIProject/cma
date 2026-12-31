@@ -250,3 +250,17 @@ fn refresh_settlement_requires_the_retained_sequence() {
     assert_eq!(refresh_replay_revision(3, Some((4, Some(18)))), None);
     assert_eq!(refresh_replay_revision(3, Some((3, Some(18)))), Some(18));
 }
+
+#[test]
+fn refresh_requires_new_idle_work_and_valid_settings() {
+    use cma_conversation_service::managed_refresh::rules::{refresh_preflight, refresh_settings_ready};
+
+    assert!(refresh_preflight(4, 5, true));
+    assert!(!refresh_preflight(4, 4, true));
+    assert!(!refresh_preflight(4, 3, true));
+    assert!(!refresh_preflight(4, 5, false));
+    assert!(!refresh_settings_ready(Err::<(), _>("model")));
+    assert!(!refresh_settings_ready(Err::<Option<()>, _>("prompt")));
+    assert!(refresh_settings_ready(Ok::<_, &str>(())));
+    assert!(refresh_settings_ready(Ok::<Option<()>, &str>(None)));
+}

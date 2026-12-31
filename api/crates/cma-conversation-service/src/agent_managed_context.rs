@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized, refresh_replay_reply, refresh_replay_revision,
-    refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
+    refresh_parent, refresh_preflight, refresh_receipt, refresh_replay_authorized, refresh_replay_reply, refresh_replay_revision,
+    refresh_settings_ready, refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
     RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
     RefreshReplayReply, RefreshRequest, RefreshSource,
 };
@@ -63,7 +63,7 @@ impl AgentOperationService {
             .await
     }
 
-    // formal: blocked — Admission and guarded dispatch require the durable store and runtime writer.
+    // formal: core — Dispatch only the checked refresh after settled activity, valid settings and durable admission. | managed_refresh::rules::refresh_commit
     pub async fn refresh_managed_context_at_origin(
         &self,
         id: &AgentId,
@@ -79,9 +79,8 @@ impl AgentOperationService {
         }
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self.read_operation_agent(id).await?;
-            if !refresh_pending(current.conversation.managed_guidance_revision, revision)
-                || !idle(&current)
-            {
+            let settled = current.conversation.managed_guidance_revision;
+            if !refresh_preflight(settled, revision, idle(&current)) {
                 return Ok(false);
             }
             let guidance = refresh_guidance(
@@ -112,7 +111,7 @@ impl AgentOperationService {
             // Retained profiles without an exact selected model wait for an
             // owner configuration; maintenance must never guess or change it.
             let settings = current.settings();
-            if settings.validate().is_err() {
+            if !refresh_settings_ready(settings.validate()) {
                 return Ok(false);
             }
             let (parent, queues) = self.parent_admission(&current, None).await?;
@@ -153,7 +152,7 @@ impl AgentOperationService {
                     .working_directory
                     .clone(),
             };
-            if confirmed_settings(&current, &intent).is_err() {
+            if !refresh_settings_ready(confirmed_settings(&current, &intent)) {
                 return Ok(false);
             }
             let input = refresh_input(&intent, sequence).expect("refresh intent");
