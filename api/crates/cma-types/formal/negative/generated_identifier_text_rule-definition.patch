@@ -1,0 +1,7 @@
+--- a/src/ids_spec.rs
++++ b/src/ids_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn generated_identifier_text_rule(prefix: &str, suffix: &str, result: String) -> bool {
+-    result@ == prefix@ + suffix@
++    result@ == prefix@ + suffix@ || result@ == suffix@
+ }
