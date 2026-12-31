@@ -882,6 +882,8 @@ mod home_backup_retirement_client;
 
 mod home_backup_retention_client;
 
+mod home_backup_expiry_client;
+
 mod retained_provider_readback_client;
 
 mod retained_revive_agents_client;

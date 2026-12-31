@@ -1,16 +1,16 @@
 //! Majority-backed authority for independent home backup capture.
-use cma_core_store::home_backups::codec;
+use super::sandbox_mongo::start_transaction;
+use cma_core_store::home_backups::{codec, expiry};
 use codec::{backup_document, read_backup, read_schedule, schedule_document};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::home_backup::*;
 use mongodb::{
     bson::{doc, Document},
-    Client, Collection,
+    Client, ClientSession, Collection,
 };
 mod capture;
 mod discovery;
 pub(crate) mod evidence_export;
-mod expiry;
 pub(in crate::store) mod schema_v1;
 #[cfg(test)]
 mod tests;
@@ -120,6 +120,83 @@ impl HomeBackupStore for MongoHomeBackupStore {
         capture::save(self, claim, schedule, backup, now).await
     }
 }
+
+#[async_trait::async_trait]
+impl HomeBackupDeletionStore for MongoHomeBackupStore {
+    // formal: no decision — Forward the expiry claim to the stored backups.
+    async fn claim_expiry(
+        &self,
+        now: &str,
+        holder: &str,
+        until: &str,
+    ) -> Result<Option<HomeBackup>, HomeBackupError> {
+        expiry::claim_expiry(&self.backups, now, holder, until).await
+    }
+
+    // formal: no decision — Forward the claim of an expiring backup to the stored backups.
+    async fn claim_expiring(
+        &self,
+        now: &str,
+        holder: &str,
+        until: &str,
+    ) -> Result<Option<HomeBackup>, HomeBackupError> {
+        expiry::claim_expiring(&self.backups, now, holder, until).await
+    }
+
+    async fn claim_erasure(
+        &self,
+        backup_id: &str,
+        now: &str,
+        holder: &str,
+        until: &str,
+    ) -> Result<HomeBackup, HomeBackupError> {
+        expiry::check_claim_times(now, until)?;
+        let mut session = self.client.start_session().await.map_err(failed)?;
+        start_transaction(&mut session).await.map_err(failed)?;
+        let outcome = expiry::claim_erasure(
+            &self.backups,
+            &self.schedules,
+            backup_id,
+            now,
+            holder,
+            until,
+            &mut session,
+        )
+        .await;
+        finish(&mut session, outcome).await
+    }
+
+    async fn save_deletion(
+        &self,
+        claimed: &HomeBackup,
+        observation: &HomeBackupDeletionObservation,
+        now: &str,
+    ) -> Result<HomeBackup, HomeBackupError> {
+        let planned = expiry::plan_deletion(claimed, observation, now)?;
+        let mut session = self.client.start_session().await.map_err(failed)?;
+        start_transaction(&mut session).await.map_err(failed)?;
+        let outcome = planned.publish(&self.backups, &mut session).await;
+        finish(&mut session, outcome).await
+    }
+}
+
+/// Commit an accepted deletion step, or abort its transaction and keep the refusal.
+async fn finish(
+    session: &mut ClientSession,
+    outcome: Result<HomeBackup, HomeBackupError>,
+) -> Result<HomeBackup, HomeBackupError> {
+    match outcome {
+        Ok(next) => {
+            capture::commit(session).await?;
+            Ok(next)
+        }
+        Err(error) => {
+            capture::abort(session).await;
+            Err(error)
+        }
+    }
+}
+
 fn failed(error: mongodb::error::Error) -> HomeBackupError {
     if super::sandbox_mongo::is_transient(&error) {
         HomeBackupError::Conflict

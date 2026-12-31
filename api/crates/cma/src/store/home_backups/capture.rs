@@ -2,15 +2,8 @@
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::operation_keys::DeterministicKeyTree;
+use cma_core_store::home_backups::expiry::lease_token;
 use mongodb::ClientSession;
-
-pub(super) fn lease_token(identity: &str, holder: &str, fence: u64, action: &str) -> String {
-    let key = DeterministicKeyTree::new(identity, identity, fence)
-        .provider_mutation_key(action, holder, fence);
-    // The journal reader still expects UUID-shaped lease tokens.
-    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_str().as_bytes()).to_string()
-}
 
 #[cfg(test)]
 #[test]
@@ -71,7 +64,7 @@ fn backup_fence(value: &HomeBackup, now: &str) -> Result<Document, HomeBackupErr
     );
     Ok(filter)
 }
-async fn commit(session: &mut ClientSession) -> Result<(), HomeBackupError> {
+pub(super) async fn commit(session: &mut ClientSession) -> Result<(), HomeBackupError> {
     match commit_transaction(session).await {
         CommitOutcome::Committed => Ok(()),
         CommitOutcome::Retry(_) => Err(HomeBackupError::Conflict),
@@ -79,7 +72,7 @@ async fn commit(session: &mut ClientSession) -> Result<(), HomeBackupError> {
         CommitOutcome::Failed(_) => Err(HomeBackupError::Unavailable),
     }
 }
-async fn abort(session: &mut ClientSession) {
+pub(super) async fn abort(session: &mut ClientSession) {
     // Dropping a session also aborts. Await explicit cleanup when possible;
     // never turn a failed transaction into successful publication.
     let _ = session.abort_guarded().await;

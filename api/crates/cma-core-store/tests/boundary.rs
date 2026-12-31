@@ -1266,6 +1266,9 @@ mod home_backup_retirement;
 #[path = "boundary/home_backup_retention.rs"]
 mod home_backup_retention;
 
+#[path = "boundary/home_backup_expiry.rs"]
+mod home_backup_expiry;
+
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
 

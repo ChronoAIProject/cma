@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules_spec.rs
++++ b/src/home_backups/expiry_rules_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    allowed == (state is Erasing && has_in_flight == false && has_lease == false)
++    allowed ==> (state is Erasing && has_in_flight == false && has_lease == false)
+ }

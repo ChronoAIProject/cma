@@ -3,6 +3,9 @@
 pub mod codec;
 #[doc(hidden)]
 pub mod codec_rules;
+pub mod expiry;
+#[doc(hidden)]
+pub mod expiry_rules;
 pub mod retention;
 #[doc(hidden)]
 pub mod retention_rules;
