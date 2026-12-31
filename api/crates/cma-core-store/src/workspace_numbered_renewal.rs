@@ -1,134 +1,32 @@
-//! Renew canonical Workspace custody and its ordinary claim in the same transaction.
+//! Apply the exact numbered Workspace renewal in the caller's transaction.
 
-use super::*;
-use crate::store::work_publication::{workspace::classify_guard_miss, FenceError};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
-use layer2_core::sandbox::store::WorkLeaseGrant;
+use layer2_core::sandbox::{
+    lifecycle::ActiveOpLease,
+    store::{SandboxStoreError, WorkLeaseGrant},
+    Workspace,
+};
+use mongodb::{
+    bson::{doc, Bson, DateTime, Document},
+    options::ReturnDocument,
+    ClientSession, Collection,
+};
 
-pub(in crate::store) async fn renew_workspace_claim(
-    store: &MongoSandboxStore,
-    claimed: &Workspace,
-    requested_until: &str,
-    short: bool,
-) -> Result<Option<layer2_core::sandbox::store::WorkLeaseGrant>, SandboxStoreError> {
-    use crate::store::work_publication::{
-        renewal_parent_is_covered, retry_workspace_write, workspace_deadline,
-    };
-    use layer2_core::sandbox::store::{WorkAuthority, WORK_RENEW_SECONDS};
-    use std::time::Duration;
-    use tokio::time::Instant;
+use crate::{
+    sandbox_storage::signed,
+    work_lease_renewal::{rules::renewal_expiry_millis, RenewalError},
+};
 
-    let deadline = if short {
-        workspace_deadline(claimed)?
-            .map(|until| until.min(Instant::now() + Duration::from_secs(WORK_RENEW_SECONDS)))
-    } else {
-        None
-    };
-    retry_workspace_write(deadline, "renewal", || async {
-        let reuse_parent_fence = short && renewal_parent_is_covered(store, claimed)?;
-        let mut session = store.client.start_session().await?;
-        start_transaction(&mut session).await.map_err(|error| {
-            match error.get_custom::<SandboxStoreError>().cloned() {
-                Some(refusal) => FenceError::Domain(refusal),
-                None => FenceError::Driver(error),
-            }
-        })?;
-        let outcome = async {
-            if reuse_parent_fence {
-                WorkAuthority::current()?;
-            } else if !crate::store::work_lease_parent::fence_parent_transaction(
-                store,
-                claimed,
-                &mut session,
-            )
-            .await?
-            {
-                return Ok(None);
-            }
-
-            let identity = crate::store::work_claim_authority::workspace_claim(claimed)?;
-            if let Some(operation) = claimed.operation_lease() {
-                return match renew_workspace_operation(
-                    store, claimed, operation, identity, requested_until, &mut session,
-                )
-                .await?
-                {
-                    NumberedRenewal::Applied(grant) => Ok(Some(grant)),
-                    NumberedRenewal::Refused(outcome) => {
-                        tracing::debug!(workspace_id = %claimed.id, ?outcome, "Workspace operation renewal refused");
-                        Ok(None)
-                    }
-                };
-            }
-
-            let legacy = doc! {"$and": [identity, {
-                "op_lease": {"$exists": false},
-                "workspace_operation_claim": {"$exists": false},
-            }]};
-            if short {
-                crate::store::work_lease_renewal::grant_in_transaction(
-                    &store.workspaces,
-                    legacy,
-                    requested_until,
-                    &mut session,
-                )
-                .await
-            } else {
-                crate::store::work_lease_renewal::renew(
-                    &store.workspaces,
-                    legacy,
-                    requested_until,
-                    Some(&mut session),
-                )
-                .await
-                .map(|grant| {
-                    grant.map(|expires_at| WorkLeaseGrant {
-                        expires_at,
-                        valid_for: Duration::ZERO,
-                    })
-                })
-                .map_err(FenceError::Domain)
-            }
-        }
-        .await;
-        match outcome {
-            Ok(Some(grant)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Some(grant)),
-                CommitOutcome::Retry(error) => Err(FenceError::Driver(error)),
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    Err(SandboxStoreError::Unavailable(error.to_string()).into())
-                }
-            },
-            other => {
-                if let Err(error) = session.abort_guarded().await {
-                    tracing::warn!(%error, "Workspace renewal abort was not acknowledged");
-                }
-                other
-            }
-        }
-    })
-    .await
-}
-
-#[derive(Debug)]
-pub(in crate::store) enum NumberedRenewal {
-    Applied(WorkLeaseGrant),
-    Refused(TransitionOutcome),
-}
-
-pub(in crate::store) async fn renew_workspace_operation(
-    store: &MongoSandboxStore,
+pub async fn renew_workspace_operation(
+    rows: &Collection<Document>,
     claimed: &Workspace,
     operation: &ActiveOpLease,
-    identity: mongodb::bson::Document,
+    identity: Document,
     requested_until: &str,
-    session: &mut mongodb::ClientSession,
-) -> Result<NumberedRenewal, FenceError> {
-    use mongodb::{bson::DateTime, options::ReturnDocument};
-
-    let requested = layer2_core::seconds_from_rfc3339(requested_until)
-        .and_then(|seconds| seconds.checked_mul(1_000))
-        .and_then(|millis| i64::try_from(millis).ok())
+    session: &mut ClientSession,
+    versions: fn() -> Document,
+    admission_filter: impl FnOnce(&str, u64, &str, Document) -> Result<Document, SandboxStoreError>,
+) -> Result<Option<WorkLeaseGrant>, RenewalError> {
+    let requested = renewal_expiry_millis(layer2_core::seconds_from_rfc3339(requested_until))
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
     let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
@@ -148,9 +46,9 @@ pub(in crate::store) async fn renew_workspace_operation(
         .map_err(SandboxStoreError::Corrupt)?;
     let kind = mongodb::bson::serialize_to_bson(&operation.op_kind)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let guard = lifecycle_admission_filter(
+    let guard = admission_filter(
         claimed.id.as_str(),
-        Some(operation.op_fence),
+        operation.op_fence,
         claimed.status.name(),
         doc! {"$and": [identity, {
             "revision": revision,
@@ -158,7 +56,7 @@ pub(in crate::store) async fn renew_workspace_operation(
             "op_lease.op_kind": kind,
             "op_lease.owner_member": &operation.owner_member,
             "workspace_operation_claim.originating_fence": origin,
-            "document_schema_version": crate::store::work_schema::versions(),
+            "document_schema_version": versions(),
             "$expr": {"$and": [
                 live_workspace_operation_claim(),
                 {"$lte": ["$op_lease.lease_until_ms", next.clone()]},
@@ -168,10 +66,8 @@ pub(in crate::store) async fn renew_workspace_operation(
                 }}]},
             ]},
         }]},
-    )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let row = store
-        .workspaces
+    )?;
+    let row = rows
         .find_one_and_update(
             guard,
             vec![doc! {"$set": {
@@ -188,15 +84,7 @@ pub(in crate::store) async fn renew_workspace_operation(
         .session(&mut *session)
         .await?;
     let Some(row) = row else {
-        let outcome = classify_guard_miss(store, session, claimed, operation)
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Invalid(detail) => {
-                    FenceError::Domain(SandboxStoreError::Corrupt(detail))
-                }
-                GuardedWriteError::Mongo(error) => FenceError::Driver(error),
-            })?;
-        return Ok(NumberedRenewal::Refused(outcome));
+        return Ok(None);
     };
     let until = row
         .get_str("work_lease_expires_at")
@@ -204,13 +92,10 @@ pub(in crate::store) async fn renew_workspace_operation(
     let remaining = row
         .get_i64("remaining_millis")
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(NumberedRenewal::Applied(WorkLeaseGrant::new(
-        until.to_owned(),
-        remaining,
-    )?))
+    Ok(Some(WorkLeaseGrant::new(until.to_owned(), remaining)?))
 }
 
-pub(super) fn operation_fence_matches_claim() -> mongodb::bson::Document {
+fn operation_fence_matches_claim() -> mongodb::bson::Document {
     let active = "$op_lease.admitted_fence";
     let bound = "$workspace_operation_claim.admitted_fence";
     let fence = "$op_lease.op_fence";
@@ -241,7 +126,7 @@ pub(super) fn operation_fence_matches_claim() -> mongodb::bson::Document {
 
 /// The persisted operation must still match the identity captured at acquisition.
 /// Ordinary custody can already be restaged inside the takeover transaction.
-pub(in crate::store) fn operation_binding_matches() -> mongodb::bson::Document {
+pub fn operation_binding_matches() -> mongodb::bson::Document {
     doc! {"$and": [
         {"$eq": [{"$type": "$op_lease"}, "object"]},
         {"$eq": [{"$type": "$workspace_operation_claim"}, "object"]},
@@ -266,7 +151,7 @@ pub(in crate::store) fn operation_binding_matches() -> mongodb::bson::Document {
     ]}
 }
 
-pub(in crate::store) fn live_workspace_operation_claim() -> mongodb::bson::Document {
+pub fn live_workspace_operation_claim() -> mongodb::bson::Document {
     doc! {"$and": [
         operation_binding_matches(),
         {"$eq": ["$workspace_operation_claim.work_fence", "$record.work.lease.fence"]},
