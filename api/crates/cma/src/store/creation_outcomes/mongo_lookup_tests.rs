@@ -496,17 +496,26 @@ async fn closed_creation_lookup_respects_the_owner_deletion_day_and_scope() {
         }
     );
     request.claim_id = None;
-    request.operation_id = Some("b".repeat(32));
+    let mut operation_request = query(
+        &store,
+        &owner,
+        Operation::AgentBootstrap,
+        today - 2,
+        &"b".repeat(32),
+    );
+    operation_request.operation_id = Some("b".repeat(32));
     assert_eq!(
         reader
-            .lookup(&identity(&store, &owner, &request), &request)
+            .lookup(
+                &identity(&store, &owner, &operation_request),
+                &operation_request,
+            )
             .await
             .unwrap(),
         Outcome::Unknown {
             reason: UnknownReason::NoDurableEvidence
         }
     );
-    request.operation_id = None;
 
     for (day, expected) in [(today - 2, &unknown), (today - 3, &before_watermark)] {
         let requested_at =
