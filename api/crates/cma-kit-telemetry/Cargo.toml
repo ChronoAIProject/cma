@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 metrics.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 metrics-exporter-prometheus.workspace = true
@@ -22,8 +23,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Record worker liveness, queue size, heartbeat, and completion observations, and publish a local sample timestamp."
+text = "Record worker liveness, queue size, heartbeat, and completion observations, and publish local sample timestamps and diagnostic labels."
 items = [
+    "diagnostic_context",
+    "diagnostic_context::DiagnosticContext",
+    "diagnostic_context::DiagnosticContext::background",
+    "diagnostic_context::DiagnosticContext::current",
+    "diagnostic_context::DiagnosticContext::phase",
+    "diagnostic_context::DiagnosticContext::request_hash",
+    "diagnostic_context::DiagnosticContext::route",
+    "diagnostic_context::DiagnosticContext::scope",
+    "diagnostic_context::DiagnosticContext::sync_scope",
+    "diagnostic_context::DiagnosticContext::with_phase",
+    "diagnostic_context::DiagnosticContext::with_worker",
+    "diagnostic_context::DiagnosticContext::worker",
     "sample",
     "timestamp",
     "worker",
@@ -32,6 +45,7 @@ items = [
     "worker::Worker::queue",
     "worker::Worker::start",
     "worker::completed",
+    "worker::initialize",
 ]
 
 [[package.metadata.cma.does_not]]
@@ -45,7 +59,7 @@ text = "Keep durable accounting, service policies, resource identities and paylo
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this package."
-crates = ["cma"]
+crates = ["cma", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -58,5 +72,5 @@ instead = ["layer2-core", "cma"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use cma for recorder and worker initialization, or layer3-adapter for Kubernetes client observations."
+text = "Use cma for recorder installation and worker selection, or layer3-adapter for Kubernetes client observations."
 instead = ["cma", "layer3-adapter"]

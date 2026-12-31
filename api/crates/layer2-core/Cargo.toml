@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = ["cma-documents/test-support", "cma-platform/test-support"]
 
 [dependencies]
+cma-kit-telemetry.workspace = true
 cma-platform.workspace = true
 cma-pools.workspace = true
 cma-usage = { workspace = true, default-features = false }

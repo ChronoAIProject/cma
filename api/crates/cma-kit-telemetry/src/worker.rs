@@ -3,8 +3,11 @@
 use metrics::{Key, Label, Level, Metadata};
 use observation::{GaugeEvent as Event, GaugeUpdate as Update};
 
+mod initialize;
 mod observation;
 mod outcome;
+
+pub use initialize::initialize;
 
 #[cfg(verus_keep_ghost)]
 include!("worker_spec.rs");

@@ -1,0 +1,7 @@
+--- a/src/diagnostic_context_rules.rs
++++ b/src/diagnostic_context_rules.rs
+@@ -24,3 +24,3 @@
+         request_hash: "none",
+-        worker,
++        worker: "unattributed",
+         phase: "unspecified",

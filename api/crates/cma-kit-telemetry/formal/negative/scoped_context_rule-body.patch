@@ -1,0 +1,7 @@
+--- a/src/diagnostic_context_rules.rs
++++ b/src/diagnostic_context_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn scoped_context<T, E>(observed: Result<T, E>) -> Option<T> {
+-    observed.ok()
++    None
+ }

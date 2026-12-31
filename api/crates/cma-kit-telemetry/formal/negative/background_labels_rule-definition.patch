@@ -1,0 +1,10 @@
+--- a/src/diagnostic_context_spec.rs
++++ b/src/diagnostic_context_spec.rs
+@@ -8,6 +8,3 @@
+ pub open spec fn background_labels_rule(worker: &'static str, labels: BackgroundLabels) -> bool {
+-    &&& labels.worker@ == worker@
+-    &&& labels.route@ == "none"@
+-    &&& labels.request_hash@ == "none"@
+-    &&& labels.phase@ == "unspecified"@
++    true
+ }

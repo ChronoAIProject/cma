@@ -1,0 +1,8 @@
+--- a/src/diagnostic_context_rules.rs
++++ b/src/diagnostic_context_rules.rs
+@@ -35,3 +35,4 @@
+ ) -> ((Label, Label, &'static str, &'static str), Work) {
+-    (labels, work)
++    let (route, hash, worker, phase) = labels;
++    ((hash, route, worker, phase), work)
+ }
