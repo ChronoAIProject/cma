@@ -243,7 +243,7 @@ fn build_models(
             InsertOneModel::builder()
                 .namespace(Namespace::new(
                     &store.agents.namespace().db,
-                    crate::store::operation::OPERATIONS,
+                    cma_core_store::operation_claims::OPERATIONS,
                 ))
                 .document(claim_doc.clone())
                 .build()
@@ -505,7 +505,7 @@ async fn apply_sequential(
         let collection = store
             .client
             .database(&store.agents.namespace().db)
-            .collection::<Document>(crate::store::operation::OPERATIONS);
+            .collection::<Document>(cma_core_store::operation_claims::OPERATIONS);
         if let Err(error) = collection.insert_one(claim_doc).session(session).await {
             if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) && is_duplicate_key(&error)
             {

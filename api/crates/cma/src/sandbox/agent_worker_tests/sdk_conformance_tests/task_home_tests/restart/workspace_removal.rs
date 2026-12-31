@@ -179,7 +179,7 @@ async fn exercise_workspace_removal(segmented: bool) {
     options.app_name = Some(name.clone());
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&name);
-    crate::store::MongoOperationStore::open_for_test(&client, database.name())
+    crate::store::open_operation_ledger(&client, database.name())
         .await
         .unwrap();
     let store = Arc::new(

@@ -18,7 +18,7 @@ pub(super) async fn exercise_restart_seal(
     from_paused: bool,
 ) {
     let (client, name) = database("retire_restart_seal").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

@@ -99,7 +99,7 @@ impl Fixture {
         h.now = SystemTime::now();
         let ownership = Arc::new(MongoAgentOwnership::open(&admin, &name).await.unwrap());
         let operations = Arc::new(
-            MongoOperationStore::open_for_test(&admin, &name)
+            crate::store::open_operation_ledger(&admin, &name)
                 .await
                 .unwrap(),
         );

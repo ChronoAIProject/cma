@@ -51,7 +51,7 @@ async fn publish_ready(segmented: bool) {
     }));
     let client = Client::with_options(options).unwrap();
     crate::store::migrations::prepare_bindings_for_test(&client.database(&name)).await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());

@@ -47,7 +47,7 @@ async fn retained_sandbox_quarantine_keeps_owner_http_inventory_available() {
     }
     let profiles = Arc::new(InMemoryProfileStore::default());
     let operations = Arc::new(
-        crate::store::operation::MongoOperationStore::open(&client, &name)
+        crate::store::open_operation_ledger(&client, &name)
             .await
             .unwrap(),
     );

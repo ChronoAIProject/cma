@@ -242,7 +242,7 @@ async fn assert_ordinary_create_conflict(fixture: &ScopedBootstrap, client: &mon
             services.reads(),
             services.operations(),
             Arc::new(
-                crate::store::MongoOperationStore::open_for_test(client, fixture.database.name())
+                crate::store::open_operation_ledger(client, fixture.database.name())
                     .await
                     .unwrap(),
             ),

@@ -1,14 +1,14 @@
 //! One MongoDB connection shared by the retained durable adapters.
 use std::{sync::Arc, time::Duration};
 
+use cma_core_store::CoreStore;
 use layer2_core::StoreError;
 use mongodb::Client;
 
 use super::{
     AuthEncryptionKey, MongoActivityStore, MongoAdmissionControlStore, MongoAuthStore,
-    MongoOperationStore, MongoPlatformSettingsStore, MongoProfileStore,
-    MongoSandboxCredentialStore, MongoSandboxStore, MongoTriggerDefinitionStore,
-    MongoUserDirectoryStore,
+    MongoPlatformSettingsStore, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
+    MongoTriggerDefinitionStore, MongoUserDirectoryStore,
 };
 
 mod creation_outcomes;
@@ -19,6 +19,8 @@ use options::connection_options;
 #[cfg(test)]
 pub(super) use options::STARTUP_COMMANDS;
 pub(crate) use readiness::MongoReadiness;
+#[cfg(test)]
+pub(crate) use schema_inventory::open_operation_ledger;
 
 #[path = "account_mongo.rs"]
 mod account;
@@ -70,7 +72,7 @@ pub struct MongoStores {
     pub admission_control: Arc<MongoAdmissionControlStore>,
     pub admission_ceilings: Arc<super::MongoAdmissionCeilingsStore>,
     pub(crate) registration_capacity: Arc<super::MongoRegistrationCapacityStore>,
-    pub operations: Arc<MongoOperationStore>,
+    pub operations: Arc<CoreStore>,
     pub(crate) agent_lifecycle: Arc<super::MongoAgentLifecycleStore>,
     client: Client,
     database: String,
@@ -372,7 +374,7 @@ impl MongoStores {
             super::MongoAdmissionCeilingsStore::handles(&db, 0, startup.initial_settings)
                 .with_activation(registration_capacity.activation_observation()),
         );
-        let operations = Arc::new(MongoOperationStore::handles(&db));
+        let operations = Arc::new(CoreStore::new(db.clone()));
         let mut agent_lifecycle = super::MongoAgentLifecycleStore::handles(&db);
         agent_lifecycle.released_lanes =
             runtime_pointer.as_ref().map(|source| source.lanes.clone());

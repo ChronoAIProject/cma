@@ -212,7 +212,11 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
-pub mod operation;
+#[cfg(test)]
+mod operation {
+    #[path = "../operation_tests.rs"]
+    mod tests;
+}
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -420,8 +424,9 @@ pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
 pub(crate) use member_write_diagnostics::driver_code;
+#[cfg(test)]
+pub(crate) use mongo::open_operation_ledger;
 pub use mongo::MongoStores;
-pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
 pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,

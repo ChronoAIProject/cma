@@ -114,7 +114,7 @@ impl Fixture {
                 reads.clone(),
                 operations,
                 Arc::new(
-                    crate::store::MongoOperationStore::open(client, name)
+                    crate::store::open_operation_ledger(client, name)
                         .await
                         .unwrap(),
                 ),
