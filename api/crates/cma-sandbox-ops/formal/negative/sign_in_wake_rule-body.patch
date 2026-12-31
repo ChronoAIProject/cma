@@ -1,0 +1,7 @@
+--- a/src/sign_in_wake.rs
++++ b/src/sign_in_wake.rs
+@@ -25,3 +25,3 @@
+ ) -> Option<i64> {
+-    let eligible = owner == subject
++    let eligible = owner != subject
+         && status == WAITING_FOR_CONNECTION

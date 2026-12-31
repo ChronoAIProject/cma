@@ -62,7 +62,10 @@ mod tasks;
 mod worker;
 pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain};
 #[cfg(test)]
-pub(crate) use worker::settle_connected_fixture;
+#[path = "agent_lifecycle_worker_fixture.rs"]
+mod worker_fixture;
+#[cfg(test)]
+pub(crate) use worker_fixture::settle_connected_fixture;
 #[path = "agent_lifecycle_workspace.rs"]
 mod workspace;
 
