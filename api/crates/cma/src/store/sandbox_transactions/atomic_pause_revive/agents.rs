@@ -12,7 +12,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::{ClientSession, Collection};
+use mongodb::ClientSession;
 
 use super::{conflict, corrupt, guarded_error, RetainedAgentPublication};
 

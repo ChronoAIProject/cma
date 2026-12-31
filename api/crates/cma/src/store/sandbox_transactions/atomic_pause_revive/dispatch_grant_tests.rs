@@ -4,7 +4,6 @@ use crate::agent_manager::takeover::{
     MongoOperationGrant, ReceiverGrantStore, SandboxOperationAuthority,
 };
 use crate::sandbox::native_prepared::worker_v2::tests::test_routing;
-use crate::sandbox::worker::SandboxReceiverCustody;
 use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerRecord, SandboxOwnerWatermark, SandboxReceiverLease,

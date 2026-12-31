@@ -430,6 +430,9 @@ pub(crate) mod transaction_terminal {
     };
 
     #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
+
+    #[cfg(test)]
     pub(crate) use cma_core_store::transaction_terminal::guarded::{
         scope_permits_for_test, track_cleanup, PAUSE_CLEANUP, TERMINAL_CLEANUP,
     };

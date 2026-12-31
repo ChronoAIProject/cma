@@ -62,7 +62,7 @@ fn a_stop_never_waits_for_an_adoption() {
 fn only_a_delivery_names_its_operation() {
     assert_names(
         |event| format!("{:?}", delivered_operation(event)),
-        &[("OperationDeliveryChanged", "Some(SendMessage)")],
+        &[("OperationDeliveryChanged", "Some(Steer)")],
         "None",
     );
     for operation in [
