@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -88,3 +88,3 @@
+         None => Err(match dependency {
+-            ManagerRegistrationDependency::OwnershipStore => "ownership store is missing",
++            ManagerRegistrationDependency::OwnershipStore => "instance identity is missing",
+             ManagerRegistrationDependency::InstanceIdentity => "instance identity is missing",

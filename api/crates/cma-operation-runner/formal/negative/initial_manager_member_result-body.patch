@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -104,3 +104,3 @@
+         owned_agents: 0,
+-        max_owned_agents: capacity,
++        max_owned_agents: 0,
+     }

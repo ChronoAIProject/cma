@@ -3,7 +3,7 @@
 use std::future::Future;
 use tokio::{sync::Mutex, time::Instant};
 
-use crate::agent_ownership::MaintenancePolicy;
+use crate::agent_ownership::{MaintenancePolicy, Member, PROTOCOL_VERSION};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -63,6 +63,67 @@ pub fn enable_legacy_receiver_containment(contains_failures: bool, enable: impl 
     if manager_registration_plan(contains_failures, true).enable_legacy_receiver_containment {
         enable();
     }
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerRegistrationDependency {
+    OwnershipStore,
+    InstanceIdentity,
+}
+
+/// Rule — Use the available registration input, or report the exact missing dependency.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_registration_input_result(value, dependency, result)))]
+pub fn manager_registration_input<T>(
+    value: Option<T>,
+    dependency: ManagerRegistrationDependency,
+) -> Result<T, &'static str> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("ownership store is missing");
+        reveal_strlit("instance identity is missing");
+    }
+    match value {
+        Some(value) => Ok(value),
+        None => Err(match dependency {
+            ManagerRegistrationDependency::OwnershipStore => "ownership store is missing",
+            ManagerRegistrationDependency::InstanceIdentity => "instance identity is missing",
+        }),
+    }
+}
+
+/// Rule — Start the exact local member on the current protocol with no confirmed lease, no owned Agents and no drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(member => ensures initial_manager_member_result(instance_id, relay_address, capacity, member)))]
+pub fn initial_manager_member(instance_id: String, relay_address: String, capacity: u32) -> Member {
+    Member {
+        instance_id,
+        protocol: PROTOCOL_VERSION,
+        relay_address,
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: capacity,
+    }
+}
+
+/// Read the registration prerequisites in order and build the proposed member.
+// formal: core — Read the ownership Store first and identity only after it is present. Use the checked inputs and construct the member without installing it. | configuration::manager_registration_input
+pub fn prepare_manager_registration<'a, Store>(
+    read_store: impl FnOnce() -> Option<Store>,
+    read_identity: impl FnOnce() -> Option<&'a str>,
+    relay_address: String,
+    capacity: u32,
+) -> Result<(Store, Member), &'static str> {
+    let store =
+        manager_registration_input(read_store(), ManagerRegistrationDependency::OwnershipStore)?;
+    let instance = manager_registration_input(
+        read_identity(),
+        ManagerRegistrationDependency::InstanceIdentity,
+    )?;
+    Ok((
+        store,
+        initial_manager_member(instance.into(), relay_address, capacity),
+    ))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

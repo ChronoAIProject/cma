@@ -2,9 +2,10 @@ use cma_operation_runner::agent_ownership::MaintenancePolicy;
 use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
     manager_failure_action, manager_ready_action, manager_registration_plan,
-    observe_manager_failure, observe_manager_ready, register_configured_manager,
-    stop_manager_admission, ManagerActivationPort, ManagerFailureAction, ManagerFailureObservation,
-    ManagerReadyAction, ManagerReadyObservation, ManagerRegistrationPlan,
+    observe_manager_failure, observe_manager_ready, prepare_manager_registration,
+    register_configured_manager, stop_manager_admission, ManagerActivationPort,
+    ManagerFailureAction, ManagerFailureObservation, ManagerReadyAction, ManagerReadyObservation,
+    ManagerRegistrationPlan,
 };
 use std::sync::Mutex as Trace;
 use tokio::{sync::Mutex, time::Instant};
@@ -77,6 +78,61 @@ async fn configured_registration_applies_containment_only_after_success() {
     enable_legacy_receiver_containment(true, || {
         panic!("combined policy enabled legacy containment")
     });
+}
+
+#[test]
+fn registration_requires_store_before_identity() {
+    use std::cell::RefCell;
+
+    for (store, identity, expected_reads, expected_error) in [
+        (
+            None,
+            Some("manager-17"),
+            &["store"][..],
+            Some("ownership store is missing"),
+        ),
+        (
+            Some(17),
+            None,
+            &["store", "identity"][..],
+            Some("instance identity is missing"),
+        ),
+        (
+            Some(17),
+            Some("manager-17"),
+            &["store", "identity"][..],
+            None,
+        ),
+    ] {
+        let reads = RefCell::new(Vec::new());
+        let result = prepare_manager_registration(
+            || {
+                reads.borrow_mut().push("store");
+                store
+            },
+            || {
+                reads.borrow_mut().push("identity");
+                identity
+            },
+            "relay.invalid:8443".into(),
+            u32::MAX,
+        );
+        assert_eq!(reads.into_inner(), expected_reads);
+        match expected_error {
+            Some(error) => assert_eq!(result.unwrap_err(), error),
+            None => {
+                let (handle, member) = result.unwrap();
+                assert_eq!(handle, 17);
+                assert_eq!(member.instance_id, "manager-17");
+                assert_eq!(member.relay_address, "relay.invalid:8443");
+                assert_eq!(member.protocol, 1);
+                assert_eq!(member.expires_at_ms, 0);
+                assert!(!member.draining);
+                assert_eq!(member.owned_agents, 0);
+                assert_eq!(member.max_owned_agents, u32::MAX);
+            }
+        }
+    }
 }
 
 #[test]

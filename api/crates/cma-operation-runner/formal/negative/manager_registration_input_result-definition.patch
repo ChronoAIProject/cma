@@ -1,0 +1,7 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (value is None ==> (result matches Err(error) && {
+-        &&& (error@ == "ownership store is missing"@ <==> dependency is OwnershipStore)
++        &&& (error@ == "ownership store is missing"@ ==> dependency is OwnershipStore)
+         &&& (error@ == "instance identity is missing"@ <==> dependency is InstanceIdentity)

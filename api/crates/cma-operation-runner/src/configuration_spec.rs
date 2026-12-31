@@ -1,4 +1,24 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
+
+pub open spec fn manager_registration_input_result<T>(
+    value: Option<T>, dependency: ManagerRegistrationDependency, result: Result<T, &str>,
+) -> bool {
+    &&& (value matches Some(input) ==> result == Ok(input))
+    &&& (value is None ==> (result matches Err(error) && {
+        &&& (error@ == "ownership store is missing"@ <==> dependency is OwnershipStore)
+        &&& (error@ == "instance identity is missing"@ <==> dependency is InstanceIdentity)
+    }))
+}
+
+pub open spec fn initial_manager_member_result(instance_id: String, relay_address: String, capacity: u32, member: Member) -> bool {
+    &&& member.instance_id@ == instance_id@
+    &&& member.relay_address@ == relay_address@
+    &&& member.protocol == PROTOCOL_VERSION
+    &&& member.expires_at_ms == 0 && !member.draining
+    &&& member.owned_agents == 0 && member.max_owned_agents == capacity
+}
 
 pub open spec fn manager_registration_plan_result(
     contains_failures: bool,

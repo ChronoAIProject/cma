@@ -31,16 +31,18 @@ use crate::{
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
-    observe_manager_failure, observe_manager_ready, register_configured_manager,
-    stop_manager_admission, ManagerActivationPort,
+    observe_manager_failure, observe_manager_ready, prepare_manager_registration,
+    register_configured_manager, stop_manager_admission, ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
 use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
 #[cfg(test)]
+use layer2_core::agent_ownership::{Member, PROTOCOL_VERSION};
+#[cfg(test)]
 use layer2_core::AgentId;
 use layer2_core::{
-    agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
+    agent_ownership::{MaintenancePolicy, OwnershipCoordinator},
     sandbox::store::AgentStore,
 };
 #[cfg(test)]
@@ -187,6 +189,7 @@ impl AgentManager {
         .await
     }
 
+    // formal: core — Use the checked Store and identity prerequisites before installing the new member and registry. | configuration::prepare_manager_registration
     pub async fn register_with_policy_options(
         store: Arc<MongoSandboxStore>,
         registry: Arc<LiveAgentRegistry>,
@@ -196,24 +199,15 @@ impl AgentManager {
         policy: MaintenancePolicy,
         batch_renewal: bool,
     ) -> Result<Arc<Self>, String> {
-        let ownership = store
-            .agent_ownership
-            .clone()
-            .ok_or("ownership store is missing")?;
+        let (ownership, member) = prepare_manager_registration(
+            || store.agent_ownership.clone(),
+            || store.agent_manager_instance(),
+            address,
+            capacity,
+        )?;
         let coordinator = OwnershipCoordinator::prepare_with_policy_options(
             ownership.clone(),
-            Member {
-                instance_id: store
-                    .agent_manager_instance()
-                    .ok_or("instance identity is missing")?
-                    .into(),
-                protocol: PROTOCOL_VERSION,
-                relay_address: address,
-                expires_at_ms: 0,
-                draining: false,
-                owned_agents: 0,
-                max_owned_agents: capacity,
-            },
+            member,
             cleanup_pacing,
             policy,
             batch_renewal,

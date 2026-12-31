@@ -1,0 +1,7 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -19,3 +19,3 @@
+     &&& member.expires_at_ms == 0 && !member.draining
+-    &&& member.owned_agents == 0 && member.max_owned_agents == capacity
++    &&& member.owned_agents == 0
+ }
