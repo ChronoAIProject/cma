@@ -48,6 +48,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check owner-page scope before pagination and decorate the selected rows."
+items = [
+    "sandbox_metrics::authorized_owner_page",
+    "sandbox_metrics::query::authorized_owner_page",
+    "ReportingStore::read_report_owners",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide usage report reuse and reservation capacity before creating a distinct report."
 items = [
     "report_admission_rules", "report_admission_rules::admission_minute",

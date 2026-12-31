@@ -1,15 +1,42 @@
 use super::*;
 use crate::sandbox_metrics::{
+    authorized_owner_page,
     cursor::{Cursor, CursorSigner},
     Order, Owner, OwnerQuery, Owners, Report, Sort,
 };
 use futures_util::TryStreamExt;
+use std::future::Future;
 
+// formal: core — The original scope and owner query determine the permission result and exact limit. | sandbox_metrics::query::authorized_owner_page
 pub fn validate_owner_page(report: &Report, query: &OwnerQuery) -> Result<u16> {
-    if !report.scope.admin {
-        return Err(MetricsError::Forbidden);
+    Ok(authorized_owner_page(report.scope.admin, query)?)
+}
+
+impl crate::ReportingStore {
+    // formal: core — The MongoDB page and directory lookup start only after the proved owner-page authorization. | sandbox_metrics::query::authorized_owner_page
+    pub async fn read_report_owners<Guard, Hydrated>(
+        &self,
+        report: &Report,
+        query: OwnerQuery,
+        start_read: impl FnOnce() -> Result<Guard>,
+        hydrate: impl FnOnce(Owners) -> Hydrated,
+    ) -> Result<Owners>
+    where
+        Hydrated: Future<Output = Result<Owners>>,
+    {
+        let limit = validate_owner_page(report, &query)?;
+        let _timer = start_read()?;
+        let page = read_owner_page(
+            self.collection(ROWS),
+            &self.signer,
+            report,
+            query,
+            limit,
+            crate::pool::DB_DEADLINE,
+        )
+        .await?;
+        hydrate(page).await
     }
-    query.validate()
 }
 
 pub async fn read_owner_page(

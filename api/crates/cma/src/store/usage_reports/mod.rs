@@ -8,7 +8,6 @@ pub(crate) mod inventory;
 pub(crate) mod lifecycle;
 mod on_demand_views;
 mod owner_names;
-mod owners;
 pub(crate) use cma_usage::Progress;
 mod reads;
 mod receipt_sources;

@@ -326,6 +326,18 @@ pub fn owner_query_limit(query: &OwnerQuery) -> std::result::Result<u16, QueryRe
     report_validation::owner_limit(search, query.limit, cursor_bytes)
 }
 
+/// Establish report scope before inspecting the owner-list query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    authorized_owner_page_rule(admin, query, result)
+))]
+#[doc(hidden)]
+pub fn authorized_owner_page(admin: bool, query: &OwnerQuery) -> std::result::Result<u16, QueryRefusal> {
+    if !admin {
+        return Err(QueryRefusal::Forbidden);
+    }
+    owner_query_limit(query)
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(remote = "Filters", rename = "Filters", default, deny_unknown_fields)]
 struct FiltersWire {

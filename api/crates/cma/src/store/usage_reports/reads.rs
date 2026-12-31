@@ -159,12 +159,24 @@ impl MetricsStore for ReportingStore {
             .await;
         Ok(row)
     }
+    // formal: core — The async directory callback receives the original page after the proved scope check. | cma_usage::sandbox_metrics::authorized_owner_page
     async fn owners(
         &self,
         report: &Report,
         query: layer2_core::sandbox_metrics::OwnerQuery,
     ) -> Result<layer2_core::sandbox_metrics::Owners> {
-        self.read_owners(report, query).await
+        self.persistence
+            .read_report_owners(
+                report,
+                query,
+                || self.time_read("report_owner_search"),
+                |mut page| async move {
+                    self.hydrate_owner_names(page.items.iter_mut().collect())
+                        .await?;
+                    Ok(page)
+                },
+            )
+            .await
     }
     async fn series(&self, report: &Report, query: SeriesQuery) -> Result<Series> {
         let charts = self.collection(CHARTS);
