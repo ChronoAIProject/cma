@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary_spec.rs
++++ b/src/workspace/ordinary_spec.rs
+@@ -35,3 +35,3 @@
+     result <==> status is Preparing && commit is None && recovery is None
+-        && lease is None && next_fence == 1 && attempts == 0
++        && lease is None && next_fence <= 1 && attempts == 0
+ }
