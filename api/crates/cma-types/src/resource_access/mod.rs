@@ -12,7 +12,8 @@ pub use audit::{
     ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceGrantObservation,
 };
 pub use context::{
-    CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
+    delegated_grant_input, CredentialContext, CredentialSource, MembershipError, OrganizationRole,
+    MAX_MEMBERSHIP_AGE,
 };
 pub use identity::{ResourceActor, ResourceOwner};
 pub use policy::{AccessError, AccessPurpose, ResourceCapability, ResourceScope};
