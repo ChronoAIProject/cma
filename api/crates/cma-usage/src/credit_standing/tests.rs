@@ -117,6 +117,10 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
 
 #[test]
 fn credit_episode_identity_and_cooldown() {
+    assert_eq!(notice_clock_write(5, 1, false), Some(5));
+    assert_eq!(notice_clock_write(5, 0, true), Some(5));
+    assert_eq!(notice_clock_write(5, 0, false), None);
+    assert_eq!(notice_clock_write(5, 2, false), None);
     let restricted = StandingEvidence {
         revision: 7,
         restricted_since_revision: Some(5),

@@ -1,6 +1,6 @@
 use cma_usage::credit_standing::{
     bind_standing_response, episode_follows, exhausted_credit_reason, exhaustion_notice, low_checkpoint,
-    may_start, must_pause, observe_answer, observe_hint, pause_episode, refresh_pending,
+    may_start, must_pause, notice_clock_write, observe_answer, observe_hint, pause_episode, refresh_pending,
     standing_revision_admitted, unknown_start, valid_restricted_episode,
     CreditStanding, CreditState, StandingEvidence, StandingRead, StandingResponseIdentity, StandingUpdate,
 };
@@ -177,6 +177,17 @@ pub fn check_zero_standing_revision() {
     assert(outcome matches StandingUpdate::Stored(next) && next.highest_revision == 0 && next.last == Some(zero));
     let late = observe_answer(hint, zero, 2_000);
     assert(late is Invalid);
+}
+
+pub fn check_notice_clock_write(candidate: u64, matched_count: u64, upserted: bool) {
+    let matched = notice_clock_write(5, 1, false);
+    let inserted = notice_clock_write(5, 0, true);
+    let missed = notice_clock_write(5, 0, false);
+    let multiple = notice_clock_write(5, 2, false);
+    assert(matched == Some(5) && inserted == Some(5) && missed.is_none() && multiple.is_none()); // checks notice_clock_write_rule as credit_notice_clock_write with check_notice_clock_write in credit_standing::tests::credit_episode_identity_and_cooldown
+    let result = notice_clock_write(candidate, matched_count, upserted);
+    assert((matched_count == 1 || upserted) ==> result == Some(candidate));
+    assert((matched_count != 1 && !upserted) ==> result.is_none());
 }
 
 pub fn check_exhaustion_reason() {

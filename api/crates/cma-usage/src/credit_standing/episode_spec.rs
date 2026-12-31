@@ -82,4 +82,13 @@ pub open spec fn exhaustion_notice_rule(
     result == candidate
 }
 
+pub open spec fn notice_clock_write_rule(
+    candidate: u64, matched_count: u64, upserted: bool, result: Option<u64>,
+) -> bool {
+    match result {
+        Some(episode) => (matched_count == 1 || upserted) && episode == candidate,
+        None => matched_count != 1 && !upserted,
+    }
+}
+
 }

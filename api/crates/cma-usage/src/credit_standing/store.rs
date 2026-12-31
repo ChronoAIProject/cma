@@ -1,8 +1,9 @@
 //! Durable payer standing and stop-only writes on the caller's transaction.
 
 use super::{
-    exhaustion_notice, low_checkpoint, observe_answer, observe_hint, pause_episode,
-    refresh_pending, CreditStanding, CreditState, StandingEvidence, StandingRead, StandingUpdate,
+    exhaustion_notice, low_checkpoint, notice_clock_write, observe_answer, observe_hint,
+    pause_episode, refresh_pending, CreditStanding, CreditState, StandingEvidence, StandingRead,
+    StandingUpdate,
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -259,7 +260,7 @@ impl CreditStandingStore {
 
     /// Stage the notice clock and episode latch on the same transaction as the answer.
     /// A caller that receives a notice must write it in this session before committing.
-    // formal: blocked — MongoDB ClientSession stages the result of exhaustion_notice with the accepted standing.
+    // formal: no decision — Forward the supplied session and answer with notice staging enabled.
     pub async fn record_answer_for_notice_in_session(
         &self,
         session: &mut ClientSession,
@@ -323,7 +324,7 @@ impl CreditStandingStore {
         Err(CreditStandingStoreError::Conflict)
     }
 
-    // formal: blocked — MongoDB supplies and conditionally replaces the person's clock for exhaustion_notice.
+    // formal: core — Apply exhaustion_notice and release its exact episode only after notice_clock_write accepts the driver result. | credit_standing::episode::notice_clock_write
     async fn stage_exhaustion_notice(
         &self,
         session: &mut ClientSession,
@@ -363,11 +364,9 @@ impl CreditStandingStore {
             .session(session)
             .await
             .map_err(CreditStandingStoreError::Driver)?;
-        if write.matched_count == 1 || write.upserted_id.is_some() {
-            Ok(Some(episode))
-        } else {
-            Err(CreditStandingStoreError::Conflict)
-        }
+        notice_clock_write(episode, write.matched_count, write.upserted_id.is_some())
+            .map(Some)
+            .ok_or(CreditStandingStoreError::Conflict)
     }
 
     // formal: blocked — MongoDB ClientSession applies the must_pause authority against the same payer row.

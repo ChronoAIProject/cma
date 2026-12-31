@@ -6,12 +6,13 @@ use vstd::prelude::*;
 include!("credit_standing_spec.rs");
 mod episode;
 pub use episode::{
-    episode_follows, exhausted_credit_reason, exhaustion_notice, pause_episode,
+    episode_follows, exhausted_credit_reason, exhaustion_notice, notice_clock_write, pause_episode,
     standing_revision_admitted, unknown_start, valid_restricted_episode,
 };
 #[cfg(verus_keep_ghost)]
 pub use episode::{
-    episode_follows_rule, exhausted_credit_reason_rule, exhaustion_notice_rule, pause_episode_rule,
+    episode_follows_rule, exhausted_credit_reason_rule, exhaustion_notice_rule,
+    notice_clock_write_rule, pause_episode_rule,
     standing_revision_admitted_rule, unknown_start_rule, valid_restricted_episode_rule,
 };
 

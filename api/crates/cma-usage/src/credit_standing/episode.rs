@@ -124,3 +124,14 @@ pub fn exhaustion_notice(
     }
     Some(episode)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    notice_clock_write_rule(candidate, matched_count, upserted, result)
+))]
+pub fn notice_clock_write(candidate: u64, matched_count: u64, upserted: bool) -> Option<u64> {
+    if matched_count == 1 || upserted {
+        Some(candidate)
+    } else {
+        None
+    }
+}

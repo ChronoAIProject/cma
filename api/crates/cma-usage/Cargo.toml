@@ -75,6 +75,7 @@ items = [
     "credit_standing::pause_episode",
     "credit_standing::episode_follows",
     "credit_standing::exhaustion_notice",
+    "credit_standing::notice_clock_write",
     "credit_standing::valid_restricted_episode",
     "credit_standing::standing_revision_admitted",
     "credit_standing::exhausted_credit_reason",
