@@ -23,11 +23,10 @@ use super::ports::{
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 use super::ArmedWake;
 
-mod step;
 #[cfg(test)]
-pub(crate) use step::LANE_SAFETY_TICK;
-use step::{active_candidate_deadline_ms, next_sleep_duration};
-pub(crate) use step::{AbortReason, LaneStep};
+pub(crate) use cma_pools::release_step::LANE_SAFETY_TICK;
+use cma_pools::release_step::{active_candidate_deadline_ms, next_sleep_duration};
+pub(crate) use cma_pools::release_step::{AbortReason, LaneStep};
 
 pub(crate) struct LaneReleaseController {
     store: Arc<dyn PoolStore>,
@@ -125,7 +124,12 @@ impl LaneReleaseController {
             if let Ok(step) = &step {
                 metrics::controller_step("lane_release", step.label());
             }
-            if let Some(deadline_ms) = active_candidate_deadline_ms(record, &step, now_ms) {
+            let current_deadline = record
+                .candidate
+                .as_ref()
+                .map(|candidate| candidate.deadline_at_ms);
+            if let Some(deadline_ms) = active_candidate_deadline_ms(current_deadline, &step, now_ms)
+            {
                 earliest_deadline_ms =
                     Some(earliest_deadline_ms.map_or(deadline_ms, |prev| prev.min(deadline_ms)));
             }

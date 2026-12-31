@@ -1,25 +1,25 @@
 //! Step outcomes and deadline sleep helpers for `LaneReleaseController`.
 use std::time::Duration;
 
-use layer2_core::warm_pool::{LaneRelease, CANDIDATE_PREWARM_DEADLINE_MS};
-
-use super::super::ports::WarmPoolV2Error;
+use crate::warm_pool::CANDIDATE_PREWARM_DEADLINE_MS;
 
 /// Bounded fallback between event-driven passes when idle.
-pub(crate) const LANE_SAFETY_TICK: Duration = Duration::from_secs(30);
+pub const LANE_SAFETY_TICK: Duration = Duration::from_secs(30);
 /// Floor for imminent or overdue candidate deadlines to avoid tight spin loops.
 const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(50);
+const LANE_SAFETY_TICK_MS: u64 = LANE_SAFETY_TICK.as_millis() as u64;
+const OVERDUE_DEADLINE_FLOOR_MS: u64 = OVERDUE_DEADLINE_FLOOR.as_millis() as u64;
 
 /// Why a staged candidate was withdrawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AbortReason {
+pub enum AbortReason {
     Expired,
     Superseded,
 }
 
 /// What one lane evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LaneStep {
+pub enum LaneStep {
     /// The lane serves its desired release.
     Current,
     /// This deployment serves no release on the lane.
@@ -53,7 +53,7 @@ pub(crate) enum LaneStep {
 }
 
 impl LaneStep {
-    pub(crate) fn label(&self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Self::Current => "current",
             Self::Unconfigured => "unconfigured",
@@ -68,27 +68,33 @@ impl LaneStep {
     }
 }
 
-pub(super) fn active_candidate_deadline_ms(
-    record: &LaneRelease,
-    step: &Result<LaneStep, WarmPoolV2Error>,
+pub fn active_candidate_deadline_ms<E>(
+    current_deadline_ms: Option<i64>,
+    step: &Result<LaneStep, E>,
     now_ms: i64,
 ) -> Option<i64> {
     match step {
         Ok(LaneStep::Promoted { .. } | LaneStep::Aborted { .. }) => None,
-        Ok(LaneStep::Staged { .. }) => Some(now_ms.saturating_add(CANDIDATE_PREWARM_DEADLINE_MS)),
-        _ => record.candidate.as_ref().map(|cand| cand.deadline_at_ms),
+        Ok(LaneStep::Staged { .. }) => Some(
+            (i128::from(now_ms) + i128::from(CANDIDATE_PREWARM_DEADLINE_MS)).min(i64::MAX as i128)
+                as i64,
+        ),
+        _ => current_deadline_ms,
     }
 }
 
-pub(super) fn next_sleep_duration(now_ms: i64, earliest_deadline_ms: Option<i64>) -> Duration {
+pub fn next_sleep_duration(now_ms: i64, earliest_deadline_ms: Option<i64>) -> Duration {
+    Duration::from_millis(next_sleep_ms(now_ms, earliest_deadline_ms))
+}
+
+pub fn next_sleep_ms(now_ms: i64, earliest_deadline_ms: Option<i64>) -> u64 {
     let Some(deadline_ms) = earliest_deadline_ms else {
-        return LANE_SAFETY_TICK;
+        return LANE_SAFETY_TICK_MS;
     };
-    let remaining = match u64::try_from(deadline_ms.saturating_sub(now_ms)) {
-        Ok(ms) if ms > 0 => Duration::from_millis(ms).max(OVERDUE_DEADLINE_FLOOR),
-        _ => OVERDUE_DEADLINE_FLOOR,
-    };
-    LANE_SAFETY_TICK.min(remaining)
+    let remaining = i128::from(deadline_ms) - i128::from(now_ms);
+    remaining
+        .max(OVERDUE_DEADLINE_FLOOR_MS as i128)
+        .min(LANE_SAFETY_TICK_MS as i128) as u64
 }
 
 #[cfg(test)]

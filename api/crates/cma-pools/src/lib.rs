@@ -11,6 +11,7 @@ pub mod prepared_completion;
 mod prepared_pass;
 pub mod promotion_writes;
 mod proof_annotations;
+pub mod release_step;
 pub mod released_runtime;
 mod runtime_image;
 pub mod runtime_pointer;
