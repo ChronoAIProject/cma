@@ -36,7 +36,7 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
     }
 }
 
-// formal: core — Encode each proved lease alternative in BSON. | BSON Document | Map the selected variant to a null test or an exact cutoff. | workspace_worker_store::query_rules::due_lease
+// formal: blocked — Encode each proved lease alternative in BSON. | BSON Document | Decided by due_lease, which selects both alternatives. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
 fn encode_lease_expiry(expiry: query_rules::LeaseExpiry<'_>) -> Document {
     match expiry {
         query_rules::LeaseExpiry::Unleased(field) => doc! {(field): Bson::Null},
