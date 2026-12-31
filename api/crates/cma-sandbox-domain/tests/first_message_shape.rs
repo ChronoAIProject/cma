@@ -215,7 +215,6 @@ fn initial_delivery_distinguishes_retained_retries() {
     }
 }
 
-
 fn unattempted() -> FirstMessageShape<'static> {
     FirstMessageShape {
         state: FirstMessageDelivery::Queued,
@@ -279,4 +278,29 @@ fn a_failed_startup_fails_a_queued_message_once() {
         row.attempt = 1;
         assert_eq!(first_message_startup_step(&row), Step::Refuse, "{state:?}");
     }
+}
+
+#[test]
+fn a_stored_record_names_its_first_broken_part() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let at = "2026-09-01T00:00:00Z";
+    let record = FirstMessageRecord::new("origin", "message", at).unwrap();
+    assert_eq!(record.validate(), Ok(()));
+    let format = Err(SandboxModelError::invalid_value(
+        "agent.conversation.first_message",
+    ));
+    let state = Err(SandboxModelError::invalid_value(
+        "agent.conversation.first_message.state",
+    ));
+
+    let mut changed_state = record.clone();
+    changed_state.state = FirstMessageDelivery::Completed;
+    assert_eq!(changed_state.validate(), state);
+    let mut changed_text = changed_state;
+    changed_text.text = "other message".into();
+    assert_eq!(changed_text.validate(), format);
+    let mut changed_time = record;
+    changed_time.queued_at = "not an instant".into();
+    assert_eq!(changed_time.validate(), format);
 }

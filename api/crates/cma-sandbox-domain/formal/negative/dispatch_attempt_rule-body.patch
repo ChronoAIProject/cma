@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery.rs
++++ b/src/first_message/delivery.rs
+@@ -63,1 +63,1 @@
+-        || fence.fence_sequence == 0
++        || fence.fence_sequence == 1

@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery.rs
++++ b/src/first_message/delivery.rs
+@@ -197,1 +197,1 @@
+-        || position.attempt != 0
++        || position.attempt > 1

@@ -1,9 +1,8 @@
 use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, SandboxModelError};
-use crate::first_message_shape::{
-    first_message_startup_step, first_message_unattempted, FirstMessageStartupStep,
-};
+use crate::first_message_shape::{first_message_startup_step, FirstMessageStartupStep};
 
 impl FirstMessageRecord {
+    // formal: core — Pass the code and guidance of the exact budget refusal. | first_message_shape::first_message_startup_step
     pub fn refuse_budget(
         &mut self,
         reason: crate::budget_error::BudgetError,
@@ -12,11 +11,13 @@ impl FirstMessageRecord {
         self.refuse_before_dispatch(reason.code(), reason.guidance(), at)
     }
 
+    // formal: core — Pass the code and guidance of the active session limit. | first_message_shape::first_message_startup_step
     pub fn refuse_session_capacity(&mut self, at: String) -> Result<(), SandboxModelError> {
         let kind = cma_types::admission::CapacityKind::ActiveSessions;
         self.refuse_before_dispatch(kind.code(), kind.guidance(), at)
     }
 
+    // formal: core — Check the stored record, then fail only the queued message that was never attempted. | first_message_shape::first_message_startup_step
     fn refuse_before_dispatch(
         &mut self,
         code: &str,
@@ -24,7 +25,7 @@ impl FirstMessageRecord {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.state != FirstMessageDelivery::Queued || !self.unattempted() {
+        if first_message_startup_step(&self.delivery_shape()) != FirstMessageStartupStep::Fail {
             return Err(SandboxModelError::invalid_value(
                 "first_message.admission_refusal",
             ));
@@ -34,6 +35,7 @@ impl FirstMessageRecord {
         self.failure = Some(FirstMessageFailure::new(code, guidance, false, at)?);
         self.validate()
     }
+
     /// Close a never-dispatched creation input when conversation startup ends.
     /// This does not authorize retry on the failed Agent or invent a turn.
     // formal: core — Validate existing data before applying the startup decision to the stored delivery fields. | first_message_shape::first_message_startup_step
@@ -59,10 +61,5 @@ impl FirstMessageRecord {
             at,
         )?);
         self.validate()
-    }
-
-    // formal: core — Check all eight attempt fields from the retained record. | first_message_shape::first_message_unattempted
-    fn unattempted(&self) -> bool {
-        first_message_unattempted(&self.delivery_shape())
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery.rs
++++ b/src/first_message/delivery.rs
+@@ -127,1 +127,1 @@
+-            matches!(state, DispatchFenced | WriteConfirmed),
++            matches!(state, DispatchFenced | WriteConfirmed | ExecutionObserved),

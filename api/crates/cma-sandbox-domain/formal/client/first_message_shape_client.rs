@@ -1,5 +1,6 @@
+use cma_sandbox_domain::SandboxModelError;
 use cma_sandbox_domain::first_message_shape::{
-    same_first_message_failure, valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
+    checked_first_message, same_first_message_failure, valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
     valid_first_message_text, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageRecordView,
     FirstMessageShape,
 };
@@ -141,6 +142,8 @@ pub fn check_first_message_digest() {
     assert(!mismatch); // checks first_message_format_matches with first_message_shape_client::check_first_message_digest in first_message_input_keeps_bounds_and_digest_identity
     let missing = valid_first_message_format(FirstMessageFormat::Record(&record, None));
     assert(!missing);
+    let refused_text = checked_first_message(&record, Some("y"));
+    assert(refused_text == Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.conversation.first_message" })); // checks first_message_record_rule with first_message_shape_client::check_first_message_digest in first_message_shape::a_stored_record_names_its_first_broken_part
 }
 }
 

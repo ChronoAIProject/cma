@@ -1,5 +1,6 @@
 //! Structural validation for persisted first-message delivery evidence.
 
+use crate::SandboxModelError;
 use cma_types::seconds_from_rfc3339;
 use serde::{Deserialize, Serialize};
 
@@ -280,4 +281,23 @@ pub fn valid_first_message_format(input: FirstMessageFormat<'_>) -> bool {
         }
         None => true,
     }
+}
+
+// Rule — A stored record is refused for its text, digest or times first, and then for the evidence of its delivery state.
+#[cfg_attr(verus_keep_ghost, verus_spec(checked => ensures first_message_record_rule(record, computed_digest, checked)))]
+pub fn checked_first_message(
+    record: &FirstMessageRecordView<'_>,
+    computed_digest: Option<&str>,
+) -> Result<(), SandboxModelError> {
+    if !valid_first_message_format(FirstMessageFormat::Record(record, computed_digest)) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.conversation.first_message",
+        });
+    }
+    if !valid_first_message_shape(&record.delivery) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.conversation.first_message.state",
+        });
+    }
+    Ok(())
 }

@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery.rs
++++ b/src/first_message/delivery.rs
+@@ -87,1 +87,1 @@
+-        FirstMessageDelivery::RecoveryRequired if command_bound => Ok(FailureEvidence::Clear),
++        FirstMessageDelivery::RecoveryRequired => Ok(FailureEvidence::Clear),
