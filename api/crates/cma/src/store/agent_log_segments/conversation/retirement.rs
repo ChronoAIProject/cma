@@ -143,38 +143,6 @@ pub(in crate::store) async fn plan_retirement(
     Ok((fence, terminal.seq))
 }
 
-/// Preempt a segmented child and append its terminal batch inside the
-/// caller's retirement transaction with one merged `agents` update.
-#[allow(dead_code)]
-pub(in crate::store) async fn publish_retirement(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    retirement: RetirementPublication<'_>,
-) -> Result<(u64, u64), TransactionLogError> {
-    let row = scope
-        .find_one(
-            &store.agents,
-            doc! { "_id": retirement.current.id.as_str() },
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let mut batch = RetirementWriteBatch::with_capacity(8);
-    let result = plan_retirement(store, scope, retirement, &row, None, false, &mut batch).await?;
-    batch
-        .execute(&store.client, scope.session())
-        .await
-        .map_err(|error| match error {
-            crate::store::sandbox_transactions::ApplyError::Driver(driver) => {
-                TransactionLogError::Driver(driver)
-            }
-            crate::store::sandbox_transactions::ApplyError::Domain(domain) => {
-                TransactionLogError::Domain(domain)
-            }
-        })?;
-    Ok(result)
-}
-
 fn stored_fence(document: &Document) -> Result<Option<i64>, SandboxStoreError> {
     match document.get("op_lease") {
         None | Some(Bson::Null) => Ok(None),
