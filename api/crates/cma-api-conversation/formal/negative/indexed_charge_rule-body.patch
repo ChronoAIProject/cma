@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4680,3 +4680,3 @@
+     if size > limit { return IndexedCharge::TooLarge; }
+-    if used > limit - size { return IndexedCharge::Next; }
++    if used >= limit - size { return IndexedCharge::Next; }
+     IndexedCharge::Include(used + size)

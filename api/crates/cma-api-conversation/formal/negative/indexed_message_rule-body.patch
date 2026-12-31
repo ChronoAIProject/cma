@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4735,3 +4735,3 @@
+ pub fn indexed_message(ordinal: u64, observed: Option<u64>, after: u64) -> bool {
+-    observed == Some(ordinal) && ordinal.checked_add(1) == Some(after)
++    observed == Some(ordinal) && ordinal.checked_add(2) == Some(after)
+ }

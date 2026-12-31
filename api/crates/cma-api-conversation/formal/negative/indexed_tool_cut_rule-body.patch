@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4811,3 +4811,3 @@
+     if start == source { Some(0) }
+-    else if terminal == Some(source) && count >= 2 { Some(2) }
++    else if terminal == Some(source) && count >= 1 { Some(2) }
+     else { None }

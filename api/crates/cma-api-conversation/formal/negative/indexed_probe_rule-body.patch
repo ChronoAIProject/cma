@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4707,3 +4707,3 @@
+     if point < low || point >= high { return None; }
+-    if count <= offset { Some((point + 1, high)) } else { Some((low, point)) }
++    if count < offset { Some((point + 1, high)) } else { Some((low, point)) }
+ }

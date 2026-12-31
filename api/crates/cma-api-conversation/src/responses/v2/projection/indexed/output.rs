@@ -1,7 +1,12 @@
 use super::*;
-use crate::replay_rules::{indexed_text_source, IndexedTextSource};
+use crate::replay_rules::{
+    indexed_delta, indexed_events, indexed_final_item, indexed_frame_number, indexed_start,
+    indexed_text_source, indexed_tool_changed, indexed_tool_cut, indexed_tool_start,
+    indexed_unique, visible_ordinal, IndexedTextSource, IndexedTool,
+};
 use layer2_core::sandbox::AgentLogKind;
 
+// formal: no decision — Forward each certified source point to the original tool projection.
 async fn tool_projection(
     source: &mut AgentOutputObservation<'_>,
     tool: &AgentToolOutputState,
@@ -18,6 +23,7 @@ async fn tool_projection(
     Ok(projection)
 }
 
+// formal: core — Derive the visible item number and require the actual text transition. | replay_rules::visible_ordinal
 async fn message_projection(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
@@ -28,11 +34,7 @@ async fn message_projection(
         .and_then(|r| r.kind.as_ref())
         .ok_or_else(corrupt)?;
     let message = change.message_ordinal.ok_or_else(corrupt)?;
-    let item = if source.includes_tool_output() {
-        change.item_ordinal
-    } else {
-        message
-    };
+    let item = visible_ordinal(source.includes_tool_output(), change.item_ordinal, message);
     let ordinal = usize::try_from(item).map_err(|_| corrupt())?;
     let mut projection =
         OutputProjection::at(ordinal, usize::try_from(message).map_err(|_| corrupt())?);
@@ -48,7 +50,7 @@ async fn message_projection(
             ) =>
         {
             let item = projection.message_item(agent, turn, "in_progress", "");
-            if *offset == 0 {
+            if indexed_start(*offset) {
                 projection.open_message(ordinal, &item);
             }
             projection.text_delta(ordinal, &item.id, content);
@@ -76,6 +78,7 @@ async fn message_projection(
     Ok(projection)
 }
 
+// formal: core — Match the current tool start and item to the original change. | replay_rules::indexed_tool_position_matches
 async fn current_tool(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
@@ -91,14 +94,27 @@ async fn current_tool(
     Ok(tool)
 }
 
+// formal: no decision — Borrow each coordinate in the original tool state.
+fn tool_coordinates(tool: &AgentToolOutputState) -> IndexedTool<'_> {
+    IndexedTool {
+        call: &tool.call_id,
+        turn: tool.turn_sequence,
+        item: tool.item_ordinal,
+        start: tool.start_sequence,
+        output: tool.output_sequence,
+        terminal: tool.terminal_sequence,
+    }
+}
+
+// formal: core — Revalidate the current tool points on any change and always validate the original. | replay_rules::indexed_tool_changed
 pub(super) async fn validate_tool_change(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
     tool: &AgentToolOutputState,
 ) -> Result<(), AgentReadError> {
-    if tool.start_sequence == change.source_sequence {
+    if indexed_tool_start(tool.start_sequence, change.source_sequence) {
         let current = current_tool(source, change, tool).await?;
-        if current != *tool {
+        if indexed_tool_changed(tool_coordinates(tool), tool_coordinates(&current)) {
             source.tool_points(&current).await?;
         }
     }
@@ -106,6 +122,7 @@ pub(super) async fn validate_tool_change(
     Ok(())
 }
 
+// formal: core — Follow the correct current source and require one matching output item. | replay_rules::indexed_final_item
 pub(in crate::responses) async fn current_item(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
@@ -113,15 +130,17 @@ pub(in crate::responses) async fn current_item(
     let mut projection = if let Some(original) = &change.tool {
         let tool = current_tool(source, change, original).await?;
         tool_projection(source, &tool).await?
-    } else if change.after.text.deltas > change.before.text.deltas {
+    } else if indexed_delta(change.before.text.deltas, change.after.text.deltas) {
         let ordinal = change.message_ordinal.ok_or_else(corrupt)?;
         let totals = source.metadata().index.as_ref().ok_or_else(corrupt)?.totals;
         match indexed_text_source(ordinal, totals.messages, totals.text.is_open()) {
             Some(IndexedTextSource::Finalized(ordinal)) => {
                 let final_change = seek_message(source, ordinal).await?;
-                if final_change.item_ordinal != change.item_ordinal
-                    || !final_change.before.text.is_open()
-                {
+                if !indexed_final_item(
+                    change.item_ordinal,
+                    final_change.item_ordinal,
+                    final_change.before.text.open_bytes,
+                ) {
                     return Err(corrupt());
                 }
                 message_projection(source, &final_change).await?
@@ -144,12 +163,13 @@ pub(in crate::responses) async fn current_item(
     } else {
         message_projection(source, change).await?
     };
-    if projection.items.len() != 1 {
+    if !indexed_unique(projection.items.len()) {
         return Err(corrupt());
     }
     Ok(projection.items.remove(0))
 }
 
+// formal: core — Check tool visibility, original coordinates, event count and assigned sequence. | replay_rules::indexed_events
 pub(in crate::responses) async fn change_events(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
@@ -161,24 +181,27 @@ pub(in crate::responses) async fn change_events(
             return Ok(Vec::new());
         }
         let mut projection = tool_projection(source, tool).await?;
-        if tool.start_sequence != change.source_sequence {
-            if tool.terminal_sequence != Some(change.source_sequence) || projection.events.len() < 2
-            {
-                return Err(corrupt());
-            }
-            projection.events.drain(..2);
-        }
+        let cut = indexed_tool_cut(
+            tool.start_sequence,
+            tool.terminal_sequence,
+            change.source_sequence,
+            projection.events.len(),
+        )
+        .ok_or_else(corrupt)?;
+        projection.events.drain(..cut);
         projection
     } else {
         message_projection(source, change).await?
     };
     let before = event_count(&change.before, includes_tools)?;
     let after = event_count(&change.after, includes_tools)?;
-    if after.checked_sub(before) != Some(projection.events.len() as u64) {
+    if !indexed_events(before, after, projection.events.len()) {
         return Err(corrupt());
     }
     for (offset, event) in projection.events.iter_mut().enumerate() {
-        event["sequence_number"] = (2 + before + offset as u64).into();
+        event["sequence_number"] = indexed_frame_number(before, offset)
+            .ok_or_else(corrupt)?
+            .into();
     }
     Ok(projection.events)
 }

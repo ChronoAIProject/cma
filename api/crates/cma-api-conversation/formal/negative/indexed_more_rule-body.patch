@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4687,3 +4687,3 @@
+ pub fn indexed_more(sequence: Option<u64>, last: u64) -> bool {
+-    matches!(sequence, Some(n) if n < last)
++    matches!(sequence, Some(n) if n <= last)
+ }

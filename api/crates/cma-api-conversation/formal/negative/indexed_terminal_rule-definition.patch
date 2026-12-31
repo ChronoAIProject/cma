@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2428,3 +2428,3 @@
+     pub open spec fn indexed_terminal_rule(bytes: Option<usize>, limit: usize, result: bool) -> bool {
+-        result == !(bytes is None || bytes->Some_0 > limit)
++        !result || !(bytes is None || bytes->Some_0 > limit)
+     }

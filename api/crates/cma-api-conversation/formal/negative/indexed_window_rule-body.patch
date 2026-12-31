@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4660,3 +4660,3 @@
+         IndexedRead::Idle
+-    } else if next == end {
++    } else if next != end {
+         IndexedRead::Terminal

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4818,3 +4818,3 @@
+ pub fn indexed_events(before: u64, after: u64, projected: usize) -> bool {
+-    after.checked_sub(before) == Some(projected as u64)
++    before.checked_sub(after) == Some(projected as u64)
+ }

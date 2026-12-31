@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4747,3 +4747,3 @@
+ pub fn change_seek(includes_tools: bool, deltas: u64, before: u64, after: u64) -> bool {
+-    includes_tools && deltas != 0 && before == after
++    !includes_tools && deltas != 0 && before == after
+ }

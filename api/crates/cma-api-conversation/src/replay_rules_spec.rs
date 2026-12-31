@@ -2262,4 +2262,176 @@ verus! {
         (outcome@ == "started"@ ==> result@ == "none"@)
             && (outcome@ != "started"@ ==> result@ == reason@)
     }
+
+    pub open spec fn indexed_window_rule(index: Option<u64>, terminal: bool, next: u64, result: Option<IndexedWindow>) -> bool {
+        let opening = if index is None { 1int } else { 2int };
+        let output = if index is None { 0int } else { index->Some_0 as int };
+        let last = opening + output - 1 + (if terminal { 1int } else { 0int });
+        let admissible = last < u64::MAX as int && next as int <= last + 1;
+        match result {
+            None => !admissible,
+            Some(window) => admissible && window.last as int == last && match window.read {
+                IndexedRead::Opening { count, more } => next < opening && count == opening && more == (last >= opening),
+                IndexedRead::Output(offset) => next >= opening && offset < output && offset + opening == next,
+                IndexedRead::Terminal => terminal && next == last,
+                IndexedRead::Idle => !terminal && next == last + 1,
+                IndexedRead::Finished => terminal && next == last + 1,
+            },
+        }
+    }
+
+    pub open spec fn indexed_charge_rule(used: usize, size: usize, limit: usize, result: IndexedCharge) -> bool {
+        let total = used as int + size as int;
+        match result {
+            IndexedCharge::Include(bytes) => bytes == total && total <= limit,
+            IndexedCharge::TooLarge => size > limit,
+            IndexedCharge::Next => size <= limit && total > limit,
+        }
+    }
+
+    pub open spec fn indexed_more_rule(sequence: Option<u64>, last: u64, result: bool) -> bool {
+        result == (sequence is Some && sequence->Some_0 < last)
+    }
+
+    pub open spec fn indexed_seek_rule(offset: u64, total: u64, result: bool) -> bool {
+        result == !(total < offset)
+    }
+
+    pub open spec fn indexed_midpoint_rule(low: u64, high: u64, result: Option<u64>) -> bool {
+        match result {
+            None => high <= low,
+            Some(point) => low <= point < high && 2 * point as int <= low + high
+                && low + high <= 2 * point as int + 1,
+        }
+    }
+
+    pub open spec fn indexed_probe_rule(low: u64, high: u64, point: u64, offset: u64, count: u64, result: Option<(u64,u64)>) -> bool {
+        let inside = low <= point < high;
+        match result {
+            None => !inside,
+            Some((start, end)) => inside && low <= start <= end <= high && end - start < high - low
+                && (if count > offset { start == low && end == point } else { start == point + 1 && end == high }),
+        }
+    }
+
+    pub open spec fn indexed_messages_rule(messages: u64, bytes: u32, result: Option<u64>) -> bool {
+        let total = messages as int + if bytes > 0 { 1int } else { 0int };
+        match result {
+            Some(n) => n == total,
+            None => total > u64::MAX as int,
+        }
+    }
+
+    pub open spec fn hidden_row_rule(before: u64, after: u64, total: u64, result: HiddenRow) -> bool {
+        match result {
+            HiddenRow::Visible => before < after,
+            HiddenRow::VerifyAndFinish => after <= before && before == total,
+            HiddenRow::VerifyAndSeek => after <= before && before != total,
+        }
+    }
+
+    pub open spec fn indexed_message_rule(ordinal: u64, observed: Option<u64>, after: u64, result: bool) -> bool {
+        result == (observed == Some(ordinal) && after as int == ordinal as int + 1)
+    }
+
+    pub open spec fn message_seek_rule(ordinal: u64, observed: Option<u64>, after: u64, result: bool) -> bool {
+        result == (observed == Some(ordinal) && ordinal < after)
+    }
+
+    pub open spec fn change_seek_rule(includes_tools: bool, deltas: u64, before: u64, after: u64, result: bool) -> bool {
+        result == (includes_tools && deltas > 0 && after == before)
+    }
+
+    pub open spec fn change_read_rule<T>(includes_tools: bool, tool: Option<&T>, before: u64, after: u64, result: ChangeRead) -> bool {
+        match result {
+            ChangeRead::ValidateTool => tool is Some && !includes_tools,
+            ChangeRead::Include => (includes_tools || tool is None) && before < after,
+            ChangeRead::Verify => !includes_tools && tool is None && after <= before,
+            ChangeRead::Skip => includes_tools && after <= before,
+        }
+    }
+
+    pub open spec fn indexed_advance_rule(from: u64, next: u64, more: bool, result: Result<Option<u64>, ()>) -> bool {
+        match result {
+            Ok(None) => !more,
+            Ok(Some(position)) => more && position == next && from < position,
+            Err(()) => more && next <= from,
+        }
+    }
+
+    pub open spec fn indexed_bytes_rule(bytes: usize, size: usize, limit: usize, result: Result<Option<usize>, ()>) -> bool {
+        let total = bytes as int + size as int + 1;
+        match result {
+            Ok(None) => limit < total <= usize::MAX as int,
+            Ok(Some(n)) => n == total && total <= limit,
+            Err(()) => total > usize::MAX as int,
+        }
+    }
+
+    pub open spec fn indexed_tool_changed_rule(old: IndexedTool<'_>, new: IndexedTool<'_>, result: bool) -> bool {
+        let same = old.call@ == new.call@ && old.turn == new.turn && old.item == new.item
+            && old.start == new.start && old.output == new.output && old.terminal == new.terminal;
+        result == !same
+    }
+
+    pub open spec fn indexed_tool_start_rule(start: u64, source: u64, result: bool) -> bool {
+        result == (start <= source && source <= start)
+    }
+
+    pub open spec fn indexed_tool_cut_rule(start: u64, terminal: Option<u64>, source: u64, count: usize, result: Option<usize>) -> bool {
+        let finish = terminal == Some(source) && count >= 2;
+        match result {
+            Some(n) => if start == source { n == 0 } else { finish && n == 2 },
+            None => start != source && !finish,
+        }
+    }
+
+    pub open spec fn indexed_events_rule(before: u64, after: u64, projected: usize, result: bool) -> bool {
+        result == (after as int == before as int + projected as int)
+    }
+
+    pub open spec fn indexed_frame_number_rule(before: u64, offset: usize, result: Option<u64>) -> bool {
+        let position = before as int + 2 + offset as int;
+        match result {
+            Some(n) => n == position,
+            None => position > u64::MAX as int,
+        }
+    }
+
+    pub open spec fn indexed_final_item_rule(original: u64, recovered: u64, bytes: u32, result: bool) -> bool {
+        result == (bytes > 0 && recovered == original)
+    }
+
+    pub open spec fn visible_ordinal_rule(tools: bool, item: u64, message: u64, result: u64) -> bool {
+        (tools ==> result == item) && (!tools ==> result == message)
+    }
+
+    pub open spec fn indexed_unique_rule(count: usize, result: bool) -> bool {
+        result == (count > 0 && count <= 1)
+    }
+
+    pub open spec fn indexed_metadata_rule<T>(model: Option<&T>, legacy: bool, lost: u64, terminal: Option<u64>, result: IndexedMetadata) -> bool {
+        result.unknown_model == !(legacy || model is Some) && match result.lost {
+            Some(frames) => terminal is Some && frames == lost && frames != 0,
+            None => terminal is None || lost == 0,
+        }
+    }
+
+    pub open spec fn indexed_delta_rule(before: u64, after: u64, result: bool) -> bool {
+        result == !(after <= before)
+    }
+
+    pub open spec fn indexed_start_rule(offset: u32, result: bool) -> bool {
+        result == !(offset > 0)
+    }
+
+    pub open spec fn indexed_terminal_rule(bytes: Option<usize>, limit: usize, result: bool) -> bool {
+        result == !(bytes is None || bytes->Some_0 > limit)
+    }
+
+    pub open spec fn indexed_kind_rule(status: IndexedStatus, result: &'static str) -> bool {
+        (status is Completed ==> result@ == "response.completed"@)
+            && (status is Failed ==> result@ == "response.failed"@)
+            && (!(status is Completed) && !(status is Failed) ==> result@ == "response.incomplete"@)
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4837,3 +4837,3 @@
+ pub fn visible_ordinal(tools: bool, item: u64, message: u64) -> u64 {
+-    if tools { item } else { message }
++    if !tools { item } else { message }
+ }

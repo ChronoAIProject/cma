@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4713,3 +4713,3 @@
+ pub fn indexed_messages(messages: u64, bytes: u32) -> Option<u64> {
+-    if bytes == 0 { Some(messages) } else { messages.checked_add(1) }
++    if bytes == 0 { Some(messages) } else { messages.checked_add(2) }
+ }

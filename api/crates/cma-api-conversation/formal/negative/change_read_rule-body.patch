@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4762,3 +4762,3 @@
+ pub fn change_read<T>(includes_tools: bool, tool: Option<&T>, before: u64, after: u64) -> ChangeRead {
+-    if !includes_tools && tool.is_some() { ChangeRead::ValidateTool }
++    if includes_tools && tool.is_some() { ChangeRead::ValidateTool }
+     else if after > before { ChangeRead::Include }

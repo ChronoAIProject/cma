@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2277,3 +2277,3 @@
+                 IndexedRead::Idle => !terminal && next == last + 1,
+-                IndexedRead::Finished => terminal && next == last + 1,
++                IndexedRead::Finished => terminal && (next == last + 1 || next == last),
+             },

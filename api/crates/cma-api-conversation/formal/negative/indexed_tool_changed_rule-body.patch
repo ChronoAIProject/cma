@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4798,3 +4798,3 @@
+     old.call != new.call || old.turn != new.turn || old.item != new.item || old.start != new.start
+-        || old.output != new.output || old.terminal != new.terminal
++        || old.output == new.output || old.terminal != new.terminal
+ }

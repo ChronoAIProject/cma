@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2310,3 +2310,3 @@
+         match result {
+-            None => !inside,
++            None => !inside || count == offset,
+             Some((start, end)) => inside && low <= start <= end <= high && end - start < high - low

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4895,3 +4895,3 @@
+         IndexedStatus::Completed => "response.completed",
+-        IndexedStatus::Failed => "response.failed",
++        IndexedStatus::Failed => "response.completed",
+         _ => "response.incomplete",

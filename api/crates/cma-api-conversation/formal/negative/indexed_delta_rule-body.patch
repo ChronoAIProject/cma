@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4865,3 +4865,3 @@
+ pub fn indexed_delta(before: u64, after: u64) -> bool {
+-    after > before
++    after >= before
+ }

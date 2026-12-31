@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4693,3 +4693,3 @@
+ pub fn indexed_seek(offset: u64, total: u64) -> bool {
+-    offset <= total
++    offset < total
+ }

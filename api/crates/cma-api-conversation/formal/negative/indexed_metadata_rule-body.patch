@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4858,3 +4858,3 @@
+         unknown_model: model.is_none() && !legacy,
+-        lost: if terminal.is_some() && lost > 0 { Some(lost) } else { None },
++        lost: if terminal.is_some() && lost > 1 { Some(lost) } else { None },
+     }

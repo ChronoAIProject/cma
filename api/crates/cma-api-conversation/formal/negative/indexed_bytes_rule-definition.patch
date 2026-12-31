@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2365,3 +2365,3 @@
+             Ok(None) => limit < total <= usize::MAX as int,
+-            Ok(Some(n)) => n == total && total <= limit,
++            Ok(Some(n)) => n == total,
+             Err(()) => total > usize::MAX as int,

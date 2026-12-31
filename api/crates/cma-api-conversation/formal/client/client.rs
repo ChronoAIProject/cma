@@ -1,4 +1,13 @@
 use cma_api_conversation::{
+        IndexedRead, IndexedWindow, indexed_window, IndexedCharge, indexed_charge, indexed_more,
+    indexed_seek, indexed_midpoint, indexed_probe, indexed_messages, HiddenRow, hidden_row,
+    indexed_message, message_seek, change_seek, ChangeRead, change_read, indexed_advance,
+    indexed_bytes, IndexedTool, indexed_tool_changed, indexed_tool_start, indexed_tool_cut,
+    indexed_events, indexed_frame_number, indexed_final_item, visible_ordinal, indexed_unique,
+    IndexedMetadata, indexed_metadata, indexed_delta, indexed_start, indexed_terminal,
+    IndexedStatus, indexed_kind,
+};
+use cma_api_conversation::{
     command_evidence, command_problem, context_reason, context_setup, context_status,
     funding_response, queue_response, queued_problem, CommandEvidence, CommandFault,
     CommandProblem, ContextSetup, FundingFault, FundingResponse, QueueFault, QueueOperation,
@@ -3593,5 +3602,292 @@ verus! {
         assert(complete@ == "retained"@);
         let result = context_reason(outcome, reason);
         assert(outcome@ != "started"@ ==> result@ == reason@);
+    }
+
+    pub fn check_indexed_window(index: Option<u64>, terminal: bool, next: u64) {
+        let result = indexed_window(Some(3), true, 5);
+        assert(result == Some(IndexedWindow { last: 5, read: IndexedRead::Terminal })); // checks indexed_window_rule with check_indexed_window in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let first = indexed_window(None, false, 0);
+        assert(first == Some(IndexedWindow { last: 0, read: IndexedRead::Opening { count: 1, more: false } }));
+        let middle = indexed_window(Some(3), false, 2);
+        assert(middle == Some(IndexedWindow { last: 4, read: IndexedRead::Output(0) }));
+        let beyond = indexed_window(Some(3), true, 7);
+        assert(beyond.is_none());
+        let window = indexed_window(index, terminal, next);
+        if let Some(page) = window {
+            assert(next as int <= page.last as int + 1);
+            assert((page.read is Terminal) == (terminal && next == page.last));
+            if let IndexedRead::Output(n) = page.read {
+                assert(index.is_some() && n < index->Some_0 && next == n + 2);
+            }
+        }
+    }
+
+    pub fn check_indexed_charge(used: usize, size: usize, limit: usize) {
+        let split = indexed_charge(9, 2, 10);
+        assert(split == IndexedCharge::Next); // checks indexed_charge_rule with check_indexed_charge in response_output_refuses_an_unrelated_cursor
+        let full = indexed_charge(9, 1, 10);
+        assert(full == IndexedCharge::Include(10));
+        let alone = indexed_charge(0, 11, 10);
+        assert(alone == IndexedCharge::TooLarge);
+        let result = indexed_charge(used, size, limit);
+        assert((result is Include) == (used as int + size as int <= limit as int));
+        assert((result is TooLarge) == (size > limit));
+    }
+
+    pub fn check_indexed_more(sequence: Option<u64>, last: u64) {
+        let at_end = indexed_more(Some(8), 8);
+        assert(!at_end); // checks indexed_more_rule with check_indexed_more in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let next = indexed_more(Some(7), 8);
+        assert(next);
+        let result = indexed_more(sequence, last);
+        assert(result == (sequence.is_some() && sequence->Some_0 < last));
+    }
+
+    pub fn check_indexed_seek(offset: u64, total: u64) {
+        let at_end = indexed_seek(5, 5);
+        assert(at_end); // checks indexed_seek_rule with check_indexed_seek in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let beyond = indexed_seek(6, 5);
+        assert(!beyond);
+        let result = indexed_seek(offset, total);
+        assert(result == (offset <= total));
+    }
+
+    pub fn check_indexed_midpoint(low: u64, high: u64) {
+        let midpoint = indexed_midpoint(u64::MAX - 1, u64::MAX);
+        assert(midpoint == Some((u64::MAX - 1) as u64)); // checks indexed_midpoint_rule with check_indexed_midpoint in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let empty = indexed_midpoint(3, 3);
+        assert(empty.is_none());
+        let result = indexed_midpoint(low, high);
+        assert(result.is_some() == (low < high));
+        if let Some(point) = result {
+            assert(low <= point < high);
+            assert(2 * (point - low) <= high - low && high - low <= 2 * (point - low) + 1);
+        }
+    }
+
+    pub fn check_indexed_probe(low: u64, high: u64, point: u64, offset: u64, count: u64) {
+        let right = indexed_probe(3, 10, 6, 3, 3);
+        assert(right == Some((7, 10))); // checks indexed_probe_rule with check_indexed_probe in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let left = indexed_probe(3, 10, 6, 3, 4);
+        assert(left == Some((3, 6)));
+        let outside = indexed_probe(3, 10, 10, 3, 4);
+        assert(outside.is_none());
+        let result = indexed_probe(low, high, point, offset, count);
+        if let Some((start, end)) = result {
+            assert(low <= start <= end <= high && end - start < high - low);
+            assert(count <= offset ==> start > point);
+            assert(count > offset ==> end == point);
+        }
+    }
+
+    pub fn check_indexed_messages(messages: u64, bytes: u32) {
+        let count = indexed_messages(7, 1);
+        assert(count == Some(8)); // checks indexed_messages_rule with check_indexed_messages in response_output_refuses_an_unrelated_cursor
+        let closed = indexed_messages(7, 0);
+        assert(closed == Some(7));
+        let overflow = indexed_messages(u64::MAX, 1);
+        assert(overflow.is_none());
+        let result = indexed_messages(messages, bytes);
+        assert(result.is_none() == (bytes != 0 && messages == u64::MAX));
+        if let Some(n) = result { assert(n == messages + if bytes == 0 { 0int } else { 1int }); }
+    }
+
+    pub fn check_hidden_row(before: u64, after: u64, total: u64) {
+        let last = hidden_row(1, 1, 1);
+        assert(last == HiddenRow::VerifyAndFinish); // checks hidden_row_rule with check_hidden_row in response_output_refuses_an_unrelated_cursor
+        let next = hidden_row(1, 1, 2);
+        assert(next == HiddenRow::VerifyAndSeek);
+        let result = hidden_row(before, after, total);
+        assert((result is Visible) == (after > before));
+        assert((result is VerifyAndFinish) == (before >= after && before == total));
+    }
+
+    pub fn check_indexed_message(ordinal: u64, observed: Option<u64>, after: u64) {
+        let wrong = indexed_message(1, Some(1), 3);
+        assert(!wrong); // checks indexed_message_rule with check_indexed_message in response_output_refuses_an_unrelated_cursor
+        let right = indexed_message(1, Some(1), 2);
+        assert(right);
+        let result = indexed_message(ordinal, observed, after);
+        assert(result == (observed == Some(ordinal) && after == ordinal + 1));
+    }
+
+    pub fn check_message_seek(ordinal: u64, observed: Option<u64>, after: u64) {
+        let wrong = message_seek(1, Some(1), 1);
+        assert(!wrong); // checks message_seek_rule with check_message_seek in response_output_refuses_an_unrelated_cursor
+        let right = message_seek(1, Some(1), 3);
+        assert(right);
+        let result = message_seek(ordinal, observed, after);
+        assert(result == (observed == Some(ordinal) && after > ordinal));
+    }
+
+    pub fn check_change_seek(includes_tools: bool, deltas: u64, before: u64, after: u64) {
+        let hidden = change_seek(false, 1, 4, 4);
+        assert(!hidden); // checks change_seek_rule with check_change_seek in response_output_refuses_an_unrelated_cursor
+        let next = change_seek(true, 1, 4, 4);
+        assert(next);
+        let result = change_seek(includes_tools, deltas, before, after);
+        assert(result == (includes_tools && deltas != 0 && before == after));
+    }
+
+    pub fn check_change_read(includes_tools: bool, tool: Option<&u64>, before: u64, after: u64) {
+        let hidden = change_read(false, Some(&1u64), 2, 3);
+        assert(hidden == ChangeRead::ValidateTool); // checks change_read_rule with check_change_read in response_output_refuses_an_unrelated_cursor
+        let visible = change_read(true, Some(&1u64), 2, 3);
+        assert(visible == ChangeRead::Include);
+        let result = change_read(includes_tools, tool, before, after);
+        assert((result is ValidateTool) == (!includes_tools && tool.is_some()));
+        assert((result is Include) == ((tool.is_none() || includes_tools) && before < after));
+    }
+
+    pub fn check_indexed_advance(from: u64, next: u64, more: bool) {
+        let stale = indexed_advance(7, 7, true);
+        assert(stale is Err); // checks indexed_advance_rule with check_indexed_advance in response_output_refuses_an_unrelated_cursor
+        let end = indexed_advance(7, 7, false);
+        assert(end == Ok(None));
+        let result = indexed_advance(from, next, more);
+        assert((result is Err) == (more && next <= from));
+        assert((result == Ok(Some(next))) == (more && next > from));
+    }
+
+    pub fn check_indexed_bytes(bytes: usize, size: usize, limit: usize) {
+        let over = indexed_bytes(5, 4, 9);
+        assert(over == Ok(None)); // checks indexed_bytes_rule with check_indexed_bytes in response_output_refuses_an_unrelated_cursor
+        let exact = indexed_bytes(5, 4, 10);
+        assert(exact == Ok(Some(10)));
+        let overflow = indexed_bytes(usize::MAX, 0, usize::MAX);
+        assert(overflow is Err);
+        let result = indexed_bytes(bytes, size, limit);
+        assert((result is Err) == (bytes as int + size as int + 1 > usize::MAX as int));
+        if let Ok(Some(n)) = result { assert(n == bytes + size + 1 && n <= limit); }
+    }
+
+    pub fn check_indexed_tool_changed(old: IndexedTool<'_>, new: IndexedTool<'_>) {
+        let initial = IndexedTool { call: "call", turn: 5, item: 2, start: 1, output: None, terminal: None };
+        let changed = indexed_tool_changed(initial, IndexedTool { output: Some(8), ..initial });
+        assert(changed); // checks indexed_tool_changed_rule with check_indexed_tool_changed in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let same = indexed_tool_changed(initial, initial);
+        assert(!same);
+        let result = indexed_tool_changed(old, new);
+        if !result {
+            assert(old.call@ == new.call@ && old.turn == new.turn && old.item == new.item);
+            assert(old.start == new.start && old.output == new.output && old.terminal == new.terminal);
+        }
+    }
+
+    pub fn check_indexed_tool_start(start: u64, source: u64) {
+        let start_change = indexed_tool_start(3, 3);
+        assert(start_change); // checks indexed_tool_start_rule with check_indexed_tool_start in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let terminal = indexed_tool_start(3, 5);
+        assert(!terminal);
+        let result = indexed_tool_start(start, source);
+        assert(result == (start == source));
+    }
+
+    pub fn check_indexed_tool_cut(start: u64, terminal: Option<u64>, source: u64, count: usize) {
+        let missing = indexed_tool_cut(1, Some(3), 3, 1);
+        assert(missing.is_none()); // checks indexed_tool_cut_rule with check_indexed_tool_cut in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let opening = indexed_tool_cut(1, Some(3), 1, 2);
+        assert(opening == Some(0));
+        let complete = indexed_tool_cut(1, Some(3), 3, 2);
+        assert(complete == Some(2));
+        let result = indexed_tool_cut(start, terminal, source, count);
+        assert((result == Some(0)) == (start == source));
+        assert((result == Some(2)) == (start != source && terminal == Some(source) && count >= 2));
+    }
+
+    pub fn check_indexed_events(before: u64, after: u64, projected: usize) {
+        let short = indexed_events(9, 12, 2);
+        assert(!short); // checks indexed_events_rule with check_indexed_events in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let exact = indexed_events(9, 12, 3);
+        assert(exact);
+        let result = indexed_events(before, after, projected);
+        assert(result == (after as int - before as int == projected as int));
+    }
+
+    pub fn check_indexed_frame_number(before: u64, offset: usize) {
+        let first = indexed_frame_number(0, 0);
+        assert(first == Some(2)); // checks indexed_frame_number_rule with check_indexed_frame_number in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let overflow = indexed_frame_number(u64::MAX, 0);
+        assert(overflow.is_none());
+        let result = indexed_frame_number(before, offset);
+        if let Some(n) = result { assert(n as int - before as int == 2 + offset as int); }
+        assert(result.is_some() == (before as int + offset as int + 2 <= u64::MAX as int));
+    }
+
+    pub fn check_indexed_final_item(original: u64, recovered: u64, bytes: u32) {
+        let wrong = indexed_final_item(4, 5, 7);
+        assert(!wrong); // checks indexed_final_item_rule with check_indexed_final_item in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let closed = indexed_final_item(5, 5, 0);
+        assert(!closed);
+        let result = indexed_final_item(original, recovered, bytes);
+        assert(result == (original == recovered && bytes != 0));
+    }
+
+    pub fn check_visible_ordinal(tools: bool, item: u64, message: u64) {
+        let hidden = visible_ordinal(false, 9, 4);
+        assert(hidden == 4); // checks visible_ordinal_rule with check_visible_ordinal in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let visible = visible_ordinal(true, 9, 4);
+        assert(visible == 9);
+        let result = visible_ordinal(tools, item, message);
+        assert(result == if tools { item } else { message });
+    }
+
+    pub fn check_indexed_unique(count: usize) {
+        let duplicate = indexed_unique(2);
+        assert(!duplicate); // checks indexed_unique_rule with check_indexed_unique in response_output_refuses_an_unrelated_cursor
+        let unique = indexed_unique(1);
+        assert(unique);
+        let result = indexed_unique(count);
+        assert(result == (count == 1));
+    }
+
+    pub fn check_indexed_metadata(model: Option<&u64>, legacy: bool, lost: u64, terminal: Option<u64>) {
+        let gap = indexed_metadata::<u64>(None, false, 7, Some(10));
+        assert(gap.lost == Some(7)); // checks indexed_metadata_rule with check_indexed_metadata in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        assert(gap.unknown_model);
+        let active = indexed_metadata::<u64>(None, true, 7, None);
+        assert(!active.unknown_model && active.lost.is_none());
+        let result = indexed_metadata(model, legacy, lost, terminal);
+        assert(result.unknown_model == (model.is_none() && !legacy));
+        assert((result.lost == Some(lost)) == (lost > 0 && terminal.is_some()));
+    }
+
+    pub fn check_indexed_delta(before: u64, after: u64) {
+        let unchanged = indexed_delta(9, 9);
+        assert(!unchanged); // checks indexed_delta_rule with check_indexed_delta in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let added = indexed_delta(9, 10);
+        assert(added);
+        let result = indexed_delta(before, after);
+        assert(result == (before < after));
+    }
+
+    pub fn check_indexed_start(offset: u32) {
+        let first = indexed_start(0);
+        assert(first); // checks indexed_start_rule with check_indexed_start in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let later = indexed_start(1);
+        assert(!later);
+        let result = indexed_start(offset);
+        assert(result == (offset == 0));
+    }
+
+    pub fn check_indexed_terminal(bytes: Option<usize>, limit: usize) {
+        let last = indexed_terminal(Some(7), 7);
+        assert(last); // checks indexed_terminal_rule with check_indexed_terminal in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let oversized = indexed_terminal(Some(8), 7);
+        assert(!oversized);
+        let absent = indexed_terminal(None, 7);
+        assert(!absent);
+        let result = indexed_terminal(bytes, limit);
+        assert(result == (bytes.is_some() && bytes->Some_0 <= limit));
+    }
+
+    pub fn check_indexed_kind(status: IndexedStatus) {
+        let failed = indexed_kind(IndexedStatus::Failed);
+        assert(failed@ == "response.failed"@); // checks indexed_kind_rule with check_indexed_kind in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let complete = indexed_kind(IndexedStatus::Completed);
+        assert(complete@ == "response.completed"@);
+        let result = indexed_kind(status);
+        assert(status is Incomplete ==> result@ == "response.incomplete"@);
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2328,3 +2328,3 @@
+             HiddenRow::VerifyAndFinish => after <= before && before == total,
+-            HiddenRow::VerifyAndSeek => after <= before && before != total,
++            HiddenRow::VerifyAndSeek => after <= before,
+         }

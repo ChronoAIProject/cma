@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4877,3 +4877,3 @@
+ pub fn indexed_terminal(bytes: Option<usize>, limit: usize) -> bool {
+-    matches!(bytes, Some(n) if n <= limit)
++    matches!(bytes, Some(n) if n < limit)
+ }

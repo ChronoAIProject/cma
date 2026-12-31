@@ -4624,3 +4624,276 @@ pub fn context_setup<T>(setup: ContextSetup<T>) -> (&'static str, &'static str) 
 pub fn context_reason(outcome: &str, reason: &'static str) -> &'static str {
     if outcome == "started" { "none" } else { reason }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum IndexedRead {
+    Opening { count: u64, more: bool },
+    Output(u64),
+    Terminal,
+    Idle,
+    Finished,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct IndexedWindow {
+    pub last: u64,
+    pub read: IndexedRead,
+}
+
+// Rule — Reserve one opening frame and a second for a bound turn. Only a completed response has a terminal frame.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_window_rule(index, terminal, next, result)))]
+pub fn indexed_window(index: Option<u64>, terminal: bool, next: u64) -> Option<IndexedWindow> {
+    let opening = if index.is_some() { 2u64 } else { 1u64 };
+    let count = index.unwrap_or(0);
+    let end = opening.checked_add(count)?;
+    let last = if terminal { end } else { end - 1 };
+    if next > last.checked_add(1)? {
+        return None;
+    }
+    let read = if next < opening {
+        IndexedRead::Opening { count: opening, more: terminal || count > 0 }
+    } else if next < end {
+        IndexedRead::Output(next - opening)
+    } else if !terminal {
+        IndexedRead::Idle
+    } else if next == end {
+        IndexedRead::Terminal
+    } else {
+        IndexedRead::Finished
+    };
+    Some(IndexedWindow { last, read })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum IndexedCharge {
+    Include(usize),
+    TooLarge,
+    Next,
+}
+
+// Rule — An oversized event requires pagination. A fitting event that would overflow the current page remains unreleased.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_charge_rule(used, size, limit, result)))]
+pub fn indexed_charge(used: usize, size: usize, limit: usize) -> IndexedCharge {
+    if size > limit { return IndexedCharge::TooLarge; }
+    if used > limit - size { return IndexedCharge::Next; }
+    IndexedCharge::Include(used + size)
+}
+
+// Rule — An empty indexed page has no continuation. Only a delivered sequence below the last frame continues.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_more_rule(sequence, last, result)))]
+pub fn indexed_more(sequence: Option<u64>, last: u64) -> bool {
+    matches!(sequence, Some(n) if n < last)
+}
+
+// Rule — The next durable event must be at or before the total output count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_seek_rule(offset, total, result)))]
+pub fn indexed_seek(offset: u64, total: u64) -> bool {
+    offset <= total
+}
+
+// Rule — Select a point in a nonempty half-open interval without overflowing the upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_midpoint_rule(low, high, result)))]
+pub fn indexed_midpoint(low: u64, high: u64) -> Option<u64> {
+    if low >= high { return None; }
+    Some(low + (high - low) / 2)
+}
+
+// Rule — Advance past a certified point only when all its events are at or below the requested offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_probe_rule(low, high, point, offset, count, result)))]
+pub fn indexed_probe(low: u64, high: u64, point: u64, offset: u64, count: u64) -> Option<(u64,u64)> {
+    if point < low || point >= high { return None; }
+    if count <= offset { Some((point + 1, high)) } else { Some((low, point)) }
+}
+
+// Rule — The count includes the one open message when there are outstanding bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_messages_rule(messages, bytes, result)))]
+pub fn indexed_messages(messages: u64, bytes: u32) -> Option<u64> {
+    if bytes == 0 { Some(messages) } else { messages.checked_add(1) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum HiddenRow {
+    Visible,
+    VerifyAndFinish,
+    VerifyAndSeek,
+}
+
+// Rule — A hidden change must be verified even when the last visible message has already been reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hidden_row_rule(before, after, total, result)))]
+pub fn hidden_row(before: u64, after: u64, total: u64) -> HiddenRow {
+    if after > before { HiddenRow::Visible }
+    else if before == total { HiddenRow::VerifyAndFinish }
+    else { HiddenRow::VerifyAndSeek }
+}
+
+// Rule — A visible message must carry the requested ordinal and advance the count by exactly one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_message_rule(ordinal, observed, after, result)))]
+pub fn indexed_message(ordinal: u64, observed: Option<u64>, after: u64) -> bool {
+    observed == Some(ordinal) && ordinal.checked_add(1) == Some(after)
+}
+
+// Rule — A seek result must actually cross the message position and carry that position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_seek_rule(ordinal, observed, after, result)))]
+pub fn message_seek(ordinal: u64, observed: Option<u64>, after: u64) -> bool {
+    observed == Some(ordinal) && after > ordinal
+}
+
+// Rule — When indexed deltas exist, skip unchanged item counts only for a reader that can see tools.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures change_seek_rule(includes_tools, deltas, before, after, result)))]
+pub fn change_seek(includes_tools: bool, deltas: u64, before: u64, after: u64) -> bool {
+    includes_tools && deltas != 0 && before == after
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum ChangeRead {
+    ValidateTool,
+    Include,
+    Verify,
+    Skip,
+}
+
+// Rule — A hidden tool must be validated before any item can be disclosed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures change_read_rule(includes_tools, tool, before, after, result)))]
+pub fn change_read<T>(includes_tools: bool, tool: Option<&T>, before: u64, after: u64) -> ChangeRead {
+    if !includes_tools && tool.is_some() { ChangeRead::ValidateTool }
+    else if after > before { ChangeRead::Include }
+    else if !includes_tools { ChangeRead::Verify }
+    else { ChangeRead::Skip }
+}
+
+// Rule — A complete projection must strictly advance on every page that promises a continuation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_advance_rule(from, next, more, result)))]
+pub fn indexed_advance(from: u64, next: u64, more: bool) -> Result<Option<u64>, ()> {
+    if !more { Ok(None) }
+    else if next > from { Ok(Some(next)) }
+    else { Err(()) }
+}
+
+// Rule — Charge the serialized item plus its separator before accepting the full response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_bytes_rule(bytes, size, limit, result)))]
+pub fn indexed_bytes(bytes: usize, size: usize, limit: usize) -> Result<Option<usize>, ()> {
+    let total = bytes.checked_add(size).ok_or(())?.checked_add(1).ok_or(())?;
+    if total > limit { Ok(None) } else { Ok(Some(total)) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IndexedTool<'a> {
+    pub call: &'a str,
+    pub turn: u64,
+    pub item: u64,
+    pub start: u64,
+    pub output: Option<u64>,
+    pub terminal: Option<u64>,
+}
+
+// Rule — Recheck the current tool's source points when any stored coordinate changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_tool_changed_rule(old, new, result)))]
+pub fn indexed_tool_changed(old: IndexedTool<'_>, new: IndexedTool<'_>) -> bool {
+    old.call != new.call || old.turn != new.turn || old.item != new.item || old.start != new.start
+        || old.output != new.output || old.terminal != new.terminal
+}
+
+// Rule — Only the change at the original start requires a lookup of the current tool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_tool_start_rule(start, source, result)))]
+pub fn indexed_tool_start(start: u64, source: u64) -> bool {
+    start == source
+}
+
+// Rule — A terminal tool change removes precisely the two opening events, and only at the certified terminal position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_tool_cut_rule(start, terminal, source, count, result)))]
+pub fn indexed_tool_cut(start: u64, terminal: Option<u64>, source: u64, count: usize) -> Option<usize> {
+    if start == source { Some(0) }
+    else if terminal == Some(source) && count >= 2 { Some(2) }
+    else { None }
+}
+
+// Rule — The projected events must cover exactly the difference in certified counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_events_rule(before, after, projected, result)))]
+pub fn indexed_events(before: u64, after: u64, projected: usize) -> bool {
+    after.checked_sub(before) == Some(projected as u64)
+}
+
+// Rule — The first output frame follows the two opening events.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_frame_number_rule(before, offset, result)))]
+pub fn indexed_frame_number(before: u64, offset: usize) -> Option<u64> {
+    let base = before.checked_add(2)?;
+    base.checked_add(offset as u64)
+}
+
+// Rule — A recovered final message must belong to the same item and close an open text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_final_item_rule(original, recovered, bytes, result)))]
+pub fn indexed_final_item(original: u64, recovered: u64, bytes: u32) -> bool {
+    original == recovered && bytes != 0
+}
+
+// Rule — Use the visible message ordinal whenever the reader cannot see tools.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visible_ordinal_rule(tools, item, message, result)))]
+pub fn visible_ordinal(tools: bool, item: u64, message: u64) -> u64 {
+    if tools { item } else { message }
+}
+
+// Rule — A projected item must be unique.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_unique_rule(count, result)))]
+pub fn indexed_unique(count: usize) -> bool {
+    count == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub struct IndexedMetadata {
+    pub unknown_model: bool,
+    pub lost: Option<u64>,
+}
+
+// Rule — A missing model is unknown only on an unrecorded legacy model. A terminal gap keeps the exact loss count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_metadata_rule(model, legacy, lost, terminal, result)))]
+pub fn indexed_metadata<T>(model: Option<&T>, legacy: bool, lost: u64, terminal: Option<u64>) -> IndexedMetadata {
+    IndexedMetadata {
+        unknown_model: model.is_none() && !legacy,
+        lost: if terminal.is_some() && lost > 0 { Some(lost) } else { None },
+    }
+}
+
+// Rule — A single tool or text change is identified from its stored source and the actual delta counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_delta_rule(before, after, result)))]
+pub fn indexed_delta(before: u64, after: u64) -> bool {
+    after > before
+}
+
+// Rule — A delta begins a new message only at its zero byte offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_start_rule(offset, result)))]
+pub fn indexed_start(offset: u32) -> bool {
+    offset == 0
+}
+
+// Rule — A terminal event may be sent only after a complete response fits the page limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_terminal_rule(bytes, limit, result)))]
+pub fn indexed_terminal(bytes: Option<usize>, limit: usize) -> bool {
+    matches!(bytes, Some(n) if n <= limit)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum IndexedStatus {
+    Queued,
+    InProgress,
+    Completed,
+    Failed,
+    Incomplete,
+}
+
+// Rule — Only a completed or failed response has its dedicated event name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_kind_rule(status, result)))]
+pub fn indexed_kind(status: IndexedStatus) -> &'static str {
+    match status {
+        IndexedStatus::Completed => "response.completed",
+        IndexedStatus::Failed => "response.failed",
+        _ => "response.incomplete",
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2301,3 +2301,3 @@
+         match result {
+-            None => high <= low,
++            None => high <= low || high == low + 1,
+             Some(point) => low <= point < high && 2 * point as int <= low + high

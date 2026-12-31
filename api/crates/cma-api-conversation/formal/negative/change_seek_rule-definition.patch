@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2341,3 +2341,3 @@
+     pub open spec fn change_seek_rule(includes_tools: bool, deltas: u64, before: u64, after: u64, result: bool) -> bool {
+-        result == (includes_tools && deltas > 0 && after == before)
++        result || !(includes_tools && deltas > 0 && after == before)
+     }

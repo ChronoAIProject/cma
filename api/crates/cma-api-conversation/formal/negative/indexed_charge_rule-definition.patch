@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2286,3 +2286,3 @@
+             IndexedCharge::Include(bytes) => bytes == total && total <= limit,
+-            IndexedCharge::TooLarge => size > limit,
++            IndexedCharge::TooLarge => size > limit || total > limit,
+             IndexedCharge::Next => size <= limit && total > limit,

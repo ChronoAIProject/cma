@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4772,3 +4772,3 @@
+     if !more { Ok(None) }
+-    else if next > from { Ok(Some(next)) }
++    else if next >= from { Ok(Some(next)) }
+     else { Err(()) }

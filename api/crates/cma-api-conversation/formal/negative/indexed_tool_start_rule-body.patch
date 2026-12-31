@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4804,3 +4804,3 @@
+ pub fn indexed_tool_start(start: u64, source: u64) -> bool {
+-    start == source
++    start != source
+ }

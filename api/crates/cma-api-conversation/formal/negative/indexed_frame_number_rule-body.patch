@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4824,3 +4824,3 @@
+ pub fn indexed_frame_number(before: u64, offset: usize) -> Option<u64> {
+-    let base = before.checked_add(2)?;
++    let base = before.checked_add(3)?;
+     base.checked_add(offset as u64)

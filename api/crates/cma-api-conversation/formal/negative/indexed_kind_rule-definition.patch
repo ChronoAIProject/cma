@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2433,3 +2433,3 @@
+         (status is Completed ==> result@ == "response.completed"@)
+-            && (status is Failed ==> result@ == "response.failed"@)
++            && (status is Failed ==> result@ == "response.failed"@ || result@ == "response.completed"@)
+             && (!(status is Completed) && !(status is Failed) ==> result@ == "response.incomplete"@)

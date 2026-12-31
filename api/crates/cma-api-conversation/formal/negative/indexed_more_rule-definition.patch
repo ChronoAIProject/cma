@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2292,3 +2292,3 @@
+     pub open spec fn indexed_more_rule(sequence: Option<u64>, last: u64, result: bool) -> bool {
+-        result == (sequence is Some && sequence->Some_0 < last)
++        result || !(sequence is Some && sequence->Some_0 < last)
+     }

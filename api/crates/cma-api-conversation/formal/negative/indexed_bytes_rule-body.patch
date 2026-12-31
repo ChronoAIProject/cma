@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4780,3 +4780,3 @@
+     let total = bytes.checked_add(size).ok_or(())?.checked_add(1).ok_or(())?;
+-    if total > limit { Ok(None) } else { Ok(Some(total)) }
++    if total >= limit { Ok(None) } else { Ok(Some(total)) }
+ }

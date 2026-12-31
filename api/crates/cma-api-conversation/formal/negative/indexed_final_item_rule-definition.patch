@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2401,3 +2401,3 @@
+     pub open spec fn indexed_final_item_rule(original: u64, recovered: u64, bytes: u32, result: bool) -> bool {
+-        result == (bytes > 0 && recovered == original)
++        result || !(bytes > 0 && recovered == original)
+     }

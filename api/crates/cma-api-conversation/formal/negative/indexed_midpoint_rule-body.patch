@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4700,3 +4700,3 @@
+     if low >= high { return None; }
+-    Some(low + (high - low) / 2)
++    Some(low + (high - low) / 3)
+ }

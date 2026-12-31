@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4741,3 +4741,3 @@
+ pub fn message_seek(ordinal: u64, observed: Option<u64>, after: u64) -> bool {
+-    observed == Some(ordinal) && after > ordinal
++    observed == Some(ordinal) && after >= ordinal
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4831,3 +4831,3 @@
+ pub fn indexed_final_item(original: u64, recovered: u64, bytes: u32) -> bool {
+-    original == recovered && bytes != 0
++    original != recovered && bytes != 0
+ }
