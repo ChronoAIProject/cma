@@ -13,6 +13,7 @@ include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");
 include!("file_write_client.rs");
 include!("ingress_client.rs");
+include!("observation_control_client.rs");
 include!("media_source_policy_client.rs");
 include!("protocol_client.rs");
 include!("upload_intent_client.rs");

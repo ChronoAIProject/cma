@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn events_route_rule(method: &str, path: &str, result: bool) -> bool {
+-    result <==> method@ == "GET"@ && path@ == "/api/v1/agui/events"@
++    result ==> method@ == "GET"@ && path@ == "/api/v1/agui/events"@
+ }

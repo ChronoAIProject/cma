@@ -1,0 +1,7 @@
+--- a/src/observation_control.rs
++++ b/src/observation_control.rs
+@@ -28,3 +28,3 @@
+ pub fn events_route(method: &str, path: &str) -> bool {
+-    method == "GET" && path == "/api/v1/agui/events"
++    method != "GET" && path == "/api/v1/agui/events"
+ }

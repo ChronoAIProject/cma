@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn observer_refusal_rule(code: Option<&str>, result: bool) -> bool {
+-    result <==> code is Some && code->Some_0@ == "relay_observer_capacity_exhausted"@
++    result ==> code is Some && code->Some_0@ == "relay_observer_capacity_exhausted"@
+ }

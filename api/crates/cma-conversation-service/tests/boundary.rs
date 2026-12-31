@@ -1344,3 +1344,48 @@ async fn audit_refuses_duplicate_or_oversize_proof_before_reserving_any_bytes() 
     drop(returned);
     assert_eq!(pool.available_permits(), 1);
 }
+
+#[test]
+fn observation_control_boundaries() {
+    use axum::{body::Body, extract::Request};
+    use cma_conversation_service::observation_control::{
+        approval_reply, bounded_replay, events_route, finite_agui_replay, follow_key,
+        inspect_reply, observer_refusal, resume_items,
+    };
+
+    let run = Request::post("/api/v1/agui/run")
+        .body(Body::empty())
+        .unwrap();
+    assert!(approval_reply(&run, br#"{"resume":[null]}"#));
+    for input in [r#"{"resume":[]}"#, r#"{"resume":true}"#, "{}", "{"] {
+        assert!(!approval_reply(&run, input.as_bytes()));
+    }
+    assert!(!resume_items(None));
+    assert!(!resume_items(Some(0)));
+    assert!(resume_items(Some(1)));
+    assert!(follow_key("follow"));
+    assert!(!follow_key("Follow"));
+    let path = "/api/v1/agui/events";
+    for (query, allowed) in [
+        ("follow=false", true),
+        ("fo%6Clow=%66alse", true),
+        ("follow=false&follow=false", false),
+        ("follow=false&follow=", false),
+        ("follow=FALSE", false),
+        ("Follow=false", false),
+    ] {
+        let request = Request::get(format!("{path}?{query}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(finite_agui_replay(&request), allowed, "{query}");
+    }
+    assert!(events_route("GET", path));
+    assert!(bounded_replay(Some("false"), None));
+    assert!(!events_route("POST", path));
+    assert!(inspect_reply(429));
+    assert!(!inspect_reply(428));
+    assert!(!inspect_reply(430));
+    assert!(observer_refusal(Some("relay_observer_capacity_exhausted")));
+    assert!(!observer_refusal(Some("input_rate_limited")));
+    assert!(!observer_refusal(None));
+}

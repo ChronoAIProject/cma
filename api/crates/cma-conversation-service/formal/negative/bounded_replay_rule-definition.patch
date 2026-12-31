@@ -1,0 +1,7 @@
+--- a/src/observation_control_spec.rs
++++ b/src/observation_control_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn bounded_replay_rule(first: Option<&str>, second: Option<&str>, result: bool) -> bool {
+-    result <==> first is Some && first->Some_0@ == "false"@ && second is None
++    result ==> first is Some && first->Some_0@ == "false"@ && second is None
+ }

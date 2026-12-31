@@ -1,21 +1,77 @@
 //! Control admission is independent of optional observer admission.
-use super::*;
 
-pub(super) fn approval_reply(request: &Request, body: &[u8]) -> bool {
-    request.method() == Method::POST
-        && request.uri().path() == "/api/v1/agui/run"
-        && serde_json::from_slice::<serde_json::Value>(body)
-            .ok()
-            .and_then(|body| {
-                body.get("resume")
-                    .and_then(|value| value.as_array())
-                    .cloned()
-            })
-            .is_some_and(|resume| !resume.is_empty())
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("observation_control_spec.rs");
+
+// Rule — Only POST to the exact run endpoint carries an approval reply.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_route_rule(method, path, result)))]
+pub fn approval_route(method: &str, path: &str) -> bool {
+    method == "POST" && path == "/api/v1/agui/run"
 }
 
-pub(super) fn finite_agui_replay(request: &Request) -> bool {
-    if request.method() != Method::GET || request.uri().path() != "/api/v1/agui/events" {
+// Rule — At least one array element is necessary and sufficient even if it is null.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_items_rule(items, result)))]
+pub fn resume_items(items: Option<usize>) -> bool {
+    matches!(items, Some(size) if size > 0)
+}
+
+// Rule — Select exactly the lower-case decoded follow field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures follow_key_rule(name, result)))]
+pub fn follow_key(name: &str) -> bool {
+    name == "follow"
+}
+
+// Rule — Only GET of the exact events path can request a replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures events_route_rule(method, path, result)))]
+pub fn events_route(method: &str, path: &str) -> bool {
+    method == "GET" && path == "/api/v1/agui/events"
+}
+
+// Rule — The decoded follow list must contain exactly one value and it must be false.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_replay_rule(first, second, result)))]
+pub fn bounded_replay(first: Option<&str>, second: Option<&str>) -> bool {
+    matches!(first, Some(value) if value == "false") && second.is_none()
+}
+
+// Rule — Only HTTP 429 may need bounded reading before a local retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspect_reply_rule(status, result)))]
+pub fn inspect_reply(status: u16) -> bool {
+    status == 429
+}
+
+// Rule — Only the exact remote observer-capacity code permits local control admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observer_refusal_rule(code, result)))]
+pub fn observer_refusal(code: Option<&str>) -> bool {
+    matches!(code, Some(reason) if reason == "relay_observer_capacity_exhausted")
+}
+
+use axum::{
+    body::{to_bytes, Body},
+    extract::Request,
+    middleware::Next,
+    response::Response,
+};
+
+// formal: core — Decode the existing JSON array only after the checked run route and supply its observed length. | observation_control::resume_items
+pub fn approval_reply(request: &Request, body: &[u8]) -> bool {
+    if !approval_route(request.method().as_str(), request.uri().path()) {
+        return false;
+    }
+    let input = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let items = input
+        .as_ref()
+        .and_then(|value| value.get("resume"))
+        .and_then(|value| value.as_array());
+    resume_items(items.map(Vec::len))
+}
+
+// formal: core — Keep query decoding at the URL boundary and preserve the first two matching values in wire order. | observation_control::bounded_replay
+pub fn finite_agui_replay(request: &Request) -> bool {
+    let method = request.method().as_str();
+    let path = request.uri().path();
+    if !events_route(method, path) {
         return false;
     }
     let Ok(url) = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri())) else {
@@ -23,29 +79,40 @@ pub(super) fn finite_agui_replay(request: &Request) -> bool {
     };
     let mut follows = url
         .query_pairs()
-        .filter(|(key, _)| key == "follow")
+        .filter(|(key, _)| follow_key(key))
         .map(|(_, value)| value);
-    follows.next().as_deref() == Some("false") && follows.next().is_none()
+    let first = follows.next();
+    let second = follows.next();
+    bounded_replay(first.as_deref(), second.as_deref())
 }
 
-pub(super) async fn durable(next: Next, request: Request) -> Response {
+// formal: no decision — Pass this handler future to the existing durable read scope.
+pub async fn durable(next: Next, request: Request) -> Response {
     layer2_core::sandbox::agent_observation::durable_read_scope(next.run(request)).await
 }
 
-pub(super) async fn remote_fallback(response: Response, next: Next, request: Request) -> Response {
-    if response.status() != StatusCode::TOO_MANY_REQUESTS {
+// formal: core — Buffer only the indicated transport refusal and dispatch locally only for the exact observer response. | observation_control::observer_refusal
+pub async fn remote_fallback(
+    response: Response,
+    next: Next,
+    request: Request,
+    unavailable: fn() -> Response,
+) -> Response {
+    if !inspect_reply(response.status().as_u16()) {
         return response;
     }
     let (parts, body) = response.into_parts();
     let bytes = match to_bytes(body, 4096).await {
         Ok(bytes) => bytes,
-        Err(_) => return http::unavailable(),
+        Err(_) => return unavailable(),
     };
-    // Only this typed refusal proves the read owner never reached control
-    // admission. Other errors preserve the original response and receipt.
-    if serde_json::from_slice::<serde_json::Value>(&bytes)
-        .is_ok_and(|value| value["code"] == "relay_observer_capacity_exhausted")
-    {
+    // Other errors preserve the original response and receipt.
+    let parsed = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
+    let code = parsed
+        .as_ref()
+        .and_then(|value| value.get("code"))
+        .and_then(|value| value.as_str());
+    if observer_refusal(code) {
         return durable(next, request).await;
     }
     Response::from_parts(parts, Body::from(bytes))
@@ -54,6 +121,10 @@ pub(super) async fn remote_fallback(response: Response, next: Next, request: Req
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        http::{Method, StatusCode},
+        response::IntoResponse,
+    };
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -81,7 +152,10 @@ mod tests {
                         response
                             .headers_mut()
                             .insert("x-cma-command-id", "original-receipt".parse().unwrap());
-                        remote_fallback(response, next, request).await
+                        remote_fallback(response, next, request, || {
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        })
+                        .await
                     },
                 ));
             let response = app

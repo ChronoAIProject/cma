@@ -82,8 +82,7 @@ pub(super) fn eligible(request: &Request) -> bool {
 
 #[path = "observation_admission.rs"]
 mod admission;
-#[path = "observation_control.rs"]
-mod control;
+use cma_conversation_service::observation_control as control;
 #[path = "observation_trace.rs"]
 mod trace;
 use trace::{Decision, OpenTrace};
@@ -413,7 +412,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             );
         }
         let response = http::retain(response, permit);
-        return control::remote_fallback(response, next, fallback).await;
+        return control::remote_fallback(response, next, fallback, http::unavailable).await;
     }
     http::retain(
         forward(

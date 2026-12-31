@@ -1,0 +1,7 @@
+--- a/src/observation_control.rs
++++ b/src/observation_control.rs
+@@ -46,3 +46,3 @@
+ pub fn observer_refusal(code: Option<&str>) -> bool {
+-    matches!(code, Some(reason) if reason == "relay_observer_capacity_exhausted")
++    matches!(code, Some(reason) if reason != "relay_observer_capacity_exhausted")
+ }

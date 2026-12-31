@@ -17,6 +17,8 @@ pub mod file_write;
 #[doc(hidden)]
 pub mod ingress;
 pub mod media_continuations;
+#[doc(hidden)]
+pub mod observation_control;
 mod preparation;
 mod production;
 pub mod readiness;

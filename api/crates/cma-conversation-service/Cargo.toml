@@ -21,6 +21,7 @@ url = { workspace = true }
 [dev-dependencies]
 futures-util = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -35,6 +36,18 @@ draft = false
 check = "exports"
 text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, admit immutable media continuations, and bound relay request buffering."
 items = [
+    "observation_control",
+    "observation_control::approval_route",
+    "observation_control::resume_items",
+    "observation_control::follow_key",
+    "observation_control::events_route",
+    "observation_control::bounded_replay",
+    "observation_control::inspect_reply",
+    "observation_control::observer_refusal",
+    "observation_control::approval_reply",
+    "observation_control::finite_agui_replay",
+    "observation_control::durable",
+    "observation_control::remote_fallback",
     "ingress",
     "ingress::RefusedBody",
     "ingress::eligible_proof",
