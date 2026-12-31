@@ -1,5 +1,8 @@
 use super::dispatch::{ANCHOR_DISPATCH, TARGET_DISPATCH};
-use super::pause_handoff::{attachment_fields, recovery_pause_replay, ImageUpdateReopenCompanions};
+use super::pause_handoff::{
+    attachment_fields, published_update, recovery_pause_lookup, recovery_pause_successor,
+    ImageUpdateReopenCompanions,
+};
 use super::terminal::{image_update_replay, require_dispatch, ImageUpdateTerminal};
 use super::{
     conflict, corrupt, guarded, read_sandbox, read_target, ApplyError, ImageUpdateBatchDispatch,
@@ -259,9 +262,9 @@ impl MongoSandboxStore {
         {
             FenceCheck::Current => (),
             FenceCheck::StaleFence => {
-                let replay = recovery_pause_replay(ctx, &publication, None)?;
+                let replay = recovery_pause_lookup(ctx, published_update(&publication))?;
                 let confirmed = scope
-                    .find_projected(&self.sandboxes, replay.into_predicate(), doc! {"_id": 1})
+                    .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
                     .await
                     .map_err(ApplyError::Driver)?
                     .is_some();
@@ -363,7 +366,7 @@ impl MongoSandboxStore {
             .and_then(|source| source.resume_pause.clone());
         let pause_replay = resumed_pause
             .as_ref()
-            .map(|pause| recovery_pause_replay(ctx, &publication, Some(pause)))
+            .map(|pause| recovery_pause_successor(ctx, published_update(&publication), pause))
             .transpose()?;
         let (mut write, anchor_deadline) = self.prepare_image_update_terminal(
             ctx,
@@ -460,7 +463,7 @@ impl MongoSandboxStore {
                 },
                 Some(admitted_at_ms),
             ).await?;
-            write.hand_to_pause(pause_replay.ok_or_else(conflict)?);
+            write.hand_to_pause(pause_replay.ok_or_else(conflict)?)?;
         }
         Ok((published, Some(write)))
     }

@@ -6,7 +6,8 @@ use cma_core_store::sandbox_transactions::operation_completion_rules::{
 };
 use cma_core_store::sandbox_transactions::operation_phase::CAUSE;
 use cma_core_store::sandbox_transactions::recovery_pause::{
-    recovery_pause_identity, recovery_pause_key, recovery_pause_replay, RecoveryPauseHandoff,
+    recovery_pause_identity, recovery_pause_key, recovery_pause_lookup, recovery_pause_successor,
+    RecoveryPauseHandoff,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_kit_mongo::guarded::TransitionOutcome;
@@ -36,7 +37,7 @@ fn authority(ctx: &OperationContext) -> QuiescenceAuthority {
     }
 }
 
-fn fenced(ctx: &OperationContext) -> QuiescenceProof {
+pub(super) fn fenced(ctx: &OperationContext) -> QuiescenceProof {
     let evidence = QuiescenceEvidence::Allocation {
         authority: authority(ctx),
         target: ctx.quiescence_target.clone(),
@@ -332,14 +333,14 @@ async fn an_unread_receipt_confirms_no_commit() {
     assert_eq!(store.receipts(), [write.replay().clone()]);
 }
 
-fn update(kind_phase: OpExecPhase) -> OperationContext {
+pub(super) fn update(kind_phase: OpExecPhase) -> OperationContext {
     let mut ctx = revive();
     ctx.lease.op_kind = MajorOpKind::UpdateSandboxImage;
     ctx.lease.phase = kind_phase;
     ctx
 }
 
-fn handoff<'a>(
+pub(super) fn handoff<'a>(
     dispatch: &'a Document,
     rollback: Option<(&'a QuiescenceProof, RollbackCause)>,
 ) -> RecoveryPauseHandoff<'a, Document> {
@@ -360,8 +361,8 @@ fn a_rolled_back_update_needs_its_own_proof() {
     let mut ctx = update(OpExecPhase::FencingRollback);
     let proof = fenced(&ctx);
     let cause = RollbackCause::Deadline;
-    let receipt = recovery_pause_replay(&ctx, handoff(&dispatch, Some((&proof, cause))), None);
-    let receipt = receipt.unwrap().into_predicate();
+    let receipt = recovery_pause_lookup(&ctx, handoff(&dispatch, Some((&proof, cause))));
+    let receipt = receipt.unwrap();
     assert_eq!(
         receipt.get_document("op_image_update_anchor_dispatch").ok(),
         Some(&dispatch)
@@ -379,7 +380,7 @@ fn a_rolled_back_update_needs_its_own_proof() {
         Some(bson::serialize_to_bson(proof.observation()).unwrap())
     );
     ctx.owner_epoch += 1;
-    let foreign = recovery_pause_replay(&ctx, handoff(&dispatch, Some((&proof, cause))), None);
+    let foreign = recovery_pause_lookup(&ctx, handoff(&dispatch, Some((&proof, cause))));
     assert!(matches!(
         foreign,
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
@@ -398,7 +399,7 @@ fn a_pause_receipt_names_the_next_fence() {
         identity,
         doc! {"operation_id": recovery_pause_key(&ctx), "origin_fence": 2_i64, "notice": "later"}
     );
-    let receipt = recovery_pause_replay(&ctx, handoff(&dispatch, None), Some(&pause));
+    let receipt = recovery_pause_successor(&ctx, handoff(&dispatch, None), &pause);
     let receipt = receipt.unwrap().into_predicate();
     assert_eq!(
         receipt.get_document("op_image_update_target_dispatch").ok(),

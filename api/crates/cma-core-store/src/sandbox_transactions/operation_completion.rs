@@ -6,8 +6,9 @@ use super::operation_completion_rules::{
     TerminalOperator, TerminalUpdateRefusal,
 };
 use super::operation_phase::{value, SandboxPhaseStore, SandboxPhases, CAUSE};
-use super::recovery_pause::RecoveryPauseReceipt;
-use super::ApplyError;
+use super::recovery_pause::RecoveryPauseSuccessor;
+use super::recovery_pause_rules::{pause_follows_update, UpdateWrite};
+use super::{conflict, ApplyError};
 use crate::create_rollback::terminal_receipt;
 use crate::guarded::transition_with_fence_where;
 use cma_kit_mongo::signed;
@@ -50,9 +51,28 @@ impl SandboxTerminalWrite {
 
     /// Settle an image update by the Pause that follows it in the same
     /// transaction. The Pause has replaced the lease that the receipt named.
-    // formal: no decision — Replace the receipt with the one of the Pause.
-    pub fn hand_to_pause(&mut self, receipt: RecoveryPauseReceipt) {
-        self.replay = receipt.0;
+    /// A Pause of another update is refused and leaves the receipt as it is.
+    // formal: core — Accept only the Pause that names exactly the results of this update. | BSON | The stored result is read from the prepared mutation. | sandbox_transactions::recovery_pause_rules::pause_follows_update
+    pub fn hand_to_pause(&mut self, pause: RecoveryPauseSuccessor) -> Result<(), ApplyError> {
+        let prepared = UpdateWrite {
+            resource_id: &self.resource_id,
+            fence: self.fence,
+        };
+        let result = self
+            .mutation
+            .get_document("$set")
+            .and_then(|fields| fields.get_document("op_image_update_result"))
+            .ok();
+        if !pause_follows_update(
+            &prepared,
+            &pause.update(),
+            pause.results(),
+            |(field, value)| result.and_then(|result| result.get(field)) == Some(value),
+        ) {
+            return Err(conflict());
+        }
+        self.replay = pause.into_predicate();
+        Ok(())
     }
 }
 

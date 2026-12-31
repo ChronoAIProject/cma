@@ -1,6 +1,9 @@
 //! The Pause that follows an image update in the same transaction.
 
 use super::operation_completion_rules::{handoff_dispatch, handoff_fence, HandoffDispatch};
+use super::recovery_pause_rules::{
+    literal_needs_integer, successor_terms, LiteralKind, SuccessorTerm, UpdateWrite,
+};
 use super::{conflict, corrupt, ApplyError};
 use cma_kit_mongo::signed;
 use cma_operation_runner::fenced_timeout::{OperationContext, QuiescenceProof, RollbackCause};
@@ -13,6 +16,9 @@ pub const TARGET_DISPATCH: &str = "op_image_update_target_dispatch";
 /// The stored dispatch of the anchor image after a rollback.
 pub const ANCHOR_DISPATCH: &str = "op_image_update_anchor_dispatch";
 
+/// The stored result of an image update.
+const UPDATE_RESULT: &str = "op_image_update_result.";
+
 /// The published image update that a Pause follows.
 pub struct RecoveryPauseHandoff<'a, D> {
     pub generation: u64,
@@ -24,14 +30,32 @@ pub struct RecoveryPauseHandoff<'a, D> {
     pub rollback: Option<(&'a QuiescenceProof, RollbackCause)>,
 }
 
-/// The exact receipt of an image update and of the Pause that follows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RecoveryPauseReceipt(pub(super) Document);
+/// The exact Pause that follows one published image update, with every result
+/// of the update that it names. Only its own prepared update takes it over.
+pub struct RecoveryPauseSuccessor {
+    resource_id: String,
+    fence: u64,
+    results: Vec<(String, Bson)>,
+    predicate: Document,
+}
 
-impl RecoveryPauseReceipt {
-    // formal: no decision — Give the predicate of the receipt.
+impl RecoveryPauseSuccessor {
+    // formal: no decision — Name the Sandbox and the fence of the update.
+    pub(super) fn update(&self) -> UpdateWrite<'_> {
+        UpdateWrite {
+            resource_id: &self.resource_id,
+            fence: self.fence,
+        }
+    }
+
+    // formal: no decision — Borrow the results that the Pause names.
+    pub(super) fn results(&self) -> &[(String, Bson)] {
+        &self.results
+    }
+
+    // formal: no decision — Give the predicate of the settled Pause.
     pub fn into_predicate(self) -> Document {
-        self.0
+        self.predicate
     }
 }
 
@@ -60,14 +84,48 @@ pub fn recovery_pause_identity(
     })
 }
 
-/// Qualify the exact Op 8 receipt and its deterministic Pause successor.
-/// The Pause lease may already have renewed or been taken over.
-// formal: core — Bind the published update, its proved dispatch and the next fence into one receipt. | sandbox_transactions::operation_completion_rules::handoff_dispatch
-pub fn recovery_pause_replay<D: Serialize>(
+/// Find any Pause that continues the published update, for a caller whose
+/// fence is already stale. It never settles a prepared write.
+// formal: no decision — Ask for no recorded Pause in particular.
+pub fn recovery_pause_lookup<D: Serialize>(
     ctx: &OperationContext,
     update: RecoveryPauseHandoff<'_, D>,
-    expected_pause: Option<&SandboxRecoveryPause>,
-) -> Result<RecoveryPauseReceipt, ApplyError> {
+) -> Result<Document, ApplyError> {
+    pause_predicate(ctx, &update, None)
+}
+
+/// Build the receipt of the Pause that this update hands over to.
+// formal: blocked — Keep every update result that the receipt names. | BSON | Decided by sandbox_transactions::operation_completion_rules::handoff_fence. The results are checked by sandbox_transactions::recovery_pause_rules::pause_follows_update. | sandbox_recovery_pause::a_pause_follows_only_its_own_update
+pub fn recovery_pause_successor<D: Serialize>(
+    ctx: &OperationContext,
+    update: RecoveryPauseHandoff<'_, D>,
+    pause: &SandboxRecoveryPause,
+) -> Result<RecoveryPauseSuccessor, ApplyError> {
+    let identity = recovery_pause_identity(ctx, pause)?;
+    let predicate = pause_predicate(ctx, &update, Some(identity.clone()))?;
+    let mut results: Vec<_> = predicate
+        .iter()
+        .filter_map(|(field, value)| Some((field.strip_prefix(UPDATE_RESULT)?, value)))
+        .filter(|(result, _)| !result.starts_with("recovery_pause."))
+        .map(|(result, value)| (result.to_owned(), value.clone()))
+        .collect();
+    results.push(("recovery_pause".into(), identity.into()));
+    Ok(RecoveryPauseSuccessor {
+        resource_id: ctx.resource_id().to_owned(),
+        fence: ctx.lease.op_fence,
+        results,
+        predicate,
+    })
+}
+
+/// Qualify the exact Op 8 receipt and its deterministic Pause successor.
+/// The Pause lease may already have renewed or been taken over.
+// formal: core — Bind the published update, its proved dispatch and the next fence into one receipt. | BSON | successor_terms names the conditions on the stored Pause. | sandbox_transactions::operation_completion_rules::handoff_dispatch
+fn pause_predicate<D: Serialize>(
+    ctx: &OperationContext,
+    update: &RecoveryPauseHandoff<'_, D>,
+    expected: Option<Document>,
+) -> Result<Document, ApplyError> {
     let number = |value| signed(value, "recovery Pause fence or generation").map_err(corrupt);
     let fence = number(ctx.lease.op_fence)?;
     let next = number(handoff_fence(ctx.lease.op_fence).ok_or_else(conflict)?)?;
@@ -107,32 +165,64 @@ pub fn recovery_pause_replay<D: Serialize>(
         }
     }
     let mut exact = exact_terms(&filter);
-    exact.extend([
-        doc! { "$eq": [{"$type": "$op_lease"}, "object"] },
-        doc! { "$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]] },
-        doc! { "$gte": ["$op_lease.op_fence", next] },
-        doc! { "$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]] },
-        doc! { "$eq": [{"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]}, next] },
-        doc! { "$in": ["$status", ["pausing", "paused", "active"]] },
-        doc! { "$eq": [{"$type": "$op_image_update_result.recovery_pause"}, "object"] },
-        doc! { "$in": [{"$type": "$op_image_update_result.recovery_pause.notice"}, ["string", "null"]] },
-    ]);
-    if let Some(pause) = expected_pause {
-        exact.push(doc! { "$eq": ["$op_image_update_result.recovery_pause", {"$literal": recovery_pause_identity(ctx, pause)?}] });
-    }
+    exact.extend(successor_terms(next, expected).into_iter().map(stored_term));
     filter.insert("$expr", doc! { "$and": exact });
-    Ok(RecoveryPauseReceipt(filter))
+    Ok(filter)
 }
 
-// formal: blocked — Compare each field without BSON coercion, and require a stored integer for an integer. | BSON | The type of the value selects the type check. | sandbox_operation_completion::a_pause_receipt_names_the_next_fence
+// formal: blocked — Compare each field without BSON coercion. | BSON | Decided by sandbox_transactions::recovery_pause_rules::literal_needs_integer. | sandbox_recovery_pause::only_a_stored_integer_equals_a_fence
 fn exact_terms(filter: &Document) -> Vec<Document> {
     let mut exact = Vec::new();
     for (field, value) in filter {
         let path = format!("${field}");
-        if matches!(value, Bson::Int64(_)) {
+        if literal_needs_integer(literal_kind(value)) {
             exact.push(doc! { "$in": [{"$type": &path}, ["int", "long"]] });
         }
         exact.push(doc! { "$eq": [path, {"$literal": value.clone()}] });
     }
     exact
+}
+
+// formal: blocked — Write one condition as an aggregation term. | BSON | Decided by sandbox_transactions::recovery_pause_rules::successor_terms. | sandbox_recovery_pause::a_later_holder_still_continues_the_update
+fn stored_term(term: SuccessorTerm<Document>) -> Document {
+    let kind = |field| doc! { "$type": format!("${field}") };
+    match term {
+        SuccessorTerm::Object(field) => doc! { "$eq": [kind(field), "object"] },
+        SuccessorTerm::Stored(field, kinds) => doc! { "$in": [kind(field), kinds] },
+        SuccessorTerm::FenceFrom(fence) => doc! { "$gte": ["$op_lease.op_fence", fence] },
+        SuccessorTerm::FirstFence(fence) => {
+            doc! { "$eq": [{"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]}, fence] }
+        }
+        SuccessorTerm::Status(states) => doc! { "$in": ["$status", states] },
+        SuccessorTerm::Pause(pause) => {
+            doc! { "$eq": ["$op_image_update_result.recovery_pause", {"$literal": pause}] }
+        }
+    }
+}
+
+// formal: blocked — Name the BSON type of one value. | BSON | Decided by sandbox_transactions::recovery_pause_rules::literal_needs_integer. | sandbox_recovery_pause::only_a_stored_integer_equals_a_fence
+pub fn literal_kind(value: &Bson) -> LiteralKind {
+    match value {
+        Bson::Double(_) => LiteralKind::Double,
+        Bson::String(_) => LiteralKind::String,
+        Bson::Array(_) => LiteralKind::Array,
+        Bson::Document(_) => LiteralKind::Document,
+        Bson::Boolean(_) => LiteralKind::Boolean,
+        Bson::Null => LiteralKind::Null,
+        Bson::RegularExpression(_) => LiteralKind::RegularExpression,
+        Bson::JavaScriptCode(_) => LiteralKind::JavaScriptCode,
+        Bson::JavaScriptCodeWithScope(_) => LiteralKind::JavaScriptCodeWithScope,
+        Bson::Int32(_) => LiteralKind::Int32,
+        Bson::Int64(_) => LiteralKind::Int64,
+        Bson::Timestamp(_) => LiteralKind::Timestamp,
+        Bson::Binary(_) => LiteralKind::Binary,
+        Bson::ObjectId(_) => LiteralKind::ObjectId,
+        Bson::DateTime(_) => LiteralKind::DateTime,
+        Bson::Symbol(_) => LiteralKind::Symbol,
+        Bson::Decimal128(_) => LiteralKind::Decimal128,
+        Bson::Undefined => LiteralKind::Undefined,
+        Bson::MaxKey => LiteralKind::MaxKey,
+        Bson::MinKey => LiteralKind::MinKey,
+        Bson::DbPointer(_) => LiteralKind::DbPointer,
+    }
 }

@@ -42,6 +42,7 @@ pub mod receiver_incarnation;
 #[doc(hidden)]
 pub mod receiver_incarnation_rules;
 pub mod recovery_pause;
+pub mod recovery_pause_rules;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;

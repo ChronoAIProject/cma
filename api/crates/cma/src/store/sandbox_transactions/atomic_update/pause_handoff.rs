@@ -1,17 +1,13 @@
 use super::publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
-use super::{conflict, corrupt, ApplyError, MongoSandboxStore};
+use super::{conflict, corrupt, ApplyError, ImageUpdateBatchDispatch, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
 use crate::store::MongoSandboxCredentialStore;
-use cma_core_store::sandbox_transactions::recovery_pause::{
-    self, RecoveryPauseHandoff, RecoveryPauseReceipt,
-};
+use cma_core_store::sandbox_transactions::recovery_pause::RecoveryPauseHandoff;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentStatus, Sandbox, SandboxCredentialAuthority, SandboxRecoveryPause,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxCredentialAuthority};
 use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{doc, Document};
@@ -19,32 +15,26 @@ use mongodb::ClientSession;
 use std::collections::BTreeMap;
 
 pub(super) use cma_core_store::sandbox_transactions::recovery_pause::{
-    recovery_pause_identity, recovery_pause_key,
+    recovery_pause_identity, recovery_pause_key, recovery_pause_lookup, recovery_pause_successor,
 };
 
-/// Name the published update of the exact receipt that its Pause follows.
-pub(super) fn recovery_pause_replay(
-    ctx: &OperationContext,
-    publication: &ImageUpdatePublication<'_>,
-    expected_pause: Option<&SandboxRecoveryPause>,
-) -> Result<RecoveryPauseReceipt, ApplyError> {
+/// Name the published update that its Pause follows.
+pub(super) fn published_update<'a>(
+    publication: &'a ImageUpdatePublication<'_>,
+) -> RecoveryPauseHandoff<'a, ImageUpdateBatchDispatch> {
     let dispatch = publication.dispatch;
-    recovery_pause::recovery_pause_replay(
-        ctx,
-        RecoveryPauseHandoff {
-            generation: dispatch.receiver.generation,
-            runtime_id: &dispatch.runtime_id,
-            boot_id: &dispatch.receiver.boot_id,
-            dispatch_sha256: &dispatch.payload_sha256,
-            dispatch,
-            receipt_sha256: publication.receipt_sha256,
-            rollback: publication
-                .rollback
-                .as_ref()
-                .map(|(proof, cause)| (proof, *cause)),
-        },
-        expected_pause,
-    )
+    RecoveryPauseHandoff {
+        generation: dispatch.receiver.generation,
+        runtime_id: &dispatch.runtime_id,
+        boot_id: &dispatch.receiver.boot_id,
+        dispatch_sha256: &dispatch.payload_sha256,
+        dispatch,
+        receipt_sha256: publication.receipt_sha256,
+        rollback: publication
+            .rollback
+            .as_ref()
+            .map(|(proof, cause)| (proof, *cause)),
+    }
 }
 
 type LegacyAgentChange<'a> = (

@@ -1310,6 +1310,8 @@ mod receiver_incarnation;
 mod sandbox_operation_claims;
 #[path = "boundary/sandbox_operation_completion.rs"]
 mod sandbox_operation_completion;
+#[path = "boundary/sandbox_recovery_pause.rs"]
+mod sandbox_recovery_pause;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;
