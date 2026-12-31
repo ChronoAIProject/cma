@@ -47,6 +47,12 @@ verus! {
         }
     }
 
+    /// The comparison never gives both answers for the same pair.
+    #[verifier::prophetic]
+    pub open spec fn one_answer<T, F: Fn(&T, &T) -> bool>(same: F) -> bool {
+        forall|left: &T, right: &T| !(#[trigger] same.ensures((left, right), true) && #[trigger] same.ensures((left, right), false))
+    }
+
     /// The comparison calls this next item equal to a previous one.
     #[verifier::prophetic]
     pub open spec fn known_item<T, F: Fn(&T, &T) -> bool>(previous: Seq<T>, next: Seq<T>, same: F, i: int) -> bool {
@@ -62,9 +68,9 @@ verus! {
     #[verifier::prophetic]
     pub open spec fn adds_item_rule<T, F: Fn(&T, &T) -> bool>(previous: Seq<T>, next: Seq<T>, same: F, added: bool) -> bool {
         if added {
-            exists|i: int| 0 <= i < next.len() && #[trigger] added_item(previous, next, same, i)
+            exists|i: int| 0 <= i < next.len() && #[trigger] added_item(previous, next, same, i) && !known_item(previous, next, same, i)
         } else {
-            forall|i: int| 0 <= i < next.len() ==> #[trigger] known_item(previous, next, same, i)
+            forall|i: int| 0 <= i < next.len() ==> #[trigger] known_item(previous, next, same, i) && !added_item(previous, next, same, i)
         }
     }
 }

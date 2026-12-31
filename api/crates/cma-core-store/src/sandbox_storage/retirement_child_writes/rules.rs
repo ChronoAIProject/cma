@@ -112,15 +112,15 @@ pub fn child_settlement_result<R>(
     }
 }
 
-/// Rule — An item is added when it differs from every previous item, in the order of comparison previous and next.
+/// Rule — An item is added when it differs from every previous item, in the order of comparison previous and next. The comparison has one answer for each pair.
 #[cfg_attr(verus_keep_ghost, verus_spec(added =>
-    requires forall |left: &T, right: &T| #[trigger] same.requires((left, right)),
+    requires forall |left: &T, right: &T| #[trigger] same.requires((left, right)), one_answer(same),
     ensures adds_item_rule(previous@, next@, same, added)
 ))]
 pub fn adds_item<T, F: Fn(&T, &T) -> bool>(previous: &[T], next: &[T], same: F) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= next.len(),
+        invariant index <= next.len(), one_answer(same),
             forall |left: &T, right: &T| #[trigger] same.requires((left, right)),
             forall |i: int| 0 <= i < index ==> #[trigger] known_item(previous@, next@, same, i),
         decreases next.len() - index
@@ -142,10 +142,23 @@ pub fn adds_item<T, F: Fn(&T, &T) -> bool>(previous: &[T], next: &[T], same: F) 
         if !known {
             proof! {
                 assert(added_item(previous@, next@, same, index as int));
+                if known_item(previous@, next@, same, index as int) {
+                    let j = choose |j: int| 0 <= j < previous.len() && #[trigger] same.ensures((&previous@[j], &next@[index as int]), true);
+                    assert(same.ensures((&previous@[j], &next@[index as int]), false));
+                }
             }
             return true;
         }
         index += 1;
+    }
+    proof! {
+        assert forall |i: int| 0 <= i < next.len() implies !added_item(previous@, next@, same, i) by {
+            assert(known_item(previous@, next@, same, i));
+            if added_item(previous@, next@, same, i) {
+                let j = choose |j: int| 0 <= j < previous.len() && #[trigger] same.ensures((&previous@[j], &next@[i]), true);
+                assert(same.ensures((&previous@[j], &next@[i]), false));
+            }
+        }
     }
     false
 }

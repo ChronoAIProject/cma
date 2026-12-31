@@ -7,7 +7,7 @@ use cma_core_store::sandbox_storage::retirement_child_writes::{
 };
 use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
 use cma_kit_mongo::{guarded::TransitionOutcome, transactions::CommitResolution};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{store::SandboxStoreError, AgentCleanupDebt, AgentEffect};
 use mongodb::{bson::doc, Client};
 
 use super::retained_decisions::agent;
@@ -86,7 +86,36 @@ fn new_work_differs_from_every_stored_item() {
     // The stored item is the first argument of the comparison.
     assert!(!adds_item(&[1], &[2], |stored, next| stored < next));
     assert!(adds_item(&[2], &[1], |stored, next| stored < next));
-    assert!(!adds_obligation(&agent(), &agent()));
+}
+
+#[test]
+fn a_debt_is_known_only_with_its_own_effect_operation_and_digest() {
+    let debt = |effect, operation: &str, digest: &str| AgentCleanupDebt {
+        effect,
+        operation_id: operation.into(),
+        request_sha256: digest.repeat(64),
+    };
+    let with = |debts: &[&AgentCleanupDebt]| {
+        let mut agent = agent();
+        agent.work.cleanup_debt = debts.iter().copied().cloned().collect();
+        agent
+    };
+    let same = debt(AgentEffect::AddWorktree, "fixture-first", "a");
+    let stored = with(&[&same]);
+    assert!(adds_obligation(&with(&[]), &stored));
+    for next in [with(&[]), with(&[&same]), with(&[&same, &same])] {
+        assert!(!adds_obligation(&stored, &next));
+    }
+    for changed in [
+        debt(AgentEffect::RemoveWorktree, "fixture-first", "a"),
+        debt(AgentEffect::AddWorktree, "fixture-second", "a"),
+        debt(AgentEffect::AddWorktree, "fixture-first", "b"),
+    ] {
+        assert!(adds_obligation(&stored, &with(&[&changed])), "{changed:?}");
+        assert!(adds_obligation(&stored, &with(&[&same, &changed])));
+        let both = with(&[&same, &changed]);
+        assert!(!adds_obligation(&both, &with(&[&changed, &same])));
+    }
 }
 
 /// Both refusals come before the first message to the server.
