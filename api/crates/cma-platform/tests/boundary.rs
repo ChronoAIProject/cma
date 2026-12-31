@@ -2270,3 +2270,22 @@ fn marketplace_list_filter_preserves_holds_search_and_publication_predicates() {
     assert!(!empty.contains_key("_id"));
     assert!(!empty.contains_key("$text"));
 }
+
+#[test]
+fn activity_readback_keeps_the_existing_point_and_batch_schema_guards() {
+    use cma_platform::rules::activity_stored_readback;
+    assert!(activity_stored_readback(1, None));
+    assert!(!activity_stored_readback(2, None));
+    assert!(activity_stored_readback(
+        1,
+        Some(("act_requested", "act_requested"))
+    ));
+    assert!(!activity_stored_readback(
+        1,
+        Some(("act_requested", "act_other"))
+    ));
+    assert!(!activity_stored_readback(
+        0,
+        Some(("act_requested", "act_requested"))
+    ));
+}

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1705,3 +1705,3 @@
+     &&& accepted ==> current
+-    &&& accepted ==> exact
++    &&& true
+     &&& current && exact ==> accepted

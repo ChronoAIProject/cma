@@ -3105,3 +3105,13 @@ pub fn marketplace_list_visibility<'a, T>(
         },
     }
 }
+
+/// A point read checks the schema. Batch readback also checks both stored IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_stored_readback_rule(version, retained_ids, result)))]
+pub fn activity_stored_readback(version: i64, retained_ids: Option<(&str, &str)>) -> bool {
+    version == crate::activity_storage::mongo::ACTIVITY_SCHEMA_VERSION
+        && match retained_ids {
+            Some((envelope, record)) => envelope == record,
+            None => true,
+        }
+}

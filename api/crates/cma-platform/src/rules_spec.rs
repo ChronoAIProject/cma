@@ -1694,4 +1694,17 @@ pub open spec fn marketplace_list_visibility_rule<T>(
     }
 }
 
+pub open spec fn activity_stored_readback_rule(
+    version: i64, retained_ids: Option<(&str, &str)>, accepted: bool,
+) -> bool {
+    let exact = match retained_ids {
+        Some((envelope, record)) => envelope@ == record@,
+        None => true,
+    };
+    let current = version == crate::activity_storage::mongo::ACTIVITY_SCHEMA_VERSION;
+    &&& accepted ==> current
+    &&& accepted ==> exact
+    &&& current && exact ==> accepted
+}
+
 }

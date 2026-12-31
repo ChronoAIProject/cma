@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3113,3 +3113,3 @@
+         && match retained_ids {
+-            Some((envelope, record)) => envelope == record,
++            Some((_envelope, _record)) => true,
+             None => true,

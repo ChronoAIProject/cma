@@ -2645,4 +2645,15 @@ pub fn check_marketplace_list_visibility<T>(schema: i64, held: &[T], search: Opt
     assert(empty.search is None && empty.excluded_holds is None);
 }
 
+pub fn check_activity_stored_readback(version: i64, envelope: &str, record: &str) {
+    proof { reveal_strlit("act_requested"); reveal_strlit("act_other"); }
+    let retained = activity_stored_readback(version, Some((envelope, record)));
+    assert(retained ==> envelope@ == record@); // checks activity_stored_readback_rule with check_activity_stored_readback in activity_readback_keeps_the_existing_point_and_batch_schema_guards
+    let point = activity_stored_readback(1, None);
+    let original = activity_stored_readback(1, Some(("act_requested", "act_requested")));
+    let replaced = activity_stored_readback(1, Some(("act_requested", "act_other")));
+    let stale = activity_stored_readback(0, Some(("act_requested", "act_requested")));
+    assert(point && original && !replaced && !stale);
+}
+
 }

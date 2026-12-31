@@ -22,6 +22,10 @@ use crate::rules::{activity_query_index, confirmed_activity_duplicate_batch, Act
 use super::{recorded_range_bound, recorded_range_start, ActivityPageItem};
 
 pub const ACTIVITY: &str = "activity";
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const ACTIVITY_SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +121,7 @@ impl ActivityStore for MongoActivityStore {
             .map_err(|error| write_failure("reserve", error))
     }
 
+    // formal: core — Apply the point read's exact schema rule to the present MongoDB row. | rules::activity_stored_readback
     async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
         self.entries
             .find_one(doc! {"_id": &id.0})
@@ -129,6 +134,7 @@ impl ActivityStore for MongoActivityStore {
             .transpose()
     }
 
+    // formal: core — Accept only current batch rows whose envelope and record identities match. | rules::activity_stored_readback
     async fn attempts(&self, ids: &[ActivityId]) -> Result<Vec<ActivityRecord>, StoreError> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -145,9 +151,10 @@ impl ActivityStore for MongoActivityStore {
             .await
             .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
         {
-            if entry.id == entry.record.id.0
-                && require_current(entry.document_schema_version).is_ok()
-            {
+            if crate::rules::activity_stored_readback(
+                entry.document_schema_version,
+                Some((&entry.id, &entry.record.id.0)),
+            ) {
                 records.push(entry.record);
             }
         }
@@ -508,8 +515,9 @@ fn action_bson(action: ActivityAction) -> Result<Bson, StoreError> {
         .map_err(|error| StoreError::Malformed(format!("activity action: {error}")))
 }
 
+// formal: core — Require the exact Activity layout and retain the schema error with its original value. | rules::activity_stored_readback
 fn require_current(version: i64) -> Result<(), StoreError> {
-    if version == ACTIVITY_SCHEMA_VERSION {
+    if crate::rules::activity_stored_readback(version, None) {
         Ok(())
     } else {
         Err(StoreError::Malformed(format!(
