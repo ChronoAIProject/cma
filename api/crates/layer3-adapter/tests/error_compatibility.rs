@@ -2,8 +2,8 @@ use cma_sandbox_contract::error as contract;
 use http::StatusCode;
 use layer3_adapter::{
     agent_sandbox::{
-        NativeClaimGuardReason, RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind,
-        RuntimeWorkloadClass,
+        NativeClaimGuardReason, RemoteKubernetesAuth, RemoteKubernetesConfig,
+        RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass,
     },
     wire::v4::InitializeWorkspaceFailureEvidence,
     AdapterError, AgentSkillUpgradeRefusal, RuntimeCapacityKind, RuntimeContractMismatch,
@@ -11,6 +11,27 @@ use layer3_adapter::{
     RuntimeTargetStartupExit,
 };
 use std::error::Error;
+
+#[tokio::test]
+async fn remote_kubernetes_configuration_keeps_the_layer3_error_type() {
+    use layer3_adapter::agent_sandbox::resolve_kubernetes_connection;
+
+    let validate: fn(&RemoteKubernetesConfig) -> layer3_adapter::Result<()> =
+        RemoteKubernetesConfig::validate;
+    let mut config = RemoteKubernetesConfig {
+        server: "https://native-api.example".into(),
+        ca_file: "/fixture/ca.crt".into(),
+        auth: RemoteKubernetesAuth::GoogleMetadata,
+    };
+    assert_eq!(validate(&config), Ok(()));
+
+    config.server.push('/');
+    let expected =
+        AdapterError::Rejected("native Kubernetes API must be a canonical HTTPS origin".into());
+    assert_eq!(validate(&config), Err(expected.clone()));
+    let error = resolve_kubernetes_connection(Some(&config)).await.err();
+    assert_eq!(error, Some(expected));
+}
 
 #[test]
 fn typed_capacity_and_startup_hold_keep_their_payloads() {
