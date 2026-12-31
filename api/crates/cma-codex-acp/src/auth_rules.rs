@@ -102,10 +102,15 @@ pub fn login_method(method: Option<&[u8]>) -> LoginMethod {
     let Some(method) = method else {
         return LoginMethod::Missing;
     };
-    let device = &[b'd', b'e', b'v', b'i', b'c', b'e'];
-    let chatgpt = &[b'c', b'h', b'a', b't', b'g', b'p', b't'];
+    // Verus exposes explicit array elements to the proof.
+    #[allow(clippy::byte_char_slices)]
+    let device_pattern = [b'd', b'e', b'v', b'i', b'c', b'e'];
+    #[allow(clippy::byte_char_slices)]
+    let chatgpt_pattern = [b'c', b'h', b'a', b't', b'g', b'p', b't'];
+    let device = &device_pattern;
+    let chatgpt = &chatgpt_pattern;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(device@ =~= seq![b'd', b'e', b'v', b'i', b'c', b'e']);
         assert(chatgpt@ =~= seq![b'c', b'h', b'a', b't', b'g', b'p', b't']);
     }
@@ -125,7 +130,7 @@ pub fn has_method_segment(text: &[u8], segment: &[u8]) -> bool {
     }
     if segment.is_empty() {
         #[cfg(verus_keep_ghost)]
-        proof! { assert(segment_at(text@, segment@, 0)); }
+        ::vstd::prelude::proof! { assert(segment_at(text@, segment@, 0)); }
         return true;
     }
     let last = text.len() - segment.len();
@@ -138,7 +143,7 @@ pub fn has_method_segment(text: &[u8], segment: &[u8]) -> bool {
     while index <= last {
         if matches_method_segment(text, segment, index) {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(segment_at(text@, segment@, index as int)); }
+            ::vstd::prelude::proof! { assert(segment_at(text@, segment@, index as int)); }
             return true;
         }
         index += 1;
@@ -162,7 +167,7 @@ pub fn matches_method_segment(text: &[u8], segment: &[u8], start: usize) -> bool
     while offset < segment.len() {
         if text[start + offset] != segment[offset] {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(text@.subrange(start as int, start + segment@.len())[offset as int]
                     != segment@[offset as int]);
             }
@@ -171,7 +176,7 @@ pub fn matches_method_segment(text: &[u8], segment: &[u8], start: usize) -> bool
         offset += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         let candidate = text@.subrange(start as int, start + segment@.len());
         assert(candidate =~= segment@) by {
             assert forall |i: int| 0 <= i < segment@.len() implies

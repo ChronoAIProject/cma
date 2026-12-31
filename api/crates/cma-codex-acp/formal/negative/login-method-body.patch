@@ -1,6 +1,6 @@
 --- a/src/auth_rules.rs
 +++ b/src/auth_rules.rs
-@@ -111,3 +111,3 @@
+@@ -116,3 +116,3 @@
      }
 -    if has_method_segment(method, device) {
 +    if has_method_segment(method, device) && !has_method_segment(method, chatgpt) {

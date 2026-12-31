@@ -1,6 +1,6 @@
 --- a/src/auth_rules.rs
 +++ b/src/auth_rules.rs
-@@ -137,3 +137,3 @@
+@@ -142,3 +142,3 @@
      ))]
 -    while index <= last {
 +    while index < last {
