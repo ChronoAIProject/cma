@@ -3,18 +3,21 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::agent_ownership::{CapturedFenceError, FenceError};
 use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filter;
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod reconciliation;
-mod reopen_refusal;
 mod segmented;
 use cma_core_store::lifecycle_transaction::{
     checkpoint_receipt::{CheckpointBeginReads, CheckpointChildRecords, CheckpointChildren},
     integrity_write::{classify_aggregate_write, classify_log_write, materialize_logs},
+    reopen_refusal::{admitted_refusal_member, RefusalFenceError, ReopenRefusalRecords},
 };
 
+use cma_core_store::sandbox_transactions::ApplyError as StoreError;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
 };
@@ -89,13 +92,88 @@ pub(super) enum ApplyError {
     NeedMembers(Vec<String>),
 }
 
-impl From<cma_core_store::sandbox_transactions::ApplyError> for ApplyError {
-    fn from(error: cma_core_store::sandbox_transactions::ApplyError) -> Self {
-        use cma_core_store::sandbox_transactions::ApplyError as StoreError;
+impl From<StoreError> for ApplyError {
+    fn from(error: StoreError) -> Self {
         match error {
             StoreError::Domain(error) => Self::Domain(error),
             StoreError::Driver(error) => Self::Driver(error),
         }
+    }
+}
+
+impl From<CapturedFenceError> for ApplyError {
+    fn from(error: CapturedFenceError) -> Self {
+        match error {
+            CapturedFenceError::NeedMembers(members) => Self::NeedMembers(members),
+            CapturedFenceError::Fence(FenceError::Domain(error)) => Self::Domain(error),
+            CapturedFenceError::Fence(FenceError::Driver(error)) => Self::Driver(error),
+        }
+    }
+}
+
+impl From<RefusalFenceError> for ApplyError {
+    fn from(error: RefusalFenceError) -> Self {
+        match error {
+            RefusalFenceError::Apply(error) => error.into(),
+            RefusalFenceError::NeedMember(member) => Self::NeedMembers(vec![member]),
+        }
+    }
+}
+
+impl ReopenRefusalRecords for MongoSandboxStore {
+    fn records_owners(&self) -> bool {
+        self.agent_ownership.is_some()
+    }
+
+    fn admits_member(&self, instance: &str) -> bool {
+        self.agent_ownership
+            .as_deref()
+            .is_some_and(|ownership| ownership.uses_member_admission(instance))
+    }
+
+    fn fence_owner<'a>(
+        &'a self,
+        owner: &'a layer2_core::agent_ownership::OwnershipToken,
+        session: &'a mut mongodb::ClientSession,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let Some(ownership) = self.agent_ownership.as_deref() else {
+                return Err(StoreError::Domain(SandboxStoreError::Conflict));
+            };
+            ownership
+                .fence_transaction_typed(owner, session)
+                .await
+                .map_err(|error| match error {
+                    FenceError::Domain(error) => StoreError::Domain(error),
+                    FenceError::Driver(error) => StoreError::Driver(error),
+                })
+        })
+    }
+
+    fn records_lanes(&self) -> bool {
+        self.released_lanes.is_some()
+    }
+
+    fn fence_lane<'a>(
+        &'a self,
+        released: &'a layer3_adapter::ReleasedRuntime,
+        lane: layer2_core::released_runtime::ReleasedLane,
+        session: &'a mut mongodb::ClientSession,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let Some(lanes) = &self.released_lanes else {
+                return Err(StoreError::Domain(SandboxStoreError::Conflict));
+            };
+            lanes
+                .fence_snapshot(released, lane, session)
+                .await
+                .and_then(|fence| fence.held())
+                .map_err(StoreError::Domain)
+        })
+    }
+
+    fn read_agent(&self, row: &mongodb::bson::Document) -> Result<Agent, SandboxStoreError> {
+        read_agent(row)
     }
 }
 
@@ -146,7 +224,15 @@ pub(super) async fn commit_lifecycle_with_recovery(
         NeedMembers(Vec<String>),
         Unknown(LifecycleReceipt, Option<Timestamp>, mongodb::error::Error),
     }
-    let mut target_members = reopen_refusal::admitted_members(store, &mutation, refusal.as_ref());
+    let mut target_members: BTreeSet<String> = store
+        .reopened_fence_members(&mutation)
+        .into_iter()
+        .collect();
+    target_members.extend(
+        refusal
+            .as_ref()
+            .and_then(|refusal| admitted_refusal_member(store, refusal)),
+    );
     let deadline = store_deadline();
     let mut last_transient = None;
     let mut attempt = 0usize;
@@ -327,7 +413,10 @@ async fn apply_fenced_lifecycle(
     let segment_receipts = segmented::publish(store, &agents, mutation, &mut scope).await?;
     let session = scope.release();
     if let Some(refusal) = refusal {
-        reopen_refusal::fence(store, &current, refusal, session).await?;
+        store
+            .core()
+            .fence_reopen_refusal(store, &current, refusal, session)
+            .await?;
     }
     if !segmented {
         super::checkpoint_capture::validate_and_fence_begin(
