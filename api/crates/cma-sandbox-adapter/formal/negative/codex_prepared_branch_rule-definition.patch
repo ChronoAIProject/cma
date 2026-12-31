@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_adoption_policy_spec.rs
++++ b/src/codex/prepared_adoption_policy_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn codex_prepared_branch_rule(name: Seq<u8>, branch: Seq<u8>, allowed: bool) -> bool {
+-    allowed == (
++    allowed ==> (
+         branch.len() == name.len() + 69

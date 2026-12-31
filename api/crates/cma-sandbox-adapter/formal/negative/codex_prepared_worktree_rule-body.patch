@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths.rs
++++ b/src/codex/prepared_paths.rs
+@@ -27,3 +27,3 @@
+     path.push_str(workspace);
+-    path.push_str("/.worktrees/");
++    path.push_str("/worktrees/");
+     path.push_str(worktree);

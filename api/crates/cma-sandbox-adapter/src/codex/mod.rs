@@ -8,3 +8,8 @@ pub mod home;
 pub mod home_identity;
 pub mod home_plan;
 pub mod prepared_paths;
+
+pub mod adapter {
+    pub mod prepared_adoption;
+}
+pub mod prepared_adoption_policy;

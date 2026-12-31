@@ -619,3 +619,25 @@ items = [
     "codex_prepared_paths::codex_home_binding",
     "codex_prepared_paths::prepared_agent_home",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Fence Codex resource preparation and retain only the exact provider acknowledgement."
+items = [
+    "checked_prepared_adoption",
+    "codex_prepared_adoption_policy",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::agent",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::conversation",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::fence",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::home",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::operation",
+    "codex_prepared_adoption_policy::PreparedAdoptionIdentity::worktree",
+    "codex_prepared_adoption_policy::prepared_branch_allowed",
+    "codex_prepared_adoption_policy::prepared_commit_allowed",
+    "codex_prepared_adoption_policy::prepared_component",
+    "codex_prepared_adoption_policy::prepared_readback_allowed",
+    "codex_prepared_adoption_policy::prepared_receipt_allowed",
+    "codex_prepared_adoption_policy::prepared_request_allowed",
+    "codex_prepared_paths::prepared_worktree_path",
+]

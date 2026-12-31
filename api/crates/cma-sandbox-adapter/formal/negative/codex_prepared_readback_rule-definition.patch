@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_adoption_policy_spec.rs
++++ b/src/codex/prepared_adoption_policy_spec.rs
+@@ -36,3 +36,3 @@
+         && expected.worktree@ == observed.worktree@;
+-    allowed == (exact_operation && exact_resources && stream > 0)
++    allowed ==> (exact_operation && exact_resources && stream > 0)
+ }

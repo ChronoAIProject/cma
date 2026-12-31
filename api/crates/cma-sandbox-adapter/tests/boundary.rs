@@ -812,3 +812,6 @@ mod archive_socket;
 
 #[path = "boundary/codex_home_plan.rs"]
 mod codex_home_plan;
+
+#[path = "boundary/codex_prepared_adoption.rs"]
+mod codex_prepared_adoption;

@@ -8,4 +8,13 @@ pub open spec fn codex_home_binding_rule(root: &str, slot: &str, home: &str, all
     allowed == (home@ =~= root@ + "/"@ + slot@ + "/home"@)
 }
 
+pub open spec fn codex_prepared_worktree_rule(
+    root: &str,
+    workspace: &str,
+    worktree: &str,
+    path: Seq<char>,
+) -> bool {
+    path =~= root@ + "/"@ + workspace@ + "/.worktrees/"@ + worktree@
+}
+
 }

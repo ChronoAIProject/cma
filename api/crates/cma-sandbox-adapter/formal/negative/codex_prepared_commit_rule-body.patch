@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_adoption_policy.rs
++++ b/src/codex/prepared_adoption_policy.rs
+@@ -124,3 +124,3 @@
+     let bytes = value.as_bytes();
+-    matches!(bytes.len(), 40 | 64)
++    matches!(bytes.len(), 40 | 64 | 65)
+         && bytes.iter().all(

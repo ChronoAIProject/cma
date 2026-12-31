@@ -1,0 +1,8 @@
+--- a/src/codex/prepared_paths_spec.rs
++++ b/src/codex/prepared_paths_spec.rs
+@@ -16,3 +16,4 @@
+ ) -> bool {
+-    path =~= root@ + "/"@ + workspace@ + "/.worktrees/"@ + worktree@
++    (path =~= root@ + "/"@ + workspace@ + "/.worktrees/"@ + worktree@)
++        || (path =~= root@ + "/"@ + workspace@ + "/worktrees/"@ + worktree@)
+ }

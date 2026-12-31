@@ -1,0 +1,6 @@
+--- a/src/codex/prepared_adoption_policy.rs
++++ b/src/codex/prepared_adoption_policy.rs
+@@ -11,3 +11,2 @@
+     identifier(value)
+-        && value != "."
+         && value != ".."

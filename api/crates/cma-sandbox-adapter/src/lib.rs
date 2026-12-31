@@ -68,3 +68,6 @@ pub use codex::{
     home as codex_home, home_identity as codex_home_identity, home_plan as codex_home_plan,
     prepared_paths as codex_prepared_paths,
 };
+
+pub use codex::adapter::prepared_adoption::checked_prepared_adoption;
+pub use codex::prepared_adoption_policy as codex_prepared_adoption_policy;

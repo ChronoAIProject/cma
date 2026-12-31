@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_adoption_policy_spec.rs
++++ b/src/codex/prepared_adoption_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn codex_prepared_component_rule(value: &str, allowed: bool) -> bool {
+-    allowed == (provider_finality_identifier_rule(value@)
++    allowed ==> (provider_finality_identifier_rule(value@)
+         && value@ != "."@ && value@ != ".."@

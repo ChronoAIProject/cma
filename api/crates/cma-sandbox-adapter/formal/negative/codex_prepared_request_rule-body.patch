@@ -1,0 +1,8 @@
+--- a/src/codex/prepared_adoption_policy.rs
++++ b/src/codex/prepared_adoption_policy.rs
+@@ -30,4 +30,3 @@
+ ) -> bool {
+-    fence != 0
+-        && digest(operation)
++    digest(operation)
+         && prepared_component(agent)

@@ -1,0 +1,12 @@
+--- a/src/codex/prepared_adoption_policy_spec.rs
++++ b/src/codex/prepared_adoption_policy_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    allowed == (fence > 0
++    (fence > 0
+         && provider_finality_digest_rule(operation.spec_bytes())
+@@ -21,3 +21,3 @@
+         && codex_prepared_component_rule(workspace, true)
+-        && codex_prepared_component_rule(worktree, true))
++        && codex_prepared_component_rule(worktree, true)) ==> allowed
+ }

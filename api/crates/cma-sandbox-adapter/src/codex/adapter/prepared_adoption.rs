@@ -1,52 +1,71 @@
-use super::*;
+use cma_runtime_wire::{
+    runtime::DEFAULT_HOME_DIRECTORY,
+    runtime_failure::WireValueError,
+    wire::v4,
+};
 
-pub(super) async fn checked_prepared_adoption(
+use super::super::{
+    home::expected_home,
+    prepared_adoption_policy::{
+        prepared_receipt_allowed, prepared_request_allowed, PreparedAdoptionIdentity,
+    },
+    prepared_paths::prepared_worktree_path,
+};
+
+// formal: core — Check the exact issued request before polling the provider future and the exact evidence before returning its receipt. | codex::prepared_adoption_policy::prepared_request_allowed | codex::prepared_adoption_policy::prepared_receipt_allowed
+pub async fn checked_prepared_adoption<E: From<WireValueError>>(
     request: &v4::PrepareAgentResourcesRequest,
-    effect: impl std::future::Future<Output = Result<v4::PrepareAgentResourcesResponse>>,
-) -> Result<v4::PrepareAgentResourcesResponse> {
+    effect: impl std::future::Future<Output = Result<v4::PrepareAgentResourcesResponse, E>>,
+) -> Result<v4::PrepareAgentResourcesResponse, E> {
     let payload = &request.request;
     let plan = &payload.resources;
-    let component = |value: &str| {
-        crate::provider_finality::identifier(value)
-            && matches!(
-                std::path::Path::new(value).components().next(),
-                Some(std::path::Component::Normal(part)) if part == value
-            )
-    };
-    if request.authority_fence == 0
-        || !crate::provider_finality::digest(&payload.rt_op_id)
-        || !component(plan.agent_id.as_str())
-        || !component(&plan.worktree.workspace)
-        || !component(&plan.worktree.name)
-    {
-        return Err(crate::AdapterError::Rejected(
+    if !prepared_request_allowed(
+        request.authority_fence,
+        &payload.rt_op_id,
+        plan.agent_id.as_str(),
+        &plan.worktree.workspace,
+        &plan.worktree.name,
+    ) {
+        return Err(WireValueError::Rejected(
             "prepared Agent adoption requires an exact operation and resource identity".into(),
-        ));
+        )
+        .into());
     }
 
     let response = effect.await?;
     let resources = &response.receipt.resources;
-    let home = home::expected_home(&plan.agent_id);
-    let worktree = format!(
-        "{}/{}/.worktrees/{}",
-        crate::DEFAULT_HOME_DIRECTORY,
-        plan.worktree.workspace,
-        plan.worktree.name
+    let home = expected_home(&plan.agent_id);
+    let worktree = prepared_worktree_path(
+        DEFAULT_HOME_DIRECTORY,
+        &plan.worktree.workspace,
+        &plan.worktree.name,
     );
-    if response.authority_fence != request.authority_fence
-        || response.receipt.rt_op_id != payload.rt_op_id
-        || response.receipt.conversation_id != payload.conversation_id
-        || response.receipt.output_stream_id.is_nil()
-        || resources.agent_id != plan.agent_id
-        || resources.home != home
-        || resources.worktree_path != worktree
-        || !matches_worktree_branch(&plan.worktree.name, &resources.branch)
-        || !matches!(resources.base_commit.len(), 40 | 64)
-        || !is_lower_hex(&resources.base_commit)
-    {
-        return Err(crate::AdapterError::Rejected(
+    if !prepared_receipt_allowed(
+        PreparedAdoptionIdentity {
+            fence: request.authority_fence,
+            operation: &payload.rt_op_id,
+            conversation: payload.conversation_id.0.as_ref(),
+            agent: plan.agent_id.as_str(),
+            home: &home,
+            worktree: &worktree,
+        },
+        PreparedAdoptionIdentity {
+            fence: response.authority_fence,
+            operation: &response.receipt.rt_op_id,
+            conversation: response.receipt.conversation_id.0.as_ref(),
+            agent: resources.agent_id.as_str(),
+            home: &resources.home,
+            worktree: &resources.worktree_path,
+        },
+        response.receipt.output_stream_id.as_u128(),
+        &plan.worktree.name,
+        &resources.branch,
+        &resources.base_commit,
+    ) {
+        return Err(WireValueError::Rejected(
             "runtime returned mismatched prepared Agent adoption evidence".into(),
-        ));
+        )
+        .into());
     }
     Ok(response)
 }

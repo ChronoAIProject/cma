@@ -8,8 +8,7 @@ use crate::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-mod prepared_adoption;
-use prepared_adoption::checked_prepared_adoption;
+use cma_sandbox_adapter::checked_prepared_adoption;
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {

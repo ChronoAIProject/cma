@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_adoption_policy_spec.rs
++++ b/src/codex/prepared_adoption_policy_spec.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    allowed == (codex_prepared_readback_rule(expected, observed, stream, true)
++    allowed ==> (codex_prepared_readback_rule(expected, observed, stream, true)
+         && codex_prepared_branch_rule(name.spec_bytes(), branch.spec_bytes(), true)
