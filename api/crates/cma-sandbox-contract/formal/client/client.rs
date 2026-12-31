@@ -9,7 +9,9 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod file_read_diagnostics_client;
 mod file_receiver_retry_client;
+mod provider_selection_client;
 
 verus! {
 

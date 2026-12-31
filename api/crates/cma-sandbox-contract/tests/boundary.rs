@@ -11,3 +11,9 @@ mod boundary {
 
 #[path = "boundary/file_receiver_retry.rs"]
 mod file_receiver_retry;
+
+#[path = "boundary/provider_connection_routes.rs"]
+mod provider_connection_routes;
+
+#[path = "boundary/file_read_scope.rs"]
+mod file_read_scope;
