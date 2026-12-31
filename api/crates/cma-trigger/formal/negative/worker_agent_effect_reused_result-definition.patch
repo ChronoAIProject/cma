@@ -1,12 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1219,5 +1219,5 @@
+@@ -1258,3 +1258,3 @@
  ) -> bool {
 -    !reused <==> (origin_launch is Some && origin_launch->0@ == launch@)
--}
--
--}
 +    !reused ==> (origin_launch is Some && origin_launch->0@ == launch@)
-+}
-+
-+}
+ }
