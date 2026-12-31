@@ -678,6 +678,40 @@ pub fn check_key_order_checks_the_actual_sequences() {
     assert(exact && !wrong && !missing); // checks equal_policy_keys_rule as equal-policy-keys with check_key_order_checks_the_actual_sequences in registry_membership_and_retired_visibility
 }
 
+proof fn gateway_catalog_prefix_without_gateway_keys(keys: Seq<RuntimeSwitchKey>, length: int)
+    requires
+        0 <= length <= keys.len(),
+        forall |index: int| 0 <= index < length ==>
+            checked::key_owner(#[trigger] keys[index]) is AgentManager,
+    ensures checked::scoped_catalog(Scope::EventGateway, keys.take(length)) == Seq::<RuntimeSwitchKey>::empty(),
+    decreases length,
+{
+    reveal_with_fuel(checked::scoped_catalog, 2);
+    if length > 0 {
+        gateway_catalog_prefix_without_gateway_keys(keys, length - 1);
+        let prefix = keys.take(length);
+        assert(prefix.drop_last() =~= keys.take(length - 1));
+        assert(prefix.last() == keys[length - 1]);
+    }
+}
+
+proof fn manager_catalog_prefix_keeps_every_key(keys: Seq<RuntimeSwitchKey>, length: int)
+    requires 0 <= length <= keys.len(),
+    ensures checked::scoped_catalog(Scope::AgentManager, keys.take(length)) == keys.take(length),
+    decreases length,
+{
+    reveal_with_fuel(checked::scoped_catalog, 2);
+    if length > 0 {
+        manager_catalog_prefix_keeps_every_key(keys, length - 1);
+        let prefix = keys.take(length);
+        assert(prefix.drop_last() =~= keys.take(length - 1));
+        assert(prefix.last() == keys[length - 1]);
+        assert(prefix.drop_last().push(prefix.last()) =~= prefix);
+    } else {
+        assert(keys.take(length) =~= Seq::<RuntimeSwitchKey>::empty());
+    }
+}
+
 pub fn check_registry_accepts_retired_key_only_for_retained_identity() {
     use cma_runtime_policy::{
         RuntimeSwitchKey::{self, GatewayContextDiagnostics, OutboundMessages, RetiredContextRetry},
@@ -693,12 +727,32 @@ pub fn check_registry_accepts_retired_key_only_for_retained_identity() {
         assert(expected@ =~= gateway_keys);
         assert(with_retired@ =~= retained_keys);
         assert(reversed@ =~= reversed_keys);
-        assert(scoped_catalog(Scope::EventGateway, active_catalog()) =~= gateway_keys) by (compute);
-        assert(scoped_catalog(Scope::AgentManager, active_catalog()).len() == 12) by (compute);
-        assert(!has_retired_key(gateway_keys) && has_retired_key(retained_keys) && !has_retired_key(reversed_keys)) by (compute);
-        assert(live_policy_keys(gateway_keys) =~= gateway_keys) by (compute);
-        assert(live_policy_keys(retained_keys) =~= gateway_keys) by (compute);
-        assert(live_policy_keys(reversed_keys) =~= reversed_keys) by (compute);
+        let catalog = active_catalog();
+        assert(catalog.len() == 12);
+        assert forall |index: int| 0 <= index < 10 implies
+            checked::key_owner(#[trigger] catalog[index]) is AgentManager by {
+            assert(catalog[index] != GatewayContextDiagnostics && catalog[index] != OutboundMessages
+                && catalog[index] != RetiredContextRetry);
+        }
+        gateway_catalog_prefix_without_gateway_keys(catalog, 10);
+        manager_catalog_prefix_keeps_every_key(catalog, 12);
+        reveal_with_fuel(scoped_catalog, 2);
+        assert(catalog.take(11).drop_last() =~= catalog.take(10));
+        assert(catalog.take(11).last() == GatewayContextDiagnostics);
+        assert(scoped_catalog(Scope::EventGateway, catalog.take(11)) =~= seq![GatewayContextDiagnostics]);
+        assert(catalog.drop_last() =~= catalog.take(11));
+        assert(catalog.last() == OutboundMessages);
+        assert(catalog.take(12) =~= catalog);
+        assert(scoped_catalog(Scope::EventGateway, catalog) =~= gateway_keys);
+        reveal_with_fuel(has_retired_key, 5);
+        reveal_with_fuel(live_policy_keys, 5);
+        assert(gateway_keys.drop_last() =~= seq![GatewayContextDiagnostics]);
+        assert(retained_keys.drop_last() =~= seq![GatewayContextDiagnostics, RetiredContextRetry]);
+        assert(reversed_keys.drop_last() =~= seq![OutboundMessages]);
+        assert(!has_retired_key(gateway_keys) && has_retired_key(retained_keys) && !has_retired_key(reversed_keys));
+        assert(live_policy_keys(gateway_keys) =~= gateway_keys);
+        assert(live_policy_keys(retained_keys) =~= gateway_keys);
+        assert(live_policy_keys(reversed_keys) =~= reversed_keys);
     }
     let current = installed_key_set(false, expected, Scope::EventGateway);
     let retained = installed_key_set(true, with_retired, Scope::EventGateway);
