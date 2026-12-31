@@ -690,6 +690,15 @@ items = [
     "agent_capacity_recovery::current_result::current_result_publication_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the binding between the original and latest Agent capacity recovery publications."
+items = [
+    "agent_capacity_recovery::receipt_binding",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_source_matches",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

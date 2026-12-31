@@ -800,3 +800,6 @@ mod recovery_result;
 
 #[path = "boundary/recovery_current_result.rs"]
 mod recovery_current_result;
+
+#[path = "boundary/recovery_receipt_binding.rs"]
+mod recovery_receipt_binding;

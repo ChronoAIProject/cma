@@ -718,3 +718,5 @@ mod restart_acceptance_receipt_client;
 mod result_rules_client;
 
 mod current_result_client;
+
+mod receipt_binding_client;
