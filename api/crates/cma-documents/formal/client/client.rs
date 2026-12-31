@@ -16,7 +16,8 @@ mod live_permissions_client;
 verus! {
 pub fn check_project_artifact_metadata(value: u8, error: u8) {
     use cma_documents::agent_artifact_records::project_artifact_metadata;
-    let present = project_artifact_metadata::<u8, u8, u8, _>(Ok(Some(value)), |record: u8| record);
+    let project = |record: u8| -> (metadata: u8) ensures metadata == record { record };
+    let present = project_artifact_metadata::<u8, u8, u8, _>(Ok(Some(value)), project);
     let absent = project_artifact_metadata::<u8, u8, u8, _>(Ok(None), |record: u8| record);
     let failed = project_artifact_metadata::<u8, u8, u8, _>(Err(error), |record: u8| record);
     assert(present == Ok(Some(value)) && absent == Ok(None) && failed == Err(error)); // checks project_artifact_metadata_result with check_project_artifact_metadata in artifact_metadata_preserves_absence_and_store_errors
