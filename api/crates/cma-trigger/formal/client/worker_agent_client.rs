@@ -6,7 +6,8 @@ use cma_trigger::rules::{
     worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
     worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
-    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, RepeatPolicy,
+    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
+    RepeatPolicy,
 };
 use vstd::prelude::*;
 
@@ -66,6 +67,7 @@ pub fn check_worker_agent_creation_inputs(message: &str) {
 
 pub fn check_worker_agent_profile(expected: &AgentProfileContentView) {
     let original = AgentProfileContentView {
+        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,
@@ -74,6 +76,7 @@ pub fn check_worker_agent_profile(expected: &AgentProfileContentView) {
         system_prompt: "inspect",
     };
     let changed = AgentProfileContentView {
+        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,

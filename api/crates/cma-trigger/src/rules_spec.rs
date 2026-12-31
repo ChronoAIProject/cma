@@ -1302,7 +1302,10 @@ pub open spec fn worker_profile_skill_equal(
 pub open spec fn worker_agent_profile_result(
     expected: &AgentProfileContentView, actual: &AgentProfileContentView, matches: bool,
 ) -> bool {
-    let same_settings = expected.isolated_agent == actual.isolated_agent
+    let same_settings = expected.pin.id@ == actual.pin.id@
+        && expected.pin.revision == actual.pin.revision
+        && expected.pin.digest@ == actual.pin.digest@
+        && expected.isolated_agent == actual.isolated_agent
         && same_optional_resource(expected.model, actual.model)
         && expected.thinking_effort == actual.thinking_effort
         && expected.permission_level == actual.permission_level

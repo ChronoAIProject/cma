@@ -3052,6 +3052,7 @@ fn worker_agent_creation_preserves_message_and_reuse_policy() {
 #[test]
 fn worker_agent_profile_preserves_settings_and_ordered_skills() {
     let mut expected = AgentProfileContentView {
+        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,
@@ -3060,6 +3061,7 @@ fn worker_agent_profile_preserves_settings_and_ordered_skills() {
         system_prompt: "inspect",
     };
     let mut observed = AgentProfileContentView {
+        pin: LaunchProfilePin { id: "agp_worker", revision: 4, digest: "profile-digest" },
         isolated_agent: false,
         model: Some("codex"),
         thinking_effort: 2,
@@ -3068,6 +3070,9 @@ fn worker_agent_profile_preserves_settings_and_ordered_skills() {
         system_prompt: "inspect",
     };
     assert!(worker_agent_profile_matches(&expected, &observed));
+    observed.pin.revision = 5;
+    assert!(!worker_agent_profile_matches(&expected, &observed));
+    observed.pin.revision = 4;
     observed.permission_level = 1;
     assert!(!worker_agent_profile_matches(&expected, &observed));
     observed.permission_level = 0;

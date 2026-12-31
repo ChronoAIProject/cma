@@ -676,6 +676,7 @@ items = [
     "rules::worker_agent_creation_target",
     "rules::worker_agent_creation_inputs",
     "rules::AgentProfileContentView",
+    "rules::AgentProfileContentView::pin",
     "rules::AgentProfileContentView::isolated_agent",
     "rules::AgentProfileContentView::model",
     "rules::AgentProfileContentView::thinking_effort",

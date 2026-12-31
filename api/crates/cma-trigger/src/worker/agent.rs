@@ -6,7 +6,7 @@ use layer2_core::sandbox::{Agent, AgentOrigin, CreateAgent, FirstMessageRecord};
 use layer2_core::trigger_domain::{AgentReusePolicy, Launch, LaunchState, ResolvedResource};
 
 use crate::rules::{
-    agent_creation_key_parts_match, agent_creation_namespace, frozen_resource_pin_matches,
+    agent_creation_key_parts_match, agent_creation_namespace,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
     worker_agent_creation_inputs, worker_agent_creation_target, worker_agent_effect_reused,
     worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_origin,
@@ -428,22 +428,23 @@ fn valid_agent(
         launch.id.as_str(),
     );
     agent_identity_matches(agent, launch)
-        && frozen_resource_pin_matches(
-            LaunchProfilePin {
-                id: profile.profile_id.as_str(),
-                revision: profile.revision,
-                digest: &profile.digest,
-            },
-            LaunchProfilePin {
-                id: agent.profile.id.as_str(),
-                revision: agent.profile.revision,
-                digest: &agent.profile.digest,
-            },
-            true,
-        )
         && worker_agent_profile_matches(
-            &agent_profile_content_view(&profile.content),
-            &agent_profile_content_view(&agent.profile.content),
+            &agent_profile_content_view(
+                LaunchProfilePin {
+                    id: profile.profile_id.as_str(),
+                    revision: profile.revision,
+                    digest: &profile.digest,
+                },
+                &profile.content,
+            ),
+            &agent_profile_content_view(
+                LaunchProfilePin {
+                    id: agent.profile.id.as_str(),
+                    revision: agent.profile.revision,
+                    digest: &agent.profile.digest,
+                },
+                &agent.profile.content,
+            ),
         )
         && origin_valid
         && valid_creation_key(agent)
@@ -452,7 +453,10 @@ fn valid_agent(
 }
 
 // formal: no decision — Borrow every retained profile setting and each skill in its stored order.
-fn agent_profile_content_view(content: &AgentProfileContent) -> AgentProfileContentView<'_> {
+fn agent_profile_content_view<'a>(
+    pin: LaunchProfilePin<'a>,
+    content: &'a AgentProfileContent,
+) -> AgentProfileContentView<'a> {
     let AgentProfileContent {
         isolated_agent,
         model,
@@ -462,6 +466,7 @@ fn agent_profile_content_view(content: &AgentProfileContent) -> AgentProfileCont
         system_prompt,
     } = content;
     AgentProfileContentView {
+        pin,
         isolated_agent: *isolated_agent,
         model: model.as_deref(),
         thinking_effort: *thinking_effort as usize,

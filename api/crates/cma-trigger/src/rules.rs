@@ -500,6 +500,7 @@ pub fn worker_agent_creation_inputs(policy: RepeatPolicy, message: &str) -> (Opt
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AgentProfileContentView<'a> {
+    pub pin: LaunchProfilePin<'a>,
     pub isolated_agent: bool,
     pub model: Option<&'a str>,
     pub thinking_effort: usize,
@@ -514,7 +515,10 @@ pub fn worker_agent_profile_matches(
     expected: &AgentProfileContentView<'_>,
     actual: &AgentProfileContentView<'_>,
 ) -> bool {
-    if expected.isolated_agent != actual.isolated_agent
+    if expected.pin.id != actual.pin.id
+        || expected.pin.revision != actual.pin.revision
+        || expected.pin.digest != actual.pin.digest
+        || expected.isolated_agent != actual.isolated_agent
         || expected.model != actual.model
         || expected.thinking_effort != actual.thinking_effort
         || expected.permission_level != actual.permission_level
