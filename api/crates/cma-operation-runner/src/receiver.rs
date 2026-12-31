@@ -1,6 +1,6 @@
 //! Compare receiver claims before an operation context is renewed.
 
-use cma_sandbox_domain::lease::ActiveOpLease;
+use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -132,4 +132,24 @@ pub fn receiver_operation_renews(observed: ReceiverClaim<'_>, expected: Receiver
     receiver_claim_context_matches(observed, expected)
         && observed.epoch == expected.epoch
         && observed.lease.renews(expected.lease)
+}
+
+/// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
+pub fn receiver_operation_expiry(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    server_now_ms: i64,
+) -> Option<i64> {
+    let expiry = if matches!(phase, OpExecPhase::Executing) && deadline_at_ms < lease_until_ms {
+        deadline_at_ms
+    } else {
+        lease_until_ms
+    };
+    if server_now_ms < expiry {
+        Some(expiry)
+    } else {
+        None
+    }
 }

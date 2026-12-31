@@ -67,6 +67,7 @@ items = [
     "receiver::ReceiverClaim::generation",
     "receiver::ReceiverClaim::attempt",
     "receiver::provider_object_frame_matches",
+    "receiver::receiver_operation_expiry",
     "receiver::receiver_claim_context_matches",
 ]
 

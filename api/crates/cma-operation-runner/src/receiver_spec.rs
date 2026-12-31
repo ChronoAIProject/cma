@@ -49,4 +49,14 @@ pub open spec fn revive_operation_renewal_result(observed: ReceiverClaim<'_>, ex
         && observed.epoch == expected.epoch && same_identity && old.5 <= new.5
 }
 
+pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_until_ms: i64,
+    deadline_at_ms: i64, server_now_ms: i64, result: Option<i64>) -> bool {
+    match result {
+        Some(expiry) => server_now_ms < expiry && expiry <= lease_until_ms
+            && (phase is Executing ==> expiry <= deadline_at_ms)
+            && (expiry == lease_until_ms || (phase is Executing && expiry == deadline_at_ms)),
+        None => lease_until_ms <= server_now_ms || (phase is Executing && deadline_at_ms <= server_now_ms),
+    }
+}
+
 }

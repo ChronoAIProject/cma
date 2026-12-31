@@ -1,4 +1,7 @@
+use cma_sandbox_domain::lease::OpExecPhase;
+
 use cma_operation_runner::receiver::{
+    receiver_operation_expiry,
     provider_object_frame_matches, receiver_claim_context_matches, receiver_operation_renews,
     ReceiverClaim, ReceiverIdentity, ReceiverQuiescence, ReceiverResource,
 };
@@ -88,6 +91,21 @@ pub fn check_revive_operation_renewal(lease: &ActiveOpLease, observed: ReceiverC
         (ReceiverQuiescence::RetainedRuntime(_), _) => false,
         _ => true,
     });
+}
+
+pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {
+    let expired = receiver_operation_expiry(OpExecPhase::Executing, 120, 100, 100);
+    assert(expired is None); // checks receiver_operation_expiry_result with check_receiver_operation_expiry in receiver_cases::receiver_expiry_uses_the_budget_only_while_executing
+    let rollback = receiver_operation_expiry(OpExecPhase::FencingRollback, 120, 100, 100);
+    assert(rollback == Some(120i64));
+    let custody = receiver_operation_expiry(phase, lease, budget, now);
+    if let Some(expiry) = custody {
+        assert(expiry > now && expiry <= lease);
+        assert(phase is Executing ==> expiry <= budget && (expiry == budget || expiry == lease));
+        assert(phase is FencingRollback ==> expiry == lease);
+    } else {
+        assert(lease <= now || (phase is Executing && budget <= now));
+    }
 }
 
 }

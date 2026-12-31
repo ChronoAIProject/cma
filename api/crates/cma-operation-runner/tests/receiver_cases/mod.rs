@@ -1,6 +1,9 @@
+use cma_sandbox_domain::lease::OpExecPhase;
+
 use cma_operation_runner::receiver::{
-    provider_object_frame_matches, receiver_claim_context_matches, receiver_operation_renews,
-    ReceiverClaim, ReceiverIdentity, ReceiverQuiescence, ReceiverResource,
+    provider_object_frame_matches, receiver_claim_context_matches, receiver_operation_expiry,
+    receiver_operation_renews, ReceiverClaim, ReceiverIdentity, ReceiverQuiescence,
+    ReceiverResource,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 
@@ -137,4 +140,26 @@ fn revive_readback_requires_same_context_and_forward_lease() {
         },
         pinned
     ));
+}
+
+#[test]
+fn receiver_expiry_uses_the_budget_only_while_executing() {
+    use OpExecPhase::{Executing, FencingRollback};
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 100, 99),
+        Some(100)
+    );
+    assert_eq!(receiver_operation_expiry(Executing, 120, 100, 100), None);
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 150, 119),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 100),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 120),
+        None
+    );
 }
