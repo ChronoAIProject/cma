@@ -141,25 +141,26 @@ pub(in crate::rest) fn identity_status(error: IdentityError) -> StatusCode {
     }
 }
 
+// formal: core — Inspect the original admitted payload only when the period contract selects that lookup. | creation_key::bootstrap_proof_action
 pub(in crate::rest) async fn verify_agent_proof(
     backend: &dyn Backend,
     identity: &Identity<'_>,
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), Response> {
-    match identity.period() {
-        Ok(_) => Ok(()),
-        Err(IdentityError::Mismatch) => {
+    use crate::creation_key::{bootstrap_proof_action, bootstrap_proof_status, BootstrapProofAction};
+
+    match bootstrap_proof_action(identity.period()) {
+        BootstrapProofAction::Continue => Ok(()),
+        BootstrapProofAction::CheckAdmittedPayload => {
             let mismatch = backend
                 .admitted_bootstrap_key_has_different_payload(identity, request)
                 .await
                 .map_err(problem)?;
-            Err(problem(if mismatch {
-                StatusCode::UNPROCESSABLE_ENTITY
-            } else {
-                StatusCode::CONFLICT
-            }))
+            let status = StatusCode::from_u16(bootstrap_proof_status(mismatch))
+                .expect("known bootstrap proof refusal status");
+            Err(problem(status))
         }
-        Err(error) => Err(problem(identity_status(error))),
+        BootstrapProofAction::RejectInvalid => Err(problem(identity_status(IdentityError::Invalid))),
     }
 }
 

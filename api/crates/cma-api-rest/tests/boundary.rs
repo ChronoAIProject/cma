@@ -5324,3 +5324,26 @@ fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
     };
     assert!(native_endpoint_allowed(endpoint, nonzero));
 }
+
+#[test]
+fn bootstrap_creation_proof_keeps_admitted_mismatch_distinct() {
+    use cma_api_rest::creation_key::{
+        bootstrap_proof_action, bootstrap_proof_status, BootstrapProofAction, IdentityError, KeyPeriod,
+    };
+
+    assert_eq!(bootstrap_proof_action(Ok(None)), BootstrapProofAction::Continue);
+    assert_eq!(
+        bootstrap_proof_action(Ok(Some(KeyPeriod { epoch: "current", day: 12 }))),
+        BootstrapProofAction::Continue,
+    );
+    assert_eq!(
+        bootstrap_proof_action(Err(IdentityError::Mismatch)),
+        BootstrapProofAction::CheckAdmittedPayload,
+    );
+    assert_eq!(
+        bootstrap_proof_action(Err(IdentityError::Invalid)),
+        BootstrapProofAction::RejectInvalid,
+    );
+    assert_eq!(bootstrap_proof_status(true), 422);
+    assert_eq!(bootstrap_proof_status(false), 409);
+}

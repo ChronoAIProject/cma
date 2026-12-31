@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -119,3 +119,2 @@
+     &&& (period is Ok ==> result == BootstrapProofAction::Continue)
+-    &&& (period == Err(IdentityError::Mismatch) ==> result == BootstrapProofAction::CheckAdmittedPayload)
+     &&& (period == Err(IdentityError::Invalid) ==> result == BootstrapProofAction::RejectInvalid)

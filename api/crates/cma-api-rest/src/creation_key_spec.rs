@@ -106,4 +106,16 @@ pub open spec fn creation_period_rule(
         && result->Ok_0.unwrap().day as int == covered.unwrap().day_number as int)
 }
 
+pub open spec fn bootstrap_proof_action_rule(
+    period: Result<Option<KeyPeriod>, IdentityError>, result: BootstrapProofAction,
+) -> bool {
+    &&& (period is Ok ==> result == BootstrapProofAction::Continue)
+    &&& (period == Err(IdentityError::Mismatch) ==> result == BootstrapProofAction::CheckAdmittedPayload)
+    &&& (period == Err(IdentityError::Invalid) ==> result == BootstrapProofAction::RejectInvalid)
+}
+
+pub open spec fn bootstrap_proof_status_rule(admitted_mismatch: bool, result: u16) -> bool {
+    result == if admitted_mismatch { 422 } else { 409 }
+}
+
 }

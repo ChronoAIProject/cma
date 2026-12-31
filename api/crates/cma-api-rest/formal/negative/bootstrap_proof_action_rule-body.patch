@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -232,3 +232,3 @@
+         Ok(_) => BootstrapProofAction::Continue,
+-        Err(IdentityError::Mismatch) => BootstrapProofAction::CheckAdmittedPayload,
++        Err(IdentityError::Mismatch) => BootstrapProofAction::Continue,
+         Err(IdentityError::Invalid) => BootstrapProofAction::RejectInvalid,

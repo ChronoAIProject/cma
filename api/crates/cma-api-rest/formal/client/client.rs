@@ -1291,6 +1291,32 @@ pub fn check_native_endpoint(endpoint: &[u8], facts: cma_api_rest::NativeEndpoin
     assert(valid && loopback && !rejected_remote && !rejected_named);
 }
 
+
+pub fn check_bootstrap_proof_action(period: Result<Option<cma_api_rest::creation_key::KeyPeriod>, cma_api_rest::creation_key::IdentityError>) {
+    use cma_api_rest::creation_key::{bootstrap_proof_action, BootstrapProofAction, IdentityError, KeyPeriod};
+    let result = bootstrap_proof_action(period);
+    let mismatch = bootstrap_proof_action(Err(IdentityError::Mismatch));
+    assert((period == Err(IdentityError::Mismatch) ==> result is CheckAdmittedPayload) && mismatch is CheckAdmittedPayload); // checks bootstrap_proof_action_rule with check_bootstrap_proof_action in bootstrap_creation_proof_keeps_admitted_mismatch_distinct
+    assert(period == Err(IdentityError::Invalid) ==> result is RejectInvalid);
+    assert(period is Ok ==> result is Continue);
+
+    let ordinary = bootstrap_proof_action(Ok(None));
+    let covered = bootstrap_proof_action(Ok(Some(KeyPeriod { epoch: "current", day: 12 })));
+    let invalid = bootstrap_proof_action(Err(IdentityError::Invalid));
+    assert(ordinary == BootstrapProofAction::Continue && covered == ordinary);
+    assert(invalid == BootstrapProofAction::RejectInvalid);
+}
+
+pub fn check_bootstrap_proof_status(mismatch: bool) {
+    use cma_api_rest::creation_key::bootstrap_proof_status;
+    let status = bootstrap_proof_status(mismatch);
+    let known = bootstrap_proof_status(true);
+    assert((mismatch ==> status == 422) && known == 422); // checks bootstrap_proof_status_rule with check_bootstrap_proof_status in bootstrap_creation_proof_keeps_admitted_mismatch_distinct
+    assert(!mismatch ==> status == 409);
+    let unknown = bootstrap_proof_status(false);
+    assert(unknown == 409);
+}
+
 }
 
 mod trigger_button_client;

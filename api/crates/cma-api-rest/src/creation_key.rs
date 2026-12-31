@@ -221,3 +221,35 @@ pub fn creation_period<'a>(
         day: i64::from(key.day_number),
     }))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootstrapProofAction {
+    Continue,
+    CheckAdmittedPayload,
+    RejectInvalid,
+}
+
+/// Only a binding mismatch can ask whether the caller previously admitted a different payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bootstrap_proof_action_rule(period, result)))]
+pub fn bootstrap_proof_action(
+    period: Result<Option<KeyPeriod<'_>>, IdentityError>,
+) -> BootstrapProofAction {
+    match period {
+        Ok(_) => BootstrapProofAction::Continue,
+        Err(IdentityError::Mismatch) => BootstrapProofAction::CheckAdmittedPayload,
+        Err(IdentityError::Invalid) => BootstrapProofAction::RejectInvalid,
+    }
+}
+
+/// A known different payload is unprocessable. A missing match is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bootstrap_proof_status_rule(admitted_mismatch, result)))]
+pub fn bootstrap_proof_status(admitted_mismatch: bool) -> u16 {
+    if admitted_mismatch {
+        // RFC 9110 §15.5.21: 422 Unprocessable Content.
+        422
+    } else {
+        // RFC 9110 §15.5.10: 409 Conflict.
+        409
+    }
+}
