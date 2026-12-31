@@ -6,14 +6,13 @@ use cma_core_store::agent_capacity_recovery::{
         ResultPosition,
     },
     receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
+    receipt_read::{recovery_receipt_event, recovery_receipt_step},
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
 };
 use cma_core_store::agent_log_segments::writer_reconcile::rules::ReceiptHead;
 use layer2_core::sandbox::{
-    agent_capacity_recovery::state::{RecoveryPhase, RecoveryRequest},
-    store::SandboxStoreError,
-    Agent,
+    agent_capacity_recovery::state::RecoveryRequest, store::SandboxStoreError, Agent,
 };
 use mongodb::bson::{doc, spec::BinarySubtype, Binary};
 
@@ -30,6 +29,7 @@ use crate::store::{
     sandbox_mongo::MongoSandboxStore,
 };
 
+// formal: core — Use the original admission or exact step publication and select the retained completion event after source validation. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_step
 pub(super) async fn read(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -47,16 +47,10 @@ pub(super) async fn read(
         return Err(SandboxStoreError::Conflict.into());
     }
     let admitted = publication(store, current, &key, scope).await?;
-    let latest = if stored.work.revision == 1 {
-        admitted.clone()
-    } else {
-        publication(
-            store,
-            current,
-            &format!("{key}:step:{}", stored.work.revision),
-            scope,
-        )
-        .await?
+    let step = recovery_receipt_step(stored.work.revision);
+    let latest = match step {
+        None => admitted.clone(),
+        Some(revision) => publication(store, current, &step_key(&key, revision), scope).await?,
     };
     verify_binding(current, &stored, &admitted, &latest)?;
     let captured = capture::capture_transaction(store, current, scope).await?;
@@ -64,14 +58,16 @@ pub(super) async fn read(
         return Err(SandboxStoreError::Conflict.into());
     }
     require_source(store, &captured, &admitted, scope).await?;
-    if stored.work.revision != 1 {
+    if step.is_some() {
         require_source(store, &captured, &latest, scope).await?;
     }
-    let logs = if stored.work.phase == RecoveryPhase::Completed {
-        capture::points_transaction(store, &captured, &[stored.result.through_seq], scope).await?
-    } else {
-        Vec::new()
-    };
+    let logs =
+        match recovery_receipt_event(result_phase(stored.work.phase), stored.result.through_seq) {
+            Some(sequence) => {
+                capture::points_transaction(store, &captured, &[sequence], scope).await?
+            }
+            None => Vec::new(),
+        };
     stored.result.require_logs(&stored.work, &logs)?;
     Ok(Some(stored))
 }
@@ -162,10 +158,9 @@ fn verify_binding(
     )?;
     latest.validate()?;
     stored.result.require_publication(work, latest)?;
-    let latest_key = if work.revision == 1 {
-        identity.key
-    } else {
-        format!("{}:step:{}", identity.key, work.revision)
+    let latest_key = match recovery_receipt_step(work.revision) {
+        None => identity.key,
+        Some(revision) => step_key(&identity.key, revision),
     };
     if !recovery_identity_matches(
         RecoveryIdentity {
@@ -195,6 +190,11 @@ fn verify_binding(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+// formal: no decision — Format the original recovery publication key and numbered revision.
+fn step_key(key: &str, revision: u64) -> String {
+    format!("{key}:step:{revision}")
 }
 
 async fn publication(
