@@ -59,7 +59,7 @@ PHASE-UNAVAILABLE	A required execution phase has no available implementation.	Re
 MODEL-INPUT	A model input, source comparison or checked result failed validation.	Restore the registered model, configuration, checked properties and source coverage.
 MODEL-CASE	A model input, source comparison or checked result failed validation.	Correct the TLC verdict or the registered case. A timeout or an unrelated violation cannot satisfy a case.
 SELF-TEST	A contributor command did not meet its expected fixture behavior.	Fix the named command example or test and run self-test again.
-INV-COUNT	The compiler inventory or its source obligations failed validation.	Reduce the unmarked or open count in this crate to the corresponding base count or below.
+INV-COUNT	The compiler inventory or its source obligations failed validation.	Keep the unmarked count, the explicit open count and the combined count of unmarked, open and blocked functions in this crate at or below their base counts.
 INV-NEW-OPEN	The compiler inventory or its source obligations failed validation.	Prove the rule and register its tests and controls, or document an applicable data-only exemption.
 BOUNDARY-DIRECTION	A crate direction, public contract or boundary test condition is unsatisfied.	Follow the reported dependency path to its owner and remove or correct the forbidden edge.
 BOUNDARY-REFERENCES	A crate direction, public contract or boundary test condition is unsatisfied.	Move a one-sided public item to the service that uses it or resolve the reported production reference.
