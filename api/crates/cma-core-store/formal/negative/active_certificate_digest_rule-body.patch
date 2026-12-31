@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/rules.rs
++++ b/src/agent_log_segments/active_proof/rules.rs
+@@ -57,3 +57,3 @@
+         if stored[index] != expected[index] {
+-            return false;
++            return true;
+         }

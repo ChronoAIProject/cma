@@ -3,5 +3,5 @@
 @@ -18,3 +18,3 @@
      let count_fits = i64::MIN <= expected <= i64::MAX;
 -    valid == (
-+    valid ==> (
++    agent_revision == 0 || valid == (
          certificate_agent@ == head_agent@

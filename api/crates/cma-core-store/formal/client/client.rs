@@ -706,3 +706,5 @@ mod reconciliation_park_write_client;
 mod channel_storage_retention_client;
 
 mod create_allocation_dispatch_client;
+
+mod active_certificate_successor_client;

@@ -785,3 +785,12 @@ mod channel_reuse;
 
 #[path = "boundary/create_allocation_dispatch.rs"]
 mod create_allocation_dispatch;
+
+#[path = "boundary/active_certificate_rules.rs"]
+mod active_certificate_rules;
+
+#[path = "boundary/active_certificate_successor.rs"]
+mod active_certificate_successor;
+
+#[path = "boundary/active_certificate_write.rs"]
+mod active_certificate_write;
