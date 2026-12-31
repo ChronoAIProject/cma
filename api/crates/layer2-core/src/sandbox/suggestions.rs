@@ -8,10 +8,20 @@ use crate::{AgentId, Caller, SubjectId};
 
 mod context;
 mod generation;
-mod quality;
+mod quality {
+    /// Admit generated suggestions against the goal and answer that they follow.
+    pub fn candidates(output: &str, context: &super::SuggestionContext) -> Option<Vec<String>> {
+        cma_conversation_domain::suggestion_quality::candidates(
+            output,
+            &context.goal,
+            &context.answer,
+        )
+    }
+}
 pub use context::work_is_current;
 pub use context::{authority_digest, work_from_turn, SuggestionContext, MAX_CONTEXT_EVENTS};
 pub use generation::*;
+pub use quality::candidates;
 
 pub const STRATEGY_VERSION: &str = "contextual-v3";
 pub const GENERATION_TIMEOUT_SECONDS: u64 = 60;

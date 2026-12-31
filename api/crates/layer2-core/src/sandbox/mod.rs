@@ -25,7 +25,29 @@ pub mod agent_attachments;
 pub use cma_conversation_domain::agent_browser_control;
 pub mod agent_capacity_recovery;
 mod agent_context;
-pub mod agent_environment;
+#[path = "."]
+pub mod agent_environment {
+    #[path = "computer_recovery.rs"]
+    pub mod computer_recovery;
+
+    pub use cma_conversation_domain::agent_environment::{
+        AgentEnvironment, BrowserFrame, BrowserObservation, BrowserObservationView,
+        BrowserSelection, BrowserState, EnvironmentAvailability, EnvironmentFeature,
+    };
+    use cma_conversation_domain::agent_environment::{
+        EnvironmentRuntime, RuntimeIncarnationFields,
+    };
+
+    impl EnvironmentRuntime for super::Sandbox {
+        fn environment_runtime(&self) -> Option<RuntimeIncarnationFields<'_>> {
+            let runtime = self.runtime.as_ref()?;
+            Some(RuntimeIncarnationFields {
+                boot: runtime.boot_id.as_deref(),
+                generation: runtime.provision_generation,
+            })
+        }
+    }
+}
 pub mod agent_filesystem;
 pub mod agent_io;
 pub mod agent_live_skills;
@@ -79,7 +101,9 @@ mod agent_operation_service;
 mod agent_operation_settlement;
 mod agent_read_types;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
-pub use cma_conversation_domain::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
+pub use cma_conversation_domain::{
+    normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview,
+};
 pub mod agent_event_read_diagnostics;
 mod agent_reads;
 pub use admission_checkpoint::AgentLogCheckpoint;
@@ -165,7 +189,21 @@ mod hierarchy;
 mod home;
 pub mod home_backup;
 mod home_native;
-pub mod task_activity;
+pub mod task_activity {
+    pub use cma_conversation_domain::task_activity::{
+        from_log, TaskActivityEvidence, TaskActivityKind, TASK_ACTIVITY_TYPES,
+    };
+
+    impl cma_conversation_domain::task_activity::TaskActivityOwner for super::Agent {
+        fn agent_id(&self) -> &crate::AgentId {
+            &self.id
+        }
+
+        fn last_sequence(&self) -> u64 {
+            self.conversation.last_seq
+        }
+    }
+}
 mod task_status;
 pub use home_native::SandboxNativePool;
 mod home_recovery;
@@ -192,7 +230,17 @@ mod lifecycle_execution_support;
 mod lifecycle_service;
 mod lifecycle_service_access;
 mod limits;
-mod pending_approvals;
+mod pending_approvals {
+    use super::AgentLogEntry;
+    #[cfg(test)]
+    use super::AgentLogKind;
+
+    pub type PendingAgentApprovals =
+        cma_conversation_domain::pending_approvals::PendingAgentApprovals<AgentLogEntry>;
+
+    #[cfg(test)]
+    mod tests;
+}
 mod provision;
 mod queued_message;
 mod restored_connection;

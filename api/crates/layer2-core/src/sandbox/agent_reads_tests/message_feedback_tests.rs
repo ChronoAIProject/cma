@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::sandbox::message_feedback::{
-    FeedbackDetails, FeedbackReasonError, FeedbackReasonRequest, MessageFeedback,
+    feedback_time, FeedbackDetails, FeedbackReasonError, FeedbackReasonRequest, MessageFeedback,
     MessageFeedbackService, MessageFeedbackStore, MessageVote,
 };
 
@@ -36,7 +36,7 @@ impl MessageFeedbackStore for FeedbackStore {
         let current = rows
             .entry((owner.clone(), agent.clone(), sequence))
             .or_default();
-        *current = current.with_reasons(request)?;
+        *current = current.with_reasons(request, feedback_time()?)?;
         Ok(current.clone())
     }
     async fn list(
@@ -77,7 +77,7 @@ impl MessageFeedbackStore for FeedbackStore {
         let key = (owner.clone(), agent.clone(), sequence);
         let mut rows = self.0.lock().unwrap();
         let current = rows.entry(key).or_default();
-        *current = current.with_vote(vote)?;
+        *current = current.with_vote(vote, feedback_time()?)?;
         Ok(())
     }
 }

@@ -95,10 +95,28 @@ mod reply_preview;
 #[path = "boundary/agent_interface_capabilities.rs"]
 mod agent_interface_capabilities;
 
-#[path = "boundary/title_sanitize.rs"]
-mod title_sanitize;
 #[path = "boundary/title_edges.rs"]
 mod title_edges;
+#[path = "boundary/title_sanitize.rs"]
+mod title_sanitize;
 
 #[path = "boundary/task_template.rs"]
 mod task_template;
+
+#[path = "boundary/agent_environment.rs"]
+mod agent_environment;
+
+#[path = "boundary/suggestion_quality.rs"]
+mod suggestion_quality;
+
+#[path = "boundary/message_feedback.rs"]
+mod message_feedback;
+
+#[path = "boundary/agent_log.rs"]
+mod agent_log;
+
+#[path = "boundary/pending_approvals.rs"]
+mod pending_approvals;
+
+#[path = "boundary/task_activity.rs"]
+mod task_activity;

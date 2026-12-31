@@ -89,7 +89,7 @@ impl SuggestionGenerationService {
         let items = match generated {
             Ok(Ok(response)) => {
                 observation.usage = response.usage;
-                match super::quality::candidates(&response.output, &work.context) {
+                match super::candidates(&response.output, &work.context) {
                     Some(items) => items,
                     None => {
                         observation.failure = Some(SuggestionFailure::InvalidResponse);

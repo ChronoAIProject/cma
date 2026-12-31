@@ -285,10 +285,7 @@ pub struct AgentTitleGenerationRequest {
 }
 
 impl AgentTitleGenerationRequest {
-    pub fn new(
-        context: &AgentTitleGenerationContext,
-        transcript: &AgentTitleTranscript,
-    ) -> Self {
+    pub fn new(context: &AgentTitleGenerationContext, transcript: &AgentTitleTranscript) -> Self {
         Self {
             turn_sequence: transcript.turn_sequence(),
             model: context.model.clone(),

@@ -102,3 +102,24 @@ pub use title_sanitize::{
 };
 
 pub mod task_template;
+
+mod scalar_count;
+pub use scalar_count::bounded_scalar_count;
+
+pub mod agent_environment;
+
+pub mod suggestion_quality;
+
+pub mod message_feedback {
+    mod reasons;
+    pub use reasons::{
+        feedback_comment_fits, feedback_next_version, feedback_reason_step,
+        feedback_reasons_distinct, feedback_request_id_valid, same_feedback_reason,
+        FeedbackDetails, FeedbackReason, FeedbackReasonRefusal, FeedbackReasonRequest,
+        FeedbackReasonStep, FeedbackVersionExhausted, MessageVote,
+    };
+}
+
+pub mod agent_log_event;
+pub mod pending_approvals;
+pub mod task_activity;

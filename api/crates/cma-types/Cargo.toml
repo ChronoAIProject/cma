@@ -992,7 +992,7 @@ text = "Keep authority issuance and effect execution in the caller. A value or s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-access", "cma-api-rest", "cma-auth", "cma-conversation-types", "cma-documents", "cma-platform", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-api-rest", "cma-auth", "cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-platform", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

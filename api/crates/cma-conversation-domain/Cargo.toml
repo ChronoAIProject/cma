@@ -7,8 +7,12 @@ publish.workspace = true
 
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-types = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -217,6 +221,244 @@ items = [
     "task_template::task_template_kind",
     "task_template::task_template_message_fits",
     "task_template::task_template_schema",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count the Unicode scalars of public text up to a bound."
+items = [
+    "bounded_scalar_count",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Describe which environment features an Agent offers and identify its current runtime from the observed boot identity and generation."
+items = [
+    "agent_environment",
+    "agent_environment::AgentEnvironment",
+    "agent_environment::AgentEnvironment::access_revalidate_at",
+    "agent_environment::AgentEnvironment::agent_id",
+    "agent_environment::AgentEnvironment::browser",
+    "agent_environment::AgentEnvironment::control",
+    "agent_environment::AgentEnvironment::files",
+    "agent_environment::AgentEnvironment::incarnation",
+    "agent_environment::AgentEnvironment::operation_output",
+    "agent_environment::AgentEnvironment::policy_revision",
+    "agent_environment::AgentEnvironment::replay",
+    "agent_environment::AgentEnvironment::revalidate_at",
+    "agent_environment::AgentEnvironment::runtime_incarnation",
+    "agent_environment::BrowserFrame",
+    "agent_environment::BrowserObservation",
+    "agent_environment::BrowserObservationView",
+    "agent_environment::BrowserObservationView::agent_id",
+    "agent_environment::BrowserObservationView::observation",
+    "agent_environment::BrowserObservationView::runtime_incarnation",
+    "agent_environment::BrowserSelection",
+    "agent_environment::BrowserSelection::context_id",
+    "agent_environment::BrowserSelection::enabled",
+    "agent_environment::BrowserSelection::observer",
+    "agent_environment::BrowserSelection::release",
+    "agent_environment::BrowserSelection::runtime_incarnation",
+    "agent_environment::BrowserState",
+    "agent_environment::EnvironmentAvailability",
+    "agent_environment::EnvironmentAvailability::Available",
+    "agent_environment::EnvironmentAvailability::Forbidden",
+    "agent_environment::EnvironmentAvailability::NotEnabled",
+    "agent_environment::EnvironmentAvailability::TemporarilyUnavailable",
+    "agent_environment::EnvironmentAvailability::Unsupported",
+    "agent_environment::EnvironmentDigestInput",
+    "agent_environment::EnvironmentDigestInput::agent",
+    "agent_environment::EnvironmentDigestInput::boot",
+    "agent_environment::EnvironmentDigestInput::generation",
+    "agent_environment::EnvironmentDigestInput::prefix",
+    "agent_environment::EnvironmentDigestInput::separator",
+    "agent_environment::EnvironmentFeature",
+    "agent_environment::EnvironmentFeature::history",
+    "agent_environment::EnvironmentFeature::reason",
+    "agent_environment::EnvironmentFeature::scope",
+    "agent_environment::EnvironmentFeature::state",
+    "agent_environment::EnvironmentFeature::unsupported",
+    "agent_environment::EnvironmentFeature::writable",
+    "agent_environment::EnvironmentRuntime",
+    "agent_environment::EnvironmentRuntime::environment_runtime",
+    "agent_environment::FeatureDecision",
+    "agent_environment::FeatureDecision::reason",
+    "agent_environment::FeatureDecision::scope",
+    "agent_environment::FeatureDecision::visibility",
+    "agent_environment::FeatureDecision::writable",
+    "agent_environment::FeatureVisibility",
+    "agent_environment::FeatureVisibility::Available",
+    "agent_environment::FeatureVisibility::Forbidden",
+    "agent_environment::FeatureVisibility::Unsupported",
+    "agent_environment::RuntimeIncarnationFields",
+    "agent_environment::RuntimeIncarnationFields::boot",
+    "agent_environment::RuntimeIncarnationFields::generation",
+    "agent_environment::environment_digest_input",
+    "agent_environment::history_feature",
+    "agent_environment::unsupported_feature",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which generated follow-up suggestions are grounded, well formed and new."
+items = [
+    "suggestion_quality",
+    "suggestion_quality::SuggestionClaims",
+    "suggestion_quality::SuggestionClaims::generic",
+    "suggestion_quality::SuggestionClaims::personal",
+    "suggestion_quality::SuggestionClaims::resource",
+    "suggestion_quality::SuggestionClaims::several",
+    "suggestion_quality::SuggestionClaims::unsupported_number",
+    "suggestion_quality::candidates",
+    "suggestion_quality::suggestion_admitted",
+    "suggestion_quality::suggestion_asks_several",
+    "suggestion_quality::suggestion_count_fits",
+    "suggestion_quality::suggestion_evidence_fits",
+    "suggestion_quality::suggestion_is_new",
+    "suggestion_quality::suggestion_output_fits",
+    "suggestion_quality::suggestion_text_shape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how a vote or a reason request changes the stored feedback on one message."
+items = [
+    "message_feedback",
+    "message_feedback::FeedbackDetails",
+    "message_feedback::FeedbackDetails::comment",
+    "message_feedback::FeedbackDetails::last_request",
+    "message_feedback::FeedbackDetails::reasons",
+    "message_feedback::FeedbackDetails::updated_at",
+    "message_feedback::FeedbackDetails::version",
+    "message_feedback::FeedbackDetails::vote",
+    "message_feedback::FeedbackDetails::with_reasons",
+    "message_feedback::FeedbackDetails::with_vote",
+    "message_feedback::FeedbackReason",
+    "message_feedback::FeedbackReason::Inaccurate",
+    "message_feedback::FeedbackReason::Incomplete",
+    "message_feedback::FeedbackReason::Other",
+    "message_feedback::FeedbackReason::Unanswered",
+    "message_feedback::FeedbackReason::Unclear",
+    "message_feedback::FeedbackReason::UnusableSteps",
+    "message_feedback::FeedbackReasonRefusal",
+    "message_feedback::FeedbackReasonRefusal::Conflict",
+    "message_feedback::FeedbackReasonRefusal::Exhausted",
+    "message_feedback::FeedbackReasonRefusal::Exhausted::0",
+    "message_feedback::FeedbackReasonRefusal::Invalid",
+    "message_feedback::FeedbackReasonRequest",
+    "message_feedback::FeedbackReasonRequest::comment",
+    "message_feedback::FeedbackReasonRequest::expected_version",
+    "message_feedback::FeedbackReasonRequest::reasons",
+    "message_feedback::FeedbackReasonRequest::request_id",
+    "message_feedback::FeedbackReasonStep",
+    "message_feedback::FeedbackReasonStep::Conflict",
+    "message_feedback::FeedbackReasonStep::Exhausted",
+    "message_feedback::FeedbackReasonStep::Replay",
+    "message_feedback::FeedbackReasonStep::Save",
+    "message_feedback::FeedbackReasonStep::Save::0",
+    "message_feedback::FeedbackVersionExhausted",
+    "message_feedback::MessageVote",
+    "message_feedback::MessageVote::Down",
+    "message_feedback::MessageVote::Up",
+    "message_feedback::feedback_comment_fits",
+    "message_feedback::feedback_next_version",
+    "message_feedback::feedback_reason_step",
+    "message_feedback::feedback_reasons_distinct",
+    "message_feedback::feedback_request_id_valid",
+    "message_feedback::same_feedback_reason",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the committed log facts that conversation rules read."
+items = [
+    "agent_log_event",
+    "agent_log_event::AgentLogEvent",
+    "agent_log_event::AgentLogEvent::AgentMessage",
+    "agent_log_event::AgentLogEvent::ApprovalRequested",
+    "agent_log_event::AgentLogEvent::ApprovalRequested::approval_id",
+    "agent_log_event::AgentLogEvent::ApprovalResolved",
+    "agent_log_event::AgentLogEvent::ApprovalResolved::approval_id",
+    "agent_log_event::AgentLogEvent::ConversationGap",
+    "agent_log_event::AgentLogEvent::Deleted",
+    "agent_log_event::AgentLogEvent::Other",
+    "agent_log_event::AgentLogEvent::OwnerMessage",
+    "agent_log_event::AgentLogEvent::Stopped",
+    "agent_log_event::AgentLogEvent::ToolCallStarted",
+    "agent_log_event::AgentLogEvent::ToolCallUpdated",
+    "agent_log_event::AgentLogEvent::ToolOutputReported",
+    "agent_log_event::AgentLogEvent::TurnCompleted",
+    "agent_log_event::AgentLogEvent::TurnCompleted::turn_sequence",
+    "agent_log_event::AgentLogEvent::TurnFailed",
+    "agent_log_event::AgentLogEvent::TurnFailed::turn_sequence",
+    "agent_log_event::AgentLogEvent::TurnInterrupted",
+    "agent_log_event::AgentLogEvent::TurnInterrupted::turn_sequence",
+    "agent_log_event::AgentLogEvent::TurnStarted",
+    "agent_log_event::AgentLogEvent::TurnStarted::turn_sequence",
+    "agent_log_event::AgentLogRecord",
+    "agent_log_event::AgentLogRecord::agent_id",
+    "agent_log_event::AgentLogRecord::appended_at",
+    "agent_log_event::AgentLogRecord::event",
+    "agent_log_event::AgentLogRecord::sequence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reconstruct the approvals that still wait from an ordered, committed log."
+items = [
+    "pending_approvals",
+    "pending_approvals::PendingAgentApprovals",
+    "pending_approvals::PendingAgentApprovals::from_reset_suffix",
+    "pending_approvals::PendingAgentApprovals::into_entries",
+    "pending_approvals::PendingAgentApprovals::observe",
+    "pending_approvals::PendingApprovalChange",
+    "pending_approvals::PendingApprovalChange::Keep",
+    "pending_approvals::PendingApprovalChange::Request",
+    "pending_approvals::PendingApprovalChange::Request::0",
+    "pending_approvals::PendingApprovalChange::Reset",
+    "pending_approvals::PendingApprovalChange::Resolve",
+    "pending_approvals::PendingApprovalChange::Resolve::0",
+    "pending_approvals::no_pending_approvals",
+    "pending_approvals::pending_approval_change",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Date the latest task activity from complete, committed evidence."
+items = [
+    "task_activity",
+    "task_activity::TASK_ACTIVITY_TYPES",
+    "task_activity::TaskActivityEvent",
+    "task_activity::TaskActivityEvent::Gap",
+    "task_activity::TaskActivityEvent::Step",
+    "task_activity::TaskActivityEvent::TurnFinished",
+    "task_activity::TaskActivityEvent::TurnStarted",
+    "task_activity::TaskActivityEvent::Unlisted",
+    "task_activity::TaskActivityEvidence",
+    "task_activity::TaskActivityEvidence::agent_id",
+    "task_activity::TaskActivityEvidence::appended_at",
+    "task_activity::TaskActivityEvidence::from_entry",
+    "task_activity::TaskActivityEvidence::kind",
+    "task_activity::TaskActivityEvidence::seq",
+    "task_activity::TaskActivityEvidence::timestamp",
+    "task_activity::TaskActivityEvidence::valid_for",
+    "task_activity::TaskActivityFacts",
+    "task_activity::TaskActivityFacts::event",
+    "task_activity::TaskActivityFacts::sequence",
+    "task_activity::TaskActivityFacts::turn_sequence",
+    "task_activity::TaskActivityFacts::valid",
+    "task_activity::TaskActivityKind",
+    "task_activity::TaskActivityKind::event_type",
+    "task_activity::TaskActivityKind::turn_sequence",
+    "task_activity::TaskActivityOwner",
+    "task_activity::TaskActivityOwner::agent_id",
+    "task_activity::TaskActivityOwner::last_sequence",
+    "task_activity::from_log",
+    "task_activity::is_task_activity",
+    "task_activity::recorded_task_event",
+    "task_activity::task_activity_counts",
+    "task_activity::task_activity_event",
+    "task_activity::task_evidence_valid",
 ]
 
 [[package.metadata.cma.does_not]]

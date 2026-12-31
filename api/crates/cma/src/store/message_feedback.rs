@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::message_feedback::{
-    FeedbackDetails, FeedbackReasonError, FeedbackReasonRequest, MessageFeedback,
+    feedback_time, FeedbackDetails, FeedbackReasonError, FeedbackReasonRequest, MessageFeedback,
     MessageFeedbackStore, MessageVote,
 };
 use layer2_core::sandbox::task_experience::{TaskExperiencePolicy, TaskExperienceWriter};
@@ -172,7 +172,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .as_ref()
             .map(|row| row.details.clone())
             .unwrap_or_default();
-        let next = current.with_reasons(request)?;
+        let next = current.with_reasons(request, feedback_time()?)?;
         // Exact accepted requests remain replayable after admission closes.
         if next == current {
             return Ok(current);
@@ -190,7 +190,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             return Ok(next);
         }
         let current = self.get(owner, agent, sequence).await?;
-        if current.with_reasons(request)? == current {
+        if current.with_reasons(request, feedback_time()?)? == current {
             return Ok(current);
         }
         Err(FeedbackReasonError::Conflict)
@@ -246,7 +246,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
                 .as_ref()
                 .map(|row| row.details.clone())
                 .unwrap_or_default();
-            let next = current.with_vote(vote)?;
+            let next = current.with_vote(vote, feedback_time()?)?;
             // The predecessor cannot read a null vote. Closing admission must
             // neither create that shape nor delete/downgrade a retained row.
             if current != next

@@ -3,20 +3,47 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, Caller, SubjectId};
 
 use super::{AgentReadError, AgentReadService};
 
-mod reasons;
-pub use reasons::{FeedbackDetails, FeedbackReason, FeedbackReasonError, FeedbackReasonRequest};
+pub use cma_conversation_domain::message_feedback::{
+    FeedbackDetails, FeedbackReason, FeedbackReasonRequest, MessageVote,
+};
+use cma_conversation_domain::message_feedback::{FeedbackReasonRefusal, FeedbackVersionExhausted};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MessageVote {
-    Up,
-    Down,
+#[derive(Debug, thiserror::Error)]
+pub enum FeedbackReasonError {
+    #[error(transparent)]
+    Read(#[from] AgentReadError),
+    #[error("feedback changed; read the current vote before saving reasons")]
+    Conflict,
+    #[error("feedback reasons are invalid")]
+    Invalid,
+}
+
+impl From<FeedbackVersionExhausted> for AgentReadError {
+    fn from(error: FeedbackVersionExhausted) -> Self {
+        Self::Corrupt(error.to_string())
+    }
+}
+
+impl From<FeedbackReasonRefusal> for FeedbackReasonError {
+    fn from(refusal: FeedbackReasonRefusal) -> Self {
+        match refusal {
+            FeedbackReasonRefusal::Conflict => Self::Conflict,
+            FeedbackReasonRefusal::Invalid => Self::Invalid,
+            FeedbackReasonRefusal::Exhausted(error) => Self::Read(error.into()),
+        }
+    }
+}
+
+/// Read the time that a changed vote or saved reasons record.
+pub fn feedback_time() -> Result<String, AgentReadError> {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| AgentReadError::Unavailable("feedback clock unavailable".into()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

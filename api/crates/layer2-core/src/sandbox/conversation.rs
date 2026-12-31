@@ -1,8 +1,9 @@
+use cma_conversation_domain::agent_log_event::{AgentLogEvent, AgentLogRecord};
 use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
 
-use super::AgentLogEntry;
+use super::{AgentLogEntry, AgentLogKind};
 
 pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
 
@@ -48,6 +49,52 @@ impl AgentMessageAssembly {
 pub struct AgentUpdateOutcome {
     pub appended: Vec<AgentLogEntry>,
     pub turn_closed: bool,
+}
+
+impl AgentLogRecord for AgentLogEntry {
+    fn agent_id(&self) -> &AgentId {
+        &self.agent_id
+    }
+
+    fn sequence(&self) -> u64 {
+        self.seq
+    }
+
+    fn appended_at(&self) -> &str {
+        &self.appended_at
+    }
+
+    fn event(&self) -> AgentLogEvent<'_> {
+        match &self.kind {
+            AgentLogKind::OwnerMessage { .. } => AgentLogEvent::OwnerMessage,
+            AgentLogKind::AgentMessage { .. } => AgentLogEvent::AgentMessage,
+            AgentLogKind::TurnStarted { turn_sequence, .. } => AgentLogEvent::TurnStarted {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::TurnCompleted { turn_sequence } => AgentLogEvent::TurnCompleted {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::TurnFailed { turn_sequence, .. } => AgentLogEvent::TurnFailed {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::TurnInterrupted { turn_sequence } => AgentLogEvent::TurnInterrupted {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::ApprovalRequested { approval_id, .. } => {
+                AgentLogEvent::ApprovalRequested { approval_id }
+            }
+            AgentLogKind::ApprovalResolved { approval_id, .. } => {
+                AgentLogEvent::ApprovalResolved { approval_id }
+            }
+            AgentLogKind::ToolCallStarted { .. } => AgentLogEvent::ToolCallStarted,
+            AgentLogKind::ToolCallUpdated { .. } => AgentLogEvent::ToolCallUpdated,
+            AgentLogKind::ToolOutputReported { .. } => AgentLogEvent::ToolOutputReported,
+            AgentLogKind::ConversationGap { .. } => AgentLogEvent::ConversationGap,
+            AgentLogKind::Stopped { .. } => AgentLogEvent::Stopped,
+            AgentLogKind::Deleted => AgentLogEvent::Deleted,
+            _ => AgentLogEvent::Other,
+        }
+    }
 }
 
 impl AgentLogEntry {
