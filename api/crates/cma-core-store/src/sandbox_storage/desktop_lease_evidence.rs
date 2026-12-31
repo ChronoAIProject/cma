@@ -23,7 +23,7 @@ pub const LEGACY_V1_FIELD_COUNT: usize = rules::LEGACY_V1_FIELD_COUNT as usize;
 pub use rules::{MAX_LEASE_ROWS, MAX_SESSION_ID_BYTES};
 
 impl CoreStore {
-    // formal: core — Clear the caller's evidence only when the lease read returned no refusal. | MongoDB cursor | Forward the existing refusal observation. | rules::desktop_lease_clear
+    // formal: core — Clear the caller's evidence only when the lease read returned no refusal. | MongoDB cursor | Forward the existing refusal observation. | sandbox_storage::desktop_lease_evidence::rules::desktop_lease_clear
     pub async fn desktop_leases_clear(
         &self,
         sandbox: &SandboxId,

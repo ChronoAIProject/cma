@@ -21,13 +21,13 @@ pub fn legacy_field_count(count: usize) -> bool {
 }
 
 /// The close path qualifies the original identity without reading a timestamp.
-// formal: core — Pass the exact target and an already satisfied clock requirement. | legacy_target_and_time
+// formal: core — Pass the exact target and an already satisfied clock requirement. | sandbox_storage::legacy_sessions::rules::legacy_target_and_time
 pub fn valid_legacy_target(target: LegacySessionTarget<'_>) -> bool {
     legacy_target_and_time(target, || Some(()))
 }
 
 /// Request validation and observation reads also qualify the decoded timestamp.
-// formal: core — Pass the original target and timestamp decoder to the shared rule. | legacy_target_and_time
+// formal: core — Pass the original target and timestamp decoder to the shared rule. | sandbox_storage::legacy_sessions::rules::legacy_target_and_time
 pub fn valid_legacy_timed_target(
     target: LegacySessionTarget<'_>,
     time: impl FnOnce() -> Option<u64>,

@@ -191,7 +191,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | rules::exclusive_epoch_bson
+// formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | sandbox_storage::exclusive_sessions::rules::exclusive_epoch_bson
 pub fn exact(authority: &DesktopOwnership) -> Document {
     doc! {
         "_id": &authority.session_id, "sandbox_id": &authority.sandbox_id,
@@ -200,7 +200,7 @@ pub fn exact(authority: &DesktopOwnership) -> Document {
     }
 }
 
-// formal: core — Clamp the original milliseconds before the existing time formatter. | SystemTime formatting | Use the checked epoch floor. | rules::exclusive_stamp_millis
+// formal: core — Clamp the original milliseconds before the existing time formatter. | SystemTime formatting | Use the checked epoch floor. | sandbox_storage::exclusive_sessions::rules::exclusive_stamp_millis
 pub fn stamp(millis: i64) -> String {
     layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_millis(exclusive_stamp_millis(millis)))
 }

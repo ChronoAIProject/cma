@@ -17,7 +17,7 @@ use rules::{
 };
 
 impl CoreStore {
-    // formal: core — Validate the lease, fence the parent and preserve the insert error. | MongoDB and RFC 3339 | Map a duplicate key to Conflict and retain the original text for other errors. | rules::valid_legacy_timed_target, rules::legacy_session_write, cma_kit_mongo::transactions::is_duplicate_key
+    // formal: core — Validate the lease, fence the parent and preserve the insert error. | MongoDB and RFC 3339 | Map a duplicate key to Conflict and retain the original text for other errors. | sandbox_storage::legacy_sessions::rules::legacy_target_and_time
     pub async fn open_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -45,7 +45,7 @@ impl CoreStore {
             })
     }
 
-    // formal: core — Renew the exact retained lease before fencing its parent. | MongoDB and RFC 3339 | Preserve target validation and require one matched renewal. | rules::valid_legacy_timed_target, rules::legacy_session_write
+    // formal: core — Renew the exact retained lease before fencing its parent. | MongoDB and RFC 3339 | Preserve target validation and require one matched renewal. | sandbox_storage::legacy_sessions::rules::legacy_session_write
     pub async fn renew_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -79,7 +79,7 @@ impl CoreStore {
         self.fence_active_sandbox(sandbox_id, work_query).await
     }
 
-    // formal: core — Close the exact lease and fence its parent on a single deletion. | MongoDB | Require the original target and preserve the delete acknowledgement check. | rules::valid_legacy_target, rules::legacy_session_write
+    // formal: core — Close the exact lease and fence its parent on a single deletion. | MongoDB | Require the original target and preserve the delete acknowledgement check. | sandbox_storage::legacy_sessions::rules::legacy_session_write
     pub async fn close_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -107,7 +107,7 @@ impl CoreStore {
         Ok(())
     }
 
-    // formal: core — Qualify the exact observation before reading any live lease. | MongoDB and RFC 3339 | Use the original timestamp and requested Sandbox ID. | rules::valid_legacy_timed_target
+    // formal: core — Qualify the exact observation before reading any live lease. | MongoDB and RFC 3339 | Use the original timestamp and requested Sandbox ID. | sandbox_storage::legacy_sessions::rules::legacy_target_and_time
     pub async fn has_open_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -130,7 +130,7 @@ impl CoreStore {
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
 
-    // formal: core — Fence an Active Sandbox only on one acknowledged match. | MongoDB | Apply the exact acknowledgement rule. | rules::legacy_session_write
+    // formal: core — Fence an Active Sandbox only on one acknowledged match. | MongoDB | Apply the exact acknowledgement rule. | sandbox_storage::legacy_sessions::rules::legacy_session_write
     async fn fence_active_sandbox(
         &self,
         sandbox_id: &SandboxId,
@@ -155,7 +155,7 @@ impl CoreStore {
 }
 
 /// Only the exact unversioned shape written by #1341 is a known v1 lease.
-// formal: core — Require the exact unversioned field count, then validate the observed legacy lease. | BSON Document | Decode the three original string fields and use their original validator. | rules::legacy_field_count, rules::valid_legacy_timed_target
+// formal: core — Require the exact unversioned field count, then validate the observed legacy lease. | BSON Document | Decode the three original string fields and use their original validator. | sandbox_storage::legacy_sessions::rules::legacy_field_count
 pub fn is_legacy_v1(document: &Document) -> bool {
     if !legacy_field_count(document.len()) {
         return false;
@@ -182,7 +182,7 @@ pub fn expiry_index() -> IndexModel {
         .build()
 }
 
-// formal: core — Require the original bounded lease identity and a decoded timestamp. | RFC 3339 | Preserve the original request error and decode only after identity validation. | rules::valid_legacy_timed_target
+// formal: core — Require the original bounded lease identity and a decoded timestamp. | RFC 3339 | Preserve the original request error and decode only after identity validation. | sandbox_storage::legacy_sessions::rules::legacy_target_and_time
 fn validate(
     sandbox_id: &SandboxId,
     session_id: &str,
