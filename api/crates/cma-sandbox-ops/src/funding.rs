@@ -72,7 +72,7 @@ pub trait SandboxFundingAdapter: Send + Sync {
 pub struct NoopFundingAdapter;
 #[async_trait]
 impl SandboxFundingAdapter for NoopFundingAdapter {
-    // formal: blocked — Async trait future projection returns the fixed unbilled result | disabled_adapter_makes_no_external_calls
+    // formal: blocked — Async trait future projection returns the fixed unbilled result | funding_ports::disabled_adapter_makes_no_external_calls
     async fn ensure_coverage(
         &self,
         _: &Sandbox,
@@ -80,11 +80,11 @@ impl SandboxFundingAdapter for NoopFundingAdapter {
     ) -> Result<Option<u64>, FundingError> {
         Ok(None)
     }
-    // formal: blocked — Async trait future projection returns success without an effect | disabled_adapter_makes_no_external_calls
+    // formal: blocked — Async trait future projection returns success without an effect | funding_ports::disabled_adapter_makes_no_external_calls
     async fn settle(&self, _: &Sandbox, _: SystemTime) -> Result<(), FundingError> {
         Ok(())
     }
-    // formal: blocked — Async trait future projection returns zero reconciled rows | disabled_adapter_makes_no_external_calls
+    // formal: blocked — Async trait future projection returns zero reconciled rows | funding_ports::disabled_adapter_makes_no_external_calls
     async fn renew_due(&self, _: SystemTime) -> Result<usize, FundingError> {
         Ok(0)
     }
@@ -96,7 +96,7 @@ pub struct ProviderFundingAdapter {
     control: Arc<dyn FundingControl>,
 }
 impl ProviderFundingAdapter {
-    // formal: blocked — Arc allocation retains the supplied funding ports | reserve_is_durable_idempotent_and_renews_only_at_boundary
+    // formal: blocked — Arc allocation retains the supplied funding ports | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
     pub fn new(
         provider: Arc<dyn FundingProvider>,
         state: Arc<dyn FundingStateStore>,
@@ -109,7 +109,7 @@ impl ProviderFundingAdapter {
         })
     }
 
-    // formal: blocked — Async durable retry metadata save and pause dispatch under the retained runtime scope | old_reservation_recovery_failure_cannot_pause_a_replacement_runtime
+    // formal: blocked — Async durable retry metadata save and pause dispatch under the retained runtime scope | funding_ports::old_reservation_recovery_failure_cannot_pause_a_replacement_runtime
     async fn failure(
         &self,
         sandbox: &Sandbox,
@@ -144,7 +144,7 @@ impl ProviderFundingAdapter {
     }
 
     /// Reconcile a snapshot selected by the funding state store under its save fence.
-    // formal: blocked — Async state recovery, checkpoint, evidence and renewal scheduling with legacy Sandbox allocation | evidence_failure_does_not_discard_newly_confirmed_coverage
+    // formal: blocked — Async state recovery, checkpoint, evidence and renewal scheduling with legacy Sandbox allocation | funding_ports::evidence_failure_does_not_discard_newly_confirmed_coverage
     pub async fn reconcile(
         &self,
         mut state: SandboxBillingState,
@@ -233,7 +233,7 @@ impl ProviderFundingAdapter {
 
 #[async_trait]
 impl SandboxFundingAdapter for ProviderFundingAdapter {
-    // formal: blocked — Async intent persistence, exact provider request recovery, fresh clock sample and deadline effect use the proved admission and coverage rules | reserve_is_durable_idempotent_and_renews_only_at_boundary
+    // formal: blocked — Async intent persistence, exact provider request recovery, fresh clock sample and deadline effect use the proved admission and coverage rules | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
     async fn ensure_coverage(
         &self,
         sandbox: &Sandbox,
@@ -312,7 +312,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         Ok(Some(receipt.covered_until))
     }
 
-    // formal: blocked — Async compare-and-swap save of stopped metadata after exact completion qualification | stale_stop_callback_cannot_mark_new_generation_funding_stopped
+    // formal: blocked — Async compare-and-swap save of stopped metadata after exact completion qualification | funding_ports::stale_stop_callback_cannot_mark_new_generation_funding_stopped
     async fn settle(&self, sandbox: &Sandbox, now: SystemTime) -> Result<(), FundingError> {
         if let Some(mut state) = self.state.load(&sandbox.id).await? {
             if !runtime_scope::completion_applies(&state, sandbox)? {
@@ -328,7 +328,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         Ok(())
     }
 
-    // formal: blocked — Async bounded stream polls reconciliations and counts successful results | non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
+    // formal: blocked — Async bounded stream polls reconciliations and counts successful results | funding_ports::non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
     async fn renew_due(&self, now: SystemTime) -> Result<usize, FundingError> {
         use futures_util::{stream, StreamExt};
         let states = self.state.due(seconds(now)).await?;
@@ -355,7 +355,7 @@ impl FundingRenewalWorker {
     pub fn new(adapter: Arc<dyn SandboxFundingAdapter>) -> Self {
         Self { adapter }
     }
-    // formal: blocked — Tokio interval and shutdown-select ordering around asynchronous funding reconciliation | funding_sweep_shutdown_cancels_pending_wait_without_an_extra_tick
+    // formal: blocked — Tokio interval and shutdown-select ordering around asynchronous funding reconciliation | funding_ports::funding_sweep_shutdown_cancels_pending_wait_without_an_extra_tick
     pub fn spawn(
         self,
         mut stop: tokio::sync::watch::Receiver<bool>,

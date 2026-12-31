@@ -2110,6 +2110,9 @@ fn public_retained_journal_requires_the_exact_home() {
 #[path = "boundary/funding_contracts.rs"]
 mod funding_contracts;
 
+#[path = "boundary/funding_ports.rs"]
+mod funding_ports;
+
 #[path = "boundary/operation_contracts.rs"]
 mod operation_contracts;
 
@@ -2121,6 +2124,12 @@ mod funding_reconciliation;
 
 #[path = "boundary/review_boundary.rs"]
 mod review_boundary;
+
+#[path = "boundary/worker_diagnostics.rs"]
+mod worker_diagnostics;
+
+#[path = "boundary/reconciliation_boundary.rs"]
+mod reconciliation_boundary;
 
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;

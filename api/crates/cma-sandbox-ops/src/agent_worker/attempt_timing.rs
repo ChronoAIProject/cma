@@ -39,7 +39,7 @@ impl AttemptTiming {
         clippy::new_without_default,
         reason = "Explicit construction starts the measured operation clock"
     )]
-    // formal: blocked — Clock sample and fixed attempt initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    // formal: blocked — Clock sample and fixed attempt initialization | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
@@ -59,7 +59,7 @@ impl AttemptTiming {
         }
     }
 
-    // formal: blocked — Capture elapsed time before new claim clock sample | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    // formal: blocked — Capture elapsed time before new claim clock sample | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
     pub fn start_claim(&mut self) -> Instant {
         self.preclaim_ms = Some(elapsed_ms(self.started));
         Instant::now()
@@ -74,7 +74,7 @@ impl AttemptTiming {
         result
     }
 
-    // formal: blocked — Atomic correlation, Instant and tracing of measured and unmeasured time | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    // formal: blocked — Atomic correlation, Instant and tracing of measured and unmeasured time | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
     pub fn emit(&self, attempt: &LifecycleAttempt, ok: bool) {
         let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
         let total_ms = elapsed_ms(self.started);
@@ -121,7 +121,7 @@ impl ScheduledTiming {
         clippy::new_without_default,
         reason = "Explicit construction starts the measured operation clock"
     )]
-    // formal: blocked — Clock sample and fixed scheduled lifecycle initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+    // formal: blocked — Clock sample and fixed scheduled lifecycle initialization | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
@@ -172,7 +172,7 @@ impl ScheduledTiming {
     }
 }
 
-// formal: blocked — Tokio Instant and Duration millisecond conversion with u64 saturation | hint_capture_time_is_in_the_attempt_total_and_outside_execution
+// formal: blocked — Tokio Instant and Duration millisecond conversion with u64 saturation | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
 pub fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }

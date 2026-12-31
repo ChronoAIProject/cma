@@ -9,35 +9,6 @@ use fixture::sandbox;
 use support::*;
 
 #[tokio::test]
-async fn reserve_is_durable_idempotent_and_renews_only_at_boundary() {
-    let h = Harness::new();
-    assert_eq!(h.fund(100).await.unwrap(), Some(400));
-    let first = h.saved().await;
-    assert_eq!(
-        uuid::Uuid::parse_str(&first.operation_id)
-            .unwrap()
-            .get_version_num(),
-        4
-    );
-    assert_eq!(
-        first.quote.as_ref().unwrap().maximum_allocation,
-        maximum_allocation(&h.sandbox)
-    );
-    assert_eq!(h.fund(369).await.unwrap(), Some(400));
-    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
-    assert_eq!(h.fund(370).await.unwrap(), Some(700));
-    let requests = h.provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].operation_id, requests[1].operation_id);
-    assert_eq!(requests[0].quote_id, requests[1].quote_id);
-    assert_eq!(
-        requests[1].previous_window_id,
-        Some(first.current.unwrap().window_id)
-    );
-    assert_ne!(requests[0].request_id, requests[1].request_id);
-    assert_eq!(*h.control.deadlines.lock().unwrap(), vec![400, 400, 700]);
-}
-#[tokio::test]
 async fn lost_reservation_recovers_after_restart_without_another_charge() {
     let h = Harness::new();
     h.provider.lose_reserve.store(true, Ordering::SeqCst);
@@ -55,23 +26,6 @@ async fn lost_reservation_recovers_after_restart_without_another_charge() {
     assert!(h.saved().await.pending.is_none());
     assert_eq!(h.provider.requests.lock().unwrap().as_slice(), &[pending]);
     assert_eq!(h.control.pauses.lock().unwrap().len(), 1);
-}
-#[tokio::test]
-async fn absent_receipt_replays_exact_request_and_transport_failure_does_not() {
-    let h = Harness::new();
-    *h.provider.fail_reserve.lock().unwrap() = Some(transient());
-    assert!(h.fund(100).await.is_err());
-    let request = h.saved().await.pending.unwrap();
-    h.provider.fail_recover.store(true, Ordering::SeqCst);
-    assert!(h.fund(110).await.is_err());
-    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
-    h.provider.fail_recover.store(false, Ordering::SeqCst);
-    *h.provider.fail_reserve.lock().unwrap() = None;
-    h.fund(130).await.unwrap();
-    assert_eq!(
-        h.provider.requests.lock().unwrap().as_slice(),
-        &[request.clone(), request]
-    );
 }
 #[tokio::test]
 async fn no_receipt_no_deadline_and_retry_after_is_durable() {
@@ -171,19 +125,6 @@ async fn stale_replica_cannot_overwrite_newer_funding_state() {
     assert_eq!(h.state.save(&mut stale).await, Err(FundingError::Conflict));
     assert!(h.saved().await.stopped);
 }
-#[tokio::test]
-async fn disabled_adapter_makes_no_external_calls() {
-    let h = Harness::new();
-    let adapter = NoopFundingAdapter;
-    assert_eq!(
-        adapter.ensure_coverage(&h.sandbox, at(100)).await.unwrap(),
-        None
-    );
-    adapter.settle(&h.sandbox, at(101)).await.unwrap();
-    assert_eq!(adapter.renew_due(at(400)).await.unwrap(), 0);
-    assert!(h.state.values.lock().unwrap().is_empty());
-    assert!(h.provider.requests.lock().unwrap().is_empty());
-}
 
 #[tokio::test(start_paused = true)]
 async fn funding_sweep_shutdown_cancels_pending_wait_without_an_extra_tick() {
@@ -219,4 +160,10 @@ async fn excluded_adapter_uses_ordinary_unbilled_lifecycle() {
     );
     adapter.settle(&sandbox, at(101)).await.unwrap();
     assert_eq!(adapter.renew_due(at(400)).await.unwrap(), 0);
+}
+
+fn excluded_funding() -> Arc<dyn SandboxFundingAdapter> {
+    let h = Harness::new();
+    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
+    h.adapter
 }

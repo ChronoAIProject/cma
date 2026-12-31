@@ -1,7 +1,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
-    // formal: blocked — Ordered durable history scan, freeze, provider acknowledgement and cursor save across async effects | evidence_is_frozen_before_send_and_cursor_survives_restart
+    // formal: blocked — Ordered durable history scan, freeze, provider acknowledgement and cursor save across async effects | funding_ports::evidence_is_frozen_before_send_and_cursor_survives_restart
     pub(super) async fn emit_evidence(
         &self,
         state: &mut SandboxBillingState,
@@ -89,7 +89,7 @@ impl ProviderFundingAdapter {
     }
 }
 
-// formal: blocked — Legacy UsageEvent arithmetic and identity validation plus Vec and revision traversal; per-interval admission and exact cutoff are proved | malformed_evidence_and_receipts_are_rejected_without_send
+// formal: blocked — Legacy UsageEvent arithmetic and identity validation plus Vec and revision traversal; per-interval admission and exact cutoff are proved | funding_ports::malformed_evidence_and_receipts_are_rejected_without_send
 pub(super) fn intervals(
     events: &[UsageEvent],
     after: u64,

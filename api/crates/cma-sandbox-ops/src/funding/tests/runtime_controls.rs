@@ -18,34 +18,6 @@ async fn retained_coverage_cannot_install_a_deadline_on_a_replacement_runtime() 
 }
 
 #[tokio::test]
-async fn old_reservation_recovery_failure_cannot_pause_a_replacement_runtime() {
-    let h = Harness::new();
-    h.provider.lose_reserve.store(true, Ordering::SeqCst);
-    assert!(h.fund(100).await.is_err());
-    let pending = h.saved().await.pending.unwrap();
-    *h.state.sandbox.lock().unwrap() = Some(replacement(&h.sandbox));
-    h.control.pauses.lock().unwrap().clear();
-    h.provider.fail_recover.store(true, Ordering::SeqCst);
-
-    assert_eq!(h.adapter.renew_due(at(110)).await.unwrap(), 0);
-
-    assert!(h.control.pauses.lock().unwrap().is_empty());
-    assert!(h.control.deadlines.lock().unwrap().is_empty());
-    let failed = h.saved().await;
-    assert_eq!(failed.pending.as_ref(), Some(&pending));
-    assert!(failed.retry_at > 110 && failed.last_error.is_some());
-    h.provider.fail_recover.store(false, Ordering::SeqCst);
-    assert_eq!(h.adapter.renew_due(at(failed.retry_at)).await.unwrap(), 1);
-    assert!(h.saved().await.pending.is_none());
-    assert_eq!(
-        h.saved().await.current.unwrap().request_id,
-        pending.request_id
-    );
-    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
-    assert!(h.control.deadlines.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn stale_stop_callback_cannot_mark_new_generation_funding_stopped() {
     let mut h = Harness::new();
     h.fund(100).await.unwrap();

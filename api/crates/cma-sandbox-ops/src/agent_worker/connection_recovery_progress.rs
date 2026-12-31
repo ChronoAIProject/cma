@@ -26,7 +26,7 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
             .is_some_and(|candidate| candidate.recovery_eligible)
 }
 
-// formal: blocked — Project the model, enum tags and optional prompt from the legacy settings record | same_settings_replay_rule
+// formal: blocked — Project the model, enum tags and optional prompt from the legacy settings record | skill_cases::settings_recovery_refuses_a_changed_pending_operation
 fn setting_fields(settings: &AgentSettings) -> [Option<&str>; 4] {
     use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
 
@@ -55,7 +55,7 @@ fn setting_fields(settings: &AgentSettings) -> [Option<&str>; 4] {
     ]
 }
 
-// formal: blocked — Project the complete legacy UpdateSettings record and its delivery tag into the replay rule | same_settings_replay_rule
+// formal: blocked — Project the complete legacy UpdateSettings record and its delivery tag into the replay rule | skill_cases::settings_recovery_refuses_a_changed_pending_operation
 fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> {
     let AgentOperationRecord {
         sequence,
