@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1138,1 +1138,1 @@
+-    &&& (result is Some) ==> result->Some_0 == read->Ok_0
++    &&& (result is Some) ==> read is Ok

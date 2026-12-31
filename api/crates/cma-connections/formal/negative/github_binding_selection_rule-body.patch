@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2102,1 +2102,1 @@
+-        Some((service, selected)) if valid && service == "api-github" => Some(selected),
++        Some((_, selected)) if valid => Some(selected),

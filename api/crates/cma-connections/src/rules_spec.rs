@@ -446,8 +446,8 @@ pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, resu
     result <==> (person is Some && person->Some_0@ == requester@)
 }
 
-pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {
-    !result <==> (expected != rows || !sets_match)
+pub open spec fn prerequisite_rows_rule(expected: Seq<&str>, rows: Seq<&str>, accepted: bool) -> bool {
+    accepted <==> (valid_metadata_prefix(expected, rows, rows.len() as int) && baseline_rule(expected, rows, true))
 }
 
 pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -> bool {
@@ -1092,6 +1092,82 @@ pub open spec fn preserve_refresh_result_rule<T, D, S>(
         Some(Err(RefreshSourceFailure::Source(error))) => result == AdmittedRefreshOutcome::Source(error),
         _ => true,
     }
+}
+
+
+pub open spec fn browser_owner_page_rule<C, A, Q, E>(
+    enabled: bool, caller: Result<C, A>, query: Result<Q, E>, result: BrowserOwnerPage<C, Q, E>,
+) -> bool {
+    &&& !enabled ==> result is Disabled
+    &&& (enabled && caller is Err) ==> result is SignIn
+    &&& (enabled && caller is Ok && query is Err) ==> result == BrowserOwnerPage::Invalid(query->Err_0)
+    &&& (enabled && caller is Ok && query is Ok)
+        ==> result == (BrowserOwnerPage::Review { caller: caller->Ok_0, query: query->Ok_0 })
+}
+
+pub open spec fn retained_consent_owner_rule<T>(
+    authorization_header: bool, retained: bool, session_owner: Option<&str>, subject: &str,
+    use_sandboxes: bool, credential: Option<&T>, result: Option<&T>,
+) -> bool {
+    &&& (result is Some) <==> (!authorization_header && retained && use_sandboxes
+        && session_owner is Some && session_owner->Some_0@ == subject@ && credential is Some)
+    &&& (result is Some) ==> result == credential
+}
+
+
+pub open spec fn connection_target_capability_rule(target: ConnectionTargetKind, result: TargetCapability) -> bool {
+    &&& (result is CreateSandbox) <==> target is Profile
+    &&& (result is UseOwnSandboxes) <==> (target is AccessRequest || target is AgentServiceAccess)
+}
+
+pub open spec fn connection_target_record_rule(
+    record: ConnectionTargetRecord, owner: &str, subject: &str, result: bool,
+) -> bool {
+    let same = owner@ == subject@;
+    result == match record {
+        ConnectionTargetRecord::Sandbox(status) => same && status != RETIRED_SANDBOX_TARGET_TAG,
+        ConnectionTargetRecord::Workspace { removed } => same && !removed,
+        ConnectionTargetRecord::Agent(status) => same && status != DELETED_AGENT_TARGET_TAG,
+        ConnectionTargetRecord::Profile { retired, visibility } =>
+            (same || visibility == PUBLIC_PROFILE_TARGET_TAG) && !retired,
+    }
+}
+
+pub open spec fn connection_policy_read_rule<T, E>(read: Result<T, E>, result: Option<T>) -> bool {
+    &&& (result is Some) <==> read is Ok
+    &&& (result is Some) ==> result->Some_0 == read->Ok_0
+}
+
+
+pub open spec fn repository_target_route_rule<T>(scope: Option<T>, result: RepositoryTargetRoute<T>) -> bool {
+    &&& (scope is Some) ==> result == RepositoryTargetRoute::ResolveScope(scope->Some_0)
+    &&& (scope is None) ==> result is ResolveServices
+}
+
+pub open spec fn connection_managed_credential_rule(source: ConnectionCredentialKind, result: bool) -> bool {
+    result <==> (source is Managed || source is ManagedConnection)
+}
+
+pub open spec fn connection_sandbox_scope_rule(
+    owner: &str, subject: &str, sandbox: &str, parent: &str, status: u8, source: ConnectionCredentialKind,
+    result: bool,
+) -> bool {
+    result <==> (owner@ == subject@ && sandbox@ == parent@ && status != RETIRED_SANDBOX_TARGET_TAG
+        && (source is Managed || source is ManagedConnection))
+}
+
+pub open spec fn initial_repository_selection_rule<T>(
+    initial: (&str, &str, &T), selected: Option<(&str, &str)>, result: Option<&T>,
+) -> bool {
+    &&& (result is Some) <==> (selected is Some && selected->Some_0.0@ == initial.0@
+        && selected->Some_0.1@ == initial.1@)
+    &&& (result is Some) ==> result == Some(initial.2)
+}
+
+
+pub open spec fn github_binding_selection_rule<T>(valid: bool, selected: Option<(&str, &T)>, result: Option<&T>) -> bool {
+    &&& (result is Some) <==> (valid && selected is Some && selected->Some_0.0@ == "api-github"@)
+    &&& (result is Some) ==> result == Some(selected->Some_0.1)
 }
 
 }

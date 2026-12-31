@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1103,1 +1103,1 @@
+-    &&& (enabled && caller is Ok && query is Err) ==> result == BrowserOwnerPage::Invalid(query->Err_0)
++    &&& (enabled && caller is Ok && query is Err) ==> true

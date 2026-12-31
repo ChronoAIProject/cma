@@ -230,6 +230,26 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
             "required connections could not be verified".into(),
         ))
     );
+    let twice = [ServiceId::new("api-ready"), ServiceId::new("api-ready")];
+    let ready = row("api-ready", ServiceRequirementState::Satisfied);
+    assert_eq!(
+        prerequisite(vec![ready.clone()])
+            .check_services(&owner, &twice)
+            .await,
+        Ok(())
+    );
+    for rows in [
+        vec![],
+        vec![ready.clone(), ready],
+        vec![row("api-foreign", ServiceRequirementState::Satisfied)],
+    ] {
+        assert_eq!(
+            prerequisite(rows).check_services(&owner, &twice).await,
+            Err(SandboxCredentialPrerequisiteError::Unavailable(
+                "required connections could not be verified".into(),
+            ))
+        );
+    }
 }
 
 #[derive(Clone)]
@@ -436,6 +456,99 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
         assert_eq!(response.status(), status);
         assert_eq!(targets.reads.load(Ordering::SeqCst), reads);
     }
+}
+
+#[tokio::test]
+async fn owner_review_page_refuses_in_order_before_reading_the_target() {
+    use layer1_public::DelegatedCredential;
+
+    let caller = || {
+        FixtureCaller(ConsentCaller {
+            caller: Caller::new(
+                SubjectId::new("owner"),
+                Authorization::new([Capability::UseOwnSandboxes]),
+            ),
+            credential_source: CredentialSource::Retained,
+            session_owner: Some(SubjectId::new("owner")),
+            credential: Some(DelegatedCredential::new("synthetic-browser-proof".into())),
+        })
+    };
+    let path = "/auth/service-authorization/start";
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    );
+    let (off, targets, _) = fixture(auth, true, "https://login.example.test/device");
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    assert_eq!(
+        off.oneshot(request).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(targets.reads.load(Ordering::SeqCst), 0);
+
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    )
+    .with_service_authorization(true, None);
+    let (on, targets, _) = fixture(auth, true, "https://login.example.test/device");
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    assert_eq!(
+        on.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let request = Request::get(path)
+        .extension(caller())
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        on.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let valid_query = format!(
+        "{path}?target=%7B%22type%22%3A%22agent%22%2C%22id%22%3A%22fixture%22%7D&scope={}",
+        "a".repeat(64)
+    );
+    for (header, retained, session, capability, credential) in [
+        (true, true, "owner", true, true),
+        (false, false, "owner", true, true),
+        (false, true, "foreign", true, true),
+        (false, true, "owner", false, true),
+        (false, true, "owner", true, false),
+    ] {
+        let mut fixture = caller();
+        if !retained {
+            fixture.0.credential_source = CredentialSource::Binding;
+        }
+        fixture.0.session_owner = Some(SubjectId::new(session));
+        if !capability {
+            fixture.0.caller.authorization = Authorization::none();
+        }
+        if !credential {
+            fixture.0.credential = None;
+        }
+        let mut request = Request::get(&valid_query).extension(fixture);
+        if header {
+            request = request.header(header::AUTHORIZATION, "Bearer synthetic");
+        }
+        let response = on
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(targets.reads.load(Ordering::SeqCst), 0);
+    }
+    let request = Request::get(valid_query)
+        .extension(caller())
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        on.oneshot(request).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(targets.reads.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2023,1 +2023,1 @@
+-        ConnectionTargetRecord::Agent(status) => (status != DELETED_AGENT_TARGET_TAG, false),
++        ConnectionTargetRecord::Agent(_) => (true, false),

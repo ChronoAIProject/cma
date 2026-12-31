@@ -637,8 +637,26 @@ pub fn check_creation_owner_rule() {
 }
 
 pub fn check_prerequisite_rows_rule() {
-    let actual = prerequisite_rows_match(2, 3, true);
-    assert(!actual); // checks prerequisite_rows_rule with check_prerequisite_rows_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
+    proof { reveal_strlit("wanted"); reveal_strlit("foreign"); }
+    let requested: &[&str] = &["wanted", "wanted"];
+    let singleton: &[&str] = &["wanted"];
+    let foreign: &[&str] = &["foreign"];
+    let no_rows: &[&str] = &[];
+    assert(requested@ =~= seq!["wanted", "wanted"]);
+    assert(singleton@ =~= seq!["wanted"]);
+    assert(foreign@ =~= seq!["foreign"]);
+    assert(no_rows@.len() == 0);
+    proof {
+        assert(service_selected("wanted", singleton@));
+        assert(service_selected("wanted", requested@));
+        assert(!service_selected("wanted", no_rows@));
+        assert(!service_selected("foreign", requested@));
+    }
+    let exact = prerequisite_rows_match(requested, singleton);
+    let repeated = prerequisite_rows_match(requested, requested);
+    let foreign = prerequisite_rows_match(requested, foreign);
+    let missing = prerequisite_rows_match(requested, no_rows);
+    assert(exact && !repeated && !foreign && !missing); // checks prerequisite_rows_rule with check_prerequisite_rows_rule in prerequisite_reports_only_missing_services_in_provider_order
 }
 
 pub fn check_delivered_generation_rule() {
@@ -1586,11 +1604,11 @@ pub fn creation_person_must_match_the_requester(owner: &str, requester: &str) {
     assert(exact);
 }
 
-pub fn a_provider_set_requires_exact_cardinality(expected: usize, reported: usize, sets_match: bool) {
-    let ok = prerequisite_rows_match(expected, reported, sets_match);
-    assert(ok <==> (expected == reported && sets_match));
-    let exact = prerequisite_rows_match(2, 2, true);
-    assert(exact);
+pub fn prerequisite_rows_cover_each_requested_service(expected: &[&str], rows: &[&str], index: usize) {
+    let accepted = prerequisite_rows_match(expected, rows);
+    if accepted && index < expected.len() {
+        assert(service_selected(expected[index as int], rows@));
+    }
 }
 
 pub fn usable_binding_generations_must_clear_the_floor(epoch: u64, floor: u64, latest: u64, pending: bool) {
@@ -1820,6 +1838,90 @@ pub fn check_preserve_refresh_result() {
     assert(ok == AdmittedRefreshOutcome::Tokens(71) && domain == AdmittedRefreshOutcome::Domain(73));
     assert(timed_out is TimedOut);
     assert(source == AdmittedRefreshOutcome::Source(79)); // checks preserve_refresh_result_rule with check_preserve_refresh_result in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
+}
+
+
+pub fn check_browser_owner_page() {
+    let disabled = browser_owner_page::<u8, u16, u32, u64>(false, Err(17), Err(19));
+    let unsigned = browser_owner_page::<u8, u16, u32, u64>(true, Err(17), Err(19));
+    let invalid = browser_owner_page::<u8, u16, u32, u64>(true, Ok(3), Err(19));
+    let review = browser_owner_page::<u8, u16, u32, u64>(true, Ok(3), Ok(7));
+    assert(disabled is Disabled && unsigned is SignIn && review == (BrowserOwnerPage::Review { caller: 3, query: 7 }));
+    assert(invalid == BrowserOwnerPage::Invalid(19)); // checks browser_owner_page_rule with check_browser_owner_page in owner_review_page_refuses_in_order_before_reading_the_target
+}
+
+pub fn check_retained_consent_owner() {
+    proof { reveal_strlit("owner"); reveal_strlit("foreign"); }
+    let credential = 91u64;
+    let exact = retained_consent_owner(false, true, Some("owner"), "owner", true, Some(&credential));
+    let bearer = retained_consent_owner(true, true, Some("owner"), "owner", true, Some(&credential));
+    let detached = retained_consent_owner(false, false, Some("owner"), "owner", true, Some(&credential));
+    let foreign = retained_consent_owner(false, true, Some("foreign"), "owner", true, Some(&credential));
+    assert(bearer is None && detached is None && foreign is None);
+    assert(exact == Some(&credential)); // checks retained_consent_owner_rule with check_retained_consent_owner in owner_review_page_refuses_in_order_before_reading_the_target
+}
+
+pub fn check_connection_target_capability() {
+    let profile = connection_target_capability(ConnectionTargetKind::Profile);
+    let scoped = connection_target_capability(ConnectionTargetKind::AgentServiceAccess);
+    let launch = connection_target_capability(ConnectionTargetKind::Launch);
+    assert(profile is CreateSandbox && scoped is UseOwnSandboxes && launch is AnyConnection); // checks connection_target_capability_rule with check_connection_target_capability in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_connection_target_record() {
+    proof { reveal_strlit("owner"); reveal_strlit("foreign"); }
+    let retired = connection_target_record_visible(ConnectionTargetRecord::Sandbox(RETIRED_SANDBOX_TARGET_TAG), "owner", "owner");
+    let deleted = connection_target_record_visible(ConnectionTargetRecord::Agent(DELETED_AGENT_TARGET_TAG), "owner", "owner");
+    let removed = connection_target_record_visible(ConnectionTargetRecord::Workspace { removed: true }, "owner", "owner");
+    let public = connection_target_record_visible(ConnectionTargetRecord::Profile { retired: false, visibility: PUBLIC_PROFILE_TARGET_TAG }, "owner", "foreign");
+    assert(!retired && !deleted && !removed && public); // checks connection_target_record_rule with check_connection_target_record in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_connection_policy_read() {
+    let read = connection_policy_read::<u32, u16>(Ok(19));
+    let failed = connection_policy_read::<u32, u16>(Err(2));
+    assert(read == Some(19) && failed is None); // checks connection_policy_read_rule with check_connection_policy_read in prerequisite_reports_only_missing_services_in_provider_order
+}
+
+pub fn check_repository_target_route() {
+    let scope = repository_target_route(Some((17u32, 33u64)));
+    let ordinary = repository_target_route::<(u32, u64)>(None);
+    assert(scope == RepositoryTargetRoute::ResolveScope((17u32, 33u64)) && ordinary is ResolveServices); // checks repository_target_route_rule with check_repository_target_route in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_connection_managed_credential() {
+    let managed = connection_credential_is_managed(ConnectionCredentialKind::Managed);
+    let selected = connection_credential_is_managed(ConnectionCredentialKind::ManagedConnection);
+    let supplied = connection_credential_is_managed(ConnectionCredentialKind::Provided);
+    let binding = connection_credential_is_managed(ConnectionCredentialKind::Binding);
+    assert(managed && selected && !supplied && !binding); // checks connection_managed_credential_rule with check_connection_managed_credential in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_connection_sandbox_scope() {
+    proof { reveal_strlit("owner"); reveal_strlit("a"); reveal_strlit("b"); }
+    let exact = connection_sandbox_scope("owner", "owner", "a", "a", 1, ConnectionCredentialKind::Managed);
+    let wrong_parent = connection_sandbox_scope("owner", "owner", "a", "b", 1, ConnectionCredentialKind::Managed);
+    let retired = connection_sandbox_scope("owner", "owner", "a", "a", RETIRED_SANDBOX_TARGET_TAG, ConnectionCredentialKind::Managed);
+    let supplied = connection_sandbox_scope("owner", "owner", "a", "a", 1, ConnectionCredentialKind::Provided);
+    assert(exact && !wrong_parent && !retired && !supplied); // checks connection_sandbox_scope_rule with check_connection_sandbox_scope in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_initial_repository_selection() {
+    proof { reveal_strlit("api-github"); reveal_strlit("api-other"); reveal_strlit("first"); reveal_strlit("second"); }
+    let value = 17u64;
+    let exact = initial_repository_selection(("api-github", "first", &value), Some(("api-github", "first")));
+    let wrong_connection = initial_repository_selection(("api-github", "first", &value), Some(("api-github", "second")));
+    let wrong_service = initial_repository_selection(("api-github", "first", &value), Some(("api-other", "first")));
+    assert(exact == Some(&value) && wrong_connection is None && wrong_service is None); // checks initial_repository_selection_rule with check_initial_repository_selection in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+}
+
+pub fn check_github_binding_selection() {
+    proof { reveal_strlit("api-github"); reveal_strlit("api-other"); }
+    let value = 17u64;
+    let exact = github_binding_selection(true, Some(("api-github", &value)));
+    let invalid = github_binding_selection(false, Some(("api-github", &value)));
+    let other = github_binding_selection(true, Some(("api-other", &value)));
+    assert(exact == Some(&value) && invalid is None && other is None); // checks github_binding_selection_rule with check_github_binding_selection in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
 }
 
 }

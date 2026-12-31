@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1170,4 +1170,4 @@
+-    &&& (result is Some) ==> result == Some(selected->Some_0.1)
+-}
+-
+-}
++    &&& (result is Some) ==> selected is Some
++}
++
++}

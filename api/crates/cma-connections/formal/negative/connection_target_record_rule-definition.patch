@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1127,1 +1127,1 @@
+-    result == match record {
++    result ==> match record {

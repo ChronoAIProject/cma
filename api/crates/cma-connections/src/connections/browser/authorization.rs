@@ -36,6 +36,7 @@ enum AuthorizationPurpose {
 }
 
 /// Resolve the services after the caller's own right to ask was checked.
+// formal: core — Use the exact session subject and target capability to grant the scoped service lookup. | rules::browser_consent_grant
 async fn services(
     state: &BrowserConnections,
     caller: &Caller,
@@ -135,7 +136,7 @@ where
 }
 
 /// A key learns the state and receives a link for the owner. It starts nothing.
-// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the reader, target ownership and current scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+// formal: core — Use the checked owner link and return it only when the proved reread agrees with the original service scope. | rules::same_ordered_services
 async fn for_key(
     state: &BrowserConnections,
     auth: &AuthState,
@@ -168,7 +169,8 @@ async fn for_key(
         )
         .await
         .map_err(RecoveryError::owner_action)?;
-    if services(state, caller, owner, &input.target, catalog, true).await? != required {
+    let refreshed = services(state, caller, owner, &input.target, catalog, true).await?;
+    if !same_consent_scope(&required, &refreshed) {
         return Err(RecoveryError::Changed.owner_action());
     }
     Ok(response)
@@ -180,6 +182,7 @@ struct Confirmation {
     confirm: String,
 }
 
+// formal: core — Apply the owner-page plan to the actual caller and query extraction outcomes. | rules::browser_owner_page
 pub(super) async fn page<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
@@ -190,17 +193,19 @@ pub(super) async fn page<A>(
 where
     A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller>,
 {
-    if !auth.service_authorization_enabled() {
-        return Err(RecoveryError::Disabled.owner_action());
+    use crate::rules::{browser_owner_page, BrowserOwnerPage};
+    match browser_owner_page(auth.service_authorization_enabled(), caller, query) {
+        BrowserOwnerPage::Disabled => Err(RecoveryError::Disabled.owner_action()),
+        BrowserOwnerPage::SignIn => Ok(OwnerLink::sign_in()),
+        BrowserOwnerPage::Invalid(_) => Err(RecoveryError::Invalid.owner_action()),
+        BrowserOwnerPage::Review {
+            caller,
+            query: Query(link),
+        } => review(&state, &auth, caller.into(), headers, link, None).await,
     }
-    let Ok(caller) = caller else {
-        return Ok(OwnerLink::sign_in());
-    };
-    let Query(link) = query.map_err(|_| RecoveryError::Invalid.owner_action())?;
-    review(&state, &auth, caller.into(), headers, link, None).await
 }
 
-// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the live browser owner, target ownership and reviewed scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+// formal: core — Require the exact retained owner before reviewing and recheck the same service scope before sending the response. | rules::retained_consent_owner
 async fn review(
     state: &BrowserConnections,
     auth: &AuthState,
@@ -213,17 +218,15 @@ async fn review(
     if !auth.service_authorization_enabled() {
         return Err(RecoveryError::Disabled.owner_action());
     }
-    if headers.contains_key(header::AUTHORIZATION)
-        || resource.credential_source != CredentialSource::Retained
-        || resource.session_owner.as_ref() != Some(&caller.subject)
-        || !caller.authorization.allows(Capability::UseOwnSandboxes)
-    {
-        return Err(RecoveryError::Forbidden.owner_action());
-    }
-    let credential = resource
-        .credential
-        .as_ref()
-        .ok_or_else(|| RecoveryError::Forbidden.owner_action())?;
+    let credential = crate::rules::retained_consent_owner(
+        headers.contains_key(header::AUTHORIZATION),
+        matches!(resource.credential_source, CredentialSource::Retained),
+        resource.session_owner.as_ref().map(SubjectId::as_str),
+        caller.subject.as_str(),
+        caller.authorization.allows(Capability::UseOwnSandboxes),
+        resource.credential.as_ref(),
+    )
+    .ok_or_else(|| RecoveryError::Forbidden.owner_action())?;
     let (target, catalog) = link.selection().map_err(RecoveryError::owner_action)?;
     let target: ConnectionTarget =
         serde_json::from_str(target).map_err(|_| RecoveryError::Invalid.owner_action())?;
@@ -248,10 +251,18 @@ async fn review(
         .map_err(RecoveryError::owner_action)?;
     // The provider reads take time. A target that changed meanwhile gets neither the page
     // nor the redirect. An attempt stored for it expires unused, its state was never sent.
-    if services(state, caller, owner, &target, catalog, true).await? != required {
+    let refreshed = services(state, caller, owner, &target, catalog, true).await?;
+    if !same_consent_scope(&required, &refreshed) {
         return Err(RecoveryError::Changed.owner_action());
     }
     Ok(response)
+}
+
+// formal: core — Borrow both service sets in their original sorted order and compare the actual IDs. | rules::same_ordered_services
+fn same_consent_scope(required: &BTreeSet<ServiceId>, refreshed: &BTreeSet<ServiceId>) -> bool {
+    let required = required.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    let refreshed = refreshed.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    crate::rules::same_ordered_services(&required, &refreshed)
 }
 
 // formal: blocked — The resolved Vec is borrowed as a complete service slice, and BTreeSet collects the exact proved browser_consent_services output. | consent_dispatch_keeps_exact_resolved_ids

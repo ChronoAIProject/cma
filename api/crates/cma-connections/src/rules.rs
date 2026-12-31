@@ -1015,9 +1015,9 @@ pub fn creation_owner_matches(person: Option<&str>, requester: &str) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prerequisite_rows_rule(expected, rows, sets_match, result)))]
-pub fn prerequisite_rows_match(expected: usize, rows: usize, sets_match: bool) -> bool {
-    rows == expected && sets_match
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures prerequisite_rows_rule(expected@, rows@, accepted)))]
+pub fn prerequisite_rows_match(expected: &[&str], rows: &[&str]) -> bool {
+    valid_provider_metadata(expected, rows) && includes_baseline(expected, rows)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_match_rule(stored, requested, result)))]
@@ -1931,5 +1931,175 @@ pub fn preserve_refresh_result<T, D, S>(
         Some(Err(RefreshSourceFailure::Domain(error))) => AdmittedRefreshOutcome::Domain(error),
         Some(Err(RefreshSourceFailure::Source(error))) => AdmittedRefreshOutcome::Source(error),
         None => AdmittedRefreshOutcome::TimedOut,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserOwnerPage<C, Q, E> {
+    Disabled,
+    SignIn,
+    Invalid(E),
+    Review { caller: C, query: Q },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_owner_page_rule(enabled, caller, query, result)))]
+pub fn browser_owner_page<C, A, Q, E>(
+    enabled: bool,
+    caller: Result<C, A>,
+    query: Result<Q, E>,
+) -> BrowserOwnerPage<C, Q, E> {
+    if !enabled {
+        return BrowserOwnerPage::Disabled;
+    }
+    match (caller, query) {
+        (Err(_), _) => BrowserOwnerPage::SignIn,
+        (Ok(_), Err(error)) => BrowserOwnerPage::Invalid(error),
+        (Ok(caller), Ok(query)) => BrowserOwnerPage::Review { caller, query },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_consent_owner_rule(
+    authorization_header, retained, session_owner, subject, use_sandboxes, credential, result
+)))]
+pub fn retained_consent_owner<'a, T>(
+    authorization_header: bool,
+    retained: bool,
+    session_owner: Option<&str>,
+    subject: &str,
+    use_sandboxes: bool,
+    credential: Option<&'a T>,
+) -> Option<&'a T> {
+    if authorization_header || !retained || !creation_owner_matches(session_owner, subject) || !use_sandboxes {
+        None
+    } else {
+        credential
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConnectionTargetKind {
+    Profile,
+    Sandbox,
+    Workspace,
+    Agent,
+    AccessRequest,
+    AgentServiceAccess,
+    Launch,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_target_capability_rule(target, result)))]
+pub fn connection_target_capability(target: ConnectionTargetKind) -> TargetCapability {
+    match target {
+        ConnectionTargetKind::Profile => TargetCapability::CreateSandbox,
+        ConnectionTargetKind::AccessRequest | ConnectionTargetKind::AgentServiceAccess => {
+            TargetCapability::UseOwnSandboxes
+        }
+        _ => TargetCapability::AnyConnection,
+    }
+}
+
+pub const RETIRED_SANDBOX_TARGET_TAG: u8 = 8;
+pub const DELETED_AGENT_TARGET_TAG: u8 = 10;
+pub const PUBLIC_PROFILE_TARGET_TAG: u8 = 1;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConnectionTargetRecord {
+    Sandbox(u8),
+    Workspace { removed: bool },
+    Agent(u8),
+    Profile { retired: bool, visibility: u8 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_target_record_rule(record, owner, subject, result)))]
+pub fn connection_target_record_visible(
+    record: ConnectionTargetRecord,
+    owner: &str,
+    subject: &str,
+) -> bool {
+    let (active, public) = match record {
+        ConnectionTargetRecord::Sandbox(status) => (status != RETIRED_SANDBOX_TARGET_TAG, false),
+        ConnectionTargetRecord::Workspace { removed } => (!removed, false),
+        ConnectionTargetRecord::Agent(status) => (status != DELETED_AGENT_TARGET_TAG, false),
+        ConnectionTargetRecord::Profile { retired, visibility } => {
+            (!retired, visibility == PUBLIC_PROFILE_TARGET_TAG)
+        }
+    };
+    visible_target(owner, subject, active, public)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_policy_read_rule(read, result)))]
+pub fn connection_policy_read<T, E>(read: Result<T, E>) -> Option<T> {
+    match read {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryTargetRoute<T> {
+    ResolveScope(T),
+    ResolveServices,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_target_route_rule(scope, result)))]
+pub fn repository_target_route<T>(scope: Option<T>) -> RepositoryTargetRoute<T> {
+    match scope {
+        Some(scope) => RepositoryTargetRoute::ResolveScope(scope),
+        None => RepositoryTargetRoute::ResolveServices,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConnectionCredentialKind {
+    Managed,
+    ManagedConnection,
+    Provided,
+    Binding,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_managed_credential_rule(source, result)))]
+pub fn connection_credential_is_managed(source: ConnectionCredentialKind) -> bool {
+    matches!(source, ConnectionCredentialKind::Managed | ConnectionCredentialKind::ManagedConnection)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_sandbox_scope_rule(
+    owner, subject, sandbox, parent, status, source, result
+)))]
+pub fn connection_sandbox_scope(
+    owner: &str,
+    subject: &str,
+    sandbox: &str,
+    parent: &str,
+    status: u8,
+    source: ConnectionCredentialKind,
+) -> bool {
+    scope_sandbox_matches(
+        owner,
+        subject,
+        sandbox,
+        parent,
+        status == RETIRED_SANDBOX_TARGET_TAG,
+        connection_credential_is_managed(source),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_repository_selection_rule(initial, selected, result)))]
+pub fn initial_repository_selection<'a, T>(
+    initial: (&str, &str, &'a T),
+    selected: Option<(&str, &str)>,
+) -> Option<&'a T> {
+    match selected {
+        Some((service, connection)) if service == initial.0 && connection == initial.1 => Some(initial.2),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_binding_selection_rule(valid, selected, result)))]
+pub fn github_binding_selection<'a, T>(valid: bool, selected: Option<(&str, &'a T)>) -> Option<&'a T> {
+    match selected {
+        Some((service, selected)) if valid && service == "api-github" => Some(selected),
+        _ => None,
     }
 }

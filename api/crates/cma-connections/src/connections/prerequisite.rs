@@ -1,7 +1,9 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use layer2_core::{
-    sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError},
+    sandbox::{
+        SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError, SandboxCredentialSource,
+    },
     trigger_domain::ServiceConnectionBroker,
     ServiceId, SubjectId,
 };
@@ -40,11 +42,14 @@ impl ConnectionPrerequisite {
 
 #[async_trait::async_trait]
 impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
+    // formal: core — Apply the credential-source and selected-connection rules before the repository scope and owner service checks. | rules::initial_repository_selection
     async fn check_sandbox(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<(), SandboxCredentialPrerequisiteError> {
-        if !sandbox.credential.source.is_managed() {
+        if !crate::rules::connection_credential_is_managed(credential_kind(
+            &sandbox.credential.source,
+        )) {
             return if crate::rules::unmanaged_prerequisite(
                 sandbox.credential.validate(),
                 sandbox.credential.current.is_some(),
@@ -59,7 +64,24 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .profile
             .content
             .connection_services_for_grants(&reaches);
-        if let Some(initial) = sandbox.credential.selected_repository_connection() {
+        let selected_initial = sandbox
+            .credential
+            .source
+            .initial_connection()
+            .and_then(|initial| {
+                let selected = sandbox.credential.selected_connection().map(|selection| {
+                    (selection.service.as_str(), selection.connection_id.as_str())
+                });
+                crate::rules::initial_repository_selection(
+                    (
+                        initial.selection.service.as_str(),
+                        initial.selection.connection_id.as_str(),
+                        initial,
+                    ),
+                    selected,
+                )
+            });
+        if let Some(initial) = selected_initial {
             use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
@@ -93,24 +115,25 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
         self.check_services(&sandbox.owner, &services).await
     }
 
+    // formal: core — Use the same policy and profile projection when resolving prerequisite services. | rules::connection_policy_read
     async fn connection_services(
         &self,
         profile: &layer2_core::profiles::SandboxProfileContent,
     ) -> Result<Vec<ServiceId>, SandboxCredentialPrerequisiteError> {
-        let policy = self
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(|_| unavailable())?;
+        let policy =
+            crate::rules::connection_policy_read(self.policy.current_sandbox_policy().await)
+                .ok_or_else(unavailable)?;
         Ok(profile.connection_services_for_grants(
             &profile.credential_services(&policy.baseline_services),
         ))
     }
 
+    // formal: no decision — Forward the unchanged owner and the identity port result.
     async fn check(&self, owner: &SubjectId) -> Result<(), SandboxCredentialPrerequisiteError> {
         self.identity.check(owner).await
     }
 
+    // formal: core — Check the exact provider row set against the requested service IDs before retaining missing rows in provider order. | rules::prerequisite_rows_match
     async fn check_services(
         &self,
         owner: &SubjectId,
@@ -138,16 +161,12 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                     "Sandbox connection prerequisite failed");
                 unavailable()
             })?;
-        let expected = services.iter().collect::<BTreeSet<_>>();
+        let expected = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
         let actual = requirements
             .iter()
-            .map(|requirement| &requirement.service)
-            .collect::<BTreeSet<_>>();
-        if !crate::rules::prerequisite_rows_match(
-            expected.len(),
-            requirements.len(),
-            expected == actual,
-        ) {
+            .map(|requirement| requirement.service.as_str())
+            .collect::<Vec<_>>();
+        if !crate::rules::prerequisite_rows_match(&expected, &actual) {
             tracing::warn!(boundary = "service_connections", error_kind = "connection_set_mismatch",
                 owner_id = %owner.as_str().chars().take(128).collect::<String>(),
                 "Sandbox connection prerequisite failed");
@@ -172,4 +191,19 @@ fn unavailable() -> SandboxCredentialPrerequisiteError {
     SandboxCredentialPrerequisiteError::Unavailable(
         "required connections could not be verified".into(),
     )
+}
+
+// formal: no decision — Carry the observed source variant without interpreting its payload.
+pub(super) fn credential_kind(
+    source: &SandboxCredentialSource,
+) -> crate::rules::ConnectionCredentialKind {
+    use crate::rules::ConnectionCredentialKind;
+    match source {
+        SandboxCredentialSource::Managed => ConnectionCredentialKind::Managed,
+        SandboxCredentialSource::ManagedConnection { .. } => {
+            ConnectionCredentialKind::ManagedConnection
+        }
+        SandboxCredentialSource::Provided { .. } => ConnectionCredentialKind::Provided,
+        SandboxCredentialSource::Binding { .. } => ConnectionCredentialKind::Binding,
+    }
 }

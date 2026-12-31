@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2094,1 +2094,1 @@
+-        Some((service, connection)) if service == initial.0 && connection == initial.1 => Some(initial.2),
++        Some((service, _)) if service == initial.0 => Some(initial.2),

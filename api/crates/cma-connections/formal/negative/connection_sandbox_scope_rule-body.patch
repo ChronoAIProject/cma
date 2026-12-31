@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2083,1 +2083,1 @@
+-        status == RETIRED_SANDBOX_TARGET_TAG,
++        false,

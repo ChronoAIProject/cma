@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1164,1 +1164,1 @@
+-    &&& (result is Some) ==> result == Some(initial.2)
++    &&& (result is Some) ==> initial.2 == initial.2

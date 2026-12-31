@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1155,1 +1155,1 @@
+-    result <==> (owner@ == subject@ && sandbox@ == parent@ && status != RETIRED_SANDBOX_TARGET_TAG
++    result ==> (owner@ == subject@ && sandbox@ == parent@ && status != RETIRED_SANDBOX_TARGET_TAG

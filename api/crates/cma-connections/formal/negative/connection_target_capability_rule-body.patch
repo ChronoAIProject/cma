@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1994,1 +1994,1 @@
+-        ConnectionTargetKind::Profile => TargetCapability::CreateSandbox,
++        ConnectionTargetKind::Profile => TargetCapability::AnyConnection,

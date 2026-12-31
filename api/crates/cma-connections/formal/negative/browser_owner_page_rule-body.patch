@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1956,1 +1956,1 @@
+-        (Ok(_), Err(error)) => BrowserOwnerPage::Invalid(error),
++        (Ok(_), Err(_)) => BrowserOwnerPage::SignIn,

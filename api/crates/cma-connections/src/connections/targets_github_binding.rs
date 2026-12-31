@@ -1,6 +1,8 @@
 use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHubBindingState};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
 
+use crate::connections::prerequisite::credential_kind;
+#[cfg(test)]
 use crate::github::GITHUB_SERVICE;
 use crate::rules::{self, BindingProgress, BindingSandbox, BindingSelection};
 
@@ -32,21 +34,21 @@ pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
     )
 }
 
+// formal: core — Check the managed credential, original selected service, scope and confirmed generation before projecting the exact binding state. | rules::repository_binding
 fn project_binding(
     credential: &SandboxCredentialState,
     sandbox: BindingSandbox,
     active: bool,
     rotation_scheduled: bool,
 ) -> GitHubBindingFacts {
-    let managed = credential.source.is_managed();
+    let managed = rules::connection_credential_is_managed(credential_kind(&credential.source));
     let credential_valid = sandbox.valid && managed && credential.validate();
-    let selection = if credential_valid {
+    let selection = rules::github_binding_selection(
+        credential_valid,
         credential
             .selected_connection()
-            .filter(|selection| selection.service.as_str() == GITHUB_SERVICE)
-    } else {
-        None
-    };
+            .map(|selection| (selection.service.as_str(), selection)),
+    );
     let selected = selection.map(|selection| {
         let in_scope = selection.matches_scope(&credential.effective_reaches());
         let revision = credential

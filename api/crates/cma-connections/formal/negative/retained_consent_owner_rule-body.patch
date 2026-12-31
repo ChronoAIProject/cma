@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1972,1 +1972,1 @@
+-    if authorization_header || !retained || !creation_owner_matches(session_owner, subject) || !use_sandboxes {
++    if !retained || !creation_owner_matches(session_owner, subject) || !use_sandboxes {

@@ -1,10 +1,12 @@
 //! Resolve connection prerequisites for an exact owner selection without consent.
 use super::*;
+use crate::connections::prerequisite::credential_kind;
 use layer2_core::AgentId;
 
 #[path = "targets_github_binding.rs"]
 mod github_binding;
 
+// formal: core — Validate the unique requested services, exact creation owner, live Agent/Sandbox lineage and baseline grant list before projection. | rules::connection_sandbox_scope
 pub async fn resolve(
     store: &dyn AgentProvenanceStore,
     policy: &dyn SandboxPolicySource,
@@ -58,20 +60,18 @@ pub async fn resolve(
         .ok_or(ConnectionError::NotFound)?;
     let sandbox = Some(&snapshot.resource.lineage.sandbox)
         .filter(|sandbox| {
-            crate::rules::scope_sandbox_matches(
+            crate::rules::connection_sandbox_scope(
                 sandbox.owner.as_str(),
                 caller.subject.as_str(),
                 &sandbox.id.0,
                 &agent.sandbox_id.0,
-                sandbox.status == SandboxStatus::Retired,
-                sandbox.credential.source.is_managed(),
+                sandbox.status as u8,
+                credential_kind(&sandbox.credential.source),
             )
         })
         .ok_or(ConnectionError::NotFound)?;
-    let baseline = policy
-        .current_sandbox_policy()
-        .await
-        .map_err(|_| ConnectionError::Unavailable)?
+    let baseline = crate::rules::connection_policy_read(policy.current_sandbox_policy().await)
+        .ok_or(ConnectionError::Unavailable)?
         .baseline_services;
     let baseline_ids = baseline.iter().map(ServiceId::as_str).collect::<Vec<_>>();
     if !crate::rules::includes_baseline(&baseline_ids, &selected_ids) {

@@ -1,11 +1,5 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -348,7 +348,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prerequisite_rows_rule(expected, rows, sets_match, result)))]
- pub fn prerequisite_rows_match(expected: usize, rows: usize, sets_match: bool) -> bool {
--    rows == expected && sets_match
-+    sets_match
- }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_match_rule(stored, requested, result)))]
+@@ -1020,1 +1020,1 @@
+-    valid_provider_metadata(expected, rows) && includes_baseline(expected, rows)
++    valid_provider_metadata(expected, rows)

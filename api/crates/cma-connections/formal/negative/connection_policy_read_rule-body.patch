@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2034,1 +2034,1 @@
+-        Ok(value) => Some(value),
++        Ok(_) => None,
