@@ -8,7 +8,7 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let kind = kind(row)?;
     let stored_claim = row.get("claim").cloned();
     let stored_claim_revision = row.get("claim_revision").cloned();
-    let claim = ClaimMetadata::read(row);
+    let claim = read_claim_metadata(row);
     let identity = verify_stored_identity(row).and_then(|()| super::settlement::native_origin(row));
     let (payload, origin) = match identity {
         Ok(origin) if claim.valid => (

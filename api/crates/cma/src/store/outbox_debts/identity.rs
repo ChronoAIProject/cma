@@ -490,8 +490,9 @@ pub(super) fn digest(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+// formal: core — Preserve the stored identity error selected by the proved text predicate. | cma_sandbox_ops::outbox_claim_metadata::outbox_identity_text_valid
 pub(super) fn nonempty(value: &str) -> Result<(), WriterError> {
-    if value.trim().is_empty() || value.chars().any(char::is_control) {
+    if !cma_sandbox_ops::outbox_claim_metadata::outbox_identity_text_valid(value) {
         return Err(WriterError::Invalid("empty or malformed identity"));
     }
     Ok(())

@@ -3,13 +3,14 @@ use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 use futures_util::StreamExt as _;
 
-use super::claim_metadata::{counters_exhausted, stored_attempts, ClaimMetadata};
+use super::fields::{read_claim_metadata, stored_attempts};
 pub(super) use super::home_state::valid_home_group_finality;
 use super::row_state::{
     decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
 };
 use super::settlement::{fence, verify_stored_identity};
 use candidate::candidate;
+use cma_core_store::outbox_debt_state::counters_exhausted;
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
@@ -590,7 +591,7 @@ pub(in crate::store) fn decode_migrated_credential(
     let payload = decode_payload(row, CREDENTIAL, None)?;
     verify_stored_identity(row)?;
     if status(row)? == PENDING {
-        let claim = ClaimMetadata::read(row);
+        let claim = read_claim_metadata(row);
         if !claim.valid {
             return Err(WriterError::Invalid("stored debt claim metadata"));
         }

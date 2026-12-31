@@ -1,4 +1,106 @@
+use cma_sandbox_ops::outbox_claim_metadata::{
+    outbox_identity_text_valid, stored_attempts, stored_claim_metadata, ClaimMetadata,
+    StoredAttemptsError, StoredClaim, StoredField,
+};
 use cma_sandbox_ops::outbox_debt_rules::*;
+
+#[test]
+fn stored_claim_metadata_accepts_only_the_original_qualified_evidence() {
+    use StoredField::{Invalid, Missing, Value};
+
+    let claim = |member, expires_at_ms, invalid_metadata| StoredClaim::Document {
+        member,
+        expires_at_ms,
+        invalid_metadata,
+    };
+    for (revision, stored, expected) in [
+        (Missing, StoredClaim::Missing, (None, true)),
+        (Invalid, StoredClaim::Missing, (None, false)),
+        (Value(0), StoredClaim::Missing, (None, false)),
+        (
+            Value(i64::MAX),
+            StoredClaim::Missing,
+            (Some(i64::MAX as u64), true),
+        ),
+        (Value(15), StoredClaim::Malformed, (Some(15), false)),
+        (
+            Missing,
+            claim(Some("member"), Some(0), Missing),
+            (None, false),
+        ),
+        (
+            Value(15),
+            claim(Some("member"), Some(-1), Missing),
+            (Some(15), true),
+        ),
+        (
+            Value(15),
+            claim(Some(" member "), Some(0), Value(false)),
+            (Some(15), true),
+        ),
+        (Value(15), claim(None, Some(0), Missing), (Some(15), false)),
+        (
+            Value(15),
+            claim(Some("\u{a0}"), Some(0), Missing),
+            (Some(15), false),
+        ),
+        (
+            Value(15),
+            claim(Some("member"), None, Missing),
+            (Some(15), false),
+        ),
+        (
+            Value(15),
+            claim(Some("member"), Some(0), Value(true)),
+            (Some(15), false),
+        ),
+        (
+            Value(15),
+            claim(Some("member"), Some(0), Invalid),
+            (Some(15), false),
+        ),
+    ] {
+        assert_eq!(
+            stored_claim_metadata(revision, stored),
+            ClaimMetadata {
+                revision: expected.0,
+                valid: expected.1,
+            }
+        );
+    }
+}
+
+#[test]
+fn stored_claim_identity_requires_nonblank_control_free_text() {
+    assert!(!outbox_identity_text_valid(""));
+    assert!(!outbox_identity_text_valid("\u{a0}\u{2003}"));
+    assert!(!outbox_identity_text_valid("a\0b"));
+    assert!(!outbox_identity_text_valid("a\u{85}b"));
+    assert!(outbox_identity_text_valid(" member "));
+    assert!(outbox_identity_text_valid("界\u{a0}"));
+    assert!(outbox_identity_text_valid(&"a".repeat(8193)));
+}
+
+#[test]
+fn stored_claim_attempt_count_preserves_integer_failure_categories() {
+    assert_eq!(
+        stored_attempts(StoredField::Missing),
+        Err(StoredAttemptsError::IntegerRequired)
+    );
+    assert_eq!(
+        stored_attempts(StoredField::Invalid),
+        Err(StoredAttemptsError::IntegerRequired)
+    );
+    assert_eq!(
+        stored_attempts(StoredField::Value(-1)),
+        Err(StoredAttemptsError::Negative)
+    );
+    assert_eq!(stored_attempts(StoredField::Value(0)), Ok(0));
+    assert_eq!(
+        stored_attempts(StoredField::Value(i64::MAX)),
+        Ok(i64::MAX as u64)
+    );
+}
 
 #[test]
 fn outbox_claim_revision_rule() {

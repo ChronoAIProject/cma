@@ -1,0 +1,7 @@
+--- a/src/outbox_claim_metadata_spec.rs
++++ b/src/outbox_claim_metadata_spec.rs
+@@ -10,3 +10,3 @@
+         && !(exists|index: int| 0 <= index < member@.len() && claim_control_scalar(#[trigger] member@[index]));
+-    valid <==> qualified
++    qualified ==> valid
+ }

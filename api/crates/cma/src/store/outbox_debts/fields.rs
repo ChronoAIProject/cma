@@ -1,6 +1,9 @@
 //! Typed reads and codecs for stored Outbox debt fields.
 
 use super::*;
+use cma_sandbox_ops::outbox_claim_metadata::{
+    self, stored_claim_metadata, ClaimMetadata, StoredAttemptsError, StoredClaim, StoredField,
+};
 use cma_sandbox_ops::outbox_finality_rules::debt_retry_floor;
 
 pub(super) fn fenced_lease(row: &Document, expected_fence: i64) -> Result<&Document, WriterError> {
@@ -57,6 +60,45 @@ pub(super) fn optional_integer(row: &Document, field: &str) -> Result<Option<i64
         Some(Bson::Int64(value)) => Ok(Some(*value)),
         _ => Err(WriterError::Invalid("stored integer")),
     }
+}
+
+// formal: no decision — Preserve the BSON decoder's missing, malformed or exact integer observation.
+fn observed_integer(row: &Document, field: &str) -> StoredField<i64> {
+    match optional_integer(row, field) {
+        Ok(Some(value)) => StoredField::Value(value),
+        Ok(None) => StoredField::Missing,
+        Err(_) => StoredField::Invalid,
+    }
+}
+
+// formal: core — Pass the original BSON shape and its three decoded claim fields to the qualifier. | cma_sandbox_ops::outbox_claim_metadata::stored_claim_metadata
+pub(super) fn read_claim_metadata(row: &Document) -> ClaimMetadata {
+    let claim = match row.get("claim") {
+        None => StoredClaim::Missing,
+        Some(Bson::Document(claim)) => StoredClaim::Document {
+            member: claim.get_str("member").ok(),
+            expires_at_ms: optional_integer(claim, "expires_at_ms")
+                .ok()
+                .flatten(),
+            invalid_metadata: match claim.get("invalid_metadata") {
+                None => StoredField::Missing,
+                Some(Bson::Boolean(value)) => StoredField::Value(*value),
+                _ => StoredField::Invalid,
+            },
+        },
+        Some(_) => StoredClaim::Malformed,
+    };
+    stored_claim_metadata(observed_integer(row, "claim_revision"), claim)
+}
+
+// formal: core — Preserve the specified outbox error for each proved attempt-count refusal. | cma_sandbox_ops::outbox_claim_metadata::stored_attempts
+pub(super) fn stored_attempts(row: &Document) -> Result<u64, WriterError> {
+    outbox_claim_metadata::stored_attempts(observed_integer(row, "attempts")).map_err(|error| {
+        match error {
+            StoredAttemptsError::IntegerRequired => WriterError::Invalid("stored integer"),
+            StoredAttemptsError::Negative => WriterError::Invalid("stored attempts"),
+        }
+    })
 }
 
 pub(super) fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, WriterError> {

@@ -1,0 +1,7 @@
+--- a/src/outbox_claim_metadata.rs
++++ b/src/outbox_claim_metadata.rs
+@@ -100,3 +100,3 @@
+     }
+-    ClaimMetadata { revision, valid }
++    ClaimMetadata { revision, valid: !valid }
+ }

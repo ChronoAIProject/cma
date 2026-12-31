@@ -428,6 +428,8 @@ pub(crate) trait DebtWriter {
 }
 
 mod authority;
+#[cfg(test)]
+#[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
 mod fields;
