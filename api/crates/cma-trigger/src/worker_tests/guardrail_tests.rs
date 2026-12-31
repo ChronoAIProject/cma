@@ -251,10 +251,12 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
                 agent.conversation.conversation_id = None;
             }),
             "missing Agent" => harness.driver.remove_agent(&agent_id),
-            "driver refusal" => harness.driver.fail_next_agent_read(LaunchResourceError::terminal(
-                "test_agent_unavailable",
-                "This Agent is unavailable",
-            )),
+            "driver refusal" => harness
+                .driver
+                .fail_next_agent_read(LaunchResourceError::terminal(
+                    "test_agent_unavailable",
+                    "This Agent is unavailable",
+                )),
             _ => unreachable!("unexpected observation {observation}"),
         }
         assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);

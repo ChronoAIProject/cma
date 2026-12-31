@@ -12,15 +12,15 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState,
     FirstMessageDelivery, FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState,
-    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure,
-    Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
+    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
     LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEffectKind,
     LaunchEffectState, LaunchEvent, LaunchEventKind, LaunchResolution, LaunchSeed, LaunchStore,
-    LaunchStoreError, LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot, ResolvedResource,
-    ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
+    LaunchStoreError, LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot,
+    ResolvedResource, ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
     ServiceRequirement, ServiceRequirementState, Theme, TriggerConsent, TriggerContent, TriggerId,
     TriggerRevision, TriggerTarget, WorkspaceReusePolicy,
 };
@@ -575,7 +575,10 @@ impl LaunchResourceDriver for FakeDriver {
 
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError> {
         if let Some(calls) = &self.recording {
-            calls.lock().unwrap().push(WorkerCall::ReadAgent(id.clone()));
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::ReadAgent(id.clone()));
         }
         if let Some(failure) = self.agent_failure_once.lock().unwrap().take() {
             return Err(failure);

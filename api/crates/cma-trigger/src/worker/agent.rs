@@ -6,18 +6,18 @@ use layer2_core::sandbox::{Agent, AgentOrigin, CreateAgent, FirstMessageRecord};
 use layer2_core::trigger_domain::{AgentReusePolicy, Launch, LaunchState, ResolvedResource};
 
 use crate::rules::{
-    agent_creation_key_parts_match, agent_creation_namespace,
-    launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
-    worker_agent_creation_inputs, worker_agent_creation_target, worker_agent_effect_reused,
-    worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_origin,
-    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_profile_matches,
-    worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
-    worker_agent_wait_target, worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
+    agent_creation_key_parts_match, agent_creation_namespace, launch_resource_identity_matches,
+    resolve_agent_action, worker_agent_completion, worker_agent_creation_inputs,
+    worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
+    worker_agent_finish_action, worker_agent_origin, worker_agent_previous_message,
+    worker_agent_previous_origin, worker_agent_profile_matches, worker_agent_readback,
+    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
+    worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_agent_origin, worker_ready_message,
     worker_record_existing_ready, worker_required_message_binding, AgentCreationKind,
-    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentResolution,
-    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
-    LaunchResourceIdentity, RepeatPolicy, ResolveAgentAction,
+    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentResolution, AgentWaitAction,
+    FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity,
+    RepeatPolicy, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -33,7 +33,11 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let effect = launch.work.effect.as_ref().map(|effect| worker_effect_kind(effect.kind));
+        let effect = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_kind(effect.kind));
         let resolution = match &launch.resolution.agent {
             ResolvedResource::Pending => AgentResolution::Pending,
             ResolvedResource::Reused(id) => AgentResolution::Reused(id),
@@ -111,8 +115,7 @@ impl LaunchWorker {
             launch.resolution.agent.id().is_some(),
             launch.resolution.workspace.id(),
         )
-        .cloned()
-        else {
+        .cloned() else {
             return self.fail_invalid_agent(launch, now).await;
         };
         let (caller, authority) = self.caller(&launch);
@@ -473,7 +476,12 @@ fn agent_profile_content_view<'a>(
         permission_level: *permission_level as usize,
         skills: skills
             .iter()
-            .map(|SkillRef { source, id, version }| {
+            .map(|skill| {
+                let SkillRef {
+                    source,
+                    id,
+                    version,
+                } = skill;
                 (*source as usize, id.as_str(), version.as_deref())
             })
             .collect(),
@@ -558,8 +566,10 @@ fn previous_launch_message(launch: &Launch, agent: &Agent, record: &FirstMessage
         return false;
     }
     let previous = if let Some(binding) = &record.common_binding {
-        worker_agent_previous_origin(binding.launch_id().map(|id| id.as_str()), launch.id.as_str())
-            && binding.require_agent(agent).is_ok()
+        worker_agent_previous_origin(
+            binding.launch_id().map(|id| id.as_str()),
+            launch.id.as_str(),
+        ) && binding.require_agent(agent).is_ok()
     } else {
         let origin_launch = match &agent.origin {
             AgentOrigin::Trigger { launch_id, .. } => Some(launch_id.as_str()),
