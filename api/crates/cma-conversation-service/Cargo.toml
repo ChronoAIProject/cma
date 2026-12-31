@@ -52,6 +52,11 @@ items = [
     "poke_inbound_policy",
     "poke_inbound_policy::poke_target",
     "poke_inbound_policy::poke_peer",
+    "poke_inbound_policy::poke_bucket",
+    "poke_inbound_policy::poke_refresh",
+    "poke_inbound_policy::RefreshRefusal",
+    "poke_inbound_policy::RefreshRefusal::Unavailable",
+    "poke_inbound_policy::RefreshRefusal::Unconfirmed",
 ]
 
 [[package.metadata.cma.does]]

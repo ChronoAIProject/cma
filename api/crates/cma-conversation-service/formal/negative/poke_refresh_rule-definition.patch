@@ -1,0 +1,5 @@
+--- a/src/poke_inbound_policy_spec.rs
++++ b/src/poke_inbound_policy_spec.rs
+@@ -22,1 +22,1 @@
+-        Ok(view) => ready && refreshed == &Some(*view),
++        Ok(view) => refreshed == &Some(*view),

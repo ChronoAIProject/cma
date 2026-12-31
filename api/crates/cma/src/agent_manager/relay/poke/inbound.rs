@@ -7,7 +7,7 @@ use axum::{
     extract::Request,
     http::StatusCode,
 };
-use cma_conversation_service::poke_inbound_policy::{poke_peer, poke_target};
+use cma_conversation_service::poke_inbound_policy::{poke_bucket, poke_peer, poke_refresh, poke_target, RefreshRefusal};
 use layer2_core::{sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT};
 use std::sync::Arc;
 use tokio::{
@@ -87,7 +87,7 @@ impl Inbound<'_> {
     /// Admit the hint for `bucket`: the sender is a live member and this
     /// member is the bucket's current owner, as the proof names it.
     pub(super) async fn owns(&self, relay: &Relay, bucket: u16) -> Result<(), StatusCode> {
-        if bucket >= SHARD_BUCKET_COUNT {
+        if !poke_bucket(bucket, SHARD_BUCKET_COUNT) {
             return Err(StatusCode::BAD_REQUEST);
         }
         if !poke_peer(&self.wake.local, &self.proof.sender, &self.proof.owner.instance_id) {
@@ -115,19 +115,14 @@ impl Inbound<'_> {
                 None
             };
             let result = timeout(NETWORK_BUDGET / 2, wait).await;
-            if !relay.coordinator.is_ready()
-                || self
-                    .wake
-                    .peer
-                    .as_ref()
-                    .is_none_or(|p| p.inbound.is_closed())
-            {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
-            match result {
-                Ok(Some(view)) => view,
-                _ if current().is_none() => return Err(StatusCode::SERVICE_UNAVAILABLE),
-                _ => {
+            let ready = relay.coordinator.is_ready()
+                && self.wake.peer.as_ref().is_some_and(|p| !p.inbound.is_closed());
+            let refreshed = result.ok().flatten();
+            let current = ready && refreshed.is_none() && current().is_some();
+            match poke_refresh(ready, refreshed, current) {
+                Ok(view) => view,
+                Err(RefreshRefusal::Unavailable) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                Err(RefreshRefusal::Unconfirmed) => {
                     record("unconfirmed_sender");
                     return Err(StatusCode::FORBIDDEN);
                 }
