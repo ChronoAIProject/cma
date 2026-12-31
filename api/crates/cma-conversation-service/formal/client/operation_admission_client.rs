@@ -3,8 +3,50 @@ use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use vstd::prelude::*;
+use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+
+proof fn letter_is_nonblank()
+    ensures exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace(),
+{
+    reveal_strlit("a");
+    assert(exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace()) by {
+        assert(!"a"@[0].is_whitespace());
+    }
+}
+
+pub fn check_agent_text_content(text: &str) {
+    proof { reveal_strlit(""); letter_is_nonblank(); }
+    let blank = agent_text_content("");
+    assert(!blank); // checks agent_text_content_rule with operation_admission_client::check_agent_text_content in operation_admission::runtime_and_message_require_exact_content
+    let present = agent_text_content("a");
+    assert(present);
+    let actual = agent_text_content(text);
+    assert(actual ==> text@.len() > 0);
+}
+
+pub fn check_agent_message_valid(text: &str, limit: usize) {
+    proof { reveal_strlit("a"); letter_is_nonblank(); is_ascii_spec_bytes("a"); }
+    let exact = agent_message_valid("a", 1);
+    assert(exact); // checks agent_message_valid_rule with operation_admission_client::check_agent_message_valid in operation_admission::runtime_and_message_require_exact_content
+    let too_long = agent_message_valid("a", 0);
+    assert(!too_long);
+    let actual = agent_message_valid(text, limit);
+    assert(actual ==> text.spec_bytes().len() <= limit && text@.len() > 0);
+}
+
+pub fn check_runtime_coordinates(conversation: Option<&str>, generation: Option<u64>) {
+    proof { letter_is_nonblank(); }
+    let missing = runtime_coordinates(None, None);
+    assert(missing == Err(MissingRuntime::Conversation)); // checks runtime_coordinates_rule with operation_admission_client::check_runtime_coordinates in operation_admission::runtime_and_message_require_exact_content
+    let invalid = runtime_coordinates(Some("a"), Some(0));
+    assert(invalid == Err(MissingRuntime::Generation));
+    let valid = runtime_coordinates(Some("a"), Some(17));
+    assert(valid == Ok(("a", 17)));
+    let actual = runtime_coordinates(conversation, generation);
+    assert(match actual { Ok((id, counter)) => conversation == Some(id) && generation == Some(counter) && counter > 0, Err(_) => true });
+}
 
 pub fn check_message_status(status: AgentStatus) {
     let ready = message_status(AgentStatus::Ready);

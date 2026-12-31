@@ -4,6 +4,20 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn runtime_and_message_require_exact_content() {
+    assert!(!agent_text_content(" \n\t\u{2003}"));
+    assert!(agent_text_content("\u{2003}x"));
+    assert!(agent_message_valid("é", 2));
+    assert!(!agent_message_valid("é", 1));
+    assert!(!agent_message_valid("", 0));
+    assert_eq!(runtime_coordinates(None, None), Err(MissingRuntime::Conversation));
+    assert_eq!(runtime_coordinates(Some("\u{2003}"), None), Err(MissingRuntime::Conversation));
+    assert_eq!(runtime_coordinates(Some(" a "), None), Err(MissingRuntime::Generation));
+    assert_eq!(runtime_coordinates(Some(" a "), Some(0)), Err(MissingRuntime::Generation));
+    assert_eq!(runtime_coordinates(Some(" a "), Some(3)), Ok((" a ", 3)));
+}
+
+#[test]
 fn ordinary_message_admission_preserves_direct_and_queue_refusals() {
     assert_eq!(message_status(AgentStatus::Ready), Some(MessageStatus::Ready));
     assert_eq!(message_status(AgentStatus::Paused), Some(MessageStatus::Paused));

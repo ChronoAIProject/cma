@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn agent_message_valid_rule(text: &str, limit: usize, result: bool) -> bool {
+-    result <==> text.spec_bytes().len() <= limit && agent_text_content_rule(text, true)
++    result ==> text.spec_bytes().len() <= limit && agent_text_content_rule(text, true)
+ }

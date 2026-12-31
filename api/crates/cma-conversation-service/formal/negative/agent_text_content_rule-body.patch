@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn agent_text_content(text: &str) -> bool {
+-    text.chars().any(
++    text.as_bytes().is_empty() || text.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]

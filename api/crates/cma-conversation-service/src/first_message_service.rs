@@ -24,12 +24,13 @@ pub(super) fn observed_dispatch(record: &FirstMessageRecord) -> Dispatch<'_> {
 
 use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 
+use super::agent_operation_dispatch::runtime_target;
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::first_message_dispatch::PreparedFirstMessage;
 use super::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, AgentOperationService,
-    AgentRuntimeTarget, AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
+    AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
 };
 
 #[path = "first_message_budget.rs"]
@@ -379,25 +380,6 @@ pub(super) fn require_work_authority(
         return Err(AgentOperationError::StaleWorkAuthority);
     }
     Ok(())
-}
-
-fn runtime_target(agent: &Agent) -> Result<AgentRuntimeTarget, AgentOperationError> {
-    Ok(AgentRuntimeTarget {
-        agent_id: agent.id.clone(),
-        conversation_id: agent
-            .conversation
-            .conversation_id
-            .clone()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                AgentOperationError::Corrupt("conversation identity is absent".into())
-            })?,
-        runtime_generation: agent
-            .conversation
-            .runtime_generation
-            .filter(|generation| *generation > 0)
-            .ok_or_else(|| AgentOperationError::Corrupt("runtime generation is absent".into()))?,
-    })
 }
 
 pub(super) fn first_message_log(record: &FirstMessageRecord) -> AgentLogKind {

@@ -1,4 +1,27 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
+
+pub open spec fn agent_text_content_rule(text: &str, result: bool) -> bool {
+    result <==> exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()
+}
+
+pub open spec fn agent_message_valid_rule(text: &str, limit: usize, result: bool) -> bool {
+    result <==> text.spec_bytes().len() <= limit && agent_text_content_rule(text, true)
+}
+
+pub open spec fn runtime_coordinates_rule(
+    conversation: Option<&str>, generation: Option<u64>, result: Result<(&str, u64), MissingRuntime>,
+) -> bool {
+    let configured = conversation is Some && agent_text_content_rule(conversation->Some_0, true);
+    let positive = generation is Some && generation->Some_0 > 0;
+    match result {
+        Err(MissingRuntime::Conversation) => !configured,
+        Err(MissingRuntime::Generation) => configured && !positive,
+        Ok((recorded, counter)) => configured && positive
+            && conversation == Some(recorded) && generation == Some(counter),
+    }
+}
 
 pub open spec fn message_status_rule(status: AgentStatus, result: Option<MessageStatus>) -> bool {
     match result {

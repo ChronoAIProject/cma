@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -24,3 +24,3 @@
+ pub fn agent_message_valid(text: &str, limit: usize) -> bool {
+-    text.as_bytes().len() <= limit && agent_text_content(text)
++    text.as_bytes().len() < limit && agent_text_content(text)
+ }

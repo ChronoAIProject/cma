@@ -1,7 +1,9 @@
 use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
 
 use crate::{now_rfc3339, RuntimeCapability};
-use crate::operation_admission::rules::{queue_admission, QueueAdmission};
+use crate::operation_admission::rules::{
+    agent_message_valid, queue_admission, runtime_coordinates, MissingRuntime, QueueAdmission,
+};
 use crate::operation_commit::rules::operation_last_sequence;
 
 use super::agent_operation_service::operation_store_error;
@@ -40,8 +42,9 @@ pub(super) struct PreparedAgentOperation {
 }
 
 impl AgentOperationService {
+    // formal: core — Enforce the UTF-8 byte limit and require message content. | operation_admission::rules::agent_message_valid
     pub(super) fn validate_message(&self, text: &str) -> Result<(), AgentOperationError> {
-        if text.trim().is_empty() || text.len() > MAX_AGENT_MESSAGE_BYTES {
+        if !agent_message_valid(text, MAX_AGENT_MESSAGE_BYTES) {
             return Err(AgentOperationError::InvalidRequest(format!(
                 "message must contain between 1 and {MAX_AGENT_MESSAGE_BYTES} bytes"
             )));
@@ -430,23 +433,24 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Retain the exact runtime target or its original missing-field error. | operation_admission::rules::runtime_coordinates
 pub(super) fn runtime_target(agent: &Agent) -> Result<AgentRuntimeTarget, AgentOperationError> {
-    let conversation_id = agent
-        .conversation
-        .conversation_id
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| AgentOperationError::Corrupt("conversation identity is absent".into()))?;
-    let runtime_generation = agent
-        .conversation
-        .runtime_generation
-        .filter(|generation| *generation > 0)
-        .ok_or_else(|| AgentOperationError::Corrupt("runtime generation is absent".into()))?;
-    Ok(AgentRuntimeTarget {
-        agent_id: agent.id.clone(),
-        conversation_id,
-        runtime_generation,
-    })
+    match runtime_coordinates(
+        agent.conversation.conversation_id.as_deref(),
+        agent.conversation.runtime_generation,
+    ) {
+        Ok((conversation_id, runtime_generation)) => Ok(AgentRuntimeTarget {
+            agent_id: agent.id.clone(),
+            conversation_id: conversation_id.to_owned(),
+            runtime_generation,
+        }),
+        Err(MissingRuntime::Conversation) => {
+            Err(AgentOperationError::Corrupt("conversation identity is absent".into()))
+        }
+        Err(MissingRuntime::Generation) => {
+            Err(AgentOperationError::Corrupt("runtime generation is absent".into()))
+        }
+    }
 }
 
 pub(super) fn new_operation(

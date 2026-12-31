@@ -10,6 +10,46 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Text contains content exactly when it has a non-whitespace Unicode scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_text_content_rule(text, result)))]
+pub fn agent_text_content(text: &str) -> bool {
+    text.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]
+        |character: char| !character.is_whitespace(),
+    )
+}
+
+// Rule — A message must contain content within the configured UTF-8 byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_message_valid_rule(text, limit, result)))]
+pub fn agent_message_valid(text: &str, limit: usize) -> bool {
+    text.as_bytes().len() <= limit && agent_text_content(text)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingRuntime {
+    Conversation,
+    Generation,
+}
+
+// Rule — An unconfigured conversation refuses before a missing generation, and the current target is retained verbatim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_coordinates_rule(conversation, generation, result)))]
+pub fn runtime_coordinates(
+    conversation: Option<&str>,
+    generation: Option<u64>,
+) -> Result<(&str, u64), MissingRuntime> {
+    let Some(conversation) = conversation else {
+        return Err(MissingRuntime::Conversation);
+    };
+    if !agent_text_content(conversation) {
+        return Err(MissingRuntime::Conversation);
+    }
+    match generation {
+        Some(generation) if generation > 0 => Ok((conversation, generation)),
+        _ => Err(MissingRuntime::Generation),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageStatus {

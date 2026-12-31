@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -19,3 +19,3 @@
+         Err(MissingRuntime::Conversation) => !configured,
+-        Err(MissingRuntime::Generation) => configured && !positive,
++        Err(MissingRuntime::Generation) => !positive,
+         Ok((recorded, counter)) => configured && positive
