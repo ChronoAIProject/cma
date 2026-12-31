@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -279,1 +279,1 @@
+-        && window.from as int == if minute < 120 { 0 } else { minute as int - 120 }
++        && window.from as int == if minute < 120 { 0 } else { minute as int - 60 }

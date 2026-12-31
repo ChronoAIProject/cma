@@ -483,3 +483,132 @@ pub fn measured_prepare_bridge(
             && binding.owner == bridge.owner,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(end =>
+    requires minute as int + after as int <= u64::MAX as int,
+    ensures measured_prepare_endpoint_rule(minute, after, end)
+))]
+pub fn measured_prepare_endpoint(minute: u64, after: u64) -> u64 {
+    minute + after
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(window =>
+    requires minute <= u64::MAX - 180,
+    ensures measured_prepare_query_range_rule(minute, window)
+))]
+pub fn measured_prepare_query_range(minute: u64) -> Range {
+    Range {
+        from: minute.saturating_sub(120),
+        to: measured_prepare_endpoint(minute, 180),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(local =>
+    ensures measured_prepare_local_binding_rule(subject, owner, candidate_subject, candidate_owner, local)
+))]
+pub fn measured_prepare_local_binding(
+    subject: &str,
+    owner: &str,
+    candidate_subject: &str,
+    candidate_owner: &str,
+) -> bool {
+    subject == candidate_subject && owner == candidate_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures measured_prepare_next_segment_rule(id, candidates@, start, selected)
+))]
+pub fn measured_prepare_next_segment(id: &str, candidates: &[&str], start: usize) -> Option<usize> {
+    let mut index = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= index,
+            forall |i: int| start <= i < index && i < candidates.len()
+                ==> (#[trigger] candidates@[i])@ != id@,
+        decreases candidates.len() as int - index as int,
+    ))]
+    while index < candidates.len() {
+        if candidates[index] == id {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures measured_prepare_segment_indices_rule(id, candidates@, candidates@.len() as int, selected@)
+))]
+pub fn measured_prepare_segment_indices(id: &str, candidates: &[&str]) -> Vec<usize> {
+    let mut selected = Vec::new();
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= candidates.len(),
+            measured_prepare_segment_indices_rule(id, candidates@, start as int, selected@),
+        decreases candidates.len() - start,
+    ))]
+    while start < candidates.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = selected@; }
+        match measured_prepare_next_segment(id, candidates, start) {
+            Some(index) => {
+                selected.push(index);
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert forall |i: usize| i <= index implies
+                        (#[trigger] selected@.contains(i)) == (candidates@[i as int]@ == id@)
+                    by {
+                        vstd::seq_lib::lemma_seq_contains_after_push(before, index, i);
+                        if i >= start {
+                            if before.contains(i) {
+                                let j = choose |j: int| 0 <= j < before.len() && before[j] == i;
+                                assert(before[j] < start);
+                            }
+                            if i < index {
+                                assert(candidates@[i as int]@ != id@);
+                            }
+                        }
+                    }
+                }
+                start = index + 1;
+            }
+            None => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert forall |i: usize| i < candidates.len() implies
+                        (#[trigger] selected@.contains(i)) == (candidates@[i as int]@ == id@)
+                    by {
+                        if i >= start {
+                            assert(candidates@[i as int]@ != id@);
+                            if before.contains(i) {
+                                let j = choose |j: int| 0 <= j < before.len() && before[j] == i;
+                                assert(before[j] < start);
+                            }
+                        }
+                    }
+                }
+                start = candidates.len();
+            }
+        }
+    }
+    selected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(segment =>
+    ensures measured_prepare_segment_rule(from, until, observed, proof_from, proof_until, segment)
+))]
+pub fn measured_prepare_segment(
+    from: u64,
+    until: Option<u64>,
+    observed: u64,
+    proof_from: u64,
+    proof_until: u64,
+) -> Range {
+    let start = from.max(proof_from);
+    let end = until.unwrap_or(observed).min(proof_until).max(start);
+    Range {
+        from: start,
+        to: end,
+    }
+}

@@ -161,4 +161,50 @@ pub fn residual_resource_merge_still_precedes_rejecting_a_foreign_bridge() {
     assert(rejected.merge_resource && !rejected.retain_proof && accepted.merge_resource && accepted.retain_proof); // checks measured_prepare_bridge_rule as measured_prepare_bridge with measured_prepare_rules::residual_resource_merge_still_precedes_rejecting_a_foreign_bridge in measured_prepare_boundary::bridge_residual_merge_precedes_final_identity_refusal
 }
 
+pub fn source_window_stops_at_the_next_minute() {
+    let end = measured_prepare_endpoint(900, 60);
+    let large = measured_prepare_endpoint(0xffff_ffff_ffff_ffc3, 60);
+    assert(end == 960 && large == 0xffff_ffff_ffff_ffff); // checks measured_prepare_endpoint_rule as measured_prepare_endpoint with measured_prepare_rules::source_window_stops_at_the_next_minute in measured_prepare_boundary::source_query_covers_exactly_one_minute
+}
+
+pub fn query_padding_keeps_the_original_window() {
+    let early = measured_prepare_query_range(60);
+    let normal = measured_prepare_query_range(300);
+    assert(early.from == 0 && early.to == 240 && normal.from == 180 && normal.to == 480); // checks measured_prepare_query_range_rule as measured_prepare_query_range with measured_prepare_rules::query_padding_keeps_the_original_window in measured_prepare_boundary::observation_query_keeps_original_padding
+}
+
+pub fn binding_scope_requires_both_coordinates() {
+    proof { reveal_strlit("ours"); reveal_strlit("theirs"); reveal_strlit("owner"); reveal_strlit("other"); }
+    let good = measured_prepare_local_binding("ours", "owner", "ours", "owner");
+    let foreign = measured_prepare_local_binding("ours", "owner", "theirs", "owner");
+    let wrong_owner = measured_prepare_local_binding("ours", "owner", "ours", "other");
+    assert(good && !foreign && !wrong_owner); // checks measured_prepare_local_binding_rule as measured_prepare_local_binding with measured_prepare_rules::binding_scope_requires_both_coordinates in measured_prepare_boundary::binding_scope_requires_the_sandbox_and_owner
+}
+
+pub fn segment_search_keeps_the_first_match_after_the_cursor() {
+    proof { reveal_strlit("match"); reveal_strlit("unrelated"); }
+    let bridges = ["unrelated", "match", "unrelated", "match"];
+    let first = measured_prepare_next_segment("match", &bridges, 0);
+    let next = measured_prepare_next_segment("match", &bridges, 2);
+    let none = measured_prepare_next_segment("match", &bridges, 4);
+    assert(first == Some(1) && next == Some(3) && none.is_none()); // checks measured_prepare_next_segment_rule as measured_prepare_next_segment with measured_prepare_rules::segment_search_keeps_the_first_match_after_the_cursor in measured_prepare_boundary::bridge_segments_keep_retained_order_without_foreign_ids
+}
+
+pub fn clipped_segments_never_end_before_their_start() {
+    let open = measured_prepare_segment(30, None, 75, 60, 80);
+    let empty = measured_prepare_segment(30, Some(45), 75, 60, 80);
+    let closed = measured_prepare_segment(30, Some(105), 75, 45, 80);
+    let open_interval = open.from == 60 && open.to == 75;
+    let empty_interval = empty.from == 60 && empty.to == 60;
+    let closed_interval = closed.from == 45 && closed.to == 80;
+    assert(open_interval && empty_interval && closed_interval); // checks measured_prepare_segment_rule as measured_prepare_segment with measured_prepare_rules::clipped_segments_never_end_before_their_start in measured_prepare_boundary::segment_clipping_preserves_open_and_empty_interval_behavior
+}
+
+pub fn matching_segments_preserve_every_bridge_in_order() {
+    proof { reveal_strlit("match"); reveal_strlit("unrelated"); }
+    let candidates = ["unrelated", "match", "unrelated", "match"];
+    let selected = measured_prepare_segment_indices("match", &candidates);
+    assert(selected@.contains(1) && selected@.contains(3) && !selected@.contains(0) && !selected@.contains(2)); // checks measured_prepare_segment_indices_rule as measured_prepare_segment_indices with measured_prepare_rules::matching_segments_preserve_every_bridge_in_order in measured_prepare_boundary::indices_preserve_all_matching_bridge_rows_in_order
+}
+
 }

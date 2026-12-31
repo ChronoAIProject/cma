@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -532,1 +532,1 @@
+-            return Some(index);
++            return None;

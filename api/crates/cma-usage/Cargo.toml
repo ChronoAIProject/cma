@@ -3737,7 +3737,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select the closed source minute and bounded replay window for measured preparation."
+text = "Prepare the closed measured minute using the original capture snapshot, resource custody, and binding proofs."
 items = [
     "measured_prepare_rules",
     "measured_prepare_rules::measured_prepare_boundary",
@@ -3808,4 +3808,31 @@ items = [
     "measured_prepare_rules::measured_bridge_resource_match",
     "measured_prepare_rules::measured_prepare_retained_resource",
     "measured_prepare_rules::measured_prepare_bridge",
+    "measured_prepare_rules::measured_prepare_endpoint",
+    "measured_prepare_rules::measured_prepare_query_range",
+    "measured_prepare_rules::measured_prepare_local_binding",
+    "measured_prepare_rules::measured_prepare_next_segment",
+    "measured_prepare_rules::measured_prepare_segment_indices",
+    "measured_prepare_rules::measured_prepare_segment",
+    "measured_prepare",
+    "measured_prepare::prepare_measured",
+    "measured_prepare::MeasuredInput",
+    "measured_prepare::MeasuredInput::stream",
+    "measured_prepare::MeasuredInput::minute",
+    "measured_prepare::MeasuredInput::replay",
+    "measured_prepare::MeasuredInput::mapping_revision",
+    "measured_prepare::MeasuredInput::captures",
+    "measured_prepare::MeasuredInput::bindings",
+    "measured_prepare::MeasuredInput::bridges",
+    "measured_prepare::MeasuredInput::expected",
+    "measured_prepare::MeasuredInput::resource",
+    "measured_prepare::MeasuredInput::hold",
+    "measured_prepare::MeasuredInput::predecessor",
+    "measured_prepare::MeasuredInput::previous_evidence",
+    "measured_prepare::MeasuredInput::range",
+    "measured_prepare::MeasuredInput::binding_segments",
+    "measured_prepare::MeasuredPrepareError",
+    "measured_prepare::MeasuredPrepareError::Unavailable",
+    "measured_prepare::MeasuredPrepareError::Corrupt",
+    "measured_prepare::MeasuredPrepareError::AllocatedRecord",
 ]

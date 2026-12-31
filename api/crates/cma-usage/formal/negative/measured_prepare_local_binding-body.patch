@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -515,1 +515,1 @@
+-    subject == candidate_subject && owner == candidate_owner
++    subject == candidate_subject

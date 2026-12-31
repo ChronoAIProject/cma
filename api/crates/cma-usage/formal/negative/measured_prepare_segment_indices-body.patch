@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -595,1 +595,1 @@
+-    selected
++    Vec::new()

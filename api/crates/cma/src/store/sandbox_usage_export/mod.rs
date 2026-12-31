@@ -21,7 +21,7 @@ mod producer_fixtures;
 pub(crate) use cma_usage::allocated_delivery::{DeliveryAttempt, DeliveryOutcome};
 mod measured;
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
-pub(crate) use measured::{retain_binding_bridge, run_repair_command};
+pub(crate) use measured::{retain_binding_bridge, run_repair_command, FreezeMeasuredInput};
 mod payload {
     pub(super) use cma_usage::allocated_payload::billing_id;
 

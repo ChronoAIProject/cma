@@ -86,7 +86,7 @@ mod payload {
         usage::open(event, stream.tracking_started_at, stream.capture_start)
     }
 }
-mod prepare;
+mod prepare_ports;
 mod publish;
 mod records {
     use super::{corrupt, unavailable, Document, ResourceSnapshot, SandboxStoreError};
@@ -117,7 +117,8 @@ mod repair;
 mod transaction;
 pub(crate) use bridge::retain_binding_bridge;
 pub(crate) use cli::run_repair_command;
-pub(crate) use prepare::MeasuredInput;
+pub(crate) use freeze_ports::FreezeMeasuredInput;
+pub(crate) use prepare_ports::MeasuredInput;
 pub(crate) use records::MeasuredLease;
 
 use super::records::{decode, encode, hash, number, read_stream, Captured, ResourceSnapshot, Stream};

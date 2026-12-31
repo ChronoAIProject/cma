@@ -12,32 +12,41 @@ pub(super) type Manifest = MeasuredManifest<MeasuredInput>;
 pub(crate) type MeasuredPublication =
     cma_usage::measured_freeze::MeasuredPublication<MeasuredInput>;
 
-impl MeasuredInput {
-    // formal: core — Pass the live preparation and binding segment callback to the Usage refresh decision. | cma_usage::measured_replay_rules::measured_replay_metrics
-    fn refresh_hold(
-        &self,
-        frozen: Option<&FrozenMeasuredMinute>,
+pub(crate) trait FreezeMeasuredInput {
+    fn freeze(
+        self,
+        series: Vec<PhysicalSeries>,
         complete: bool,
-    ) -> Result<Option<String>, SandboxStoreError> {
-        measured_refresh_hold(
-            MeasuredRefreshInput {
-                stream: &self.stream,
-                minute: self.minute,
-                predecessor: self.predecessor.as_ref(),
-                previous: self.previous_evidence.as_ref(),
-                bindings: &self.bindings,
-                frozen,
-                complete,
-            },
-            || self.binding_segments(),
-        )
-        .map_err(|error| match error {
-            MeasuredReplayReadError::Driver(error) => unavailable(error),
-            MeasuredReplayReadError::Corrupt => corrupt(),
-        })
-    }
+    ) -> Result<MeasuredPublication, SandboxStoreError>;
+}
 
-    pub(crate) fn freeze(
+// formal: core — Pass the live preparation and binding segment callback to the Usage refresh decision. | cma_usage::measured_replay_rules::measured_replay_metrics
+fn refresh_hold(
+    input: &MeasuredInput,
+    frozen: Option<&FrozenMeasuredMinute>,
+    complete: bool,
+) -> Result<Option<String>, SandboxStoreError> {
+    measured_refresh_hold(
+        MeasuredRefreshInput {
+            stream: &input.stream,
+            minute: input.minute,
+            predecessor: input.predecessor.as_ref(),
+            previous: input.previous_evidence.as_ref(),
+            bindings: &input.bindings,
+            frozen,
+            complete,
+        },
+        || input.binding_segments(),
+    )
+    .map_err(|error| match error {
+        MeasuredReplayReadError::Driver(error) => unavailable(error),
+        MeasuredReplayReadError::Corrupt => corrupt(),
+    })
+}
+
+impl FreezeMeasuredInput for MeasuredInput {
+    // formal: core — Supply the original source and replay decisions to the Usage freeze. | cma_usage::measured_freeze_rules::measured_freeze_hold
+    fn freeze(
         self,
         series: Vec<PhysicalSeries>,
         complete: bool,
@@ -55,7 +64,7 @@ impl MeasuredInput {
                 hold: input.hold.as_deref(),
                 predecessor: input.predecessor.as_ref(),
             },
-            MeasuredInput::refresh_hold,
+            refresh_hold,
         )
         .map_err(|error| match error {
             MeasuredFreezeError::InvalidInput => unavailable("invalid measured input"),

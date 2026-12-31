@@ -270,4 +270,53 @@ pub open spec fn measured_prepare_bridge_rule(
     plan.merge_resource == (retained && !live) && plan.retain_proof == (identity && (live || retained))
 }
 
+pub open spec fn measured_prepare_endpoint_rule(minute: u64, after: u64, end: u64) -> bool {
+    end as int == minute as int + after as int
+}
+
+pub open spec fn measured_prepare_query_range_rule(minute: u64, window: Range) -> bool {
+    window.to as int == minute as int + 180
+        && window.from as int == if minute < 120 { 0 } else { minute as int - 120 }
+}
+
+pub open spec fn measured_prepare_local_binding_rule(
+    subject: &str, owner: &str, candidate_subject: &str, candidate_owner: &str, local: bool,
+) -> bool {
+    local == (subject@ == candidate_subject@ && owner@ == candidate_owner@)
+}
+
+pub open spec fn measured_prepare_next_segment_rule(
+    id: &str, candidates: Seq<&str>, start: usize, selected: Option<usize>,
+) -> bool {
+    match selected {
+        None => forall |i: int| start <= i < candidates.len() ==> (#[trigger] candidates[i])@ != id@,
+        Some(index) => start <= index < candidates.len() && candidates[index as int]@ == id@
+            && forall |i: int| start <= i < index ==> (#[trigger] candidates[i])@ != id@,
+    }
+}
+
+pub open spec fn measured_prepare_segment_rule(
+    from: u64, until: Option<u64>, observed: u64, proof_from: u64, proof_until: u64, segment: Range,
+) -> bool {
+    let end = match until { Some(value) => value, None => observed };
+    segment.from >= from && segment.from >= proof_from
+        && (segment.from == from || segment.from == proof_from)
+        && (if end <= segment.from || proof_until <= segment.from {
+            segment.to == segment.from
+        } else {
+            segment.to <= end && segment.to <= proof_until
+                && (segment.to == end || segment.to == proof_until)
+        })
+}
+
+pub open spec fn measured_prepare_segment_indices_rule(
+    id: &str, candidates: Seq<&str>, through: int, selected: Seq<usize>,
+) -> bool {
+    &&& forall |i: int| 0 <= i < selected.len() ==> (#[trigger] selected[i]) < through
+    &&& forall |i: usize| (i as int) < through
+        ==> (#[trigger] selected.contains(i)) == (candidates[i as int]@ == id@)
+    &&& forall |i: int, j: int| #![trigger selected[i], selected[j]]
+        0 <= i < j < selected.len() ==> selected[i] < selected[j]
+}
+
 }

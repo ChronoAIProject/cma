@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -317,1 +317,1 @@
+-        ==> (#[trigger] selected.contains(i)) == (candidates[i as int]@ == id@)
++        ==> (#[trigger] selected.contains(i)) == (candidates[i as int]@ != id@)

@@ -362,3 +362,173 @@ fn bridge_residual_merge_precedes_final_identity_refusal() {
         },
     );
 }
+
+#[test]
+fn source_query_covers_exactly_one_minute() {
+    assert_eq!(measured_prepare_endpoint(900, 60), 960);
+    assert_eq!(measured_prepare_endpoint(u64::MAX - 60, 60), u64::MAX);
+}
+
+#[test]
+fn observation_query_keeps_original_padding() {
+    let early = measured_prepare_query_range(60);
+    assert_eq!((early.from, early.to), (0, 240));
+    let normal = measured_prepare_query_range(300);
+    assert_eq!((normal.from, normal.to), (180, 480));
+}
+
+#[test]
+fn binding_scope_requires_the_sandbox_and_owner() {
+    assert!(measured_prepare_local_binding("s", "p", "s", "p"));
+    assert!(!measured_prepare_local_binding("s", "p", "s", "q"));
+    assert!(!measured_prepare_local_binding("s", "p", "t", "p"));
+}
+
+#[test]
+fn bridge_segments_keep_retained_order_without_foreign_ids() {
+    let ids = ["unrelated", "match", "unrelated", "match"];
+    assert_eq!(measured_prepare_next_segment("match", &ids, 0), Some(1));
+    assert_eq!(measured_prepare_next_segment("match", &ids, 2), Some(3));
+    assert_eq!(measured_prepare_next_segment("match", &ids, 4), None);
+    assert_eq!(
+        measured_prepare_next_segment("match", &ids, usize::MAX),
+        None
+    );
+}
+
+#[test]
+fn segment_clipping_preserves_open_and_empty_interval_behavior() {
+    let open = measured_prepare_segment(30, None, 75, 60, 80);
+    assert_eq!((open.from, open.to), (60, 75));
+    let empty = measured_prepare_segment(30, Some(45), 75, 60, 80);
+    assert_eq!((empty.from, empty.to), (60, 60));
+    let closed = measured_prepare_segment(30, Some(105), 75, 45, 80);
+    assert_eq!((closed.from, closed.to), (45, 80));
+}
+
+#[cfg(feature = "reporting")]
+#[test]
+fn measured_input_keeps_foreign_rows_and_formats_the_original_segment_ids() {
+    use cma_usage::{
+        allocated_stream_records::ResourceSnapshot,
+        measured_export_records::{BindingProof, MeasuredStream},
+        measured_prepare::MeasuredInput,
+        sandbox_metrics::{Binding, ProofStatus},
+        sandbox_usage_evidence::ExpectedMinute,
+    };
+    use serde_json::json;
+
+    let base: Binding = serde_json::from_value(json!({
+        "id": "primary", "schema_version": 1, "revision": 5, "deployment": "fixture",
+        "cluster": "compute", "namespace": "fixture", "native_sandbox_uid": "sandbox-uid",
+        "claim_uid": "claim-uid", "sandbox_id": "sandbox", "owner_subject": "owner",
+        "pvc_name": "fixture-home", "pvc_uid": "fixture-home-uid", "kind": "home",
+        "valid_from": 290, "observed_at": 365, "proof_version": 1, "proof_status": "verified"
+    }))
+    .unwrap();
+    let mut foreign = base.clone();
+    foreign.id = "foreign".into();
+    foreign.owner_subject = "other-owner".into();
+    let mut without_proof = base.clone();
+    without_proof.id = "missing".into();
+    let resource = ResourceSnapshot {
+        runtime_id: None,
+        runtime_generation: None,
+        home_id: Some("fixture-home-uid".into()),
+        home_generation: Some("first".into()),
+    };
+    let input = MeasuredInput {
+        stream: MeasuredStream {
+            id: "measured".into(),
+            source_stream: "allocated".into(),
+            source_epoch: "epoch".into(),
+            namespace: "fixture".into(),
+            owner: "owner".into(),
+            owner_issuer: "https://example.invalid".into(),
+            sandbox_id: "sandbox".into(),
+            capture_start: 300,
+            tracking_started_at: 300,
+            next_minute: 300,
+            replay_minute: 300,
+            replay_turn: false,
+            sequence: 0,
+            previous_digest: None,
+        },
+        minute: 300,
+        replay: false,
+        mapping_revision: 5,
+        captures: vec![],
+        bindings: vec![foreign.clone(), base.clone(), without_proof],
+        bridges: vec![
+            BindingProof {
+                binding: base.clone(),
+                resource: resource.clone(),
+                verified_from: 320,
+                verified_until: 380,
+            },
+            BindingProof {
+                binding: foreign.clone(),
+                resource: resource.clone(),
+                verified_from: 300,
+                verified_until: 310,
+            },
+            BindingProof {
+                binding: base,
+                resource: resource.clone(),
+                verified_from: 300,
+                verified_until: 310,
+            },
+        ],
+        expected: ExpectedMinute {
+            sandbox_id: "sandbox".into(),
+            owner: "owner".into(),
+            bucket_start: 300,
+            compute: vec![],
+            home: vec![],
+        },
+        resource,
+        hold: None,
+        predecessor: None,
+        previous_evidence: None,
+    };
+    let rows = input.binding_segments();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0], ("foreign".to_owned(), foreign));
+    let sequence: Vec<_> = rows[1..3]
+        .iter()
+        .map(|(origin, row)| {
+            (
+                origin.as_str(),
+                row.id.as_str(),
+                row.valid_from,
+                row.valid_until,
+            )
+        })
+        .collect();
+    assert_eq!(
+        sequence,
+        [
+            ("primary", "primary/0000000000000140", 320, Some(365)),
+            ("primary", "primary/000000000000012c", 300, Some(310)),
+        ]
+    );
+    assert_eq!(rows[3].0, "missing");
+    assert_eq!(rows[3].1.id, "missing");
+    assert_eq!(rows[3].1.proof_status, ProofStatus::Unattributed);
+    let serialized = serde_json::to_string(&input).unwrap();
+    assert!(serialized.starts_with("{\"stream\":{"));
+    assert!(serialized
+        .contains("},\"minute\":300,\"replay\":false,\"mapping_revision\":5,\"captures\":[]"));
+    assert!(serialized.ends_with(",\"hold\":null,\"predecessor\":null}"));
+    assert!(!serialized.contains("previous_evidence"));
+}
+
+#[test]
+fn indices_preserve_all_matching_bridge_rows_in_order() {
+    assert_eq!(
+        measured_prepare_segment_indices("match", &["unrelated", "match", "unrelated", "match"]),
+        [1, 3]
+    );
+    assert!(measured_prepare_segment_indices("match", &["unrelated"]).is_empty());
+    assert!(measured_prepare_segment_indices("match", &[]).is_empty());
+}

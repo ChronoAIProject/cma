@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::sandbox_usage_export::CaptureStore;
+use crate::store::sandbox_usage_export::{CaptureStore, FreezeMeasuredInput};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 impl MetricsWorkers {
