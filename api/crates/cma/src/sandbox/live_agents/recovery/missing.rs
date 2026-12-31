@@ -1,4 +1,7 @@
 use super::*;
+use cma_conversation_service::live_recovery_selection::{
+    reconnect_target_matches, retained_recovery_candidate, RecoveryCandidateFields,
+};
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
 
@@ -84,9 +87,10 @@ impl DurableAgentConnectionLossHandler {
         let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
             return NotEligible;
         };
-        if candidate.conversation_id != target.conversation_id
-            || candidate.runtime_generation != target.runtime_generation
-        {
+        if !reconnect_target_matches(
+            (&target.conversation_id, target.runtime_generation),
+            (&candidate.conversation_id, candidate.runtime_generation),
+        ) {
             return Superseded;
         }
         // Recovery may already have published the receiver during the store read.
@@ -141,13 +145,43 @@ impl DurableAgentConnectionLossHandler {
             Ok(None) => return Superseded,
             Err(_) => return StoreUnavailable,
         };
-        if AgentConnectionRecoveryCandidate::from_agent(&current).as_ref() != Some(&candidate) {
+        let observed = AgentConnectionRecoveryCandidate::from_agent(&current);
+        if !retained_recovery_candidate(
+            candidate_fields(&candidate),
+            observed.as_ref().map(candidate_fields),
+        ) {
             return Superseded;
         }
         if registry.unresolved_reason(target).is_none() {
             return Attached;
         }
         ReconciliationPending
+    }
+}
+
+// formal: no decision — Borrow each field of the original recovery candidate.
+fn candidate_fields(candidate: &AgentConnectionRecoveryCandidate) -> RecoveryCandidateFields<'_> {
+    let AgentConnectionRecoveryCandidate {
+        agent_id,
+        sandbox_id,
+        conversation_id,
+        runtime_generation,
+        revision,
+        recovery_eligible,
+        active_work,
+        managed_guidance_revision,
+        managed_context_eligible,
+    } = candidate;
+    RecoveryCandidateFields {
+        agent: agent_id.as_str(),
+        sandbox: sandbox_id.as_str(),
+        conversation: conversation_id,
+        generation: *runtime_generation,
+        revision: *revision,
+        eligible: *recovery_eligible,
+        active_work: *active_work,
+        guidance_revision: *managed_guidance_revision,
+        context_eligible: *managed_context_eligible,
     }
 }
 

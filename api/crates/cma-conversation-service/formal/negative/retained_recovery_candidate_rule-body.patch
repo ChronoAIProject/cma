@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -274,1 +274,1 @@
+-        && expected.guidance_revision == observed.guidance_revision
++        && expected.guidance_revision <= observed.guidance_revision

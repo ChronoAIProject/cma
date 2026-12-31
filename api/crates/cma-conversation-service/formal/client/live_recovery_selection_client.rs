@@ -3,7 +3,8 @@ use cma_conversation_service::live_recovery_selection::{
     published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
-    staged_publication_ready, ConnectionEnd, RegistryWatermarkOrder,
+    retained_recovery_candidate, staged_publication_ready, ConnectionEnd, RecoveryCandidateFields,
+    RegistryWatermarkOrder,
 };
 
 verus! {
@@ -189,6 +190,29 @@ pub fn check_staged_publication_ready(input_closed: bool, task_finished: Option<
     assert(ready && !closed && !finished);
     let result = staged_publication_ready(input_closed, task_finished);
     assert(result ==> !input_closed && task_finished == Some(false));
+}
+
+pub fn check_retained_recovery_candidate(
+    expected: RecoveryCandidateFields<'_>,
+    observed: RecoveryCandidateFields<'_>,
+) {
+    let kept = retained_recovery_candidate(expected, Some(observed));
+    assert(kept ==> expected.guidance_revision == observed.guidance_revision); // checks retained_recovery_candidate_rule with check_retained_recovery_candidate in live_recovery_selection::recovery_reread_requires_all_candidate_fields
+    assert(kept ==> expected.agent@ == observed.agent@ && expected.sandbox@ == observed.sandbox@
+        && expected.conversation@ == observed.conversation@ && expected.generation == observed.generation
+        && expected.revision == observed.revision && expected.eligible == observed.eligible
+        && expected.active_work == observed.active_work && expected.context_eligible == observed.context_eligible);
+    let missing = retained_recovery_candidate(expected, None);
+    let exact = retained_recovery_candidate(expected, Some(expected));
+    proof { reveal_strlit("agent"); reveal_strlit("sandbox"); reveal_strlit("conversation"); }
+    let baseline = RecoveryCandidateFields {
+        agent: "agent", sandbox: "sandbox", conversation: "conversation", generation: 1,
+        revision: 2, eligible: true, active_work: true, guidance_revision: 3, context_eligible: false,
+    };
+    let changed = retained_recovery_candidate(
+        baseline, Some(RecoveryCandidateFields { guidance_revision: 4, ..baseline }),
+    );
+    assert(exact && !missing && !changed);
 }
 
 }

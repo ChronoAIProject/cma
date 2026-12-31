@@ -129,4 +129,23 @@ pub open spec fn staged_publication_ready_rule(
     }
 }
 
+pub open spec fn recovery_candidate_key(fields: RecoveryCandidateFields<'_>)
+    -> (Seq<char>, Seq<char>, Seq<char>, u64, u64, bool, bool, u64, bool)
+{
+    (
+        fields.agent@, fields.sandbox@, fields.conversation@,
+        fields.generation, fields.revision, fields.eligible, fields.active_work,
+        fields.guidance_revision, fields.context_eligible,
+    )
+}
+
+pub open spec fn retained_recovery_candidate_rule(
+    expected: RecoveryCandidateFields<'_>,
+    observed: Option<RecoveryCandidateFields<'_>>,
+    same: bool,
+) -> bool {
+    same <==> (observed matches Some(candidate)
+        && recovery_candidate_key(expected) == recovery_candidate_key(candidate))
+}
+
 }

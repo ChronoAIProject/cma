@@ -238,3 +238,39 @@ pub fn existing_publication(writer_open: Option<bool>) -> ExistingPublication {
 pub fn staged_publication_ready(input_closed: bool, task_finished: Option<bool>) -> bool {
     !input_closed && task_finished == Some(false)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryCandidateFields<'a> {
+    pub agent: &'a str,
+    pub sandbox: &'a str,
+    pub conversation: &'a str,
+    pub generation: u64,
+    pub revision: u64,
+    pub eligible: bool,
+    pub active_work: bool,
+    pub guidance_revision: u64,
+    pub context_eligible: bool,
+}
+
+// Rule — A reread keeps the recovery candidate only when the complete observed record is unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures retained_recovery_candidate_rule(expected, observed, same)))]
+pub fn retained_recovery_candidate(
+    expected: RecoveryCandidateFields<'_>,
+    observed: Option<RecoveryCandidateFields<'_>>,
+) -> bool {
+    let Some(observed) = observed else {
+        return false;
+    };
+    expected.agent == observed.agent
+        && expected.sandbox == observed.sandbox
+        && reconnect_target_matches(
+            (expected.conversation, expected.generation),
+            (observed.conversation, observed.generation),
+        )
+        && expected.revision == observed.revision
+        && expected.eligible == observed.eligible
+        && expected.active_work == observed.active_work
+        && expected.guidance_revision == observed.guidance_revision
+        && expected.context_eligible == observed.context_eligible
+}

@@ -155,3 +155,64 @@ fn staging_requires_open_input_and_unfinished_task() {
     assert!(!staged_publication_ready(true, Some(true)));
     assert!(!staged_publication_ready(true, None));
 }
+
+#[test]
+fn recovery_reread_requires_all_candidate_fields() {
+    use cma_conversation_service::live_recovery_selection::{
+        retained_recovery_candidate, RecoveryCandidateFields,
+    };
+
+    let retained = RecoveryCandidateFields {
+        agent: "agent",
+        sandbox: "sandbox",
+        conversation: "conversation",
+        generation: 1,
+        revision: 2,
+        eligible: true,
+        active_work: false,
+        guidance_revision: 3,
+        context_eligible: true,
+    };
+    assert!(retained_recovery_candidate(retained, Some(retained)));
+    assert!(!retained_recovery_candidate(retained, None));
+    for changed in [
+        RecoveryCandidateFields {
+            agent: "other-agent",
+            ..retained
+        },
+        RecoveryCandidateFields {
+            sandbox: "other-sandbox",
+            ..retained
+        },
+        RecoveryCandidateFields {
+            conversation: "replacement",
+            ..retained
+        },
+        RecoveryCandidateFields {
+            generation: 2,
+            ..retained
+        },
+        RecoveryCandidateFields {
+            revision: 3,
+            ..retained
+        },
+        RecoveryCandidateFields {
+            eligible: false,
+            ..retained
+        },
+        RecoveryCandidateFields {
+            active_work: true,
+            ..retained
+        },
+        RecoveryCandidateFields {
+            guidance_revision: 4,
+            ..retained
+        },
+        RecoveryCandidateFields {
+            context_eligible: false,
+            ..retained
+        },
+    ] {
+        assert!(!retained_recovery_candidate(retained, Some(changed)));
+    }
+}
