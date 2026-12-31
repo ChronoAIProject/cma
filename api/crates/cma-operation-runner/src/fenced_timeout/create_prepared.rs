@@ -84,7 +84,7 @@ pub async fn execute_prepared<P: PreparedCreatePort>(port: &mut P) -> Result<P::
     Ok(receipt)
 }
 
-// formal: blocked — The async store write returns Confirmed. Confirmed::resolve selects precisely the Applied and Replayed results that authorize the async Agent wake. | fenced_timeout::prepared_create::wakes_agents_only_after_confirmed_publication
+// formal: core — Await the Store write and apply Confirmed::resolve before waking Agents. Return the exact write result. | fenced_timeout::driver::Confirmed::resolve
 pub async fn publish_prepared<Error>(
     publish: impl Future<Output = Result<Confirmed<()>, Error>>,
     wake: impl AsyncFnOnce(),

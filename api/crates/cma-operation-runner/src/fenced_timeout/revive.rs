@@ -193,7 +193,7 @@ pub async fn stop_revive<P: ReviveRollbackPort>(
     }
 }
 
-// formal: blocked — The async ports first await durable dispatch and then send through the live receiver. Confirmed::resolve refuses a stale or superseded write before the send. | fenced_timeout::retained_revive::revive_sends_only_the_confirmed_reopen
+// formal: core — Await confirmation of the pinned batch and send that same batch only when Confirmed::resolve authorizes it. | fenced_timeout::driver::Confirmed::resolve
 pub async fn dispatch_revive_reopen<Batch, Receipt, Error>(
     batch: Batch,
     confirm: impl AsyncFnOnce(&Batch) -> Result<Confirmed<()>, Error>,
@@ -206,7 +206,7 @@ pub async fn dispatch_revive_reopen<Batch, Receipt, Error>(
     send(batch).await.map(Some)
 }
 
-// formal: blocked — The async ports await publication and then open a separate follow-up transaction only when revive_continues_image_update selects it. | fenced_timeout::retained_revive::revive_checks_followup_after_confirmed_publication
+// formal: core — Await the publication and use revive_continues_image_update to select the separate follow-up transaction. | fenced_timeout::revive_rules::revive_continues_image_update
 pub async fn publish_revive_reopen<Error>(
     publish: impl Future<Output = Result<(Confirmed<()>, Option<bool>), Error>>,
     continue_update: impl AsyncFnOnce(),

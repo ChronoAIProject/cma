@@ -624,6 +624,7 @@ async fn revive_sends_only_the_confirmed_reopen() {
                 batch,
                 async |pin| {
                     assert_eq!(*pin, batch);
+                    tokio::task::yield_now().await;
                     calls.lock().unwrap().push("finish durable dispatch");
                     confirmation
                 },
@@ -672,6 +673,7 @@ async fn revive_checks_followup_after_confirmed_publication() {
         let calls = Mutex::new(Vec::new());
         let result = publish_revive_reopen(
             async {
+                tokio::task::yield_now().await;
                 calls.lock().unwrap().push("finish publication");
                 observation
             },

@@ -810,6 +810,7 @@ async fn wakes_agents_only_after_confirmed_publication() {
         let effects = Mutex::new(Vec::new());
         let result = publish_prepared(
             async {
+                tokio::task::yield_now().await;
                 effects.lock().unwrap().push("write");
                 write
             },
