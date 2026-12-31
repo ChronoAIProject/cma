@@ -21,7 +21,8 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_source, RefreshAdmission, RefreshCommit, RefreshSource,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_source, RefreshAdmission, RefreshCommit,
+    RefreshSource,
 };
 
 impl AgentOperationService {
@@ -115,16 +116,14 @@ impl AgentOperationService {
                 .resolve(&target)
                 .await
                 .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
-            let (receipt, service_origin) = match refresh_source(service_origin) {
-                RefreshSource::Context => {
-                    (connection.input.managed_context_receipt(sequence).await, None)
+            let source = refresh_source(service_origin);
+            let receipt = match source {
+                RefreshSource::Context => connection.input.managed_context_receipt(sequence).await,
+                RefreshSource::Transport(_) => {
+                    connection.input.managed_transport_receipt(sequence).await
                 }
-                RefreshSource::Transport(origin) => (
-                    connection.input.managed_transport_receipt(sequence).await,
-                    Some(origin),
-                ),
             };
-            let Some(readiness_receipt) = receipt else {
+            let Some((readiness_receipt, service_origin)) = refresh_receipt(source, receipt) else {
                 return Ok(false);
             };
             let intent = AgentOperationIntent::RefreshContext {

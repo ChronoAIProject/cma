@@ -285,6 +285,7 @@ items = [
     "managed_refresh::rules::RefreshCommit::Return::0",
     "managed_refresh::rules::refresh_guidance",
     "managed_refresh::rules::refresh_source",
+    "managed_refresh::rules::refresh_receipt",
     "managed_refresh::rules::RefreshSource",
     "managed_refresh::rules::RefreshSource::Context",
     "managed_refresh::rules::RefreshSource::Transport",

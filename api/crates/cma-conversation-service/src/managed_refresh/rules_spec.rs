@@ -26,6 +26,13 @@ pub open spec fn refresh_source_rule(origin: Option<&str>, result: RefreshSource
     }
 }
 
+pub open spec fn refresh_receipt_rule<R>(source: RefreshSource<'_>, receipt: Option<R>, result: Option<(R, Option<&str>)>) -> bool {
+    match result {
+        Some((value, origin)) => receipt == Some(value) && refresh_source_rule(origin, source),
+        None => receipt is None,
+    }
+}
+
 pub open spec fn refresh_pending_rule(settled: u64, requested: u64, result: bool) -> bool {
     result <==> requested > settled
 }

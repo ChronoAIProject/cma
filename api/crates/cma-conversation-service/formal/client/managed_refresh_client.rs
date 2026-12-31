@@ -1,11 +1,23 @@
 use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
     guidance, guidance_entry, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_source, RefreshAdmission, RefreshCommit, RefreshSource,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_source, RefreshAdmission, RefreshCommit,
+    RefreshSource,
 };
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 verus! {
+
+pub fn check_refresh_receipt<R>(origin: &str, receipt: Option<R>) {
+    let transport = refresh_receipt(RefreshSource::Transport(origin), Some(37u64));
+    assert(transport == Some((37u64, Some(origin)))); // checks refresh_receipt_rule with managed_refresh_client::check_refresh_receipt in managed_refresh::managed_refresh_keeps_receipt_and_selected_origin
+    let context = refresh_receipt(RefreshSource::Context, Some(41u64));
+    assert(context == Some((41u64, None)));
+    let absent = refresh_receipt::<u64>(RefreshSource::Transport(origin), None);
+    assert(absent is None);
+    let actual = refresh_receipt(RefreshSource::Transport(origin), receipt);
+    assert(match actual { Some((received, recorded)) => receipt == Some(received) && recorded == Some(origin), None => receipt is None });
+}
 
 pub fn check_refresh_parent<P>(guard: P, queued: bool) {
     let immediate = refresh_parent(17u64, false);

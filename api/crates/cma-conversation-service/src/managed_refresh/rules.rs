@@ -67,6 +67,19 @@ pub fn refresh_source(origin: Option<&str>) -> RefreshSource<'_> {
     }
 }
 
+// Rule — A received readiness receipt keeps its exact value and the origin of the request that produced it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_receipt_rule(source, receipt, result)))]
+pub fn refresh_receipt<R>(source: RefreshSource<'_>, receipt: Option<R>) -> Option<(R, Option<&str>)> {
+    let origin = match source {
+        RefreshSource::Context => None,
+        RefreshSource::Transport(origin) => Some(origin),
+    };
+    match receipt {
+        Some(receipt) => Some((receipt, origin)),
+        None => None,
+    }
+}
+
 // Rule — A managed refresh can start only for a revision newer than the settled revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_pending_rule(settled, requested, result)))]
 pub fn refresh_pending(settled: u64, requested: u64) -> bool {

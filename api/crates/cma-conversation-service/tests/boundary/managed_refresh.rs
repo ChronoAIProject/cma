@@ -65,3 +65,14 @@ fn managed_refresh_keeps_boundary_and_cooldown() {
     assert!(!refresh_failure(8, Some(8), RecoveryRequired));
     assert!(!refresh_failure(8, None, PreWriteFailed));
 }
+#[test]
+fn managed_refresh_keeps_receipt_and_selected_origin() {
+    use cma_conversation_service::managed_refresh::rules::{refresh_receipt, RefreshSource};
+
+    assert_eq!(refresh_receipt(RefreshSource::Context, Some("context")), Some(("context", None)));
+    assert_eq!(
+        refresh_receipt(RefreshSource::Transport("caller origin"), Some("transport")),
+        Some(("transport", Some("caller origin"))),
+    );
+    assert_eq!(refresh_receipt(RefreshSource::Transport("caller origin"), None::<&str>), None);
+}
