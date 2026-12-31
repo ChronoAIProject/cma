@@ -1,0 +1,108 @@
+//! Preserve active-turn admission and the order of withheld dispatches.
+
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+pub use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, status::AgentStatus};
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveTurn {
+    RefuseStatus,
+    NoTurn,
+    Current(u64),
+}
+
+// Rule — The current status must be allowed before a positive active turn can be used.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_turn_rule(status, allowed, turn, result)))]
+pub fn active_turn(status: AgentStatus, allowed: &[AgentStatus], turn: Option<u64>) -> ActiveTurn {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= allowed.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] allowed@[i] != status,
+        decreases allowed.len() - index,
+    ))]
+    while index < allowed.len() {
+        use AgentStatus::*;
+        let same_status = match status {
+            Starting => matches!(allowed[index], Starting),
+            Ready => matches!(allowed[index], Ready),
+            Working => matches!(allowed[index], Working),
+            WaitingApproval => matches!(allowed[index], WaitingApproval),
+            Paused => matches!(allowed[index], Paused),
+            Stopping => matches!(allowed[index], Stopping),
+            Stopped => matches!(allowed[index], Stopped),
+            Restarting => matches!(allowed[index], Restarting),
+            Deleting => matches!(allowed[index], Deleting),
+            Failed => matches!(allowed[index], Failed),
+            Deleted => matches!(allowed[index], Deleted),
+        };
+        if same_status {
+            return match turn {
+                Some(turn) if turn > 0 => ActiveTurn::Current(turn),
+                _ => ActiveTurn::NoTurn,
+            };
+        }
+        index += 1;
+    }
+    ActiveTurn::RefuseStatus
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FirstMessageBoundary {
+    Terminal,
+    Dispatch,
+}
+
+// Rule — Return the exact reservation that still blocks the requested boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_reservation_rule(boundary, delivery, result)))]
+pub fn first_message_reservation(
+    boundary: FirstMessageBoundary,
+    delivery: Option<FirstMessageDelivery>,
+) -> Option<FirstMessageDelivery> {
+    use FirstMessageDelivery::*;
+
+    match (boundary, delivery) {
+        (_, Some(Queued | DispatchFenced | RecoveryRequired)) => delivery,
+        (FirstMessageBoundary::Terminal, Some(WriteConfirmed | ExecutionObserved)) => delivery,
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchGate {
+    SkillPending,
+    InProgress(u64),
+    RecoveryRequired(u64),
+    Available,
+}
+
+// Rule — Any pending skill blocks dispatch first. Otherwise retain the exact unfinished operation and its refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_available_rule(skills, operation, result)))]
+pub fn operation_available(skills: &[AgentSkillInstallStatus], operation: Option<(u64, AgentOperationDelivery)>) -> DispatchGate {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= skills.len(),
+            forall|i: int| 0 <= i < index ==> !(#[trigger] skills@[i] is Pending),
+        decreases skills.len() - index,
+    ))]
+    while index < skills.len() {
+        if matches!(skills[index], AgentSkillInstallStatus::Pending) {
+            return DispatchGate::SkillPending;
+        }
+        index += 1;
+    }
+    match operation {
+        Some((sequence, AgentOperationDelivery::DispatchFenced)) => DispatchGate::InProgress(sequence),
+        Some((sequence, AgentOperationDelivery::RecoveryRequired)) => DispatchGate::RecoveryRequired(sequence),
+        _ => DispatchGate::Available,
+    }
+}

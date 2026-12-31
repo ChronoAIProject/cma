@@ -1,0 +1,55 @@
+//! Preserve scoped authorization and the complete original caller identity.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OperationCaller<'a> {
+    pub subject: &'a str,
+    pub grants: &'a [isize],
+}
+
+// Rule — A scoped authority belongs to the same subject with the same complete set of grants in canonical order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_caller_rule(expected, current, result)))]
+pub fn operation_caller(expected: OperationCaller<'_>, current: OperationCaller<'_>) -> bool {
+    if expected.subject != current.subject || expected.grants.len() != current.grants.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.grants.len(),
+            expected.subject@ == current.subject@,
+            expected.grants.len() == current.grants.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] expected.grants@[i] == current.grants@[i],
+        decreases expected.grants.len() - index,
+    ))]
+    while index < expected.grants.len() {
+        if expected.grants[index] != current.grants[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OperationAuthority<S, C> {
+    Settings(S),
+    Command(C),
+    Personal,
+}
+
+// Rule — Prefer the captured settings authority, then the exact command authority, then the personal permission check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_authority_rule(settings, command, result)))]
+pub fn operation_authority<S, C>(settings: Option<S>, command: Option<C>) -> OperationAuthority<S, C> {
+    match (settings, command) {
+        (Some(settings), _) => OperationAuthority::Settings(settings),
+        (None, Some(command)) => OperationAuthority::Command(command),
+        (None, None) => OperationAuthority::Personal,
+    }
+}

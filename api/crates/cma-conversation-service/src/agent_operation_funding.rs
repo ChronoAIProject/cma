@@ -5,9 +5,11 @@ use super::super::model_credit::funding_phase::{
 };
 use super::super::model_credit::{Effect, FundingError};
 use super::*;
+use crate::operation_funding::rules::{funded_parent, funding_outcome, FundingEvidence, FundingOutcome};
 use layer3_adapter::{AdapterError, ConversationInputGuard, ConversationSendOutcome};
 
 impl AgentOperationService {
+    // formal: no decision — Retain the supplied funding port on the operation receiver.
     pub fn with_model_funding(&self, funding: Option<Arc<AgentTurnFunding>>) -> Arc<Self> {
         Arc::new(Self {
             model_funding: funding,
@@ -15,7 +17,7 @@ impl AgentOperationService {
         })
     }
 
-    pub(in crate::sandbox) fn funded_claim(
+    pub(crate) fn funded_claim(
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<Option<FundedAgentMessage>, AgentOperationError> {
@@ -37,7 +39,7 @@ impl AgentOperationService {
         }
     }
 
-    pub(in crate::sandbox) async fn check_model_funding(
+    pub(crate) async fn check_model_funding(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
@@ -53,6 +55,7 @@ impl AgentOperationService {
         Ok(())
     }
 
+    // formal: core — Require the original Agent owner on the fetched Sandbox. | operation_funding::rules::funded_parent
     async fn funding_sandbox(
         &self,
         agent: &Agent,
@@ -60,11 +63,12 @@ impl AgentOperationService {
         SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
             .await
             .map_err(operation_store_error)?
-            .filter(|sandbox| sandbox.owner == agent.owner)
+            .filter(|sandbox| funded_parent(agent.owner.as_str(), sandbox.owner.as_str()))
             .ok_or(AgentOperationError::NotFound)
     }
 
-    pub(in crate::sandbox) async fn send_funded(
+    // formal: core — Resolve the admitted funding result through the original settlement and readback order. | operation_funding::rules::funding_outcome
+    pub(crate) async fn send_funded(
         &self,
         prepared: &PreparedAgentOperation,
     ) -> ConversationSendOutcome {
@@ -120,18 +124,18 @@ impl AgentOperationService {
                 .await
         }
         .await;
-        match result {
-            Ok(Effect::Finished { .. }) => ConversationSendOutcome::WriteConfirmed,
-            Ok(Effect::NotStarted) => {
-                ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(
-                    "the model gateway did not admit the funded request".into(),
-                ))
-            }
-            Err(error) => self.resolve_failed_funded_send(error.to_string()).await,
+        match funding_outcome(funding_evidence(result), None) {
+            FundingOutcome::Confirm => ConversationSendOutcome::WriteConfirmed,
+            FundingOutcome::RefuseBeforeWrite(detail) => ConversationSendOutcome::PreWriteFailure(
+                AdapterError::PromptNotWritten(detail.into()),
+            ),
+            FundingOutcome::Reconcile(error) => self.resolve_failed_funded_send(error.to_string()).await,
+            FundingOutcome::Ambiguous => unreachable!("an initial funding result cannot report readback failure"),
         }
     }
 
-    pub(in crate::sandbox) async fn resolve_failed_funded_send(
+    // formal: core — Preserve the original failure detail unless the verified readback confirms the write or remains uncertain. | operation_funding::rules::funding_outcome
+    pub(crate) async fn resolve_failed_funded_send(
         &self,
         reason: String,
     ) -> ConversationSendOutcome {
@@ -139,14 +143,24 @@ impl AgentOperationService {
             (Some(funding), Some(message)) => funding.resolve_failed_dispatch(message).await,
             _ => Err(FundingError::ReconciliationRequired),
         };
-        match outcome {
-            Ok(Effect::Finished { .. }) => ConversationSendOutcome::WriteConfirmed,
-            Ok(Effect::NotStarted) => {
-                ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(reason))
-            }
-            Err(_) => ConversationSendOutcome::Ambiguous(AdapterError::Unavailable(
+        match funding_outcome(funding_evidence(outcome), Some(&reason)) {
+            FundingOutcome::Confirm => ConversationSendOutcome::WriteConfirmed,
+            FundingOutcome::RefuseBeforeWrite(detail) => ConversationSendOutcome::PreWriteFailure(
+                AdapterError::PromptNotWritten(detail.into()),
+            ),
+            FundingOutcome::Ambiguous => ConversationSendOutcome::Ambiguous(AdapterError::Unavailable(
                 FundingError::ReconciliationRequired.to_string(),
             )),
+            FundingOutcome::Reconcile(_) => unreachable!("funding readback is attempted once"),
         }
+    }
+}
+
+// formal: no decision — Carry the original gateway outcome tag and error.
+fn funding_evidence<E>(result: Result<Effect, E>) -> FundingEvidence<E> {
+    match result {
+        Ok(Effect::Finished { .. }) => FundingEvidence::Finished,
+        Ok(Effect::NotStarted) => FundingEvidence::NotStarted,
+        Err(error) => FundingEvidence::ReadbackFailed(error),
     }
 }

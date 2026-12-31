@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -71,3 +71,3 @@
+     match (boundary, delivery) {
+-        (_, Some(Queued | DispatchFenced | RecoveryRequired)) => delivery,
++        (_, Some(Queued | DispatchFenced | RecoveryRequired | WriteConfirmed)) => delivery,
+         (FirstMessageBoundary::Terminal, Some(WriteConfirmed | ExecutionObserved)) => delivery,

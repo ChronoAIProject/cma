@@ -1,5 +1,9 @@
 use std::sync::Arc;
 
+use crate::operation_admission::rules::{
+    active_turn, first_message_reservation, operation_available, ActiveTurn, DispatchGate,
+    FirstMessageBoundary,
+};
 use crate::operation_parent::rules::{operation_parent, ParentPlan};
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -10,8 +14,7 @@ use super::store::{
     SandboxMutationGuard, SandboxStore, SandboxStoreError,
 };
 use super::{
-    Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry,
-    AgentSkillInstallStatus, AgentStatus, FirstMessageDelivery,
+    Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry, AgentStatus,
 };
 
 pub(super) const MAX_OPERATION_COMMIT_RETRIES: usize = 8;
@@ -381,87 +384,55 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Refuse an invalid status before an absent or zero active turn. | operation_admission::rules::active_turn
     fn require_active_status(
         &self,
         agent: &Agent,
         statuses: &[AgentStatus],
     ) -> Result<u64, AgentOperationError> {
-        if !statuses.contains(&agent.status) {
-            return Err(AgentOperationError::StatusConflict {
-                status: agent.status,
-            });
+        match active_turn(agent.status, statuses, agent.conversation.active_turn) {
+            ActiveTurn::RefuseStatus => Err(AgentOperationError::StatusConflict { status: agent.status }),
+            ActiveTurn::NoTurn => Err(AgentOperationError::NoActiveTurn),
+            ActiveTurn::Current(sequence) => Ok(sequence),
         }
-        agent
-            .conversation
-            .active_turn
-            .filter(|turn| *turn > 0)
-            .ok_or(AgentOperationError::NoActiveTurn)
     }
 
+    // formal: core — A nonterminal first message blocks admission with its original delivery state. | operation_admission::rules::first_message_reservation
     pub(super) fn require_first_message_settled(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if let Some(record) = agent
-            .conversation
-            .first_message
-            .as_ref()
-            .filter(|record| !record.is_terminal())
-        {
-            return Err(AgentOperationError::FirstMessageReserved {
-                state: record.state,
-            });
+        let delivery = agent.conversation.first_message.as_ref().map(|record| record.state);
+        match first_message_reservation(FirstMessageBoundary::Terminal, delivery) {
+            Some(state) => Err(AgentOperationError::FirstMessageReserved { state }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
+    // formal: core — Only an unsettled dispatch blocks active-turn controls, with its original delivery state. | operation_admission::rules::first_message_reservation
     pub(super) fn require_first_message_dispatch_settled(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if let Some(record) = agent.conversation.first_message.as_ref().filter(|record| {
-            matches!(
-                record.state,
-                FirstMessageDelivery::Queued
-                    | FirstMessageDelivery::DispatchFenced
-                    | FirstMessageDelivery::RecoveryRequired
-            )
-        }) {
-            return Err(AgentOperationError::FirstMessageReserved {
-                state: record.state,
-            });
+        let delivery = agent.conversation.first_message.as_ref().map(|record| record.state);
+        match first_message_reservation(FirstMessageBoundary::Dispatch, delivery) {
+            Some(state) => Err(AgentOperationError::FirstMessageReserved { state }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
-    pub(super) fn require_dispatch_available(
-        &self,
-        agent: &Agent,
-    ) -> Result<(), AgentOperationError> {
-        if agent
-            .work
-            .live_skills
-            .iter()
-            .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
-        {
-            return Err(AgentOperationError::StatusConflict {
-                status: agent.status,
-            });
-        }
-        match agent.conversation.operation.as_ref() {
-            Some(record) if record.state == AgentOperationDelivery::DispatchFenced => {
-                Err(AgentOperationError::DispatchInProgress {
-                    operation_sequence: record.sequence,
-                })
-            }
-            Some(record) if record.state == AgentOperationDelivery::RecoveryRequired => {
-                Err(AgentOperationError::DispatchRecoveryRequired {
-                    operation_sequence: record.sequence,
-                })
-            }
-            _ => Ok(()),
+    // formal: core — Check every original live skill and preserve the exact provisional operation refusal. | operation_admission::rules::operation_available
+    pub(super) fn require_dispatch_available(&self, agent: &Agent) -> Result<(), AgentOperationError> {
+        let skills: Vec<_> = agent.work.live_skills.iter().map(|skill| skill.status).collect();
+        let operation = agent.conversation.operation.as_ref().map(|record| (record.sequence, record.state));
+        match operation_available(&skills, operation) {
+            DispatchGate::SkillPending => Err(AgentOperationError::StatusConflict { status: agent.status }),
+            DispatchGate::InProgress(operation_sequence) => Err(AgentOperationError::DispatchInProgress { operation_sequence }),
+            DispatchGate::RecoveryRequired(operation_sequence) => Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence }),
+            DispatchGate::Available => Ok(()),
         }
     }
+
 }
 
 fn require_granted(

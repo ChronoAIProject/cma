@@ -65,6 +65,12 @@ pub mod operation_commit;
 #[doc(hidden)]
 pub mod operation_outcome;
 #[doc(hidden)]
+pub mod operation_funding;
+#[doc(hidden)]
+pub mod operation_authority;
+#[doc(hidden)]
+pub mod operation_admission;
+#[doc(hidden)]
 pub mod operation_prewrite;
 #[doc(hidden)]
 pub mod operation_queue;

@@ -1,0 +1,7 @@
+--- a/src/operation_funding/rules_spec.rs
++++ b/src/operation_funding/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn funded_parent_rule(agent_owner: &str, parent_owner: &str, result: bool) -> bool {
+-    result <==> agent_owner@ == parent_owner@
++    result ==> agent_owner@ == parent_owner@
+ }

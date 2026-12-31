@@ -1,0 +1,7 @@
+--- a/src/operation_authority/rules_spec.rs
++++ b/src/operation_authority/rules_spec.rs
+@@ -10,3 +10,3 @@
+         OperationAuthority::Settings(chosen) => settings == Some(chosen),
+-        OperationAuthority::Command(chosen) => settings is None && command == Some(chosen),
++        OperationAuthority::Command(chosen) => command == Some(chosen),
+         OperationAuthority::Personal => settings is None && command is None,

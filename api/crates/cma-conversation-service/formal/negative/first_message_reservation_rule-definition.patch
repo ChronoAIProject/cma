@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -17,3 +17,3 @@
+     if terminal || (boundary is Dispatch && has_dispatch_evidence) {
+-        result is None
++        result is None || result == delivery
+     } else {

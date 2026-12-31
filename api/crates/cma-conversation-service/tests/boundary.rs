@@ -12,6 +12,12 @@ mod managed_refresh;
 mod operation_commit;
 #[path = "boundary/operation_outcome.rs"]
 mod operation_outcome;
+#[path = "boundary/operation_funding.rs"]
+mod operation_funding;
+#[path = "boundary/operation_authority.rs"]
+mod operation_authority;
+#[path = "boundary/operation_admission.rs"]
+mod operation_admission;
 #[path = "boundary/operation_prewrite.rs"]
 mod operation_prewrite;
 #[path = "boundary/operation_queue.rs"]
