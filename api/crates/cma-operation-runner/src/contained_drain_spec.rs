@@ -3,17 +3,17 @@ verus! {
 pub open spec fn supervisor_expiry_sample_result(
     receipt: Result<Result<(), ()>, bool>, accepts_expiry: bool, result: bool,
 ) -> bool {
-    result <==> accepts_expiry && receipt == Ok(Err(()))
+    result <==> accepts_expiry && (receipt matches Ok(Err(_)))
 }
 
 pub open spec fn supervisor_exit_result(
     receipt: Result<Result<(), ()>, bool>, confirmed_expiry: bool, result: Result<(), &str>,
 ) -> bool {
     let exact = {
-        &&& (result is Ok <==> receipt == Ok(Ok(())) || receipt == Err(true)
-            || (confirmed_expiry && receipt == Ok(Err(()))))
+        &&& (result is Ok <==> (receipt matches Ok(Ok(_))) || receipt == Err(true)
+            || (confirmed_expiry && (receipt matches Ok(Err(_)))))
         &&& (result matches Err(reason) ==> (
-            (receipt == Ok(Err(())) && reason@ == "Agent Manager supervisor reported an ownership failure"@)
+            ((receipt matches Ok(Err(_))) && reason@ == "Agent Manager supervisor reported an ownership failure"@)
             || (receipt == Err(false) && reason@ == "Agent Manager supervisor terminated unexpectedly"@)
         ))
     };
