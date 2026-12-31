@@ -7,6 +7,7 @@ pub mod evidence;
 pub mod progress;
 pub mod proof_budget;
 pub mod scan;
+pub mod settlement;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
