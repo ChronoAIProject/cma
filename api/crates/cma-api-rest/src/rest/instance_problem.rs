@@ -284,12 +284,12 @@ impl IntoResponse for InstanceProblem {
                 "The instance query parameters are not valid.",
                 "invalid_instance_query",
             ),
-            Self::InvalidAgentName => {
-                return super::AgentLifecycleProvisioningError::Invalid(
-                    layer2_core::INVALID_AGENT_NAME.into(),
-                )
-                .into_response();
-            }
+            Self::InvalidAgentName => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid-agent-request",
+                layer2_core::INVALID_AGENT_NAME,
+                "invalid_agent_request",
+            ),
             Self::InvalidRequest => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid-agent-request",

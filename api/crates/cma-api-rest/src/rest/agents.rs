@@ -165,7 +165,7 @@ pub fn agent_router(state: AgentRoutesState) -> Router {
     responses(
         (status = 201, body = AgentView),
         (status = 409, body = crate::rest::ProblemDocument),
-        (status = 422, description = "invalid_request for an invalid Agent name", body = crate::rest::ProblemDocument),
+        (status = 422, description = "invalid_agent_request for an invalid Agent name", body = crate::rest::ProblemDocument),
         (status = 429, body = crate::rest::ProblemDocument)
     )
 )]

@@ -19,7 +19,7 @@ fn request(value: serde_json::Value) -> AgentLifecycleCreateRequest {
 }
 
 #[test]
-fn create_and_rename_agree_on_names_and_refusals() {
+fn creation_and_normalized_rename_share_the_name_rule() {
     use layer2_core::sandbox::{AgentOperationError, AgentPreferencesUpdate};
 
     let rename = |name: &str| AgentPreferencesUpdate::Title {
@@ -37,8 +37,6 @@ fn create_and_rename_agree_on_names_and_refusals() {
         "🦀".repeat(65),
         "".into(),
         "   ".into(),
-        " a".into(),
-        "a\u{3000}".into(),
         "a\nb".into(),
         "a\u{85}b".into(),
     ] {
@@ -52,6 +50,13 @@ fn create_and_rename_agree_on_names_and_refusals() {
         };
         assert_eq!(create, update);
         assert_eq!(create, layer2_core::INVALID_AGENT_NAME);
+    }
+    for name in [" a", "a\u{3000}"] {
+        assert!(matches!(
+            validate_request(&request(json!({"name":name}))),
+            Err(AgentLifecycleProvisioningError::Invalid(detail)) if detail == layer2_core::INVALID_AGENT_NAME
+        ));
+        rename(name.trim()).validate().unwrap();
     }
 }
 
