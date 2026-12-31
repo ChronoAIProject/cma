@@ -9,6 +9,11 @@ publish.workspace = true
 test-support = []
 storage = ["dep:cma-am-mongo-primitives", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
 
+[[test]]
+name = "replica"
+path = "tests/replica.rs"
+required-features = ["storage"]
+
 [dependencies]
 base64.workspace = true
 cma-conversation-domain.workspace = true

@@ -157,46 +157,6 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
 
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
-async fn document_quota_enabled_generations_reject_a_malformed_stored_flag() {
-    let database = database().await;
-    let namespace = digest(b"quota generation probe");
-    let store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks))
-        .with_storage_namespace(Some(namespace.clone()))
-        .with_generation_writes(true);
-    let baseline = activate(&store, &database, &[]).await;
-    store
-        .bind_storage(&baseline.activation, &baseline.digest, &namespace)
-        .await
-        .unwrap();
-    store
-        .rows
-        .update_one(
-            doc! { "_id": STATE },
-            doc! { "$set": { "source_generations": "malformed" } },
-        )
-        .await
-        .unwrap();
-
-    let offered = source("owner", 1, b"body");
-    assert_eq!(store.reserve(&offered).await, Err(DocumentError::Corrupt));
-    let state = store
-        .rows
-        .find_one(doc! { "_id": STATE })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(state.get_str("source_generations").unwrap(), "malformed");
-    assert!(store
-        .rows
-        .find_one(doc! { "_id": owner_id(&offered.owner_hash) })
-        .await
-        .unwrap()
-        .is_none());
-    database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_charging() {
     let database = database().await;
     let mut store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
@@ -253,54 +213,6 @@ async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_ch
 
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
-async fn document_quota_default_off_unknown_baseline_and_disabled_after_preparation_fail_safely() {
-    let database = database().await;
-    let off = MongoDocumentQuotaStore::new(&database, false, Arc::new(TestHooks));
-    let on = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
-    let object = source("owner", 1, b"body");
-    off.reserve(&object).await.unwrap();
-    assert_eq!(off.rows.count_documents(doc! {}).await.unwrap(), 0);
-    assert_eq!(on.reserve(&object).await, Err(DocumentError::Unavailable));
-    let id = uuid::Uuid::new_v4().to_string();
-    on.prepare(&id).await.unwrap();
-    for store in [&off, &on] {
-        assert_eq!(
-            store.reserve(&object).await,
-            Err(DocumentError::Unavailable)
-        );
-    }
-    let inventory = inventory(&id, &[]);
-    on.install(&database, &inventory, true).await.unwrap();
-    on.reserve(&object).await.unwrap();
-    assert_eq!(off.reserve(&object).await, Err(DocumentError::Unavailable));
-    on.install(&database, &inventory, true).await.unwrap();
-    assert_eq!(usage(&on, "owner").await, [1, 4, 1]);
-    database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires disposable MongoDB replica set"]
-async fn document_quota_failed_reservation_transaction_rolls_back_all_counters_and_rows() {
-    let database = database().await;
-    let store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
-    activate(&store, &database, &[]).await;
-    database.run_command(doc! {"collMod": QUOTA_COLLECTION, "validator": {"kind": {"$ne": "object"}}, "validationLevel": "strict"}).await.unwrap();
-    assert_eq!(
-        store.reserve(&source("owner", 1, b"body")).await,
-        Err(DocumentError::Unavailable)
-    );
-    assert_eq!(store.rows.count_documents(doc! {}).await.unwrap(), 1);
-    database
-        .run_command(doc! {"collMod": QUOTA_COLLECTION, "validator": {}})
-        .await
-        .unwrap();
-    store.reserve(&source("owner", 1, b"body")).await.unwrap();
-    assert_eq!(usage(&store, "owner").await, [1, 4, 1]);
-    database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_baseline_retains_over_limit_orphans_and_refuses_changed_inventory() {
     let database = database().await;
     let mut store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
@@ -330,5 +242,3 @@ async fn document_quota_baseline_retains_over_limit_orphans_and_refuses_changed_
 mod baseline;
 #[path = "quota_effect_tests.rs"]
 mod effects;
-#[path = "quota_recovery_tests.rs"]
-mod recovery;
