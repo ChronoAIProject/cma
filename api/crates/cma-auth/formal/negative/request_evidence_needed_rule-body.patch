@@ -4,5 +4,4 @@
          || retained.is_some()
          || opening.is_some()
 -        || deferred.is_some()
--}
-+}
+ }
