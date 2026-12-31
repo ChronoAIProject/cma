@@ -20,7 +20,8 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_checkout_detail_offset, startup_open_action, StartupOpenAction, StartupOpenFailure,
+    startup_checkout_detail_offset, startup_open_action, startup_open_payload, StartupOpenAction,
+    StartupOpenFailure, StartupOpenPayload,
 };
 use cma_operation_runner::fenced_timeout::PhaseBError as StartupPhaseError;
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
@@ -37,6 +38,18 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_payload(payload: Option<u8>, skills: Option<u8>) {
+    let result = startup_open_payload(payload, skills);
+    let rebuild = startup_open_payload(None::<u8>, Some(9u8));
+    let replay = startup_open_payload(Some(7u8), Some(9u8));
+    let resolve = startup_open_payload(None::<u8>, None::<u8>);
+    let ghost exact_build = payload is None ==> result == StartupOpenPayload::Build(skills);
+    assert(exact_build && rebuild == StartupOpenPayload::Build(Some(9u8))); // checks startup_open_payload_result with check_startup_open_payload in fenced_timeout::driver::startup_open_replays_payload_before_resolving_skills
+    assert(payload matches Some(pinned) ==> result == StartupOpenPayload::Replay(pinned));
+    assert(replay == StartupOpenPayload::Replay(7u8));
+    assert(resolve == StartupOpenPayload::Build(None));
+}
 
 pub fn check_startup_checkout_detail(rejected: &[u8]) {
     let actual = startup_checkout_detail_offset(rejected);

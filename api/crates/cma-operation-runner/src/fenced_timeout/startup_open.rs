@@ -47,6 +47,26 @@ pub enum StartupOpenFailure<Delay, Wake, Skill, Worktree, Write> {
     Superseded,
 }
 
+/// The payload to replay or the skill material available for a new payload.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenPayload<Payload, Skills> {
+    Replay(Payload),
+    Build(Option<Skills>),
+}
+
+/// Rule — Replay the exact pinned Open payload if present. Otherwise build from the retained skill material or resolve it when absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_payload_result(pinned_payload, retained_skills, result)))]
+pub fn startup_open_payload<Payload, Skills>(
+    pinned_payload: Option<Payload>,
+    retained_skills: Option<Skills>,
+) -> StartupOpenPayload<Payload, Skills> {
+    match pinned_payload {
+        Some(payload) => StartupOpenPayload::Replay(payload),
+        None => StartupOpenPayload::Build(retained_skills),
+    }
+}
+
 /// The result and any observation to apply before returning it to the driver.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

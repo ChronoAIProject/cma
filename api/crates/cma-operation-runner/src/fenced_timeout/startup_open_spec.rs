@@ -26,4 +26,13 @@ pub open spec fn startup_open_action_result<Ready, Delay, Wake, Skill, Worktree,
         || (stop matches Err(original) && observed == Err(StartupOpenFailure::Write(original)))))
 }
 
+pub open spec fn startup_open_payload_result<Payload, Skills>(
+    pinned_payload: Option<Payload>, retained_skills: Option<Skills>,
+    result: StartupOpenPayload<Payload, Skills>,
+) -> bool {
+    &&& (result is Replay <==> pinned_payload is Some)
+    &&& (result matches StartupOpenPayload::Replay(payload) ==> pinned_payload == Some(payload))
+    &&& (result matches StartupOpenPayload::Build(skills) ==> skills == retained_skills)
+}
+
 }

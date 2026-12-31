@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_checkout_detail_offset, StartupOpenFailure,
+    startup_checkout_detail_offset, startup_open_payload, StartupOpenFailure, StartupOpenPayload,
 };
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
@@ -77,7 +77,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Use startup_conversation_generation and startup_open_request_matches before pinning the request. Apply require_startup_open_pin before dispatch and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply fenced_timeout::startup_open::startup_open_payload before rendering or replay. Use startup_conversation_generation and startup_open_request_matches before pinning, require_startup_open_pin before dispatch, and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -138,8 +138,9 @@ impl AgentOperationClaim {
             &startup.sandbox,
             &startup.worktree,
         );
-        let (payload, resolved_skills) = match material.payload {
-            Some(payload) => {
+        let payload = startup_open_payload(material.payload, work.resolved_skills.as_ref());
+        let (payload, resolved_skills) = match payload {
+            StartupOpenPayload::Replay(payload) => {
                 use crate::sandbox::agent_worker::support::mapping::valid_runtime_skill_locator;
                 if !payload
                     .resources
@@ -151,7 +152,7 @@ impl AgentOperationClaim {
                 }
                 (payload, None)
             }
-            None => {
+            StartupOpenPayload::Build(retained_skills) => {
                 use crate::sandbox::agent_skills::AgentSkillResolutionError;
                 let resolver = &worker.dependencies.skills;
                 let resolve_error = |error| match error {
@@ -165,7 +166,7 @@ impl AgentOperationClaim {
                         AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
                     }
                 };
-                let resolved = match &startup.agent.work.resolved_skills {
+                let resolved = match retained_skills {
                     Some(material) => material.clone(),
                     None => resolver
                         .resolve(&startup.sandbox, &startup.agent.profile.content.skills)

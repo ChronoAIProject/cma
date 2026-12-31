@@ -20,6 +20,30 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_open_replays_payload_before_resolving_skills() {
+    use cma_operation_runner::fenced_timeout::startup_open::{
+        startup_open_payload, StartupOpenPayload,
+    };
+
+    let skills = vec!["previous resolution", "keep its order"];
+    let empty = Vec::<&str>::new();
+    for resolved in [None, Some(&empty), Some(&skills)] {
+        assert_eq!(
+            startup_open_payload(Some(String::from("original payload")), resolved),
+            StartupOpenPayload::Replay(String::from("original payload"))
+        );
+        let StartupOpenPayload::Build(observed) = startup_open_payload(None::<String>, resolved)
+        else {
+            panic!("there is no payload to replay");
+        };
+        assert_eq!(observed, resolved);
+        if let (Some(observed), Some(original)) = (observed, resolved) {
+            assert!(std::ptr::eq(observed, original));
+        }
+    }
+}
+
+#[test]
 fn startup_checkout_retains_the_exact_suffix() {
     use cma_operation_runner::fenced_timeout::startup_open::startup_checkout_detail_offset;
 

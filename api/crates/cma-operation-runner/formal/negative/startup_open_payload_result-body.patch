@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/startup_open.rs
++++ b/src/fenced_timeout/startup_open.rs
+@@ -65,3 +65,3 @@
+         Some(payload) => StartupOpenPayload::Replay(payload),
+-        None => StartupOpenPayload::Build(retained_skills),
++        None => StartupOpenPayload::Build(None),
+     }
