@@ -1,7 +1,9 @@
 use super::*;
 use crate::agent_ownership::coordination::receiver_diagnostics::acquisition_refused;
+use crate::agent_ownership::handoff_rules::{held_owner, HeldOwner};
 
 impl OwnershipCoordinator {
+    // formal: core — Look at the held owner and the running acquisition under the locks of the Agent, then join or start one write. | tokio clock and store port | Only the store grants an owner between processes. | agent_ownership::handoff_rules::held_owner
     pub(super) async fn acquire_legacy(
         &self,
         id: &AgentId,
@@ -20,23 +22,26 @@ impl OwnershipCoordinator {
             acquisition_refused("coordinator_not_ready_after_lock");
             return Err(OwnershipError::Stale);
         }
-        let (old, existing) = self
-            .owned
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|slot| (slot.authority.clone(), slot.acquisition.clone()))
-            .unwrap_or_default();
-        let cancelled = match old {
-            Some(authority) if authority.is_current() => {
+        let (old, existing) = {
+            let owned = self.owned.lock().unwrap();
+            let slot = owned.get(id);
+            slot.map(|slot| (slot.authority.clone(), slot.acquisition.clone()))
+                .unwrap_or_default()
+        };
+        // Reading the validity records an expiry, so the cancellation is read after it.
+        let observed = old
+            .as_ref()
+            .map(|authority| (authority.is_current(), authority.receiver_cancelled()));
+        let cancelled = match (held_owner(observed), old) {
+            (HeldOwner::Reuse, Some(authority)) => {
                 return Self::match_acquired_parent(authority, target)
             }
-            Some(authority) if authority.receiver_cancelled() => Some(authority),
-            Some(_) => {
+            (HeldOwner::Replace, Some(authority)) => Some(authority),
+            (HeldOwner::Refuse, _) => {
                 acquisition_refused("retained_authority_stale");
                 return Err(OwnershipError::Stale);
             }
-            None => None,
+            _ => None,
         };
         let until = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         let mut completion = match &cancelled {

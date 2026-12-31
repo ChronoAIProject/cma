@@ -333,6 +333,8 @@ mod store_renewal_rules;
 
 #[path = "ownership/store_forwards.rs"]
 mod store_forwards;
+#[path = "ownership/store_defaults.rs"]
+mod store_defaults;
 
 #[path = "ownership/coordinator_rules.rs"]
 mod coordinator_rules;
@@ -344,6 +346,8 @@ mod diagnostic_rules;
 mod readiness_rules;
 #[path = "ownership/settlement_rules.rs"]
 mod settlement_rules;
+#[path = "ownership/handoff_rules.rs"]
+mod handoff_rules;
 #[path = "ownership/effect_owner_rules.rs"]
 mod effect_owner_rules;
 #[path = "ownership/local_custody_rules.rs"]

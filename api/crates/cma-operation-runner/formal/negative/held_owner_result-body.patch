@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules.rs
++++ b/src/agent_ownership/handoff_rules.rs
+@@ -89,1 +89,1 @@
+-        Some((false, false)) => HeldOwner::Refuse,
++        Some((false, false)) => HeldOwner::Replace,

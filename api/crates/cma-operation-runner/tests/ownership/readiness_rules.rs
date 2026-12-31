@@ -1,10 +1,11 @@
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::Lifecycle;
 use cma_operation_runner::agent_ownership::readiness_rules::{
     agent_is_untracked, claim_may_be_tracked, deadline_is_ahead, earliest_end, grant_may_read_view,
-    grant_view, legacy_heartbeat_step, lifecycle_publication, lifecycle_reply,
-    local_lease_ended_first, maintenance_has_ended, membership_has_expired, planned_stop_is_live,
-    prompt_may_wait, renewal_member, routing_has_changed, sample_age_ms, view_publication,
-    GrantView, LegacyHeartbeatStep, LifecyclePublication, LifecycleReply, ViewPublication,
+    grant_view, heartbeat_answer, heartbeat_refused_as, legacy_heartbeat_step,
+    lifecycle_publication, lifecycle_reply, local_lease_ended_first, maintenance_has_ended,
+    membership_has_expired, planned_stop_is_live, prompt_may_wait, renewal_member,
+    routing_has_changed, sample_age_ms, view_publication, GrantView, LegacyHeartbeatStep,
+    LifecyclePublication, LifecycleReply, ViewPublication,
 };
 use cma_operation_runner::agent_ownership::{HeartbeatError, OwnershipError};
 use cma_operation_runner::ownership::RenewalMemberState;
@@ -208,4 +209,29 @@ fn an_occupied_slot_is_never_untracked() {
     assert!(agent_is_untracked("agent-a", None));
     assert!(!agent_is_untracked("agent-a", Some("agent-a")));
     assert!(agent_is_untracked("agent-a", Some("agent-b")));
+}
+
+#[test]
+fn a_heartbeat_without_an_answer_passed_its_deadline() {
+    let stale = HeartbeatError::Store(OwnershipError::Stale);
+    assert_eq!(heartbeat_answer(Some(Ok(7))), Ok(7));
+    assert_eq!(heartbeat_answer::<u8>(Some(Err(stale.clone()))), Err(stale));
+    assert_eq!(heartbeat_answer::<u8>(None), Err(HeartbeatError::Deadline));
+}
+
+#[test]
+fn a_passed_deadline_is_an_unavailable_store() {
+    let message = || String::from("the deadline has passed");
+    assert_eq!(
+        heartbeat_refused_as(HeartbeatError::Deadline, message()),
+        OwnershipError::Unavailable(message())
+    );
+    for error in [
+        OwnershipError::Stale,
+        OwnershipError::IncompatibleProtocol,
+        OwnershipError::Unavailable("offline".into()),
+    ] {
+        let refused = HeartbeatError::Store(error.clone());
+        assert_eq!(heartbeat_refused_as(refused, message()), error);
+    }
 }

@@ -7,9 +7,10 @@ use cma_operation_runner::agent_ownership::readiness_rules::{
 use cma_operation_runner::agent_ownership::HeartbeatError as StoreTimeout;
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::Lifecycle as ProcessState;
 use cma_operation_runner::agent_ownership::readiness_rules::{
-    agent_is_untracked, maintenance_has_ended,
+    agent_is_untracked, heartbeat_answer, heartbeat_refused_as, maintenance_has_ended,
 };
 use cma_operation_runner::ownership::RenewalMemberState as RenewingMember;
+use cma_sandbox_domain::ownership::OwnershipError as HeartbeatRefusal;
 
 verus! {
 
@@ -105,6 +106,16 @@ pub fn check_process_and_slots() {
     let free = agent_is_untracked("a", None);
     let held = agent_is_untracked("a", Some("a"));
     assert(free && !held); // checks untracked_agent_result with check_process_and_slots in readiness_rules::an_occupied_slot_is_never_untracked
+}
+
+pub fn check_heartbeat_end(message: String) {
+    let kept = heartbeat_answer(Some(Ok::<u8, StoreTimeout>(7)));
+    let refused = heartbeat_answer(Some(Err::<u8, StoreTimeout>(StoreTimeout::Store(HeartbeatRefusal::Stale))));
+    let late = heartbeat_answer::<u8>(None);
+    assert(kept == Ok::<u8, StoreTimeout>(7) && refused == Err::<u8, StoreTimeout>(StoreTimeout::Store(HeartbeatRefusal::Stale)) && late == Err::<u8, StoreTimeout>(StoreTimeout::Deadline)); // checks heartbeat_answer_result with check_heartbeat_end in readiness_rules::a_heartbeat_without_an_answer_passed_its_deadline
+    let passed = heartbeat_refused_as(StoreTimeout::Deadline, message);
+    let stale = heartbeat_refused_as(StoreTimeout::Store(HeartbeatRefusal::Stale), String::new());
+    assert(passed == HeartbeatRefusal::Unavailable(message) && stale is Stale); // checks heartbeat_refused_as_result with check_heartbeat_end in readiness_rules::a_passed_deadline_is_an_unavailable_store
 }
 
 }

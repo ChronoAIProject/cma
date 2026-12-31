@@ -20,6 +20,7 @@ pub mod readiness_rules;
 pub mod settlement_rules;
 pub mod effect_owner_rules;
 pub mod failure_record;
+pub mod handoff_rules;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_receipt;
 pub mod heartbeat_retry;

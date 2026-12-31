@@ -5,6 +5,7 @@
 
 use crate::agent_ownership::heartbeat_retry;
 use crate::agent_ownership::lease_operation;
+use crate::agent_ownership::readiness_rules::{heartbeat_answer, heartbeat_refused_as};
 pub use crate::agent_ownership::{
     MaintenancePolicy, OwnershipLease, OwnershipToken, RetirementIntent, Settlement,
     HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS,
@@ -39,10 +40,12 @@ pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROT
 pub use cma_sandbox_adapter::owner_protocol::OwnershipFailure;
 
 impl lease_operation::LeaseStore for dyn OwnershipStore {
+    // formal: no decision — Ask the store for its members.
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         OwnershipStore::membership(self).await
     }
 
+    // formal: no decision — Ask the store for the placement of the Agent.
     async fn placement_target(
         &self,
         agent: &AgentId,
@@ -50,10 +53,12 @@ impl lease_operation::LeaseStore for dyn OwnershipStore {
         OwnershipStore::placement_target(self, agent).await
     }
 
+    // formal: no decision — Report whether the store resolves parents.
     fn has_parent_placement(&self) -> bool {
         self.parent_placement().is_some()
     }
 
+    // formal: no decision — Pass the acquisition on to the store.
     async fn acquire(
         &self,
         agent: &AgentId,
@@ -62,6 +67,7 @@ impl lease_operation::LeaseStore for dyn OwnershipStore {
         OwnershipStore::acquire(self, agent, instance).await
     }
 
+    // formal: no decision — Pass the acquisition of the exact placement on to the store.
     async fn acquire_target(
         &self,
         target: &AgentPlacementTarget,
@@ -70,6 +76,7 @@ impl lease_operation::LeaseStore for dyn OwnershipStore {
         OwnershipStore::acquire_target(self, target, instance).await
     }
 
+    // formal: no decision — Pass the renewal of the exact owner on to the store.
     async fn renew_for_custody(
         &self,
         token: &OwnershipToken,
@@ -102,11 +109,9 @@ pub enum HeartbeatError {
 const HEARTBEAT_DEADLINE_MESSAGE: &str = "ownership operation exceeded its deadline";
 
 impl HeartbeatError {
+    // formal: core — Report the end of a heartbeat as an ownership error under the fixed message. | agent_ownership::readiness_rules::heartbeat_refused_as
     pub fn into_ownership_error(self) -> OwnershipError {
-        match self {
-            Self::Deadline => OwnershipError::Unavailable(HEARTBEAT_DEADLINE_MESSAGE.into()),
-            Self::Store(error) => error,
-        }
+        heartbeat_refused_as(self, HEARTBEAT_DEADLINE_MESSAGE.into())
     }
 }
 
@@ -128,6 +133,7 @@ pub trait ParentPlacement: Send + Sync {
 #[async_trait::async_trait]
 pub trait OwnershipStore: Send + Sync {
     /// Independent rollout control; disabling diagnostics never disables fencing.
+    // formal: no decision — Leave the diagnostics off.
     fn receiver_diagnostics_enabled(&self) -> bool {
         false
     }
@@ -148,32 +154,33 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<Membership, HeartbeatError>;
     /// Pair the server clock in the returned membership with a conservative
     /// local start of its read. Stores that read after writing can narrow it.
+    // formal: blocked — Sample the clock, then await heartbeat_until in the boxed future of the store trait. | store_defaults::a_heartbeat_ends_at_its_write_cutoff
     async fn heartbeat_sample_until(
         &self,
         instance_id: &str,
         until: tokio::time::Instant,
     ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
         let started = tokio::time::Instant::now();
-        let membership = self.heartbeat_until(instance_id, until).await?;
-        Ok((started, membership))
+        self.heartbeat_until(instance_id, until)
+            .await
+            .map(|membership| (started, membership))
     }
     /// Only a store that can separate a settled write from its readback may
     /// use the remaining lease to finish reading. Other stores keep the earlier cutoff.
+    // formal: blocked — Await the heartbeat under the timer of its write cutoff in the boxed future of the store trait. heartbeat_answer decides its end. | store_defaults::a_heartbeat_ends_at_its_write_cutoff
     async fn heartbeat_with_readback(
         &self,
         instance_id: &str,
         write_until: tokio::time::Instant,
         _read_until: tokio::time::Instant,
     ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
-        tokio::time::timeout_at(
-            write_until,
-            self.heartbeat_sample_until(instance_id, write_until),
-        )
-        .await
-        .map_err(|_| HeartbeatError::Deadline)?
+        let heartbeat = self.heartbeat_sample_until(instance_id, write_until);
+        let answer = tokio::time::timeout_at(write_until, heartbeat).await;
+        heartbeat_answer(answer.ok())
     }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     /// Confirm that the exact single-use member ID has expired or is absent.
+    // formal: blocked — Refuse an unsupported proof in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {
         Err(OwnershipError::Unavailable(
             "member expiry proof is unsupported".into(),
@@ -182,6 +189,7 @@ pub trait OwnershipStore: Send + Sync {
     async fn owner(&self, agent_id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError>;
     /// A page of observations may defer background work. Missing observations
     /// always fall back to ordinary acquisition.
+    // formal: blocked — Observe no owner in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn reconciliation_owners(
         &self,
         _ids: &[&AgentId],
@@ -202,6 +210,7 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<Option<OwnershipLease>, OwnershipError>;
     /// Resolve persisted lineage for callers that have only an Agent ID.
     /// Stores without persisted parents can keep using the ID entry point.
+    // formal: blocked — Name no placement in the boxed future of the store trait. | store_defaults::a_store_without_placement_acquires_by_the_agent
     async fn placement_target(
         &self,
         _agent_id: &AgentId,
@@ -209,6 +218,7 @@ pub trait OwnershipStore: Send + Sync {
         Ok(None)
     }
     /// Acquire authority for the exact persisted Agent and its parent.
+    // formal: blocked — Await the acquisition by the Agent alone in the boxed future of the store trait. | store_defaults::a_store_without_placement_acquires_by_the_agent
     async fn acquire_target(
         &self,
         target: &AgentPlacementTarget,
@@ -216,12 +226,14 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.acquire(&target.agent_id, instance_id).await
     }
+    // formal: no decision — Resolve no parent.
     fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
         None
     }
     /// Order a read of exact acquisition custody after any in-flight write
     /// from a completed or cancelled acquisition task. Return this member's
     /// token even when its lease has expired.
+    // formal: blocked — Refuse an unsupported reconciliation in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn reconcile_acquisition(
         &self,
         _agent_id: &AgentId,
@@ -234,6 +246,7 @@ pub trait OwnershipStore: Send + Sync {
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError>;
     /// Return None only when local admission failed before any renewal attempt.
     /// A possibly issued write must still return Unavailable to fence cleanup.
+    // formal: blocked — Await the renewal of the exact owner in the boxed future of the store trait. | store_defaults::a_store_without_placement_acquires_by_the_agent
     async fn renew_for_custody(
         &self,
         token: &OwnershipToken,
@@ -242,6 +255,7 @@ pub trait OwnershipStore: Send + Sync {
     }
     /// Stores that recognize a confirmed write conflict can use the original receiver
     /// window. Other stores retain their ordinary renewal and cancellation semantics.
+    // formal: no decision — Offer no renewal of its own.
     fn challenge_renewal(
         self: std::sync::Arc<Self>,
         _token: &OwnershipToken,
@@ -249,9 +263,11 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Option<ChallengeRenewal> {
         None
     }
+    // formal: no decision — Support no batch.
     fn supports_batch_renewal(&self) -> bool {
         false
     }
+    // formal: blocked — Refuse an unsupported batch in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn renew_batch(
         &self,
         _tokens: &[OwnershipToken],
@@ -261,6 +277,7 @@ pub trait OwnershipStore: Send + Sync {
         ))
     }
     /// Pass the coordinator's absolute cutoff to stores that schedule admission.
+    // formal: blocked — Await renew_batch without the cutoff in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn renew_batch_until(
         &self,
         tokens: &[OwnershipToken],
@@ -269,10 +286,12 @@ pub trait OwnershipStore: Send + Sync {
         self.renew_batch(tokens).await
     }
     /// Can check the entire live set without issuing a renewal transaction.
+    // formal: no decision — Support no batch readback.
     fn supports_batch_observation(&self) -> bool {
         false
     }
     /// Observe live exact tokens without extending any lease.
+    // formal: blocked — Refuse an unsupported readback in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn observe_renewal_batch(
         &self,
         _tokens: &[OwnershipToken],
@@ -283,6 +302,7 @@ pub trait OwnershipStore: Send + Sync {
     }
     /// Refresh an exact set of already-claimed lifecycle operations. An
     /// uncertain outcome must not authorize extending any local lease.
+    // formal: blocked — Refuse an unsupported renewal in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn renew_lifecycle_leases(
         &self,
         _member: &str,
@@ -317,6 +337,7 @@ pub trait OwnershipStore: Send + Sync {
 
     /// Atomically retain the first diagnostic for this exact, live owner token.
     /// This must not renew/release authority or change Agent work or retry state.
+    // formal: blocked — Refuse an unsupported record in the boxed future of the store trait. | store_defaults::a_store_without_a_proof_never_answers_for_it
     async fn record_receiver_failure(
         &self,
         _token: &OwnershipToken,
@@ -349,6 +370,8 @@ mod containment_test_support;
 mod containment_tests;
 #[cfg(test)]
 mod drain_containment_tests;
+#[cfg(test)]
+mod legacy_handoff_tests;
 #[cfg(test)]
 mod receiver_settlement_containment_tests;
 #[cfg(test)]

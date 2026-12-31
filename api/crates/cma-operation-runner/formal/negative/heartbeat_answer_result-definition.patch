@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -91,1 +91,1 @@
+-    end == match answer { Some(answer) => answer, None => Err::<Sample, HeartbeatError>(HeartbeatError::Deadline) }
++    answer matches Some(answer) ==> end == answer
