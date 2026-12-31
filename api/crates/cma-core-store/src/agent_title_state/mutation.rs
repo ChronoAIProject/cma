@@ -11,11 +11,7 @@ use super::{
 
 pub mod rules;
 
-#[derive(Clone, Copy)]
-pub enum TitleOutcome {
-    Automatic(bool),
-    User(SetAgentTitleOutcome),
-}
+pub type TitleOutcome = rules::TitleOutcomeData<SetAgentTitleOutcome>;
 
 #[derive(Clone)]
 pub enum CompletionProof {
@@ -29,7 +25,7 @@ pub type TitleMutation =
 impl rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSource> {
     // formal: core — Project decoded title state and invoke the settlement decision. | AgentTitle, BSON DateTime | Borrow the stored source, the retained effect, the completion and the lease. | agent_title_state::mutation::rules::settlement
     pub fn settled(&self, state: &TitleState) -> Option<TitleOutcome> {
-        use rules::{Effect, Mutation, Settlement, Source};
+        use rules::{Effect, Mutation, Source};
 
         let existing = state
             .stored
@@ -41,32 +37,20 @@ impl rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSo
                 title,
                 source,
                 ..
-            } => {
-                let effect = match &state.effect {
-                    AgentTitleEffectState::Legacy => Effect::Legacy,
-                    AgentTitleEffectState::Ready => Effect::Ready,
-                    AgentTitleEffectState::LegacyUnknown => Effect::Unresolved,
-                    AgentTitleEffectState::Retained(effect) => match effect.result.as_ref() {
-                        Some(accepted) => Effect::Accepted(accepted.as_str()),
-                        None => Effect::Unresolved,
-                    },
-                };
-                Mutation::Automatic {
-                    effect,
-                    proposed: title.as_str(),
-                    source: Source::from(*source),
-                    requested: claim_identity(claim),
-                    completion: state.completed_claim.as_ref().map(StoredClaim::identity),
-                    lease: state.lease.as_ref().map(StoredClaim::identity),
-                }
-            }
+            } => Mutation::Automatic {
+                effect: Effect::from(&state.effect),
+                proposed: title.as_str(),
+                source: Source::from(*source),
+                requested: claim_identity(claim),
+                completion: state.completed_claim.as_ref().map(StoredClaim::identity),
+                lease: state.lease.as_ref().map(StoredClaim::identity),
+            },
             Self::User { .. } => Mutation::User,
         };
-        match rules::settlement(existing, mutation) {
-            Settlement::Proceed => None,
-            Settlement::Automatic(completed) => Some(TitleOutcome::Automatic(completed)),
-            Settlement::AlreadySet => Some(TitleOutcome::User(SetAgentTitleOutcome::AlreadySet)),
-        }
+        rules::title_settlement_outcome(
+            rules::settlement(existing, mutation),
+            SetAgentTitleOutcome::AlreadySet,
+        )
     }
 
     // formal: core — Name the Agent of the claim or of the user request. | Layer 2 title types | Take the ID that the selected view borrows. | agent_title_state::mutation::rules::title_mutation_view
@@ -128,28 +112,67 @@ impl rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSo
         }
     }
 
-    // formal: core — Report an automatic change as completed and a user change as set. | Layer 2 title types | Name the selected result with the public type. | agent_title_state::mutation::rules::title_mutation_success
+    // formal: core — Report an automatic change as completed and a user change as set. | Layer 2 title types | Pass the change and the answer for a set title. | agent_title_state::mutation::rules::title_mutation_success
     pub fn success_outcome(&self) -> TitleOutcome {
-        match rules::title_mutation_success(self) {
-            rules::TitlePublished::Automatic { completed } => TitleOutcome::Automatic(completed),
-            rules::TitlePublished::UserSet => TitleOutcome::User(SetAgentTitleOutcome::Set),
+        rules::title_mutation_success(self, SetAgentTitleOutcome::Set)
+    }
+}
+
+// Layer 2 declares these enums, so the verifier cannot see them. Each function below renames
+// their variants one by one and decides nothing else.
+impl From<AgentTitleSource> for rules::Source {
+    // formal: blocked — Give each title source its rule value. | Layer 2 title types | The verifier does not see the source; the test names all three. | title_mutation::title_sources_and_claim_modes_keep_their_meaning
+    fn from(source: AgentTitleSource) -> Self {
+        match source {
+            AgentTitleSource::Fallback => Self::Fallback,
+            AgentTitleSource::Generated => Self::Generated,
+            AgentTitleSource::User => Self::User,
         }
     }
 }
 
-impl From<AgentTitleSource> for rules::Source {
-    // formal: core — Give a title source the rule value of its stored name. | Layer 2 title types | Pass the stored name that Layer 2 gives the source. | agent_title_state::mutation::rules::title_source_named
-    fn from(source: AgentTitleSource) -> Self {
-        rules::title_source_named(source.as_str())
+impl From<rules::Source> for AgentTitleSource {
+    // formal: blocked — Give each source of a rule its public value. | Layer 2 title types | The verifier does not see the source; the test names all three. | title_mutation::title_sources_and_claim_modes_keep_their_meaning
+    fn from(source: rules::Source) -> Self {
+        match source {
+            rules::Source::Fallback => Self::Fallback,
+            rules::Source::Generated => Self::Generated,
+            rules::Source::User => Self::User,
+        }
     }
 }
 
 impl From<AgentTitleClaimMode> for rules::ClaimMode {
-    // formal: core — Give a claim mode the rule value of its stored name. | Layer 2 title types | Name the variant with its stored name. | agent_title_state::mutation::rules::title_claim_mode_named
+    // formal: blocked — Give each claim mode its rule value. | Layer 2 title types | The verifier does not see the mode; the test names both. | title_mutation::title_sources_and_claim_modes_keep_their_meaning
     fn from(mode: AgentTitleClaimMode) -> Self {
-        rules::title_claim_mode_named(match mode {
-            AgentTitleClaimMode::Generate => "generate",
-            AgentTitleClaimMode::FallbackOnly => "fallback_only",
-        })
+        match mode {
+            AgentTitleClaimMode::Generate => Self::Generate,
+            AgentTitleClaimMode::FallbackOnly => Self::FallbackOnly,
+        }
+    }
+}
+
+impl From<rules::ClaimMode> for AgentTitleClaimMode {
+    // formal: blocked — Give each claim mode of a rule its public value. | Layer 2 title types | The verifier does not see the mode; the test names both. | title_mutation::title_sources_and_claim_modes_keep_their_meaning
+    fn from(mode: rules::ClaimMode) -> Self {
+        match mode {
+            rules::ClaimMode::Generate => Self::Generate,
+            rules::ClaimMode::FallbackOnly => Self::FallbackOnly,
+        }
+    }
+}
+
+impl<'a> From<&'a AgentTitleEffectState> for rules::Effect<'a> {
+    // formal: blocked — Give each effect state its rule value; without a retained result the effect is unresolved. | Layer 2 title effect | The verifier does not see the state; the test names all four and both results. | title_mutation::every_effect_state_keeps_its_meaning
+    fn from(state: &'a AgentTitleEffectState) -> Self {
+        match state {
+            AgentTitleEffectState::Legacy => Self::Legacy,
+            AgentTitleEffectState::Ready => Self::Ready,
+            AgentTitleEffectState::LegacyUnknown => Self::Unresolved,
+            AgentTitleEffectState::Retained(effect) => match effect.result.as_ref() {
+                Some(accepted) => Self::Accepted(accepted.as_str()),
+                None => Self::Unresolved,
+            },
+        }
     }
 }

@@ -1,9 +1,0 @@
---- a/src/agent_title_state/mutation/rules.rs
-+++ b/src/agent_title_state/mutation/rules.rs
-@@ -835,5 +835,5 @@
-     if name == "generate" {
-         ClaimMode::Generate
-     } else {
--        ClaimMode::FallbackOnly
-+        ClaimMode::Generate
-     }

@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -452,3 +452,3 @@
+@@ -454,3 +454,3 @@
      if mode == "generate" {
 -        Some(ClaimMode::Generate)
 +        Some(ClaimMode::FallbackOnly)

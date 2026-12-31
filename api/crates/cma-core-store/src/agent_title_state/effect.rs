@@ -14,22 +14,9 @@ pub fn initial_fields() -> Document {
     effect_fields(false)
 }
 
-// formal: core — Decode only the selected envelope, then require the byte limit, the domain intent check and the exact version and row binding. | BSON document and Layer 2 title effect | Name the BSON types, measure the document, decode it and pass its version and both Agent IDs. | agent_title_state::mutation::rules::title_effect_envelope
+// formal: core — Decode only the selected envelope, then require the byte limit, the domain intent check and the exact version and row binding. | BSON document and Layer 2 title effect | Pass both fields by their stored type, measure the document, decode it and pass its version and both Agent IDs. | agent_title_state::mutation::rules::title_effect_envelope
 pub fn read(row: &Document) -> Result<AgentTitleEffectState, AgentTitleStoreError> {
-    let floor = match row.get(FLOOR) {
-        None => TitleEffectFloor::Missing,
-        Some(Bson::Int32(version)) => TitleEffectFloor::Int32(*version),
-        Some(_) => TitleEffectFloor::Other,
-    };
-    let custody = match row.get(CUSTODY) {
-        None => TitleEffectCustody::Missing,
-        Some(Bson::Null) => TitleEffectCustody::Null,
-        Some(Bson::Document(value)) => TitleEffectCustody::Document(value),
-        Some(_) => TitleEffectCustody::Other,
-    };
-    match title_effect_envelope(floor, custody) {
-        TitleEffectEnvelope::Legacy => Ok(AgentTitleEffectState::Legacy),
-        TitleEffectEnvelope::Ready => Ok(AgentTitleEffectState::Ready),
+    match title_effect_envelope(floor_field(row.get(FLOOR)), custody_field(row.get(CUSTODY))) {
         TitleEffectEnvelope::Decode(value) => {
             if title_effect_legacy_marker(
                 value.len(),
@@ -58,11 +45,44 @@ pub fn read(row: &Document) -> Result<AgentTitleEffectState, AgentTitleStoreErro
             }
             Ok(AgentTitleEffectState::Retained(Box::new(effect)))
         }
-        // Presence of either field is an irrevocable reader floor. Missing,
-        // unknown-version and malformed counterparts never mean legacy retry.
-        TitleEffectEnvelope::Corrupt => Err(AgentTitleStoreError::Corrupt),
+        bare => bare_state(bare),
     }
 }
+
+// formal: blocked — Name the type of the effect floor and copy its version. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn floor_field(stored: Option<&Bson>) -> TitleEffectFloor {
+    match stored {
+        None => TitleEffectFloor::Missing,
+        Some(Bson::Int32(version)) => TitleEffectFloor::Int32(*version),
+        Some(_) => TitleEffectFloor::Other,
+    }
+}
+
+// formal: blocked — Name the type of the effect custody and borrow its document. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn custody_field(stored: Option<&Bson>) -> TitleEffectCustody<&Document> {
+    match stored {
+        None => TitleEffectCustody::Missing,
+        Some(Bson::Null) => TitleEffectCustody::Null,
+        Some(Bson::Document(value)) => TitleEffectCustody::Document(value),
+        Some(_) => TitleEffectCustody::Other,
+    }
+}
+
+// formal: blocked — Give the two states without retained evidence their public value and refuse every other envelope. | Layer 2 title effect | The verifier does not see the state; the test names every envelope. | title_mutation::every_effect_state_keeps_its_meaning
+fn bare_state<T>(
+    envelope: TitleEffectEnvelope<T>,
+) -> Result<AgentTitleEffectState, AgentTitleStoreError> {
+    match envelope {
+        TitleEffectEnvelope::Legacy => Ok(AgentTitleEffectState::Legacy),
+        TitleEffectEnvelope::Ready => Ok(AgentTitleEffectState::Ready),
+        // Presence of either field is an irrevocable reader floor. Missing,
+        // unknown-version and malformed counterparts never mean legacy retry.
+        TitleEffectEnvelope::Decode(_) | TitleEffectEnvelope::Corrupt => {
+            Err(AgentTitleStoreError::Corrupt)
+        }
+    }
+}
+
 // formal: core — Write a retained effect within the byte limit. | BSON encoder and Layer 2 title effect | Check the intent, encode the effect and pass its encoded length. | agent_title_state::mutation::rules::title_effect_bytes
 pub fn encode(effect: &AgentTitleEffect) -> Result<Document, AgentTitleStoreError> {
     effect.intent.validate()?;

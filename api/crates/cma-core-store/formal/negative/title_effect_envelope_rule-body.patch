@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -257,3 +257,3 @@
+@@ -259,3 +259,3 @@
          }
 -        _ => TitleEffectEnvelope::Corrupt,
 +        _ => TitleEffectEnvelope::Legacy,

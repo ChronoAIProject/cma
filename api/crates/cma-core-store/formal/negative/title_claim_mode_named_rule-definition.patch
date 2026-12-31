@@ -1,7 +1,0 @@
---- a/src/agent_title_state/mutation/rules_spec.rs
-+++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -397,3 +397,3 @@
-     pub open spec fn title_claim_mode_named_rule(name: &str, mode: ClaimMode) -> bool {
--        (mode == ClaimMode::Generate) <==> (name@ == "generate"@)
-+        (name@ == "generate"@) ==> (mode == ClaimMode::Generate)
-     }

@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -540,3 +540,3 @@
+@@ -542,3 +542,3 @@
          Some(completed) => claim_identity(completed, requested),
 -        None => false,
 +        None => true,

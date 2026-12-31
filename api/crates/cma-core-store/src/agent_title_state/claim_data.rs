@@ -13,23 +13,28 @@ use mongodb::bson::{Bson, DateTime, Document};
 // The separate top-level envelope is ignored by those readers, even after a crash.
 pub(super) use super::mutation::rules::REGENERATION_LEASE;
 
-// formal: core — Read a regeneration lease only beside a fallback title; a value of another type is corrupt. | BSON document | Name the BSON type and pass the nested document and the stored source. | agent_title_state::mutation::rules::title_regeneration_envelope
+// formal: core — Read a regeneration lease only beside a fallback title; a value of another type is corrupt. | BSON document | Pass the field by its stored type beside the stored source. | agent_title_state::mutation::rules::title_regeneration_envelope
 pub(super) fn regeneration_lease(
     document: &Document,
     stored: Option<&StoredAgentTitle>,
 ) -> Result<Option<StoredClaim>, AgentTitleStoreError> {
     // An older writer can leave this unknown envelope behind when it sets a user
     // title. The canonical title wins and fences that stale regeneration claim.
-    let field = match document.get(REGENERATION_LEASE) {
-        None | Some(Bson::Null) => RegenerationLeaseField::Empty,
-        Some(Bson::Document(lease)) => RegenerationLeaseField::Document(lease),
-        Some(_) => RegenerationLeaseField::Malformed,
-    };
+    let field = lease_field(document.get(REGENERATION_LEASE));
     match title_regeneration_envelope(stored.map(|title| title.source.into()), field)
         .map_err(|()| AgentTitleStoreError::Corrupt)?
     {
         Some(lease) => read_claim(lease, ClaimFields::lease()),
         None => Ok(None),
+    }
+}
+
+// formal: blocked — Name the type of the regeneration field and borrow its document. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn lease_field(stored: Option<&Bson>) -> RegenerationLeaseField<&Document> {
+    match stored {
+        None | Some(Bson::Null) => RegenerationLeaseField::Empty,
+        Some(Bson::Document(lease)) => RegenerationLeaseField::Document(lease),
+        Some(_) => RegenerationLeaseField::Malformed,
     }
 }
 

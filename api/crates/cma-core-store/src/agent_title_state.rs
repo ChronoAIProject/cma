@@ -12,6 +12,7 @@ mod claim_data;
 pub mod effect;
 pub mod mutation;
 pub use claim_data::checked_claim_times;
+use mutation::rules::{TitleOptionalColumn, TitleProjection};
 
 pub const TITLE: &str = "title";
 const SOURCE: &str = "title_source";
@@ -64,7 +65,7 @@ impl StoredClaim {
         )
     }
 
-    // formal: no decision — Pass the original request, stored mode and converted timestamps unchanged to the domain claim constructor.
+    // formal: blocked — Rebuild the claim of a request from the stored mode and both times. | Layer 2 claim and BSON DateTime | The constructor copies its arguments; the test compares the whole claim for both modes. | title_mutation::a_title_and_its_claim_come_back_with_the_same_source_and_mode
     pub fn to_claim(&self, request: &AgentTitleClaimRequest) -> AgentTitleClaim {
         AgentTitleClaim::acquired(
             request.clone(),
@@ -161,26 +162,18 @@ pub fn read_title_state(
     agent: &Agent,
 ) -> Result<TitleState, AgentTitleStoreError> {
     use mutation::rules::{
-        stored_title_authorized, title_attempted_lease, title_empty_metadata,
-        title_projection_matches, title_set_at, title_stored_source, title_user_token, Source,
-        TitleProjection,
+        stored_title_authorized, title_attempt_recorded, title_attempted_lease,
+        title_empty_metadata, title_projection_matches, title_set_at, title_stored_source,
+        title_user_token,
     };
 
-    let projection = match document.get(TITLE) {
-        None => TitleProjection::Missing,
-        Some(Bson::Null) => TitleProjection::Null,
-        Some(Bson::String(value)) => TitleProjection::Text(value),
-        Some(_) => return corrupt(),
-    };
+    let projection = projected_title(document.get(TITLE));
     if !title_projection_matches(agent.title.as_deref(), projection) {
         return corrupt();
     }
 
-    let attempted = match document.get(ATTEMPTED) {
-        None => false,
-        Some(Bson::Boolean(value)) => *value,
-        Some(_) => return corrupt(),
-    };
+    let attempted = title_attempt_recorded(flag_column(document.get(ATTEMPTED)))
+        .map_err(|()| AgentTitleStoreError::Corrupt)?;
     let lease = read_claim(document, ClaimFields::lease())?;
     let (completed_claim, user_commit_token) = read_commit(document)?;
     let source = optional_stored_string(document, SOURCE)?;
@@ -200,13 +193,10 @@ pub fn read_title_state(
         Some(value) => {
             let title =
                 AgentTitle::new(value.clone()).map_err(|_| AgentTitleStoreError::Corrupt)?;
-            let source = match title_stored_source(source.as_deref())
-                .map_err(|()| AgentTitleStoreError::Corrupt)?
-            {
-                Source::User => AgentTitleSource::User,
-                Source::Generated => AgentTitleSource::Generated,
-                Source::Fallback => AgentTitleSource::Fallback,
-            };
+            let source = AgentTitleSource::from(
+                title_stored_source(source.as_deref())
+                    .map_err(|()| AgentTitleStoreError::Corrupt)?,
+            );
             let set_at = title_set_at(set_at.as_deref(), &agent.created_at);
             if seconds_from_rfc3339(set_at).is_none() {
                 return corrupt();
@@ -247,7 +237,7 @@ pub fn read_title_state(
     })
 }
 
-// formal: no decision — Join the claim's retry fields and the attempted marker with the checked lease write.
+// formal: core — Write the claim's retry fields, the attempt marker and the lease in its place. | BSON document | Join the retry fields and the marker with the checked lease write. | agent_title_state::mutation::rules::title_lease_namespace
 pub fn claim_fields(claim: &AgentTitleClaim, regenerating: bool) -> Document {
     let mut fields = crate::title_retry::claim_fields(claim);
     fields.insert(ATTEMPTED, true);
@@ -372,7 +362,7 @@ fn checked_stored_claim(
     acquired_at: DateTime,
     expires_at: DateTime,
 ) -> Result<StoredClaim, AgentTitleStoreError> {
-    use mutation::rules::{title_stored_claim_mode, ClaimMode};
+    use mutation::rules::title_stored_claim_mode;
     let span = i64::try_from(AGENT_TITLE_CLAIM_SECONDS * 1_000)
         .map_err(|_| AgentTitleStoreError::Corrupt)?;
     let mode = title_stored_claim_mode(
@@ -387,10 +377,7 @@ fn checked_stored_claim(
     Ok(StoredClaim {
         holder,
         token,
-        mode: match mode {
-            ClaimMode::Generate => AgentTitleClaimMode::Generate,
-            ClaimMode::FallbackOnly => AgentTitleClaimMode::FallbackOnly,
-        },
+        mode: mode.into(),
         acquired_at,
         expires_at,
     })
@@ -415,32 +402,61 @@ fn clear_claim(document: &mut Document, fields: ClaimFields) {
     }
 }
 
-// formal: core — Read an optional text column; a value of another type is corrupt. | BSON document | Name the BSON type and pass the text. | agent_title_state::mutation::rules::title_optional_column
+// formal: core — Read an optional text column; a value of another type is corrupt. | BSON document | Pass the column by its stored type. | agent_title_state::mutation::rules::title_optional_column
 fn optional_stored_string(
     document: &Document,
     field: &str,
 ) -> Result<Option<String>, AgentTitleStoreError> {
-    use mutation::rules::{title_optional_column, TitleOptionalColumn};
-    let column = match document.get(field) {
-        None | Some(Bson::Null) => TitleOptionalColumn::Absent,
-        Some(Bson::String(value)) => TitleOptionalColumn::Value(value.clone()),
-        Some(_) => TitleOptionalColumn::Malformed,
-    };
-    title_optional_column(column).map_err(|()| AgentTitleStoreError::Corrupt)
+    mutation::rules::title_optional_column(text_column(document.get(field)))
+        .map_err(|()| AgentTitleStoreError::Corrupt)
 }
 
-// formal: core — Read an optional time column; a value of another type is corrupt. | BSON document | Name the BSON type and pass the time. | agent_title_state::mutation::rules::title_optional_column
+// formal: core — Read an optional time column; a value of another type is corrupt. | BSON document | Pass the column by its stored type. | agent_title_state::mutation::rules::title_optional_column
 fn optional_datetime(
     document: &Document,
     field: &str,
 ) -> Result<Option<DateTime>, AgentTitleStoreError> {
-    use mutation::rules::{title_optional_column, TitleOptionalColumn};
-    let column = match document.get(field) {
+    mutation::rules::title_optional_column(time_column(document.get(field)))
+        .map_err(|()| AgentTitleStoreError::Corrupt)
+}
+
+// BSON declares the stored value, so the verifier cannot see it. Each function below names the type
+// of one column and borrows or copies its payload; the rules decide what the type means.
+// formal: blocked — Name the type of the stored title and borrow its text. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn projected_title(stored: Option<&Bson>) -> TitleProjection<'_> {
+    match stored {
+        None => TitleProjection::Missing,
+        Some(Bson::Null) => TitleProjection::Null,
+        Some(Bson::String(value)) => TitleProjection::Text(value),
+        Some(_) => TitleProjection::Other,
+    }
+}
+
+// formal: blocked — Name the type of a flag column and copy the flag; a null is no flag. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn flag_column(stored: Option<&Bson>) -> TitleOptionalColumn<bool> {
+    match stored {
+        None => TitleOptionalColumn::Absent,
+        Some(Bson::Boolean(value)) => TitleOptionalColumn::Value(*value),
+        Some(_) => TitleOptionalColumn::Malformed,
+    }
+}
+
+// formal: blocked — Name the type of a text column and copy the text. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn text_column(stored: Option<&Bson>) -> TitleOptionalColumn<String> {
+    match stored {
+        None | Some(Bson::Null) => TitleOptionalColumn::Absent,
+        Some(Bson::String(value)) => TitleOptionalColumn::Value(value.clone()),
+        Some(_) => TitleOptionalColumn::Malformed,
+    }
+}
+
+// formal: blocked — Name the type of a time column and copy the time. | BSON value | The verifier does not see the value; the test stores every BSON type in the column. | title_mutation::each_stored_type_is_read_by_its_column
+fn time_column(stored: Option<&Bson>) -> TitleOptionalColumn<DateTime> {
+    match stored {
         None | Some(Bson::Null) => TitleOptionalColumn::Absent,
         Some(Bson::DateTime(value)) => TitleOptionalColumn::Value(*value),
         Some(_) => TitleOptionalColumn::Malformed,
-    };
-    title_optional_column(column).map_err(|()| AgentTitleStoreError::Corrupt)
+    }
 }
 
 // formal: core — Write a text, or null without one. | BSON value | Turn the selected value into its BSON type. | agent_title_state::mutation::rules::title_optional_text

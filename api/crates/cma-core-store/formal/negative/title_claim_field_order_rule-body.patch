@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -602,3 +602,3 @@
+@@ -614,3 +614,3 @@
          fields.acquired_at,
 -        fields.expires_at,
 +        fields.acquired_at,

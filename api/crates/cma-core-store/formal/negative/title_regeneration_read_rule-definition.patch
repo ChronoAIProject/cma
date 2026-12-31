@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules_spec.rs
 +++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -191,3 +191,3 @@
+@@ -192,3 +192,3 @@
      pub open spec fn title_regeneration_read_rule(source: Option<Source>, read: bool) -> bool {
 -        read <==> source == Some(Source::Fallback)
 +        source == Some(Source::Fallback) ==> read
