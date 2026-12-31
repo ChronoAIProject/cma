@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation_spec.rs
++++ b/src/desktop_ownership/floor_observation_spec.rs
+@@ -14,1 +14,1 @@
+-    &&& (step is WriteAndSyncParent) <==> (observed matches FloorMetadata::Error(kind) && kind == not_found)
++    &&& (step is WriteAndSyncParent) ==> (observed matches FloorMetadata::Error(kind) && kind == not_found)

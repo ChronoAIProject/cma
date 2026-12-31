@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -86,1 +86,1 @@
+-        Ok(()) => FloorStateAfterWrite::Commit { record, legacy_closed: true },
++        Ok(()) => FloorStateAfterWrite::Commit { record, legacy_closed: false },

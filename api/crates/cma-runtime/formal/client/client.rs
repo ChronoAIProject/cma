@@ -16,6 +16,7 @@ mod writer_map_selection_client;
 mod writer_map_parser_client;
 mod desktop_admission_plan_client;
 mod desktop_custody_client;
+mod desktop_floor_observation_client;
 mod desktop_process_identity_client;
 mod attachment_rules_client;
 mod conversation_admission_client;

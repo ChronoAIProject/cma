@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation_spec.rs
++++ b/src/desktop_ownership/floor_observation_spec.rs
+@@ -58,1 +58,1 @@
+-    drains <==> (mode is Fresh)
++    drains ==> (mode is Fresh)

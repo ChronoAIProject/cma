@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation_spec.rs
++++ b/src/desktop_ownership/floor_observation_spec.rs
+@@ -21,1 +21,1 @@
+-    &&& step matches FloorPublication::RemovePending(pending, error) ==> pending == temporary
++    &&& step matches FloorPublication::RemovePending(pending, error) ==> pending == pending

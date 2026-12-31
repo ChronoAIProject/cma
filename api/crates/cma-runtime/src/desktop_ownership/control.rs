@@ -8,6 +8,10 @@ use cma_runtime::desktop_admission_plan::{
     DesktopConfirmationMode, DesktopTakeover, DesktopTakeoverWrite,
 };
 use cma_runtime::desktop_custody::desktop_retire_floor;
+use cma_runtime::desktop_floor_observation::{
+    confirm_deadline_step, confirm_drain_prior, confirm_reservation, ConfirmDeadlineStep,
+    ConfirmMode,
+};
 use cma_runtime_wire::desktop_ownership::wire::{
     DesktopAcknowledgement, DesktopConfirmation, DESKTOP_RECEIVER_LEASE_MS,
 };
@@ -69,7 +73,7 @@ impl DesktopReceiver {
         // Completed handles no longer own I/O. Reap them while holding the
         // admission lock before deciding whether a persisted drain is needed.
         while tasks.try_join_next().is_some() {}
-        let (deadline, renewal) = {
+        let (deadline, mode) = {
             let mut state = self.state.lock().unwrap();
             self.verify(&mut state)?;
             let challenge = state
@@ -85,7 +89,7 @@ impl DesktopReceiver {
             {
                 return Err(refused());
             }
-            let renewal = match desktop_confirmation_mode(challenge.request.previous) {
+            let mode = match desktop_confirmation_mode(challenge.request.previous) {
                 DesktopConfirmationMode::Renewal(previous) => {
                     if !same_session(&previous, &owner)
                         || !self.live(&state, &owner)
@@ -98,7 +102,7 @@ impl DesktopReceiver {
                     {
                         return Err(refused());
                     }
-                    true
+                    ConfirmMode::Renewal
                 }
                 DesktopConfirmationMode::Fresh => {
                     // A pending drain needs a tombstone before its first await:
@@ -134,20 +138,23 @@ impl DesktopReceiver {
                             },
                         )?;
                     }
-                    false
+                    ConfirmMode::Fresh
                 }
             };
-            (challenge.deadline, renewal)
+            (challenge.deadline, mode)
         };
-        if !renewal {
+        if confirm_drain_prior(mode) {
             // Retained JoinSet + lock ensures a cancelled waiter cannot lose
             // custody. A failed task joined here has also stopped all its I/O.
             while tasks.join_next().await.is_some() {}
         }
         let mut state = self.state.lock().unwrap();
-        if !desktop_deadline_current(remaining_ns(deadline))
-            || (renewal && !self.live(&state, &owner))
-        {
+        let admit = match confirm_deadline_step(remaining_ns(deadline), mode) {
+            ConfirmDeadlineStep::Refuse => false,
+            ConfirmDeadlineStep::Continue => true,
+            ConfirmDeadlineStep::CheckPriorLease => self.live(&state, &owner),
+        };
+        if !admit {
             // Refusal must still detect and poison lost durable custody.
             self.verify(&mut state)?;
             return Err(refused());
@@ -163,20 +170,14 @@ impl DesktopReceiver {
                 retired: false,
             },
         )?;
-        if !desktop_deadline_current(remaining_ns(deadline))
-            || (renewal && !desktop_deadline_current(old_deadline.and_then(remaining_ns)))
-        {
+        if confirm_lease_ended(deadline, old_deadline, mode) {
             self.retire(&mut state)?;
             return Err(refused());
         }
         state.deadline = Some(deadline);
-        if !renewal {
-            state.reserved = false;
-        }
+        state.reserved = confirm_reservation(mode, state.reserved);
         self.verify(&mut state)?;
-        if !desktop_deadline_current(remaining_ns(deadline))
-            || (renewal && !desktop_deadline_current(old_deadline.and_then(remaining_ns)))
-        {
+        if confirm_lease_ended(deadline, old_deadline, mode) {
             self.retire(&mut state)?;
             return Err(refused());
         }
@@ -231,5 +232,14 @@ impl DesktopReceiver {
             self.persist(state, record)?;
         }
         Ok(())
+    }
+}
+
+// formal: core — Observe the original deadlines in order through the checked confirmation gate. | desktop_floor_observation::confirm_deadline_step
+fn confirm_lease_ended(challenge: Instant, prior: Option<Instant>, mode: ConfirmMode) -> bool {
+    match confirm_deadline_step(remaining_ns(challenge), mode) {
+        ConfirmDeadlineStep::Refuse => true,
+        ConfirmDeadlineStep::Continue => false,
+        ConfirmDeadlineStep::CheckPriorLease => !desktop_deadline_current(prior.and_then(remaining_ns)),
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -101,1 +101,1 @@
+-    PoisonFloor { poisoned: true, legacy_closed: true, deadline: None }
++    PoisonFloor { poisoned: true, legacy_closed: false, deadline: None }

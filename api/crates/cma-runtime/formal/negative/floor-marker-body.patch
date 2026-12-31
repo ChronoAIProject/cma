@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -56,1 +56,1 @@
+-        FloorMetadata::Error(kind) if kind == not_found => FloorMarkerStep::WriteAndSyncParent,
++        FloorMetadata::Error(kind) if kind == not_found => FloorMarkerStep::Refuse,

@@ -12,6 +12,10 @@ use cma_runtime::desktop_custody::{
     desktop_floor_write_required, desktop_initial_custody, desktop_observe_custody,
     desktop_retained_custody, DesktopFloor,
 };
+use cma_runtime::desktop_floor_observation::{
+    desktop_registration, desktop_registration_owner, floor_state_after_write, poison_floor_state,
+    DesktopRegistration, FloorStateAfterWrite,
+};
 use cma_runtime_wire::desktop_ownership::wire::DesktopChallengeRequest;
 use cma_runtime_wire::desktop_ownership::DesktopOwnership;
 use tokio::{sync::watch, task::JoinSet, time::Instant};
@@ -86,6 +90,7 @@ pub(crate) struct DesktopReceiver {
 }
 
 impl DesktopReceiver {
+    // formal: core — Load and apply the checked initial durable floor state. | desktop_custody::desktop_initial_custody
     pub(crate) fn new(root: PathBuf, identity: Identity) -> Arc<Self> {
         let initial = desktop_initial_custody(persistence::load(&root).map_err(|_| ()));
         Arc::new(Self {
@@ -140,13 +145,15 @@ impl DesktopReceiver {
     }
 
     fn poison(&self, state: &mut State) {
-        state.poisoned = true;
-        state.legacy_closed = true;
-        state.deadline = None;
+        let plan = poison_floor_state();
+        state.poisoned = plan.poisoned;
+        state.legacy_closed = plan.legacy_closed;
+        state.deadline = plan.deadline;
         state.challenges.clear();
         self.changed.send_replace(());
     }
 
+    // formal: core — Verify custody, perform the required write and apply its checked result. | desktop_floor_observation::floor_state_after_write
     fn persist(&self, state: &mut State, record: Record) -> Result<()> {
         // The supervisor is the sole writer under this state lock. Every
         // transition compares the retained floor; never repair custody loss.
@@ -159,15 +166,18 @@ impl DesktopReceiver {
         ) {
             return Ok(());
         }
-        if persistence::save(&self.root, &record).is_err() {
-            self.poison(state);
-            return Err(unavailable());
+        match floor_state_after_write(persistence::save(&self.root, &record), record) {
+            FloorStateAfterWrite::Poison => {
+                self.poison(state);
+                return Err(unavailable());
+            }
+            FloorStateAfterWrite::Commit { record, legacy_closed } => {
+                #[cfg(test)]
+                self.persisted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                state.record = Some(record);
+                state.legacy_closed = legacy_closed;
+            }
         }
-        #[cfg(test)]
-        self.persisted
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        state.record = Some(record);
-        state.legacy_closed = true;
         Ok(())
     }
 
@@ -197,6 +207,7 @@ impl DesktopReceiver {
             )
     }
 
+    // formal: core — Verify and reserve the exact requested owner under its admission locks. | desktop_floor_observation::desktop_registration
     pub(crate) async fn register<F, Fut>(
         self: &Arc<Self>,
         owner: Option<DesktopOwnership>,
@@ -206,7 +217,7 @@ impl DesktopReceiver {
         F: FnOnce(Session) -> Fut,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let Some(owner) = owner else {
+        let Ok(owner) = desktop_registration_owner(owner) else {
             tracing::debug!(reason = "ownerless", "desktop admission refused");
             return Err(refused());
         };
@@ -215,13 +226,18 @@ impl DesktopReceiver {
         let mut state = self.state.lock().unwrap();
         self.verify(&mut state)?;
         self.check_owner(&owner)?;
-        if !self.live(&state, &owner) || state.reserved {
+        if !self.live(&state, &owner) {
             return Err(refused());
         }
+        let DesktopRegistration::Reserve { owner, revision } =
+            desktop_registration(Some(owner), state.revision, state.reserved)
+        else {
+            return Err(refused());
+        };
         state.reserved = true;
         let session = Session {
             receiver: self.clone(),
-            revision: state.revision,
+            revision,
             owner: Some(owner),
         };
         let finish = session.clone();

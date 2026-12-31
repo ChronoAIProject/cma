@@ -39,3 +39,5 @@ pub mod writer_map_rules;
 pub mod writer_map_selection;
 #[path = "writer_control_relay_maps/parser.rs"]
 pub mod writer_map_parser;
+#[path = "desktop_ownership/floor_observation.rs"]
+pub mod desktop_floor_observation;

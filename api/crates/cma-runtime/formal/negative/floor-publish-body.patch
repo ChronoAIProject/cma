@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -72,1 +72,1 @@
+-        Err(error) => FloorPublication::RemovePending(temporary, error),
++        Err(error) => FloorPublication::Keep,

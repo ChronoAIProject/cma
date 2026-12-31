@@ -1,6 +1,9 @@
 use super::*;
 use cma_runtime::desktop_custody::{
-    desktop_finish_revision, desktop_session_step, DesktopSessionStep,
+    desktop_session_step, DesktopSessionStep,
+};
+use cma_runtime::desktop_floor_observation::{
+    desktop_control_event, desktop_owned_completion, DesktopControlEvent, DesktopControlStep,
 };
 use std::future::Future;
 
@@ -12,6 +15,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    // formal: core — Apply the checked session and current owner lease under the state guard. | desktop_custody::desktop_session_step
     fn deadline(&self) -> Result<Option<Instant>> {
         let state = self.receiver.state.lock().unwrap();
         match desktop_session_step(
@@ -30,24 +34,30 @@ impl Session {
     }
 
     /// Every frame read and send, including a blocked sink, goes through here.
+    // formal: core — Apply the biased native event and recheck the lease before returning a value. | desktop_floor_observation::desktop_control_event
     pub(crate) async fn run<T>(&self, operation: impl Future<Output = T>) -> Result<T> {
         let mut changed = self.receiver.changed.subscribe();
         tokio::pin!(operation);
         loop {
             let deadline = self.deadline()?;
-            tokio::select! {
+            let event = tokio::select! {
                 biased;
                 _ = async {
                     match deadline {
                         Some(until) => tokio::time::sleep_until(until).await,
                         None => std::future::pending().await,
                     }
-                } => return Err(refused()),
-                _ = changed.changed() => {},
-                result = &mut operation => {
+                } => DesktopControlEvent::Deadline,
+                _ = changed.changed() => DesktopControlEvent::StateChanged,
+                result = &mut operation => DesktopControlEvent::Operation(result),
+            };
+            match desktop_control_event(event) {
+                DesktopControlStep::Refuse => return Err(refused()),
+                DesktopControlStep::ObserveAgain => {}
+                DesktopControlStep::ConfirmAndReturn(result) => {
                     self.deadline()?;
                     return Ok(result);
-                },
+                }
             }
         }
     }
@@ -56,13 +66,14 @@ impl Session {
 pub(super) struct Finish(pub Session);
 
 impl Drop for Finish {
+    // formal: core — Retire only the completed owner's retained revision. | desktop_floor_observation::desktop_owned_completion
     fn drop(&mut self) {
         if self.0.owner.is_none() {
             return;
         }
         let receiver = &self.0.receiver;
         let mut state = receiver.state.lock().unwrap();
-        if desktop_finish_revision(state.revision, self.0.revision) {
+        if desktop_owned_completion(self.0.owner.as_ref(), self.0.revision, state.revision) {
             // No serial gate here: takeover/revoke may hold it while joining
             // this exact task. Persist the terminal floor under the state lock.
             let _ = receiver.retire(&mut state);

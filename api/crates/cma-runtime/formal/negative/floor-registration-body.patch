@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -192,1 +192,1 @@
+-        Some(owner) => DesktopRegistration::Reserve { owner, revision },
++        Some(owner) => DesktopRegistration::Reserve { owner, revision: 0 },

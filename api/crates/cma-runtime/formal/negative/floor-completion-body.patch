@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -199,1 +199,1 @@
+-    owner.is_some() && crate::desktop_custody::desktop_finish_revision(revision, registered)
++    owner.is_some()

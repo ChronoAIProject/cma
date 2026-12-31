@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -31,1 +31,1 @@
+-        FloorMetadata::Error(kind) if kind == not_found => FloorLoadStep::CheckLegacyMarker,
++        FloorMetadata::Error(kind) if kind == not_found => FloorLoadStep::Refuse,

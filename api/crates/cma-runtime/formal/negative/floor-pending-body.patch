@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation.rs
++++ b/src/desktop_ownership/floor_observation.rs
+@@ -227,1 +227,1 @@
+-        FloorCreateStep::Retry => DesktopPendingFloor::Retry,
++        FloorCreateStep::Retry => DesktopPendingFloor::Refuse,

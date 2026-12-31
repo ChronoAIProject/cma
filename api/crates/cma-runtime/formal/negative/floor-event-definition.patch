@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation_spec.rs
++++ b/src/desktop_ownership/floor_observation_spec.rs
+@@ -46,1 +46,1 @@
+-        ==> (event matches DesktopControlEvent::Operation(actual) && value == actual)
++        ==> event is Operation

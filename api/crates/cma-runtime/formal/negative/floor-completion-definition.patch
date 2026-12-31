@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/floor_observation_spec.rs
++++ b/src/desktop_ownership/floor_observation_spec.rs
+@@ -76,1 +76,1 @@
+-    active <==> owner is Some && registered == revision
++    active ==> owner is Some && registered == revision
