@@ -276,6 +276,15 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 impl TimeoutPersistence for ScopedTimeout<'_> {
     type Error = SandboxStoreError;
 
+    // Each guarded transaction separately checks scope, owner, live fence and phase.
+    // formal: no decision — Return the exact supplied candidate context.
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(Some(context.clone()))
+    }
+
     // formal: blocked — Apply startup_rollback_custody_refusal, startup_retained_rollback and startup_rollback_admission around the guarded Store read, write and scope samples. | fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
     async fn mark_fencing_rollback(
         &self,
