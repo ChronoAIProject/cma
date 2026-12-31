@@ -238,4 +238,13 @@ pub open spec fn relay_peer_target_rule(
     accepted <==> method@ =~= "GET"@ && relay_target_matches_rule(bound, method, digest, true)
 }
 
+
+pub open spec fn relay_credential_text_rule(
+    retained: Option<&str>, presented: Option<&str>, accepted: bool,
+) -> bool {
+    let original = retained.map(|text: &str| text@);
+    let observed = presented.map(|text: &str| text@);
+    accepted <==> original == observed
+}
+
 }

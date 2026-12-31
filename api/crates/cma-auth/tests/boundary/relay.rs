@@ -131,3 +131,20 @@ fn peer_claim_target_requires_an_exact_get() {
     ));
     assert!(!relay_peer_target_matches(None, "GET", &[1; 32]));
 }
+
+#[test]
+fn credential_reuse_requires_the_exact_original_value() {
+    use cma_auth::rules::relay_credential_text_matches;
+
+    assert!(relay_credential_text_matches(
+        Some("fixture"),
+        Some("fixture")
+    ));
+    assert!(!relay_credential_text_matches(
+        Some("fixture"),
+        Some("fixture ")
+    ));
+    assert!(!relay_credential_text_matches(Some("fixture"), None));
+    assert!(!relay_credential_text_matches(None, Some("fixture")));
+    assert!(relay_credential_text_matches(None, None));
+}

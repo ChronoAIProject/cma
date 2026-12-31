@@ -1515,6 +1515,7 @@ items = [
     "rules::relay_verification_key_matches",
     "rules::relay_peer_version_allowed",
     "rules::relay_peer_target_matches",
+    "rules::relay_credential_text_matches",
     "rules::relay_peer_digest_matches",
     "rules::RelayVerificationKey",
     "rules::RelayVerificationKey::subject",

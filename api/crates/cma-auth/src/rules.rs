@@ -378,3 +378,15 @@ pub fn relay_peer_target_matches(
 ) -> bool {
     method == "GET" && relay_target_matches(bound, method, digest)
 }
+
+// Rule — Reusing relay custody requires the exact originally presented credential, including absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_credential_text_rule(retained, presented, accepted),
+))]
+pub fn relay_credential_text_matches(retained: Option<&str>, presented: Option<&str>) -> bool {
+    match (retained, presented) {
+        (Some(retained), Some(presented)) => retained == presented,
+        (None, None) => true,
+        _ => false,
+    }
+}

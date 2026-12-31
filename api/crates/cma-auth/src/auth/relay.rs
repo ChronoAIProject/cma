@@ -3,7 +3,7 @@ use super::{
     browser_session::live_login_matches, cookie_authorization, identity::VerifiedSubject,
     identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
-use crate::rules::{relay_ingress_recent, relay_target_matches};
+use crate::rules::{relay_credential_text_matches, relay_ingress_recent, relay_target_matches};
 use crate::standing_rules::{
     relay_authority_matches, relay_entry, relay_read, relay_recheck_plan, RelayEntry, RelayRead,
     RelayRecheck,
@@ -179,8 +179,14 @@ impl RelayCaller {
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                     .ok_or(StatusCode::UNAUTHORIZED)?;
                 if !state.tokens.as_ref().is_some_and(|tokens| {
-                    Some(tokens.access_token.expose()) == credential
-                        && tokens.expires_at > SystemTime::now()
+                    relay_credential_text_matches(Some(tokens.access_token.expose()), credential)
+                        && crate::rules::browser_expiry_is_live(
+                            tokens
+                                .expires_at
+                                .duration_since(SystemTime::now())
+                                .ok()
+                                .map(|left| left.as_nanos()),
+                        )
                 }) {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
@@ -231,7 +237,10 @@ impl RelayCaller {
                 expires_at: proof.api_expires_at,
             };
             if context.credential_source != source
-                || super::bearer::bearer_token(headers).as_deref() != credential
+                || !relay_credential_text_matches(
+                    super::bearer::bearer_token(headers).as_deref(),
+                    credential,
+                )
                 || !authorizes(&proof, context)
             {
                 return Err(StatusCode::UNAUTHORIZED);
@@ -261,7 +270,7 @@ impl RelayCaller {
             || resolved.authorization != context.caller.authorization
             || resolved.credential_source != context.credential_source
             || resolved.binding.is_some()
-            || resolved.delegated_credential.as_deref() != credential
+            || !relay_credential_text_matches(resolved.delegated_credential.as_deref(), credential)
         {
             return Err(StatusCode::UNAUTHORIZED);
         }

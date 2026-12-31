@@ -1,4 +1,4 @@
-use cma_auth::rules::{relay_peer_target_matches, relay_peer_digest_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
+use cma_auth::rules::{relay_credential_text_matches, relay_peer_target_matches, relay_peer_digest_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
 use vstd::prelude::*;
 
 verus! {
@@ -89,6 +89,16 @@ pub fn check_peer_target(digest: &[u8; 32]) {
         reveal_strlit("PATCH");
     }
     assert(read && !write && !unbound); // checks relay_peer_target_rule with relay_client::check_peer_target in relay::peer_claim_target_requires_an_exact_get
+}
+
+
+pub fn check_relay_credential_text(original: &str, other: &str) {
+    let exact = relay_credential_text_matches(Some(original), Some(original));
+    let mismatch = relay_credential_text_matches(Some(original), Some(other));
+    let absent = relay_credential_text_matches(None, None);
+    let missing = relay_credential_text_matches(Some(original), None);
+    let added = relay_credential_text_matches(None, Some(original));
+    assert(exact && absent && !missing && !added && (mismatch <==> original@ =~= other@)); // checks relay_credential_text_rule with relay_client::check_relay_credential_text in relay::credential_reuse_requires_the_exact_original_value
 }
 
 }
