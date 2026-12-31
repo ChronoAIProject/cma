@@ -8,6 +8,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
+    control_retry::publish_control_retry,
     control_retry_custody::{control_retry_custody, ControlRetryCustody},
     delete_agent::{execute_agent_delete, DeleteAgentPort},
     delete_agent_rules::{control_retry_delay, control_retry_write_delay, DeletePurgeFailure},
@@ -15,7 +16,7 @@ use cma_operation_runner::fenced_timeout::{
     stop_agent_rules::{StopDispatch, StopReply},
 };
 use layer2_core::agent_ownership::TrackedLifecycleLease;
-use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent, AgentLogEntry};
 use layer3_adapter::{
     wire::v4::{
         PurgeAgentSlotRequest, PurgeAgentSlotResponse, StopAgentRequest, StopAgentResponse,
@@ -477,23 +478,32 @@ impl AgentWorker {
         // The guarded writer preserves configured delays above its normal cap.
         // Use the parked interval as that floor once maintenance exhausts its budget.
         let base_delay = control_retry_write_delay(base_delay, decision.delay, decision.parked);
-        let tail = store
-            .agent_log_entry(&agent.id, agent.conversation.last_seq)
-            .await?;
-        let result = store
-            .retry_scoped_agent_control(agent, lease, tail.as_ref(), failure.class(), base_delay)
-            .await?;
-        tracing::debug!(
-            agent_id = %agent.id,
-            operation_id = %lease.op_id,
-            ?result,
-            "Processed Agent control receiver retry"
-        );
-        Ok(match result {
-            TransitionOutcome::Applied => Outcome::RetryScheduled,
-            TransitionOutcome::StaleFence => Outcome::StaleFence,
-            TransitionOutcome::Superseded => Outcome::Superseded,
-        })
+        publish_control_retry(
+            store.agent_log_entry(&agent.id, agent.conversation.last_seq),
+            async |tail: Option<AgentLogEntry>| {
+                let result = store
+                    .retry_scoped_agent_control(
+                        agent,
+                        lease,
+                        tail.as_ref(),
+                        failure.class(),
+                        base_delay,
+                    )
+                    .await?;
+                tracing::debug!(
+                    agent_id = %agent.id,
+                    operation_id = %lease.op_id,
+                    ?result,
+                    "Processed Agent control receiver retry"
+                );
+                Ok(match result {
+                    TransitionOutcome::Applied => Confirmed::Applied(()),
+                    TransitionOutcome::StaleFence => Confirmed::StaleFence,
+                    TransitionOutcome::Superseded => Confirmed::Superseded,
+                })
+            },
+        )
+        .await
     }
 }
 
