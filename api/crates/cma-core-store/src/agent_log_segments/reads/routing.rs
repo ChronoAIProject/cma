@@ -127,7 +127,7 @@ where
     Ok(())
 }
 
-// formal: core — Advance a validated page coordinate and preserve overflow behavior for invalid direct inputs. | Caller-supplied Head and Seal | scan::rules::next_position
+// formal: core — Advance a validated page coordinate and preserve overflow behavior for invalid direct inputs. | Caller-supplied Head and Seal | Keep the original overflow behavior for a direct caller. | agent_log_segments::reads::scan::rules::next_position
 fn advance(position: i64) -> i64 {
     scan::rules::next_position(position).unwrap_or_else(|| position + 1)
 }

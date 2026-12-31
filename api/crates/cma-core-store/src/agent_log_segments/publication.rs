@@ -41,7 +41,7 @@ pub struct Publication {
     pub agent_digest: Option<Binary>,
 }
 
-// formal: core — Hash the canonical JSON from the original value with the exact publication frame. | Serde and SHA-256 | rules::digest_domain
+// formal: core — Hash the canonical JSON from the original value with the exact publication frame. | Serde and SHA-256 | Sort the object keys, then hash the domain of this digest and the framed bytes. | agent_log_segments::publication::rules::digest_domain
 fn canonical_digest<T: Serialize>(
     domain: rules::DigestDomain,
     value: &T,
@@ -55,18 +55,18 @@ fn canonical_digest<T: Serialize>(
     Ok(digest::binary(hash.finalize().to_vec()))
 }
 
-// formal: core — Retain the original result digest frame. | Serde and SHA-256 | rules::digest_domain
+// formal: core — Retain the original result digest frame. | Serde and SHA-256 | Select the result domain for the canonical digest. | agent_log_segments::publication::rules::digest_domain
 pub fn result_digest<T: Serialize>(result: &T) -> Result<Binary, SandboxStoreError> {
     canonical_digest(rules::DigestDomain::Result, result)
 }
 
-// formal: core — Retain the original request digest frame. | Serde and SHA-256 | rules::digest_domain
+// formal: core — Retain the original request digest frame. | Serde and SHA-256 | Select the request domain for the canonical digest. | agent_log_segments::publication::rules::digest_domain
 pub fn request_digest<T: Serialize>(request: &T) -> Result<Binary, SandboxStoreError> {
     canonical_digest(rules::DigestDomain::Request, request)
 }
 
 /// Separate from the immutable, caller-specific domain result witness.
-// formal: core — Retain the independent Agent digest frame. | Serde and SHA-256 | rules::digest_domain
+// formal: core — Retain the independent Agent digest frame. | Serde and SHA-256 | Select the Agent domain for the canonical digest. | agent_log_segments::publication::rules::digest_domain
 pub fn agent_digest(agent: &Agent) -> Result<Binary, SandboxStoreError> {
     canonical_digest(rules::DigestDomain::Agent, agent)
 }
@@ -192,7 +192,7 @@ impl Publication {
         Ok(())
     }
 
-    // formal: core — Qualify both inputs and compare the exact retained request. | BSON and Agent incarnation digest | rules::request_matches
+    // formal: core — Qualify both inputs and compare the exact retained request. | BSON and Agent incarnation digest | Validate the record and the request, then compare every original field. | agent_log_segments::publication::rules::request_matches
     pub fn matches_request(
         &self,
         agent: &Agent,

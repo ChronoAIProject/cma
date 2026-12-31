@@ -9,7 +9,7 @@ use suffix_rules::{
     ReplyAction, SuffixEvent, SuffixStep,
 };
 
-// formal: core — Read the original descending legacy suffix on the caller's budget and session. | MongoDB driver | preview_suffix
+// formal: core — Read the original descending legacy suffix on the caller's budget and session. | MongoDB driver | Supply the original collection, session and budget to the bounded suffix. | agent_log_segments::capture_legacy::suffix_rules::suffix_limit
 pub(super) async fn preview<P: ReadPort>(
     source: &Collection<Document>,
     agent: &Agent,
@@ -172,7 +172,7 @@ pub async fn preview_suffix<R: SuffixRows>(
     Ok(AgentReplyPreview::Unavailable)
 }
 
-// formal: core — Carry the original event kind and Turn fields into the suffix rules. | Layer 2 event and string trim | suffix_rules::suffix_step
+// formal: no decision — Carry the original event kind and Turn fields into the view that suffix_step reads.
 fn event(kind: &AgentLogKind) -> SuffixEvent<'_> {
     match kind {
         AgentLogKind::TurnCompleted { turn_sequence }
@@ -202,7 +202,7 @@ struct MongoSuffix<'a, P> {
 }
 
 impl<P: ReadPort> SuffixRows for MongoSuffix<'_, P> {
-    // formal: core — Read the exact indexed creation point on the original snapshot. | BSON and MongoDB driver | agent_log_codec::log_id
+    // formal: core — Read the exact indexed creation point on the original snapshot. | BSON and MongoDB driver | Use the creation ID and its Agent within the preview budget and report an absent row as corrupt. | agent_log_segments::preview_budget::rules::query_plan
     async fn creation(&mut self, agent: &Agent) -> Result<Document, TransactionLogError> {
         self.budget
             .document(
@@ -215,7 +215,7 @@ impl<P: ReadPort> SuffixRows for MongoSuffix<'_, P> {
             .ok_or_else(|| corrupt().into())
     }
 
-    // formal: core — Read the next descending original point with the exact preceding bound. | BSON and MongoDB driver | PreviewBudget::preceding_log_row
+    // formal: core — Read the next descending original point with the exact preceding bound. | BSON and MongoDB driver | Bound the read below the previous position and report an absent row as a sequence conflict. | agent_log_segments::preview_budget::rules::query_plan
     async fn preceding(
         &mut self,
         agent: &str,
@@ -231,7 +231,7 @@ impl<P: ReadPort> SuffixRows for MongoSuffix<'_, P> {
             .ok_or_else(|| SandboxStoreError::SequenceConflict.into())
     }
 
-    // formal: core — Apply the original final preview budget guard. | Clock | PreviewBudget::check
+    // formal: no decision — Apply the original final preview budget guard.
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

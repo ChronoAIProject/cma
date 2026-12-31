@@ -25,7 +25,7 @@ pub struct Permit {
     slot: Slot,
 }
 
-// formal: core — Validate exact stored slot facts and distinct custody. | BSON | Observe the stored slot fields. | rules::stored_preparation_slots_valid
+// formal: core — Validate exact stored slot facts and distinct custody. | BSON | Observe the stored slot fields. | agent_log_storage::rollout_slots::rules::stored_preparation_slots_valid
 pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
     let slots: Vec<_> = gate.slots.iter().map(slot_facts).collect();
     if !rules::stored_preparation_slots_valid(gate.name, gate.admission_fence, &slots) {
@@ -122,7 +122,7 @@ pub async fn claim(
 }
 
 impl Permit {
-    // formal: core — Bind the permit to the exact gate, receipt and fingerprint. | BSON | Observe the actual receipt and slot fields. | rules::bind_preparation_permit
+    // formal: core — Bind the permit to the exact gate, receipt and fingerprint. | BSON | Observe the actual receipt and slot fields. | agent_log_storage::rollout_slots::rules::bind_preparation_permit
     pub fn validate_admission(&self, admission: &Admission) -> Result<(), SandboxStoreError> {
         match rules::bind_preparation_permit(
             self.name,
@@ -196,7 +196,7 @@ impl Permit {
     }
 }
 
-// formal: core — Require the exact requested lease in the decoded driver postimage. | BSON | Decode and project the actual returned slots. | rules::returned_slot_index
+// formal: core — Require the exact requested lease in the decoded driver postimage. | BSON | Decode and project the actual returned slots. | agent_log_storage::rollout_slots::rules::returned_slot_index
 fn returned_permit(
     name: GateName,
     requested: &Slot,
@@ -209,7 +209,7 @@ fn returned_permit(
     Ok(Permit { name, slot })
 }
 
-// formal: core — Map BSON encoding failure to the gate error and forward the opaque driver error. | BSON and MongoDB driver | Render the selected error. | rules::slot_write_driver
+// formal: core — Map BSON encoding failure to the gate error and forward the opaque driver error. | BSON and MongoDB driver | Render the selected error. | agent_log_storage::rollout_slots::rules::slot_write_driver
 fn slot_write_error(error: SlotWriteError) -> TransactionLogError {
     match rules::slot_write_driver(error) {
         None => invalid().into(),

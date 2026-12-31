@@ -30,7 +30,7 @@ pub trait MetadataReader {
     ) -> impl Future<Output = Result<Option<Document>>> + Send;
 }
 
-// formal: core — Deliver the proved point read plan using the original filter. | BSON and async read port | metadata::point::rules::metadata_point
+// formal: core — Deliver the proved point read plan using the original filter. | BSON and async read port | Issue one read with the planned options. | agent_log_segments::reads::metadata::point::rules::metadata_point
 pub async fn read_metadata_point<R: MetadataReader>(
     reader: &mut R,
     filter: Document,
@@ -63,7 +63,7 @@ pub(super) struct MongoMetadataReader<'a, P> {
 impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
     type Budget = PreviewBudget<P>;
 
-    // formal: core — Apply the exact original budget and sort to the caller session. | MongoDB | metadata::point::rules::metadata_point
+    // formal: no decision — Apply the exact original budget and sort to the caller session.
     async fn budgeted(
         &mut self,
         budget: &mut Self::Budget,
@@ -75,7 +75,7 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
             .await
     }
 
-    // formal: core — Use the original proof-budget query and snapshot. | MongoDB | metadata::point::rules::metadata_point
+    // formal: no decision — Use the original proof-budget query and snapshot.
     async fn standard(&mut self, filter: Document, snapshot: bool) -> Result<Option<Document>> {
         let query = find_with_proof_budget(self.source, filter, self.session, snapshot);
         P::measure_segmented_point(query)
@@ -83,7 +83,7 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
             .map_err(TransactionLogError::Driver)
     }
 
-    // formal: core — Apply the supplied projection, sort and snapshot to the original query. | MongoDB | metadata::point::rules::metadata_point
+    // formal: no decision — Apply the supplied projection, sort and snapshot to the original query.
     async fn with_options(
         &mut self,
         filter: Document,

@@ -186,7 +186,7 @@ struct MongoLegacy<'a, P: ReadPort, S> {
 }
 
 impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
-    // formal: core — Observe the original cursor and raw document size before decoding. | MongoDB driver and read observation | capture_rows
+    // formal: no decision — Advance the original cursor and observe the raw document size before decoding.
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let row = self
             .scan
@@ -332,7 +332,7 @@ struct MongoPreview<'a, P> {
 }
 
 impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
-    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | preview_with_reader
+    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | Use the exact offset and the original order within the preview budget. | agent_log_segments::preview_budget::rules::query_plan
     async fn row_at(
         &mut self,
         agent: &str,
@@ -349,7 +349,7 @@ impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
             .await
     }
 
-    // formal: core — Apply the original final preview budget check. | Clock | PreviewBudget::check
+    // formal: no decision — Apply the original final preview budget check.
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

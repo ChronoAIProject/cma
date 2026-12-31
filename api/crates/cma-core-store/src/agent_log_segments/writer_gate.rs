@@ -46,7 +46,7 @@ impl Policy {
         Ok(policy)
     }
 
-    // formal: core — Validate exact policy cohort entries, seed, percentages and enablement. | Domain error | Use the original corruption error. | rules::policy_valid
+    // formal: core — Validate exact policy cohort entries, seed, percentages and enablement. | Domain error | Use the original corruption error. | agent_log_segments::writer_gate::rules::policy_valid
     fn validate(&self) -> Result<(), SandboxStoreError> {
         if !rules::policy_valid(
             self.enabled,
@@ -60,7 +60,7 @@ impl Policy {
         Ok(())
     }
 
-    // formal: core — Apply recovery restrictions after shared policy validation. | Domain error | Use the original corruption error. | rules::policy_scope_valid
+    // formal: core — Apply recovery restrictions after shared policy validation. | Domain error | Use the original corruption error. | agent_log_segments::writer_gate::rules::policy_scope_valid
     fn validate_for(&self, name: GateName) -> Result<(), SandboxStoreError> {
         self.validate()?;
         if !rules::policy_scope_valid(name, &self.owners, &self.cohort_seed, self.basis_points) {

@@ -48,7 +48,7 @@ pub struct PrefetchedTail {
     pub source_keys_proved: bool,
 }
 
-// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | routing::visit_with_reader
+// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | Supply the original handles and prefetched rows to the certified page plan. | agent_log_segments::reads::range::segment_page
 #[allow(clippy::too_many_arguments)]
 pub async fn visit_range_from<P: ReadPort, F>(
     db: &Database,
@@ -99,7 +99,7 @@ struct MongoRangeReads<'a, P> {
 }
 
 impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
-    // formal: core — Prove the original source keys on the caller's snapshot. | MongoDB driver | source_keys::prove
+    // formal: core — Prove the original source keys on the caller's snapshot. | MongoDB driver | Qualify the index and prove that no source row lies outside the captured range. | agent_log_segments::source_keys::rules::source_index_plan
     async fn prove_source_keys(&mut self) -> Result<()> {
         source_keys::prove::<P>(
             self.db,
@@ -113,7 +113,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
         .await
     }
 
-    // formal: core — Read the original seal containing the selected position. | MongoDB driver | metadata::containing_from
+    // formal: core — Read the original seal containing the selected position. | MongoDB driver | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
     async fn containing_seal(&mut self, position: i64) -> Result<Seal> {
         containing_from::<P>(
             self.db,
@@ -146,7 +146,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
         Ok(())
     }
 
-    // formal: core — Reuse only a successful validation of the original tail witness. | raw BSON | verify_tail_witness
+    // formal: core — Reuse only a successful validation of the original tail witness. | raw BSON | Treat a missing or refused witness as absent, so the row is read again. | agent_log_segments::reads::source::check_source_row
     fn prefetched_tail_matches(&self, proof: &Binary) -> bool {
         self.witness
             .as_ref()
@@ -154,7 +154,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
             .is_some_and(|raw| verify_tail_witness(self.head, proof, raw).is_ok())
     }
 
-    // formal: core — Forward the selected range and proof on the original caller session. | MongoDB driver | scan_rows
+    // formal: core — Forward the selected range and proof on the original caller session. | MongoDB driver | Pass the selected range and its proof unchanged. | agent_log_reader_rules::permits_segment_scan
     async fn scan<F>(
         &mut self,
         range: RangeInclusive<i64>,
@@ -186,7 +186,7 @@ pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -
     scan::check_original_leaf(head, head.last_seq, raw, leaves, head.active_start_seq)
 }
 
-// formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | reads::source::check_source_row
+// formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | Report a wrong position as a sequence conflict and a wrong creation row as corrupt. | agent_log_segments::reads::source::check_source_row
 pub fn validate_source_row(
     head: &Head,
     entry: &AgentLogEntry,
@@ -328,7 +328,7 @@ pub async fn retained_turn<P: ReadPort>(
     ))
 }
 
-// formal: core — Qualify the optional original decoded witness for this Agent and turn. | layer2_core AgentLogEntry | reads::source::turn_witness
+// formal: core — Qualify the optional original decoded witness for this Agent and turn. | layer2_core AgentLogEntry | Accept only the start row of this Agent and Turn. | agent_log_segments::reads::source::turn_witness
 pub fn validate_turn_witness(agent: &str, turn: u64, entry: Option<&AgentLogEntry>) -> bool {
     source::turn_witness(agent, turn, entry.map(source_observation))
 }

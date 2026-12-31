@@ -50,7 +50,7 @@ pub(super) struct MongoPoint<'a, P> {
 impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
     type Budget = PreviewBudget<P>;
 
-    // formal: core — Charge and decode one document using the caller's budget and session. | MongoDB driver | preview_budget::PreviewBudget::document
+    // formal: no decision — Read one document through the caller's preview budget and session.
     async fn budgeted(
         &mut self,
         budget: &mut Self::Budget,
@@ -61,7 +61,7 @@ impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
             .await
     }
 
-    // formal: core — Measure the original point query on the caller session. | MongoDB driver | stale_turns::proof_budget::find_with_proof_budget
+    // formal: no decision — Measure the original point query on the caller session.
     async fn measured_point(
         &mut self,
         filter: Document,

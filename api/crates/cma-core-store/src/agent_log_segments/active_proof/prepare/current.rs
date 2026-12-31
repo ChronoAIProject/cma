@@ -40,7 +40,7 @@ pub trait CurrentStore {
     ) -> impl Future<Output = Result<(), TransactionLogError>> + Send;
 }
 
-// formal: core — Validate the captured projection before following the original immediate predecessor. | MongoDB driver | Read the Agent and Head, validate the original projection and only check a preceding seal at the proved ordinal. | active_proof::prepare::rules::active_certificate_preceding_ordinal_rule
+// formal: core — Validate the captured projection before following the original immediate predecessor. | MongoDB driver | Read the Agent and Head, validate the original projection and only check a preceding seal at the proved ordinal. | agent_log_segments::active_proof::prepare::rules::preceding_ordinal
 pub async fn current_with_store(
     store: &mut impl CurrentStore,
     agent_id: &str,
@@ -62,7 +62,7 @@ pub(super) struct MongoCurrent<'a, P> {
 }
 
 impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
-    // formal: core — Read the exact requested Agent aggregate using the supplied snapshot. | MongoDB driver | Encode its ID and read and decode the original row on the caller session. | active_proof::prepare::current::current_with_store
+    // formal: no decision — Read and decode the requested Agent row on the caller session and report an absent row as not found.
     async fn read_agent(
         &mut self,
         agent_id: &str,
@@ -81,7 +81,7 @@ impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
         Ok((row, agent))
     }
 
-    // formal: core — Read the Head for the original Agent aggregate. | MongoDB driver | Forward the exact aggregate and snapshot on the same session to the existing Head reader. | reads::metadata::read_head_inner
+    // formal: core — Read the Head for the original Agent aggregate. | MongoDB driver | Forward the exact aggregate and snapshot on the same session to the existing Head reader. | agent_log_segments::reads::metadata::head::head_decision
     async fn read_head(&mut self, aggregate: &Document) -> Result<Head, TransactionLogError> {
         metadata::read_head_inner::<P>(
             self.database,
@@ -96,7 +96,7 @@ impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
         .await
     }
 
-    // formal: core — Read and validate the projection for the original Agent and captured Head. | MongoDB driver | Use the requested Agent ID and pass the exact returned document into the projection validator. | projection::validate_projection
+    // formal: core — Read and validate the projection for the original Agent and captured Head. | MongoDB driver | Use the requested Agent ID and pass the exact returned document into the projection validator. | agent_log_segments::projection::identity::plan_projection_read
     async fn validate_projection(
         &mut self,
         agent_id: &str,

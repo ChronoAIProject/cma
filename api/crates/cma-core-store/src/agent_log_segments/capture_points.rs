@@ -31,7 +31,7 @@ pub struct CapturedPointSource<'a> {
     pub active_leaf_digests: &'a Binary,
 }
 
-// formal: core — Open the original sorted cursor on the caller's session and preview budget. | MongoDB driver | collect_points
+// formal: core — Open the original sorted cursor on the caller's session and preview budget. | MongoDB driver | Request the exact sequences and check every returned row. | agent_log_segments::capture_points::rules::captured_sequence
 pub async fn read<P: ReadPort>(
     database: &Database,
     source_rows: &Collection<Document>,
@@ -152,7 +152,7 @@ struct MongoPoints<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> CapturedPointRows for MongoPoints<'_, P> {
-    // formal: core — Advance the selected original cursor on the caller's session. | MongoDB driver and preview budget | collect_points
+    // formal: no decision — Advance the selected original cursor on the caller's session.
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         if let Some(budget) = self.budget.as_deref_mut() {
             return self.preview_rows.next(self.session, budget).await;
@@ -165,7 +165,7 @@ impl<P: ReadPort> CapturedPointRows for MongoPoints<'_, P> {
             .map_err(TransactionLogError::Driver)
     }
 
-    // formal: core — Read the containing Seal on the original snapshot or preview scope. | MongoDB driver | reads::metadata::containing_from
+    // formal: core — Read the containing Seal on the original snapshot or preview scope. | MongoDB driver | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
     async fn seal(&mut self, head: &Head, position: i64) -> Result<Seal, TransactionLogError> {
         containing_from(
             self.database,
@@ -178,7 +178,7 @@ impl<P: ReadPort> CapturedPointRows for MongoPoints<'_, P> {
         .await
     }
 
-    // formal: core — Validate the preview budget before ending the original observation. | Clock and read observation | PreviewBudget::check
+    // formal: no decision — Apply the original preview budget check, then complete the original observation.
     fn complete(&mut self) -> Result<(), TransactionLogError> {
         if let Some(budget) = self.budget.as_deref() {
             budget.check()?;

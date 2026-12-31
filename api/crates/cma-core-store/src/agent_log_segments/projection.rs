@@ -47,7 +47,7 @@ pub async fn read_budgeted<P: ReadPort>(
     validate_projection::<P>(row, agent, head)
 }
 
-// formal: core — Decode the stored projection and apply its original observation and validation. | BSON and layer2_core projection | agent_log_segments::projection::identity::plan_projection_read
+// formal: core — Decode the stored projection and apply its original observation and validation. | BSON and layer2_core projection | Compare the stored identity, position and revision with the Head before validating the aggregate. | agent_log_segments::projection::identity::plan_projection_read
 pub fn validate_projection<P: ReadPort>(
     row: Document,
     agent: &Agent,

@@ -25,7 +25,7 @@ pub(super) struct MongoTailRows<'a> {
     pub(super) session: &'a mut ClientSession,
 }
 
-// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | active_proof::prepare::rules::active_certificate_tail_row_rule
+// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | agent_log_segments::active_proof::prepare::rules::prepared_tail_row
 pub(super) async fn scan_database(
     database: &Database,
     agent: &Agent,

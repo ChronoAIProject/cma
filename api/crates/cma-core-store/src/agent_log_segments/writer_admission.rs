@@ -60,7 +60,7 @@ pub async fn read(
 /// Run before the publication transaction, using the same stable request key,
 /// fingerprint and timestamp across known-abort retries. Commit uncertainty
 /// must be resolved by reading this exact admission before proceeding.
-// formal: core — Reject pending-worker keys before ordinary gate admission. | MongoDB | Use the proved ordinary entry plan before I/O. | rules::admission_plan
+// formal: core — Reject pending-worker keys before ordinary gate admission. | MongoDB | Use the proved ordinary entry plan before I/O. | agent_log_segments::writer_admission::rules::admission_plan
 pub async fn admit_publication(
     database: &Database,
     agent: &Agent,
@@ -75,7 +75,7 @@ pub async fn admit_publication(
 }
 
 /// This namespace is exclusively admitted alongside the worker's durable witness.
-// formal: core — Require the reserved namespace before pending-worker admission. | MongoDB | Use the proved pending-worker entry and capacity fence plan. | rules::admission_plan
+// formal: core — Require the reserved namespace before pending-worker admission. | MongoDB | Use the proved pending-worker entry and capacity fence plan. | agent_log_segments::writer_admission::rules::admission_plan
 pub async fn admit_pending_worker(
     database: &Database,
     agent: &Agent,
