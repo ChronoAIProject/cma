@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -14,1 +14,1 @@
+-    &&& opened is None <==> current is Some && generation <= current->0
++    &&& opened is None ==> current is Some && generation <= current->0

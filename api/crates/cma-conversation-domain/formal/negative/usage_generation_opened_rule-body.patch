@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -59,1 +59,1 @@
+-            if generation <= current {
++            if generation < current {

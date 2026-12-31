@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -86,1 +86,1 @@
+-        &&& turn->0.input_tokens == limited_sum(start.0, added.0) && turn->0.output_tokens == limited_sum(start.1, added.1)
++        &&& turn->0.input_tokens >= start.0 && turn->0.output_tokens == limited_sum(start.1, added.1)

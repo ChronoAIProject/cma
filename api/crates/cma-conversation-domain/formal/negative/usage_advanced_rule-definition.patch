@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -95,1 +95,1 @@
+-    &&& advanced is None <==> usage_ambiguous(previous, same_conversation, snapshot)
++    &&& advanced is None ==> usage_ambiguous(previous, same_conversation, snapshot)

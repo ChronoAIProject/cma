@@ -96,3 +96,5 @@ include!("suggestions_client.rs");
 include!("queued_dispatch_client.rs");
 
 include!("message_checkpoint_client.rs");
+
+include!("agent_usage_client.rs");

@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -311,1 +311,1 @@
+-    } else if continues || !same_source_turn {
++    } else if continues || same_source_turn {

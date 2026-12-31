@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -50,1 +50,1 @@
+-        left + right
++        left

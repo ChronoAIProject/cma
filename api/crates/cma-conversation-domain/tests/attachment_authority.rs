@@ -117,6 +117,8 @@ mod agent_log;
 #[path = "boundary/agent_output_index.rs"]
 mod agent_output_index;
 
+#[path = "boundary/agent_usage.rs"]
+mod agent_usage;
 #[path = "boundary/message_checkpoint.rs"]
 mod message_checkpoint;
 #[path = "boundary/pending_approvals.rs"]

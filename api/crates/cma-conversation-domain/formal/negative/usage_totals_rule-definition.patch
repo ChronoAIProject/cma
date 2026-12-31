@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& totals.input_tokens == limited_sum(counters.closed_input, counters.input_peak)
++    &&& totals.input_tokens <= limited_sum(counters.closed_input, counters.input_peak)

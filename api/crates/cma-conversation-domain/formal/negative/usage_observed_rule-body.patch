@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -98,1 +98,1 @@
+-        context_used: if report.context_used > 0 {
++        context_used: if report.context_window.is_some() {

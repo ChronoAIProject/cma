@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -71,1 +71,1 @@
+-    &&& consumed is None <==> usage_ambiguous(previous, same_conversation, snapshot)
++    &&& consumed is None ==> usage_ambiguous(previous, same_conversation, snapshot)

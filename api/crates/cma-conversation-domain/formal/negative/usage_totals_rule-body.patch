@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -116,1 +116,1 @@
+-        output_tokens: usage_sum(counters.closed_output, counters.output_peak),
++        output_tokens: usage_sum(counters.closed_output, counters.input_peak),

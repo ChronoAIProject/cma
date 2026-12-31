@@ -1,0 +1,5 @@
+--- a/src/agent_usage.rs
++++ b/src/agent_usage.rs
+@@ -274,1 +274,1 @@
+-        Some(previous) if same_conversation => (previous.source_input, previous.source_output),
++        Some(previous) if same_conversation || snapshot.counters_reset => (previous.source_input, previous.source_output),

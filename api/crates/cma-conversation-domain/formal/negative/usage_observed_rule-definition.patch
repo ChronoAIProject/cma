@@ -1,0 +1,5 @@
+--- a/src/agent_usage_spec.rs
++++ b/src/agent_usage_spec.rs
+@@ -24,1 +24,1 @@
+-    &&& observed is Some <==> counters.generation is Some
++    &&& observed is Some ==> counters.generation is Some
