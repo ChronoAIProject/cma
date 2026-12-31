@@ -1416,3 +1416,6 @@ mod transaction_publication;
 mod agent_log_transaction_scope;
 #[path = "boundary/creation_legacy.rs"]
 mod creation_legacy;
+
+#[path = "boundary/retirement_writes.rs"]
+mod retirement_writes;

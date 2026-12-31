@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_writes/rules_spec.rs
+@@ -40,3 +40,3 @@
+     ) -> bool {
+-        &&& !(step is Driver) ==> !unknown_commit && duplicate_refused(refused) && has_own_meaning(class)
++        &&& !(step is Driver) ==> duplicate_refused(refused) && has_own_meaning(class)
+         &&& step is Driver ==> unknown_commit || !duplicate_refused(refused) || !has_own_meaning(class)
