@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -234,3 +234,3 @@
+         kind && source.resource == retirement.resource,
+-        source.owner == retirement.owner,
++        true,
+         source.sandbox == retirement.sandbox,

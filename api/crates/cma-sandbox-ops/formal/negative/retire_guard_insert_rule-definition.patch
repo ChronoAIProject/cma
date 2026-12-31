@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -107,3 +107,3 @@
+         RetireGuardInsert::Insert => targets > 0 && !known,
+-        RetireGuardInsert::FallBack => targets > 0 && known,
++        RetireGuardInsert::FallBack => known,
+     }

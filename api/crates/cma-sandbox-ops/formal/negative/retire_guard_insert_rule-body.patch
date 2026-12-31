@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -289,3 +289,3 @@
+ pub fn retire_guard_insert(targets: usize, known: bool) -> RetireGuardInsert {
+-    if targets == 0 {
++    if targets == 0 && !known {
+         RetireGuardInsert::None

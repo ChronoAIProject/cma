@@ -1598,3 +1598,6 @@ mod outbox_custody_client;
 
 #[path = "outbox_prepared_home_client.rs"]
 mod outbox_prepared_home_client;
+
+#[path = "outbox_retire_plan_client.rs"]
+mod outbox_retire_plan_client;

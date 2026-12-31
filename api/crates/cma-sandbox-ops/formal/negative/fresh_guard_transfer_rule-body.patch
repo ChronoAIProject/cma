@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -102,3 +102,3 @@
+         FreshGuardTransfer::FallBack
+-    } else if write_fence.checked_add(1) != Some(retire_fence) {
++    } else if write_fence >= retire_fence {
+         FreshGuardTransfer::Superseded

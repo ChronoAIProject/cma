@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -88,3 +88,3 @@
+     &&& (consume == seal && retain is None) || (consume is None && retain == seal)
+-    &&& (consume is Some) <==> (seal is Some && kind is CredentialRevoke)
++    &&& (seal is Some && kind is CredentialRevoke) ==> (consume is Some)
+ }

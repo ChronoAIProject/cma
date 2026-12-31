@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn retirement_key_conflict_rule(known: bool, planned: bool, conflict: bool) -> bool {
+-    !conflict <==> !known && !planned
++    !known && !planned ==> !conflict
+ }

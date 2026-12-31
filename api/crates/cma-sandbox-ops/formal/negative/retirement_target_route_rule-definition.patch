@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -46,3 +46,3 @@
+         RetirementTargetRoute::Preserve => !guard_key,
+-        RetirementTargetRoute::AlreadyGuarded => guard_key && exact,
++        RetirementTargetRoute::AlreadyGuarded => guard_key,
+         RetirementTargetRoute::Conflict => guard_key && !exact,

@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -138,3 +138,3 @@
+         None => unused_seal,
+-        Some(batch) => !unused_seal && batch@ == writes@,
++        Some(batch) => batch@ == writes@,
+     }

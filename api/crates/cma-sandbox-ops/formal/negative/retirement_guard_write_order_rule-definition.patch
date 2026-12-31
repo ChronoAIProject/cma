@@ -1,0 +1,6 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -122,2 +122,3 @@
+     writes@ =~= retirement_write_slot(link) + retirement_write_slot(insert) + retirement_write_slot(resolution)
++        || writes@ =~= retirement_write_slot(link) + retirement_write_slot(resolution) + retirement_write_slot(insert)
+ }

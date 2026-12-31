@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -331,3 +331,3 @@
+ pub fn retirement_finished_batch<W>(unused_seal: bool, writes: Vec<W>) -> Option<Vec<W>> {
+-    if unused_seal {
++    if !unused_seal {
+         None

@@ -470,6 +470,7 @@ pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;
 pub(crate) use credential_authority::*;
+#[path = "outbox_debts/retire_plan_port.rs"]
 mod retire_plan;
 pub(in crate::store) use retire_plan::DebtWriteOp;
 mod late_mint_watch;

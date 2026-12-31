@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -69,3 +69,3 @@
+         RetirementParentScope::InvalidResource => !sandbox,
+-        RetirementParentScope::Superseded => sandbox && !exact,
++        RetirementParentScope::Superseded => !exact,
+         RetirementParentScope::Current => sandbox && exact,

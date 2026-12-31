@@ -1,0 +1,10 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -78,5 +78,5 @@
+ ) -> bool {
+-    admitted <==> (source.kind == retirement.kind && source.resource@ == retirement.resource@
++    (source.kind == retirement.kind && source.resource@ == retirement.resource@
+         && source.owner@ == retirement.owner@ && source.sandbox@ == retirement.sandbox@
+-        && write < admitted_fence && owner_slot_released == Some(true))
++        && write < admitted_fence && owner_slot_released == Some(true)) ==> admitted
+ }

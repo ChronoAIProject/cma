@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -58,3 +58,3 @@
+         PendingRetirementPlan::Validate => pending && parent && known,
+-        PendingRetirementPlan::FallBack => pending && (!parent || !known),
++        PendingRetirementPlan::FallBack => !parent || !known,
+     }

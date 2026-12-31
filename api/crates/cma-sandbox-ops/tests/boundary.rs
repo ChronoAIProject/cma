@@ -2713,3 +2713,6 @@ mod outbox_custody;
 
 #[path = "boundary/outbox_prepared_home.rs"]
 mod outbox_prepared_home;
+
+#[path = "boundary/outbox_retire_plan.rs"]
+mod outbox_retire_plan;

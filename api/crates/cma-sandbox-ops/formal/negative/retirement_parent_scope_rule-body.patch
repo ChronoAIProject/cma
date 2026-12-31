@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -209,3 +209,3 @@
+     if !matches!(origin.kind, RetirementResourceKind::Sandbox) {
+-        RetirementParentScope::InvalidResource
++        RetirementParentScope::Superseded
+     } else if parent != Some(origin.resource) {

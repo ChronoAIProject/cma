@@ -1,0 +1,8 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -143,4 +143,3 @@
+             if original.operation == candidate.operation
+-                && original.provider == candidate.provider
+-                && original.digest == candidate.digest =>
++                && original.provider == candidate.provider =>
+         {
