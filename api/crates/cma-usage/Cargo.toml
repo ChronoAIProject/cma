@@ -48,6 +48,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bound rollup updates and run their writes under the original worker lease."
+items = [
+    "ReportingStore::controlled_updates_with_circuit",
+    "controlled_report_update", "controlled_report_update::controlled_report_update",
+    "controlled_report_update::ControlledWrite",
+    "controlled_report_update::ControlledWrite::Apply",
+    "controlled_report_update::ControlledWrite::Apply::collection",
+    "controlled_report_update::ControlledWrite::Fence",
+    "controlled_report_update::ControlledWrite::Fence::key",
+    "controlled_report_update::ControlledWrite::Fence::holder",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Plan retained completeness outcome writes and their ordered retry actions."
 items = [
     "completeness_outcomes", "completeness_outcomes::outcome_write",

@@ -5,7 +5,6 @@ mod projection_authority;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
-mod controlled_updates;
 mod diagnostics;
 mod initial_snapshot;
 pub(crate) mod inventory;
@@ -65,6 +64,21 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: core — MongoDB executes the proved Usage batch plan after the original application circuit check. | cma_usage::controlled_report_update::controlled_report_update
+    pub(crate) async fn controlled_updates(
+        &self,
+        key: &str,
+        holder: &str,
+        collection: &str,
+        updates: Vec<Document>,
+    ) -> Result<()> {
+        self.persistence
+            .controlled_updates_with_circuit(key, holder, collection, updates, || {
+                self.check_circuit(now())
+            })
+            .await
+    }
+
     // formal: no decision — Forward the key to the Usage reporting progress reader.
     pub(crate) async fn progress(&self, key: &str) -> Result<Progress> {
         self.persistence.progress(key).await

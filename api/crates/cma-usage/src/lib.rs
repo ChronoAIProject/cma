@@ -39,6 +39,7 @@ pub mod completeness_contract;
 pub mod completeness_outcomes;
 #[path = "completeness/retry_keys.rs"]
 pub mod retry_keys;
+pub mod controlled_report_update;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;

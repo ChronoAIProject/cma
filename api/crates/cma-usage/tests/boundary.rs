@@ -10,6 +10,7 @@ use cma_usage::{
 };
 
 mod cold_allocation_clock;
+mod controlled_report_update;
 mod completeness_contract;
 mod measured_payload;
 #[cfg(feature = "reporting")]
