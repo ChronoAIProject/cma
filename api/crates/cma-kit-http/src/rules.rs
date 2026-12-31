@@ -985,3 +985,16 @@ pub fn cooldown_update_target<T>(row: Option<T>, slot: usize) -> Option<(T, usiz
         None => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_table_inputs_rule(capacity, observe, now, result)))]
+pub fn lease_table_inputs<Observer, Clock>(
+    capacity: Option<usize>,
+    observe: Observer,
+    now: Clock,
+) -> (usize, Observer, Clock) {
+    let capacity = match capacity {
+        Some(capacity) => capacity,
+        None => 16_384,
+    };
+    (capacity, observe, now)
+}

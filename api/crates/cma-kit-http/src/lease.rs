@@ -3,8 +3,6 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const MAX_KEYS: usize = 16_384;
-
 use crate::rules::{
     lease_capacity_available, lease_entry_at, LeaseAuthorize, LeaseEntry, LeaseWindow,
 };
@@ -93,7 +91,7 @@ pub struct LeaseTable {
 }
 
 impl Default for LeaseTable {
-    // formal: no decision — Construct a table with an observer that discards events.
+    // formal: core — Use the checked default capacity with an observer that discards events. | rules::lease_table_inputs
     fn default() -> Self {
         Self::with_observer(|_| {})
     }
@@ -101,17 +99,19 @@ impl Default for LeaseTable {
 
 impl LeaseTable {
     /// Observe local credit usage without changing the authoritative charge.
-    // formal: no decision — Construct a table with the default capacity and supplied observation sink.
+    // formal: core — Use the checked default capacity with the supplied observer. | rules::lease_table_inputs
     pub fn with_observer(observe: fn(LeaseEvent)) -> Self {
-        Self::new(MAX_KEYS, observe)
+        Self::new(None, observe)
     }
 
-    // formal: no decision — Initialize an empty table with the specified capacity and observation sink.
-    fn new(capacity: usize, observe: fn(LeaseEvent)) -> Self {
+    // formal: core — Install the checked capacity, original observer and original clock sample in the empty table. | rules::lease_table_inputs
+    fn new(capacity: Option<usize>, observe: fn(LeaseEvent)) -> Self {
+        let (capacity, observe, next_cleanup) =
+            crate::rules::lease_table_inputs(capacity, observe, Instant::now());
         Self {
             table: Mutex::new(Table {
                 entries: HashMap::new(),
-                next_cleanup: Instant::now(),
+                next_cleanup,
             }),
             capacity,
             observe,

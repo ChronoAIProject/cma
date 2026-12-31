@@ -971,4 +971,12 @@ pub fn check_cooldown_update_target_rule(row: Option<u64>, slot: usize) {
     assert((actual is Some) == (row is Some) && (actual is Some ==> actual->Some_0 == (row->Some_0, slot)) && present == Some((17u64, 1usize)) && missing is None); // checks cooldown_update_target_rule with check_cooldown_update_target_rule in cooldowns_retain_live_slots_within_the_key_limit
 }
 
+pub fn check_lease_table_inputs_rule(capacity: usize, observer: u64, clock: u64) {
+    let default = lease_table_inputs(None, 7u64, 12u64);
+    let limited = lease_table_inputs(Some(0), 4u64, 10u64);
+    let supplied = lease_table_inputs(Some(capacity), observer, clock);
+    assert(default == (16_384usize, 7u64, 12u64) // checks lease_table_inputs_rule with check_lease_table_inputs_rule in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
+        && limited == (0usize, 4u64, 10u64)
+        && supplied == (capacity, observer, clock));
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -995,3 +995,3 @@
+     let capacity = match capacity {
+-        Some(capacity) => capacity,
++        Some(_) => 16_384,
+         None => 16_384,

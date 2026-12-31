@@ -552,4 +552,16 @@ pub open spec fn cooldown_update_target_rule<T>(row: Option<T>, slot: usize, res
     &&& (result is Some) ==> result->Some_0 == (row->Some_0, slot)
 }
 
+pub open spec fn lease_table_inputs_rule<Observer, Clock>(
+    capacity: Option<usize>,
+    observe: Observer,
+    now: Clock,
+    result: (usize, Observer, Clock),
+) -> bool {
+    &&& (capacity is Some ==> result.0 == capacity->Some_0)
+    &&& (capacity is None ==> result.0 == 16_384)
+    &&& result.1 == observe
+    &&& result.2 == now
+}
+
 }

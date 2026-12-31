@@ -115,7 +115,7 @@ async fn sparse_callers_cache_minimum_high_limit_credits_while_low_limits_stay_e
 
 #[tokio::test(start_paused = true)]
 async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() {
-    let table = LeaseTable::new(1, |_| {});
+    let table = LeaseTable::new(Some(1), |_| {});
     let store = Store::default();
     table.check(&store, "retained", 600).await.unwrap();
     let held = table.entry("retained").unwrap();
@@ -134,7 +134,7 @@ async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() 
     assert!(table.entry("overflow").is_some());
     assert!(!table.table.lock().unwrap().entries.contains_key("retained"));
 
-    let exact = LeaseTable::new(1, |_| {});
+    let exact = LeaseTable::new(Some(1), |_| {});
     let original = exact.entry("deadline").unwrap();
     let deadline = original.lock().await.expires;
     drop(original);
@@ -145,7 +145,7 @@ async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() 
     assert!(exact.entry("replacement").is_some());
     assert!(!exact.table.lock().unwrap().entries.contains_key("deadline"));
 
-    let deferred = LeaseTable::new(1, |_| {});
+    let deferred = LeaseTable::new(Some(1), |_| {});
     let original = deferred.entry("expired").unwrap();
     let expires = original.lock().await.expires;
     deferred.table.lock().unwrap().next_cleanup = expires + Duration::from_nanos(1);

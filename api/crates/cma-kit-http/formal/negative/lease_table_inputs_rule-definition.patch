@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -560,3 +560,3 @@
+ ) -> bool {
+-    &&& (capacity is Some ==> result.0 == capacity->Some_0)
++    &&& true
+     &&& (capacity is None ==> result.0 == 16_384)
