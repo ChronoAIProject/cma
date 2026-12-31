@@ -32,3 +32,6 @@ mod tool_diff;
 
 #[path = "boundary/ingress_custody.rs"]
 mod ingress_custody;
+
+#[path = "boundary/warm_pool_qualification.rs"]
+mod warm_pool_qualification;

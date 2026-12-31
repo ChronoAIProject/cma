@@ -16,6 +16,7 @@ mod file_receiver_retry_client;
 mod provider_selection_client;
 mod runtime_request_audit_client;
 mod tool_diff_client;
+mod warm_pool_qualification_client;
 mod workspace_prepare_observation_client;
 
 verus! {

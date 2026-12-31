@@ -112,7 +112,13 @@ pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNe
 pub mod runtime_versions;
 mod tool_proxy;
 #[cfg(feature = "qualification-hooks")]
-pub mod warm_pool_qualification;
+pub mod warm_pool_qualification {
+    pub use cma_sandbox_contract::warm_pool_qualification::{
+        install_claim_created_hook, ClaimCreatedHook, CreatedClaim,
+    };
+
+    pub(crate) use cma_sandbox_contract::warm_pool_qualification::claim_created;
+}
 use cma_runtime_wire::workspace;
 pub mod workspace_prepare_observation {
     pub use cma_sandbox_contract::workspace_prepare_observation::{
