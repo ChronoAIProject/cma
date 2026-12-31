@@ -716,3 +716,5 @@ mod archive_receipt_selection_client;
 mod command_row_rules_client;
 
 mod retirement_activity_client;
+
+mod retirement_budget_client;

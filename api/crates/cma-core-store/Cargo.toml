@@ -546,6 +546,38 @@ items = [
     "retirement_archive::activity_rules::activity_selection",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the supported retained budget row shapes for retirement census."
+items = [
+    "retirement_archive::budget_rules",
+    "retirement_archive::budget_rules::BudgetCensus",
+    "retirement_archive::budget_rules::BudgetCensus::collection",
+    "retirement_archive::budget_rules::BudgetCensus::timeout_seconds",
+    "retirement_archive::budget_rules::BudgetCensus::key_field",
+    "retirement_archive::budget_rules::BudgetCensus::utc_seconds",
+    "retirement_archive::budget_rules::BudgetCensus::shapes",
+    "retirement_archive::budget_rules::BudgetSupport",
+    "retirement_archive::budget_rules::BudgetSupport::Key",
+    "retirement_archive::budget_rules::BudgetSupport::AgentField",
+    "retirement_archive::budget_rules::BudgetSupport::SignedCounter",
+    "retirement_archive::budget_rules::BudgetSupport::ScalarStop",
+    "retirement_archive::budget_rules::BudgetSupport::PlatformTime",
+    "retirement_archive::budget_rules::BudgetSupport::CloudObservation",
+    "retirement_archive::budget_rules::BudgetShape",
+    "retirement_archive::budget_rules::BudgetShape::pattern",
+    "retirement_archive::budget_rules::BudgetShape::support",
+    "retirement_archive::budget_rules::CounterKey",
+    "retirement_archive::budget_rules::CounterKey::key_expression",
+    "retirement_archive::budget_rules::CounterKey::string_type",
+    "retirement_archive::budget_rules::CounterKey::separator",
+    "retirement_archive::budget_rules::CounterKey::seconds_index",
+    "retirement_archive::budget_rules::CounterKey::integer_type",
+    "retirement_archive::budget_rules::budget_census",
+    "retirement_archive::budget_rules::counter_key",
+    "retirement_archive::budget_rules::all_budget_shapes_known",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

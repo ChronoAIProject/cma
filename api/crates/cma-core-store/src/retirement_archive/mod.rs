@@ -3,6 +3,8 @@ pub mod activity;
 #[doc(hidden)]
 pub mod activity_rules;
 pub mod budget;
+#[doc(hidden)]
+pub mod budget_rules;
 mod census;
 #[doc(hidden)]
 pub mod census_rules;
