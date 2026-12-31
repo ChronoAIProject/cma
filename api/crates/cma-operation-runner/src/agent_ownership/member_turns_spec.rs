@@ -80,6 +80,10 @@ pub open spec fn local_member_result(member: &str, admitted: Option<&str>, local
     local <==> member@.len() > 0 && (admitted matches Some(own) && own@ == member@)
 }
 
+pub open spec fn timing_recorded_result(enabled: bool, recorded: bool) -> bool {
+    recorded <==> enabled
+}
+
 pub open spec fn admission_end_result(
     acquired_after_ns: Option<u128>, remaining_ns: i128, end: AdmissionEnd,
 ) -> bool {

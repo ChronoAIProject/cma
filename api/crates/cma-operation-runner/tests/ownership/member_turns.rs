@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::member_turns::{
     admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_free,
     member_is_local, member_is_named, member_needs_permit, next_ticket, ticket_after,
-    turn_is_available, turn_state_after, uses_heartbeat_lane, waiter_is_live, write_priority,
-    AdmissionEnd, Priority, TurnState, WaitingTickets, MAX_CACHED_MEMBER_LANES,
+    timing_is_recorded, turn_is_available, turn_state_after, uses_heartbeat_lane, waiter_is_live,
+    write_priority, AdmissionEnd, Priority, TurnState, WaitingTickets, MAX_CACHED_MEMBER_LANES,
     MAX_CONSECUTIVE_PRIORITY_TURNS,
 };
 
@@ -217,6 +217,7 @@ async fn an_admission_is_recorded_only_while_its_debug_target_is_on() {
         let now = Instant::now();
         let deadline = now + Duration::from_millis(4);
         assert_eq!(enabled(), recorded);
+        assert_eq!(timing_is_recorded(recorded), recorded);
         let timing = AdmissionTiming::start("member-a", "renew", now, deadline);
         assert_eq!(timing.is_some(), recorded);
         drop(timing);

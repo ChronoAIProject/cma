@@ -2887,6 +2887,7 @@ items = [
     "agent_ownership::member_turns::member_is_free",
     "agent_ownership::member_turns::member_needs_permit",
     "agent_ownership::member_turns::ticket_after",
+    "agent_ownership::member_turns::timing_is_recorded",
 ]
 
 [[package.metadata.cma.does_not]]
