@@ -5,7 +5,9 @@ use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
-use cma_operation_runner::fenced_timeout::{startup_store_context_matches, startup_store_owner_matches};
+use cma_operation_runner::fenced_timeout::{
+    startup_open_transition_witness, startup_store_context_matches, startup_store_owner_matches,
+};
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
@@ -193,8 +195,6 @@ impl ScopedTimeout<'_> {
             doc! {"$set": pin},
         )
         .await?;
-        let confirmed = Confirmed::from(transition);
-        let commit = confirmed == Confirmed::Applied(());
-        Ok(((confirmed, commit.then_some(witness)), commit))
+        Ok(startup_open_transition_witness(Confirmed::from(transition), witness))
     }
 }

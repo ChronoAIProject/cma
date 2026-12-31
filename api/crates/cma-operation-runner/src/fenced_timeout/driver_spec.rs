@@ -163,6 +163,15 @@ pub open spec fn startup_store_owner_result(
     result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
 }
 
+pub open spec fn startup_open_transition_witness_result<W>(
+    confirmation: Confirmed<()>, witness: W, result: ((Confirmed<()>, Option<W>), bool),
+) -> bool {
+    &&& result.0.0 == confirmation
+    &&& (result.1 <==> confirmation is Applied)
+    &&& (result.0.1 is Some <==> result.1)
+    &&& (result.0.1 is Some ==> result.0.1 == Some(witness))
+}
+
 pub open spec fn startup_readback_confirmation_result<T, E>(
     commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
 ) -> bool {

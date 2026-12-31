@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_agent_slot, startup_notice_action, startup_open_origin, startup_purge_action, startup_purge_custody,
+    startup_agent_slot, startup_notice_action, startup_open_origin, startup_open_transition_witness,
+    startup_purge_action, startup_purge_custody,
     startup_purge_reservation, startup_readback_confirmation, startup_snapshot_action,
     startup_store_context_matches, startup_store_owner_matches,
     startup_worktree_rollback_evidence,
@@ -18,6 +19,20 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_transition_witness<W>(observed: StartupReadbackConfirmed<()>, witness: W) {
+    let ghost original = witness;
+    let wrote = startup_open_transition_witness(observed, witness);
+    let ghost result = wrote;
+    let applied = startup_open_transition_witness(StartupReadbackConfirmed::Applied(()), 23u8);
+    let replay = startup_open_transition_witness(StartupReadbackConfirmed::Replayed(()), 23u8);
+    let stale = startup_open_transition_witness(StartupReadbackConfirmed::StaleFence, 23u8);
+    let superseded = startup_open_transition_witness(StartupReadbackConfirmed::Superseded, 23u8);
+    let ghost exact = result.0.0 == observed && (result.1 <==> observed is Applied)
+        && (result.0.1 == Some(original) <==> observed is Applied)
+        && (result.0.1 is None <==> !(observed is Applied));
+    assert(exact && applied == ((StartupReadbackConfirmed::Applied(()), Some(23u8)), true) && replay == ((StartupReadbackConfirmed::Replayed(()), None), false) && stale == ((StartupReadbackConfirmed::StaleFence, None), false) && superseded == ((StartupReadbackConfirmed::Superseded, None), false)); // checks startup_open_transition_witness_result with check_startup_open_transition_witness in fenced_timeout::driver::startup_open_transition_only_commits_an_applied_write
+}
 
 pub fn check_startup_store_context_matches(
     resource: &str, observed: &StartupLeaseObservation<'_>, receiver_epoch: u64,

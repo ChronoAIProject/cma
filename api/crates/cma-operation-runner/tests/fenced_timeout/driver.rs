@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
-    require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action, startup_open_origin,
+    require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
+    startup_open_origin, startup_open_transition_witness,
     startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
     startup_store_context_matches, startup_store_owner_matches,
@@ -16,6 +17,23 @@ use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_open_transition_only_commits_an_applied_write() {
+    for (confirmation, should_commit) in [
+        (Confirmed::Applied(()), true),
+        (Confirmed::Replayed(()), false),
+        (Confirmed::StaleFence, false),
+        (Confirmed::Superseded, false),
+    ] {
+        let witness = String::from("original Open witness");
+        let expected = should_commit.then(|| witness.clone());
+        assert_eq!(
+            startup_open_transition_witness(confirmation, witness),
+            ((confirmation, expected), should_commit),
+        );
+    }
+}
 
 #[test]
 fn startup_store_context_requires_the_numbered_claim() {

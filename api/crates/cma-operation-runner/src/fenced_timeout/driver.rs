@@ -413,6 +413,19 @@ pub fn startup_store_owner_matches(
     startup_receiver_owner_matches(owner, agent, claim_epoch) && owner.instance_id == claim.owner
 }
 
+/// Rule — Only an applied transition may commit with the exact Open witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_transition_witness_result(confirmation, witness, result)))]
+pub fn startup_open_transition_witness<W>(
+    confirmation: Confirmed<()>,
+    witness: W,
+) -> ((Confirmed<()>, Option<W>), bool) {
+    if matches!(confirmation, Confirmed::Applied(())) {
+        ((confirmation, Some(witness)), true)
+    } else {
+        ((confirmation, None), false)
+    }
+}
+
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_material_result(observed, result)))]
 pub fn require_startup_open_material<M, E>(
