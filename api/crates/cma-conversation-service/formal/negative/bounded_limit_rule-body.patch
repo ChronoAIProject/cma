@@ -1,0 +1,7 @@
+--- a/src/public_streams.rs
++++ b/src/public_streams.rs
+@@ -10,3 +10,3 @@
+ pub fn bounded_limit(limit: usize) -> bool {
+-    limit > 0
++    limit > 1
+ }

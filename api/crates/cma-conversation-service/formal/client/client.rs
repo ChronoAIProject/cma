@@ -15,6 +15,7 @@ include!("file_write_client.rs");
 include!("ingress_client.rs");
 include!("observation_control_client.rs");
 include!("ownership_client.rs");
+include!("public_streams_client.rs");
 include!("media_source_policy_client.rs");
 include!("protocol_client.rs");
 include!("upload_intent_client.rs");

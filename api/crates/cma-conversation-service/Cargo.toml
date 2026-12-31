@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+futures-util = { workspace = true }
+http-body-util = { workspace = true }
+metrics = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
@@ -19,7 +22,6 @@ tokio = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-futures-util = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
@@ -34,8 +36,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, admit immutable media continuations, and bound relay request buffering."
+text = "Prepare and dispatch admitted Agent commands, pace reconciliation, admit immutable media continuations, and control conversation transport, live attachments and relay budgets."
 items = [
+    "public_streams",
+    "public_streams::StreamBudget",
+    "public_streams::StreamBudget::new",
+    "public_streams::StreamBudget::available",
+    "public_streams::StreamBudget::reserve",
+    "public_streams::ObservedPermit",
+    "public_streams::ObservedPermit::drop",
+    "public_streams::bounded_limit",
+    "public_streams::charge_stream",
+    "public_streams::continue_frames",
+    "public_streams::enforce",
+    "public_streams::retain",
     "ownership",
     "ownership::OwnerStamp",
     "ownership::RecordingEntry",

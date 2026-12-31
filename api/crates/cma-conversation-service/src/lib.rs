@@ -23,6 +23,8 @@ pub mod observation_control;
 pub mod ownership;
 mod preparation;
 mod production;
+#[doc(hidden)]
+pub mod public_streams;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;

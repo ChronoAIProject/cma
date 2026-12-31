@@ -1,0 +1,7 @@
+--- a/src/public_streams.rs
++++ b/src/public_streams.rs
+@@ -24,3 +24,3 @@
+             || path == "/api/v2/agents/{agent_id}/responses"
+-    } else if method == "GET" || method == "HEAD" {
++    } else if method == "GET" && method == "HEAD" {
+         path == "/api/v1/agui/events"

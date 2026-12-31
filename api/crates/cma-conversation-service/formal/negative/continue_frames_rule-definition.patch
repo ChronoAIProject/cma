@@ -1,0 +1,7 @@
+--- a/src/public_streams_spec.rs
++++ b/src/public_streams_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn continue_frames_rule<T>(success: bool, state: T, result: Option<T>) -> bool {
+-    result == if success { Some(state) } else { None }
++    result is Some ==> result == Some(state) && success
+ }

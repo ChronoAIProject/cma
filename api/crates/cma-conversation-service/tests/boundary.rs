@@ -1483,3 +1483,52 @@ async fn detach_checks_both_tables_and_keeps_the_next_owner() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 }
+
+#[test]
+fn public_streams_boundaries() {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use cma_conversation_service::public_streams::{
+        bounded_limit, charge_stream, continue_frames, StreamBudget,
+    };
+
+    let denied = || StatusCode::TOO_MANY_REQUESTS.into_response();
+    let unlimited = StreamBudget::new(0, denied);
+    assert!(!bounded_limit(0));
+    assert!(unlimited.available().is_none());
+    assert!(unlimited.reserve().is_none());
+    assert!(bounded_limit(1));
+    let one = StreamBudget::new(1, denied);
+    let first = one.reserve().unwrap().unwrap();
+    assert_eq!(one.available(), Some(0));
+    assert!(one.reserve().unwrap().is_err());
+    drop(first);
+    assert_eq!(one.available(), Some(1));
+
+    for path in [
+        "/api/v1/agui/events",
+        "/api/v1/agui/launches/{id}/events",
+        "/api/v2/agents/{agent_id}/events",
+        "/api/v2/responses/{response_id}/events",
+    ] {
+        assert!(charge_stream("HEAD", Some(path)));
+        assert!(charge_stream("GET", Some(path)));
+        assert!(!charge_stream("POST", Some(path)));
+    }
+    for path in [
+        "/api/v1/agui/run",
+        "/api/v1/responses",
+        "/api/v2/responses",
+        "/api/v2/agents/{agent_id}/responses",
+    ] {
+        assert!(charge_stream("POST", Some(path)));
+        assert!(!charge_stream("HEAD", Some(path)));
+        assert!(!charge_stream("GET", Some(path)));
+    }
+    assert!(!charge_stream("GET", None));
+    assert!(!charge_stream("GET", Some("/api/v2/agents/abc/events")));
+    assert!(!charge_stream("HEAD", Some("/api/v1/agui/events/")));
+    assert!(!charge_stream("get", Some("/api/v1/agui/events")));
+    assert_eq!(continue_frames(true, 7), Some(7));
+    assert_eq!(continue_frames(false, 7), None);
+}
