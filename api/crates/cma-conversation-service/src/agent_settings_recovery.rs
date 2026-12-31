@@ -2,15 +2,61 @@ use super::agent_operation_dispatch::{operation_log, runtime_target};
 use super::agent_operation_service::{AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
-    Agent, AgentOperationError, AgentOperationIntent, AgentRuntimeInputSender, AgentRuntimeTarget,
-    AgentSettings, AgentWorkAuthority,
+    Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentRuntimeInputSender,
+    AgentRuntimeTarget, AgentSettings, AgentWorkAuthority,
 };
 use crate::settings_replay::rules::{
     replay_lease, replay_operation, replay_runtime, replay_settings, ReplayOperation, RuntimeBinding,
     SettingFields, WorkerLease,
 };
-use layer2_core::now_rfc3339;
+use layer2_core::{agent_ownership::Authority, now_rfc3339};
 use layer3_adapter::ConversationSendOutcome;
+
+enum ReplayAuthority<'a> {
+    Sender {
+        owner: &'a Authority,
+        operation: &'a AgentOperationRecord,
+    },
+    Worker(&'a AgentWorkAuthority),
+}
+
+impl ReplayAuthority<'_> {
+    // formal: core — Verify the retained sender operation or worker lease at the current read. | settings_replay::rules::replay_operation
+    fn permits(&self, current: &Agent, target: &AgentRuntimeTarget, at: &str) -> bool {
+        match self {
+            Self::Sender { owner, operation } => {
+                let record = current.conversation.operation.as_ref();
+                let admitted = replay_operation(
+                    owner.is_current(),
+                    current.status,
+                    current.requested_stop_reason.is_some(),
+                    current.work.is_settled(),
+                    current.conversation.active_turn,
+                    operation.sequence,
+                    target.runtime_generation,
+                    record.map(|record| ReplayOperation {
+                        sequence: record.sequence,
+                        generation: record.runtime_generation,
+                    }),
+                );
+                match record {
+                    Some(record) if admitted => {
+                        same_settings_intent(&operation.intent, &record.intent)
+                    }
+                    _ => false,
+                }
+            }
+            Self::Worker(authority) => {
+                let observed = current.work.lease.as_ref().map(|lease| WorkerLease {
+                    holder: &lease.holder,
+                    fence: lease.fence,
+                    expires_at: lease.expires_at.as_bytes(),
+                });
+                replay_lease(&authority.holder, authority.fence, at.as_bytes(), observed)
+            }
+        }
+    }
+}
 
 impl AgentOperationService {
     /// Finish an already admitted absolute update on a verified replacement
@@ -48,22 +94,14 @@ impl AgentOperationService {
                 return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
             }
         }
-        self.confirm_replay(&target, settings, |current, _| {
-            let record = current.conversation.operation.as_ref();
-            replay_operation(
-                owner.is_current(),
-                current.status,
-                current.requested_stop_reason.is_some(),
-                current.work.is_settled(),
-                current.conversation.active_turn,
-                operation.sequence,
-                target.runtime_generation,
-                record.map(|record| ReplayOperation {
-                    sequence: record.sequence,
-                    generation: record.runtime_generation,
-                }),
-            ) && record.is_some_and(|record| same_settings_intent(&operation.intent, &record.intent))
-        })
+        self.confirm_replay(
+            &target,
+            settings,
+            ReplayAuthority::Sender {
+                owner: &owner,
+                operation,
+            },
+        )
         .await
     }
 
@@ -76,15 +114,8 @@ impl AgentOperationService {
         authority: &AgentWorkAuthority,
         settings: &AgentSettings,
     ) -> Result<(), AgentOperationError> {
-        self.confirm_replay(target, settings, |current, at| {
-            let observed = current.work.lease.as_ref().map(|lease| WorkerLease {
-                holder: &lease.holder,
-                fence: lease.fence,
-                expires_at: lease.expires_at.as_bytes(),
-            });
-            replay_lease(&authority.holder, authority.fence, at.as_bytes(), observed)
-        })
-        .await
+        self.confirm_replay(target, settings, ReplayAuthority::Worker(authority))
+            .await
     }
 
     // formal: core — Preserve the exact runtime, original settings and retry budget. | settings_replay::rules::replay_runtime
@@ -92,12 +123,12 @@ impl AgentOperationService {
         &self,
         target: &AgentRuntimeTarget,
         settings: &AgentSettings,
-        authorized: impl Fn(&Agent, &str) -> bool,
+        authority: ReplayAuthority<'_>,
     ) -> Result<(), AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self.read_operation_agent(&target.agent_id).await?;
             let at = now_rfc3339();
-            if !authorized(&current, &at)
+            if !authority.permits(&current, target, &at)
                 || !replay_runtime(binding(target), binding(&runtime_target(&current)?))
                 || !replay_settings(Some(setting_fields(settings)), current.conversation.settings.as_ref().map(setting_fields))
             {
