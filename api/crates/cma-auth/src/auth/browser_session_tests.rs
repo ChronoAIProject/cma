@@ -107,8 +107,12 @@ async fn fresh_cookie_submission_classifies_hung_headers_at_the_original_deadlin
     tokio::time::advance(before - Instant::now()).await;
     assert!(!task.is_finished());
     tokio::time::advance(Duration::from_millis(20)).await;
+    let result = finish(task).await;
+    // Advancing past the deadline lets Tokio round the timer to a whole
+    // millisecond. A restarted provider window must still fail this check.
+    crate::dependency_test_support::assert_deadline(cutoff + Duration::from_millis(10));
     assert!(matches!(
-        finish(task).await,
+        result,
         Err(CustodyError::Store(error)) if error == identity_retry::unavailable()
     ));
     assert_eq!(peer.count(), 2);
