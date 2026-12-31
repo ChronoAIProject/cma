@@ -279,8 +279,7 @@ fn each_step_error_keeps_its_category() {
             BodyError::Domain(SandboxStoreError::Conflict) => assert_eq!(name, "parents"),
             BodyError::Driver(error) => {
                 assert_eq!(detail, None, "{name}");
-                let kept = error.get_custom::<&str>().copied();
-                assert_eq!(kept, Some("driver payload"), "{name}");
+                assert!(error.to_string().contains("driver payload"), "{name}");
             }
             BodyError::Domain(_) | BodyError::Fence(_) => panic!("{name}: another category"),
         }

@@ -117,7 +117,10 @@ impl ReadPort for FixtureReads {
         match row.get("record") {
             Some(record) => deserialize_from_bson(record.clone())
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
-            None => Ok(agent_at(row.get_i64("last").unwrap() as u64)),
+            None => row
+                .get_i64("last")
+                .map(|last| agent_at(last as u64))
+                .map_err(|_| SandboxStoreError::Corrupt("Agent record missing".into())),
         }
     }
     fn measure_segmented_point<F>(read: F) -> impl Future<Output = F::Output> + Send

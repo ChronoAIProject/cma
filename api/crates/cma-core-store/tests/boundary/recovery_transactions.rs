@@ -21,7 +21,10 @@ use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
             ports::{CommitOutcome, RecoveryError},
-            state::{ConfirmedNativeState, RecoveryClaim, RecoveryConfirmation, RecoveryRequest},
+            state::{
+                ConfirmedNativeState, OriginalOpenReceipt, RecoveryClaim, RecoveryConfirmation,
+                RecoveryRequest,
+            },
         },
         store::SandboxStoreError,
     },
@@ -214,6 +217,12 @@ async fn accepted(call: Call) -> (String, Vec<String>) {
     work.target.agent_id = agent.id.clone();
     work.target.creation_key = agent.creation_key.clone();
     work.target.creation_fingerprint = agent.creation_fingerprint.clone();
+    work.target.original_open = OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", agent.id),
+        "c".repeat(64),
+        NOW.into(),
+    );
+    assert!(work.validate().is_ok(), "the work names its own Open");
     let held = RecoveryClaim { work, agent };
     let answer = match call {
         Call::Lookup => {

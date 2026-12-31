@@ -302,7 +302,7 @@ async fn a_failed_read_keeps_its_kind_and_text() {
     assert!(
         matches!(answer, Err(TitleHistoryError::Invalid(text)) if text == refusal().to_string())
     );
-    let driver = mongodb::error::Error::custom("no answer");
+    let driver = super::store_errors::driver_error("no answer");
     let (answer, _) = compare(
         &legacy(),
         &agent,

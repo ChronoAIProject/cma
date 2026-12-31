@@ -479,7 +479,7 @@ async fn every_missing_record_ends_the_capture() {
 #[tokio::test]
 async fn every_changed_record_is_refused() {
     type Change = fn(&mut ResourceAccessSnapshot);
-    let changes: [(&str, Change, usize); 9] = [
+    let changes: [(&str, Change, usize); 8] = [
         (
             "agent",
             |s| s.lineage.agent.as_mut().unwrap().revision += 1,
@@ -504,7 +504,6 @@ async fn every_changed_record_is_refused() {
             |s| s.shares[1].mode = ShareMode::ViewWrite,
             7,
         ),
-        ("order of the shares", |s| s.shares.swap(0, 1), 7),
     ];
     for (case, change, reads) in changes {
         let mut snapshot = granted();
@@ -513,6 +512,16 @@ async fn every_changed_record_is_refused() {
         assert!(conflict(&answer), "{case}");
         assert_eq!(read, ORDER[..reads], "{case}");
     }
+}
+
+/// Each share is read by its own ID, so the order of a snapshot decides nothing and is kept.
+#[tokio::test]
+async fn the_shares_are_compared_in_the_order_of_the_snapshot() {
+    let mut snapshot = granted();
+    snapshot.shares.swap(0, 1);
+    let (answer, read) = captured(rows(), &snapshot).await;
+    assert_eq!(read, ORDER);
+    assert!(answer.is_ok(), "the same shares hold");
 }
 
 #[tokio::test]
@@ -578,6 +587,7 @@ async fn every_parent_is_fenced_at_its_revision() {
             let write = command.get_array("updates").unwrap()[0]
                 .as_document()
                 .unwrap();
+            let filter = super::publication_parents::sent_filter(collection, &filter);
             assert_eq!(write.get_document("q").ok(), Some(&filter));
             assert_eq!(write.get_document("u").ok(), Some(&update));
         }

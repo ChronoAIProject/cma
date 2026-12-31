@@ -26,7 +26,10 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
 };
 use mongodb::{bson::Document, Client, ClientSession, Collection};
-use std::sync::{atomic::AtomicBool, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Mutex,
+};
 
 type Scanned = Result<Vec<AgentLogEntry>, TransactionLogError>;
 
@@ -40,6 +43,7 @@ pub(super) struct HistoryLog {
     log: Mutex<Option<Scanned>>,
     summary: Mutex<Option<LogSummary>>,
     scans: Mutex<Vec<(ScanCaller, String, u64, &'static str)>>,
+    aborts: AtomicUsize,
 }
 
 impl HistoryLog {
@@ -72,6 +76,7 @@ impl HistoryLog {
             log: Mutex::new(Some(log)),
             summary: Mutex::default(),
             scans: Mutex::default(),
+            aborts: AtomicUsize::default(),
         }
     }
 
@@ -91,6 +96,11 @@ impl HistoryLog {
         }
         let own = self.summary.lock().unwrap().take();
         Ok(own.unwrap_or_else(summary))
+    }
+
+    /// How often a proof ended its transaction.
+    pub(super) fn aborts(&self) -> usize {
+        self.aborts.load(Ordering::SeqCst)
     }
 
     /// The caller, the Agent, the end and the damage policy of every scan.
@@ -134,7 +144,8 @@ impl SegmentLogStore for HistoryLog {
 
 impl SemanticAuditTerminal for HistoryLog {
     fn abort<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        Box::pin(async { unreachable!("the scan of the application owns its abort") })
+        self.aborts.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {})
     }
     fn quarantine<'a>(&'a self, _: &'a Document) -> BoxFuture<'a, Result<(), TransactionLogError>> {
         Box::pin(async { unreachable!("the scan of the application owns its quarantine") })

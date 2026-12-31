@@ -10,7 +10,7 @@ use super::{
 };
 use cma_core_store::{
     agent_control_transaction::restart_dispatch::{rules::*, *},
-    agent_log_segments::{transaction_scope::TransactionScope, FORMAT},
+    agent_log_segments::{digest::incarnation, transaction_scope::TransactionScope, FORMAT},
     agent_log_storage::INTEGRITY_FIELD,
     agent_restart_dispatch::live_restart_expression,
     agent_restart_work::DISPATCH_FIELD,
@@ -526,7 +526,7 @@ async fn an_open_is_permitted_only_to_a_live_restart_on_its_own_parents() {
     for (name, change) in changes {
         let other = case.with(change);
         let (ended, sent) = run(&other, None, done()).await;
-        assert_eq!(error(ended), SandboxStoreError::Conflict, "{name}");
+        assert_eq!(ended.err(), Some(SandboxStoreError::Conflict), "{name}");
         assert_eq!(writes(&sent), [ABORTED], "{name}");
     }
 }
@@ -579,7 +579,7 @@ async fn a_segmented_log_gets_a_publication_and_no_legacy_write() {
     lineage[0].remove(INTEGRITY_FIELD);
     lineage[0].extend(doc! {
         "document_schema_version": 2_i64, "agent_log_format": FORMAT,
-        "agent_log_incarnation": "a".repeat(64), "agent_log_head_revision": 4_i64,
+        "agent_log_incarnation": incarnation(&case.base.agent), "agent_log_head_revision": 4_i64,
     });
     // The peer has no head of this log, so the publication is refused before its first write.
     let end = (done(), Some(TIME));

@@ -282,7 +282,7 @@ fn write(command: &Document) -> (&str, &Document, &Document) {
 }
 
 /// The filter as a scope sends it: with every version of its envelope, and never to a Sandbox under maintenance.
-fn sent_filter(rows: &str, filter: &Document) -> Document {
+pub(super) fn sent_filter(rows: &str, filter: &Document) -> Document {
     let mut filter = filter.clone();
     if rows != "worktrees" {
         filter = query(filter);
