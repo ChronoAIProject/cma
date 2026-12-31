@@ -122,9 +122,9 @@ mod idempotency_guard;
 
 #[cfg(test)]
 use cma_api_rest::{
-    agent_share_link_rules, attachment_upload_rules, guild_permission_rules, identity_custody,
-    previous_conflict, request_preferences, tool_exit_codes, trigger_button_rules,
-    trigger_publish_rules, ResponseBinding,
+    agent_access_approval, agent_share_link_rules, attachment_upload_rules,
+    guild_permission_rules, identity_custody, previous_conflict, request_preferences,
+    tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,
 };
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! One explicit owner Save replaces the shared Sandbox's desired service scope.
 use super::*;
+use crate::agent_access_approval::{access_credential, access_services_distinct};
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +26,7 @@ pub(crate) struct ReplaceAgentServiceAccess {
     (status = 404, body = super::super::ProblemDocument), (status = 409, body = super::super::ProblemDocument),
     (status = 413, body = super::super::ProblemDocument), (status = 415, body = super::super::ProblemDocument),
     (status = 422, body = super::super::ProblemDocument), (status = 503, body = super::super::ProblemDocument)))]
+// formal: core — Validate both service lists and refuse repeated identifiers before passing the exact nonempty credential. | agent_access_approval::access_services_distinct
 pub(crate) async fn replace(
     State(service): State<Arc<dyn AgentAccessRequests>>,
     resource: AuthenticatedResourceCaller,
@@ -44,25 +46,19 @@ pub(crate) async fn replace(
         if let Err(error) = validate_access_services(services) {
             return problem(error);
         }
-        if services
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            != services.len()
-        {
+        if !access_services_distinct(services) {
             return problem(AgentAccessError::Invalid);
         }
     }
-    let Some(credential) = resource
-        .credential
-        .filter(|value| !value.value().is_empty())
+    let Some(credential) =
+        access_credential(resource.credential.as_ref().map(|value| value.value()))
     else {
         return problem(AgentAccessError::Forbidden);
     };
     match service
         .replace_services(
             &resource.context,
-            credential.value(),
+            credential,
             &AgentId(id),
             body.services,
             body.expected_services,

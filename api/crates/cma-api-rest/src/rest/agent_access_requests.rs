@@ -23,7 +23,10 @@ use super::{
     idempotency::{IdempotencyKey, RequestBody},
     BodyProblem,
 };
-use crate::{AuthenticatedCaller, AuthenticatedResourceCaller};
+use crate::{
+    agent_access_approval::{access_approval, AccessApproval},
+    AuthenticatedCaller, AuthenticatedResourceCaller,
+};
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -216,6 +219,7 @@ pub(crate) async fn list(
     (status = 404, body = super::ProblemDocument), (status = 409, body = super::ProblemDocument),
     (status = 413, body = super::ProblemDocument), (status = 415, body = super::ProblemDocument),
     (status = 422, body = super::ProblemDocument), (status = 503, body = super::ProblemDocument)))]
+// formal: core — Apply the original credential and signed-owner precedence before dispatching approval. | agent_access_approval::access_approval
 pub(crate) async fn approve(
     State(service): State<Arc<dyn AgentAccessRequests>>,
     resource: AuthenticatedResourceCaller,
@@ -235,59 +239,57 @@ pub(crate) async fn approve(
     if let Err(error) = validate_access_services(&body.services) {
         return problem(error);
     }
-    let credential = resource
-        .credential
-        .as_ref()
-        .map(|c| c.value())
-        .filter(|v| !v.is_empty());
+    let credential = resource.credential.as_ref().map(|c| c.value());
+    let signed = signed.map(|axum::Extension(SignedApprover { owner, expires_at, key })| {
+        (owner, (expires_at, key))
+    });
     // The permanent core decision ledger owns replay. A cached HTTP receipt must
     // not substitute for the request's current durable progress.
     let agent = AgentId(id);
-    let result = match body.github_connection {
-        Some(choice) => {
-            let Some(credential) = credential.filter(|_| signed.is_none()) else {
-                return problem(AgentAccessError::Forbidden);
-            };
-            service
-                .approve_github_connection(
-                    &resource.context,
-                    credential,
-                    &agent,
-                    &request_id,
-                    body.services,
-                    GithubConnectionApproval {
-                        sandbox_id: SandboxId(choice.sandbox_id),
-                        user_service_id: choice.user_service_id,
-                        scope_revision: choice.scope_revision,
-                        credential_generation: choice.credential_generation,
-                    },
-                    &key,
-                )
-                .await
+    let evidence = match access_approval(
+        body.github_connection,
+        signed,
+        credential,
+        &resource.context.caller.subject,
+    ) {
+        AccessApproval::GitHub(choice, credential) => {
+            return response(
+                service
+                    .approve_github_connection(
+                        &resource.context,
+                        credential,
+                        &agent,
+                        &request_id,
+                        body.services,
+                        GithubConnectionApproval {
+                            sandbox_id: SandboxId(choice.sandbox_id),
+                            user_service_id: choice.user_service_id,
+                            scope_revision: choice.scope_revision,
+                            credential_generation: choice.credential_generation,
+                        },
+                        &key,
+                    )
+                    .await,
+            );
         }
-        None => {
-            let evidence = match (signed, credential) {
-                (Some(axum::Extension(proof)), _)
-                    if proof.owner == resource.context.caller.subject =>
-                {
-                    ApprovalCredential::Signed(proof)
-                }
-                (None, Some(value)) => ApprovalCredential::Credential(value),
-                _ => return problem(AgentAccessError::Forbidden),
-            };
-            service
-                .approve(
-                    &resource.context,
-                    evidence,
-                    &agent,
-                    &request_id,
-                    body.services,
-                    &key,
-                )
-                .await
+        AccessApproval::Signed(owner, (expires_at, key)) => {
+            ApprovalCredential::Signed(SignedApprover { owner, expires_at, key })
         }
+        AccessApproval::Direct(credential) => ApprovalCredential::Credential(credential),
+        AccessApproval::Refused => return problem(AgentAccessError::Forbidden),
     };
-    response(result)
+    response(
+        service
+            .approve(
+                &resource.context,
+                evidence,
+                &agent,
+                &request_id,
+                body.services,
+                &key,
+            )
+            .await,
+    )
 }
 
 #[utoipa::path(post, operation_id = "post_api_v1_agents_by_id_access_requests_by_request_id_deny", path = "/api/v1/agents/{id}/access-requests/{request_id}/deny", tag = "agents",

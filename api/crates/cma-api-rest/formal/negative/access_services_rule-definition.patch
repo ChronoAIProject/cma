@@ -1,0 +1,7 @@
+--- a/src/agent_access_approval_spec.rs
++++ b/src/agent_access_approval_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn access_services_rule(services: Seq<String>) -> bool {
+-    forall |i: int, j: int| 0 <= i < j < services.len() ==>
++    forall |i: int, j: int| 0 < i < j < services.len() ==>
+         (#[trigger] services[i])@ != (#[trigger] services[j])@

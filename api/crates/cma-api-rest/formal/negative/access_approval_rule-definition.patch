@@ -1,0 +1,7 @@
+--- a/src/agent_access_approval_spec.rs
++++ b/src/agent_access_approval_spec.rs
+@@ -21,3 +21,3 @@
+         AccessApproval::GitHub(choice, value) => github == Some(choice) && credential == Some(value),
+-        AccessApproval::Signed(owner, evidence) => signed == Some((owner, evidence)),
++        AccessApproval::Signed(owner, _) => signed.unwrap().0 == owner,
+         AccessApproval::Direct(value) => credential == Some(value),

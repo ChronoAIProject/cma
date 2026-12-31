@@ -1,0 +1,7 @@
+--- a/src/agent_access_approval.rs
++++ b/src/agent_access_approval.rs
+@@ -61,3 +61,3 @@
+         while j < i {
+-            if services[j].as_str() == services[i].as_str() {
++            if services[j].as_str() != services[i].as_str() {
+                 return false;

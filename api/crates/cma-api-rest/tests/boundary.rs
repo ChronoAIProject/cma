@@ -2720,3 +2720,66 @@ fn agent_share_revocation_preserves_the_command_and_backend() {
         AgentShareRevocation::Direct("original revocation")
     ));
 }
+
+#[test]
+fn agent_access_credential_preserves_nonempty_input() {
+    use cma_api_rest::agent_access_approval::access_credential;
+
+    assert_eq!(access_credential(None), None);
+    assert_eq!(access_credential(Some("")), None);
+    assert_eq!(access_credential(Some(" ")), Some(" "));
+    assert_eq!(access_credential(Some("retained")), Some("retained"));
+}
+
+#[test]
+fn agent_access_approval_preserves_credential_precedence() {
+    use cma_api_rest::agent_access_approval::{access_approval, AccessApproval};
+    use cma_types::SubjectId;
+
+    let subject = SubjectId::new("owner");
+    let signature = || Some((SubjectId::new("owner"), 51u16));
+    assert!(matches!(
+        access_approval(None::<u8>, signature(), None, &subject),
+        AccessApproval::Signed(owner, 51) if owner == subject
+    ));
+    assert!(matches!(
+        access_approval(Some(17u8), signature(), Some("direct"), &subject),
+        AccessApproval::Refused
+    ));
+    assert!(matches!(
+        access_approval(
+            None::<u8>,
+            Some((SubjectId::new("other-owner"), 51u16)),
+            Some("direct"),
+            &subject
+        ),
+        AccessApproval::Refused
+    ));
+    assert!(matches!(
+        access_approval::<u16, _>(Some(17u8), None, Some(""), &subject),
+        AccessApproval::Refused
+    ));
+    assert!(matches!(
+        access_approval::<u16, _>(Some(17u8), None, Some("direct"), &subject),
+        AccessApproval::GitHub(17, "direct")
+    ));
+    assert!(matches!(
+        access_approval::<u16, u8>(None, None, Some("direct"), &subject),
+        AccessApproval::Direct("direct")
+    ));
+}
+
+#[test]
+fn agent_access_scope_refuses_duplicate_services() {
+    use cma_api_rest::agent_access_approval::access_services_distinct;
+
+    assert!(access_services_distinct(&[]));
+    assert!(access_services_distinct(&["api-github".into()]));
+    assert!(access_services_distinct(&["api-github".into(), "API-github".into()]));
+    assert!(!access_services_distinct(&[
+        "api-github".into(),
+        "ornn-api".into(),
+        "api-github".into(),
+    ]));
+    assert!(!access_services_distinct(&["".into(), "".into()]));
+}

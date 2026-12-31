@@ -5,6 +5,7 @@ use cma_api_rest::{
 };
 use vstd::prelude::*;
 
+mod agent_access_approval_client;
 mod agent_admission_client;
 mod agent_share_link_client;
 mod attachment_upload_client;

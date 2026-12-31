@@ -1,0 +1,7 @@
+--- a/src/agent_access_approval.rs
++++ b/src/agent_access_approval.rs
+@@ -37,3 +37,3 @@
+         (Some(choice), None, Some(credential)) => AccessApproval::GitHub(choice, credential),
+-        (None, Some((owner, evidence)), _) if owner.0.as_str() == subject.0.as_str() => {
++        (None, Some((owner, evidence)), _) if owner.0.as_str() != subject.0.as_str() => {
+             AccessApproval::Signed(owner, evidence)

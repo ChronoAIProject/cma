@@ -4,6 +4,8 @@
 
 mod activity_request;
 #[doc(hidden)]
+pub mod agent_access_approval;
+#[doc(hidden)]
 pub mod agent_admission_rules;
 #[doc(hidden)]
 pub mod agent_share_link_rules;
