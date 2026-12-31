@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -38,3 +38,3 @@
+     match init_process(phase) {
+-        Some(process) => Ok(process),
++        Some(_) => Err(UNINITIALIZED_PROCESS),
+         None => Err(UNINITIALIZED_PROCESS),

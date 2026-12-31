@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -27,3 +27,3 @@
+     match cached {
+-        Some(process) => ProcessRead::Cached(process),
++        Some(_) => ProcessRead::WatchInitialization,
+         None => ProcessRead::WatchInitialization,

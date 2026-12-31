@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn persist_flush_budget_rule(queued: usize, result: Option<u64>) -> bool {
+-    result == if queued == 0 { None } else { Some(2u64) }
++    result is Some <==> queued != 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -182,3 +182,3 @@
+     match rows {
+-        Some(rows) => rows,
++        Some(_) => &[],
+         None => &[],

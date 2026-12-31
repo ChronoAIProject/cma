@@ -1,0 +1,10 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -225,4 +225,4 @@
+         ListCursor::Absent | ListCursor::Null => None,
+-        ListCursor::Present(cursor) => Some(cursor),
+-    }
+-}
++        ListCursor::Present(_) => None,
++    }
++}

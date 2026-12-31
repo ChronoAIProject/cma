@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -66,3 +66,3 @@
+     match factory {
+-        Some(factory) => ProcessFactory::Injected(factory),
++        Some(_) => ProcessFactory::Native,
+         None => ProcessFactory::Native,

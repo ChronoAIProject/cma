@@ -1,0 +1,8 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -136,4 +136,4 @@
+         SessionCloseStep::RemoveSession,
++        SessionCloseStep::RemovePlaceholder,
+         SessionCloseStep::AwaitPersist,
+-        SessionCloseStep::RemovePlaceholder,
+         SessionCloseStep::Unsubscribe,

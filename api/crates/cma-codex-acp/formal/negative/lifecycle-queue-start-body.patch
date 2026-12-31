@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -12,3 +12,3 @@
+     if init_should_queue(phase) {
+-        Some(InitPhase::Starting)
++        Some(InitPhase::Idle)
+     } else {

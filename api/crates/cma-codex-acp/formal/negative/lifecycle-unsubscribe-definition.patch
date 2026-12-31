@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -59,3 +59,3 @@
+     &&& result matches Some(request) ==>
+-        process == &Ok(request.process) && request.session == session && request.method@ == "thread/unsubscribe"@
++        process == &Ok(request.process) && request.session == session
+ }

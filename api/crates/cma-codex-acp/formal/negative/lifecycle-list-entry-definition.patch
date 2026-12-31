@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -79,3 +79,3 @@
+     &&& result matches Some(entry) ==> id == Some(entry.id) && entry.cwd == cwd
+-        && entry.updated == updated && entry.title == if name is Some { name } else { preview }
++        && entry.updated == updated
+ }

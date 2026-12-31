@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -30,3 +30,3 @@
+     &&& result is Some <==> reply is Err
+-    &&& result matches Some(error) ==> reply == &Err(*error)
++    &&& true
+ }

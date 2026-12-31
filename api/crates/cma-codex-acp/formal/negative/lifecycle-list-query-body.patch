@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -174,3 +174,3 @@
+     SessionListQuery {
+-        method: "thread/list",
++        method: "thread/read",
+         cursor,

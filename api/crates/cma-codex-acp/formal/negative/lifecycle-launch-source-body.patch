@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -52,3 +52,3 @@
+     match task {
+-        Some(task) => ProcessStart::Join(task),
++        Some(_) => ProcessStart::Start,
+         None => ProcessStart::Start,

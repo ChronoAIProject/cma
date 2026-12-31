@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -112,3 +112,3 @@
+     if super::session_notification::wait_for_persist_flush(queued) {
+-        Some(2)
++        Some(3)
+     } else {

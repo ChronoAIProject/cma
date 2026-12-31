@@ -21,6 +21,8 @@ mod mcp;
 mod session_rules;
 #[path = "session_notification_client.rs"]
 mod notice;
+#[path = "lifecycle_client.rs"]
+mod lifecycle;
 
 verus! {
 

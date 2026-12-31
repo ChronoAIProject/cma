@@ -1,0 +1,9 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -49,5 +49,3 @@
+ pub open spec fn session_close_steps_rule(steps: Seq<SessionCloseStep>) -> bool {
+-    steps == seq![SessionCloseStep::Fence, SessionCloseStep::RetireOpen, SessionCloseStep::RemoveSession,
+-        SessionCloseStep::AwaitPersist, SessionCloseStep::RemovePlaceholder, SessionCloseStep::Unsubscribe,
+-        SessionCloseStep::ReleaseFence]
++    steps.len() == 7
+ }

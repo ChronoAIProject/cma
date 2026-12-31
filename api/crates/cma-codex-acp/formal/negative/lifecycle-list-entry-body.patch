@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -207,3 +207,3 @@
+             cwd,
+-            title: super::session_notification::session_list_title(name, preview),
++            title: super::session_notification::session_list_title(preview, name),
+             updated,

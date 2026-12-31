@@ -27,6 +27,7 @@ struct MockCodexState {
     calls: Vec<(String, Value)>,
     loaded_threads: Vec<String>,
     thread_status: String,
+    thread_listing: Option<Value>,
     account: Value,
     skills: Vec<Value>,
     model_provider: String,
@@ -49,6 +50,7 @@ impl Default for MockCodexState {
             calls: Vec::new(),
             loaded_threads: Vec::new(),
             thread_status: "idle".into(),
+            thread_listing: None,
             account: Value::Null,
             skills: vec![json!({
                 "name": "command-proof",
@@ -673,10 +675,10 @@ fn handle_mock_codex_rpc(
             Ok(json!({}))
         }
         "thread/loaded/list" => Ok(json!({ "data": st.loaded_threads, "nextCursor": null })),
-        "thread/list" => Ok(json!({
+        "thread/list" => Ok(st.thread_listing.clone().unwrap_or_else(|| json!({
             "data": [{ "id": "11111111-1111-7111-8111-111111111111", "cwd": "/workspace", "name": "Demo", "updatedAt": 1700000000 }],
             "nextCursor": null
-        })),
+        }))),
         "skills/list" => Ok(json!({ "data": [{ "cwd": "/workspace", "skills": st.skills }] })),
         "mcpServerStatus/list" => {
             Ok(json!({ "data": [{ "name": "cma_access", "authStatus": "ready" }] }))
@@ -1389,6 +1391,49 @@ fn prompt_buffer_and_helpers_enforce_bounds_and_routing() {
     let drained = buf.bind("th-1", "t-1");
     assert_eq!(drained.len(), 1);
     assert_eq!(drained[0].params["delta"], "early");
+}
+
+#[tokio::test]
+async fn lifecycle_list() {
+    let initial = MockCodexState {
+        thread_listing: Some(json!({
+            "data": [
+                {"id": "thread-a", "cwd": null, "name": null, "preview": "ignored", "updatedAt": 42},
+                {"id": 23, "name": "omit"},
+                {"id": "thread-b", "preview": "fallback"},
+            ],
+            "nextCursor": {"opaque": 19},
+        })),
+        ..Default::default()
+    };
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), initial).await;
+    h.call("initialize", json!({"protocolVersion": 1})).await;
+    assert_eq!(
+        h.call("session/list", json!({"cursor": "  onward  "}))
+            .await,
+        json!({
+            "sessions": [
+                {"sessionId": "thread-a", "cwd": null, "title": null, "updatedAt": 42},
+                {"sessionId": "thread-b", "title": "fallback"},
+            ],
+            "nextCursor": {"opaque": 19},
+        })
+    );
+    h.mock.lock().unwrap().thread_listing = Some(json!({"data": {}, "nextCursor": null}));
+    assert_eq!(
+        h.call("session/list", json!({"cursor": 9})).await,
+        json!({"sessions": []})
+    );
+    assert_eq!(
+        h.codex_calls()
+            .into_iter()
+            .filter(|(method, _)| method == "thread/list")
+            .collect::<Vec<_>>(),
+        [
+            ("thread/list".to_owned(), json!({"cursor": "  onward  "})),
+            ("thread/list".to_owned(), json!({})),
+        ]
+    );
 }
 
 #[tokio::test]

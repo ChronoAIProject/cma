@@ -5,6 +5,7 @@
 mod auth_delivery;
 mod auth_rules;
 mod bridge_open_rules;
+mod lifecycle_rules;
 mod mcp_rules;
 mod message_kind;
 mod mode_preset;
@@ -41,6 +42,13 @@ pub use bridge_open_rules::{
     record_native_result, release_open_slot, reserve_open_slot, select_opened_thread,
     CloseOpenPlan, CompletedOpen, NativeOpenEffects, NativeOpenResult, OpenQuery,
     OpenSessionObservation, SessionLoadPlan,
+};
+pub use lifecycle_rules::{
+    close_unsubscribe, completed_startup, persist_flush_budget, persist_request, persist_wait,
+    process_factory, process_publication, process_read, process_start, queue_start,
+    session_close_steps, session_list_cursor, session_list_entry, session_list_query, session_list_rows,
+    ListCursor, PersistWait, ProcessFactory, ProcessRead, ProcessStart, SessionCloseStep,
+    UNINITIALIZED_PROCESS,
 };
 pub use mcp_rules::{
     include_mcp_config, plan_mcp_server, require_http_header, stdio_env_pair, HeaderRefusal,

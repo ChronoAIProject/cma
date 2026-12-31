@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules.rs
++++ b/src/lifecycle_rules.rs
+@@ -91,3 +91,3 @@
+         method: "thread/name/set",
+-        placeholder: "New Agent",
++        placeholder: "New Session",
+     }

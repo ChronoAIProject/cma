@@ -1,0 +1,7 @@
+--- a/src/lifecycle_rules_spec.rs
++++ b/src/lifecycle_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn session_list_query_rule(cursor: Option<&str>, result: &SessionListQuery<'_>) -> bool {
+-    result.method@ == "thread/list"@ && result.cursor == cursor
++    result.cursor == cursor
+ }
