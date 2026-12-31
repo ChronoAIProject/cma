@@ -1,0 +1,7 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -58,3 +58,3 @@
+     match captured {
+-        Some(wire) => wire,
++        Some(_) => request,
+         None => request,

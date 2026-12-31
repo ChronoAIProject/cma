@@ -1,0 +1,8 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -50,4 +50,3 @@
+         || name == "x-nyxid-identity-token"
+-        || (crate::file_write::route_literal(name.as_bytes(), b"x-cma-", 0)
+-            && name != RELAY_PROOF_HEADER)
++        || crate::file_write::route_literal(name.as_bytes(), b"x-cma-", 0)
+ }

@@ -275,24 +275,7 @@ fn now() -> Result<u64, ()> {
 
 // These are precisely the forwarded headers. Transport-generated framing and Host
 // are excluded; caller credentials, resource proofs and replay IDs are signed.
-pub(super) fn forwarded(name: &str) -> bool {
-    matches!(
-        name,
-        "authorization"
-            | "cookie"
-            | "content-type"
-            | "accept"
-            | "origin"
-            | "last-event-id"
-            | "idempotency-key"
-            | "x-request-id"
-            | "prefer"
-            | "x-cma-browser-client"
-            | "x-cma-document-share-token"
-            | "x-nyxid-resource-request"
-            | "x-nyxid-identity-token"
-    ) || name.starts_with("x-cma-") && name != PROOF
-}
+pub(super) use cma_conversation_service::ingress::forwarded_header as forwarded;
 
 fn message(
     encoded: &str,

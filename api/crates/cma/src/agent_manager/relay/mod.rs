@@ -155,7 +155,7 @@ mod capacity {
 }
 
 pub(super) const PREFIX: &str = "/internal/agent-manager/v1";
-pub(super) const PROOF: &str = "x-cma-agent-manager-relay";
+pub(super) use cma_conversation_service::ingress::RELAY_PROOF_HEADER as PROOF;
 /// The live admission bound is the same deadline used to establish a remote
 /// relay connection; an unanswered owner falls back to durable replay.
 pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
@@ -477,9 +477,7 @@ impl Relay {
                 auth,
                 crate::auth::attach_subject,
             ))
-            .layer(axum::middleware::from_fn(|request, next| {
-                ingress::capture(request, next, authentication::forwarded)
-            }));
+            .layer(axum::middleware::from_fn(ingress::capture));
         if self.file_preview_peer_identity.get().is_some() {
             router.layer(axum::middleware::from_fn_with_state(
                 self.clone(),

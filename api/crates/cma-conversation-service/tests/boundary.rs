@@ -1318,8 +1318,18 @@ async fn attachment_observation_checks_the_task_within_one_snapshot() {
 #[test]
 fn ingress_boundaries() {
     use cma_conversation_service::ingress::{
-        eligible_proof, preserve_body_budget, preview_reuse, refused_observer,
+        eligible_proof, forwarded_header, preserve_body_budget, preview_reuse, refused_observer,
+        wire_header_source,
     };
+
+    for name in ["authorization", "cookie", "last-event-id", "x-cma-custom", "x-nyxid-identity-token"] {
+        assert!(forwarded_header(name));
+    }
+    for name in ["x-cma-agent-manager-relay", "x-other", "Cookie", "x-cma"] {
+        assert!(!forwarded_header(name));
+    }
+    assert_eq!(wire_header_source(Some("wire"), "live"), "wire");
+    assert_eq!(wire_header_source(None, "live"), "live");
 
     assert!(eligible_proof(1, 4096));
     assert!(!eligible_proof(1, 4097));

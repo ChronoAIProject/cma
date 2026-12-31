@@ -5,6 +5,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ingress_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RELAY_PROOF_HEADER: &str = "x-cma-agent-manager-relay";
+
 // Rule — One proof of at most 4096 bytes can classify the hop.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures eligible_proof_rule(count, length, result)))]
 pub fn eligible_proof(count: usize, length: usize) -> bool {
@@ -27,6 +30,35 @@ pub fn preserve_body_budget(signed: bool, mixed: bool, observation: bool) -> boo
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refused_observer_rule(mixed, observation, result)))]
 pub fn refused_observer(mixed: bool, observation: bool) -> bool {
     observation && !mixed
+}
+
+// Rule — Preserve public request headers and service extensions while excluding the relay proof itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures forwarded_header_rule(name, result)))]
+pub fn forwarded_header(name: &str) -> bool {
+    name == "authorization"
+        || name == "cookie"
+        || name == "content-type"
+        || name == "accept"
+        || name == "origin"
+        || name == "last-event-id"
+        || name == "idempotency-key"
+        || name == "x-request-id"
+        || name == "prefer"
+        || name == "x-cma-browser-client"
+        || name == "x-cma-document-share-token"
+        || name == "x-nyxid-resource-request"
+        || name == "x-nyxid-identity-token"
+        || (crate::file_write::route_literal(name.as_bytes(), b"x-cma-", 0)
+            && name != RELAY_PROOF_HEADER)
+}
+
+// Rule — Replay reads the captured wire headers when a snapshot exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wire_header_source_rule(captured, request, result)))]
+pub fn wire_header_source<T>(captured: Option<T>, request: T) -> T {
+    match captured {
+        Some(wire) => wire,
+        None => request,
+    }
 }
 
 use crate::body_intake;
@@ -59,26 +91,22 @@ pub async fn file_preview_identity<T: Clone + Send + Sync + 'static>(
     next.run(request).await
 }
 
-// formal: no decision — Ask the transport for its existing forwarded header set and retain the wire order of duplicates.
-pub async fn capture(mut request: Request, next: Next, forwarded: fn(&str) -> bool) -> Response {
+// formal: core — Capture the checked wire header set and retain the wire order of duplicates. | ingress::forwarded_header
+pub async fn capture(mut request: Request, next: Next) -> Response {
     let mut headers = HeaderMap::new();
-    for (name, value) in request
-        .headers()
-        .iter()
-        .filter(|(name, _)| forwarded(name.as_str()))
-    {
-        headers.append(name, value.clone());
+    for (name, value) in request.headers().iter() {
+        if forwarded_header(name.as_str()) {
+            headers.append(name, value.clone());
+        }
     }
     request.extensions_mut().insert(WireHeaders(headers));
     next.run(request).await
 }
 
-// formal: no decision — Read the saved wire map or the original transport map when capture has not run.
+// formal: core — Read the checked wire map in preference to the live transport map. | ingress::wire_header_source
 pub fn headers(request: &Request) -> &HeaderMap {
-    request
-        .extensions()
-        .get::<WireHeaders>()
-        .map_or_else(|| request.headers(), |wire| &wire.0)
+    let wire = request.extensions().get::<WireHeaders>().map(|wire| &wire.0);
+    wire_header_source(wire, request.headers())
 }
 
 // formal: core — The existing HTTP verifier observes the buffered request and supplies the signed-hop result. | ingress::preserve_body_budget
