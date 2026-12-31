@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub(crate) mod view;
 
+// formal: no decision — Attach the fixed endpoint and forward the supplied verifier as state.
 pub fn router(auth: NyxIdAuth) -> Router {
     Router::new()
         .route("/auth/session", get(read))

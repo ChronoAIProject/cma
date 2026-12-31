@@ -425,6 +425,7 @@ fn random() -> Result<String, AuthError> {
         .map_err(|_| ());
     Ok(URL_SAFE_NO_PAD.encode(browser_entropy(observed)?))
 }
+// formal: no decision — Forward the bytes through the fixed SHA-256 and base64 encoders.
 fn hash(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, value.as_bytes()))
 }
@@ -441,6 +442,7 @@ impl IntoResponse for AuthError {
     }
 }
 
+// formal: no decision — Construct the fixed BSON browser validator with no input-dependent fields.
 pub fn validator() -> Document {
     doc! {"$jsonSchema":{"bsonType":"object","additionalProperties":false,"required":["_id","kind","payload","expires_at"],"properties":{"_id":{"bsonType":"string"},"kind":{"enum":["transaction","session"]},"payload":{"bsonType":"binData"},"expires_at":{"bsonType":"date"}}}}
 }
