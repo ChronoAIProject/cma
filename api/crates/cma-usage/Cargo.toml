@@ -48,6 +48,18 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Claim and fence measured inventory leases using exact holder, generation and server-time conditions."
+items = [
+    "measured_lease_storage::server_now", "measured_lease_storage::active_filter",
+    "measured_lease_storage::claim_measured", "measured_lease_storage::release_measured", "measured_lease_storage::fence_measured",
+    "measured_lease_storage::MeasuredClaimError", "measured_lease_storage::MeasuredClaimError::Record",
+    "measured_lease_storage::MeasuredClaimError::Unavailable", "measured_lease_storage::MeasuredClaimError::Corrupt",
+    "measured_lease_storage::MeasuredFenceError", "measured_lease_storage::MeasuredFenceError::Driver",
+    "measured_lease_storage::MeasuredFenceError::Conflict",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Discover measured streams and schedule retained keys under the caller transaction."
 items = [
     "measured_discovery_storage::discover_measured", "measured_discovery_storage::next_measured_page",

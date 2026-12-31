@@ -26,6 +26,7 @@ mod keys {
         measured_export_keys::page(prefix, after).map_err(key_error)
     }
 }
+#[path = "lease_sources.rs"]
 mod lease;
 mod payload {
     use super::{corrupt, MeasuredInput, MeasuredStream, ResourceSnapshot, SandboxStoreError};
