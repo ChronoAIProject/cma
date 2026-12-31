@@ -10,7 +10,7 @@ use mongodb::{
 };
 
 impl CoreStore {
-    // formal: core — Publish Ready only from the prepared Workspace and under its own usable parent. | MongoDB driver session and the caller's record decoder | Also decided by sandbox_transaction_validation::rules::workspace_ready_transition, which chooses whether the parent is read. For a parent that is not Active, layer2_core Workspace::profile_bootstrap_is_ready decides; that check has no proof in this tree. | sandbox_transaction_validation::rules::workspace_ready_parent
+    // formal: core — Publish Ready only from the prepared Workspace and under its own usable parent. | MongoDB driver session and the caller's record decoder | Also decided by sandbox_transaction_validation::rules::workspace_ready_transition, which chooses whether the parent is read. For a parent that is not Active, cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows decides on the stored fields that Layer 2 passes. | sandbox_transaction_validation::rules::workspace_ready_parent
     pub async fn check_workspace_ready_parent(
         &self,
         session: &mut ClientSession,
