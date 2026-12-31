@@ -14874,6 +14874,13 @@ items = [
 check = "exports"
 text = "Match the actual Agent journal tail and reserve its next sequence for Pause parking and restoration."
 items = [
+    "sandbox::store::pause_fences::pause_cohort_starts",
+    "sandbox::store::pause_fences::pause_cohort_agent",
+    "sandbox::store::pause_fences::PauseCohortAgent",
+    "sandbox::store::pause_fences::PauseCohortAgent::Unchanged",
+    "sandbox::store::pause_fences::PauseCohortAgent::FenceOverflow",
+    "sandbox::store::pause_fences::PauseCohortAgent::Parked",
+    "sandbox::store::pause_fences::PauseCohortAgent::Parked::0",
     "sandbox::store::pause_logs::pause_log_tail",
     "sandbox::store::pause_logs::pause_log_successor",
     "sandbox::store::lifecycle_write",

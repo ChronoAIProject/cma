@@ -8,4 +8,17 @@ pub open spec fn pause_fences_result(operation: u64, work: u64, result: Option<(
     }
 }
 
+pub open spec fn pause_cohort_starts_rule(prior: SandboxStatus, proposed: SandboxStatus, result: bool) -> bool {
+    result == ((prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
+}
+
+pub open spec fn pause_cohort_agent_rule(prior: AgentStatus, proposed: AgentStatus, fence: u64, result: PauseCohortAgent) -> bool {
+    let parks = prior != AgentStatus::Paused && proposed == AgentStatus::Paused;
+    match result {
+        PauseCohortAgent::Unchanged => !parks,
+        PauseCohortAgent::FenceOverflow => parks && fence == u64::MAX,
+        PauseCohortAgent::Parked(successor) => parks && successor as int == fence as int + 1,
+    }
+}
+
 } // verus!

@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -16,3 +16,3 @@
+ pub fn pause_cohort_starts(prior: SandboxStatus, proposed: SandboxStatus) -> bool {
+-    matches!(prior, SandboxStatus::Active) && matches!(proposed, SandboxStatus::Pausing)
++    matches!(proposed, SandboxStatus::Pausing)
+ }

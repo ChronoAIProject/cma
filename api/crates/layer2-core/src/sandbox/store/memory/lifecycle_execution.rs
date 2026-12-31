@@ -312,10 +312,13 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
+        use super::super::pause_fences::{
+            pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
+        };
+
         let publication = forward_publication(current.status, mutation.sandbox.status);
-        let mut parking = (current.status == SandboxStatus::Active
-            && mutation.sandbox.status == SandboxStatus::Pausing)
-            .then(Vec::new);
+        let mut parking =
+            pause_cohort_starts(current.status, mutation.sandbox.status).then(Vec::new);
         let mut candidate = state.clone();
         save_record!(
             candidate,
@@ -328,15 +331,17 @@ impl InMemorySandboxStore {
             if let Some(agents) = &mut parking {
                 let id = &change.agent.id;
                 let previous = state.agents.get(id).ok_or(SandboxStoreError::NotFound)?;
-                if previous.status != AgentStatus::Paused
-                    && change.agent.status == AgentStatus::Paused
-                {
-                    let fence = previous
-                        .operation_fence()
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::Conflict)?;
-                    change.agent.hydrate_operation_fence(fence);
-                    agents.push((previous.id.clone(), fence));
+                match pause_cohort_agent(
+                    previous.status,
+                    change.agent.status,
+                    previous.operation_fence(),
+                ) {
+                    PauseCohortAgent::Unchanged => {}
+                    PauseCohortAgent::FenceOverflow => return Err(SandboxStoreError::Conflict),
+                    PauseCohortAgent::Parked(fence) => {
+                        change.agent.hydrate_operation_fence(fence);
+                        agents.push((previous.id.clone(), fence));
+                    }
                 }
             }
             write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;

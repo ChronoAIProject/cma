@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -19,3 +19,3 @@
+         PauseCohortAgent::FenceOverflow => parks && fence == u64::MAX,
+-        PauseCohortAgent::Parked(successor) => parks && successor as int == fence as int + 1,
++        PauseCohortAgent::Parked(successor) => parks && successor > fence,
+     }

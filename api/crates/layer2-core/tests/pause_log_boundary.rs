@@ -45,3 +45,44 @@ fn lifecycle_agent_write_requires_the_exact_next_revision() {
         Err(LifecycleWriteRefusal::Missing)
     );
 }
+
+#[test]
+fn pause_cohort_uses_only_newly_parked_agents() {
+    use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+    use layer2_core::sandbox::store::pause_fences::{
+        pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
+    };
+
+    assert!(pause_cohort_starts(
+        SandboxStatus::Active,
+        SandboxStatus::Pausing
+    ));
+    assert!(!pause_cohort_starts(
+        SandboxStatus::Paused,
+        SandboxStatus::Pausing
+    ));
+    assert!(!pause_cohort_starts(
+        SandboxStatus::Pausing,
+        SandboxStatus::Pausing
+    ));
+    assert_eq!(
+        pause_cohort_agent(AgentStatus::Ready, AgentStatus::Paused, 7),
+        PauseCohortAgent::Parked(8)
+    );
+    assert_eq!(
+        pause_cohort_agent(AgentStatus::Paused, AgentStatus::Paused, u64::MAX),
+        PauseCohortAgent::Unchanged
+    );
+    assert_eq!(
+        pause_cohort_agent(AgentStatus::Ready, AgentStatus::Ready, u64::MAX),
+        PauseCohortAgent::Unchanged
+    );
+    assert_eq!(
+        pause_cohort_agent(AgentStatus::Working, AgentStatus::Paused, u64::MAX - 1),
+        PauseCohortAgent::Parked(u64::MAX)
+    );
+    assert_eq!(
+        pause_cohort_agent(AgentStatus::Ready, AgentStatus::Paused, u64::MAX),
+        PauseCohortAgent::FenceOverflow
+    );
+}

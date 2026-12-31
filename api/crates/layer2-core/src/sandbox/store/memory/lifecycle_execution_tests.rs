@@ -254,9 +254,20 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
         Some(&operation(&claimed, MajorOpKind::PauseSandbox))
     );
     assert_eq!(stored.lifecycle.home, claimed.lifecycle.home);
+    let receipt = store.lock().pause_parking[&claimed.id].clone();
+    let lease = stored.in_flight_operation().unwrap();
+    assert_eq!(receipt.operation_id, lease.op_id);
+    assert_eq!(receipt.originating_fence, lease.originating_fence());
+    let mut expected: Vec<_> = agents
+        .iter()
+        .map(|agent| (agent.id.clone(), agent.operation_fence() + 1))
+        .collect();
+    expected.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(receipt.agents, expected);
     for original in agents {
         let parked = store.get_agent(&original.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
+        assert_eq!(parked.operation_fence(), original.operation_fence() + 1);
         assert_eq!(parked.revision, original.revision + 1);
         assert_eq!(
             parked.conversation.last_seq,
