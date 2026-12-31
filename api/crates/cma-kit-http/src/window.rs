@@ -37,7 +37,7 @@ impl<K> WindowQuota<K> {
 
 impl<K: Eq + Hash + Clone> WindowQuota<K> {
     /// Reserve one unit until the caller commits or drops the reservation.
-    // formal: core — Apply the checked reset and count to the requested key while holding the map lock. | window_reservation
+    // formal: core — Apply the checked reset and count to the requested key while holding the map lock. | rules::window_reservation
     pub fn reserve(
         self: &Arc<Self>,
         key: K,
@@ -78,7 +78,7 @@ impl<K: Eq + Hash> WindowReservation<K> {
 }
 
 impl<K: Eq + Hash> Drop for WindowReservation<K> {
-    // formal: core — Drop a live reservation with the checked release plan for its original window and key. | window_release
+    // formal: core — Drop a live reservation with the checked release plan for its original window and key. | rules::window_release
     fn drop(&mut self) {
         if !self.active {
             return;

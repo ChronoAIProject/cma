@@ -94,7 +94,7 @@ pub async fn serve(
 
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
-// formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | jittered_age_parts
+// formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | rules::jittered_age_parts
 fn jittered(age: Duration, percent: u64) -> Duration {
     let (seconds, nanos) =
         crate::rules::jittered_age_parts(age.as_secs(), age.subsec_nanos(), percent);

@@ -29,7 +29,7 @@ impl<K: Hash + Eq + Clone, const N: usize> KeyedBudgets<K, N> {
 
     /// Check one quota. An unknown slot returns `None` without charging a key.
     /// A rate refusal carries the rounded HTTP retry delay in seconds.
-    // formal: core — Check the verified slot with the original key and round the governor wait. | keyed_budget_at
+    // formal: core — Check the verified slot with the original key and round the governor wait. | rules::keyed_budget_at
     pub fn check(&self, slot: usize, key: &K) -> Option<Result<(), u64>> {
         let limiter = rules::keyed_budget_at(&self.limiters, slot)?;
         Some(
@@ -40,7 +40,7 @@ impl<K: Hash + Eq + Clone, const N: usize> KeyedBudgets<K, N> {
     }
 
     /// Count one check and sweep all quotas when the configured ordinal is due.
-    // formal: core — Pass the original atomic maintenance ordinal to the verified cleanup plan. | keyed_cleanup_plan
+    // formal: core — Pass the original atomic maintenance ordinal to the verified cleanup plan. | rules::keyed_cleanup_plan
     pub fn maintain(&self) {
         let ordinal = self.decisions.fetch_add(1, Ordering::Relaxed);
         if let Some(limiters) =

@@ -17,7 +17,7 @@ pub enum StageRefusal {
 pub use crate::rules::CompletionRefusal;
 
 /// Require successful work to finish strictly before the supplied deadline.
-// formal: core — Pass the original completion and remaining time from the same deadline to the checked result. | deadline_completion
+// formal: core — Pass the original completion and remaining time from the same deadline to the checked result. | rules::deadline_completion
 pub async fn finish_before<T, E>(
     deadline: tokio::time::Instant,
     work: impl std::future::Future<Output = Result<T, E>>,

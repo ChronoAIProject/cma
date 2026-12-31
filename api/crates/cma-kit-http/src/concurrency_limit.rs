@@ -6,7 +6,7 @@ use crate::concurrency::{acquire, Limits};
 use crate::rules::semaphore_capacity;
 
 /// Acquire against a capacity previously used to construct a Tokio semaphore.
-// formal: core — Pass the checked capacity and the original settings to Tokio permit acquisition. | semaphore_capacity
+// formal: core — Pass the checked capacity and the original settings to Tokio permit acquisition. | rules::semaphore_capacity
 pub async fn acquire_for_capacity<T>(
     semaphore: &Arc<Semaphore>,
     maximum: usize,

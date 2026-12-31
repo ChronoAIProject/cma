@@ -17,7 +17,7 @@ pub type Limits<T> = watch::Receiver<(u64, T)>;
 pub use crate::concurrency_limit::acquire_for_capacity;
 
 /// Keep the original waiter while the queue advances before the supplied deadline.
-// formal: core — Apply the verified retry decision to the progress observed before the timeout and at a strictly earlier stall point. | read_wait_advances
+// formal: core — Apply the verified retry decision to the progress observed before the timeout and at a strictly earlier stall point. | rules::read_wait_advances
 pub async fn wait_for_progress<T>(
     next: impl Future<Output = Option<T>>,
     progress: &AtomicUsize,

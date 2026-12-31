@@ -33,7 +33,7 @@ impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
         self.entries.lock().unwrap().len()
     }
 
-    // formal: core — Apply the checked cooldown plan to the original key and slot under the map lock. | cooldown_plan
+    // formal: core — Apply the checked cooldown plan to the original key and slot under the map lock. | rules::cooldown_plan
     pub fn hold(
         &self,
         key: K,
@@ -62,7 +62,7 @@ impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
     }
 
     /// Set the deadline only while the original key is still present.
-    // formal: core — Check the slot before sampling a deadline for the retained key. | valid_stage
+    // formal: core — Check the slot before sampling a deadline for the retained key. | rules::valid_stage
     pub fn update(&self, key: &K, slot: usize, deadline: impl FnOnce() -> Instant) {
         let mut entries = self.entries.lock().unwrap();
         if !rules::valid_stage(slot, SLOTS, 1) {
@@ -74,7 +74,7 @@ impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
     }
 }
 
-// formal: core — Convert the original Instant sample to the checked cooldown duration. | cooldown_remaining
+// formal: core — Convert the original Instant sample to the checked cooldown duration. | rules::cooldown_remaining
 fn remaining(deadline: Instant, now: Instant) -> Option<u64> {
     let sample = deadline
         .checked_duration_since(now)
