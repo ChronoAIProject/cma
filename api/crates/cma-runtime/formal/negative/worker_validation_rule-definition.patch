@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    &&& (action is Keep <==> validation.is_ok())
++    &&& (action is Keep <==> true)
+     &&& (action is Keep ==> action == WorkerValidation::Keep(worker))

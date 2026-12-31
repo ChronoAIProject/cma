@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -81,3 +81,3 @@
+         ReclaimPoll::Message(message) => ReclaimAction::Dispatch(message),
+-        ReclaimPoll::Idle => ReclaimAction::Reclaim(identity, changes),
++        ReclaimPoll::Idle => ReclaimAction::Stop,
+         ReclaimPoll::Closed => ReclaimAction::Stop,

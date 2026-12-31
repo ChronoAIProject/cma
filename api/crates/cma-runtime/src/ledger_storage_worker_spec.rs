@@ -21,4 +21,42 @@ pub open spec fn reserve_target_rule<Native, Anchored>(
     &&& (target is Native ==> target == ReserveTarget::Native(path))
 }
 
+pub open spec fn reclaim_poll_rule<Identity, Message>(
+    poll: ReclaimPoll<Message>, identity: Identity, changes: u64,
+    action: ReclaimAction<Identity, Message>,
+) -> bool {
+    &&& (action is Dispatch <==> poll is Message)
+    &&& (action is Reclaim <==> poll is Idle)
+    &&& (action is Stop <==> poll is Closed)
+    &&& (action is Reclaim ==> action == ReclaimAction::Reclaim(identity, changes))
+    &&& match (poll, action) {
+        (ReclaimPoll::Message(observed), ReclaimAction::Dispatch(offered)) => observed == offered,
+        _ => true,
+    }
+}
+
+pub open spec fn worker_send_rule(observed: WorkerSend, action: WorkerSendAction) -> bool {
+    &&& (action is Accepted <==> observed is Sent)
+    &&& (action is Busy <==> observed is Full)
+    &&& (action is Hold <==> observed is Closed)
+}
+
+pub open spec fn worker_validation_rule<Worker, Error>(
+    worker: Worker, validation: Result<(), Error>, action: WorkerValidation<Worker, Error>,
+) -> bool {
+    &&& (action is Keep <==> validation.is_ok())
+    &&& (action is Keep ==> action == WorkerValidation::Keep(worker))
+    &&& (action is CloseAndRefuse ==>
+        action == WorkerValidation::CloseAndRefuse(worker, validation.unwrap_err()))
+}
+
+pub open spec fn worker_open_rule<Path, Anchor, Vfs>(
+    path: Path, create: bool, vfs: Option<Vfs>, anchor: Option<Anchor>,
+    action: WorkerOpen<Path, Anchor, Vfs>,
+) -> bool {
+    &&& (action is Anchored <==> anchor.is_some())
+    &&& (action is Anchored ==> action == WorkerOpen::Anchored(anchor.unwrap()))
+    &&& (action is Native ==> action == WorkerOpen::Native(path, create, vfs))
+}
+
 }

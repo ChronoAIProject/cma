@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -149,3 +149,3 @@
+     match anchor {
+-        Some(directory) => WorkerOpen::Anchored(directory),
++        Some(_) => WorkerOpen::Native(path, create, vfs),
+         None => WorkerOpen::Native(path, create, vfs),

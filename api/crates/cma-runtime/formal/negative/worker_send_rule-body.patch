@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -107,3 +107,3 @@
+         WorkerSend::Sent => WorkerSendAction::Accepted,
+-        WorkerSend::Full => WorkerSendAction::Busy,
++        WorkerSend::Full => WorkerSendAction::Hold,
+         WorkerSend::Closed => WorkerSendAction::Hold,

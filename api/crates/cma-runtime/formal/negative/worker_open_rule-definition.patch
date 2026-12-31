@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -56,3 +56,3 @@
+ ) -> bool {
+-    &&& (action is Anchored <==> anchor.is_some())
++    &&& (action is Anchored <==> false)
+     &&& (action is Anchored ==> action == WorkerOpen::Anchored(anchor.unwrap()))

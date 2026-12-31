@@ -20,7 +20,9 @@ use std::sync::mpsc::{sync_channel, SyncSender, TryRecvError, TrySendError};
 
 use cma_runtime::ledger_selection::guard_inode_set_matches;
 use cma_runtime::ledger_storage_worker::{
-    reserve_target, worker_reclaim_due, worker_releases_reserve, ReserveTarget,
+    reclaim_poll, reserve_target, worker_open, worker_reclaim_due, worker_releases_reserve,
+    worker_send, worker_validation, ReclaimAction, ReclaimPoll, ReserveTarget, WorkerOpen,
+    WorkerSend, WorkerSendAction, WorkerValidation,
 };
 
 use crate::failure::{Result, RuntimeError};
@@ -30,6 +32,7 @@ use tokio::sync::oneshot;
 pub(crate) use connection::reclaim_incremental;
 pub(crate) use probe::run as probe;
 
+// formal: no decision — Map the existing incremental observation to the original storage refusal.
 pub(crate) fn require_incremental(database: &Connection) -> Result<()> {
     if !connection::is_incremental(database)? {
         return Err(invalid());
@@ -88,6 +91,7 @@ struct WorkerConnection {
     _outer: Option<std::sync::Arc<std::fs::File>>,
 }
 impl WorkerConnection {
+    // formal: no decision — Close the sole connection and drop the held worker resources.
     fn close(mut self) -> Result<()> {
         self.database
             .take()
@@ -104,6 +108,7 @@ pub(crate) struct Storage {
 }
 
 impl Storage {
+    // formal: no decision — Open the original path in the supplied mode and return the worker result.
     pub(crate) async fn open(path: PathBuf, create: bool, pages: u32) -> Result<Self> {
         Self::open_named(path, create, pages, None, None, None).await
     }
@@ -118,6 +123,7 @@ impl Storage {
         Self::open_named(path, create, pages, Some(name), None, None).await
     }
 
+    // formal: no decision — Open with the supplied lock and validate the existing incremental format.
     pub(crate) async fn open_with_lock(
         path: PathBuf,
         pages: u32,
@@ -129,6 +135,7 @@ impl Storage {
             .await
     }
 
+    // formal: no decision — Open the supplied held directory and return the worker result.
     pub(crate) async fn open_anchored(
         directory: std::sync::Arc<std::fs::File>,
         pages: u32,
@@ -136,6 +143,7 @@ impl Storage {
         Self::open_named(PathBuf::new(), true, pages, None, None, Some(directory)).await
     }
 
+    // formal: core — Apply the checked idle reclamation and preserve queued work before each idle attempt. | ledger_storage_worker::reclaim_poll
     async fn open_named(
         path: PathBuf,
         create: bool,
@@ -153,11 +161,13 @@ impl Storage {
             .name("runtime-ledger".into())
             .spawn(move || {
                 let outer_lock = outer_lock;
-                let opened_connection = match anchor {
-                    Some(directory) => anchored::open(directory, pages)
+                let opened_connection = match worker_open(&path, create, vfs.as_deref(), anchor) {
+                    WorkerOpen::Anchored(directory) => anchored::open(directory, pages)
                         .map(|(db, lock, vfs)| (db, lock, Some(vfs))),
-                    None => connection::open(&path, create, pages, vfs.as_deref())
-                        .map(|(db, lock)| (db, lock, None)),
+                    WorkerOpen::Native(path, create, vfs) => {
+                        connection::open(path, create, pages, vfs)
+                            .map(|(db, lock)| (db, lock, None))
+                    }
                 };
                 let opened_connection = opened_connection.and_then(|(database, lock, vfs)| {
                     let identity = schedule_reclamation
@@ -196,9 +206,14 @@ impl Storage {
                     let message = if let Some(identity) =
                         worker_reclaim_due(store_identity, changes, last_reclamation)
                     {
-                        match receiver.try_recv() {
-                            Ok(message) => message,
-                            Err(TryRecvError::Empty) => {
+                        let observed = match receiver.try_recv() {
+                            Ok(message) => ReclaimPoll::Message(message),
+                            Err(TryRecvError::Empty) => ReclaimPoll::Idle,
+                            Err(TryRecvError::Disconnected) => ReclaimPoll::Closed,
+                        };
+                        match reclaim_poll(observed, identity, changes) {
+                            ReclaimAction::Dispatch(message) => message,
+                            ReclaimAction::Reclaim(identity, changes) => {
                                 last_reclamation = changes;
                                 reclaim_idle(database, &path, identity);
                                 match receiver.recv() {
@@ -206,7 +221,7 @@ impl Storage {
                                     Err(_) => break,
                                 }
                             }
-                            Err(TryRecvError::Disconnected) => break,
+                            ReclaimAction::Stop => break,
                         }
                     } else {
                         match receiver.recv() {
@@ -234,6 +249,7 @@ impl Storage {
         })
     }
 
+    // formal: core — An admitted transaction sends its original result and releases reserve only for the checked storage hold. | ledger_storage_worker::worker_releases_reserve
     pub(crate) async fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
@@ -257,6 +273,7 @@ impl Storage {
         result.await.map_err(|_| storage_error())?
     }
 
+    // formal: no decision — Submit the close request and return the worker’s original close reply.
     pub(crate) async fn close(self) -> Result<()> {
         let (reply, result) = oneshot::channel();
         self.send(Message::Close(reply))?;
@@ -265,27 +282,38 @@ impl Storage {
 
     /// A rejected open must release its writer before the refusal is observable.
     /// Dropping only the sender lets a subsequent open race worker shutdown.
+    // formal: core — Close a rejected worker before returning the unchanged validation error. | ledger_storage_worker::worker_validation
     pub(crate) async fn validate(
         self,
         work: impl FnOnce(&mut Connection) -> Result<()> + Send + 'static,
     ) -> Result<Self> {
-        if let Err(original) = self.call(work).await {
-            if let Err(close) = self.close().await {
-                tracing::error!(code = %close.code, "ledger close failed after open validation refusal");
+        let validation = self.call(work).await;
+        match worker_validation(self, validation) {
+            WorkerValidation::Keep(worker) => Ok(worker),
+            WorkerValidation::CloseAndRefuse(worker, original) => {
+                if let Err(close) = worker.close().await {
+                    tracing::error!(code = %close.code, "ledger close failed after open validation refusal");
+                }
+                Err(original)
             }
-            return Err(original);
         }
-        Ok(self)
     }
 
+    // formal: core — Map the observed channel disposition to its exact worker response. | ledger_storage_worker::worker_send
     fn send(&self, message: Message) -> Result<()> {
-        self.sender.try_send(message).map_err(|error| match error {
-            TrySendError::Full(_) => RuntimeError::rejected(
+        let observed = match self.sender.try_send(message) {
+            Ok(()) => WorkerSend::Sent,
+            Err(TrySendError::Full(_)) => WorkerSend::Full,
+            Err(TrySendError::Disconnected(_)) => WorkerSend::Closed,
+        };
+        match worker_send(observed) {
+            WorkerSendAction::Accepted => Ok(()),
+            WorkerSendAction::Busy => Err(RuntimeError::rejected(
                 "mutation_ledger_busy",
                 "runtime mutation ledger worker capacity is exhausted",
-            ),
-            TrySendError::Disconnected(_) => storage_error(),
-        })
+            )),
+            WorkerSendAction::Hold => Err(storage_error()),
+        }
     }
 }
 

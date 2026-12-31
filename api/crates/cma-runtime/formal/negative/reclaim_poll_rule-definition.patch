@@ -1,0 +1,9 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -28,4 +28,4 @@
+     &&& (action is Dispatch <==> poll is Message)
+-    &&& (action is Reclaim <==> poll is Idle)
+-    &&& (action is Stop <==> poll is Closed)
++    &&& (action is Reclaim <==> false)
++    &&& (action is Stop <==> poll is Closed || poll is Idle)
+     &&& (action is Reclaim ==> action == ReclaimAction::Reclaim(identity, changes))

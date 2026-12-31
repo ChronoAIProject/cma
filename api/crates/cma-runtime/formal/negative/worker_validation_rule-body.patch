@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -128,3 +128,3 @@
+         Ok(()) => WorkerValidation::Keep(worker),
+-        Err(error) => WorkerValidation::CloseAndRefuse(worker, error),
++        Err(_) => WorkerValidation::Keep(worker),
+     }

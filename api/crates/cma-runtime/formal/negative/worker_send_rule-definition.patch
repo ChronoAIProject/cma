@@ -1,0 +1,9 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -39,4 +39,4 @@
+     &&& (action is Accepted <==> observed is Sent)
+-    &&& (action is Busy <==> observed is Full)
+-    &&& (action is Hold <==> observed is Closed)
++    &&& (action is Busy <==> false)
++    &&& (action is Hold <==> observed is Closed || observed is Full)
+ }
