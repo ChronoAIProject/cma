@@ -385,7 +385,7 @@ pub(super) fn validate_agent_id(value: &str) -> Result<AgentId, LaunchResourceEr
         .ok_or_else(invalid_effect_result)
 }
 
-// formal: core — Forward the exact retained string to rules::worker_origin_text_allowed.
+// formal: core — Check the exact retained origin string. | rules::worker_origin_text_allowed
 pub(super) fn valid_origin_id(value: &str) -> bool {
     worker_origin_text_allowed(value)
 }

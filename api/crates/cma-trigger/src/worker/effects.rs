@@ -276,7 +276,7 @@ pub(super) fn worker_effect_kind(kind: LaunchEffectKind) -> WorkerEffectKind {
     }
 }
 
-// formal: core — Project the effect tag and check the original result ID with rules::worker_effect_result_id.
+// formal: core — Project the effect tag and check the original result ID. | rules::worker_effect_result_id
 fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
     worker_effect_result_id(worker_effect_kind(kind), value)
 }
