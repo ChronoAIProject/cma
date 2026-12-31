@@ -2,24 +2,17 @@
 //! never repeats the mutation or authorizes a runtime attachment/acknowledgement.
 use super::authority::RecoveryAuthority;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::agent_capacity_recovery::commit_result::{
-    recovery_commit_result, RecoveryCommit,
+pub(super) use cma_core_store::agent_capacity_recovery::transactions::{error, finish};
+use layer2_core::sandbox::agent_capacity_recovery::{
+    ports::{ClaimOutcome, CommitOutcome, RecoveryError, RecoveryLookup},
+    service::CapacityRecoveryFeatures,
+    state::{RecoveryClaim, RecoveryConfirmation, RecoveryRequest, RecoveryWork},
 };
-use layer2_core::sandbox::{
-    agent_capacity_recovery::{
-        ports::{ClaimOutcome, CommitOutcome, RecoveryError, RecoveryLookup},
-        service::CapacityRecoveryFeatures,
-        state::{RecoveryClaim, RecoveryConfirmation, RecoveryRequest, RecoveryWork},
-    },
-    store::SandboxStoreError,
-};
-use mongodb::ClientSession;
 
 use super::{admission, authority, observations, receipts, settlement};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
-    agent_log_segments::transaction_scope::TransactionScope,
-    sandbox_mongo::{commit_transaction, MongoSandboxStore},
+    agent_log_segments::transaction_scope::TransactionScope, sandbox_mongo::MongoSandboxStore,
 };
 
 /// The caller stages the original S4 admission/bootstrap before this atomic
@@ -178,43 +171,4 @@ pub(in crate::store) async fn retry(
         .map_err(|_| RecoveryError::Unavailable)?;
     let result = settlement::retry(store, authorized, claim, now, retry_at, &mut scope).await;
     finish(scope.release(), result).await
-}
-
-pub(super) async fn finish<T>(
-    session: &mut ClientSession,
-    result: Result<T, TransactionLogError>,
-) -> Result<CommitOutcome<T>, RecoveryError> {
-    let value = match result {
-        Ok(value) => value,
-        Err(failure) => {
-            let _ = session.abort_guarded().await;
-            return Err(error(failure));
-        }
-    };
-    // Retry only the original commit, never its mutation. The shared helper
-    // preserves an earlier Unknown even if a later response looks transient.
-    let resolution = commit_transaction(session).await;
-    Ok(match recovery_commit_result(resolution, value) {
-        RecoveryCommit::Recorded(recorded) => CommitOutcome::Recorded(recorded),
-        RecoveryCommit::KnownAbort => CommitOutcome::KnownAbort,
-        RecoveryCommit::Unknown => {
-            tracing::warn!("Capacity recovery commit unresolved; retain the original operation");
-            CommitOutcome::Unknown
-        }
-    })
-}
-
-pub(super) fn error(error: TransactionLogError) -> RecoveryError {
-    match error {
-        TransactionLogError::Domain(SandboxStoreError::AgentLimitReached { limit, live }) => {
-            RecoveryError::WorkspaceCapacityFull { limit, live }
-        }
-        TransactionLogError::Domain(
-            SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict,
-        ) => RecoveryError::Conflict,
-        TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) => {
-            RecoveryError::InvalidEvidence
-        }
-        _ => RecoveryError::Unavailable,
-    }
 }

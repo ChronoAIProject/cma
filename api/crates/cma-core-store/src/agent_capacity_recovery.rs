@@ -1,5 +1,6 @@
 //! Persisted MongoDB definitions for Agent capacity recovery work.
 
+pub mod accepted_authority;
 pub mod accepted_owner;
 pub mod admission_source;
 pub mod agent_fence;
@@ -34,6 +35,7 @@ pub mod settlement_quota;
 pub mod source;
 pub mod source_receipt;
 pub mod status_projection;
+pub mod transactions;
 pub mod worker;
 
 /// The collection that stores recovery work and its results.

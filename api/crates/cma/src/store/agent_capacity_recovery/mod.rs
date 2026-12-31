@@ -1,6 +1,22 @@
 //! Capacity-only recovery. Storage admission and runtime completion are separate
 //! fenced operations; neither permits replaying original input.
-mod accepted_authority;
+mod accepted_authority {
+    //! Give the accepted authority of Core Store this store's records.
+    use super::authority;
+    use crate::store::MongoSandboxStore;
+    use cma_core_store::agent_capacity_recovery::accepted_authority::{self, AcceptedAuthority};
+    use layer2_core::sandbox::agent_capacity_recovery::{
+        ports::RecoveryError, state::RecoveryRequest,
+    };
+
+    // formal: no decision — Supply the application's stores.
+    pub(super) async fn authorize(
+        store: &MongoSandboxStore,
+        request: &RecoveryRequest,
+    ) -> Result<AcceptedAuthority, RecoveryError> {
+        accepted_authority::authorize(&authority::store(store), store, request).await
+    }
+}
 mod accepted_service;
 pub(super) mod admission;
 mod authority {
@@ -12,6 +28,15 @@ mod authority {
         MongoSandboxStore,
     };
     pub(super) use cma_core_store::agent_capacity_recovery::authority::*;
+
+    // formal: no decision — Supply the application's log, Core Store and records.
+    pub(super) fn store(store: &MongoSandboxStore) -> RecoveryStore<'_, MongoSandboxStore> {
+        RecoveryStore {
+            log: store,
+            core: store.core(),
+            lineage: records(store),
+        }
+    }
 
     // formal: no decision — Supply the application's collections and row readers.
     pub(super) fn records(store: &MongoSandboxStore) -> RecoveryLineageStore<'_> {

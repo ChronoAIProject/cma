@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/accepted_authority/rules_spec.rs
++++ b/src/agent_capacity_recovery/accepted_authority/rules_spec.rs
+@@ -12,3 +12,3 @@
+         Ok(value) => stored == Some(value),
+-        Err(_) => stored is None,
++        Err(_) => true,
+     }

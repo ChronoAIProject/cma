@@ -8,7 +8,7 @@ use crate::{
     agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
     workspaces::read_workspace,
     worktrees::read_worktree,
-    DOCUMENT_SCHEMA_VERSION,
+    CoreStore, DOCUMENT_SCHEMA_VERSION,
 };
 use cma_kit_mongo::signed;
 use layer2_core::{
@@ -45,6 +45,13 @@ pub struct RecoveryLineageStore<'a> {
     pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     pub read_policy: fn(&Document) -> Result<ResourcePolicyRecord, ResourceAccessStoreError>,
     pub read_share: fn(&SandboxId, &Document) -> Result<ResourceShare, ResourceAccessStoreError>,
+}
+
+/// The application's segmented log and Core Store beside the records of the ancestry.
+pub struct RecoveryStore<'a, S> {
+    pub log: &'a S,
+    pub core: &'a CoreStore,
+    pub lineage: RecoveryLineageStore<'a>,
 }
 
 pub struct Authority {
@@ -119,7 +126,7 @@ pub async fn capture(
 // Used to verify a candidate accepted-work proof before issuing its opaque
 // authority. This helper alone grants no mutation or runtime permission.
 // formal: core — Accept only the unchanged Agent, parents, policy and shares of the snapshot. | MongoDB driver, BSON and Layer 2 access scope | Read the four records, the policy and every known share in the original order on the caller's transaction. Also decided by agent_capacity_recovery::authority::rules::policy_unchanged, agent_capacity_recovery::policy_fence::recovery_share_count_fits, agent_capacity_recovery::policy_fence::recovery_policy_fence_matches. | agent_capacity_recovery::authority::rules::access_unchanged
-pub async fn capture_snapshot(
+pub(super) async fn capture_snapshot(
     store: &RecoveryLineageStore<'_>,
     snapshot: &ResourceAccessSnapshot,
     id: &AgentId,

@@ -2,6 +2,7 @@
 use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
 use super::pending_adoption::{read_sandbox, sandbox, workspace, worktree};
+use async_trait::async_trait;
 use cma_core_store::{
     agent_capacity_recovery::{
         authority::{rules::*, *},
@@ -14,15 +15,25 @@ use cma_core_store::{
 use layer2_core::{
     ids::{SandboxId, SubjectId},
     resource_access::{
-        AccessDecision, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceActor,
-        ResourceCapability, ResourceLineage, ResourceOwner, ResourcePolicyRecord, ResourceSelector,
-        ResourceShare, ShareMode,
+        AccessDecision, AuthorizedResource, CallerContext, MembershipError, OrganizationAuthority,
+        OrganizationChoice, ResourceAccessService, ResourceAccessSnapshot, ResourceAccessStore,
+        ResourceAccessStoreError, ResourceActor, ResourceCapability, ResourceLineage,
+        ResourceOwner, ResourcePolicyRecord, ResourceSelector, ResourceShare, ResourceShareStore,
+        ResourceTarget, ShareMode, ShareMutation, ShareMutationReceipt,
     },
-    sandbox::{store::SandboxStoreError, Agent},
+    sandbox::{
+        store::{PageRequest, SandboxStoreError},
+        Agent, AgentListQuery, OwnerSandboxQuery,
+    },
+    Authorization, Caller, Capability,
 };
 use mongodb::{
     bson::{doc, Document},
     Collection,
+};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 
 const CREATED: &str = "2026-01-02T03:04:05Z";
@@ -173,7 +184,7 @@ fn share(sandbox: &SandboxId, id: &str, revision: u64) -> ResourceShare {
 }
 
 /// What the original decision saw: a policy at revision 6 and two shares.
-fn granted() -> ResourceAccessSnapshot {
+pub(super) fn granted() -> ResourceAccessSnapshot {
     let agent = agent_at(1);
     let worktree = worktree(&agent);
     let sandbox = sandbox();
@@ -190,10 +201,121 @@ fn granted() -> ResourceAccessSnapshot {
     }
 }
 
-/// One stored row: its collection, its key and its content.
-type Row = (&'static str, String, Document);
+/// An access store with one answer. It counts how often it was asked.
+pub(super) struct Answer {
+    pub(super) snapshot: Result<ResourceAccessSnapshot, ResourceAccessStoreError>,
+    pub(super) asked: AtomicUsize,
+}
 
-fn rows() -> Vec<Row> {
+type Snapshots = Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError>;
+
+#[async_trait]
+impl ResourceAccessStore for Answer {
+    async fn organization_sandboxes(&self, _: &SubjectId, _: &OwnerSandboxQuery) -> Snapshots {
+        unreachable!("a recovery asks for one Agent")
+    }
+    async fn shared_sandboxes(
+        &self,
+        _: &SubjectId,
+        _: &[SubjectId],
+        _: &OwnerSandboxQuery,
+    ) -> Snapshots {
+        unreachable!("a recovery asks for one Agent")
+    }
+    async fn organization_agents(
+        &self,
+        _: &SubjectId,
+        _: &AgentListQuery,
+        _: &PageRequest,
+    ) -> Snapshots {
+        unreachable!("a recovery asks for one Agent")
+    }
+    async fn resource_access_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        let agent_id = agent_at(1).id;
+        assert_eq!(target, &ResourceTarget::Agent { agent_id });
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.snapshot.clone()
+    }
+}
+
+#[async_trait]
+impl ResourceShareStore for Answer {
+    async fn share_mutation_receipt(
+        &self,
+        _: &str,
+    ) -> Result<Option<ShareMutationReceipt>, ResourceAccessStoreError> {
+        unreachable!("a recovery shares nothing")
+    }
+    async fn mutate_share(
+        &self,
+        _: ShareMutation,
+    ) -> Result<ShareMutationReceipt, ResourceAccessStoreError> {
+        unreachable!("a recovery shares nothing")
+    }
+    async fn resource_share(
+        &self,
+        _: &str,
+    ) -> Result<Option<ResourceShare>, ResourceAccessStoreError> {
+        unreachable!("a recovery shares nothing")
+    }
+}
+
+struct NoOrganizations;
+
+#[async_trait]
+impl OrganizationAuthority for NoOrganizations {
+    async fn organization_context(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: &SubjectId,
+    ) -> Result<CallerContext, MembershipError> {
+        unreachable!("the owner is a person")
+    }
+    async fn organization_choices(
+        &self,
+        _: &Caller,
+        _: &str,
+    ) -> Result<Vec<OrganizationChoice>, MembershipError> {
+        unreachable!("the owner is a person")
+    }
+}
+
+/// The decision of the real access service for the personal owner of this snapshot.
+pub(super) async fn authorized(snapshot: ResourceAccessSnapshot) -> AuthorizedResource {
+    let owner = snapshot.lineage.sandbox.owner.clone();
+    let store = Answer {
+        snapshot: Ok(snapshot),
+        asked: AtomicUsize::new(0),
+    };
+    let access = ResourceAccessService::new(Arc::new(store), Arc::new(NoOrganizations));
+    let caller = Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]));
+    let target = ResourceTarget::Agent {
+        agent_id: agent_at(1).id,
+    };
+    let decision = access
+        .authorize_personal(&caller, &target, ResourceCapability::OperateAgent)
+        .await;
+    decision.unwrap_or_else(|refused| panic!("{refused}"))
+}
+
+#[tokio::test]
+async fn an_authorized_caller_keeps_its_own_decision() {
+    let mut decision = authorized(granted()).await;
+    assert_eq!(RecoveryAuthority::snapshot(&decision), &granted());
+    let request = super::recovery_carrier_fixture::work().request;
+    assert!(decision.require().is_ok() && decision.require_request(&request).is_ok());
+    decision.decision = AccessDecision::guild_launch(ResourceCapability::Interact);
+    assert!(decision.require().is_err() && decision.require_request(&request).is_err());
+}
+
+/// One stored row: its collection, its key and its content.
+pub(super) type Row = (&'static str, String, Document);
+
+pub(super) fn rows() -> Vec<Row> {
     let agent = agent_at(1);
     let row = |revision: u64| doc! {"revision": revision as i64};
     let shared = |id: &str, revision: i64| doc! {"_id": id, "revision": revision};
@@ -223,19 +345,19 @@ fn rows() -> Vec<Row> {
 async fn peer(rows: Vec<Row>) -> Peer {
     Peer::start(move |command| {
         let collection = command.get_str("find").ok()?;
-        let id = command.get_document("filter").unwrap().get_str("_id");
+        let id = command.get_document("filter").unwrap().get_str("_id").ok();
         let matching = rows
             .iter()
-            .filter(|(name, key, _)| *name == collection && Ok(key.as_str()) == id);
+            .filter(|(name, key, _)| *name == collection && Some(key.as_str()) == id);
         found(command, matching.map(|(_, _, row)| row.clone()).collect())
     })
     .await
 }
 
-struct Collections([Collection<Document>; 6]);
+pub(super) struct Collections([Collection<Document>; 6]);
 
 impl Collections {
-    fn new(peer: &Peer) -> Self {
+    pub(super) fn new(peer: &Peer) -> Self {
         let database = peer.client.database("peer_fixture");
         Self(
             [
@@ -250,7 +372,7 @@ impl Collections {
         )
     }
 
-    fn records(&self) -> RecoveryLineageStore<'_> {
+    pub(super) fn records(&self) -> RecoveryLineageStore<'_> {
         let [agents, sandboxes, workspaces, worktrees, policies, shares] = &self.0;
         RecoveryLineageStore {
             agents,
@@ -277,9 +399,11 @@ async fn captured(
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
-    let answer = capture_snapshot(
+    let mut decision = authorized(granted()).await;
+    decision.snapshot = snapshot.clone();
+    let answer = capture(
         &collections.records(),
-        snapshot,
+        &decision,
         &agent_at(1).id,
         &mut scope,
     )
@@ -288,14 +412,14 @@ async fn captured(
     let first = sent[0].get_i64("txnNumber").unwrap();
     assert!(sent
         .iter()
-        .all(|command| command.get_i64("txnNumber") == Ok(first)));
+        .all(|command| command.get_i64("txnNumber").ok() == Some(first)));
     let read = sent
         .iter()
         .map(|command| command.get_str("find").unwrap().to_owned());
     (answer, read.collect())
 }
 
-const ORDER: [&str; 7] = [
+pub(super) const ORDER: [&str; 7] = [
     "agents",
     "sandboxes",
     "workspaces",
@@ -413,10 +537,10 @@ async fn every_parent_is_fenced_at_its_revision() {
         let refused = lost.map(|parent: usize| parents[parent].0);
         let peer = Peer::start(move |command| {
             if let Ok(collection) = command.get_str("find") {
-                let id = command.get_document("filter").unwrap().get_str("_id");
+                let id = command.get_document("filter").unwrap().get_str("_id").ok();
                 let matching = rows
                     .iter()
-                    .filter(|(name, key, _)| *name == collection && Ok(key.as_str()) == id);
+                    .filter(|(name, key, _)| *name == collection && Some(key.as_str()) == id);
                 return found(command, matching.map(|(_, _, row)| row.clone()).collect());
             }
             let collection = command.get_str("update").ok()?;
@@ -427,7 +551,8 @@ async fn every_parent_is_fenced_at_its_revision() {
         let records = collections.records();
         let mut session = peer.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let authority = capture_snapshot(&records, &granted(), &agent.id, &mut scope)
+        let decision = authorized(granted()).await;
+        let authority = capture(&records, &decision, &agent.id, &mut scope)
             .await
             .unwrap_or_else(|_| panic!("the unchanged access holds"));
         peer.sent();
@@ -439,12 +564,12 @@ async fn every_parent_is_fenced_at_its_revision() {
         for (command, (collection, id, revision)) in sent.iter().zip(&parents) {
             let (filter, update) =
                 recovery_parent_fence_write(id, 1, *revision as i64, agent.owner.as_str());
-            assert_eq!(command.get_str("update"), Ok(*collection));
+            assert_eq!(command.get_str("update").ok(), Some(*collection));
             let write = command.get_array("updates").unwrap()[0]
                 .as_document()
                 .unwrap();
-            assert_eq!(write.get_document("q"), Ok(&filter));
-            assert_eq!(write.get_document("u"), Ok(&update));
+            assert_eq!(write.get_document("q").ok(), Some(&filter));
+            assert_eq!(write.get_document("u").ok(), Some(&update));
         }
     }
 }
