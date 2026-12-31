@@ -85,7 +85,7 @@ mod desktop;
 mod image;
 mod repository_preflight;
 pub(crate) mod runtime_canary;
-#[path = "agent_lifecycle_policy.rs"]
+#[path = "agent_lifecycle_policy_port.rs"]
 mod task_policy;
 pub(crate) use image::{valid_immutable_image, ImageResolver, RetiredImageResolver};
 #[path = "agent_lifecycle_validation.rs"]

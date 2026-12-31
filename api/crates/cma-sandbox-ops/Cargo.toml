@@ -2986,6 +2986,8 @@ items = [
     "agent_lifecycle_policy::TaskExperienceRequest::desktop",
     "agent_lifecycle_policy::TaskExperienceRequest::machine_included",
     "agent_lifecycle_policy::task_policy_admits",
+    "agent_lifecycle_task_policy",
+    "agent_lifecycle_task_policy::account_task_policy_admits",
     "lifecycle_admission_rules::lifecycle_task_requirements",
     "lifecycle_admission_rules::task_experience_granted",
     "lifecycle_admission_rules::lifecycle_task_capacity",

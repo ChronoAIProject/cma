@@ -1,5 +1,8 @@
 use super::*;
-use cma_sandbox_ops::agent_lifecycle_policy::{task_policy_admits, TaskExperienceRequest};
+use cma_sandbox_ops::{
+    agent_lifecycle_policy::TaskExperienceRequest,
+    agent_lifecycle_task_policy::account_task_policy_admits,
+};
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 
 impl InlineAgentLifecycle {
@@ -35,11 +38,11 @@ impl InlineAgentLifecycle {
             desktop: request.desktop,
             machine_included: request.machine_included,
         };
-        if !task_policy_admits(flags, |capability| {
-            self.task_experience
-                .get()
-                .is_some_and(|policy| policy.allows(&caller.subject, capability))
-        }) {
+        if !account_task_policy_admits(
+            self.task_experience.get().map(Arc::as_ref),
+            &caller.subject,
+            flags,
+        ) {
             return Err(AgentLifecycleProvisioningError::Forbidden);
         }
         Ok(())

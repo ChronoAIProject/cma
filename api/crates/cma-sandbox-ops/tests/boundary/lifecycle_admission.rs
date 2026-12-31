@@ -132,3 +132,79 @@ fn task_policy_checks_only_required_capabilities_in_order() {
         assert_eq!(read, ordered);
     }
 }
+
+#[test]
+fn account_policy_preserves_each_required_grant() {
+    use cma_sandbox_ops::{
+        agent_lifecycle_policy::TaskExperienceRequest,
+        agent_lifecycle_task_policy::account_task_policy_admits,
+    };
+    use layer2_core::{sandbox::task_experience::TaskExperiencePolicy, SubjectId};
+    use serde_json::json;
+
+    let owner = SubjectId::new("owner");
+    let stranger = SubjectId::new("other");
+    let request = |initial_message, desktop| TaskExperienceRequest {
+        initial_message,
+        title_mode: false,
+        desktop,
+        machine_included: false,
+    };
+    let parse = |capabilities: &[&str]| -> TaskExperiencePolicy {
+        serde_json::from_value(json!({
+            "mode": "accounts",
+            "accounts": ["owner"],
+            "capabilities": capabilities,
+        }))
+        .unwrap()
+    };
+    let task_only = parse(&["task_home_admission"]);
+    let desktop_only = parse(&["desktop_enable"]);
+    let both = parse(&["task_home_admission", "desktop_enable"]);
+
+    assert!(account_task_policy_admits(
+        None,
+        &owner,
+        request(false, false)
+    ));
+    assert!(!account_task_policy_admits(
+        None,
+        &owner,
+        request(true, false)
+    ));
+    assert!(!account_task_policy_admits(
+        None,
+        &owner,
+        request(false, true)
+    ));
+    assert!(!account_task_policy_admits(
+        Some(&both),
+        &stranger,
+        request(true, true)
+    ));
+    assert!(account_task_policy_admits(
+        Some(&both),
+        &owner,
+        request(true, true)
+    ));
+    assert!(account_task_policy_admits(
+        Some(&task_only),
+        &owner,
+        request(true, false)
+    ));
+    assert!(account_task_policy_admits(
+        Some(&desktop_only),
+        &owner,
+        request(false, true)
+    ));
+    assert!(!account_task_policy_admits(
+        Some(&task_only),
+        &owner,
+        request(true, true)
+    ));
+    assert!(!account_task_policy_admits(
+        Some(&desktop_only),
+        &owner,
+        request(true, true)
+    ));
+}

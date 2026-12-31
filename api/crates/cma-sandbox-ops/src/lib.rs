@@ -5,6 +5,7 @@ pub mod agent_lifecycle_admission;
 pub mod agent_lifecycle_bootstrap;
 pub mod agent_lifecycle_custody;
 pub mod agent_lifecycle_policy;
+pub mod agent_lifecycle_task_policy;
 pub mod agent_lifecycle_readiness;
 pub mod agent_lifecycle_submission;
 pub mod agent_lifecycle_tasks;
