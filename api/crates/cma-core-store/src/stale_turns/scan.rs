@@ -9,48 +9,34 @@ use mongodb::{
     options::{Hint, ReturnDocument},
     Collection,
 };
-use serde::Deserialize;
+use serde::{de::Error as _, Deserialize, Deserializer};
 
-use super::ScanError;
+pub use super::rules::Lane;
+use super::{
+    rules::{
+        lane_page, lane_status, last_page, other_lane, owned_after, owned_step, owned_wraps,
+        scan_claim, scan_lease, scan_move, stored_lane, OwnedStep, ScanClaim, PAGE_ROWS,
+    },
+    ScanError,
+};
 use cma_kit_mongo::transactions::is_duplicate_key;
 
-const PAGE_SIZE: u32 = 128;
-// This outlasts the ten-second worker deadline and allows a one-second
-// scheduling margin around the next 30-second tick.
-const LEASE_MILLISECONDS: i64 = 29_000;
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(1);
 const SCAN_ID: &str = "stale-admitted-turns-v1";
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Lane {
-    #[default]
-    InProgress,
-    WaitingAction,
-}
-
-impl Lane {
-    fn status(self) -> &'static str {
-        match self {
-            Self::InProgress => "in_progress",
-            Self::WaitingAction => "waiting_action",
-        }
-    }
-
-    fn alternate(self) -> Self {
-        match self {
-            Self::InProgress => Self::WaitingAction,
-            Self::WaitingAction => Self::InProgress,
-        }
-    }
-}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Position {
+    #[serde(deserialize_with = "read_lane")]
     pub lane: Lane,
     pub after: Option<String>,
     pub wrapped_at: Option<DateTime>,
+}
+
+// formal: core — Read a stored lane only from its exact name. | Serde | Any other name is a decode error. | stale_turns::rules::stored_lane
+fn read_lane<'de, D: Deserializer<'de>>(source: D) -> Result<Lane, D::Error> {
+    let name = String::deserialize(source)?;
+    stored_lane(&name).ok_or_else(|| D::Error::custom("unknown stale-turn lane"))
 }
 
 pub struct Lease {
@@ -79,42 +65,52 @@ struct OwnedLanePosition {
 }
 
 impl OwnedPosition {
+    // formal: core — Read the two lanes in turn. | standard clock | The first page starts the time of the traversal. | stale_turns::rules::other_lane
     pub fn next_lane(&mut self) -> Lane {
         let lane = self.next;
-        self.next = lane.alternate();
+        self.next = other_lane(lane);
         self.traversal_started.get_or_insert_with(Instant::now);
         lane
     }
 
+    // formal: core — Continue an owned lane after the rows that were examined and record a full traversal. | BSON, standard clock and metrics | A row without its Agent or order is invalid. | stale_turns::rules::owned_step
     pub fn advance(&mut self, lane: Lane, page: &Page, examined: usize) -> Result<(), ScanError> {
+        let step = owned_step(page.eof, examined, page.rows.len());
         let position = match lane {
             Lane::InProgress => &mut self.in_progress,
             Lane::WaitingAction => &mut self.waiting_action,
         };
-        if page.eof && examined == page.rows.len() {
-            position.after = None;
-            position.wrapped = true;
-        } else if let Some(row) = examined
-            .checked_sub(1)
-            .and_then(|index| page.rows.get(index))
-        {
-            let agent = row.get_str("agent_id").map_err(|_| ScanError::Invalid)?;
-            let order = row
-                .get_i64("agent_order")
-                .or_else(|_| row.get_i32("agent_order").map(i64::from))
-                .map_err(|_| ScanError::Invalid)?;
-            position.after = Some((agent.to_owned(), order));
+        match step {
+            OwnedStep::Restart => position.after = None,
+            OwnedStep::After { row } => position.after = Some(owned_row(&page.rows[row])?),
+            OwnedStep::Stay => {}
         }
-        if self.in_progress.wrapped && self.waiting_action.wrapped {
+        let wraps = owned_wraps(
+            self.in_progress.wrapped,
+            self.waiting_action.wrapped,
+            lane,
+            step,
+        );
+        self.in_progress.wrapped = wraps.in_progress;
+        self.waiting_action.wrapped = wraps.waiting_action;
+        if wraps.complete {
             if let Some(started) = self.traversal_started.replace(Instant::now()) {
                 metrics::histogram!("cma_stale_turn_full_traversal_seconds", "scope" => "owner")
                     .record(started.elapsed().as_secs_f64());
             }
-            self.in_progress.wrapped = false;
-            self.waiting_action.wrapped = false;
         }
         Ok(())
     }
+}
+
+// formal: blocked — Read the Agent and the command order of one examined row. | BSON | Both integer widths are accepted and any other type is invalid. | stale_turns::an_owned_lane_continues_after_the_last_examined_row
+fn owned_row(row: &Document) -> Result<(String, i64), ScanError> {
+    let agent = row.get_str("agent_id").map_err(|_| ScanError::Invalid)?;
+    let order = row
+        .get_i64("agent_order")
+        .or_else(|_| row.get_i32("agent_order").map(i64::from))
+        .map_err(|_| ScanError::Invalid)?;
+    Ok((agent.to_owned(), order))
 }
 
 /// Borrow the stores for the scheduling lease and the Agent command queue.
@@ -125,9 +121,11 @@ pub struct ScanStore<'a> {
 }
 
 impl ScanStore<'_> {
+    // formal: core — Take the scan only after the stored lease has ended on the database clock, and only with our own token. | MongoDB driver, UUID and BSON | A lost insert race is no claim. | stale_turns::rules::scan_claim
     pub async fn claim(&self) -> Result<Option<Lease>, ScanError> {
         let token = uuid::Uuid::new_v4().to_string();
-        let expired = doc! {"$lte": [
+        let lease = scan_lease();
+        let expired = doc! {(lease.take): [
             {"$ifNull": ["$scan_expires_at", DateTime::from_millis(0)]}, "$$NOW",
         ]};
         let row = self
@@ -143,7 +141,7 @@ impl ScanStore<'_> {
                     ]},
                     "scan_token": {"$literal": &token},
                     "scan_started_at": "$$NOW",
-                    "scan_expires_at": {"$add": ["$$NOW", LEASE_MILLISECONDS]},
+                    "scan_expires_at": {"$add": ["$$NOW", lease.milliseconds]},
                     }]},
                     "$$ROOT",
                 ]}}],
@@ -154,12 +152,15 @@ impl ScanStore<'_> {
             .await;
         match row {
             Ok(Some(row)) => {
-                if row.get_i64("document_schema_version").ok() != Some(self.document_schema_version)
-                {
-                    return Err(ScanError::Invalid);
-                }
-                if row.get_str("scan_token").ok() != Some(token.as_str()) {
-                    return Ok(None);
+                match scan_claim(
+                    row.get_i64("document_schema_version").ok(),
+                    self.document_schema_version,
+                    row.get_str("scan_token").ok(),
+                    &token,
+                ) {
+                    ScanClaim::Invalid => return Err(ScanError::Invalid),
+                    ScanClaim::Other => return Ok(None),
+                    ScanClaim::Held => {}
                 }
                 let now = row
                     .get_datetime("scan_started_at")
@@ -178,12 +179,34 @@ impl ScanStore<'_> {
         }
     }
 
+    // formal: core — Read the next page of one lane in identity order. | MongoDB driver | The named index, the projection and the deadline are fixed. | stale_turns::rules::lane_page
     pub async fn page(&self, lease: &Lease) -> Result<Page, ScanError> {
-        page(self.agent_commands, &lease.position).await
+        let page = lane_page(lease.position.lane, lease.position.after.as_deref());
+        let mut filter = doc! {"status": page.status};
+        if let Some((operator, after)) = page.after {
+            filter.insert("_id", doc! {operator: after});
+        }
+        let rows: Vec<_> = self
+            .agent_commands
+            .find(filter)
+            .sort(doc! {"_id": 1})
+            .hint(Hint::Name("agent_command_work_scan".into()))
+            .projection(candidate_projection())
+            .limit(page.limit)
+            .batch_size(PAGE_ROWS)
+            .max_time(QUERY_DEADLINE)
+            .await?
+            .try_collect()
+            .await?;
+        Ok(Page {
+            eof: last_page(rows.len()),
+            rows,
+        })
     }
 
     /// Index the page by the Agent and its command order. The ownership
     /// snapshot limits discovery only. Settlement still checks live authority.
+    // formal: core — Read the next page of one lane for the supplied Agents in command order. | MongoDB driver | No Agent means no read. The named index, the projection and the deadline are fixed. | stale_turns::rules::owned_after
     pub async fn owned_page(
         &self,
         agents: &[AgentId],
@@ -198,18 +221,22 @@ impl ScanStore<'_> {
         }
         let mut filter = doc! {
             "agent_id": {"$in": agents.iter().map(AgentId::as_str).collect::<Vec<_>>()},
-            "status": lane.status(),
+            "status": lane_status(lane),
         };
         let after = match lane {
             Lane::InProgress => &position.in_progress.after,
             Lane::WaitingAction => &position.waiting_action.after,
         };
         if let Some((agent, order)) = after {
+            let after = owned_after(agent, *order);
             filter.insert(
                 "$or",
                 vec![
-                    doc! {"agent_id": {"$gt": agent}},
-                    doc! {"agent_id": agent, "agent_order": {"$gt": order}},
+                    doc! {"agent_id": {(after.later_agent.0): after.later_agent.1}},
+                    doc! {
+                        "agent_id": after.same_agent,
+                        "agent_order": {(after.later_order.0): after.later_order.1},
+                    },
                 ],
             );
         }
@@ -223,20 +250,21 @@ impl ScanStore<'_> {
             .sort(doc! {"agent_id": 1, "agent_order": 1})
             .hint(Hint::Name("agent_command_queue".into()))
             .projection(projection)
-            .limit(-i64::from(PAGE_SIZE))
-            .batch_size(PAGE_SIZE)
+            .limit(lane_page(lane, None).limit)
+            .batch_size(PAGE_ROWS)
             .max_time(QUERY_DEADLINE)
             .await?
             .try_collect()
             .await?;
         Ok(Page {
-            eof: rows.len() < PAGE_SIZE as usize,
+            eof: last_page(rows.len()),
             rows,
         })
     }
 
     /// Returning false means another replica may have taken the scan. Progress
     /// from a stale holder must never overwrite the successor's position.
+    // formal: core — Store the next position and release the scan only while our own lease still runs. | MongoDB driver and metrics | Exactly one matched row is our own update. | stale_turns::rules::scan_move
     pub async fn advance(
         &self,
         lease: &Lease,
@@ -244,26 +272,22 @@ impl ScanStore<'_> {
         eof: bool,
     ) -> Result<bool, ScanError> {
         let position = &lease.position;
-        let (lane, after, wrap) = match (eof, position.lane) {
-            (true, Lane::InProgress) => (Lane::WaitingAction, None, false),
-            (true, Lane::WaitingAction) => (Lane::InProgress, None, true),
-            (false, lane) => (lane, last_examined.or(position.after.as_deref()), false),
-        };
+        let next = scan_move(position.lane, eof, last_examined, position.after.as_deref());
         let fields = doc! {
-            "lane": lane.status(),
-            "after": {"$literal": after},
-            "wrapped_at": if wrap { "$$NOW" } else { "$wrapped_at" },
+            "lane": lane_status(next.lane),
+            "after": {"$literal": next.after},
+            "wrapped_at": if next.wrapped { "$$NOW" } else { "$wrapped_at" },
         };
         let result = self
             .state
             .update_one(
                 doc! {"_id": {"scan": SCAN_ID}, "scan_token": &lease.token,
                 "document_schema_version": self.document_schema_version,
-                "$expr": {"$gt": ["$scan_expires_at", "$$NOW"]}},
+                "$expr": {(scan_lease().keep): ["$scan_expires_at", "$$NOW"]}},
                 vec![doc! {"$set": fields}, doc! {"$unset": "scan_token"}],
             )
             .await?;
-        if result.matched_count == 1 && wrap {
+        if result.matched_count == 1 && next.wrapped {
             if let Some(previous) = position.wrapped_at {
                 let elapsed = lease.now.timestamp_millis() - previous.timestamp_millis();
                 metrics::histogram!("cma_stale_turn_full_traversal_seconds")
@@ -274,28 +298,7 @@ impl ScanStore<'_> {
     }
 }
 
-async fn page(collection: &Collection<Document>, position: &Position) -> Result<Page, ScanError> {
-    let mut filter = doc! {"status": position.lane.status()};
-    if let Some(after) = &position.after {
-        filter.insert("_id", doc! {"$gt": after});
-    }
-    let rows: Vec<_> = collection
-        .find(filter)
-        .sort(doc! {"_id": 1})
-        .hint(Hint::Name("agent_command_work_scan".into()))
-        .projection(candidate_projection())
-        .limit(-i64::from(PAGE_SIZE))
-        .batch_size(PAGE_SIZE)
-        .max_time(QUERY_DEADLINE)
-        .await?
-        .try_collect()
-        .await?;
-    Ok(Page {
-        eof: rows.len() < PAGE_SIZE as usize,
-        rows,
-    })
-}
-
+// formal: no decision — Name the command fields that a candidate needs.
 fn candidate_projection() -> Document {
     doc! {
         "_id": 1, "agent_id": 1, "status": 1, "record.receipt.envelope.command.type": 1,

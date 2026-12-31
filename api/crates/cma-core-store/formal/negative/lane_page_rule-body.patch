@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -403,3 +403,3 @@
+         after: match after {
+-            Some(after) => Some(("$gt", after)),
++            Some(after) => Some(("$gte", after)),
+             None => None,

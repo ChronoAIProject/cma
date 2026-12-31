@@ -1274,3 +1274,6 @@ mod retained_revive_agents;
 
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+
+#[path = "boundary/stale_turns.rs"]
+mod stale_turns;

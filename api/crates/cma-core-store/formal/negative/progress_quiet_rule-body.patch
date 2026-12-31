@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -270,3 +270,3 @@
+     }
+-    if running_tools != 0 {
++    if running_tools > 1 {
+         return Err(ProgressHold::ToolActive);

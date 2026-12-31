@@ -5,10 +5,17 @@ use std::collections::BTreeSet;
 use layer2_core::{ids::AgentCommandId, seconds_from_rfc3339};
 use mongodb::bson::{doc, Document};
 
-use super::{positive, ScanError};
+use super::{
+    positive,
+    rules::{
+        progress_hold_name, progress_quiet, progress_step, ProgressRow, ProgressState, ToolChange,
+    },
+    ScanError,
+};
 
 pub const MAX_ROWS: u64 = 128;
 
+// formal: no decision — Name the size and the bounded scalar fields that one progress row returns.
 pub fn projection() -> Document {
     doc! {
         "_id": 0,
@@ -24,6 +31,7 @@ pub fn projection() -> Document {
     }
 }
 
+// formal: no decision — Build the MongoDB expression that returns one text only up to the supplied size.
 fn bounded_string(path: &str, max_bytes: i32) -> Document {
     doc! {"$cond": [
         {"$eq": [{"$type": path}, "string"]},
@@ -33,86 +41,55 @@ fn bounded_string(path: &str, max_bytes: i32) -> Document {
 }
 
 pub struct Progress {
-    turn: u64,
-    next: u64,
+    state: ProgressState,
     origin: String,
-    latest_at: u64,
     tools: BTreeSet<String>,
-    hold: Option<&'static str>,
 }
 
 impl Progress {
+    // formal: no decision — Start before the first row of the turn with the origin of its command.
     pub fn new(turn: u64, command: &AgentCommandId) -> Self {
         Self {
-            turn,
-            next: turn,
-            origin: format!("command:{}", command.as_str()),
-            latest_at: 0,
+            state: ProgressState {
+                turn,
+                next: turn,
+                latest_at: 0,
+                hold: None,
+            },
+            origin: ["command:", command.as_str()].concat(),
             tools: BTreeSet::new(),
-            hold: None,
         }
     }
 
+    // formal: core — Apply the next stored row to the turn and to its running tools. | BSON, the time parser and the standard set | A missing or foreign field is absent. The set gains or loses exactly the named call. | stale_turns::rules::progress_step
     pub fn observe(&mut self, row: &Document) -> Result<(), ScanError> {
-        if positive(row, "seq") != Some(self.next) {
-            return Err(ScanError::Invalid);
-        }
-        let kind = row.get_str("kind").map_err(|_| ScanError::Invalid)?;
-        let at = row
-            .get_str("at")
-            .ok()
-            .and_then(seconds_from_rfc3339)
-            .ok_or(ScanError::Invalid)?;
-        if self.next == self.turn {
-            if kind != "turn_started"
-                || positive(row, "turn") != Some(self.turn)
-                || row.get_str("origin").ok() != Some(self.origin.as_str())
-            {
-                self.hold = Some("identity_changed");
+        let fields = ProgressRow {
+            seq: positive(row, "seq"),
+            kind: row.get_str("kind").ok(),
+            at: row.get_str("at").ok().and_then(seconds_from_rfc3339),
+            turn: positive(row, "turn"),
+            origin: row.get_str("origin").ok(),
+            call: row.get_str("call").ok(),
+            status: row.get_str("status").ok(),
+        };
+        let (state, tool) =
+            progress_step(self.state, &self.origin, fields).ok_or(ScanError::Invalid)?;
+        match tool {
+            ToolChange::Keep => {}
+            ToolChange::Start(call) => {
+                self.tools.insert(call.to_owned());
             }
-            self.latest_at = at;
-        } else {
-            match kind {
-                "turn_started" => self.hold = Some("identity_changed"),
-                "turn_completed" | "turn_failed" | "turn_interrupted"
-                    if positive(row, "turn") == Some(self.turn) =>
-                {
-                    self.hold = Some("canonical_result");
-                }
-                "conversation_gap" if self.hold.is_none() => self.hold = Some("output_gap"),
-                "agent_message" | "tool_output_reported" => self.record(at),
-                "tool_call_started" | "tool_call_updated" => {
-                    let call = row.get_str("call").map_err(|_| ScanError::Invalid)?;
-                    let status = row.get_str("status").map_err(|_| ScanError::Invalid)?;
-                    if matches!(status, "completed" | "failed" | "cancelled") {
-                        self.tools.remove(call);
-                    } else {
-                        self.tools.insert(call.to_owned());
-                    }
-                    self.record(at);
-                }
-                _ => {}
+            ToolChange::Finish(call) => {
+                self.tools.remove(call);
             }
         }
-        self.next += 1;
+        self.state = state;
         Ok(())
     }
 
-    fn record(&mut self, at: u64) {
-        self.latest_at = self.latest_at.max(at);
-    }
-
+    // formal: core — Return the quiet time of a completely read turn or the public reason that holds it. | standard set | Pass the number of running tools. | stale_turns::rules::progress_quiet
     pub fn finish(self, head: u64, now: u64) -> Result<u64, &'static str> {
-        if self.turn == self.next || head.checked_add(1) != Some(self.next) {
-            return Err("history_unavailable");
-        }
-        if let Some(reason) = self.hold {
-            return Err(reason);
-        }
-        if !self.tools.is_empty() {
-            return Err("tool_active");
-        }
-        now.checked_sub(self.latest_at).ok_or("clock_mismatch")
+        progress_quiet(self.state, head, self.tools.len(), now).map_err(progress_hold_name)
     }
 }
 

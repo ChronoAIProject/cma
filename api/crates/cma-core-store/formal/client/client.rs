@@ -1,3 +1,4 @@
+mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;
 mod checkpoint_capture_client;
