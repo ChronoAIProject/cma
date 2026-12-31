@@ -247,11 +247,17 @@ pub enum OpenQuery {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures open_query_rule(action, result)))]
 pub fn open_query(action: Option<&str>) -> OpenQuery {
-    match action {
-        Some(name) if name == "support" => OpenQuery::Support,
-        Some(name) if name == "current" => OpenQuery::Current,
-        Some(name) if name == "read" => OpenQuery::Read,
-        _ => OpenQuery::Invalid,
+    let Some(action) = action else {
+        return OpenQuery::Invalid;
+    };
+    if action == "support" {
+        OpenQuery::Support
+    } else if action == "current" {
+        OpenQuery::Current
+    } else if action == "read" {
+        OpenQuery::Read
+    } else {
+        OpenQuery::Invalid
     }
 }
 
