@@ -4,6 +4,5 @@
  ))]
  pub fn browser_token_is_usable(token: &str, remaining: Option<u128>) -> bool {
 -    matches!(remaining, Some(nanos) if nanos > 0) && cma_types::nonblank(token)
--}
 +    matches!(remaining, Some(nanos) if nanos > 0)
-+}
+ }

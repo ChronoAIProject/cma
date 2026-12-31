@@ -1,12 +1,7 @@
 --- a/src/standing_rules_spec.rs
 +++ b/src/standing_rules_spec.rs
-@@ -223,6 +223,5 @@
+@@ -223,4 +223,3 @@
  pub open spec fn browser_usable_token_rule(token: &str, remaining: Option<u128>, usable: bool) -> bool {
      usable <==> (remaining matches Some(nanos) && nanos > 0)
 -        && cma_types::resource_access::has_non_whitespace(token@)
--}
--
--}
-+}
-+
-+}
+ }
