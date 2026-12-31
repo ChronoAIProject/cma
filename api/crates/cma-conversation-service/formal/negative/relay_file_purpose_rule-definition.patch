@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -144,3 +144,3 @@
+     match purpose {
+-        AccessPurpose::Read => started_at is None,
++        AccessPurpose::Read => true,
+         AccessPurpose::Mutation { started_at: original } => started_at == &Some(*original),

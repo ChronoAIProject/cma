@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -301,3 +301,3 @@
+     match started_at {
+-        Some(started_at) => AccessPurpose::Mutation { started_at },
++        Some(_) => AccessPurpose::Read,
+         None => AccessPurpose::Read,

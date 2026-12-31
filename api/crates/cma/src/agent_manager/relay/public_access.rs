@@ -7,10 +7,11 @@ use axum::{
 };
 use cma_conversation_service::relay_public_access_policy::{
     relay_access_failure, relay_browser_match_order, relay_browser_query_key, relay_browser_read,
-    relay_public_entry, relay_public_route, relay_read_failure, RelayAccessFailure,
-    RelayAccessStoreFailure, RelayPublicEntryRefusal, RelayPublicFailure,
-    RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
-    RelayReadFailure,
+    relay_file_purpose, relay_mutation_principal, relay_public_action, relay_public_entry,
+    relay_public_route, relay_read_failure, relay_wrapped_access_failure, RelayAccessFailure,
+    RelayAccessStoreFailure, RelayPublicAction, RelayPublicEntryRefusal, RelayPublicFailure,
+    RelayPublicNonFile, RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal,
+    RelayPublicRoute, RelayReadFailure,
 };
 use layer2_core::{
     resource_access::{
@@ -175,15 +176,9 @@ impl PublicAuthorization for PublicAccess {
         )
         .await?;
         let mut write_target = None;
-        match operation {
-            Operation::Files(capability, mutation) => {
-                let purpose = if mutation {
-                    AccessPurpose::Mutation {
-                        started_at: SystemTime::now(),
-                    }
-                } else {
-                    AccessPurpose::Read
-                };
+        match relay_public_action(operation) {
+            RelayPublicAction::Files(capability, mutation) => {
+                let purpose = relay_file_purpose(mutation.then(SystemTime::now));
                 write_target = self
                     .files
                     .authorize_runtime_operation(
@@ -195,14 +190,17 @@ impl PublicAuthorization for PublicAccess {
                         capture_write_target,
                     )
                     .await
-                    .map_err(|error| match error {
-                        layer2_core::sandbox::agent_filesystem::AgentFileError::Access(error) => {
-                            access_error(error)
-                        }
-                        _ => StatusCode::SERVICE_UNAVAILABLE.into(),
+                    .map_err(|error| {
+                        let access = match error {
+                            layer2_core::sandbox::agent_filesystem::AgentFileError::Access(
+                                error,
+                            ) => Some(access_failure(error)),
+                            _ => None,
+                        };
+                        public_failure(relay_wrapped_access_failure(access))
                     })?;
             }
-            non_file => {
+            RelayPublicAction::NonFile(non_file) => {
                 self.authorize_non_file(non_file, context, credential, id)
                     .await?
             }
@@ -224,7 +222,7 @@ impl PublicAuthorization for PublicAccess {
 impl PublicAccess {
     fn authorize_non_file<'a>(
         &'a self,
-        operation: Operation,
+        operation: RelayPublicNonFile,
         context: &'a CallerContext,
         credential: Option<&'a str>,
         id: &'a AgentId,
@@ -232,13 +230,14 @@ impl PublicAccess {
         // Keep unrelated operation temporaries out of the file authorization poll frame.
         Box::pin(async move {
             match operation {
-                Operation::Preferences | Operation::Settings => {
-                    if !context.validate_principal()
-                        || !context
+                RelayPublicNonFile::PreferencesOrSettings => {
+                    let observed_permission = context.validate_principal().then(|| {
+                        context
                             .caller
                             .authorization
                             .allows(layer2_core::Capability::UseOwnSandboxes)
-                    {
+                    });
+                    if !relay_mutation_principal(observed_permission) {
                         return Err(StatusCode::FORBIDDEN.into());
                     }
                     let target = ResourceTarget::Agent {
@@ -266,7 +265,7 @@ impl PublicAccess {
                         .await
                         .map_err(access_error)?;
                 }
-                Operation::Models => {
+                RelayPublicNonFile::Models => {
                     let read = self
                         .reads
                         .configuration_authorized(context, credential, id)
@@ -277,30 +276,32 @@ impl PublicAccess {
                         .await
                         .map_err(read_error)?;
                 }
-                Operation::Skills => {
+                RelayPublicNonFile::Skills => {
                     self.reads
                         .lineage(&context.caller, id)
                         .await
                         .map_err(read_error)?;
                 }
-                Operation::Recovery => {
+                RelayPublicNonFile::Recovery => {
                     self.reads
                         .recovery_lineage(&context.caller, id)
                         .await
                         .map_err(read_error)?;
                 }
-                Operation::Attachment => {
+                RelayPublicNonFile::Attachment => {
                     self.attachments
                         .authorize_runtime_upload(context, credential, id)
                         .await
-                        .map_err(|error| match error {
-                            layer2_core::sandbox::agent_attachments::AttachmentError::Access(
-                                error,
-                            ) => access_error(error),
-                            _ => StatusCode::SERVICE_UNAVAILABLE.into(),
+                        .map_err(|error| {
+                            let access = match error {
+                                layer2_core::sandbox::agent_attachments::AttachmentError::Access(error) => {
+                                    Some(access_failure(error))
+                                }
+                                _ => None,
+                            };
+                            public_failure(relay_wrapped_access_failure(access))
                         })?;
                 }
-                Operation::Files(..) => unreachable!("file authorization takes its own path"),
             }
             Ok(())
         })

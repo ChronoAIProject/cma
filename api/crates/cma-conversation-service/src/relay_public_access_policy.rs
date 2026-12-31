@@ -1,6 +1,6 @@
 //! Public relay admission and refusal policy.
 
-use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
+use cma_types::resource_access::{AccessError, AccessPurpose, MembershipError, ResourceCapability};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -253,5 +253,62 @@ pub fn relay_read_failure(failure: RelayReadFailure) -> RelayPublicFailure {
         RelayReadFailure::Access(_) | RelayReadFailure::Other => {
             RelayPublicFailure::Status(HTTP_SERVICE_UNAVAILABLE)
         }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicNonFile {
+    PreferencesOrSettings,
+    Models,
+    Skills,
+    Recovery,
+    Attachment,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicAction {
+    Files(ResourceCapability, bool),
+    NonFile(RelayPublicNonFile),
+}
+
+// Rule — Keep the original file capability and mutation flag, or dispatch the original non-file authority action.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures relay_public_action_rule(&operation, &action)))]
+pub fn relay_public_action(operation: RelayPublicOperation) -> RelayPublicAction {
+    use RelayPublicOperation::*;
+
+    let action = match operation {
+        Preferences | Settings => RelayPublicNonFile::PreferencesOrSettings,
+        Models => RelayPublicNonFile::Models,
+        Skills => RelayPublicNonFile::Skills,
+        Recovery => RelayPublicNonFile::Recovery,
+        Attachment => RelayPublicNonFile::Attachment,
+        Files(capability, mutation) => return RelayPublicAction::Files(capability, mutation),
+    };
+    RelayPublicAction::NonFile(action)
+}
+
+// Rule — Only a verified principal with the required capability may enter mutation authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures relay_mutation_principal_rule(observed_permission, allowed)))]
+pub fn relay_mutation_principal(observed_permission: Option<bool>) -> bool {
+    matches!(observed_permission, Some(true))
+}
+
+// Rule — The original mutation timestamp is carried into authorization. Reads have no mutation timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(purpose => ensures relay_file_purpose_rule(&started_at, &purpose)))]
+pub fn relay_file_purpose<Time>(started_at: Option<Time>) -> AccessPurpose<Time> {
+    match started_at {
+        Some(started_at) => AccessPurpose::Mutation { started_at },
+        None => AccessPurpose::Read,
+    }
+}
+
+// Rule — A wrapped access failure keeps its original refusal. Other lower failures are unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_wrapped_access_failure_rule(&failure, &result)))]
+pub fn relay_wrapped_access_failure(failure: Option<RelayAccessFailure>) -> RelayPublicFailure {
+    match failure {
+        Some(failure) => relay_access_failure(failure),
+        None => RelayPublicFailure::Status(HTTP_SERVICE_UNAVAILABLE),
     }
 }

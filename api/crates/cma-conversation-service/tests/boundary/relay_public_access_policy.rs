@@ -1,11 +1,12 @@
 use cma_conversation_service::relay_public_access_policy::{
     relay_access_failure, relay_browser_match_order, relay_browser_matches,
-    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_refusal_code,
-    relay_public_route, relay_read_failure, RelayAccessFailure, RelayAccessStoreFailure,
-    RelayPublicEntryRefusal, RelayPublicFailure, RelayPublicOperation, RelayPublicRefusal,
-    RelayPublicRoute, RelayReadFailure,
+    relay_browser_query_key, relay_browser_read, relay_file_purpose, relay_mutation_principal,
+    relay_public_action, relay_public_entry, relay_public_refusal_code, relay_public_route,
+    relay_read_failure, relay_wrapped_access_failure, RelayAccessFailure, RelayAccessStoreFailure,
+    RelayPublicAction, RelayPublicEntryRefusal, RelayPublicFailure, RelayPublicNonFile,
+    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute, RelayReadFailure,
 };
-use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
+use cma_types::resource_access::{AccessError, AccessPurpose, MembershipError, ResourceCapability};
 
 #[test]
 fn preserves_the_literal_problem_code_for_each_status() {
@@ -183,6 +184,64 @@ fn keeps_nested_and_direct_read_errors_distinct() {
     );
     assert_eq!(
         relay_read_failure(RelayReadFailure::Other),
+        RelayPublicFailure::Status(503)
+    );
+}
+
+#[test]
+fn keeps_the_original_file_and_non_file_action() {
+    use RelayPublicOperation::*;
+    for (operation, action) in [
+        (Preferences, RelayPublicNonFile::PreferencesOrSettings),
+        (Settings, RelayPublicNonFile::PreferencesOrSettings),
+        (Models, RelayPublicNonFile::Models),
+        (Skills, RelayPublicNonFile::Skills),
+        (Recovery, RelayPublicNonFile::Recovery),
+        (Attachment, RelayPublicNonFile::Attachment),
+    ] {
+        assert_eq!(
+            relay_public_action(operation),
+            RelayPublicAction::NonFile(action)
+        );
+    }
+    for (capability, mutation) in [
+        (ResourceCapability::ViewFiles, false),
+        (ResourceCapability::OperateAgent, true),
+    ] {
+        assert_eq!(
+            relay_public_action(Files(capability, mutation)),
+            RelayPublicAction::Files(capability, mutation)
+        );
+    }
+}
+
+#[test]
+fn keeps_principal_and_mutation_time_boundaries() {
+    assert!(!relay_mutation_principal(None));
+    assert!(!relay_mutation_principal(Some(false)));
+    assert!(relay_mutation_principal(Some(true)));
+    assert!(matches!(
+        relay_file_purpose::<u64>(None),
+        AccessPurpose::Read
+    ));
+    assert!(matches!(
+        relay_file_purpose(Some(17)),
+        AccessPurpose::Mutation { started_at: 17 }
+    ));
+}
+
+#[test]
+fn keeps_wrapped_access_failure_and_default_distinct() {
+    assert_eq!(
+        relay_wrapped_access_failure(Some(RelayAccessFailure::Access(AccessError::Forbidden))),
+        RelayPublicFailure::Status(403)
+    );
+    assert_eq!(
+        relay_wrapped_access_failure(Some(RelayAccessFailure::AccountDeletionInProgress)),
+        RelayPublicFailure::AccountDeletionInProgress
+    );
+    assert_eq!(
+        relay_wrapped_access_failure(None),
         RelayPublicFailure::Status(503)
     );
 }

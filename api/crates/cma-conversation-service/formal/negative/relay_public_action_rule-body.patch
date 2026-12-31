@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -286,3 +286,3 @@
+         Attachment => RelayPublicNonFile::Attachment,
+-        Files(capability, mutation) => return RelayPublicAction::Files(capability, mutation),
++        Files(capability, _) => return RelayPublicAction::Files(capability, false),
+     };

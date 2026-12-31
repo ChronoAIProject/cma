@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -154,3 +154,3 @@
+         Some(source) => relay_access_failure_rule(source, result),
+-        None => *result == RelayPublicFailure::Status(503),
++        None => true,
+     }

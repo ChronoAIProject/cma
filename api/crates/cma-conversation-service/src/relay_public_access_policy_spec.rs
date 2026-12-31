@@ -122,4 +122,38 @@ pub open spec fn relay_read_failure_rule(failure: &RelayReadFailure, result: &Re
     }
 }
 
+
+pub open spec fn relay_public_action_rule(operation: &RelayPublicOperation, action: &RelayPublicAction) -> bool {
+    match action {
+        RelayPublicAction::Files(capability, mutation) => *operation == RelayPublicOperation::Files(*capability, *mutation),
+        RelayPublicAction::NonFile(non_file) => match non_file {
+            RelayPublicNonFile::PreferencesOrSettings => operation is Preferences || operation is Settings,
+            RelayPublicNonFile::Models => operation is Models,
+            RelayPublicNonFile::Skills => operation is Skills,
+            RelayPublicNonFile::Recovery => operation is Recovery,
+            RelayPublicNonFile::Attachment => operation is Attachment,
+        },
+    }
+}
+
+pub open spec fn relay_mutation_principal_rule(observed_permission: Option<bool>, allowed: bool) -> bool {
+    allowed <==> observed_permission == Some(true)
+}
+
+pub open spec fn relay_file_purpose_rule<Time>(started_at: &Option<Time>, purpose: &AccessPurpose<Time>) -> bool {
+    match purpose {
+        AccessPurpose::Read => started_at is None,
+        AccessPurpose::Mutation { started_at: original } => started_at == &Some(*original),
+    }
+}
+
+pub open spec fn relay_wrapped_access_failure_rule(
+    failure: &Option<RelayAccessFailure>, result: &RelayPublicFailure,
+) -> bool {
+    match failure {
+        Some(source) => relay_access_failure_rule(source, result),
+        None => *result == RelayPublicFailure::Status(503),
+    }
+}
+
 }

@@ -1,11 +1,12 @@
 use cma_conversation_service::relay_public_access_policy::{
     relay_access_failure, relay_browser_matches, relay_browser_query_key, relay_browser_read,
-    relay_public_entry, relay_public_refusal_code, relay_public_route, relay_public_route_is,
-    relay_read_failure, RelayAccessFailure, RelayAccessStoreFailure, RelayPublicEntryRefusal,
-    RelayPublicFailure, RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
-    RelayReadFailure,
+    relay_file_purpose, relay_mutation_principal, relay_public_action, relay_public_entry,
+    relay_public_refusal_code, relay_public_route, relay_public_route_is, relay_read_failure,
+    relay_wrapped_access_failure, RelayAccessFailure, RelayAccessStoreFailure, RelayPublicAction,
+    RelayPublicEntryRefusal, RelayPublicFailure, RelayPublicNonFile, RelayPublicOperation,
+    RelayPublicRefusal, RelayPublicRoute, RelayReadFailure,
 };
-use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
+use cma_types::resource_access::{AccessError, AccessPurpose, MembershipError, ResourceCapability};
 use vstd::prelude::*;
 
 verus! {
@@ -93,6 +94,33 @@ pub fn check_relay_read_failure() {
     let direct = relay_read_failure(RelayReadFailure::NotFound);
     let deleted = relay_read_failure(RelayReadFailure::Access(RelayAccessFailure::AccountDeletionInProgress));
     assert(access == RelayPublicFailure::Status(503) && direct == RelayPublicFailure::Status(404) && deleted == RelayPublicFailure::AccountDeletionInProgress); // checks relay_read_failure_rule with check_relay_read_failure in relay_public_access_policy::keeps_nested_and_direct_read_errors_distinct
+}
+
+
+pub fn check_relay_public_action(capability: ResourceCapability, mutation: bool) {
+    let file = relay_public_action(RelayPublicOperation::Files(capability, mutation));
+    let setting = relay_public_action(RelayPublicOperation::Settings);
+    let attachment = relay_public_action(RelayPublicOperation::Attachment);
+    assert(file == RelayPublicAction::Files(capability, mutation) && setting == RelayPublicAction::NonFile(RelayPublicNonFile::PreferencesOrSettings) && attachment == RelayPublicAction::NonFile(RelayPublicNonFile::Attachment)); // checks relay_public_action_rule with check_relay_public_action in relay_public_access_policy::keeps_the_original_file_and_non_file_action
+}
+
+pub fn check_relay_mutation_principal() {
+    let permitted = relay_mutation_principal(Some(true));
+    let refused = relay_mutation_principal(Some(false));
+    let absent = relay_mutation_principal(None);
+    assert(permitted && !refused && !absent); // checks relay_mutation_principal_rule with check_relay_mutation_principal in relay_public_access_policy::keeps_principal_and_mutation_time_boundaries
+}
+
+pub fn check_relay_file_purpose(time: u64) {
+    let mutation = relay_file_purpose(Some(time));
+    let read = relay_file_purpose::<u64>(None);
+    assert((mutation matches AccessPurpose::Mutation { started_at } && started_at == time) && read is Read); // checks relay_file_purpose_rule with check_relay_file_purpose in relay_public_access_policy::keeps_principal_and_mutation_time_boundaries
+}
+
+pub fn check_relay_wrapped_access_failure() {
+    let access = relay_wrapped_access_failure(Some(RelayAccessFailure::Access(AccessError::Forbidden)));
+    let unavailable = relay_wrapped_access_failure(None);
+    assert(access == RelayPublicFailure::Status(403) && unavailable == RelayPublicFailure::Status(503)); // checks relay_wrapped_access_failure_rule with check_relay_wrapped_access_failure in relay_public_access_policy::keeps_wrapped_access_failure_and_default_distinct
 }
 
 }
