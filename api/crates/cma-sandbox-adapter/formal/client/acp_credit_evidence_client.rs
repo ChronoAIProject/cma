@@ -135,11 +135,11 @@ pub fn check_gateway_credit_output(decision: Option<bool>) {
 
     let output = gateway_credit_output(decision);
     assert((output is Some) == (decision == Some(true)));
-    assert(output is Some ==> output->0.0@ == "insufficient_credits"@ && output->0.1@ == RECOVERY@);
+    assert(output is Some ==> (output->0).0@ == "insufficient_credits"@ && (output->0).1@ == RECOVERY@);
     let confirmed = gateway_credit_output(Some(true));
     let refused = gateway_credit_output(Some(false));
     let missing = gateway_credit_output(None);
-    assert(confirmed is Some && confirmed->0.0@ == "insufficient_credits"@ && confirmed->0.1@ == RECOVERY@); // checks gateway_credit_output_rule with acp_credit_evidence_client::check_gateway_credit_output in acp_credit_evidence::credit_recovery_uses_the_original_message_and_class
+    assert(confirmed is Some && (confirmed->0).0@ == "insufficient_credits"@ && (confirmed->0).1@ == RECOVERY@); // checks gateway_credit_output_rule with acp_credit_evidence_client::check_gateway_credit_output in acp_credit_evidence::credit_recovery_uses_the_original_message_and_class
     assert(refused is None && missing is None);
 }
 

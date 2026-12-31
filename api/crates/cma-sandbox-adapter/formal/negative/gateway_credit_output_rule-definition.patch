@@ -2,5 +2,5 @@
 +++ b/src/acp_credit_evidence_spec.rs
 @@ -85,3 +85,2 @@
      &&& (output is Some) == (decision == Some(true))
--    &&& (output is Some ==> output->0.0@ == "insufficient_credits"@)
-     &&& (output is Some ==> output->0.1@ == RECOVERY@)
+-    &&& (output is Some ==> (output->0).0@ == "insufficient_credits"@)
+     &&& (output is Some ==> (output->0).1@ == RECOVERY@)

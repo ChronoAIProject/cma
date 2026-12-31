@@ -83,8 +83,8 @@ pub open spec fn gateway_credit_output_rule(
     decision: Option<bool>, output: Option<(&str, &str)>,
 ) -> bool {
     &&& (output is Some) == (decision == Some(true))
-    &&& (output is Some ==> output->0.0@ == "insufficient_credits"@)
-    &&& (output is Some ==> output->0.1@ == RECOVERY@)
+    &&& (output is Some ==> (output->0).0@ == "insufficient_credits"@)
+    &&& (output is Some ==> (output->0).1@ == RECOVERY@)
 }
 
 }
