@@ -5,6 +5,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NOTIFICATION_ITEMS: &str = "notifications";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NOTIFICATION_COMMANDS: &str = "notification_commands";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NOTIFICATION_USER_STATE: &str = "notification_user_state";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NOTIFICATION_RECEIPTS: &str = "notification_receipts";
+
 /// Collection names and index fields shared by store construction and migrations.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct NotificationSchema {
@@ -22,8 +31,8 @@ pub struct NotificationSchema {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_schema_result(result)))]
 pub fn notification_schema() -> NotificationSchema {
     NotificationSchema {
-        items: "notifications",
-        commands: "notification_commands",
+        items: NOTIFICATION_ITEMS,
+        commands: NOTIFICATION_COMMANDS,
         expiry: ("expires_at", 1),
         expire_after_seconds: 0,
         inbox: [
@@ -51,8 +60,8 @@ pub struct NotificationStateSchema {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_state_schema_result(result)))]
 pub fn notification_state_schema() -> NotificationStateSchema {
     NotificationStateSchema {
-        read_state: "notification_user_state",
-        receipts: "notification_receipts",
+        read_state: NOTIFICATION_USER_STATE,
+        receipts: NOTIFICATION_RECEIPTS,
         receipt_identity: [
             ("recipient", 1),
             ("cause", 1),

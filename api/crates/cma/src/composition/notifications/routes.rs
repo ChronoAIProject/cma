@@ -1,5 +1,8 @@
 //! Mount the two notification route groups on the authenticated application.
 
+#[path = "copy.rs"]
+mod copy;
+
 use std::sync::Arc;
 
 use axum::{
@@ -28,6 +31,7 @@ use crate::store::{account_deletions, directory::MongoUserDirectoryStore};
 struct Authority {
     database: Database,
     directory: Arc<MongoUserDirectoryStore>,
+    model: Option<Arc<crate::store::MongoSandboxStore>>,
 }
 
 #[async_trait::async_trait]
@@ -78,6 +82,23 @@ impl InboxAuthority for Authority {
             .await
             .map(standing)
     }
+
+    // formal: core — Borrow the verified recipient and exact retained cause. | cma_notifications::triggers::plan_automatic_copy
+    async fn automatic_copy(
+        &self,
+        subject: &SubjectId,
+        kind: &str,
+        object: &str,
+        cause: &mongodb::bson::Bson,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<
+        Option<(String, Option<cma_notifications::service::NotificationLink>)>,
+    > {
+        let Some(model) = &self.model else {
+            return Ok(None);
+        };
+        copy::automatic(model, subject, kind, object, cause, session).await
+    }
 }
 
 // formal: no decision — Project each Account standing tag to its Notifications counterpart.
@@ -108,6 +129,8 @@ pub(in crate::composition) fn router(
     enabled: bool,
     database: &Database,
     directory: Arc<MongoUserDirectoryStore>,
+    model: Option<Arc<crate::store::MongoSandboxStore>>,
+    page_key: &[u8; 32],
 ) -> Router {
     if !enabled {
         return Router::new();
@@ -115,9 +138,14 @@ pub(in crate::composition) fn router(
     let authority = Arc::new(Authority {
         database: database.clone(),
         directory,
+        model,
     });
-    let inbox = inbox_router(Arc::new(MongoInbox::new(database, authority.clone())))
-        .layer(middleware::from_fn(attach_credential));
+    let inbox = inbox_router(Arc::new(MongoInbox::new(
+        database,
+        authority.clone(),
+        page_key,
+    )))
+    .layer(middleware::from_fn(attach_credential));
     let administration = admin_router(Arc::new(MongoNotifications::new(database, authority)));
     inbox.merge(administration)
 }
@@ -152,7 +180,7 @@ mod tests {
             (false, StatusCode::NOT_FOUND),
             (true, StatusCode::UNAUTHORIZED),
         ] {
-            let app = router(enabled, &database, users.clone());
+            let app = router(enabled, &database, users.clone(), None, &[3; 32]);
             for (method, path) in &routes {
                 let request = Request::builder()
                     .method(method.clone())

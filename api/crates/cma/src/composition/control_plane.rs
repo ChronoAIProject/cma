@@ -406,6 +406,10 @@ impl ControlPlaneComposition {
                 config.features.notifications_enabled,
                 &stores.runtime_switch_database(),
                 stores.users.clone(),
+                Some(stores.sandbox_model.clone()),
+                &config
+                    .auth_encryption_key
+                    .notification_page_key(&config.deployment_id),
             ))
             .merge(runtime_switch_routes);
         let resource_routes =
@@ -466,6 +470,13 @@ impl ControlPlaneComposition {
             relay.as_ref(),
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
+        let notification_order = (config.features.notifications_enabled
+            || config.features.automatic_notifications)
+            .then(|| {
+                cma_notifications::store::NotificationCommitOrder::new(
+                    &stores.runtime_switch_database(),
+                )
+            });
         Ok(Self {
             provider_verification: verification,
             creation_outcomes,
@@ -477,6 +488,7 @@ impl ControlPlaneComposition {
             account_erasure,
             guild_launch_ending,
             account_notices: account_notices.worker,
+            notification_order,
             guild_work,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),

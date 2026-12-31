@@ -196,6 +196,7 @@ mod managed_machine_origin;
 pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
+mod notification_reads;
 pub(crate) mod native_retirement_action;
 pub mod operation;
 mod operator_profiles;

@@ -4,6 +4,9 @@ use crate::store::{
     agent_observation, allocation_buckets, creation_outcomes, durability::majority_collection,
     migrations::usage_projections,
 };
+use cma_notifications::rules::{
+    NOTIFICATION_COMMANDS, NOTIFICATION_ITEMS, NOTIFICATION_RECEIPTS, NOTIFICATION_USER_STATE,
+};
 use mongodb::{
     bson::{doc, Document},
     error::ErrorKind,
@@ -24,13 +27,15 @@ pub(super) struct Receipt {
     pub guild_launch_uses_absent: bool,
     pub guild_launch_marks_absent: bool,
     pub account_notices_absent: bool,
+    pub notification_namespaces_absent: BTreeSet<&'static str>,
     pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
 impl Receipt {
     pub fn skips(&self, collection: &str) -> bool {
-        (super::resource_execution::managed(collection)
-            && !self.execution_namespaces.contains(collection))
+        self.notification_namespaces_absent.contains(collection)
+            || (super::resource_execution::managed(collection)
+                && !self.execution_namespaces.contains(collection))
             || (self.allocation_absent && collection == allocation_buckets::COLLECTION)
             || (self.observer_absent && collection == agent_observation::COLLECTION)
             || (self.creation_proofs_absent && collection == creation_outcomes::COLLECTION)
@@ -69,7 +74,19 @@ pub(super) async fn inspect(
     allocation_rollups_enabled: Option<bool>,
     agent_shared_observation: Option<bool>,
 ) -> Result<Receipt, Error> {
+    let mut notification_namespaces_absent = BTreeSet::new();
+    for collection in [
+        NOTIFICATION_ITEMS,
+        NOTIFICATION_COMMANDS,
+        NOTIFICATION_RECEIPTS,
+        NOTIFICATION_USER_STATE,
+    ] {
+        if absent(db, collection, Some(false)).await? {
+            notification_namespaces_absent.insert(collection);
+        }
+    }
     Ok(Receipt {
+        notification_namespaces_absent,
         allocation_absent: absent(
             db,
             allocation_buckets::COLLECTION,
