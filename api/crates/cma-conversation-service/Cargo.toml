@@ -1181,6 +1181,7 @@ items = [
     "media_continuations::attestation_policy::attestation_action",
     "media_continuations::attestation_policy::gateway_origin_is_allowed",
     "media_continuations::attestation_policy::parent_binding_matches",
+    "media_continuations::attestation_policy::exact_media_binding_grant",
     "media_continuations::attestation_policy::parent_lookup_allowed",
     "media_continuations::MediaCaller",
     "media_continuations::MediaCaller::context",

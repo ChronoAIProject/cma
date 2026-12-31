@@ -2850,3 +2850,17 @@ fn retained_activity_digest_keeps_the_original_canonical_bytes() {
         assert_eq!(activity_digest(value), sha256(canonical.as_bytes()), "{raw}");
     }
 }
+
+#[test]
+fn media_parent_requires_the_exact_current_binding_grant() {
+    use cma_conversation_service::media_continuations::attestation_policy::exact_media_binding_grant;
+
+    let proof = "proof".to_owned();
+    let granted = exact_media_binding_grant("binding-7", Some(("binding-7", &proof))).unwrap();
+    assert!(std::ptr::eq(granted, &proof));
+    assert_eq!(
+        exact_media_binding_grant("binding-7", Some(("binding-8", &proof))),
+        None,
+    );
+    assert_eq!(exact_media_binding_grant::<String>("binding-7", None), None);
+}

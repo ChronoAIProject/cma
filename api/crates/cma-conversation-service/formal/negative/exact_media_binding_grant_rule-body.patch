@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -30,2 +30,2 @@
+-        Some((granted_id, proof)) if parent_binding_matches(requested, granted_id) => Some(proof),
++        Some((_, proof)) => Some(proof),
+         _ => None,

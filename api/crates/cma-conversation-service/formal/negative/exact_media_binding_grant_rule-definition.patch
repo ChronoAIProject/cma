@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -20,2 +20,2 @@
+-        None => proof is None,
++        None => true,
+         Some((id, original)) => {
