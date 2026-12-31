@@ -14,9 +14,7 @@ use cma_operation_runner::receiver::{
     ReceiverTargetIdentity,
 };
 use layer2_core::{
-    sandbox::{
-        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox,
-    },
+    sandbox::{RetainedReopenReceipt, RuntimeBinding, Sandbox},
     DeterministicKeyTree,
 };
 use layer3_adapter::{
