@@ -10,7 +10,8 @@ use mongodb::{
 
 use super::{
     claim_query_rules::{
-        lane_join, queue_query, ClaimRelation, LaneJoin, QueueQuery, RelatedQuery,
+        lane_join, optional_record, queue_query, required_record, ClaimRelation, JoinedRecord,
+        JoinedRefusal, LaneJoin, QueueQuery, RelatedQuery,
     },
     lane_records, records, ApplyError,
 };
