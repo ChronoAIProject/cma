@@ -1,0 +1,9 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -63,4 +63,4 @@
+         && (exists|i: int| 0 <= i < devices.len() && #[trigger] devices[i] == device);
+-    &&& (plan is SubtreeAlias <==> alias)
+-    &&& (plan is InspectOutput <==> !alias && device == output)
++    &&& (plan is SubtreeAlias <==> alias && device != output)
++    &&& (plan is InspectOutput <==> device == output)
+     &&& (plan is Ignore <==> !alias && device != output)

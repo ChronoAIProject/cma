@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn mount_id_mask_rule(observed: u32, requested: u32, supported: bool) -> bool {
+-    supported <==> (observed & requested) > 0
++    supported <==> observed > 0
+ }

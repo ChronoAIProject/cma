@@ -1934,6 +1934,8 @@ mod ledger_import_budget;
 mod ledger_import_inventory;
 #[path = "boundary/ledger_import_isolation.rs"]
 mod ledger_import_isolation;
+#[path = "boundary/ledger_import_mounts.rs"]
+mod ledger_import_mounts;
 
 #[path = "boundary/ledger_import_io.rs"]
 mod ledger_import_io;

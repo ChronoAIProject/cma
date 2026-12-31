@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -165,3 +165,3 @@
+             if devices[index] == device {
+-                return MountLine::SubtreeAlias;
++                return MountLine::InspectOutput;
+             }

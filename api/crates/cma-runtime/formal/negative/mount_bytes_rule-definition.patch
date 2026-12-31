@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn mount_bytes_rule(bytes: usize, allowed: bool) -> bool {
+-    allowed <==> bytes <= 1_048_576
++    allowed <==> bytes < 1_048_576
+ }

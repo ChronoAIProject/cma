@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -93,3 +93,3 @@
+ pub fn mount_can_observe(attempt: usize) -> bool {
+-    attempt < 3
++    attempt <= 3
+ }

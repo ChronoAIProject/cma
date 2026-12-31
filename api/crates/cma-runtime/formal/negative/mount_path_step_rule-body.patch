@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -237,3 +237,3 @@
+     match mount_escape(digits) {
+-        Some(byte) => Some((byte, 4)),
++        Some(byte) => Some((byte, 3)),
+         None => None,

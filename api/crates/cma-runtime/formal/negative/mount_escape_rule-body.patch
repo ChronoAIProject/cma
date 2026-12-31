@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -210,3 +210,3 @@
+         (b'0', b'1', b'1') => Some(b'\t'),
+-        (b'0', b'1', b'2') => Some(b'\n'),
++        (b'0', b'1', b'2') => Some(b'\t'),
+         (b'1', b'3', b'4') => Some(b'\\'),

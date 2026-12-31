@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -125,3 +125,3 @@
+ pub fn mount_byte_probe() -> u64 {
+-    1024 * 1024 + 1
++    1024 * 1024
+ }

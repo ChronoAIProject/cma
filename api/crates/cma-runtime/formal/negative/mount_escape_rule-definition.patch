@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -84,3 +84,3 @@
+     &&& (decoded == Some(9u8) <==> mount_octal_byte(digits, 9))
+-    &&& (decoded == Some(10u8) <==> mount_octal_byte(digits, 10))
++    &&& (decoded == Some(10u8) <==> false)
+     &&& (decoded == Some(92u8) <==> mount_octal_byte(digits, 92))

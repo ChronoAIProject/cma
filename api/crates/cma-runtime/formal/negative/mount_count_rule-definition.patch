@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn mount_count_rule(lines: usize, allowed: bool) -> bool {
+-    allowed <==> lines <= 4096
++    allowed <==> lines < 4096
+ }

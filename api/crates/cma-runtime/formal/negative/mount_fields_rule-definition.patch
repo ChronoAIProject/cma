@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn mount_fields_rule(fields: usize, present: bool) -> bool {
+-    present <==> fields == 6
++    present <==> fields >= 5
+ }

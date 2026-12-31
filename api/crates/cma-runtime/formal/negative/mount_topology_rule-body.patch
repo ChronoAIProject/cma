@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -77,3 +77,3 @@
+         if before.ancestors[index] != after.ancestors[index] {
+-            return false;
++            return true;
+         }

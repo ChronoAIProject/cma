@@ -1,0 +1,8 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -182,2 +182,5 @@
+ pub fn mount_nested_in_root(ancestors: &[(u64, u64)], root: (u64, u64)) -> bool {
++    if !ancestors.is_empty() && ancestors[0] == root {
++        return true;
++    }
+     let mut index = 1;

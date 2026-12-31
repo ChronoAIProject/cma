@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    found <==> exists|i: int| 1 <= i < ancestors.len() && #[trigger] ancestors[i] == root
++    found <==> exists|i: int| 0 <= i < ancestors.len() && #[trigger] ancestors[i] == root
+ }

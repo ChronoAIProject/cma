@@ -1,0 +1,8 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -29,4 +29,3 @@
+         &&& before.root_mounts@ == after.root_mounts@
+-        &&& before.ancestors@ == after.ancestors@
+-    }
++        }
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -109,3 +109,3 @@
+ pub fn mount_count_allowed(lines: usize) -> bool {
+-    lines <= 4096
++    lines < 4096
+ }

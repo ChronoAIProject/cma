@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -141,3 +141,3 @@
+ pub fn mount_id_supported(observed: u32, requested: u32) -> bool {
+-    observed & requested != 0
++    observed != 0
+ }

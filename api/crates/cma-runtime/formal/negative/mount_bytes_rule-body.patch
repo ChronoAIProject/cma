@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -133,3 +133,3 @@
+ pub fn mount_bytes_allowed(bytes: usize) -> bool {
+-    bytes <= 1024 * 1024
++    bytes < 1024 * 1024
+ }

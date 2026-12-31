@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn mount_probe_rule(probe: u64) -> bool {
+-    probe as int == 1 + 1_048_576
++    probe as int == 1_048_576
+ }

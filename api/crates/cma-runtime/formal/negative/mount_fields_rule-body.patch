@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts.rs
++++ b/src/ledger_import_mounts.rs
+@@ -117,3 +117,3 @@
+ pub fn mount_fields_present(fields: usize) -> bool {
+-    fields == 6
++    fields >= 5
+ }

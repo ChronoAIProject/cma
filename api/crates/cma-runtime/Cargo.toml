@@ -203,6 +203,34 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Require exact, stable mount topology and bound the number of migration isolation attempts."
+items = [
+    "ledger_import_mounts",
+    "ledger_import_mounts::MountTopology",
+    "ledger_import_mounts::MountTopology::text",
+    "ledger_import_mounts::MountTopology::output_mount",
+    "ledger_import_mounts::MountTopology::root_mounts",
+    "ledger_import_mounts::MountTopology::ancestors",
+    "ledger_import_mounts::mount_root_view_separate",
+    "ledger_import_mounts::mount_topology_matches",
+    "ledger_import_mounts::mount_can_observe",
+    "ledger_import_mounts::MountLine",
+    "ledger_import_mounts::MountLine::SubtreeAlias",
+    "ledger_import_mounts::MountLine::Ignore",
+    "ledger_import_mounts::MountLine::InspectOutput",
+    "ledger_import_mounts::mount_count_allowed",
+    "ledger_import_mounts::mount_fields_present",
+    "ledger_import_mounts::mount_byte_probe",
+    "ledger_import_mounts::mount_bytes_allowed",
+    "ledger_import_mounts::mount_id_supported",
+    "ledger_import_mounts::mount_line",
+    "ledger_import_mounts::mount_nested_in_root",
+    "ledger_import_mounts::mount_escape",
+    "ledger_import_mounts::mount_path_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Account for migration inventory reads and metadata against the original limits."
 items = [
     "ledger_import_budget",

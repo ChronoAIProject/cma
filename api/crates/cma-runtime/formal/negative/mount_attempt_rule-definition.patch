@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn mount_attempt_rule(attempt: usize, allowed: bool) -> bool {
+-    allowed <==> attempt <= 2
++    allowed <==> attempt <= 3
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_mounts_spec.rs
++++ b/src/ledger_import_mounts_spec.rs
+@@ -98,3 +98,3 @@
+     ))
+-    &&& (step.is_some() && !ordinary ==> escape && step.unwrap().1 == 4)
++    &&& (step.is_some() && !ordinary ==> escape && step.unwrap().1 == 3)
+ }
