@@ -20,7 +20,7 @@ use mongodb::options::ReadConcern;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
 use cma_core_store::agent_stop_evidence as stop_evidence;
-pub(in crate::store) use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
+use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 
 /// The acknowledgement keeps the receipt type of the runtime owner.
 pub(crate) type OwnerStopAcknowledgement =
@@ -197,7 +197,7 @@ impl MongoSandboxStore {
     }
 }
 
-pub(in crate::store) fn read_stop_evidence(
+fn read_stop_evidence(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {

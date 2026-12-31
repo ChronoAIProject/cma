@@ -13,8 +13,7 @@ use mongodb::bson::Document;
 
 mod owner_stop;
 pub(super) use owner_stop::{
-    observe_owner_stop_receipt, read_owner_stop_acknowledgement, read_stop_evidence, restart_parts,
-    stop_parts, OWNER_STOP_ACKNOWLEDGEMENT,
+    observe_owner_stop_receipt, read_owner_stop_acknowledgement, restart_parts, stop_parts,
 };
 
 pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
