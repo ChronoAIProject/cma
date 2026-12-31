@@ -209,3 +209,34 @@ fn answer_context_requires_order_and_signed_storage_bounds() {
         );
     }
 }
+
+#[test]
+fn stored_answer_sequence_preserves_canonical_unsigned_decimal() {
+    use cma_sandbox_domain::answer_context::parse_answer_sequence;
+
+    for text in [
+        "0",
+        "12",
+        "18446744073709551615",
+        "18446744073709551616",
+        "184467440737095516150",
+        "",
+        "00",
+        "012",
+        "+12",
+        "-1",
+        "12 ",
+        " 12",
+        "1_2",
+        "１",
+    ] {
+        let original = text
+            .parse::<u64>()
+            .ok()
+            .filter(|value| value.to_string() == text);
+        assert_eq!(parse_answer_sequence(text), original, "{text:?}");
+    }
+    for value in (0..=1000).chain([i64::MAX as u64, u64::MAX - 1, u64::MAX]) {
+        assert_eq!(parse_answer_sequence(&value.to_string()), Some(value));
+    }
+}
