@@ -1097,8 +1097,8 @@ pub fn check_snapshot_share_plan() {
     let workspace_shares = snapshot_share_plan(&workspace, false);
     let worktree_shares = snapshot_share_plan(&worktree, true);
     assert(agent_shares.limit == 129 && sandbox_shares.limit == 129 && workspace_shares.limit == 129 && worktree_shares.limit == 129); // checks snapshot_share_plan_result with check_snapshot_share_plan in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
-    assert(agent_shares.scope is JoinedSandboxAndAgent && agent_shares.scope->JoinedSandboxAndAgent_0@ == "agt_review"@);
-    assert(sandbox_shares.scope is DirectSandbox && sandbox_shares.scope->DirectSandbox_0@ == "sbx_review"@);
+    assert(agent_shares.scope matches SnapshotShareScope::JoinedSandboxAndAgent(id) && id@ == "agt_review"@);
+    assert(sandbox_shares.scope matches SnapshotShareScope::DirectSandbox(id) && id@ == "sbx_review"@);
     assert(workspace_shares.scope is JoinedSandbox && worktree_shares.scope is JoinedSandbox);
 }
 

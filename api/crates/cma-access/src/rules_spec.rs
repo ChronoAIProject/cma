@@ -652,9 +652,9 @@ pub open spec fn snapshot_share_plan_result(target: &ResourceTarget, out: Snapsh
     &&& out.limit == 129
     &&& match target {
         ResourceTarget::Sandbox { sandbox_id } =>
-            out.scope is DirectSandbox && out.scope->DirectSandbox_0@ == sandbox_id.0@,
+            out.scope matches SnapshotShareScope::DirectSandbox(id) && id@ == sandbox_id.0@,
         ResourceTarget::Agent { agent_id } =>
-            out.scope is JoinedSandboxAndAgent && out.scope->JoinedSandboxAndAgent_0@ == agent_id.0@,
+            out.scope matches SnapshotShareScope::JoinedSandboxAndAgent(id) && id@ == agent_id.0@,
         ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => out.scope is JoinedSandbox,
     }
 }
