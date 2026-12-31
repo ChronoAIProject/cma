@@ -1,7 +1,7 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    legacy_claim_visible, legacy_creation_sandbox, legacy_receipt_bytes,
-    requested_identifier_matches, RetainedCreationOrigin, RetainedReceipt,
+    has_no_existing_target, legacy_claim_visible, legacy_creation_sandbox, legacy_origin_absence,
+    legacy_receipt_bytes, requested_identifier_matches, RetainedCreationOrigin, RetainedReceipt,
     MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
@@ -200,10 +200,10 @@ impl CreationOutcomes {
             .get_document("input")
             .and_then(|value| value.get_document("request"))
             .map_err(unavailable)?;
-        if ["sandbox_id", "workspace_id"]
-            .iter()
-            .any(|key| !matches!(request.get(*key), None | Some(Bson::Null)))
-        {
+        if !has_no_existing_target(
+            !matches!(request.get("sandbox_id"), None | Some(Bson::Null)),
+            !matches!(request.get("workspace_id"), None | Some(Bson::Null)),
+        ) {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
         }
         let origin = snapshot.collection::<Document>("sandboxes")
@@ -234,14 +234,16 @@ impl CreationOutcomes {
                 Some(operation_id.to_owned()),
             ));
         }
-        if row.get_str("sandbox_id").is_ok() {
-            return Ok(unknown(UnknownReason::RecoveryRequired));
-        }
-        match row.get_str("status").map_err(unavailable)? {
-            "queued" | "running" | "ready" | "waiting_for_connection" => Ok(Outcome::InProgress {
+        let live = legacy_origin_absence(row.get_str("sandbox_id").ok(), || {
+            row.get_str("status").ok()
+        })
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if live {
+            Ok(Outcome::InProgress {
                 operation_id: Some(operation_id.to_owned()),
-            }),
-            _ => Ok(unknown(UnknownReason::RecoveryRequired)),
+            })
+        } else {
+            Ok(unknown(UnknownReason::RecoveryRequired))
         }
     }
 }

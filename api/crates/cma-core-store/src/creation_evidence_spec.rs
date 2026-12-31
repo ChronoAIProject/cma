@@ -101,4 +101,27 @@ pub open spec fn creation_legacy_claim_visible(
     }
 }
 
+pub open spec fn creation_has_no_existing_target(
+    sandbox_target: bool, workspace_target: bool, allowed: bool,
+) -> bool {
+    !allowed == (sandbox_target || workspace_target)
+}
+
+#[verifier::prophetic]
+pub open spec fn creation_legacy_absence<'a, F: FnOnce() -> Option<&'a str>>(
+    saved_sandbox: Option<&str>, status: F, result: Option<bool>,
+) -> bool {
+    if saved_sandbox.is_some() {
+        result == Some(false)
+    } else {
+        exists |observed: Option<&'a str>| #[trigger] status.ensures((), observed)
+            && match observed {
+                None => result is None,
+                Some(value) => result == Some(
+                    Set::empty().insert("queued"@).insert("running"@).insert("ready"@)
+                        .insert("waiting_for_connection"@).contains(value@)),
+            }
+    }
+}
+
 }

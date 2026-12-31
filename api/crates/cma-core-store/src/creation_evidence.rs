@@ -214,3 +214,27 @@ pub fn legacy_claim_visible(
         None
     }
 }
+
+/// A retained lifecycle operation can prove a new Sandbox only without an existing target.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures creation_has_no_existing_target(sandbox_target, workspace_target, allowed)))]
+pub fn has_no_existing_target(sandbox_target: bool, workspace_target: bool) -> bool {
+    !sandbox_target && !workspace_target
+}
+
+/// A missing origin can be in progress only without a saved Sandbox and with a live status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires saved_sandbox.is_none() ==> status.requires(()),
+    ensures creation_legacy_absence(saved_sandbox, status, result)
+))]
+pub fn legacy_origin_absence<'a>(
+    saved_sandbox: Option<&str>,
+    status: impl FnOnce() -> Option<&'a str>,
+) -> Option<bool> {
+    if saved_sandbox.is_some() {
+        return Some(false);
+    }
+    Some(matches!(
+        linked_pending(status()?),
+        PendingEvidence::InProgress
+    ))
+}

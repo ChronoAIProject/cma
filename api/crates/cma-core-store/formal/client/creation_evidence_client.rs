@@ -165,4 +165,37 @@ pub fn check_creation_legacy_claim_visible(expired: Option<bool>, retained: Opti
     assert(exact); // checks creation_legacy_claim_visible with creation_evidence_client::check_creation_legacy_claim_visible in strand_c::creation_claim_read_respects_expiry_and_binary_retention
 }
 
+pub fn check_creation_has_no_existing_target(sandbox: bool, workspace: bool) {
+    let both_absent = has_no_existing_target(false, false);
+    let sandbox_only = has_no_existing_target(true, false);
+    let workspace_only = has_no_existing_target(false, true);
+    let actual = has_no_existing_target(sandbox, workspace);
+    assert(both_absent && !sandbox_only && !workspace_only && actual == (!sandbox && !workspace)); // checks creation_has_no_existing_target with creation_evidence_client::check_creation_has_no_existing_target in strand_c::retained_creation_requires_absent_targets
+}
+
+pub fn check_creation_legacy_absence(status: &str) {
+    proof {
+        reveal_strlit("queued");
+        reveal_strlit("running");
+        reveal_strlit("ready");
+        reveal_strlit("waiting_for_connection");
+        reveal_strlit("failed");
+    }
+    let saved = legacy_origin_absence(Some("sbx_a"),
+        || -> Option<&str> requires false, { None });
+    let ready = legacy_origin_absence(None,
+        || -> (output: Option<&str>) ensures output == Some("ready"), { Some("ready") });
+    let failed = legacy_origin_absence(None,
+        || -> (output: Option<&str>) ensures output == Some("failed"), { Some("failed") });
+    let unreadable = legacy_origin_absence(None,
+        || -> (output: Option<&str>) ensures output is None, { None });
+    let actual = legacy_origin_absence(None,
+        || -> (output: Option<&str>) ensures output == Some(status), { Some(status) });
+    let ghost live = status@ == "queued"@ || status@ == "running"@ || status@ == "ready"@
+        || status@ == "waiting_for_connection"@;
+    let ghost exact = saved == Some(false) && ready == Some(true) && failed == Some(false)
+        && unreadable is None && actual == Some(live);
+    assert(exact); // checks creation_legacy_absence with creation_evidence_client::check_creation_legacy_absence in strand_c::retained_creation_absence_preserves_live_or_recovery
+}
+
 }

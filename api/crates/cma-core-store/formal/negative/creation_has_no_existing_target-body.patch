@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -220,3 +220,3 @@
+ pub fn has_no_existing_target(sandbox_target: bool, workspace_target: bool) -> bool {
+-    !sandbox_target && !workspace_target
++    !sandbox_target || !workspace_target
+ }

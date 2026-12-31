@@ -304,3 +304,30 @@ fn creation_claim_read_respects_expiry_and_binary_retention() {
         None
     );
 }
+
+#[test]
+fn retained_creation_requires_absent_targets() {
+    use cma_core_store::creation_evidence::has_no_existing_target;
+
+    assert!(has_no_existing_target(false, false));
+    assert!(!has_no_existing_target(true, false));
+    assert!(!has_no_existing_target(false, true));
+    assert!(!has_no_existing_target(true, true));
+}
+
+#[test]
+fn retained_creation_absence_preserves_live_or_recovery() {
+    use cma_core_store::creation_evidence::legacy_origin_absence;
+
+    assert_eq!(
+        legacy_origin_absence(Some("sbx_a"), || panic!("saved Sandbox reads status")),
+        Some(false)
+    );
+    assert_eq!(legacy_origin_absence(None, || None), None);
+    for status in ["queued", "running", "ready", "waiting_for_connection"] {
+        assert_eq!(legacy_origin_absence(None, || Some(status)), Some(true));
+    }
+    for status in ["failed", "settled", "Ready", ""] {
+        assert_eq!(legacy_origin_absence(None, || Some(status)), Some(false));
+    }
+}
