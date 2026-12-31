@@ -775,3 +775,50 @@ pub fn header_rewrite<T>(value: Option<T>) -> HeaderRewrite<T> {
         None => HeaderRewrite::Remove,
     }
 }
+
+/// Accept an exact size only within the cap, or clip an advisory upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_limit_rule(exact, upper, cap, result)))]
+pub fn response_limit(exact: Option<usize>, upper: Option<u64>, cap: usize) -> Option<usize> {
+    match exact {
+        Some(bytes) if bytes > cap => None,
+        Some(bytes) => Some(bytes),
+        None => Some(upper.unwrap_or(u64::MAX).min(cap as u64) as usize),
+    }
+}
+
+/// Count the additional permits required at the specified byte granularity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_permits_rule(size, unit, held, result)))]
+pub fn response_permits(size: usize, unit: usize, held: usize) -> Option<usize> {
+    if unit == 0 {
+        return None;
+    }
+    if size == 0 {
+        return Some(0);
+    }
+    let base = size - 1;
+    let full = base / unit;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let base = base as int;
+        let unit = unit as int;
+        let full = full as int;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(base, unit);
+        assert(full * unit <= base < (full + 1) * unit) by (nonlinear_arith)
+            requires base == unit * full + base % unit, 0 <= base % unit < unit,
+        {}
+        assert(full <= base) by (nonlinear_arith)
+            requires unit > 0, full >= 0, full * unit <= base,
+        {}
+    }
+    let additional = (full + 1).saturating_sub(held);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let credits = held as int + additional as int;
+        let divisor = unit as int;
+        let rounded = full as int + 1;
+        assert(size as int <= credits * divisor) by (nonlinear_arith)
+            requires divisor > 0, credits >= rounded, size as int <= rounded * divisor,
+        {}
+    }
+    Some(additional)
+}

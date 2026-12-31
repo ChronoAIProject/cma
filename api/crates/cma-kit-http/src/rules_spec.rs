@@ -438,4 +438,29 @@ pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<
     &&& (value is Some) ==> result == HeaderRewrite::Replace(value->Some_0)
 }
 
+pub open spec fn response_limit_rule(exact: Option<usize>, upper: Option<u64>, cap: usize, result: Option<usize>) -> bool {
+    &&& (result is None) <==> (exact is Some && exact->Some_0 > cap)
+    &&& (result is Some) ==> {
+        let bytes = result->Some_0;
+        &&& bytes <= cap
+        &&& (exact is Some) ==> bytes == exact->Some_0
+        &&& (exact is None && upper is Some) ==> {
+            &&& bytes as int <= upper->Some_0 as int
+            &&& bytes == cap || bytes as int == upper->Some_0 as int
+        }
+        &&& (exact is None && upper is None) ==> bytes == cap
+    }
+}
+
+pub open spec fn response_permits_rule(size: usize, unit: usize, held: usize, result: Option<usize>) -> bool {
+    &&& (result is None) <==> (unit == 0)
+    &&& (result is Some) ==> {
+        let additional = result->Some_0 as int;
+        let total = held as int + additional;
+        &&& size == 0 ==> additional == 0
+        &&& size > 0 ==> size as int <= total * unit as int
+        &&& additional > 0 ==> (total - 1) * (unit as int) < size as int
+    }
+}
+
 }

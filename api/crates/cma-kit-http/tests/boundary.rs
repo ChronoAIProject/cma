@@ -22,6 +22,25 @@ use cma_kit_http::{
 use tokio::sync::{watch, Semaphore};
 
 #[test]
+fn response_budget_checks_exact_lengths_and_rounds_permits_up() {
+    use cma_kit_http::retained::{response_limit, response_permits};
+
+    assert_eq!(response_limit(Some(64), Some(1), 64), Some(64));
+    assert_eq!(response_limit(Some(65), Some(1), 64), None);
+    assert_eq!(response_limit(None, Some(65), 64), Some(64));
+    assert_eq!(response_limit(None, Some(u64::MAX), 64), Some(64));
+    assert_eq!(response_limit(None, Some(21), 64), Some(21));
+    assert_eq!(response_limit(None, None, 64), Some(64));
+
+    assert_eq!(response_permits(0, 64, 1), Some(0));
+    assert_eq!(response_permits(64, 64, 1), Some(0));
+    assert_eq!(response_permits(65, 64, 1), Some(1));
+    assert_eq!(response_permits(129, 64, 1), Some(2));
+    assert_eq!(response_permits(65, 1, 64), Some(1));
+    assert_eq!(response_permits(65, 0, 1), None);
+}
+
+#[test]
 fn header_rewrite_clears_duplicates_before_inserting_the_replacement() {
     use axum::http::{HeaderMap, HeaderName, HeaderValue};
     use cma_kit_http::headers::rewrite_header;

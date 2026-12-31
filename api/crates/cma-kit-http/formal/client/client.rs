@@ -841,4 +841,20 @@ pub fn check_header_rewrite_rule(value: u64) {
     assert(removed is Remove && replaced == HeaderRewrite::Replace(value) && literal == HeaderRewrite::Replace(17)); // checks header_rewrite_rule with check_header_rewrite_rule in header_rewrite_clears_duplicates_before_inserting_the_replacement
 }
 
+pub fn check_response_limit_rule(hint: u64) {
+    let declared = response_limit(Some(64), Some(hint), 64);
+    let too_large = response_limit(Some(65), Some(1), 64);
+    let advisory = response_limit(None, Some(hint), 64);
+    let unknown = response_limit(None, None, 64);
+    assert(declared == Some(64) && too_large is None && advisory is Some && advisory->Some_0 as int <= hint as int && advisory->Some_0 <= 64 && unknown == Some(64)); // checks response_limit_rule with check_response_limit_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
+pub fn check_response_permits_rule(size: usize) {
+    let byte_units = response_permits(size, 1, 0);
+    let exact = response_permits(64, 64, 1);
+    let rounds = response_permits(65, 64, 1);
+    let invalid = response_permits(65, 0, 1);
+    assert(byte_units == Some(size) && exact == Some(0) && rounds == Some(1) && invalid is None); // checks response_permits_rule with check_response_permits_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
 }

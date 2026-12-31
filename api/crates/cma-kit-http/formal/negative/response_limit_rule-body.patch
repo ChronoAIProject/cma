@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -782,3 +782,3 @@
+     match exact {
+-        Some(bytes) if bytes > cap => None,
++        Some(bytes) if bytes > cap => Some(cap),
+         Some(bytes) => Some(bytes),
