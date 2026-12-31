@@ -1145,6 +1145,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
     }
 }
 
+// formal: blocked — The metrics and tracing macros are library effects. Publish one count only for a retry with a class. | fenced_timeout::driver::native_retry_counts_only_a_classified_retry
 pub fn native_retry_published(class: Option<&'static str>) {
     if let Some(class) = class {
         metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
@@ -1159,6 +1160,7 @@ pub fn native_retry_published(class: Option<&'static str>) {
 /// Build a child future in this synchronous frame and box it. The awaiting
 /// async frame then holds only the box; constructing the child inline would
 /// keep its by-value construction temporaries in that frame while it polls.
+// formal: no decision — Build the supplied future and box it.
 pub fn constructed<F: Future>(child: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(child())
 }
