@@ -66,7 +66,7 @@ pub(super) fn cancel_wake(
 }
 
 pub(super) fn commands(
-    dependencies: crate::commands::ProductionCommandDependencies,
+    dependencies: cma_conversation_service::ProductionCommandDependencies<crate::store::MongoSandboxStore>,
     holder: String,
     ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     reconcile_pacing: bool,

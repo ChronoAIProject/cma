@@ -3,24 +3,30 @@ use std::sync::Arc;
 
 use layer2_core::{
     resource_access::ResourceAccessService,
-    sandbox::{agent_io::AgentCommandAuthorizer, AgentContextService, AgentOperationService},
+    sandbox::{
+        agent_io::{AgentCommandAuthorizer, AgentCommandStore, CommandSourceGuard},
+        AgentContextService, AgentOperationService,
+    },
 };
 
-use cma_conversation_service::ResourceCommandExecution;
+use crate::ResourceCommandExecution;
 
-pub(crate) struct ProductionCommandDependencies {
-    pub source_guard: Option<Arc<dyn layer2_core::sandbox::agent_io::CommandSourceGuard>>,
+/// Dependencies supplied by the application before enabling command pickup.
+/// Keep the concrete store type until the scheduler has borrowed its own handle.
+pub struct ProductionCommandDependencies<Store> {
+    pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
     pub access: Arc<ResourceAccessService>,
-    pub store: Arc<crate::store::MongoSandboxStore>,
+    pub store: Arc<Store>,
     pub operations: Arc<AgentOperationService>,
     pub context: Arc<AgentContextService>,
 }
 
-impl ProductionCommandDependencies {
+impl<Store: AgentCommandStore + 'static> ProductionCommandDependencies<Store> {
     /// Every production worker can drain and reconcile accepted controls. Stage
     /// and platform gates apply only when a held control is released.
-    pub(crate) fn execution(self) -> Arc<ResourceCommandExecution> {
+    // formal: no decision — Transfer each dependency unchanged and erase only the store implementation type.
+    pub fn execution(self) -> Arc<ResourceCommandExecution> {
         Arc::new(ResourceCommandExecution {
             source_guard: self.source_guard,
             authority: self.authority,

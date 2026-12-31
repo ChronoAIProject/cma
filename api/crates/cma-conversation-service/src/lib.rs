@@ -10,6 +10,7 @@ pub mod execution_policy;
 pub mod failure_policy;
 pub mod media_continuations;
 mod preparation;
+mod production;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;
@@ -18,6 +19,7 @@ mod trigger_execution;
 #[doc(hidden)]
 pub use command_entry::{command_entry, CommandEntry};
 pub use execution::ResourceCommandExecution;
+pub use production::ProductionCommandDependencies;
 pub use reconcile_retry::{
     confirmed_fold_is_fresh, retry_after_invalidation, successful_fold_plan,
     RetryAfterInvalidation, SuccessfulFoldPlan, MAX_DEFERRED,
