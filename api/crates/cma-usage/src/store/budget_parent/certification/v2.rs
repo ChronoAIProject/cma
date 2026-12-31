@@ -1,13 +1,18 @@
 //! Reader for the main-execution certification lifecycle.
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::budget::stored_terminal::{
+    pending_terminal, require_present_debit, v2_awaiting_booking, v2_conflict_budget, v2_enrolled,
+    v2_parent,
+};
+
 use super::{
-    applied, conflict, pending, uncertified, valid_id, OriginalDebit, Receipt, TurnRecord, Version,
+    applied, check_conservative_booking, conflict, OriginalDebit, Receipt, TurnRecord, Version,
 };
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::store::budget) struct CertificationV2 {
+pub struct CertificationV2 {
     version: Version<2>,
     cohort: String,
     scope: Scope,
@@ -46,37 +51,31 @@ enum Outcome {
     },
 }
 
+// formal: core — The Serde deserializer decodes a present debit field and supplies its exact result. | budget::stored_terminal::require_present_debit
 fn present_debit<'de, D>(deserializer: D) -> Result<Option<OriginalDebit>, D::Error>
 where
     D: Deserializer<'de>,
 {
     // Absence identifies a conflict before settlement. A stored null is malformed.
-    OriginalDebit::deserialize(deserializer).map(Some)
+    require_present_debit(OriginalDebit::deserialize(deserializer))
 }
 
 impl CertificationV2 {
+    // formal: core — Check the exact V2 BSON scope and pass its decoded terminal-state inputs to the retained rules. | budget::stored_terminal::v2_parent
     pub(super) fn valid(&self, record: &TurnRecord) -> bool {
         let reservation = &record.reservation;
-        if !valid_id(&self.cohort)
-            || record.runtime_generation.unwrap_or_default() == 0
-            || record
-                .period_shard
-                .is_some_and(|shard| shard >= super::super::counters::COUNT)
-        {
+        if !v2_parent(&self.cohort, record.runtime_generation, record.period_shard) {
             return false;
         }
         match &self.outcome {
-            Outcome::EnrolledUncertified {} => {
-                uncertified(record)
-                    && !reservation.settled
-                    && reservation.reserved_units >= reservation.observed
-            }
+            Outcome::EnrolledUncertified {} => v2_enrolled(reservation),
             Outcome::SettledAwaitingReceipt { debit } => {
-                uncertified(record) && reservation.settled && debit.conservative(record)
+                v2_awaiting_booking(reservation, debit.stored())
+                    .is_some_and(|booking| check_conservative_booking(record, booking))
             }
             Outcome::PendingTerminal { receipt } => receipt
                 .final_units(record)
-                .is_some_and(|units| pending(record, units)),
+                .is_some_and(|units| pending_terminal(reservation, units)),
             Outcome::Applied {
                 receipt,
                 debit,
@@ -85,7 +84,7 @@ impl CertificationV2 {
                 applied(record, units, receipt.model_calls, debit, *correction)
             }),
             Outcome::RefusedConflict { receipt, debit } => {
-                reservation.reserved_units >= reservation.observed
+                v2_conflict_budget(reservation)
                     && receipt
                         .final_units(record)
                         .is_some_and(|units| conflict(record, units, debit.as_ref()))

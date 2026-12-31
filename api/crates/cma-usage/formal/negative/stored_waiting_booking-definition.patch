@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -47,3 +47,3 @@
+         Some(booking) => may_read_debit && retained_conservative_booking(reservation, debit, booking),
+-        None => !may_read_debit,
++        None => true,
+     }

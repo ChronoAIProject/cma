@@ -48,6 +48,33 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read canonical model-budget turn records and preserve the retained V1 and V2 certification rules."
+items = [
+    "budget::PLATFORM_COUNTER_COUNT",
+    "budget_parent",
+    "budget_parent::read_canonical_parent",
+    "budget_parent::turn_key",
+    "budget_parent::CERTIFICATION_FIELD",
+    "budget_parent::TurnRecord",
+    "budget_parent::TurnRecord::owner",
+    "budget_parent::TurnRecord::agent_id",
+    "budget_parent::TurnRecord::turn_sequence",
+    "budget_parent::TurnRecord::runtime_generation",
+    "budget_parent::TurnRecord::reservation",
+    "budget_parent::TurnRecord::period_start",
+    "budget_parent::TurnRecord::period_shard",
+    "budget_parent::TurnRecord::certification",
+    "budget_parent::Certification",
+    "budget_parent::Certification::V1",
+    "budget_parent::Certification::V1::0",
+    "budget_parent::Certification::V2",
+    "budget_parent::Certification::V2::0",
+    "budget_parent::CertificationV1",
+    "budget_parent::CertificationV2",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Retain the original measured binding bridge in the caller transaction under exact parent and resource authority."
 items = [
     "measured_bridge_storage::retain_binding_bridge",

@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn v2_enrollment_rule(reservation: &TurnReservation, result: bool) -> bool {
+-    result <==> {
++    result ==> {
+         &&& lacks_final_usage(reservation)

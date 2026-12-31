@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -7,3 +7,3 @@
+         Ok(Some(debit)) => decoded == Ok(debit),
+-        Ok(None) => false,
++        Ok(None) => decoded is Err,
+         Err(error) => decoded == Err(error),

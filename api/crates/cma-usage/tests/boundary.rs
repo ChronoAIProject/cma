@@ -1,3 +1,5 @@
+#[cfg(feature = "reporting")]
+mod budget_parent;
 mod completeness_retry_keys;
 mod owner_page_access;
 mod report_owner_names;

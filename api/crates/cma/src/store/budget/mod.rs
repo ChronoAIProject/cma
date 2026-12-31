@@ -9,21 +9,30 @@ use layer2_core::sandbox::{
 use layer2_core::SubjectId;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::agent_conversation_store::ApplyError;
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
 mod baseline;
 mod cancellation;
-mod certification;
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
 mod counters;
 mod daily_read_sources;
 pub(crate) mod inventory;
-mod parent_view;
+mod parent_view {
+    use super::{BudgetError, Document, TurnRecord};
+
+    // formal: core — Supply the old schema decoder for the canonical parent document. | cma_usage::budget_parent::read_canonical_parent
+    pub(super) fn read(document: &Document) -> Result<TurnRecord, BudgetError> {
+        cma_usage::budget_parent::read_canonical_parent(
+            document,
+            crate::store::sandbox_mongo::read_record,
+        )
+    }
+}
 mod period;
 mod period_storage;
 mod requests;
@@ -44,23 +53,7 @@ pub(super) use turns::{settle_owner_stop, settle_runtime_loss};
 
 pub(super) const COLLECTION: &str = "model_budget_reservations";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TurnRecord {
-    owner: layer2_core::SubjectId,
-    agent_id: layer2_core::AgentId,
-    turn_sequence: Option<u64>,
-    runtime_generation: Option<u64>,
-    reservation: TurnReservation,
-    /// The platform period this liability was charged to; absent for
-    /// reservations made before a platform policy was enabled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_start: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_shard: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    certification: Option<certification::Certification>,
-}
+use cma_usage::budget_parent::{TurnRecord, CERTIFICATION_FIELD};
 
 fn domain(reason: BudgetError) -> ApplyError {
     ApplyError::Domain(layer2_core::sandbox::store::SandboxStoreError::Budget(
@@ -71,7 +64,7 @@ fn domain(reason: BudgetError) -> ApplyError {
 fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T, ApplyError> {
     if document
         .get_document("record")
-        .is_ok_and(certification::present)
+        .is_ok_and(|record| record.contains_key(CERTIFICATION_FIELD))
     {
         return Err(domain(BudgetError::Unavailable));
     }
@@ -86,7 +79,10 @@ async fn save<T: Serialize>(
 ) -> Result<(), ApplyError> {
     let record =
         mongodb::bson::serialize_to_bson(record).map_err(|_| domain(BudgetError::Unavailable))?;
-    if record.as_document().is_some_and(certification::present) {
+    if record
+        .as_document()
+        .is_some_and(|record| record.contains_key(CERTIFICATION_FIELD))
+    {
         return Err(domain(BudgetError::Unavailable));
     }
     // The target may be a canonical turn copied from a command reservation.
@@ -157,7 +153,7 @@ fn owner_budget_key(owner: &SubjectId) -> String {
     format!("owner:{}", owner.as_str())
 }
 pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
-    format!("turn:{}:{turn}", agent.id.as_str())
+    cma_usage::budget_parent::turn_key(&agent.id, turn)
 }
 
 pub(super) fn validate_stale_turn_reservation(

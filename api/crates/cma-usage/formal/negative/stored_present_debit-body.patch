@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -57,3 +57,3 @@
+         Ok(debit) => Ok(Some(debit)),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

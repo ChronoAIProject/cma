@@ -19,6 +19,17 @@ include!("budget/ledger_exports_spec.rs");
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
 pub mod parent_certification;
+#[allow(dead_code, reason = "used by reporting storage")]
+pub(crate) mod stored_applied;
+#[allow(dead_code, reason = "used by reporting storage")]
+pub(crate) mod stored_booking_day;
+#[allow(dead_code, reason = "used by reporting storage")]
+pub(crate) mod stored_parent_rules;
+#[allow(dead_code, reason = "used by reporting storage")]
+pub(crate) mod stored_receipt;
+#[allow(dead_code, reason = "used by reporting storage")]
+pub(crate) mod stored_terminal;
+pub use stored_terminal::PLATFORM_COUNTER_COUNT;
 mod request;
 pub use request::{
     ModelRequest, RequestBudget, RequestHold, RequestModelPolicy, RequestScope, RequestUsage,

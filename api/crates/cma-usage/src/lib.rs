@@ -94,6 +94,7 @@ mod store {
     pub mod measured_export_records;
     pub mod mongo;
     pub mod billing_authority_format;
+    pub mod budget_parent;
     pub(super) mod daily_budget_read;
     pub(super) mod measured_receipt;
     pub mod transaction_scope;
@@ -135,6 +136,9 @@ pub use store::usage_reports::benchmark_ranked_projections;
 
 #[cfg(feature = "reporting")]
 pub use store::completeness_outcome as completeness_outcome_storage;
+
+#[cfg(feature = "reporting")]
+pub use store::budget_parent;
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::ReportNotifications;

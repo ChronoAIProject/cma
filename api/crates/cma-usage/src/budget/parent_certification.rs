@@ -285,21 +285,28 @@ pub enum SettlementPlan {
     },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures pending_liability_rule(reservation, final_units, result)
+))]
 pub fn pending_liability(
     reservation: &TurnReservation,
     final_units: u64,
 ) -> Result<u64, BudgetError> {
     let retained = reservation.reserved_units.max(final_units);
-    if final_units < reservation.observed || i64::try_from(retained).is_err() {
+    if final_units < reservation.observed || retained > i64::MAX as u64 {
         return Err(BudgetError::Unavailable);
     }
     Ok(retained)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures debit_correction_rule(final_units, original_debit, result)
+))]
 pub fn debit_correction(final_units: u64, original_debit: u64) -> Result<i64, BudgetError> {
-    let final_units = i64::try_from(final_units).map_err(|_| BudgetError::Unavailable)?;
-    let original_debit = i64::try_from(original_debit).map_err(|_| BudgetError::Unavailable)?;
-    Ok(final_units - original_debit)
+    if final_units > i64::MAX as u64 || original_debit > i64::MAX as u64 {
+        return Err(BudgetError::Unavailable);
+    }
+    Ok(final_units as i64 - original_debit as i64)
 }
 
 pub enum AuxiliaryParentState {

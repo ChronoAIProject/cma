@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -137,3 +137,3 @@
+     match (reservation.settled, debit) {
+-        (false, None) => ConflictPlan::AcceptUnbooked,
++        (_, None) => ConflictPlan::AcceptUnbooked,
+         (true, Some(debit)) if matches!(debit.source, DebitSource::Conservative) => {

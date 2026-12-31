@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -22,3 +22,3 @@
+     };
+-    if turn == 0 || !text(owner) || !text(agent) {
++    if turn == 0 || !text(owner) {
+         return None;
