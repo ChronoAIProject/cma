@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -119,3 +119,3 @@
+     match failure {
+-        FenceFailure::Domain(error) => error,
++        FenceFailure::Domain(_) => unavailable,
+         FenceFailure::Driver(_) => unavailable,

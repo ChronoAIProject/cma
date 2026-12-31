@@ -10,17 +10,34 @@ use crate::sandbox_storage::{record_bson, retirement_receipt::TRANSACTION_ATTEMP
 use crate::work_claim_authority::{sandbox_claim, without_ledger_maintenance, workspace_claim};
 use crate::work_lease_parent::fence_parent_transaction;
 use crate::work_schema::envelope;
+use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
 
+pub mod rules;
+use rules::{
+    claim_applies, claimed_collection, collection_claim, domain_report, renewal_is_covered,
+    sandbox_write_carries_the_fence, workspace_custody_is_claimed, write_is_retried,
+    ClaimedCollection, ClaimedRow, FenceFailure, RenewalClaim, WorkspaceCustody,
+};
+
+// formal: no decision — Name the fields of one Workspace that a claim fixes.
+fn custody(row: &Workspace) -> WorkspaceCustody<'_> {
+    let lease = row.work.lease.as_ref();
+    WorkspaceCustody {
+        id: row.id.as_str(),
+        owner: row.owner.as_str(),
+        sandbox: row.sandbox_id.as_str(),
+        status: row.status.name(),
+        lease: lease.map(|lease| (lease.holder.as_str(), lease.fence)),
+    }
+}
+
+// formal: core — Bound a Workspace write by the shortest deadline of the current claims. | work authority chain and clock | Apply a deadline only to a write under the exact claim. The authority chain refuses an ended claim. | work_publication::rules::workspace_custody_is_claimed
 pub fn workspace_deadline(workspace: &Workspace) -> Result<Option<Instant>, SandboxStoreError> {
     let chain = WorkAuthority::current()?;
     if !chain.iter().any(|authority| {
         matches!(authority.claimed(), ClaimedWork::Workspace(claimed)
-            if claimed.id == workspace.id
-                && claimed.owner == workspace.owner
-                && claimed.sandbox_id == workspace.sandbox_id
-                && claimed.status == workspace.status
-                && claimed.work.lease.as_ref().is_some_and(|lease| workspace.work.owns(&lease.holder, lease.fence)))
+            if workspace_custody_is_claimed(custody(claimed), custody(workspace)))
     }) {
         return Ok(None);
     }
@@ -32,6 +49,7 @@ pub fn workspace_deadline(workspace: &Workspace) -> Result<Option<Instant>, Sand
         })
 }
 
+// formal: core — Repeat a Workspace write that MongoDB aborted, within the deadline of its claim. | MongoDB driver and clock | cma_kit_mongo::transactions::is_transient reads the abort label. A refusal of the store inside a driver error stays that refusal. | work_publication::rules::write_is_retried
 pub async fn retry_workspace_write<T, F>(
     deadline: Option<Instant>,
     stage: &'static str,
@@ -49,7 +67,7 @@ where
             WorkAuthority::current()?;
             match write().await {
                 Err(FenceError::Driver(error))
-                    if attempt + 1 < TRANSACTION_ATTEMPTS && is_transient(&error) =>
+                    if write_is_retried(attempt, TRANSACTION_ATTEMPTS, is_transient(&error)) =>
                 {
                     tracing::debug!(
                         stage,
@@ -77,29 +95,41 @@ where
     .map_err(|_| SandboxStoreError::Conflict)?
 }
 
+// formal: no decision — Exclude rows under ledger maintenance and apply the current claims. work_publication::rules::claim_applies decides in constrain.
 pub fn sandbox(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
-    constrain(without_ledger_maintenance(filter), id, true)
+    constrain(
+        without_ledger_maintenance(filter),
+        id,
+        ClaimedCollection::Sandboxes,
+    )
 }
 
+// formal: no decision — Apply the current claims to one Workspace row. work_publication::rules::claim_applies decides in constrain.
 pub fn workspace(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
-    constrain(filter, id, false)
+    constrain(filter, id, ClaimedCollection::Workspaces)
 }
 
-fn constrain(filter: Document, id: &str, sandbox: bool) -> Result<Document, SandboxStoreError> {
+// formal: core — Add the claims that bind this row to its selector. | BSON Document and work authority chain | Keep the selector unchanged when no claim binds the row. | work_publication::rules::claim_applies
+fn constrain(
+    filter: Document,
+    id: &str,
+    collection: ClaimedCollection,
+) -> Result<Document, SandboxStoreError> {
     let mut conditions = vec![filter];
     for authority in WorkAuthority::current()? {
-        let claim = match authority.claimed() {
-            ClaimedWork::Sandbox(row) if sandbox && row.id.as_str() == id => {
-                Some(sandbox_claim(row)?)
+        conditions.push(match authority.claimed() {
+            ClaimedWork::Sandbox(row)
+                if claim_applies(ClaimedRow::Sandbox(row.id.as_str()), collection, id) =>
+            {
+                sandbox_claim(row)?
             }
-            ClaimedWork::Workspace(row) if !sandbox && row.id.as_str() == id => {
-                Some(workspace_claim(row)?)
+            ClaimedWork::Workspace(row)
+                if claim_applies(ClaimedRow::Workspace(row.id.as_str()), collection, id) =>
+            {
+                workspace_claim(row)?
             }
-            _ => None,
-        };
-        if let Some(claim) = claim {
-            conditions.push(claim);
-        }
+            _ => continue,
+        });
     }
     if conditions.len() == 1 {
         Ok(conditions.remove(0))
@@ -110,10 +140,17 @@ fn constrain(filter: Document, id: &str, sandbox: bool) -> Result<Document, Sand
 
 /// Workspace effects retain the parent runtime observed before dispatch.
 /// Metadata revisions and ordinary parent renewal may advance independently.
+// formal: core — Bind a write of the parent to the runtime observed before dispatch. | BSON Document and work authority chain | Match runtime, status, credential and operation lease of the captured parent, and no revision. | work_publication::rules::claim_applies
 pub fn parent(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     let mut conditions = vec![filter];
     for authority in WorkAuthority::current()? {
-        let Some(parent) = authority.parent().filter(|row| row.id.as_str() == id) else {
+        let Some(parent) = authority.parent().filter(|row| {
+            claim_applies(
+                ClaimedRow::Sandbox(row.id.as_str()),
+                ClaimedCollection::Sandboxes,
+                id,
+            )
+        }) else {
             continue;
         };
         let bson = |value| {
@@ -157,25 +194,29 @@ pub fn parent(filter: Document, id: &str) -> Result<Document, SandboxStoreError>
 
 /// Apply the original claim to generic aggregate writes without restricting
 /// unrelated rows or borrowing an Agent's separate ownership authority.
+// formal: core — Bind the claimed row in a generic write and leave the other rows free. | BSON Document and work authority chain | Exclude Sandbox rows under ledger maintenance. Also decided by work_publication::rules::claimed_collection. | work_publication::rules::collection_claim
 pub fn for_collection(
     rows: &mongodb::Collection<Document>,
     filter: Document,
 ) -> Result<Document, SandboxStoreError> {
     let filter = envelope::for_collection(rows, filter);
-    let mut conditions = vec![if rows.name() == "sandboxes" {
-        without_ledger_maintenance(filter)
-    } else {
-        filter
+    let collection = claimed_collection(rows.name());
+    let mut conditions = vec![match collection {
+        Some(ClaimedCollection::Sandboxes) => without_ledger_maintenance(filter),
+        _ => filter,
     }];
     for authority in WorkAuthority::current()? {
-        let (id, claim) = match authority.claimed() {
-            ClaimedWork::Sandbox(row) if rows.name() == "sandboxes" => {
-                (row.id.as_str(), sandbox_claim(row)?)
-            }
-            ClaimedWork::Workspace(row) if rows.name() == "workspaces" => {
-                (row.id.as_str(), workspace_claim(row)?)
-            }
-            _ => continue,
+        let claimed = authority.claimed();
+        let row = match claimed {
+            ClaimedWork::Sandbox(row) => ClaimedRow::Sandbox(row.id.as_str()),
+            ClaimedWork::Workspace(row) => ClaimedRow::Workspace(row.id.as_str()),
+        };
+        let Some(id) = collection_claim(row, collection) else {
+            continue;
+        };
+        let claim = match claimed {
+            ClaimedWork::Sandbox(row) => sandbox_claim(row)?,
+            ClaimedWork::Workspace(row) => workspace_claim(row)?,
         };
         conditions.push(doc! {"$or":[{"_id":{"$ne":id}},claim]});
     }
@@ -188,32 +229,27 @@ pub fn for_collection(
 
 /// Preserve driver labels until the transaction root decides whether an abort
 /// permits a fresh snapshot. Domain authority refusals are never retry evidence.
-#[derive(Debug)]
-pub enum FenceError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
+pub type FenceError = FenceFailure<SandboxStoreError, mongodb::error::Error>;
 
 impl From<SandboxStoreError> for FenceError {
+    // formal: no decision — Keep the error in its variant.
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(error)
     }
 }
 
 impl From<mongodb::error::Error> for FenceError {
+    // formal: no decision — Keep the error in its variant.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
 impl FenceError {
+    // formal: core — Report a refusal of the store and hide the detail of a driver failure. | MongoDB error type | The driver error stays generic in the rule. | work_publication::rules::domain_report
     pub fn into_domain(self) -> SandboxStoreError {
-        match self {
-            Self::Domain(error) => error,
-            Self::Driver(_) => {
-                SandboxStoreError::Unavailable("work authority fence unavailable".into())
-            }
-        }
+        let unavailable = SandboxStoreError::Unavailable("work authority fence unavailable".into());
+        domain_report(self, unavailable)
     }
 }
 
@@ -222,6 +258,7 @@ impl FenceError {
 /// A competing renewal/takeover then conflicts with the same transaction;
 /// revision CAS on a different aggregate is never substituted for work custody.
 /// Typed transaction callers retain the original driver error and all labels.
+// formal: core — Advance the fence of every claimed row in the caller transaction. | MongoDB session | Fence the parent of a claimed Workspace first and refuse when one row does not match. Also decided by work_lease_parent::rules::parent_renewal_allowed. | worktrees::rules::cas_matched_one
 pub async fn fence_transaction(
     store: &CoreStore,
     session: &mut mongodb::ClientSession,
@@ -249,16 +286,12 @@ pub async fn fence_transaction(
         };
         let result = rows
             .update_one(
-                doc! {"$and":[identity,{
-                    "document_schema_version":envelope::versions(),
-                    "$or":[{"work_publication_fence":{"$exists":false}},
-                        {"work_publication_fence":{"$type":"long","$lt":i64::MAX}}],
-                }]},
+                fence_condition(identity),
                 doc! {"$inc":{"work_publication_fence":1_i64}},
             )
             .session(&mut *session)
             .await?;
-        if result.matched_count != 1 {
+        if !cas_matched_one(result.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
     }
@@ -266,6 +299,7 @@ pub async fn fence_transaction(
 }
 
 /// The selector of the parent that a claimed Workspace fences.
+// formal: no decision — Join the claim, the captured parent and the accepted envelope versions in one selector.
 pub fn constrain_parent(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     let filter = sandbox(filter, id)?;
     let filter = parent(filter, id)?;
@@ -273,35 +307,46 @@ pub fn constrain_parent(filter: Document, id: &str) -> Result<Document, SandboxS
 }
 
 /// Report that the current work claims exactly this Workspace row with its captured parent.
+// formal: core — Reuse the parent fence of the scope for the renewal of the exact claimed Workspace. | work authority chain | Lend the claimed and the renewed Workspace with the complete field comparison of layer2-core. | work_publication::rules::renewal_is_covered
 pub fn renewal_parent_is_covered(claimed: &Workspace) -> Result<bool, SandboxStoreError> {
     let chain = WorkAuthority::current()?;
+    let first = chain.first();
     // Parent bootstrap eligibility reads more than the Workspace lease identity.
-    Ok(matches!(chain.as_slice(), [authority]
-        if authority.parent().is_some()
-            && matches!(authority.claimed(), ClaimedWork::Workspace(row) if row.as_ref() == claimed)))
+    let renewal = RenewalClaim {
+        claims: chain.len(),
+        claimed: first.and_then(|authority| match authority.claimed() {
+            ClaimedWork::Workspace(row) => Some(row.as_ref()),
+            ClaimedWork::Sandbox(_) => None,
+        }),
+        parent: first.and_then(WorkAuthority::parent),
+        renewed: claimed,
+    };
+    Ok(renewal_is_covered(&renewal, Workspace::eq))
 }
 
 /// When the current work claims exactly `sandbox_id`, return
 /// the identical `sandboxes` predicate that `fence_transaction` enforces so a
 /// single-`bulk_write` transaction can fold `$inc: { work_publication_fence: 1 }`
 /// into its `sandboxes` write without paying two extra RTTs.
+// formal: core — Give the fence condition that one Sandbox write can carry itself. | BSON Document and work authority chain | Give nothing when a claim has ended or cannot be rendered. | work_publication::rules::sandbox_write_carries_the_fence
 pub fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
     let chain = WorkAuthority::current().ok()?;
-    let [authority] = chain.as_slice() else {
-        return None;
+    let row = match chain.first()?.claimed() {
+        ClaimedWork::Sandbox(row) => row,
+        ClaimedWork::Workspace(_) => return None,
     };
-    let ClaimedWork::Sandbox(row) = authority.claimed() else {
-        return None;
-    };
-    if row.id.as_str() != sandbox_id {
+    let claim = ClaimedRow::Sandbox(row.id.as_str());
+    if !sandbox_write_carries_the_fence(chain.len(), Some(claim), sandbox_id) {
         return None;
     }
-    let identity = sandbox_claim(row).ok()?;
-    Some(doc! { "$and": [identity, {
-        "document_schema_version": envelope::versions(),
-        "$or": [
-            {"work_publication_fence": {"$exists": false}},
-            {"work_publication_fence": {"$type": "long", "$lt": i64::MAX}},
-        ],
-    }] })
+    Some(fence_condition(sandbox_claim(row).ok()?))
+}
+
+// formal: no decision — Render the claimed row with an accepted version and a fence that can still advance.
+fn fence_condition(identity: Document) -> Document {
+    doc! {"$and":[identity,{
+        "document_schema_version":envelope::versions(),
+        "$or":[{"work_publication_fence":{"$exists":false}},
+            {"work_publication_fence":{"$type":"long","$lt":i64::MAX}}],
+    }]}
 }

@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -102,3 +102,3 @@
+     match first {
+-        Some(ClaimedRow::Sandbox(row)) => claims == 1 && row == sandbox,
++        Some(ClaimedRow::Sandbox(row)) => claims >= 1 && row == sandbox,
+         _ => false,
