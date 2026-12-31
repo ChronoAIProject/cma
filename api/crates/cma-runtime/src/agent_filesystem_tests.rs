@@ -427,14 +427,14 @@ fn directory_stream_reaches_clean_eof_even_with_stale_errno() {
     let mut reached_eof = false;
     // SAFETY: this reader preserves readdir's stream and entry lifetime.
     let entries = unsafe {
-        io::names_with(&directory, |stream, errno| {
-            assert_eq!(errno.read(), 0);
+        io::names_with(&directory, |stream| {
+            assert_eq!(errno::errno().0, 0);
             let entry = libc::readdir(stream);
             if entry.is_null() {
                 reached_eof = true;
-                assert_eq!(errno.read(), 0);
+                assert_eq!(errno::errno().0, 0);
             } else {
-                errno.write(libc::EIO);
+                errno::set_errno(errno::Errno(libc::EIO));
             }
             entry
         })
@@ -465,11 +465,11 @@ fn recursive_removal_keeps_children_when_directory_read_fails_after_first_entry(
         &mut |directory| {
             // SAFETY: the injected failure follows readdir's null-and-errno contract.
             unsafe {
-                io::names_with(directory, |stream, errno| {
-                    assert_eq!(errno.read(), 0);
+                io::names_with(directory, |stream| {
+                    assert_eq!(errno::errno().0, 0);
                     if observed_child {
                         failed_after_child = true;
-                        errno.write(libc::EIO);
+                        errno::set_errno(errno::Errno(libc::EIO));
                         return ptr::null_mut();
                     }
                     let entry = libc::readdir(stream);

@@ -939,6 +939,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-runtime-wire",
+ "errno",
  "flate2",
  "futures-util",
  "h2",

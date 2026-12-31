@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 axum = { workspace = true }
 base64 = { workspace = true }
+errno = { version = "0.3.14", default-features = false }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
