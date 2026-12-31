@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary_spec.rs
++++ b/src/workspace/ordinary_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    result <==> lease is None && !(status is Preparing || status is Removing)
++    result <==> !(status is Preparing || status is Removing)
+ }

@@ -1792,3 +1792,87 @@ fn worktree_publication_keeps_exact_identity_and_commit() {
     failed.worktree.revision = 0;
     assert_eq!(validate_worktree_delta(&exhausted, Some(&failed), PublicationKind::StartupFailure), Ok(()));
 }
+
+#[test]
+fn workspace_ordinary_work_uses_retained_status_and_custody() {
+    use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource as RuntimeSource};
+    use cma_sandbox_domain::lease::MajorOpKind;
+    use cma_sandbox_domain::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    use cma_sandbox_domain::workspace::{Workspace, WorkspaceOrigin, WorkspaceSource};
+    use cma_sandbox_domain::workspace_prepare_recovery::WorkspacePrepareRecovery;
+    use cma_sandbox_domain::workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
+    use cma_types::{SubjectId, WorkspaceId, WorkspaceProfileId};
+
+    let at = "2026-01-01T00:00:00Z";
+    let mut workspace = Workspace {
+        id: WorkspaceId("workspace".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId::new("owner"),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("profile".into()),
+            revision: 1,
+            digest: "b".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory { name: "project".into() },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Preparing,
+        work: WorkspaceWorkState::new(at.into()),
+        next_worktree_number: 1,
+        created_at: at.into(),
+        ready_at: None,
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+    for (status, expected, prepares) in [
+        (WorkspaceStatus::Preparing, Some(MajorOpKind::CreateWorkspace), true),
+        (WorkspaceStatus::Removing, Some(MajorOpKind::RemoveWorkspace), false),
+        (WorkspaceStatus::Failed, None, false),
+        (WorkspaceStatus::Removed, None, false),
+        (WorkspaceStatus::Ready, None, false),
+    ] {
+        workspace.status = status;
+        assert_eq!(workspace.operation_kind(), expected);
+        assert_eq!(workspace.has_pending_operation(), expected.is_some());
+        assert_eq!(workspace.work_is_settled(), expected.is_none());
+        assert_eq!(workspace.is_initial_preparation(), prepares);
+        assert_eq!(workspace.is_unclaimed_initial_prepare(), prepares);
+    }
+    workspace.work.lease = Some(WorkspaceWorkLease {
+        holder: "owner".into(), fence: 7, expires_at: at.into(),
+    });
+    assert!(!workspace.work_is_settled());
+    workspace.status = WorkspaceStatus::Preparing;
+    assert!(workspace.is_initial_preparation());
+    assert!(!workspace.is_unclaimed_initial_prepare());
+
+    workspace.work.lease = None;
+    workspace.work.next_fence = 0;
+    assert!(!workspace.is_unclaimed_initial_prepare());
+    workspace.work.next_fence = 1;
+    workspace.work.attempts = 1;
+    assert!(!workspace.is_unclaimed_initial_prepare());
+    workspace.work.attempts = 0;
+    workspace.resolved_commit = Some(String::new());
+    assert!(!workspace.is_initial_preparation());
+    workspace.resolved_commit = None;
+    workspace.work.prepare_recovery = Some(Box::new(WorkspacePrepareRecovery {
+        binding_sha256: "c".repeat(64),
+        original: WorkspaceRequest::new("prepare", "workspace", "project", RuntimeSource::Init),
+        attempts: vec![],
+    }));
+    assert!(!workspace.is_initial_preparation());
+    assert!(!workspace.is_unclaimed_initial_prepare());
+}

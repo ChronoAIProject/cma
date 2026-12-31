@@ -15,6 +15,12 @@ use crate::workspace_prepare_observations::{
 use crate::workspace_work::WorkspaceWorkState;
 use crate::SandboxModelError;
 
+mod ordinary;
+pub use ordinary::{
+    workspace_initial_preparation, workspace_operation_kind, workspace_pending_operation,
+    workspace_unclaimed_prepare, workspace_work_settled,
+};
+
 /// The Sandbox home that every Workspace, Worktree and Agent file path is under.
 pub use crate::worktree::SANDBOX_HOME;
 
@@ -110,23 +116,19 @@ pub trait WorkspaceSandbox {
 }
 
 impl Workspace {
-    // formal: open — Prove the two pending status routes.
+    // formal: core — Select the operation from the actual retained status. | workspace::ordinary::workspace_operation_kind
     pub fn operation_kind(&self) -> Option<MajorOpKind> {
-        match self.status {
-            WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
-            WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
-            WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => None,
-        }
+        workspace_operation_kind(self.status)
     }
 
-    // formal: open — Prove the exact pending statuses.
+    // formal: core — Test the actual retained status for a pending operation. | workspace::ordinary::workspace_pending_operation
     pub fn has_pending_operation(&self) -> bool {
-        self.operation_kind().is_some()
+        workspace_pending_operation(self.status)
     }
 
-    // formal: open — Prove absence of pending status and ordinary custody.
+    // formal: core — Check the actual retained status and ordinary lease. | workspace::ordinary::workspace_work_settled
     pub fn work_is_settled(&self) -> bool {
-        !self.has_pending_operation() && self.work.lease.is_none()
+        workspace_work_settled(self.status, self.work.lease.as_ref())
     }
 
     /// Read the exact numbered operation projected by the store.
@@ -138,19 +140,25 @@ impl Workspace {
         self.work.hydrate_operation_lease(lease);
     }
 
-    // formal: open — Prove the initial status, commit and recovery conditions.
+    // formal: core — Pass the retained status, resolved commit and preparation recovery. | workspace::ordinary::workspace_initial_preparation
     pub fn is_initial_preparation(&self) -> bool {
-        self.status == WorkspaceStatus::Preparing
-            && self.resolved_commit.is_none()
-            && self.work.prepare_recovery.is_none()
+        workspace_initial_preparation(
+            self.status,
+            self.resolved_commit.as_deref(),
+            self.work.prepare_recovery.as_deref(),
+        )
     }
 
-    // formal: open — Prove the initial counters and lease conditions.
+    // formal: core — Pass the original preparation, lease and counter fields. | workspace::ordinary::workspace_unclaimed_prepare
     pub fn is_unclaimed_initial_prepare(&self) -> bool {
-        self.is_initial_preparation()
-            && self.work.lease.is_none()
-            && self.work.next_fence == 1
-            && self.work.attempts == 0
+        workspace_unclaimed_prepare(
+            self.status,
+            self.resolved_commit.as_deref(),
+            self.work.prepare_recovery.as_deref(),
+            self.work.lease.as_ref(),
+            self.work.next_fence,
+            self.work.attempts,
+        )
     }
 
     pub const INITIALIZATION_DISCARDED_CLASS: &'static str = "workspace_initialize_discarded";
