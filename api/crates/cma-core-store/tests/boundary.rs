@@ -1114,3 +1114,6 @@ mod recovery_carrier_nullable;
 
 #[path = "boundary/agent_log_transcript_messages.rs"]
 mod agent_log_transcript_messages;
+
+#[path = "boundary/agent_log_transcript_header.rs"]
+mod agent_log_transcript_header;
